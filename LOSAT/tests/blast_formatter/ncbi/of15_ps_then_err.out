@@ -1,0 +1,491 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "../db_search/paja"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+              "query_len": 40,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|74",
+                      "accession": "74",
+                      "title": "BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 19.2458,
+                      "score": 38,
+                      "evalue": 0.917325,
+                      "identity": 9,
+                      "positive": 18,
+                      "query_from": 11,
+                      "query_to": 40,
+                      "hit_from": 82,
+                      "hit_to": 113,
+                      "align_len": 32,
+                      "gaps": 2,
+                      "qseq": "DHAAHLLFSANRWEVCSKIKQL--LDDGIHVV",
+                      "hseq": "NFGGYILLSGNSGEIISGLGEPRDIDDELHVL",
+                      "midline": "+   ++L S N  E+ S + +   +DD +HV+"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|18",
+                      "accession": "18",
+                      "title": "BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 2526,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.8606,
+                      "score": 37,
+                      "evalue": 1.31841,
+                      "identity": 10,
+                      "positive": 12,
+                      "query_from": 3,
+                      "query_to": 26,
+                      "hit_from": 1897,
+                      "hit_to": 1922,
+                      "align_len": 26,
+                      "gaps": 2,
+                      "qseq": "LTKKIELDDHAAHLLFSA--NRWEVC",
+                      "hseq": "LTKILELQEKQITLLLDVGYKAWESC",
+                      "midline": "LTK +EL +    LL       WE C"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|31",
+                      "accession": "31",
+                      "title": "BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 771,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.4754,
+                      "score": 36,
+                      "evalue": 1.65539,
+                      "identity": 8,
+                      "positive": 13,
+                      "query_from": 14,
+                      "query_to": 33,
+                      "hit_from": 291,
+                      "hit_to": 310,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "AHLLFSANRWEVCSKIKQLL",
+                      "hseq": "AYMMFSRHRVQSGDCIKQFL",
+                      "midline": "A+++FS +R +    IKQ L"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|58",
+                      "accession": "58",
+                      "title": "BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 1890,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 17.705,
+                      "score": 34,
+                      "evalue": 2.78481,
+                      "identity": 6,
+                      "positive": 17,
+                      "query_from": 5,
+                      "query_to": 34,
+                      "hit_from": 883,
+                      "hit_to": 912,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "KKIELDDHAAHLLFSANRWEVCSKIKQLLD",
+                      "hseq": "KRVDVIKHAYSLMYGVSLLDMTVSLPDLID",
+                      "midline": "K++++  HA  L++  +  ++   +  L+D"
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|82",
+                      "accession": "82",
+                      "title": "BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 6062,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 17.3198,
+                      "score": 33,
+                      "evalue": 4.98212,
+                      "identity": 9,
+                      "positive": 15,
+                      "query_from": 7,
+                      "query_to": 34,
+                      "hit_from": 3480,
+                      "hit_to": 3504,
+                      "align_len": 28,
+                      "gaps": 3,
+                      "qseq": "IELDDHAAHLLFSANRWEVCSKIKQLLD",
+                      "hseq": "IKLRNHAMTLALDG---ENCREYKELME",
+                      "midline": "I+L +HA  L       E C + K+L++"
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|81",
+                      "accession": "81",
+                      "title": "BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 4023,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.9346,
+                      "score": 32,
+                      "evalue": 5.57925,
+                      "identity": 5,
+                      "positive": 7,
+                      "query_from": 18,
+                      "query_to": 28,
+                      "hit_from": 1147,
+                      "hit_to": 1157,
+                      "align_len": 11,
+                      "gaps": 0,
+                      "qseq": "FSANRWEVCSK",
+                      "hseq": "FVAGLWSMCSQ",
+                      "midline": "F A  W +CS+"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 15,
+                "eff_space": 1636200,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          },
+          {
+            "iter_num": 2,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+              "query_len": 40,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|74",
+                      "accession": "74",
+                      "title": "BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.8134,
+                      "score": 37,
+                      "evalue": 1.29824,
+                      "identity": 9,
+                      "positive": 18,
+                      "query_from": 11,
+                      "query_to": 40,
+                      "hit_from": 82,
+                      "hit_to": 113,
+                      "align_len": 32,
+                      "gaps": 2,
+                      "qseq": "DHAAHLLFSANRWEVCSKIKQL--LDDGIHVV",
+                      "hseq": "NFGGYILLSGNSGEIISGLGEPRDIDDELHVL",
+                      "midline": "+   ++L S N  E+ S + +   +DD +HV+"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|31",
+                      "accession": "31",
+                      "title": "BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 771,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.4282,
+                      "score": 36,
+                      "evalue": 1.59217,
+                      "identity": 8,
+                      "positive": 13,
+                      "query_from": 14,
+                      "query_to": 33,
+                      "hit_from": 291,
+                      "hit_to": 310,
+                      "align_len": 20,
+                      "gaps": 0,
+                      "qseq": "AHLLFSANRWEVCSKIKQLL",
+                      "hseq": "AYMMFSRHRVQSGDCIKQFL",
+                      "midline": "A+++FS +R +    IKQ L"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|17",
+                      "accession": "17",
+                      "title": "BDT63515.1 wsv139-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 1136,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.4282,
+                      "score": 36,
+                      "evalue": 1.63098,
+                      "identity": 9,
+                      "positive": 13,
+                      "query_from": 5,
+                      "query_to": 26,
+                      "hit_from": 300,
+                      "hit_to": 322,
+                      "align_len": 23,
+                      "gaps": 1,
+                      "qseq": "KKIELDDHAA-HLLFSANRWEVC",
+                      "hseq": "KKLNEEDAATEHLLHTCKRMMIC",
+                      "midline": "KK+  +D A  HLL +  R  +C"
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 16.5022,
+                      "score": 31,
+                      "evalue": 9.83825,
+                      "identity": 5,
+                      "positive": 8,
+                      "query_from": 3,
+                      "query_to": 16,
+                      "hit_from": 680,
+                      "hit_to": 693,
+                      "align_len": 14,
+                      "gaps": 0,
+                      "qseq": "LTKKIELDDHAAHL",
+                      "hseq": "IIKNLSENDHTEHL",
+                      "midline": "+ K +  +DH  HL"
+                    }
+                  ]
+                },
+                {
+                  "num": 4,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|18",
+                      "accession": "18",
+                      "title": "BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 2526,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.4282,
+                      "score": 36,
+                      "evalue": 1.83327,
+                      "identity": 10,
+                      "positive": 12,
+                      "query_from": 3,
+                      "query_to": 26,
+                      "hit_from": 1897,
+                      "hit_to": 1922,
+                      "align_len": 26,
+                      "gaps": 2,
+                      "qseq": "LTKKIELDDHAAHLLFSA--NRWEVC",
+                      "hseq": "LTKILELQEKQITLLLDVGYKAWESC",
+                      "midline": "LTK +EL +    LL       WE C"
+                    }
+                  ]
+                },
+                {
+                  "num": 5,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|58",
+                      "accession": "58",
+                      "title": "BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 1890,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 18.043,
+                      "score": 35,
+                      "evalue": 2.67744,
+                      "identity": 6,
+                      "positive": 17,
+                      "query_from": 5,
+                      "query_to": 34,
+                      "hit_from": 883,
+                      "hit_to": 912,
+                      "align_len": 30,
+                      "gaps": 0,
+                      "qseq": "KKIELDDHAAHLLFSANRWEVCSKIKQLLD",
+                      "hseq": "KRVDVIKHAYSLMYGVSLLDMTVSLPDLID",
+                      "midline": "K++++  HA  L++  +  ++   +  L+D"
+                    }
+                  ]
+                },
+                {
+                  "num": 6,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|81",
+                      "accession": "81",
+                      "title": "BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 4023,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 17.2726,
+                      "score": 33,
+                      "evalue": 4.98617,
+                      "identity": 5,
+                      "positive": 7,
+                      "query_from": 18,
+                      "query_to": 28,
+                      "hit_from": 1147,
+                      "hit_to": 1157,
+                      "align_len": 11,
+                      "gaps": 0,
+                      "qseq": "FSANRWEVCSK",
+                      "hseq": "FVAGLWSMCSQ",
+                      "midline": "F A  W +CS+"
+                    }
+                  ]
+                },
+                {
+                  "num": 7,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|82",
+                      "accession": "82",
+                      "title": "BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 6062,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.8874,
+                      "score": 32,
+                      "evalue": 5.76954,
+                      "identity": 7,
+                      "positive": 9,
+                      "query_from": 28,
+                      "query_to": 40,
+                      "hit_from": 1585,
+                      "hit_to": 1597,
+                      "align_len": 13,
+                      "gaps": 0,
+                      "qseq": "KIKQLLDDGIHVV",
+                      "hseq": "KIQKLLDGGASAV",
+                      "midline": "KI++LLD G   V"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 15,
+                "eff_space": 1636200,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              }
+            }
+          },
+          {
+            "iter_num": 3,
+            "search": {
+              "query_id": "Query_1",
+              "query_title": "ps251_290 residues 251-290 of YP_009220601.1 TK-TMK",
+              "query_len": 40,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 0,
+                "eff_space": 0,
+                "kappa": -1,
+                "lambda": -1,
+                "entropy": -1
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

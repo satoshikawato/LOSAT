@@ -624,69 +624,6 @@ impl XSink for Vec<u32> {
     }
 }
 
-// No NCBI counterpart: the count of the block plan's words (`CompressedWordCount`, `compressed.rs`);
-// it changes no value NCBI computes.
-/// The number of cells that `XWords` gives: the appends of a query offset, counted, not recorded.
-struct XCellCount(u64);
-
-impl XSink for XCellCount {
-    #[inline(always)]
-    fn one(&mut self, _index: u32) {
-        self.0 += 1;
-    }
-
-    #[inline(always)]
-    fn many(&mut self, _partial: u32, last: &[u32]) {
-        self.0 += last.len() as u64;
-    }
-
-    #[inline(always)]
-    fn many_coded(&mut self, _partial: u32, _scale: u32, codes: &[u8]) {
-        self.0 += codes.len() as u64;
-    }
-}
-
-// No NCBI counterpart: the count of the block plan's words (`CompressedWordCount`, `compressed.rs`,
-// line RG item X-bxmem-r); it changes no value NCBI computes.
-/// The header of the tables of a word size (`XHeader`), for the words that `CompressedWordCount`
-/// counts with the builds' own enumeration (`XWordTally`).
-pub(super) struct XWordTallyHeader(XHeader);
-
-impl XWordTallyHeader {
-    pub(super) fn new(word_size: usize) -> Option<Self> {
-        XHeader::new(word_size).map(Self)
-    }
-
-    /// The words of the tables of `threshold` (NCBI's matrix units) with the compressed matrix
-    /// `matrix` (`info` its sorted rows), for many query offsets: the `XWords` of such a build, with
-    /// the pair table of the builds that run (`x_pair_table`, LOSAT_X_CLUTPAIRS).
-    pub(super) fn tally<'a>(
-        &'a self,
-        threshold: i32,
-        matrix: &'a CompressedScoreMatrix,
-        info: &'a CompressedNeighborInfo,
-    ) -> XWordTally<'a> {
-        XWordTally(XWords::new(&self.0, threshold, matrix, info))
-    }
-}
-
-// No NCBI counterpart: the count of the block plan's words; it changes no value NCBI computes.
-/// The appends of `add_word_hits` per query offset, as a build makes them (`XWordTallyHeader::tally`).
-pub(super) struct XWordTally<'a>(XWords<'a>);
-
-impl XWordTally<'_> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1075-1121
-    /// The words that `add_word_hits` adds to a table for the query offset of `word` (its
-    /// `word_length` NCBISTDAA letters): the cells that `XWords::for_each_word` gives a build for it,
-    /// counted (`XCellCount`), so those of the two innermost positions a pair row's group at a time
-    /// (`XPairRow::emit`) instead of one neighbor at a time.
-    pub(super) fn words(&self, word: &[u8]) -> u64 {
-        let mut cells = XCellCount(0);
-        self.0.for_each_word(word, &mut cells);
-        cells.0
-    }
-}
-
 // No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_CLUTPAIRS): a strict-set switch, on unless it is `0`: `XWords` takes the
 /// cells of the two innermost positions it chooses from the pair table of their query letters
@@ -2491,9 +2428,12 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
 
     // Appends, over the segments in order, recorded as the count-and-fill builder records them;
     // not counted. A run stops where the serial fill would: its appends past `max_appends` (the
-    // runs' together, `appended`, at more than one part).
-    let cuts = x_offset_parts(word_size, locations, fill.parts);
-    let parts = cuts.len();
+    // runs' together, `appended`, at more than one part). In parts, `x_bucket_pieces` runs, taken by
+    // the parts in turn (a part that is slower, or whose runs have more appends, takes fewer), in
+    // both passes over them.
+    let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(fill.parts));
+    let run_count = cuts.len();
+    let parts = fill.parts.min(run_count);
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
     // The extra tasks run on the pool's tasks also where there are fewer runs than parts (one run:
@@ -2505,7 +2445,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     };
     let mut runs = x_bucket_items(
         tasks,
-        parts,
+        run_count,
         fill.extra,
         || (),
         |(), part| {
@@ -2597,15 +2537,17 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     let mut pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
     let mut hits = x_sized_on::<S, _>(kept.hits, total, pooled);
     // Per run, from its last append to its first, each bucket's from the run's end there (the same
-    // stable order), so that each block of its record is freed once read (`XRecord::pop_back`).
-    // The runs' first blocks, emptied: the fill's scratch at one part (freed in parts).
-    let mut firsts = {
+    // stable order), so that each block of its record is freed once read (`XRecord::pop_back`); in
+    // parts the task that read a run frees its first block too, while the other tasks still write
+    // theirs, not the caller one block after another after the pass. The run's first block,
+    // emptied: the fill's scratch at one part.
+    let firsts = {
         let out = XSlotsOut(hits.as_mut_ptr());
         let runs: Vec<Mutex<Option<XRecordRun<BLOCK>>>> =
             runs.into_iter().map(|run| Mutex::new(Some(run))).collect();
         x_bucket_items(
             parts,
-            parts,
+            run_count,
             None,
             || (),
             |(), part| {
@@ -2635,14 +2577,16 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
                     });
                 }
                 drop(per_offset);
-                targets.into_first()
+                if parts > 1 {
+                    drop(targets);
+                    None
+                } else {
+                    Some(targets.into_first())
+                }
             },
         )
     };
-    if parts > 1 {
-        firsts.clear();
-    }
-    let firsts = Mutex::new(firsts);
+    let firsts = Mutex::new(firsts.into_iter().flatten().collect::<Vec<_>>());
 
     // Per bucket, in ranges of whole buckets: its appends copied into a task's scratch (the record's
     // first block, or where the largest bucket has more appends than it holds, a vector of them,
@@ -2746,8 +2690,9 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
 /// bucket's non-empty cells and its longest chain.
 /// A function of its slices (not inlined into the caller's closure, whose scratch comes from the
 /// task's state): the compiler then knows that the writes to `slots` and `hits` leave `part`
-/// alone, and keeps the count and fill loops unrolled, about 12 instructions per append (with
-/// the scratch in the closure's state, 21; item X-bxmem-r of line RG, callgrind).
+/// alone, and keeps the count and fill loops unrolled: 25.5 instructions per append here (160 M
+/// for 6.30 M appends; the serial fill 26.3; with the scratch in the closure's state, 36; item
+/// X-bxmem-r of line RG, callgrind of blastp-fast at threshold 16 on one thread).
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn x_record_bucket(
@@ -3063,11 +3008,7 @@ fn x_bucket_ranges<'v, H>(
     let backbone_size = starts.len();
     let buckets = bucket_starts.len() - 1;
     let total = bucket_starts[buckets] as usize;
-    let pieces = if parts > 1 {
-        (parts * X_BUCKET_RANGES_PER_PART).min(buckets)
-    } else {
-        1
-    };
+    let pieces = x_bucket_pieces(parts).min(buckets);
     let mut bounds = vec![0usize; pieces + 1];
     for (piece, bound) in bounds.iter_mut().enumerate().skip(1) {
         let target = (piece * total).div_ceil(pieces) as u32;
@@ -3100,10 +3041,24 @@ fn x_bucket_ranges<'v, H>(
     slices
 }
 
-/// No NCBI counterpart: the runs of BLASTX's bucket fill in parts per part (line NP, SC9e), and
-/// its bucket ranges per part in the layout and fill; a few per part so that the tasks end close
-/// together.
-const X_BUCKET_RANGES_PER_PART: usize = 4;
+/// No NCBI counterpart: the items per part of a pass of the bucket fills in parts (line NP, SC9e):
+/// their bucket ranges in the layout and fill, and the runs of the record fill (`x_buckets_with`,
+/// line RG item X-bxmem-r); several per part, taken in turn, so that the tasks end close together.
+/// The record fill's runs, cut at equal query offsets, differ in their appends: at 4 threads
+/// (blastp-fast, 20 000 letters, threshold 8) the fill's tasks waited 83 ms of its 297 at one run
+/// per part, 26 ms at 4 and 7 ms at 8.
+const X_BUCKET_RANGES_PER_PART: usize = 8;
+
+// No NCBI counterpart: scheduling only (line NP SC9e, line RG item X-bxmem-r).
+/// The items of a pass of a bucket fill in `parts` parts: `X_BUCKET_RANGES_PER_PART` per part, one
+/// at one part.
+fn x_bucket_pieces(parts: usize) -> usize {
+    if parts > 1 {
+        parts * X_BUCKET_RANGES_PER_PART
+    } else {
+        1
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`; see `x_buckets_with`)

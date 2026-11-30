@@ -3749,6 +3749,21 @@ impl std::io::Write for WriteSizes {
     }
 }
 
+#[cfg(test)]
+impl ReportStream {
+    /// No NCBI counterpart (test plumbing): `program`'s standard output as `standard_output`
+    /// makes it, on `device` of the kind `stdio` (`NcbiStdio::Cout`: a pipe, or a terminal),
+    /// without tying this process's standard error to it.
+    pub(crate) fn standard_output_on(
+        device: Box<dyn std::io::Write + Send>,
+        stdio: NcbiStdio,
+        program: &'static str,
+        site: Site,
+    ) -> Self {
+        Self::new(device, Some(NcbiBuffer::new(stdio)), true, program, site)
+    }
+}
+
 #[cfg(all(test, unix))]
 #[path = "ostream_tests.rs"]
 mod tests;

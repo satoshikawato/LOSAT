@@ -8870,7 +8870,29 @@ fn run_in_pool(
             )
             .into());
         }
-        warnings[start].append(&batch_title_warnings);
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
+        // The batch's search follows: where what NCBI wrote before the batch's messages is written
+        // (for the first batch the prologs, unless one comes with the first report,
+        // `prolog_with_report`; for a later batch the reports of the batches before, written as
+        // the loop takes each batch, `x_rpt_stream`), what NCBI wrote before the search is made
+        // now, the batch's messages and its search strategy request with them
+        // (`ostream::before_wait`). Else they come before the batch's first report, after what
+        // comes before them.
+        let written_before = match input_start {
+            0 => !output_formats
+                .iter()
+                .any(|&format| prolog_with_report(format)),
+            _ => stream.acting(),
+        };
+        if written_before {
+            crate::report::ostream::before_wait(
+                &batch_title_warnings,
+                &mut *outputs.diagnostics,
+                archive,
+            )?;
+        } else {
+            warnings[start].append(&batch_title_warnings);
+        }
         // NCBI restricts the lower-case runs of each whole record to the chunks of a split
         // batch, and of the letters outside a `-query_loc` interval the one before it reaches
         // them (`query_split::restrict_masks_with_letter_before`); WindowMasker replaces the
@@ -10198,7 +10220,11 @@ fn write_reports_untimed(
                 subjects.titles,
                 &mut hit_lists,
                 letters,
-                (subjects.parsed, database::prefetch_format(output_formats)),
+                (
+                    subjects.parsed,
+                    database::prefetch_format(output_formats),
+                    &found_writers(output_formats),
+                ),
                 (
                     database::after_throw(
                         output_formats,

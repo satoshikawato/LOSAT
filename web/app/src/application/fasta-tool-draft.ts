@@ -223,7 +223,13 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
 
   // --- for the tools --------------------------------------------------------------------------
 
-  /** The `-in` name that the FASTA box or the `-in` name gives the argv shown, if there is an input. */
+  /**
+   * The `-in` name that the FASTA box or the `-in` name gives the argv shown and the check, if there is an input. A form
+   * without one gives no `-in` (line NP WW4f R2, D-WW4f-R2-1): its run does not start (Run LOSAT asks for the input,
+   * `runInputs`), and its check, which opens `-in` and reads its start as the run does, reads the tool's default `-in`,
+   * its standard input, which is empty in the check (`checkArgvWithoutInput` for `-infmt blastdb`); so the check reports
+   * the form's other errors, and no name or file of the check's directory stands in for the input.
+   */
   protected fastaInputName(state: S): string | undefined {
     if (!this.usesFastaBox(state)) {
       const name = this.inName(state).trim();

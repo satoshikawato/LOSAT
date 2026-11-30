@@ -371,10 +371,14 @@ impl TblastnArgs {
         // theirs (probe F04 of line DI-8), and a list error leaves no `-out`, only the error archive
         // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
         let list = match args.database_name() {
-            Some(_) => match args
-                .db_filter
-                .resolve(&settings, "tblastn", &mut *diagnostics)
-            {
+            Some(_) => match args.db_filter.resolve(
+                &settings,
+                "tblastn",
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *diagnostics,
+                    archive.as_ref(),
+                ),
+            ) {
                 Ok(list) => list,
                 Err(error) => {
                     write_run_error_archive(&args, &io, archive.as_ref(), &error);
@@ -1290,9 +1294,14 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args
-        .db_filter
-        .resolve(&settings, "tblastn", &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        "tblastn",
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run_io`); the formatting
     // handler's checks come after it.
     outputs.open_out()?;

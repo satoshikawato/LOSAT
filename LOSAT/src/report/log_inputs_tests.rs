@@ -969,7 +969,8 @@ fn tools_refuse_the_database_files_that_they_read() {
     };
     assert_refused("blastdb_aliastool", &volumes("1"), &["x.00.nin"]);
     assert_allowed("blastdb_aliastool", &volumes("1"), &["x.nal"]);
-    // A volume that opens (a protein one here) is read as a database.
+    // A volume that opens (a protein one here) is read as a database: its index file only, as in
+    // NCBI 2.17.0's run (no header or sequence file is opened for the counts).
     for ext in ["pin", "phr", "psq"] {
         let from = idlist_fixtures().join(format!("g4.{ext}"));
         std::fs::copy(from, dir.join(format!("y.00.{ext}"))).unwrap();
@@ -989,12 +990,12 @@ fn tools_refuse_the_database_files_that_they_read() {
     .iter()
     .map(OsString::from)
     .collect();
-    assert_refused(
+    assert_refused("blastdb_aliastool", &protein_volume, &["y.00.pin"]);
+    assert_allowed(
         "blastdb_aliastool",
         &protein_volume,
-        &["y.00.pin", "y.00.phr", "y.00.psq"],
+        &["y.00.phr", "y.00.psq", "y.pal"],
     );
-    assert_allowed("blastdb_aliastool", &protein_volume, &["y.pal"]);
     assert_refused(
         "blastdb_aliastool",
         &volumes("2"),

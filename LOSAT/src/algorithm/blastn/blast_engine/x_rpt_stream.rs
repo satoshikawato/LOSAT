@@ -336,9 +336,9 @@ impl Stream {
         self.write(outputs, 0, true, |outputs, written| {
             let document = written.sam.expect("the stream holds a SAM document");
             // One format: more are never streamed (`Off::Outputs`).
-            let mut writer = outputs.formats[0].sink.open()?;
+            let mut writer = crate::cli::NcbiOstream::sink(&mut outputs.formats[0].sink)?;
             document.finish(&mut writer)?;
-            writer.flush()?;
+            std::io::Write::flush(&mut writer)?;
             Ok(())
         })
     }

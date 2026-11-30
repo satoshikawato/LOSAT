@@ -403,19 +403,34 @@ fn the_sq_lines_list_each_reference_once_across_calls() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
-// NCBI's formatter inserts each `@SQ` line and each record, then its newline: standard output
-// writes a long document a block at a time as NCBI's stream does (`report::ostream`), not in one
-// write of its whole blocks.
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:404-440
+// NCBI's formatter inserts `@HD` and `@PG` a tag at a time and each `@SQ` line and record whole,
+// then `put`s each line's newline: the stream writes the document where NCBI's does
+// (`report::ostream`), not in one write of its whole blocks.
 #[test]
-fn finish_inserts_each_line_then_its_newline_as_ncbis_formatter_does() {
-    struct Insertions(Vec<Vec<u8>>);
-    impl Write for Insertions {
+fn finish_inserts_each_line_then_puts_its_newline_as_ncbis_formatter_does() {
+    /// NCBI's calls, in order: `Some(bytes)` an insertion, `None` a `put` of a line feed.
+    #[derive(Default)]
+    struct Calls(Vec<Option<Vec<u8>>>);
+    impl std::io::Write for Calls {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.push(bytes.to_vec());
-            Ok(bytes.len())
+            panic!(
+                "a write outside NCBI's operands: {:?}",
+                String::from_utf8_lossy(bytes)
+            );
         }
         fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for Calls {
+        fn insertion(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.0.push(Some(bytes.to_vec()));
+            Ok(())
+        }
+        fn put(&mut self, byte: u8) -> io::Result<()> {
+            assert_eq!(byte, b'\n');
+            self.0.push(None);
             Ok(())
         }
     }
@@ -428,7 +443,8 @@ fn finish_inserts_each_line_then_its_newline_as_ncbis_formatter_does() {
         },
     ];
     let subjects = [subject_seq(0, "Subject_1"), subject_seq(1, "Subject_2")];
-    let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None);
+    let mut document =
+        SamDocument::new(SamSpec::default(), "2.17.0+", Some(b"blastn -x ".to_vec()));
     for index in 0..2 {
         let mut query = query_seq(index, if index == 0 { "Query_1" } else { "Query_2" });
         query.key = index as u64;
@@ -436,26 +452,46 @@ fn finish_inserts_each_line_then_its_newline_as_ncbis_formatter_does() {
             .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
             .unwrap();
     }
-    let mut out = Insertions(Vec::new());
+    let mut out = Calls::default();
     document.finish(&mut out).unwrap();
-    let text = out.0.concat();
-    let records = text
-        .split_inclusive(|&byte| byte == b'\n')
-        .filter(|line| !line.starts_with(b"@"))
-        .count();
-    assert_eq!(records, 4);
-    // `@HD` and `@PG` are NCBI's short pieces; every `@SQ` line and record is its text, then "\n".
-    let listed: Vec<&Vec<u8>> = out
-        .0
+    let piece = |text: &[u8]| Some(text.to_vec());
+    // `@HD`: "@HD\tVN:1.2", the SO and GO tags, '\n' (sam_formatter.cpp:410-414, 359-399).
+    assert_eq!(
+        out.0[..4],
+        [
+            piece(b"@HD\tVN:1.2"),
+            piece(b"\tSO:coordinate"),
+            piece(b"\tGO:reference"),
+            None
+        ]
+    );
+    // Each `@SQ` line, then '\n'.
+    let lines = &out.0[4..];
+    let sq = lines
         .iter()
-        .skip_while(|piece| !piece.starts_with(b"@SQ"))
-        .take_while(|piece| !piece.starts_with(b"@PG"))
-        .collect();
-    assert_eq!(listed.len(), 2 * 2);
-    let body: Vec<&Vec<u8>> = out.0[out.0.len() - 2 * records..].iter().collect();
-    for pair in listed.chunks(2).chain(body.chunks(2)) {
-        assert!(!pair[0].contains(&b'\n') && !pair[0].starts_with(b"@PG"));
-        assert_eq!(pair[1].as_slice(), b"\n");
+        .take_while(|call| call.as_ref().is_none_or(|text| text.starts_with(b"@SQ")))
+        .count();
+    assert_eq!(sq, 2 * 2);
+    // `@PG`: each tag and value an insertion, then '\n' (sam_formatter.cpp:419-434).
+    let pg = [
+        piece(b"@PG\tID:"),
+        piece(b"0"),
+        piece(b"\tVN:"),
+        piece(b"2.17.0+"),
+        piece(b"\tCL:"),
+        piece(b"blastn -x "),
+        piece(b"\tPN:"),
+        piece(b"blastn"),
+        None,
+    ];
+    assert_eq!(lines[sq..sq + pg.len()], pg);
+    // Each record, then '\n' (sam_formatter.cpp:437-439).
+    let records = &lines[sq + pg.len()..];
+    assert_eq!(records.len(), 2 * 4);
+    for pair in lines[..sq].chunks(2).chain(records.chunks(2)) {
+        let text = pair[0].as_ref().expect("a line's text");
+        assert!(!text.is_empty() && !text.contains(&b'\n'));
+        assert_eq!(pair[1], None);
     }
 }
 

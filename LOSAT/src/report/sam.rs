@@ -18,7 +18,9 @@
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
 use std::collections::HashSet;
-use std::io::{self, Write};
+use std::io;
+
+use super::ostream::ReportWrite;
 
 use anyhow::Result;
 
@@ -216,8 +218,8 @@ struct Scratch {
 /// The document of a run.
 pub struct SamDocument {
     spec: SamSpec,
-    /// The `@PG` line without its CL tag and newline: `@PG\tID:0\tVN:<version>`.
-    program: Vec<u8>,
+    /// The `VN` tag of the `@PG` line (`ID:0`): the program's version.
+    version: String,
     /// The `PN` tag of the `@PG` line: the options' program (`blastn`, or `tblastx` for a TBLASTX
     /// strategy that BLASTN's application runs).
     program_name: &'static str,
@@ -239,7 +241,7 @@ impl SamDocument {
     pub fn new(spec: SamSpec, version: &str, command_line: Option<Vec<u8>>) -> Self {
         Self {
             spec,
-            program: format!("@PG\tID:0\tVN:{version}").into_bytes(),
+            version: version.to_string(),
             program_name: "blastn",
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
@@ -643,25 +645,37 @@ impl SamDocument {
     }
 
     /// Writes the document and empties it: nothing when no record was added; else `@HD`, the
-    /// `@SQ` lines, `@PG` and the records. A second call writes nothing.
-    pub fn finish(&mut self, out: &mut dyn Write) -> io::Result<()> {
+    /// `@SQ` lines, `@PG` and the records, each part of a line one insertion of NCBI's and each
+    /// line's newline its `put`. A second call writes nothing.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:359-376, :382-399
+    /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:404-440
+    pub fn finish(&mut self, out: &mut dyn ReportWrite) -> io::Result<()> {
         if self.body.is_empty() {
             return Ok(());
         }
+        out.insertion(b"@HD\tVN:1.2")?;
         if self.spec.subject_as_reference {
-            out.write_all(b"@HD\tVN:1.2\tGO:query\n")?;
+            out.insertion(b"\tGO:query")?;
         } else {
-            out.write_all(b"@HD\tVN:1.2\tSO:coordinate\tGO:reference\n")?;
+            out.insertion(b"\tSO:coordinate")?;
+            out.insertion(b"\tGO:reference")?;
         }
+        out.put(b'\n')?;
         write_lines(out, &std::mem::take(&mut self.sq))?;
-        out.write_all(&self.program)?;
-        if let Some(command_line) = self.command_line.as_deref() {
-            out.write_all(b"\tCL:")?;
-            out.write_all(command_line)?;
+        out.insertion(b"@PG\tID:")?;
+        out.insertion(b"0")?;
+        if !self.version.is_empty() {
+            out.insertion(b"\tVN:")?;
+            out.insertion(self.version.as_bytes())?;
         }
-        out.write_all(b"\tPN:")?;
-        out.write_all(self.program_name.as_bytes())?;
-        out.write_all(b"\n")?;
+        if let Some(command_line) = self.command_line.as_deref() {
+            out.insertion(b"\tCL:")?;
+            out.insertion(command_line)?;
+        }
+        out.insertion(b"\tPN:")?;
+        out.insertion(self.program_name.as_bytes())?;
+        out.put(b'\n')?;
         for block in std::mem::take(&mut self.body.blocks) {
             write_lines(out, &block)?;
         }
@@ -677,14 +691,18 @@ impl SamDocument {
 
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
 /// Inserts `lines`, whole lines, as NCBI's formatter does (`CSAM_Formatter::Flush` inserts each
-/// header line and record, then its newline), so that standard output writes them as NCBI's
-/// stream does (`report::ostream`: lines inserted at once are one write of their whole blocks
-/// where NCBI writes each block as it fills, and a long line, alone, is written as NCBI's is).
-fn write_lines(out: &mut dyn Write, lines: &[u8]) -> io::Result<()> {
+/// header line and record, then `put`s its newline), so that the stream writes them as NCBI's
+/// does (`report::ostream`: lines inserted at once are one write of their whole blocks where
+/// NCBI writes each block as it fills, and a long line, alone, is written as NCBI's is).
+fn write_lines(out: &mut dyn ReportWrite, lines: &[u8]) -> io::Result<()> {
     for line in lines.split_inclusive(|&byte| byte == b'\n') {
-        let (text, newline) = line.split_at(line.len() - usize::from(line.ends_with(b"\n")));
-        out.write_all(text)?;
-        out.write_all(newline)?;
+        match line.strip_suffix(b"\n") {
+            Some(text) => {
+                out.insertion(text)?;
+                out.put(b'\n')?;
+            }
+            None => out.insertion(line)?,
+        }
     }
     Ok(())
 }

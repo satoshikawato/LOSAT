@@ -13,8 +13,6 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
 //! NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:84-135
 
-use std::io::Write;
-
 use anyhow::{Context, Result};
 
 use super::blast_engine::TblastxHsp;
@@ -123,7 +121,7 @@ impl SamLetters for TblastxSamLetters<'_> {
 pub(crate) fn write_tblastx_sam(
     spec: SamSpec,
     command_line: Option<Vec<u8>>,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     hits: &[TblastxHsp],
     queries: &[FastaRecord],
     query_placements: &Placements,

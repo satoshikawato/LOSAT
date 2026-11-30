@@ -75,9 +75,10 @@ impl QueryPssm {
     /// The PSSM of a record whose query is its first `query_len` positions' offsets: psiblast's
     /// and deltablast's rounds 2 and later with `-query_loc`, where the query stays round 1's
     /// range while the PSSM is the whole record's, one row per letter of the record
-    /// (`PsiBlastSetupScoreBlock`: `SPsiBlastScoreMatrixNew(numColumns)`), and the range's
-    /// offset q reads the record's row q (`pssm_search::PsiSearch::from_engine`). Every row is
-    /// kept, as NCBI's matrix holds it.
+    /// (NCBI's `PsiBlastSetupScoreBlock` builds its score matrix with one column per letter of
+    /// the record, psiblast_aux_priv.cpp:130-144), and the range's offset q reads the record's
+    /// row q (`pssm_search::PsiSearch::from_engine`). Every row is kept, as NCBI's matrix holds
+    /// it.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:130-144
     pub(crate) fn of_range(rows: Vec<[i32; BLASTAA_SIZE]>, query_len: usize) -> Self {

@@ -595,11 +595,10 @@ pub trait Encoder {
     fn held(&self) -> &[u8] {
         &[]
     }
-    /// Hands the first `count` bytes of `held` to `sink` and drops them (`Traced` hands on the
-    /// bytes that NCBI's buffer has written to its output). The default hands nothing.
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let _ = (sink, count);
-        Ok(())
+    /// Drops the first `count` bytes of `held`, which `Traced` has handed on (the bytes that
+    /// NCBI's buffer has written to its output). The default holds nothing.
+    fn drop_held(&mut self, count: usize) {
+        let _ = count;
     }
     /// A CHOICE value of the type `type_name` whose variant `name` (position `tag`) is a
     /// SEQUENCE OF VisibleString: the strings of `items` in order. The default is `variant`,
@@ -1208,8 +1207,22 @@ impl<E: Encoder, P> Traced<E, P> {
 
     /// Hands on the bytes of the document up to `target` (bytes from its start).
     /// Each of NCBI's writes of its buffer (`pieces`) is handed on by itself: one insertion of
-    /// NCBI's into the report's stream (`ostream::ReportStream`).
+    /// NCBI's into the report's stream (`ostream::ReportStream`). The encoder drops the bytes
+    /// handed on once, also when a hand-on fails (those of the pieces before it).
     fn hand_to(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
+        let mut done = 0;
+        let handed = self.hand_pieces_to(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// `hand_to`'s hand-ons, which add the bytes of `held` that they hand on to `done`.
+    fn hand_pieces_to(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
         while let Some(piece) = self.pieces().get(self.next_piece.0) {
             let end = self.next_piece.1 + piece.size as u64;
             if end >= target {
@@ -1217,28 +1230,51 @@ impl<E: Encoder, P> Traced<E, P> {
             }
             self.next_piece = (self.next_piece.0 + 1, end);
             if end > self.handed {
-                self.hand_piece(sink, end)?;
+                self.hand_on(sink, end, done)?;
             }
         }
-        self.hand_piece(sink, target)
+        self.hand_on(sink, target, done)
     }
 
     /// Hands on the bytes of the document up to `target`, in one hand-on.
     fn hand_piece(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
+        let mut done = 0;
+        let handed = self.hand_on(sink, target, &mut done);
+        self.drop_handed(done);
+        handed
+    }
+
+    /// One hand-on of the bytes of the document up to `target`: the bytes of `held` after the
+    /// `done` that this call of `hand_to` or `hand_piece` handed on before, which it adds.
+    fn hand_on(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        target: u64,
+        done: &mut usize,
+    ) -> std::io::Result<()> {
         if target > self.handed {
             let count = (target - self.handed) as usize + std::mem::take(&mut self.foreign);
+            let held = &self.inner.held()[*done..];
             // NCBI's buffer never writes more than the encoder holds: a larger count is a model
             // (`out_buffer`) that drifted from the encoder.
             debug_assert!(
-                count <= self.inner.held().len(),
+                count <= held.len(),
                 "Traced hands on {count} bytes of the {} held",
-                self.inner.held().len()
+                held.len()
             );
-            let count = count.min(self.inner.held().len());
-            self.inner.hand_on(sink, count)?;
+            let count = count.min(held.len());
+            sink.write_all(&held[..count])?;
+            *done += count;
             self.handed = target;
         }
         Ok(())
+    }
+
+    /// The encoder drops the `done` bytes that it held and `hand_on` handed on.
+    fn drop_handed(&mut self, done: usize) {
+        if done > 0 {
+            self.inner.drop_held(done);
+        }
     }
 }
 

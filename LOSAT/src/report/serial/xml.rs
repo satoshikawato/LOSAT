@@ -1124,13 +1124,10 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
         &self.out[self.start..]
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let end = self.start + count;
-        sink.write_all(&self.out[self.start..end])?;
-        self.out.drain(self.start..end);
+    fn drop_held(&mut self, count: usize) {
+        self.out.drain(self.start..self.start + count);
         // `replace` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
-        Ok(())
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:193-196

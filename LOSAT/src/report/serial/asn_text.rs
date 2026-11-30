@@ -435,13 +435,10 @@ impl Encoder for AsnTextEncoder<'_> {
         &self.out[self.start..]
     }
 
-    fn hand_on(&mut self, sink: &mut dyn std::io::Write, count: usize) -> std::io::Result<()> {
-        let end = self.start + count;
-        sink.write_all(&self.out[self.start..end])?;
-        self.out.drain(self.start..end);
+    fn drop_held(&mut self, count: usize) {
+        self.out.drain(self.start..self.start + count);
         // `line` counts again from the bytes held (`encoder::Traced` adds those handed on).
         (self.lines_to, self.lines) = (self.start, 0);
-        Ok(())
     }
 
     /// The document's bytes stop where NCBI's stream throws (`encoder::NullElement`): the

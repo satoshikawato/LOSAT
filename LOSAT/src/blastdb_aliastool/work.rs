@@ -205,9 +205,8 @@ fn split_names(text: &[u8]) -> Vec<&[u8]> {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
-// The file's lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`).
-/// `x_GetDbsToAggregate`: the names of `dbs` split at spaces, else the non-empty lines of the
-/// file `file`, as bytes.
+/// `x_GetDbsToAggregate`: the names of `dbs` split at spaces, else the names of the list file
+/// `file` ([`list_file_names`]), as bytes.
 fn names_to_aggregate(
     args: &Args,
     dbs: &str,
@@ -221,12 +220,24 @@ fn names_to_aggregate(
             .collect());
     }
     let bytes = input_file(args, file, stdin)?;
-    Ok(bytes
+    Ok(list_file_names(&bytes)
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:556-564
+// The lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`); a line
+// that is then empty is skipped, and every other line is a name (no comment lines).
+/// The names in the bytes `bytes` of a `-dblist_file` or `-vdblist_file`: its lines that are not
+/// empty once their white space is cut. Also the names that the `-logfile` check counts as the
+/// run's databases (`report::log_inputs`).
+pub(crate) fn list_file_names(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
         .split(|&byte| byte == b'\n')
         .map(truncate_spaces)
         .filter(|line| !line.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect())
+        .collect()
 }
 
 /// Whether the argument `name` has a value (`HasValue`, also the `bool` of `args[name]`).
@@ -237,7 +248,9 @@ fn has(args: &Args, name: &str) -> bool {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:386-517
 // The text GI list given to `-gilist` is converted first to `<out>.<p|n>.gil`, which the alias
 // file names (`ConvertGiFile` with the names: its log line names both files). A `-dblist` is
-// opened by the reader before the alias file is made (`CSeqDBExpert`), a `-dblist_file` is not.
+// opened by the reader before the alias file is made (`CSeqDBExpert`); the databases of a
+// `-dblist_file` are opened only after it is made, when the reader opens the new alias file for
+// its counts (`alias_file::create_alias_file`).
 // `-seqidlist`, `-taxidlist` and `-oid_masks` are ignored with `-dblist` or `-dblist_file`.
 /// `CreateAliasFile`: the alias file that the arguments name, then the VDB names.
 fn create_alias_file(

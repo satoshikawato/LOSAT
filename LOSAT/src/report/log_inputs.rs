@@ -605,6 +605,11 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         }
         if kind == Kind::InputFile {
             push_non_stdin_file(&mut inputs.files, value);
+            if name == "dblist_file" && program == "blastdb_aliastool" {
+                if let Some(dblist) = dblist_file_databases(value) {
+                    inputs.add_db(&dblist);
+                }
+            }
             if name == "archive"
                 && program == "blast_formatter"
                 && !value.is_empty()
@@ -884,6 +889,31 @@ fn run_index(
         return None;
     }
     request.run_index(forced).ok().flatten()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:461-464
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:395-400
+// blastdb_aliastool reads the list after the file of `-logfile` is opened, writes the alias file
+// that names its databases and opens that file for its counts, which opens the databases. They
+// are counted as a `-dblist` naming them: the alias file's `DBLIST`, which the reader splits as it
+// splits a database name, of the type of `-dbtype`.
+/// The databases of `blastdb_aliastool`'s `-dblist_file` `path`, as the `DBLIST` of the alias file
+/// that the run writes and opens (`alias_file::dblist` of the list's names,
+/// `blastdb_aliastool::list_file_names`). Only a regular file is read, which a second reading
+/// finds as the run does: the standard input (`-`), a pipe or a device is read once, by the run,
+/// and adds nothing here; so does a file that does not open.
+fn dblist_file_databases(path: &OsStr) -> Option<OsString> {
+    if path.is_empty() || path == "-" {
+        return None;
+    }
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let names = crate::blastdb_aliastool::list_file_names(&bytes);
+    Some(crate::utils::os_bytes::os_string_from_bytes(
+        crate::writedb::alias_file::dblist(&names),
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879

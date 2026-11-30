@@ -11,6 +11,8 @@
 
 mod work;
 
+pub(crate) use work::list_file_names;
+
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;

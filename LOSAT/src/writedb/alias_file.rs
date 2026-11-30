@@ -114,6 +114,18 @@ fn totals(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:381-384
+/// The value of the `DBLIST` that the alias file of `databases` writes (`s_CreateAliasFilePriv`):
+/// each name in double quotes, then a space. The reader splits it as it splits a database name
+/// (`SeqDB_SplitQuoted`), so a name with a space stays one name.
+pub(crate) fn dblist(databases: &[&[u8]]) -> Vec<u8> {
+    let mut value = Vec::new();
+    for name in databases {
+        value.extend_from_slice(&[b"\"".as_slice(), name, b"\" "].concat());
+    }
+    value
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:358-414
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:284-328
 // The file is written before the reader opens it by `file_name` (a name with a space is several
@@ -140,9 +152,7 @@ pub(crate) fn create_alias_file(
         text.extend_from_slice(&[b"TITLE ".as_slice(), title, b"\n"].concat());
     }
     text.extend_from_slice(b"DBLIST ");
-    for name in databases {
-        text.extend_from_slice(&[b"\"".as_slice(), name, b"\" "].concat());
-    }
+    text.extend_from_slice(&dblist(databases));
     text.push(b'\n');
     if !list_file.is_empty() {
         text.extend_from_slice(&[filter.key().as_bytes(), b" ", list_file, b"\n"].concat());

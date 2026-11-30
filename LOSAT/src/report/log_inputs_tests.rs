@@ -846,6 +846,43 @@ fn tools_refuse_the_database_files_that_they_read() {
     );
     let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
     assert_refused("blastdb_aliastool", &typed, &["m.nal", "v.nin"]);
+    // `-dblist_file` names them one a line (the white space around a name and the blank lines do
+    // not count): the run opens them as a `-dblist`, once the alias file that names them, each one
+    // in quotes, is made. Standard input names none here.
+    let list = dir.join("list.txt");
+    let listed = |list: &std::path::Path, dbtype: &[&str]| {
+        aliastool("-dblist_file", list, &[&out[..], dbtype].concat())
+    };
+    std::fs::write(&list, format!("\n \t{}\r\n\n", nucl.display())).unwrap();
+    let nucl_list = listed(&list, &["-dbtype", "nucl"]);
+    assert_refused(
+        "blastdb_aliastool",
+        &nucl_list,
+        &["list.txt", "m.nal", "v.nin"],
+    );
+    for name in sequences.iter().chain(&non_sequences) {
+        let log = dir.join(name);
+        assert_eq!(
+            refused("blastdb_aliastool", &nucl_list, &log),
+            refused("blastdb_aliastool", &typed, &log),
+            "-dblist_file as -dblist: {name}"
+        );
+    }
+    assert_allowed(
+        "blastdb_aliastool",
+        &listed(&list, &[]),
+        &["m.nal", "v.nin"],
+    );
+    let stdin = listed(std::path::Path::new("-"), &["-dbtype", "nucl"]);
+    assert_allowed("blastdb_aliastool", &stdin, &["m.nal", "v.nin"]);
+    write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
+    let spaced = dir.join("s p");
+    std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();
+    assert_refused(
+        "blastdb_aliastool",
+        &listed(&list, &[]),
+        &["w.pin", "s p.pin"],
+    );
     let seqid = |db: &std::path::Path, dbtype: &[&str]| {
         aliastool(
             "-seqid_db",

@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.140
+- Version: 1.142
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1175,7 +1175,13 @@
   2026-10-07; first 1.127, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136,
   then 1.138 at the merge of dev ffbb688c88 that brought line RG item d18once's 1.137,
   then 1.139 at the merge of dev c31d13f24a that brought line RG item O-2's 1.138,
-  then 1.140 at the merge of dev 9d5b0bacdd that brought line RG-D2 item i64's 1.139)
+  then 1.140 at the merge of dev 9d5b0bacdd that brought line RG-D2 item i64's 1.139);
+  1.142 2026-11-30 (a token of an alias file's `SEQIDLIST` that NCBI's text reader drops, of 1.85,
+  is no longer an explicit rejection: NCBI's result is deterministic, and LOSAT reproduces it,
+  rule 2, over version 4 and version 5 databases in every tool that opens such a database; the
+  rejection of 1.85 is withdrawn (the Owner's answer 「Q-D1c-R2=A」 let it stay and did not require
+  it); line RG-F3 item O-4, decision O4-18-1, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07; numbered after dev's 1.141)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -2866,6 +2872,26 @@ file would differ, and NCBI's programs still could not open the database).
   NCBI's output (BLASTP, PSIBLAST, BLASTX, TBLASTN; line RG item D1c-1c, rows `db.il.*.lr*`,
   `db.il.*.ls*`).
 
+- A token of an alias file's `SEQIDLIST` that NCBI's text reader drops (a token of form feeds and
+  vertical tabs alone), over a version 4 or a version 5 database: NCBI writes `WARNING:  <token>
+  is not a valid seqid string.` to its standard error with a plain `cerr`, drops the token and
+  filters by the list's other ids (`SeqDB_ReadMemorySeqIdList`, seqdbcommon.cpp:1314-1318). It
+  writes the line each time one of its database objects builds that alias's OID list: at the
+  object's open where the alias file gives no `NSEQ` and `LENGTH`, otherwise at the object's first
+  use of the list (a search's first request of OIDs, the first read of a subject, a Seq-id
+  look-up), and not at all where the object never uses it. The lines stay out of the BLAST
+  archive's messages (`-outfmt 11`). Version 1.85 made this an explicit rejection (line RG item
+  D1c-1; rule 2, kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22 22:4x JST);
+  version 1.142 reproduces it, NCBI's lines at NCBI's places and in NCBI's count, in every tool
+  that opens such a database: the search programs at every output format (BLAST XML with `-db`
+  writes the database's lines again before each query's report), rpsblast, rpstblastn and
+  deltablast, blastdbcmd, blast_formatter, blastdbcheck, blastdb_aliastool, makeblastdb
+  `-input_type blastdb`, dustmasker, segmasker and windowmasker `-infmt blastdb`, and makembindex
+  (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4, 2026-11-30; rows `db.aff.*`,
+  blast_formatter `aff_*`, blastdbcmd A513 to A520). A list that two volumes or more translate,
+  with an id that a second simplification changes, is read in NCBI's order: the ids simplified
+  again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
+
 - TBLASTX, an ungapped extension that reaches the end of its query frame (version 1.40,
   2026-11-17, line RG item X2c, Owner-delegated): `s_BlastAaExtendLeft` and
   `s_BlastAaExtendRight` count the letters of the query batch, not of the frame (`n = MIN(s_off,
@@ -4442,16 +4468,6 @@ file would differ, and NCBI's programs still could not open the database).
   allocator, not of its reader, refused as the reads past an OID list file's page above. Inside the array's last byte the
   clearing is harmless and no OID is kept (probe D1a_Q, case A237). LOSAT refuses where the list is
   first used (cases A238 and A241 of `blastdbcmd_alias_keys.rs`, `alias::OidSet::clears_outside`).
-
-- An alias file's `SEQIDLIST` over a version 4 database (version 1.85, 2026-11-22, line RG item
-  D1c-1; rule 2, the rejection kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22
-  22:4x JST), in a shape whose
-  NCBI result is deterministic but has no known use: a token of the list that NCBI warns about and
-  drops (a token of form feeds and vertical tabs alone: `WARNING:  <token> is not a valid seqid
-  string.` when NCBI reads the list, at its constructor's scan or at the search's first read under
-  `NSEQ` and `LENGTH`). LOSAT refuses (exit 1) where NCBI reads the list. A list that two volumes
-  or more translate, with an id that a second simplification changes, is read in NCBI's order:
-  the ids simplified again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
 
 - `losat blastn -use_index true` of a megablast search (version 1.65, 2026-11-21, line RG item
   D5b-1, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07), where NCBI's

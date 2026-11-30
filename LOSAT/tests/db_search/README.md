@@ -3159,3 +3159,9 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+Rows `db.xo.bp.*` (line RG series D, item bp-SF1 review L2, `blastp.xo.tsv`): `xonly/q_x1.faa` (one X-only query of 58 letters)
+and `xonly/q_x1_hba.faa` (that query, then hba, in one batch; `-max_target_seqs 2`) against `taxfilter/tfp` and, as a subject set,
+`taxfilter/tfp.faa`, with and without `-searchsp 1000000`, in outfmt 0, 5, 7, 11 and 16 (NCBI 2.17.0 `-num_threads 1`): the
+context that is not valid keeps the options' space and a length adjustment of 0 (`blast_setup.c:778-848`); the rows that
+fit `Int8` complement the `l55` rows, where the same context's valid-style space overflowed.

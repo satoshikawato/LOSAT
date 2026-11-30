@@ -150,10 +150,7 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
         Ok(text) => return crate::blastinput::app::engine_error(text.0),
         Err(error) => error,
     };
-    match error.downcast::<PreliminaryReadError>() {
-        Ok(read) => crate::blastinput::app::engine_error(read.as_bytes()),
-        Err(error) => error,
-    }
+    crate::algorithm::common::database::batch_read_error(error)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-982 (cited at

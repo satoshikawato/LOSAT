@@ -8377,7 +8377,8 @@ fn blastn_query_scopes(
     })
 }
 
-/// The batch of the input records `input` (`batch`, from `queries`) added to the run's scopes of
+/// The batch of the input records `input` (`batch`, from `queries`; its searched queries
+/// `searched`, the loop's) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
 /// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
 /// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item
@@ -8394,17 +8395,16 @@ fn add_batch_to_scopes<'a>(
     batch: &mut x_query_stream::BatchRecords<'a>,
     kept: &mut x_query_stream::Kept,
     query_input: &QueryInput,
-    input: std::ops::Range<usize>,
+    (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
     request: bool,
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
-    use crate::blastinput::query_batch::ScopeRefusal;
+    use crate::blastinput::query_batch::{QueryScopes, ScopeRefusal};
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
-    let searched = query_input.searched_in(input.clone());
     if let Err(refusal) = scopes.add_batch(
         batch.input(),
         &query_input.skipped[input.clone()],
@@ -8431,11 +8431,14 @@ fn add_batch_to_scopes<'a>(
         }
         return (Some(refusal), Vec::new());
     }
-    let repeat = |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
-    if !searched.clone().any(|query| repeat(query).is_some()) {
+    // (Two searches of the run's repeats, none in a run without repeated ids: no work by query.)
+    if QueryScopes::repeats_in(Some(&*scopes), searched.clone()).is_empty() {
         return (None, Vec::new());
     }
-    let repeats: Vec<_> = searched.clone().map(repeat).collect();
+    let repeats: Vec<_> = searched
+        .clone()
+        .map(|query| QueryScopes::repeat(Some(&*scopes), query))
+        .collect();
     match queries.repeat_views(
         batch,
         &repeats,
@@ -8816,7 +8819,7 @@ fn run_in_pool(
             &mut batch_records,
             &mut kept,
             query_input,
-            input_start..input_end,
+            (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
         if let Some(refusal) = scope_refusal.take_if(|refusal| {

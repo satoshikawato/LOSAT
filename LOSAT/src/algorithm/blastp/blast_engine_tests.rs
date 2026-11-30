@@ -2774,7 +2774,7 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
             &outputs,
             10000,
         )
-        .map(|(_, blocks)| blocks.len())
+        .map(|(_, blocks, _)| blocks.len())
     };
     for args in [&searchsp, &old_fsc, &gumbel] {
         assert!(plan(args, &counts).is_some_and(|blocks| blocks > 1));

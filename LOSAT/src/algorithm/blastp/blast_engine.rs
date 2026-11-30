@@ -6412,6 +6412,42 @@ fn psiblast_stop_at_invalid_query(
     batches
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
+/// The queries of `search` as NCBI's set-up of their batches (`batches`) holds them (line RG-KB
+/// item 7d): where a query of a batch that NCBI searches reads past its earlier record (`views`,
+/// NCBI's view of the records, `query_batch::repeat_views`; `None` in a run without such a query:
+/// all is returned as it is), the records, the searched queries cut from them again with
+/// `-query_loc`, and the input whose repeats count their earlier records' letters as the reader's
+/// batches do (`query_batch::repeat_counted_input`).
+fn repeat_view_queries<'r>(
+    args: &ResolvedBlastpArgs,
+    batches: &crate::blastinput::query_batch::QueryBatches,
+    views: Option<&'r [FastaRecord]>,
+    (query_records, searched_queries): (&'r [FastaRecord], std::borrow::Cow<'r, [FastaRecord]>),
+    query_input: seq_range::QueryInput,
+) -> (
+    &'r [FastaRecord],
+    std::borrow::Cow<'r, [FastaRecord]>,
+    seq_range::QueryInput,
+) {
+    let searched_queries = match (views, args.query_range.as_ref()) {
+        (None, _) => searched_queries,
+        (Some(views), Some(range)) => {
+            std::borrow::Cow::Owned(seq_range::cut_queries(views, range).records)
+        }
+        (Some(views), None) => std::borrow::Cow::Borrowed(views),
+    };
+    let query_input = crate::blastinput::query_batch::repeat_counted_input(
+        batches.query_scopes.as_ref(),
+        query_input,
+    );
+    (
+        views.unwrap_or(query_records),
+        searched_queries,
+        query_input,
+    )
+}
+
 /// The stops of the query batches of LOSAT's refusals of two queries of one scope with one id
 /// (`QueryBatches::resolve_refusals`), in the one form of every program
 /// (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): NCBI's error of the
@@ -6844,24 +6880,18 @@ fn search(
     );
     // A query whose set-up NCBI reads past its earlier record in a batch that it searches is an
     // invalid query of the earlier record's title: the run searches and reports NCBI's view of the
-    // records (`query_batch::repeat_views`; line RG-KB item 7d).
-    let repeat_records = crate::blastinput::query_batch::repeat_views(
+    // records (`query_batch::repeat_views`, `repeat_view_queries`; line RG-KB item 7d).
+    let views = crate::blastinput::query_batch::repeat_views(
         batches.query_scopes.as_ref(),
         query_records,
         |query| query_input.ordinal(query),
         false,
     );
-    let query_records: &[FastaRecord] = repeat_records.as_deref().unwrap_or(query_records);
-    let searched_queries = match (&repeat_records, args.query_range.as_ref()) {
-        (None, _) => searched_queries,
-        (Some(_), Some(range)) => {
-            std::borrow::Cow::Owned(seq_range::cut_queries(query_records, range).records)
-        }
-        (Some(_), None) => std::borrow::Cow::Borrowed(query_records),
-    };
-    // The batches after the reading are the reader's: a repeat counts its earlier record's letters.
-    let query_input = crate::blastinput::query_batch::repeat_counted_input(
-        batches.query_scopes.as_ref(),
+    let (query_records, searched_queries, query_input) = repeat_view_queries(
+        &args,
+        &batches,
+        views.as_deref(),
+        (query_records, searched_queries),
         query_input,
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
@@ -7118,7 +7148,7 @@ fn search(
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
     }
-    if let Some((x_kinds, blocks)) = x_plan {
+    if let Some((x_kinds, blocks, x_batches)) = x_plan {
         use super::x_query_blocks::{XBlockReport, XBlockSink, XOffsetObserver};
         let reader_warnings = &batches.warnings;
         let ReportOutputs {
@@ -7305,9 +7335,9 @@ fn search(
                 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): each block's search builds the next block's lookup
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
-                // A block's part of the search's input: its repeats count their earlier records'
-                // letters as the reader's batches do (`x_block_input`, as `PrelimOnly::Block`'s).
-                let x_batches = query_input.batches(batch_size);
+                // A block's part of the search's input (`x_block_input` of the plan's batches, as
+                // `PrelimOnly::Block`'s): its repeats count their earlier records' letters as the
+                // reader's batches do.
                 let x_input = |block: &std::ops::Range<usize>| {
                     query_input.slice(x_block_input(&x_batches, block))
                 };
@@ -7629,8 +7659,9 @@ fn x_bp_encode_block_subjects(
     ))
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of the block search, or `None` for the search of all
-// queries. The block search is taken only where the blocks' reports written one after the other
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of the block search (with the batches of the input
+// they are cut from, whose input records each block's search takes: `x_block_input`), or `None`
+// for the search of all queries. The block search is taken only where the blocks' reports written one after the other
 // are the report of the search of all queries: tabular format 6, outfmt 0, 7, 8, 9, 12, 5 or 13 to
 // 16 (`x_query_blocks.rs`; the kind of report of each output is returned with the blocks), also
 // several outputs, the hit records and an observer (`run_local`, ABI v2 of the Web build) where
@@ -7666,6 +7697,7 @@ fn x_query_block_plan(
 ) -> Option<(
     Vec<super::x_query_blocks::XBlockReport>,
     Vec<std::ops::Range<usize>>,
+    Vec<seq_range::RangedBatch>,
 )> {
     use super::x_query_blocks::XBlockReport;
     super::x_query_blocks::x_bp_qblock()?;
@@ -7862,8 +7894,11 @@ fn x_query_block_plan(
     }
     let query_batches = query_input.batches(batch_size);
     let blocks = x_batch_blocks(args, queries, &query_batches)?;
-    x_block_search_refuses_nothing(args, queries, &query_batches, &lengths)
-        .then_some((kinds, blocks))
+    x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
+        kinds,
+        blocks,
+        query_batches,
+    ))
 }
 
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.

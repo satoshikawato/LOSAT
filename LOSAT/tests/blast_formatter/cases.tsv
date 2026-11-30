@@ -1046,10 +1046,16 @@ pw0_ptn	-archive in/ptn.asn
 pw0_ptn_html	-archive in/ptn.asn -html
 pw0_ptn_subj	-archive in/ptn_subj.asn
 qa1_ptn_subj	-archive in/ptn_subj.asn -outfmt 1
-# Rows from pw0_mix_n_tx on (line RG item F3 PR 4c, agent 4C8 of ad-RG-F3-22, 2026-11-30): in/mix_n_tx.asn (a blastn archive, then a tblastx archive read as blastn's) at outfmt 0, -sorthits 1, outfmt 3 -html: NCBI writes the second object's prolog and its first query's lines and stops at the description table's conversion of a Std-seg Seq-align (CreateDensegFromStdseg); with -num_descriptions 0 the alignment display converts it (refused_pw_mix_n_tx_nodesc, refused by name). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c8/fix4c8.py (4C5's fix4c.py with these rows), every NCBI run under unshare -rn, twice with identical bytes.
+# Rows from pw0_mix_n_tx on (line RG item F3 PR 4c, agent 4C8 of ad-RG-F3-22, 2026-11-30): in/mix_n_tx.asn (a blastn archive, then a tblastx archive read as blastn's) at outfmt 0, -sorthits 1, outfmt 3 -html: NCBI writes the second object's prolog and its first query's lines and stops at the description table's conversion of a Std-seg Seq-align (CreateDensegFromStdseg); with -num_descriptions 0 the alignment display converts it (row pw0_mix_n_tx_nodesc). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c8/fix4c8.py (4C5's fix4c.py with these rows), every NCBI run under unshare -rn, twice with identical bytes.
 pw0_mix_n_tx	-archive in/mix_n_tx.asn
 pw0_mix_n_tx_sorthits	-archive in/mix_n_tx.asn -sorthits 1
 qa3_mix_n_tx_html	-archive in/mix_n_tx.asn -outfmt 3 -html
-refused_pw_mix_n_tx_nodesc	-archive in/mix_n_tx.asn -num_descriptions 0
+pw0_mix_n_tx_nodesc	-archive in/mix_n_tx.asn -num_descriptions 0
+# Rows from pw0_x1_nd1 on (line RG item F3 PR 4c, agent 4C11 of ad-RG-F3-23, 2026-11-30): in/x1_n_tx.asn and in/x2_n_tx.asn are in/mix_n_tx.asn with its tblastx object's Seq-aligns of Query_1 and Subject_1 cut to the first Std-seg (x1: it converts) or to that Std-seg followed by the original (x2: one subject, two Seq-aligns, the second does not convert). NCBI converts a Seq-align past the description table where its alignment display reaches it: x1 with -num_descriptions 1 shows the first subject's alignment whole, then stops at the second subject's conversion (plain, with -html before the first alignment, -outfmt 1 after the table); with -num_alignments 1 too the second subject is never converted and the next query's report goes on; x2 with -num_descriptions 0 shows the first HSP, then stops at the second. NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, under unshare -rn, twice with identical bytes.
+pw0_x1_nd1	-archive in/x1_n_tx.asn -num_descriptions 1
+qa1_x1_nd1	-archive in/x1_n_tx.asn -num_descriptions 1 -outfmt 1
+pw0_x2_nd0	-archive in/x2_n_tx.asn -num_descriptions 0
+pw0_x1_nd1_html	-archive in/x1_n_tx.asn -num_descriptions 1 -html
+pw0_x1_nd1_na1	-archive in/x1_n_tx.asn -num_descriptions 1 -num_alignments 1
 # Row qa1_bx_multi_mask (line RG item F3 PR 4c, agent 4C9 of ad-RG-F3-22, 2026-11-30): in/bx_multi_mask.asn = blastx -query (two pieces of MelaMJNV, 26001-31000 and 56001-61600: bx_multi.fna of the line's comparison set) -subject (its bx_s.faa's records 6 and 21) -outfmt 11, the official release build of NCBI BLAST+ 2.17.0 on the local machine under unshare -rn: the second query's query-anchored rows show its own SEG masks (a writer without a query range read the first query's). Frozen by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, twice with identical bytes.
 qa1_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 1

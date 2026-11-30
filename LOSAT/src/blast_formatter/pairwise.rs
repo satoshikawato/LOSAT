@@ -160,6 +160,16 @@ pub(super) struct PairwiseInputs<'a> {
 struct PlannedQuery<'a> {
     aligns: Vec<(ReadAlign<'a>, u32)>,
     runs: Vec<u32>,
+    /// The first Std-seg Seq-align, past the description table and among the alignments shown,
+    /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
+    /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
+    /// from it on are never converted (`PairwiseEdge::Unconverted`).
+    end: Option<(usize, crate::ncbi_exception::NcbiException)>,
+    /// The first subject (`s_idx`) whose Seq-aligns no part of the report reads (past both
+    /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those that
+    /// does not convert is never converted (`PairwiseEdge::Unconverted`), where it is read
+    /// otherwise.
+    unread_from: usize,
 }
 
 /// The values of one source as the writers read them (by source index).
@@ -311,6 +321,7 @@ pub(super) fn print_object(
         let mut unconverted: Option<Stop> = None;
         let mut sorted_unconverted: Option<Stop> = None;
         let mut sorted_mixed = false;
+        let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         for align in all {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -378,6 +389,23 @@ pub(super) fn print_object(
                     Err(ReadStop::Stop(stop)) => unconverted = Some(stop),
                     Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
                 }
+            } else if !sort.sorts()
+                && end.is_none()
+                && unconverted.is_none()
+                && s_idx < formatting.counts.num_alignments
+                && align.variant() == "std"
+            {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+                // Past the description table, the alignment display converts each Seq-align
+                // as it reaches it: the first that throws ends the report there, the later ones
+                // are never converted. A stop of another kind is `validate_object_hits`'s.
+                if let Err(ReadStop::Stop(Stop::Exception(exception))) =
+                    align.dense_seg(translated == Some(Translated::Tblastx))
+                {
+                    if !super::archive::is_serial_exception(&exception) {
+                        end = Some((aligns.len(), exception));
+                    }
+                }
             }
             aligns.push((align, s_idx as u32));
         }
@@ -394,7 +422,25 @@ pub(super) fn print_object(
             stopped = Some((q, super::archive::stop_error(stop)));
             break 'queries;
         }
-        planned.push(PlannedQuery { aligns, runs });
+        let unread_from = if sort.sorts() {
+            usize::MAX
+        } else {
+            formatting
+                .counts
+                .num_descriptions
+                .max(formatting.counts.num_alignments)
+        };
+        let ended = end.is_some();
+        planned.push(PlannedQuery {
+            aligns,
+            runs,
+            end,
+            unread_from,
+        });
+        // NCBI's display throws in this query's report: no later query's is made.
+        if ended {
+            break 'queries;
+        }
     }
 
     // The values of each source as the writers show them, checked as the search programs check
@@ -857,6 +903,9 @@ pub(super) fn print_object(
             );
         }
 
+        // The alignment display's exception at the query's first Seq-align that does not convert
+        // (`PlannedQuery::end`); the query's report ends there.
+        config.unconverted = pq.end.as_ref().map(|(_, exception)| exception.clone());
         build_query_hits(
             q,
             pq,
@@ -1287,24 +1336,34 @@ fn validate_object_hits<'r>(
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
-        for (align, s_idx) in &pq.aligns {
+        for (i, (align, s_idx)) in pq.aligns.iter().enumerate() {
+            // The Seq-aligns from the first that does not convert are never converted.
+            if pq.end.as_ref().is_some_and(|(end, _)| i >= *end) {
+                break;
+            }
             let source_at = pq.runs[*s_idx as usize] as usize;
             let source = &sources[source_at];
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2001-2009
             // A Std-seg conversion that throws here is past the description table
-            // (`print_object`'s plan stops at those the table reads): the alignment display's.
-            let ds = align
-                .dense_seg(translated == Some(Translated::Tblastx))
-                .map_err(|stop| match stop {
-                    ReadStop::Stop(Stop::Exception(_)) if align.variant() == "std" => refused(
+            // (`print_object`'s plan stops at those the table reads and at the first that the
+            // alignments shown read): one of a subject that no part of the report reads is
+            // never converted, under a sort it is the sort's or the display's.
+            let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
+                Ok(ds) => ds,
+                Err(ReadStop::Stop(Stop::Exception(_))) if *s_idx as usize >= pq.unread_from => {
+                    continue
+                }
+                Err(ReadStop::Stop(Stop::Exception(_))) if align.variant() == "std" => {
+                    return Err(refused(
                         "a Std-seg Seq-align that NCBI BLAST+ cannot convert to a Dense-seg past \
                          the Seq-aligns of the description table, which NCBI BLAST+'s alignment \
                          display reads",
-                    ),
-                    other => read_stop(other),
-                })?;
+                    ))
+                }
+                Err(other) => return Err(read_stop(other)),
+            };
             let range = row_extent(&ds, 1);
             check_read((0, q))?;
             match *source {
@@ -1443,12 +1502,9 @@ fn build_query_hits<'r>(
     out.clear();
     out.reserve(pq.aligns.len());
     let query_length = usize::try_from(queries[q].length).unwrap_or(0);
-    for (align, s_idx) in &pq.aligns {
+    for (i, (align, s_idx)) in pq.aligns.iter().enumerate() {
         let source_at = pq.runs[*s_idx as usize] as usize;
         let source = &sources[source_at];
-        let ds = align
-            .dense_seg(translated == Some(Translated::Tblastx))
-            .map_err(read_stop)?;
         let context = HitContext {
             nucleotide,
             matrix,
@@ -1456,6 +1512,19 @@ fn build_query_hits<'r>(
             subject_length: shown[source_at].length,
             title: &shown[source_at].title,
             translated,
+        };
+        // The Seq-aligns that the report never converts (`PlannedQuery::end`, `unread_from`).
+        if pq.end.as_ref().is_some_and(|(end, _)| i >= *end) {
+            out.push(unconverted_hit(q as u32, *s_idx, &context));
+            continue;
+        }
+        let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
+            Ok(ds) => ds,
+            Err(ReadStop::Stop(Stop::Exception(_))) if *s_idx as usize >= pq.unread_from => {
+                out.push(unconverted_hit(q as u32, *s_idx, &context));
+                continue;
+            }
+            Err(other) => return Err(read_stop(other)),
         };
         let hit = if with_rows {
             let range = row_extent(&ds, 1);
@@ -2353,6 +2422,42 @@ fn hsp_core<'s>(
         query_frame,
         frames,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+/// The hit of a Std-seg Seq-align that the report never converts (`PairwiseEdge::Unconverted`):
+/// its query and subject only; no part of the report reads anything else of it.
+fn unconverted_hit(q_idx: u32, s_idx: u32, context: &HitContext<'_>) -> PairwiseHit {
+    let hit = Hit {
+        identity: 0.0,
+        length: 0,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 0,
+        q_end: 0,
+        s_start: 0,
+        s_end: 0,
+        e_value: 0.0,
+        bit_score: 0.0,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: context.query_length,
+        q_idx,
+        s_idx,
+        raw_score: 0,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 0,
+    };
+    let mut placeholder = PairwiseHit::from(hit);
+    placeholder.subject_length = Some(context.subject_length);
+    placeholder.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
+    placeholder.edge = PairwiseEdge::Unconverted;
+    placeholder
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848

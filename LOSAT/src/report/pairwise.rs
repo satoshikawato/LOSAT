@@ -4350,6 +4350,20 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         thrown_load(self.loads, self.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_ref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -5633,6 +5647,23 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_ref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config.unconverted.is_some().then(|| {
+            subject_alignment_id_texts(
+                &self.report.parsed_subjects,
+                self.report.subject_oids.as_deref(),
+                s_idx,
+            )
+        })
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -6337,6 +6368,20 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_ref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
+    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
+    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
+        self.config
+            .unconverted
+            .is_some()
+            .then(|| subject_alignment_id_texts(&self.report.parsed_subjects, None, s_idx))
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -6747,6 +6792,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         thrown_load(self.loads, self.parsed_subjects, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_ref()
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -6801,7 +6850,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     // Only reports carrying a NULLB Dense-seg / CAlnVec throw edge (`has_nullb_denseg_edge`) can
     // throw in `subject_densegs`, so ordinary reports skip allocating Seq-id texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.has_nullb_denseg_edge
+        (self.has_nullb_denseg_edge || self.config.unconverted.is_some())
             .then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
     }
 
@@ -7295,6 +7344,10 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         thrown_load(self.loads, parsed, s_idx)
     }
 
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.config.unconverted.as_ref()
+    }
+
     fn view(&self) -> PairwiseView {
         self.config.view
     }
@@ -7327,7 +7380,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // Only `-subject`'s Dense-segs throw (`remaps`, the test of `subject_densegs`), so a `-db`
     // report gives no texts and makes none: where `subject_densegs` throws, this gives texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.remaps()
+        (self.remaps() || self.config.unconverted.is_some())
             .then(|| subject_alignment_id_texts(self.records_parsed, None, s_idx))
     }
 

@@ -666,6 +666,16 @@ pub(crate) trait QuerySections: Sync {
         None
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+    /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) that the
+    /// alignment display throws at the first of the query's HSPs marked
+    /// `PairwiseEdge::Unconverted` (`unconverted_at`), where `blast_formatter` read a Std-seg
+    /// Seq-align that NCBI cannot convert and that the description table does not read;
+    /// `None` by default (every HSP converts).
+    fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        None
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2002-2009
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1824
     /// NCBI's Dense-segs of the Std-segs of aligned subject `s_idx`'s HSPs (`group`), made before
@@ -734,7 +744,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
     pool: Option<&SearchPool<'_>>,
 ) -> io::Result<()> {
     let written = match pool {
-        Some(pool) if probe.is_none() => {
+        Some(pool) if probe.is_none() && sections.unconverted().is_none() => {
             crate::utils::xreach::x_reach!("LOSAT_X_PAIRWISEPAR", true);
             write_parallel(
                 writer,
@@ -815,6 +825,35 @@ pub(super) fn end_here(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
+/// Where the alignment display throws the conversion of the query's HSPs that NCBI cannot
+/// convert (`QuerySections::unconverted`) at aligned subject `s_idx` of `group`: the position of
+/// its first HSP marked `PairwiseEdge::Unconverted` (the HSPs before it convert and are shown
+/// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
+/// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
+/// and before its alignment.
+fn unconverted_at<'s, S: QuerySections>(
+    sections: &'s S,
+    group: &QueryGroup<'_>,
+    s_idx: u32,
+) -> Option<(usize, &'s crate::ncbi_exception::NcbiException)> {
+    let exception = sections.unconverted()?;
+    let at = group.subject_hits[&s_idx]
+        .iter()
+        .position(|hit| hit.edge == super::pairwise::PairwiseEdge::Unconverted)?;
+    Some((at, exception))
+}
+
+/// The end of the run at an unconverted HSP: the writer's flushed text, then the exception.
+fn unconverted_end<W: ReportWrite>(
+    writer: &mut W,
+    exception: &crate::ncbi_exception::NcbiException,
+) -> io::Result<()> {
+    writer.flush()?;
+    Err(exception.clone().into_io_error())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881-1885
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1907-1914
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1921-1934
@@ -885,6 +924,9 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
             continue;
         }
         sections.subject_densegs(writer, group, s_idx)?;
+        if let Some((_, exception)) = unconverted_at(sections, group, s_idx) {
+            return unconverted_end(writer, exception);
+        }
         last = texts;
     }
     Ok(())
@@ -987,6 +1029,9 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                             &mut place,
                         )?;
                         sections.subject_densegs(writer, group, s_idx)?;
+                        if let Some((_, exception)) = unconverted_at(sections, group, s_idx) {
+                            return unconverted_end(writer, exception);
+                        }
                     }
                     display.enter(writer)?;
                     sections.alignments(writer, q_idx, group)?;
@@ -998,6 +1043,15 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                 for (position, &s_idx) in
                     group.aligned(sections.num_alignments()).iter().enumerate()
                 {
+                    // NCBI converts each HSP's Seq-align as it reaches it: an HSP that does not
+                    // convert ends the run before its subject's load, or, for the first
+                    // alignment's subject, which `GetDbType` has loaded, after it.
+                    let unconverted = unconverted_at(sections, group, s_idx);
+                    if let Some((0, exception)) = unconverted {
+                        if position > 0 {
+                            return unconverted_end(writer, exception);
+                        }
+                    }
                     alignment_start(
                         sections,
                         group,
@@ -1009,14 +1063,20 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                     )?;
                     display.enter(writer)?;
                     let hsps = group.subject_hits[&s_idx].len();
-                    sections.subject(
-                        writer,
-                        probe.as_deref_mut(),
-                        group,
-                        s_idx,
-                        0..hsps,
-                        &mut place,
-                    )?;
+                    let shown = unconverted.map_or(hsps, |(at, _)| at);
+                    if shown > 0 {
+                        sections.subject(
+                            writer,
+                            probe.as_deref_mut(),
+                            group,
+                            s_idx,
+                            0..shown,
+                            &mut place,
+                        )?;
+                    }
+                    if let Some((_, exception)) = unconverted {
+                        return unconverted_end(writer, exception);
+                    }
                 }
             }
             display.leave(writer)?;

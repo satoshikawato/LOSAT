@@ -697,17 +697,6 @@ const REFUSED_ROWS: [RefusedRow; 26] = [
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
     },
-    // A Std-seg Seq-align that CreateDensegFromStdseg rejects, read past the description table
-    // (-num_descriptions 0): NCBI's alignment display stops at it after the query's lines; LOSAT
-    // stops so only where the description table reads it (rows pw0_mix_n_tx and on).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_pw_mix_n_tx_nodesc",
-        kind: "NotCovered",
-        ncbi_status: 255,
-        ncbi_err: "Inconsistent strands!",
-        losat_err: "past the Seq-aligns of the description table",
-    },
     // The same two refusals of the database and of a Fatal message with `-outfmt 11`.
     RefusedRow {
         program: "blast_formatter",

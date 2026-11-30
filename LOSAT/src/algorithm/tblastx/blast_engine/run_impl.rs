@@ -2438,7 +2438,7 @@ fn write_tblastx_outputs(
             subjects: run.subjects,
             subject_letters: run.subject_letters,
             subject_placements: run.ranges.subject_placements,
-            database: run.database,
+            names: seqalign_subjects(run),
             show_gis: args.show_gis,
             query_masks: run
                 .query_stats

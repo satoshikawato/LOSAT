@@ -1204,13 +1204,8 @@ pub(super) fn write_pairwise(
                     query_placements: &ranges.query_input.placements,
                     subjects,
                     shown_subjects,
-                    subject_records,
                     subject_placements: ranges.subject_placements,
-                    parsed: listed_parsed,
-                    listed_ordinals: listed_subjects
-                        .as_ref()
-                        .zip(database)
-                        .map(|(listed, database)| (&listed.ordinals[..], database.oid_map())),
+                    names: report_view.subject_names(),
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
                     subject_masks: if args.lcase_masking {

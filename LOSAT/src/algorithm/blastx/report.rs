@@ -973,12 +973,7 @@ fn write_pairwise(
         super::anchored::AnchoredSequences {
             queries,
             subjects,
-            database: match shown {
-                ShownSubjects::Fasta { .. } => None,
-                ShownSubjects::Database { reported, .. } => {
-                    Some((reported.parsed(), reported.oids()))
-                }
-            },
+            names: shown.seqalign_subjects(),
             show_gis: options.show_gis,
             query_masks: super::anchored::AnchoredSequences::query_masks(queries, batches),
             subject_masks: match db_subject_masks(shown, hits) {

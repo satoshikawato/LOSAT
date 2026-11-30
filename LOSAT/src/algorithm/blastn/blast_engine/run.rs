@@ -5773,10 +5773,7 @@ fn post_process_hits_and_write(
                             query_records: report.query_records,
                             subjects: report.subjects,
                             subject_placements: report.ranges.subjects.placements,
-                            parsed: report.database_parsed,
-                            listed_ordinals: report
-                                .database_ordinals
-                                .zip(report.database_reader.map(|reader| reader.oid_map())),
+                            names: report_write::subject_names_of(report),
                             show_gis: report.show_gis,
                             rows: rows
                                 .as_ref()

@@ -703,6 +703,9 @@ pub struct Traced<E, P = fn(&ReplacedChar) -> std::io::Result<()>> {
     buffer: Option<OutBuffer>,
     /// The bytes of the document handed on.
     handed: u64,
+    /// The first of `pieces` that `hand_to` has not passed, and the bytes of the pieces before it:
+    /// each call starts there, so a document handed on in many calls is read once.
+    next_piece: (usize, u64),
     /// The bytes at the start of `inner.held()` that precede the document (`Encoder::held`).
     foreign: usize,
     posted: Vec<Posted>,
@@ -751,6 +754,7 @@ impl<E: Encoder> Traced<E> {
             frames: Vec::new(),
             buffer: E::STREAM.map(OutBuffer::new),
             handed: 0,
+            next_piece: (0, 0),
             posted: Vec::new(),
             post: None,
             thrown: None,
@@ -781,6 +785,7 @@ impl<E: Encoder> Traced<E> {
             frames: self.frames,
             buffer: self.buffer,
             handed: self.handed,
+            next_piece: self.next_piece,
             foreign: self.foreign,
             posted: self.posted,
             post: Some(post),
@@ -1055,18 +1060,15 @@ impl<E: Encoder, P> Traced<E, P> {
     /// Each of NCBI's writes of its buffer (`pieces`) is handed on by itself: one insertion of
     /// NCBI's into the report's stream (`ostream::ReportStream`).
     fn hand_to(&mut self, sink: &mut dyn std::io::Write, target: u64) -> std::io::Result<()> {
-        let mut end = 0u64;
-        let ends: Vec<u64> = self
-            .pieces()
-            .iter()
-            .map(|piece| {
-                end += piece.size as u64;
-                end
-            })
-            .filter(|&end| end > self.handed && end < target)
-            .collect();
-        for end in ends {
-            self.hand_piece(sink, end)?;
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end >= target {
+                break;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
+            if end > self.handed {
+                self.hand_piece(sink, end)?;
+            }
         }
         self.hand_piece(sink, target)
     }

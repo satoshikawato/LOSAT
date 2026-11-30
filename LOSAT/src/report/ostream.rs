@@ -2754,16 +2754,60 @@ pub fn write_side_file(
             .and_then(|()| file.flush())
             .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
     };
-    // The document is written whole; where the file fails, NCBI's pieces decide where NCBI's
-    // writes failed (`side_file_failure`).
+    // Where the file fails, NCBI's pieces decide where NCBI's writes failed (`side_file_failure`).
+    let pieces = pieces();
     let mut landed = 0u64;
-    if write_device(&mut file, &mut landed, document)
+    if write_file_pieces(&mut file, &mut landed, document, &pieces)
         .and_then(|()| file.flush())
         .is_ok()
     {
         return Ok(());
     }
-    side_file_failure(program, landed, &pieces())
+    side_file_failure(program, landed, &pieces)
+}
+
+/// NCBI's writes of `document` to a file of its own (`write_side_file`): each of `pieces` is one
+/// insertion into the file's buffer (`NcbiStdio::File`), which writes as the `-out` file's does
+/// (`Core::write_file`: a piece that the buffer cannot keep, with what it holds 8,191 bytes or
+/// more, is written with what the buffer holds in one gathered write); the bytes after the last
+/// piece are one more insertion; `Close` writes what it holds at the end.
+fn write_file_pieces(
+    file: &mut dyn std::io::Write,
+    landed: &mut u64,
+    document: &[u8],
+    pieces: &[BufferPiece],
+) -> std::io::Result<()> {
+    let mut buffer = NcbiBuffer::new(NcbiStdio::File);
+    // `document[held..at]`: the bytes the buffer holds.
+    let mut held = 0;
+    let mut at = 0;
+    let ends = pieces
+        .iter()
+        .scan(0, |end: &mut usize, piece| {
+            *end = (*end + piece.size).min(document.len());
+            Some(*end)
+        })
+        .chain(std::iter::once(document.len()));
+    for end in ends {
+        let n = end - at;
+        if n == 0 {
+            continue;
+        }
+        let before = buffer.held();
+        buffer.sputn(n, &document[..end]);
+        if buffer.held() != before + n {
+            let written = n - buffer.held();
+            write_device_gathered(
+                file,
+                landed,
+                &document[held..at],
+                &document[at..at + written],
+            )?;
+            held = at + written;
+        }
+        at = end;
+    }
+    write_device(file, landed, &document[held..])
 }
 
 /// NCBI's end where a side file's device took `landed` bytes of its document, whose object

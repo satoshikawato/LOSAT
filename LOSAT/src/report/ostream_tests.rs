@@ -1539,3 +1539,35 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
         );
     }
 }
+
+/// A side file's document (`write_side_file`) is written as the `-out` file's stream writes the
+/// same insertions, its object stream's pieces, and `Close`: a piece that the file buffer cannot
+/// keep (with what it holds, 8,191 bytes or more) is written with what the buffer holds in one
+/// gathered write (NCBI 2.17.0 `blastn -outfmt 13`'s first
+/// side file of the T8e review probe: a `writev` of 8,192 bytes, then a `write` of 7,315).
+#[test]
+fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
+    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let cases: [&[usize]; 4] = [
+        &[4_096, 4_096, 4_096, 3_219],
+        &[10, 700, 4_000, 4_096, 6_701],
+        &[15_507],
+        &[],
+    ];
+    for sizes in cases {
+        let pieces: Vec<BufferPiece> = sizes.iter().map(|&n| BufferPiece::new(n, 0)).collect();
+        let side = Kinds::default();
+        let mut landed = 0;
+        write_file_pieces(&mut side.clone(), &mut landed, &document, &pieces).unwrap();
+        assert_eq!(landed, document.len() as u64, "{sizes:?}");
+        let (mut report, kinds) = report_over_kinds(NcbiStdio::File);
+        let mut at = 0;
+        for &n in sizes {
+            std::io::Write::write_all(&mut report, &document[at..at + n]).unwrap();
+            at += n;
+        }
+        std::io::Write::write_all(&mut report, &document[at..]).unwrap();
+        drop(report);
+        assert_eq!(*lock(&side.0), *lock(&kinds.0), "{sizes:?}");
+    }
+}

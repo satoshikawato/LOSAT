@@ -1037,3 +1037,4 @@ f [pid]/timers
 w [pid]/timerslack_ns
 o [pid]/uid_map
 f [pid]/wchan
+s /sys/fs/fuse/connections fusectl

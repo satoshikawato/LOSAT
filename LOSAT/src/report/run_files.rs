@@ -2604,7 +2604,9 @@ const LOST_DEVICES: [&[u8]; 8] = [
 /// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). A row
 /// `l <path below /proc> <target>` is a link of procfs to another of its entries, besides the class
 /// row of what it leads to (`procfs_link`: `l net self/net`). The run's descriptors and mappings
-/// (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`).
+/// (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`). A row
+/// `s <mount point> <file system>` is a file system mounted in sysfs on every measured host whose
+/// lookups take no name longer than `NAME_MAX` (`takes_any_length`).
 const PROCFS_FIXED: &str = include_str!("procfs_fixed.txt");
 
 /// The process of LOSAT Web's Linux besides the run's own (`SELF`): root's init, `/proc/1`, whose
@@ -2816,10 +2818,26 @@ fn fits(path: &[u8]) -> bool {
 /// Whether the file system that looks names up in `folder`, a path without links, takes a name
 /// of any length (`Walk::step`): the kernel's own trees, procfs (`in_procfs`) and sysfs (`/sys`,
 /// whose cgroup2 at `/sys/fs/cgroup` is of that kind too), which find no such name (line WQA
-/// DECISIONS 77, D34 review r3, M-a). Another file system that a host mounts in `/sys` (a tmpfs
-/// at `/sys/fs/cgroup`, fusectl's `/sys/fs/fuse/connections`) is that host's state.
+/// DECISIONS 77, D34 review r3, M-a), but the file systems mounted in sysfs that refuse such a
+/// name (`PROCFS_FIXED`'s `s`: fusectl's `/sys/fs/fuse/connections`, which every measured host
+/// mounts; line WQA DECISIONS 80, D34 review r4, L2). Where the measured hosts mount different file
+/// systems at one point, the newer kernel's is the model's (line WQA DECISIONS 70: Linux 6.8's
+/// cgroup2 at `/sys/fs/cgroup`, which takes any length, where WSL 2's 5.15 mounts a tmpfs); a mount
+/// of one measured host only (6.8's securityfs at `/sys/kernel/security`) is that host's state.
 fn takes_any_length(folder: &[u8]) -> bool {
-    in_procfs(folder) || within(folder, b"/sys")
+    in_procfs(folder)
+        || (within(folder, b"/sys") && !sysfs_mounts().any(|point| within(folder, point)))
+}
+
+/// The mount points of `PROCFS_FIXED`'s `s` rows: the file systems mounted in sysfs on every
+/// measured host that refuse a name longer than `NAME_MAX` (`takes_any_length`), directories that
+/// the model knows (`directory_at`).
+fn sysfs_mounts() -> impl Iterator<Item = &'static [u8]> {
+    PROCFS_FIXED
+        .lines()
+        .filter_map(|row| row.strip_prefix("s "))
+        .filter_map(|mount| mount.split(' ').next())
+        .map(str::as_bytes)
 }
 
 /// Whether `path` is `directory` or a directory in it, component by component.
@@ -2886,8 +2904,11 @@ enum Directory {
     /// A directory that the model knows: `/`, one where the user makes entries (`user_makes`:
     /// outside the working directory the model takes a user directory as present, such as
     /// `/tmp/a`; inside the working directory `entry` tells the real folders of the run), a
-    /// directory at the root (`ROOT_DIRECTORIES`), a mount of `NO_FREE_SPACE` (`/dev/pts`) and a
-    /// directory of a file that the model knows (`/dev/net`, `SELF`'s `fd`).
+    /// directory at the root (`ROOT_DIRECTORIES`), a mount of `NO_FREE_SPACE` (`/dev/pts`), a
+    /// directory of a file that the model knows (`/dev/net`, `SELF`'s `fd`) and a mount point in
+    /// sysfs that every measured host makes (`sysfs_mounts`: `/sys/fs/fuse/connections`, whose
+    /// file system then looks a name up before the user's creating there is refused, line WQA
+    /// DECISIONS 80, D34 review r4, L2).
     Known,
     /// Any other path in root's directories, which may be a directory there or not
     /// (`/etc/default`, `/usr/tmp`): the user cannot change them, and the model does not list
@@ -2905,6 +2926,7 @@ fn directory_at(directory: &[u8]) -> Directory {
         || ROOT_DIRECTORIES.contains(&directory)
         || NO_FREE_SPACE.contains(&directory)
         || holds_known_file(directory)
+        || sysfs_mounts().any(|point| point == directory)
     {
         Directory::Known
     } else if is_known_file(directory)

@@ -70,8 +70,9 @@ impl RowDecoration for PatternRow {
 
 /// The outfmt 0 report of query `q_idx` of PHI-BLAST's round: `occurrence_hits[i]` are the rows of
 /// the HSPs of occurrence `i` (its result set), in its result's order, after the warnings of the
-/// queries `batch` (the batch's reading, from `q_idx` on) and the messages `result_warning` of the
-/// results (`query_warnings::phi_result_warning`), and the footer `footer`. No prolog, no epilog.
+/// queries `batch` (the batch's reading, from `q_idx` on) and the warnings `result_warnings` of
+/// the results (`query_warnings::write_phi_result_warnings`), and the footer `footer`. No
+/// prolog, no epilog.
 /// `info` is `None` where NCBI's table had no Karlin block and nothing was searched: no pattern
 /// block, no hits.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2047
@@ -80,7 +81,7 @@ impl RowDecoration for PatternRow {
 pub(crate) fn write_phi_round_report(
     occurrence_hits: &[Vec<PairwiseHit>],
     batch: std::ops::Range<usize>,
-    result_warning: &[u8],
+    result_warnings: &[Vec<u8>],
     info: Option<&PhiQueryInfo<'_>>,
     footer: PhiFooter,
     writer: &mut dyn ReportWrite,
@@ -104,7 +105,7 @@ pub(crate) fn write_phi_round_report(
             warnings.before_query(query, writer)?;
         }
     }
-    writer.write_all(result_warning)?;
+    crate::report::query_warnings::write_phi_result_warnings(writer, result_warnings)?;
     let sections = RoundSections {
         config,
         queries,

@@ -1137,7 +1137,7 @@ pub(super) fn write_pairwise(
                 phi_round::write_phi_round_report(
                     &occurrence_hits,
                     batch.queries.clone(),
-                    &phi.call.result_warnings(batch, phi.result_warnings),
+                    phi.call.result_warnings(batch, phi.result_warnings),
                     info.as_ref(),
                     phi.call.footer(batch),
                     &mut writer,
@@ -1504,7 +1504,10 @@ pub(super) fn write_custom_tabular(
                     warnings.before_query(q_idx, &mut writer)?;
                 }
             }
-            writer.write_all(&phi.call.result_warnings(batch, phi.result_warnings))?;
+            crate::report::query_warnings::write_phi_result_warnings(
+                &mut writer,
+                phi.call.result_warnings(batch, phi.result_warnings),
+            )?;
             let searched = batch.searched;
             let result_queries = phi.call.result_queries(batch);
             let unsearched = phi.call.search_of(batch).is_none();
@@ -1677,7 +1680,10 @@ pub(super) fn write_phi_text(
                 warnings.before_query(q_idx, &mut writer)?;
             }
         }
-        writer.write_all(&phi.result_warnings(batch, result_warnings))?;
+        crate::report::query_warnings::write_phi_result_warnings(
+            &mut writer,
+            phi.result_warnings(batch, result_warnings),
+        )?;
         let no_set = phi.search_of(batch).is_none();
         let occ_lists = if no_set {
             &[][..]

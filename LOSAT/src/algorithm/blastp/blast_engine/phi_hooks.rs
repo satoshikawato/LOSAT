@@ -223,17 +223,18 @@ impl PhiCall {
         }
     }
 
-    /// The messages that the batch's report writes before it (`PrintPhiResult` writes each
-    /// result's warnings): result `i` carries the messages of the batch's query `i`, written as
-    /// `per_query` holds them (`query_warnings::phi_result_warning`).
-    pub(super) fn result_warnings(&self, batch: &PhiBatch, per_query: &[Vec<u8>]) -> Vec<u8> {
+    /// The warnings of the batch's results, which its report writes before it (`PrintPhiResult`
+    /// writes each result's warnings, `query_warnings::write_phi_result_warnings`): result `i`
+    /// carries the warning of the batch's query `i`, as `per_query` holds them
+    /// (`query_warnings::phi_result_warning`).
+    pub(super) fn result_warnings<'w>(
+        &self,
+        batch: &PhiBatch,
+        per_query: &'w [Vec<u8>],
+    ) -> &'w [Vec<u8>] {
         let results = self.result_queries(batch).len();
-        per_query[batch.queries.clone()]
-            .iter()
-            .take(results)
-            .flatten()
-            .copied()
-            .collect()
+        let batch_warnings = &per_query[batch.queries.clone()];
+        &batch_warnings[..results.min(batch_warnings.len())]
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632

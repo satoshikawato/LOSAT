@@ -915,7 +915,7 @@ where
 /// - The rows before the first changed row keep their inputs since the last scan, so their bests
 ///   and the columns after each of them are the recorded ones (`ScanRecord`); the scan starts at
 ///   the checkpoint before that row (before row 0, NCBI's start `{0, -gapOpen}`).
-/// - At a checkpoint at or after the last changed row, columns equal to the recorded ones give
+/// - At a checkpoint after the last changed row, columns equal to the recorded ones give
 ///   every later row the same inputs as at the last scan, and so the same cells: the record from
 ///   there on is that scan's, and the scan stops.
 /// - NCBI's result is the first cell, in row order and then subject order, whose score is above

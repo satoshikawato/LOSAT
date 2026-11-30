@@ -6,17 +6,18 @@
 //! sizes, threads or options. In a window that can scan again (more than one HSP) a scan after the
 //! first computes only the rows from the checkpoint before the first row a new forbidden range
 //! holds, until a checkpoint after the last such row whose columns equal the recorded ones; `=0`
-//! runs the scan of every row at every round. The unit tests of `smith_waterman.rs` compare the two round by round on
-//! random windows. Here: each case's report is NCBI's frozen bytes with the switch on and with `=0`,
-//! and with the `xstats` feature (`cargo test --all-features`) the `[X_STATS] SWINC` line shows that
-//! `=0` computes every row and the default fewer. Cases (rows of `tests/db_search_manifest`), each a
-//! query of 190 or 380 letters against one sequence or a small profile database, so that a run takes
-//! well under a second in the test profile (the SicyWSV x paja rows take seconds,
-//! `tests/blastp_sw_tback.rs`), and each with a window of three alignments, so with rounds after the
-//! first: the third alignment forbids the window's rows 96-189 only (f101's or profile 101's last 94
-//! positions), so the scan after it starts at the checkpoint before row 96, not at row 0. blastp
-//! `db.swgap.blastp.dbp.6std` (f101 x nestaa), blastx `db.swgap.blastx.dbp.6std` (f101's bases x
-//! nestaa, frame +1), rpsblast `db.rps.mini.sw.nest.6` (nest x rps_mini; the rows are profile 101's).
+//! runs the scan of every row at every round. The unit tests of `smith_waterman.rs` compare the two
+//! round by round on random windows. Here: each case's report is NCBI's frozen bytes with the
+//! switch on and with `=0`, and with the `xstats` feature (`cargo test --all-features`) the
+//! `[X_STATS] SWINC` line shows that `=0` computes every row and the default fewer. Cases (rows of
+//! `tests/db_search_manifest`), each a query of 190 or 380 letters against one sequence or a small
+//! profile database, so that a run takes well under a second in the test profile (the SicyWSV x
+//! paja rows take seconds, `tests/blastp_sw_tback.rs`), and each with a window of three alignments,
+//! so with rounds after the first: the third alignment forbids the window's rows 96-189 only
+//! (f101's or profile 101's last 94 positions), so the scan after it starts at the checkpoint
+//! before row 96, not at row 0. blastp `db.swgap.blastp.dbp.6std` (f101 x nestaa), blastx
+//! `db.swgap.blastx.dbp.6std` (f101's bases x nestaa, frame +1), rpsblast `db.rps.mini.sw.nest.6`
+//! (nest x rps_mini; the rows are profile 101's).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -180,8 +181,8 @@ fn swinc_counts(stderr: &str) -> Option<(u64, u64, u64)> {
     Some((next(), next(), next()))
 }
 
-/// The row's report with the switch on and off is NCBI's frozen one; with the `xstats` feature, `=0`
-/// computes every row and the default fewer.
+/// The row's report with the switch on and off is NCBI's frozen one; with the `xstats` feature,
+/// `=0` computes every row and the default fewer.
 fn check(manifest: &str, row_id: &str) {
     let row = manifest_row(manifest, row_id);
     let dir = TempDir::new(row_id);

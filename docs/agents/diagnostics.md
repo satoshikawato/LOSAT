@@ -5994,14 +5994,14 @@ Scheduling (each value computed by one thread with the original function; order 
   the strict set from the pull request that added it, 2026-11-30; `=0` runs the previous path: the scan of every
   row at every round, `smith_waterman_score_only`, as on dev before it; always on, no rule on sizes, threads or
   options; `core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`, `recorded_scan`,
-  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `smith_waterman_redo_window_from`): NCBI's Smith-Waterman
+  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `window_rounds`): NCBI's Smith-Waterman
   round loop (`redo_alignment.c` 1438-1529) scans every row of the window again after each alignment it forbids,
   though a new forbidden range changes only its own rows and, through the columns, the rows after them until the
   columns come back to what they were. In a window of more than one HSP (the loop's own test of whether a round
   can follow, `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every
   row, which records nothing) the scan keeps, on the thread's scratch, the best cell of every row and the columns
   after every `ceil(sqrt(rows))`-th row; a scan after the window's first starts at the checkpoint before the first
-  row a range pushed since the last scan holds, stops at the first checkpoint at or after the last such row whose
+  row a range pushed since the last scan holds, stops at the first checkpoint after the last such row whose
   columns equal the recorded ones, and combines the row bests in row order with strict `>` from 0 (NCBI's test,
   `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed row
   and the rows after equal columns keep their values: every score, end and report stays the same (unit tests

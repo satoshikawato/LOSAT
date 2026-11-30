@@ -982,8 +982,8 @@ fn a_letter_past_ncbistdaa_fails_a_debug_build() {
     row_column(BLASTAA_SIZE as u8);
 }
 
-/// A window length for the incremental scan's tests: often 0 to 5 (`checkpoint_rows` 1 or 2,
-/// at or above the length), otherwise up to `high`.
+/// A window length for the incremental scan's tests: often 0 to 5 (`checkpoint_rows` 1 to 3: no
+/// checkpoint or one), otherwise up to `high`.
 fn window_length(random: &mut XorShift, high: u64) -> usize {
     if random.below(4) == 0 {
         random.below(6) as usize
@@ -1014,13 +1014,14 @@ fn round_push(random: &mut XorShift, m: usize, n: usize, end: SwEnd, last: (i32,
 }
 
 // The recording scan of the changed rows only (the round loop's scans after the first of a window
-// that can scan again) gives the scan of every row that records nothing (`smith_waterman_score_only`,
-// the one `LOSAT_X_SWINC=0` runs) in every round of random windows, and its row bests and recorded
-// columns are those of the recording scan of every row: with the round loop's pushes, ranges that
-// overlap, adjoin or hold no row, scores of few values for ties, and one scratch across windows of
-// every size; on small windows the result is also NCBI's whole-matrix recurrence's. Both cell types
-// (`Lane0` on a CPU with AVX2, `i32`) scan, and the scans after a window's first compute fewer rows
-// than the scans of every row.
+// that can scan again) gives the scan of every row that records nothing
+// (`smith_waterman_score_only`, the one `LOSAT_X_SWINC=0` runs) in every round of random windows,
+// and its row bests and recorded columns are those of the recording scan of every row: with the
+// round loop's pushes, ranges that overlap, adjoin or hold no row, scores of few values for ties,
+// and one scratch across windows of every size; on small windows the result is also NCBI's
+// whole-matrix recurrence's. Both cell types (`Lane0` on a CPU with AVX2, `i32`) scan, the scans
+// after a window's first compute fewer rows than the scans of every row, and some of them stop at
+// a checkpoint with the recorded columns before the window's last row.
 #[test]
 fn the_incremental_scan_equals_the_full_scan_in_every_round() {
     let mut random = XorShift(0x5717_1c00_dead_beef);
@@ -1031,7 +1032,7 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
         SwScratch::new(),
     );
     let (mut later_scans, mut scans) = (0, 0);
-    let (mut later_rows, mut later_full_rows) = (0, 0);
+    let (mut later_rows, mut later_full_rows, mut early_stops) = (0, 0, 0);
     for window in 0..1500 {
         let m = window_length(&mut random, 260);
         let n = window_length(&mut random, 260);
@@ -1059,6 +1060,11 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
                 later_scans += 1;
             }
             scans += 1;
+            // The row the scan starts at, the checkpoint before the first changed row (none
+            // changed: no row).
+            let changed = incremental[0].changed;
+            let step = checkpoint_rows(m);
+            let start = (changed.first < m).then_some(changed.first / step * step);
             let (auto, auto_rows) = smith_waterman_score_only_recorded(
                 &subject,
                 m,
@@ -1106,6 +1112,11 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
             if round > 0 {
                 later_rows += auto_rows;
                 later_full_rows += m;
+                // Fewer rows than from the start to the window's end: the scan stopped at a
+                // checkpoint whose columns equal the recorded ones.
+                if start.is_some_and(|start| auto_rows < m - start) {
+                    early_stops += 1;
+                }
             }
             for scratch in [&auto_scratch, &lanes_scratch] {
                 assert_eq!(
@@ -1151,6 +1162,10 @@ fn the_incremental_scan_equals_the_full_scan_in_every_round() {
     assert!(
         later_rows < later_full_rows,
         "{later_rows} of {later_full_rows} rows after the first rounds"
+    );
+    assert!(
+        early_stops > 0,
+        "{early_stops} of {later_scans} later scans stopped early"
     );
 }
 

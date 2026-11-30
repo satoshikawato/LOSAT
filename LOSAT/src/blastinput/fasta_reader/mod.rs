@@ -715,6 +715,19 @@ impl<R: Read> FastaInputSource<R> {
         self.reader.lines.at_eof()
     }
 
+    /// Whether the input's stream has seen its end (NCBI's `eofbit`), without a read: its next
+    /// read reads nothing.
+    pub(crate) fn input_ended(&self) -> bool {
+        self.reader.lines.stream_ended()
+    }
+
+    /// The input's stream went bad (`cin`, whose tie's flush failed in the sentry of its read):
+    /// it reads nothing more; a line already read and put back is still read
+    /// (`LineReader::end_stream`).
+    pub(crate) fn end_input(&mut self) {
+        self.reader.lines.end_stream();
+    }
+
     /// The input this source reads, given back: the bytes its stream buffered are dropped, so the
     /// caller puts the input's position where its next reading starts
     /// (`algorithm::blastx::blast_xml::prescan_queries`, which reads the query file before the

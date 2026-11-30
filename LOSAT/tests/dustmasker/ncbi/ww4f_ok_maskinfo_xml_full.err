@@ -1,0 +1,4 @@
+Error: (802.5) CObjectOStream: error at byte 3426: stack is empty: cannot close output stream
+Error: (CIOException::eFlush) COStreamBuffer::Flush: failed
+Error: (CSerialException::eIoError) byte 3426: cannot close output stream
+Error: (802.4) Cannot close serializing output stream (CSerialException::eIoError) byte 3426: cannot close output stream

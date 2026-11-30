@@ -48,7 +48,11 @@
 //! columns mean); the frozen bytes are `tests/fixtures/strategy/<name>.ss`, `.out` and `.err`,
 //! written by NCBI's program run from a copy of `LOSAT/` (the RG-F1 freeze script
 //! `remaining-gaps-20261112/F/f1/freeze_strategy.py` of the line's records, NCBI BLAST+ 2.17.0).
-//! Every row runs at 1, 4 and 8 threads. An env value `{rps:NAMES[-EXT]}` is a folder of the
+//! Every row runs at 1, 4 and 8 threads; a row whose NCBI bytes at 4 or 8 threads are not its
+//! 1-thread ones has a freeze of its own at each in `n4/` and `n8/` with its exit status (`.rc`;
+//! NCBI 2.17.0 `-num_threads 4` and `8`, two equal runs each; psiblast's database without its
+//! sequence file posts the multithreaded scan's error, line RG-D2 item 5), checked on a host of at
+//! least that many CPUs (`thread_freeze_support`). An env value `{rps:NAMES[-EXT]}` is a folder of the
 //! run's own with the profile databases NAMES (`+`-separated) of `tests/db_search/rps` inflated,
 //! without their files of extension EXT, and the files NAMES with a `/` copied (`rps_databases`);
 //! NCBI's messages name it `{RPS}`.
@@ -57,6 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 mod reach_support;
+mod thread_freeze_support;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -117,7 +122,11 @@ fn cases() -> Vec<Case> {
 }
 
 fn frozen(name: &str, ext: &str) -> Option<Vec<u8>> {
-    std::fs::read(fixtures().join(format!("{name}.{ext}"))).ok()
+    frozen_in(&fixtures(), name, ext)
+}
+
+fn frozen_in(dir: &Path, name: &str, ext: &str) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(format!("{name}.{ext}"))).ok()
 }
 
 /// One run of the case from `LOSAT/` in a clean environment plus the case's and `extra_env`;
@@ -237,6 +246,23 @@ fn run_dir(case: &Case, label: &str) -> PathBuf {
 }
 
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
+    // NCBI's files of the row at this count: a row whose bytes at more than one thread are not its
+    // 1-thread ones has its own freeze in `n<threads>/` with its exit status (`thread_freeze_support`;
+    // psiblast's database without its sequence file, line RG-D2 item 5), checked on a host of at
+    // least that many CPUs.
+    let count: usize = threads.parse().expect("a thread count");
+    let Some(freeze) =
+        thread_freeze_support::freeze_dir(&fixtures(), &format!("{}.rc", case.name), count)
+    else {
+        return;
+    };
+    let rc = match frozen_in(&freeze, &case.name, "rc") {
+        Some(rc) if freeze != fixtures() => String::from_utf8_lossy(&rc)
+            .trim()
+            .parse()
+            .expect("the freeze's exit status"),
+        _ => case.rc,
+    };
     let dir = run_dir(case, label);
     let ss = dir.join("s.ss");
     if let Some(pre) = &case.pre {
@@ -247,7 +273,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(
         output.status.code(),
-        Some(case.rc),
+        Some(rc),
         "{label}: exit status; stderr: {stderr}"
     );
     match case.check.as_str() {
@@ -255,7 +281,8 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
             let written = std::fs::read(&ss).ok();
             // NCBI's file in LOSAT's words: a file that also holds a report (`-out` and
             // `-export_search_strategy` the same file) states LOSAT's version (AGENTS.md rule 8).
-            let want = frozen(&case.name, "ss").map(crate::outfmt11_blastx::expected_losat_bytes);
+            let want = frozen_in(&freeze, &case.name, "ss")
+                .map(crate::outfmt11_blastx::expected_losat_bytes);
             assert_eq!(
                 written.is_some(),
                 want.is_some(),
@@ -274,7 +301,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
             // usage and posts on the standard error, nothing on the standard output: line RG item
             // K4i-2b round 2, frozen on the workstation with NCBI BLAST+ 2.17.0).
             let want_out = crate::outfmt11_blastx::expected_losat_bytes(
-                frozen(&case.name, "out").unwrap_or_default(),
+                frozen_in(&freeze, &case.name, "out").unwrap_or_default(),
             );
             assert!(
                 output.stdout == want_out,
@@ -298,7 +325,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                 stderr
             };
             let want_err = crate::outfmt11_blastx::expected_losat_bytes(
-                frozen(&case.name, "err").unwrap_or_default(),
+                frozen_in(&freeze, &case.name, "err").unwrap_or_default(),
             );
             assert_eq!(
                 stderr,

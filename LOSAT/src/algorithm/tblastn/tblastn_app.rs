@@ -41,7 +41,8 @@ fn fails_one_batch(error: &anyhow::Error) -> bool {
 
 /// The failure of a batch whose search failed where NCBI's fails it with its engine error: a
 /// read of the database (`common::x_db_stream::XReadError`), as the check's error fails the first
-/// batch with a valid context, when the reader's error is NCBI's own, and the batch's setup
+/// batch with a valid context (`database::batch_read_error`: NCBI's engine error when the reader's
+/// error is NCBI's own, else LOSAT's refusal as it is, as TBLASTX's), and the batch's setup
 /// (`stage_d_pipeline::SetupEngineError`: a PSSM query whose `kbp_psi` is not valid, the average
 /// subject length); and where LOSAT refuses a step at which NCBI's search of the batch crashes,
 /// does not finish or stops, after it has printed the reports of the batches before
@@ -60,12 +61,8 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
         Ok(failure) => return Ok(failure.error),
         Err(error) => error,
     };
-    let error = match error.downcast::<XReadError>() {
-        Ok(XReadError(read)) => read,
-        Err(error) => return Err(error),
-    };
-    match error.downcast::<PreliminaryReadError>() {
-        Ok(read_error) => Ok(crate::blastinput::app::engine_error(read_error.as_bytes())),
+    match error.downcast::<XReadError>() {
+        Ok(XReadError(read)) => Ok(crate::algorithm::common::database::batch_read_error(read)),
         Err(error) => Err(error),
     }
 }
@@ -244,19 +241,10 @@ fn refused_batch_setup_error(
         }
         Ok(_) => match read {
             None | Some(Ok(_)) => BatchSetUp::Searched,
-            Some(Err((error, _))) => database_read_failure(error).ok().into(),
+            Some(Err((error, _))) => {
+                Some(crate::algorithm::common::database::batch_read_error(error)).into()
+            }
         },
-    }
-}
-
-/// What NCBI's engine error is of a failed first read of the database (`first_database_read`)
-/// in a batch with a valid context: the preliminary search's text, or SeqDB's own error with
-/// `-in_pssm` (`TblastnDatabase::pssm_search_read_failure`); `Err`: LOSAT's refusal.
-fn database_read_failure(error: anyhow::Error) -> Result<anyhow::Error> {
-    match error.downcast::<PreliminaryReadError>() {
-        Ok(read_error) => Ok(crate::blastinput::app::engine_error(read_error.as_bytes())),
-        Err(error) if error.is::<crate::cli::NativeError>() => Ok(error),
-        Err(error) => Err(error),
     }
 }
 
@@ -383,10 +371,14 @@ impl TblastnArgs {
         // theirs (probe F04 of line DI-8), and a list error leaves no `-out`, only the error archive
         // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
         let list = match args.database_name() {
-            Some(_) => match args
-                .db_filter
-                .resolve(&settings, "tblastn", &mut *diagnostics)
-            {
+            Some(_) => match args.db_filter.resolve(
+                &settings,
+                "tblastn",
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *diagnostics,
+                    archive.as_ref(),
+                ),
+            ) {
                 Ok(list) => list,
                 Err(error) => {
                     write_run_error_archive(&args, &io, archive.as_ref(), &error);
@@ -1302,9 +1294,14 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args
-        .db_filter
-        .resolve(&settings, "tblastn", &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        "tblastn",
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run_io`); the formatting
     // handler's checks come after it.
     outputs.open_out()?;
@@ -1883,6 +1880,22 @@ fn subject_remap_stop(
                 .map(move |subject| (first + index, subject))
         });
     crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned)
+}
+
+// No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
+/// Takes from `posts` (the prefetch posts of each batch, with its first query) those of the failed
+/// batch `failed` and of the batches after it, and returns them; `posts` keeps those of the batches
+/// before (all of them without a failed batch).
+fn posts_from_failed<T>(
+    posts: &mut Vec<(usize, T)>,
+    failed: Option<&(std::ops::Range<usize>, anyhow::Error)>,
+) -> Vec<(usize, T)> {
+    let at = failed.map_or(usize::MAX, |(span, _)| span.start);
+    let (before, from_failed): (Vec<_>, Vec<_>) = std::mem::take(posts)
+        .into_iter()
+        .partition(|(first, _)| *first < at);
+    *posts = before;
+    from_failed
 }
 
 fn search(
@@ -2472,15 +2485,23 @@ fn search(
                         ));
                         break;
                     }
+                    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-305,351
                     // `-db`: the first batch whose search reads the sequences (one with a valid
                     // context searched whole, a split one whose chunks get there) meets the read's
-                    // failure; a reader error of NCBI's own fails it (the preliminary search's
-                    // text, or with `-in_pssm` SeqDB's own error,
-                    // `TblastnDatabase::pssm_search_read_failure`), LOSAT's refusal stops the run.
+                    // failure, after the reports of the batches before (for the first batch, the
+                    // outfmt 0 prolog) and the batch's reader messages, where NCBI's `CATCH_ALL`
+                    // ends its loop: a reader error of NCBI's own as NCBI's error (the preliminary
+                    // search's text, or with `-in_pssm` SeqDB's own error,
+                    // `TblastnDatabase::pssm_search_read_failure`), LOSAT's refusal as it is
+                    // (`database::batch_read_error`, as TBLASTX's; before item tbn-unr-fold of line
+                    // RG series D the refusal stopped the run before the batches' reports).
                     // (The search gives the marker only where the read fails: `stores_error`.)
                     Err(error) if error.is::<super::stage_d_pipeline::DatabaseReadReached>() => {
                         let error = stores_error.take().expect("the database's read failure");
-                        failed = Some((range, database_read_failure(error)?));
+                        failed = Some((
+                            range,
+                            crate::algorithm::common::database::batch_read_error(error),
+                        ));
                         break;
                     }
                     Err(error) => match batch_failure(error) {
@@ -2640,7 +2661,7 @@ fn search(
                 .as_ref()
                 .is_none_or(|(failed, _)| range.start < failed.start)
             {
-                held_at = Some(range.clone());
+                held_at = first_prefetches.then(|| range.clone());
                 (failed, prefetch_stop) = (Some((range, refusal)), None);
             }
         }
@@ -2660,13 +2681,9 @@ fn search(
         }
         // The held refusal's batch is cut (below) before the checks of the reported sequences; its
         // prefetch is modelled on the run cut after it (`database::HeldBatch`).
-        let held = match (held_at, database) {
-            (Some(at), Some(database)) if first_prefetches => {
-                let cut = (&results[..], &spans[..], at, pssm.is_some());
-                super::database::held_batch(database, &titles, cut, (search_letters, reading))
-            }
-            _ => None,
-        };
+        let cut = (&results[..], &spans[..], held_at, pssm.is_some());
+        let letters = (search_letters, reading);
+        let held = database.and_then(|db| super::database::held_batch(db, &titles, cut, letters));
         // A batch that a database file failed is not reported, nor are the batches after it.
         let queries = match &failed {
             Some((range, _)) => {
@@ -3064,11 +3081,7 @@ fn search(
         };
         // The prefetch posts of the failed batch (one whose loads stop, or the held refusal's,
         // `held`) follow its reading messages (below).
-        let at = failed.as_ref().map_or(usize::MAX, |(span, _)| span.start);
-        let (before, mut stop_posts): (Vec<_>, Vec<_>) = prefetch_posts
-            .into_iter()
-            .partition(|(first, _)| *first < at);
-        prefetch_posts = before;
+        let mut stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
         // The stopping batch's prefetch, after those of the batches before: NCBI's error, or
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {

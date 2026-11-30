@@ -899,7 +899,7 @@ fn started_command(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627 (cited at
     // `strategy::open_strategy_file`): the file is made before `-outfmt` is read; an error after it
     // leaves it empty (the receiver gets the file when it is dropped).
-    let strategy = losat::web_adapter::open_strategy_file(&command, &words[1..], run_files)
+    let strategy = losat::web_adapter::open_strategy_file(&command, run_files)
         .map_err(|error| format!("{error:#}"))?;
     read_outfmt(words, program, command, imported)
         .map(|parsed| Next::Search(Box::new(parsed), strategy))
@@ -2566,12 +2566,10 @@ fn search_all(
             give_run_resources(&mut command, counts.as_ref(), settings);
             let file = match position == own {
                 true => strategy.take(),
-                false => losat::web_adapter::open_strategy_file(
-                    &command,
-                    &words[1..],
-                    &kept_by_no_one(run_files),
-                )
-                .map_err(|error| format!("{error:#}"))?,
+                false => {
+                    losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
+                        .map_err(|error| format!("{error:#}"))?
+                }
             };
             if let Some(file) = file {
                 losat::web_adapter::give_strategy(

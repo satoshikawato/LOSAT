@@ -278,6 +278,20 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
         error.contains("two query records have the Seq-id lcl|a"),
         "{error}"
     );
+    // The refused batch's records are in the scope too (`add_after_refusal`, review 1 of line XT
+    // item X7-2a-1, N3): its `a`, with the first batch's, several; its `c` after the refusal.
+    use crate::seqid::relation::Found;
+    assert_eq!(
+        run.of_query(2).found(&local_keys("a")),
+        Some(Found::Several { weak: false })
+    );
+    assert_eq!(
+        run.of_query(0).found(&local_keys("c")),
+        Some(Found::Query {
+            item: 3,
+            weak: false
+        })
+    );
     // The ids of every query before the batches add theirs; a read ahead adds nothing again.
     let whole = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&records);
     assert!(whole.of_query(0).found(&local_keys("c")).is_some());
@@ -1260,8 +1274,8 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
 /// Only an accession with and without its version, in any case, or a PDB molecule with and
 /// without its chain may be an earlier id of the scope in another form
 /// (`QueryScope::add_version_form`): two chains of one molecule, two versions or two accessions
-/// never are, nor ids of a scope that has none of the other form. A copy of a scope keeps its
-/// forms.
+/// never are, nor ids of a scope that has none of the other form. The add after a refusal
+/// (`add_after_refusal`) tells another form as `add` does.
 #[test]
 fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
@@ -1279,8 +1293,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();
     first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
-    let mut whole = first.clone();
-    assert!(whole.add_after_refusal(ids(2), (1, 3)));
+    assert!(first.add_after_refusal(ids(2), (1, 3)));
 }
 
 /// A run whose queries' Seq-ids all differ keeps nothing per query for the XML family formats

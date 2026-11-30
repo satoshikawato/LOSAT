@@ -5005,6 +5005,68 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+/// Only a query that the scope surely finds takes a subject from the prefetch's loads
+/// (`QueryIndex::surely_finds`; review 1 of line XT item X7-2a-1, B1 and S3): the fixture
+/// `x7r/pweak_tax` (NCBI BLAST+ 2.17.0 makeblastdb v5 `-parse_seqids` of `pweak_tax.faa` with
+/// `-taxid_map pweak_tax.map`: `gb|FFF00090.1|`, and `sp|P0C000|NAMEA_HUMAN` with taxid 9606,
+/// whose load writes the text of a taxonomy database with a wrong magic number). A query with its
+/// own id, or two (several alike), take it; one that it matches weakly does not, whether NCBI
+/// matches them too (`sp|P0C000.1|`, an accession with a version for one without) or LOSAT's weak
+/// keys only (`gb||NAMEA_HUMAN`, a name without the release of `sp|`).
+#[test]
+fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
+    use crate::seqid::relation::QueryIndex;
+    let cwd = empty_cwd("pfwweak");
+    let db = db_search("x7r/pweak_tax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let named = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"sp|P0C000|NAMEA_HUMAN"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("sp|P0C000|NAMEA_HUMAN with a taxid") as u32;
+    let text = |queries: &[&str]| {
+        let ids: Vec<_> = queries
+            .iter()
+            .map(|text| {
+                crate::seqid::parse::seq_id_from_text(
+                    text.as_bytes(),
+                    crate::seqid::accguide::parse_flags::ANY_RAW,
+                    &mut |_| {},
+                )
+                .expect("a Seq-id")
+            })
+            .collect();
+        let scope = || QueryIndex::of_shown(ids.iter().enumerate());
+        let batch = [PrefetchSubject::unflipped(
+            named,
+            Some(&parsed[named as usize]),
+        )];
+        let posts = batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, &scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let written = "Error: [blastp] Error: Tax database file has wrong magic number.\n";
+    assert_eq!(text(&["sp|P0C000|NAMEA_HUMAN"]), "");
+    assert_eq!(
+        text(&["sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"]),
+        ""
+    );
+    assert_eq!(text(&["sp|P0C000.1|"]), written);
+    assert_eq!(text(&["gb||NAMEA_HUMAN"]), written);
+    assert_eq!(text(&[]), written);
+}
+
 // Review 1 of line RG item X7-1r, D1: the prefetch keeps a stopping subject whose load would
 // write a text and whose own id a query of the batch's scope holds (form B leaves out only the
 // loads of the others), so `prefetch_stop` has its stopping subject and refuses it as a stop that

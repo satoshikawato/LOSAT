@@ -218,17 +218,32 @@ pub(crate) const MATCH_FORMS_ACCESSION: u8 = 0b11;
 /// The forms of `match_form` of a PDB Seq-id.
 pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
+/// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
+/// the better weak match or throws its conflict of TSEs; the callers refuse them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Finds {
+    One(usize),
+    Several,
+}
+
+/// The number that [`ScopeIndex`] holds for a key that several Bioseqs have (no Bioseq's number: a
+/// data source holds fewer than `usize::MAX` Bioseqs).
+const SEVERAL: usize = usize::MAX;
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1253-1290
 /// The Bioseqs of one data source of NCBI's scope (an archive's queries, its `-subject` Bioseqs)
 /// by the keys of their ids, for the lookups of `CDataSource_ScopeInfo::x_GetSeqMatch`
 /// ([`ScopeIndex::finds`]): `defline_set::scope_keys` of each id (the Bioseqs that hold the id
 /// itself: a text Seq-id's accession with its version, so `gb|X.1|` is not `gb|X|`) and
-/// `kind_keys` of each id (the Bioseqs that an id matches weakly, `weak_keys`).
+/// `kind_keys` of each id (the Bioseqs that an id matches weakly, `weak_keys`). Each key holds the
+/// one Bioseq with it, or [`SEVERAL`]: a lookup tells only one Bioseq from several ([`Finds`]), so
+/// a key costs no block of its own (review 1 of line XT item X7-2a-1, S2: a `Vec` per key held
+/// ~100 bytes more for each key of every `-parse_deflines` query of a run).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeIndex {
-    own: HashMap<u64, Vec<usize>>,
-    weak: HashMap<u64, Vec<usize>>,
+    own: HashMap<u64, usize>,
+    weak: HashMap<u64, usize>,
 }
 
 impl ScopeIndex {
@@ -242,22 +257,25 @@ impl ScopeIndex {
         Self::insert(&mut self.weak, &keys, item);
     }
 
-    fn insert(map: &mut HashMap<u64, Vec<usize>>, keys: &[u64], item: usize) {
+    /// Notes the Bioseq `item` (or [`SEVERAL`]) for each of `keys`: a key of another Bioseq
+    /// becomes [`SEVERAL`].
+    fn insert(map: &mut HashMap<u64, usize>, keys: &[u64], item: usize) {
         for &key in keys {
-            let items = map.entry(key).or_default();
-            if items.last() != Some(&item) {
-                items.push(item);
-            }
+            map.entry(key)
+                .and_modify(|held| {
+                    if *held != item {
+                        *held = SEVERAL;
+                    }
+                })
+                .or_insert(item);
         }
     }
 
-    /// The Bioseqs that NCBI's scope finds for `id` in this data source, in order: those with an
-    /// id that the scope takes for `id` itself (`x_FindBestTSE`), else those with an id that `id`
-    /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version
-    /// finds every version of it, one with a version only that version, `x_FindMatchByAcc`).
-    /// Of several, NCBI takes the better weak match (`IsBetter`) or throws its conflict of TSEs;
-    /// the callers refuse them.
-    pub(crate) fn finds(&self, id: &ParsedSeqId) -> Vec<usize> {
+    /// What NCBI's scope finds for `id` in this data source: a Bioseq with an id that the scope
+    /// takes for `id` itself (`x_FindBestTSE`), else one with an id that `id` matches weakly
+    /// (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version finds every
+    /// version of it, one with a version only that version, `x_FindMatchByAcc`), or several.
+    pub(crate) fn finds(&self, id: &ParsedSeqId) -> Option<Finds> {
         let mut own = Vec::new();
         scope_keys(id, &mut own);
         // The weak keys are made only where no own key finds a Bioseq (`finds_keys` asks them
@@ -271,12 +289,10 @@ impl ScopeIndex {
 
     /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
     /// ids that it matches weakly (`weak_keys`) are `weak`, made once by the caller
-    /// ([`ReportedKeys`]): the Bioseqs found, and whether they are found weakly (no own key finds
-    /// one).
-    pub(crate) fn finds_keys(&self, own: &[u64], weak: &[u64]) -> (Vec<usize>, bool) {
-        let found = Self::found(&self.own, own);
-        if !found.is_empty() {
-            return (found, false);
+    /// ([`ReportedKeys`]): what is found, and whether it is found weakly (no own key finds one).
+    pub(crate) fn finds_keys(&self, own: &[u64], weak: &[u64]) -> (Option<Finds>, bool) {
+        if let Some(found) = Self::found(&self.own, own) {
+            return (Some(found), false);
         }
         (Self::found(&self.weak, weak), true)
     }
@@ -285,24 +301,29 @@ impl ScopeIndex {
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         for (map, other) in [(&mut self.own, &other.own), (&mut self.weak, &other.weak)] {
-            for (&key, items) in other {
-                for &item in items {
-                    Self::insert(map, &[key], item + offset);
-                }
+            for (&key, &item) in other {
+                let item = if item == SEVERAL {
+                    SEVERAL
+                } else {
+                    item + offset
+                };
+                Self::insert(map, &[key], item);
             }
         }
     }
 
-    fn found(map: &HashMap<u64, Vec<usize>>, keys: &[u64]) -> Vec<usize> {
-        let mut found: Vec<usize> = keys
-            .iter()
-            .filter_map(|key| map.get(key))
-            .flatten()
-            .copied()
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
+    /// What the keys `keys` find in `map`: the one Bioseq that every key that holds one holds,
+    /// or several (a key of several, or two keys of two).
+    fn found(map: &HashMap<u64, usize>, keys: &[u64]) -> Option<Finds> {
+        let mut found = None;
+        for &held in keys.iter().filter_map(|key| map.get(key)) {
+            match found {
+                _ if held == SEVERAL => return Some(Finds::Several),
+                Some(item) if item != held => return Some(Finds::Several),
+                _ => found = Some(held),
+            }
+        }
+        found.map(Finds::One)
     }
 }
 
@@ -473,12 +494,11 @@ impl QueryIndex {
         Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
     }
 
-    fn of_items((items, weak): (Vec<usize>, bool)) -> Option<Found> {
-        match items[..] {
-            [] => None,
-            [item] => Some(Found::Query { item, weak }),
-            _ => Some(Found::Several { weak }),
-        }
+    fn of_items((finds, weak): (Option<Finds>, bool)) -> Option<Found> {
+        Some(match finds? {
+            Finds::One(item) => Found::Query { item, weak },
+            Finds::Several => Found::Several { weak },
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-840, 522-530 (the

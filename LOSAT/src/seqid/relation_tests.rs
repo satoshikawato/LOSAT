@@ -132,11 +132,73 @@ fn finds_keys_tells_a_weak_find() {
     let mut index = ScopeIndex::default();
     index.add(0, &id("gb|AAQ00001.1|"));
     let keys = reported("gb|AAQ00001|", None);
-    assert_eq!(index.finds_keys(&keys.own, &keys.weak), (vec![0], true));
+    assert_eq!(
+        index.finds_keys(&keys.own, &keys.weak),
+        (Some(Finds::One(0)), true)
+    );
     let keys = reported("gb|AAQ00001.1|", None);
-    assert_eq!(index.finds_keys(&keys.own, &keys.weak), (vec![0], false));
-    assert_eq!(index.finds(&id("gb|AAQ00001|")), [0]);
-    assert_eq!(index.finds_keys(&[], &[]), (vec![], true));
+    assert_eq!(
+        index.finds_keys(&keys.own, &keys.weak),
+        (Some(Finds::One(0)), false)
+    );
+    assert_eq!(index.finds(&id("gb|AAQ00001|")), Some(Finds::One(0)));
+    assert_eq!(index.finds_keys(&[], &[]), (None, true));
+}
+
+// Review 1 of line XT item X7-2a-1, S2: a key holds one Bioseq or a mark of several, and a lookup
+// by several keys still tells one Bioseq from several as the Bioseqs of all its keys do.
+#[test]
+fn a_key_holds_one_bioseq_or_a_mark_of_several() {
+    let mut index = ScopeIndex::default();
+    // Two ids of one Bioseq with one key: that Bioseq.
+    index.add(0, &id("lcl|qq"));
+    index.add(0, &id("lcl|QQ"));
+    assert_eq!(index.finds(&id("lcl|Qq")), Some(Finds::One(0)));
+    // One key of two Bioseqs.
+    index.add(1, &id("lcl|qq"));
+    assert_eq!(index.finds(&id("lcl|qq")), Some(Finds::Several));
+    // Two weak keys of one id: one Bioseq that both find is one, a Bioseq for each several.
+    index.add(2, &id("gb|AAQ00001.1|"));
+    index.add(2, &id("gb||NAMEZ"));
+    assert_eq!(index.finds(&id("gb|AAQ00001|NAMEZ")), Some(Finds::One(2)));
+    index.add(3, &id("gb||NAMEY"));
+    index.add(4, &id("gb|AAQ00002.1|"));
+    assert_eq!(index.finds(&id("gb|AAQ00002|NAMEY")), Some(Finds::Several));
+    // Another index's Bioseqs, numbered after these: a mark of several stays one.
+    let mut both = ScopeIndex::default();
+    both.add(0, &id("lcl|first"));
+    both.extend(&index, 1);
+    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::One(0)));
+    assert_eq!(both.finds(&id("lcl|qq")), Some(Finds::Several));
+    assert_eq!(both.finds(&id("gb|AAQ00002.1|")), Some(Finds::One(5)));
+    both.add(5, &id("lcl|first"));
+    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::Several));
+}
+
+// Review 1 of line XT item X7-2a-1, N3: the weak rules of DESIGN section 9 that the first test
+// does not ask (a name with an accession finds the name alone; the display id weakly).
+#[test]
+fn a_name_with_an_accession_and_a_display_id_find_weakly() {
+    let queries = [id("gb||NAMEA"), id("ref|NP_000002.1|")];
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    assert_eq!(
+        index.found(&reported("gb|AAA00007.1|NAMEA", None)),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    assert_eq!(
+        index.display_found(&reported("gi|5", Some("ref|NP_000002|"))),
+        Some(Found::Query {
+            item: 1,
+            weak: true
+        })
+    );
+    assert_eq!(
+        index.display_found(&reported("gi|5", Some("ref|NP_000002.2|"))),
+        None
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394

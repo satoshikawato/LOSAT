@@ -319,7 +319,8 @@ pub(crate) struct QueryScope {
     /// third; `add_version_form` the third in every program. Nothing more: the keys by which an id
     /// finds a query weakly (`id_scope::kind_keys`) are `index`'s (decision XT-X7-2a1-9).
     keys: std::collections::HashSet<u64>,
-    /// The scope's records (by their number in the scope) as NCBI's scope finds them.
+    /// The scope's records (by their number in the scope) as NCBI's scope finds them, filled as
+    /// `QueryScopes::add_batch_records` adds them (none where `QueryScopes::whole_run` answers).
     index: crate::seqid::relation::QueryIndex,
     /// The record (its number in the scope, `records`) that is first in the scope with each key
     /// of `scope_keys`, and the letters of the whole record (`add`), by which NCBI's reader counts
@@ -1558,7 +1559,8 @@ impl QueryScopes {
     /// finds them, which `of_query` gives. A reader that gives the batches one at a time
     /// (BLASTX's) collects them before the search, where NCBI writes outfmt 5 after the last batch:
     /// its scope then holds every batch's queries for the reported database sequences of the first.
-    /// The batches still add theirs, for two queries with one id.
+    /// The batches still add their keys, for two queries with one id (`duplicate_id`); their
+    /// scopes' index stays empty, since `of_query` answers from `whole_run`.
     pub(crate) fn with_whole_run(mut self, whole_run: crate::seqid::relation::QueryIndex) -> Self {
         if self.span == QueryScopeSpan::Run {
             self.whole_run = Some(whole_run);
@@ -1667,8 +1669,11 @@ impl QueryScopes {
             return Ok(());
         }
         if self.scopes.is_empty() || self.span == QueryScopeSpan::Batch {
-            // A scope of one batch takes no more records: its first records are not needed.
+            // A scope of one batch takes no more records: only its `index` is asked after it
+            // (`of_query`), so its keys and first records are let go (review 1 of line XT item
+            // X7-2a-1, S2).
             if let Some(scope) = self.scopes.last_mut() {
+                scope.keys = Default::default();
                 scope.first_records = Default::default();
             }
             self.scopes.push(QueryScope::default());
@@ -1725,8 +1730,11 @@ impl QueryScopes {
                         }
                     }
                 };
-                for id in &believed.ids {
-                    scope.index.add(record.0, id);
+                // With every query's ids from the start (`whole_run`), `of_query` asks those.
+                if self.whole_run.is_none() {
+                    for id in &believed.ids {
+                        scope.index.add(record.0, id);
+                    }
                 }
             }
             if is_searched {

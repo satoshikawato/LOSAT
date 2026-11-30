@@ -5054,12 +5054,15 @@ fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
         )
         .expect("a Seq-id")
     };
-    let subject = lines(vec![vec![text_id("sp|P0C000|NAMEA_HUMAN")]]).resolved(ScopeResolution {
-        found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
-        gives: Some(DbSequence::of_unrestricted(1)),
-        gives_build: GivenBuild::Throws(220),
-        ..ScopeResolution::default()
-    });
+    let throwing = |text: &str| {
+        lines(vec![vec![text_id(text)]]).resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+            gives: Some(DbSequence::of_unrestricted(1)),
+            gives_build: GivenBuild::Throws(220),
+            ..ScopeResolution::default()
+        })
+    };
+    let subject = throwing("sp|P0C000|NAMEA_HUMAN");
     assert!(subject.bioseq_load_throws());
     let index = |text: &str| crate::seqid::relation::QueryIndex::of_shown([(0, &text_id(text))]);
     let name_only = index("gb||NAMEA_HUMAN");
@@ -5073,6 +5076,26 @@ fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
     // The query with the subject's own id hides it.
     let own = index("sp|P0C000|NAMEA_HUMAN");
     assert!(subject.hidden_by_query(|| &own));
+    // A weak find that NCBI makes too (a name with an accession for the name alone, an accession
+    // without a version for one with it) does not hide either: LOSAT refuses the subject at its
+    // reports (`refuse_id_of_a_query`) until NCBI's exact weak rule is pinned (decision
+    // XT-X7-2a1-11; review 1 of line XT item X7-2a-1, S3).
+    for (subject, weak) in [
+        ("gb|AAA00007.1|NAMEA", "gb||NAMEA"),
+        ("gb|AAA00008|", "gb|AAA00008.1|"),
+    ] {
+        let found = throwing(subject);
+        let query = index(weak);
+        assert!(
+            query
+                .found(found.reported_keys())
+                .is_some_and(|found| found.weak()),
+            "{subject}"
+        );
+        assert!(!found.hidden_by_query(|| &query), "{subject}");
+        let own = index(subject);
+        assert!(found.hidden_by_query(|| &own), "{subject}");
+    }
 }
 
 #[test]

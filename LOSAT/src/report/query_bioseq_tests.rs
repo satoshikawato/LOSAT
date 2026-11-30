@@ -164,6 +164,114 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     assert!(seen.is_empty());
 }
 
+// Review 1 of line XT item X7-2a-1, S3: a query that the scope finds only weakly is no holder
+// (`note` takes a find by the id itself), whether NCBI matches the two too (an accession without
+// a version for one with it) or only LOSAT's weak keys (a name with the release of `sp|` for one
+// without); the id itself is noted.
+#[test]
+fn a_query_found_weakly_is_not_noted() {
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
+    ];
+    let note = |seen: &mut QueryBioseqs, reported: &str| {
+        let keys = crate::seqid::relation::ReportedKeys::of(&believed(reported).ids[0], None);
+        seen.note(
+            0,
+            1,
+            &keys,
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&queries),
+            true,
+        )
+    };
+    let mut seen = QueryBioseqs::default();
+    assert_eq!(note(&mut seen, "gb|AAQ00001|"), Err(NotNoted::NoHolder));
+    assert_eq!(
+        note(&mut seen, "sp|P0C000|NAMEA_HUMAN"),
+        Err(NotNoted::NoHolder)
+    );
+    assert!(seen.is_empty());
+    assert_eq!(note(&mut seen, "gb|AAQ00001.1|"), Ok(()));
+    assert_eq!(seen.of(0, 1).map(QueryBioseq::length), Some(10));
+}
+
+// Review 1 of line XT item X7-2a-1, S3 and N3: `check` notes a subject whose Seq-align id is a
+// query's own and refuses one that the scope finds weakly, in the words of a weak find, whether
+// NCBI matches them too or only LOSAT's weak keys; several queries are refused in the words of
+// how the scope finds them (decision XT-X7-2a1-2).
+#[test]
+fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    let fasta: &[u8] =
+        b">gb|AAQ00001.1| one\nMKV\n>gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n>gb||NAMEA_HUMAN four\nMKV\n";
+    let input = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 4], 0).unwrap();
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 3),
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
+    ];
+    let record = records(&queries);
+    let run = SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        protein: true,
+        writers: None,
+        taxdb: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let mut seen = QueryBioseqs::default();
+    let mut checked = |id: &str| {
+        let subject = db_record(&[(id, "subject", None)]);
+        check(
+            &mut seen,
+            &subject,
+            oid,
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    for weak in ["gb|AAQ00001|", "gb|AAQ00002|", "sp|P0C000|NAMEA_HUMAN"] {
+        let refusal = checked(weak).unwrap_err();
+        assert!(refusal.contains("can match weakly"), "{weak}: {refusal}");
+    }
+    assert_eq!(checked("gb|AAQ00001.1|"), Ok(()));
+    assert_eq!(seen.of(0, 1).map(QueryBioseq::length), Some(3));
+    // The words of several queries found by the id itself and found weakly.
+    let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
+    let words = |found| {
+        crate::algorithm::common::database::refuse_id_of_a_query(&subject, oid, found, "BLASTP")
+            .unwrap_err()
+            .to_string()
+    };
+    let own = words(Some(Found::Several { weak: false }));
+    assert!(own.contains("has the Seq-id of"), "{own}");
+    let weak = words(Some(Found::Several { weak: true }));
+    assert!(weak.contains("can match weakly"), "{weak}");
+}
+
 #[test]
 fn tables_that_read_letters_keep_the_refusal() {
     use crate::blastinput::app::Program;

@@ -6743,6 +6743,12 @@ fn search_cli(
     } else {
         None
     };
+    // Line RG-KB item 7d: under -parse_deflines with -subject, NCBI's scope holds every query
+    // record of the run (`QueryScopeSpan::Run`), so a later record's repeat reads any of them; a
+    // query input that cannot be read again (standard input, a pipe) keeps its records, as the
+    // search without the store does.
+    let x_store_acts =
+        x_store_acts && (x_again.is_some() || !args.parse_deflines || database.is_some());
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {

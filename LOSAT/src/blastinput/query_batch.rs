@@ -1493,6 +1493,50 @@ pub(crate) fn repeat_views(
     Some(views)
 }
 
+/// `repeat_views` where the program adds the views batch by batch: the repeats of the searched
+/// queries `queries` set up in `views` (by searched query: a copy of the searched records
+/// `searched`, made at the first batch with a repeat), each from its own input record of
+/// `records` (`ordinal`: the input record of a searched query) and its earlier record, and cut
+/// again to its interval with `-query_loc` (`range`). A run without a repeat copies nothing, and
+/// one with repeats copies its searched records once (finding A-F3 of review rv1 of line RG-KB
+/// item 7d: a copy of every record at each batch with a repeat before).
+pub(crate) fn add_repeat_views(
+    views: &mut Option<Vec<FastaRecord>>,
+    scopes: Option<&QueryScopes>,
+    (records, searched): (&[FastaRecord], &[FastaRecord]),
+    ordinal: impl Fn(usize) -> usize,
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    (queries, nucleotide): (std::ops::Range<usize>, bool),
+) {
+    let repeats = QueryScopes::repeats_in(scopes, queries);
+    if repeats.is_empty() {
+        return;
+    }
+    let views = views.get_or_insert_with(|| searched.to_vec());
+    for &(query, repeat) in repeats {
+        let (Some(first), Some(record), Some(view)) = (
+            records.get(repeat.first_input),
+            records.get(ordinal(query)),
+            views.get_mut(query),
+        ) else {
+            continue;
+        };
+        let mut whole = record.clone();
+        repeat.set_up_view(&mut whole, first, nucleotide);
+        let cut = match range {
+            Some(range) => {
+                crate::blastinput::seq_range::cut_queries(std::slice::from_ref(&whole), range)
+                    .records
+                    .pop()
+            }
+            None => Some(whole),
+        };
+        if let Some(cut) = cut {
+            *view = cut;
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
 // `BatchCount`)
 /// `input` with the length that NCBI's reader counts for each searched query that repeats an
@@ -1934,6 +1978,13 @@ impl QueryScopes {
             .binary_search_by_key(&query, |&(searched, _)| searched)
             .ok()
             .map(|at| repeats[at].1)
+    }
+
+    /// Whether a later batch's query can repeat the ids of an earlier batch's record that the
+    /// scopes do not know of yet: they span the run (`QueryScopeSpan::Run`) and no read before the
+    /// search added every batch (`read_ahead`).
+    pub(crate) fn repeats_unknown_ahead(&self) -> bool {
+        self.span == QueryScopeSpan::Run && !self.read_ahead
     }
 
     /// The searched queries of `queries` (the run's numbers) that repeat earlier records' ids

@@ -848,11 +848,14 @@ fn run_inner(
     // data`; the sequence file of `-db`) has one, and the file is apart from the reports. An empty
     // batch has none: its `Empty CBlastQueryVector` comes before it. Each unit of a batch the
     // search split takes it once (`StrategyExport::takes`). A query read past an earlier record
-    // that the batches no longer hold is read again (`reread_query_records`).
+    // that the batches no longer hold is read again (`reread_query_records`) from a query file
+    // that can be read again (`query_read_again`); else the delivery keeps the records.
     let keep_defline = archive.is_some() || strategy.is_some();
     let reread = |inputs: &[usize]| {
         batch_views::reread_query_records(args, &query_settings, batch_size, keep_defline, inputs)
     };
+    let reread: Option<batch_views::EarlierRecords<'_>> =
+        batch_views::query_read_again(args).then_some(&reread);
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),
@@ -863,7 +866,7 @@ fn run_inner(
         database.is_none().then_some(&subjects[..]),
     )
     .with_held(held.as_ref())
-    .with_earlier_records(&reread, query_stream.around);
+    .with_earlier_records(reread, query_stream.around);
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
@@ -2114,14 +2117,15 @@ impl<'a> BatchTake<'a> {
     }
 
     /// The earlier input records that a repeat reads where the batch being delivered does not
-    /// hold them (`deliver_views`), read again (`earlier`), and the letters on each side of a
+    /// hold them (`deliver_views`), read again (`earlier`; `None` where the input cannot be read
+    /// again, whose delivery keeps the records: `batch_views::Delivered`), and the letters on each side of a
     /// `-query_loc` interval that the reader keeps (`around`, `input_source::QueryStream::around`).
     pub(super) fn with_earlier_records(
         mut self,
-        earlier: batch_views::EarlierRecords<'a>,
+        earlier: Option<batch_views::EarlierRecords<'a>>,
         around: usize,
     ) -> Self {
-        self.delivered.earlier = Some(earlier);
+        self.delivered.earlier = earlier;
         self.delivered.around = around;
         self
     }
@@ -2159,11 +2163,12 @@ impl<'a> BatchTake<'a> {
         }
         // NCBI's set-up error of the batch that its delivery found (`Delivered::setup_error`),
         // after the batch's request, as NCBI writes the request before the search.
-        let mut setup_error = self.delivered.setup_error.borrow_mut();
-        match setup_error.take_if(|(batch, _)| *batch == queries_before) {
-            Some((_, error)) => Err(error),
-            None => Ok(()),
-        }
+        let error = self
+            .delivered
+            .setup_error
+            .borrow_mut()
+            .remove(&queries_before);
+        error.map_or(Ok(()), Err)
     }
 
     /// With `-export_search_strategy`, the request of the batch `queries` (after `queries_before`

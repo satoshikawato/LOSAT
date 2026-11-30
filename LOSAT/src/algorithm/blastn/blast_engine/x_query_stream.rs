@@ -292,8 +292,9 @@ impl Opening {
     /// `-parse_deflines` (`config`, the reader's configuration; `id_scope`, the search's scope of
     /// ids), the file to read again from where its reading starts, for the earlier records of
     /// repeated ids that the batch loop no longer holds (`QueryFileAgain`); `None` for standard
-    /// input, a file that is not regular, and a search without `-parse_deflines` (no query
-    /// repeats another's ids there). `-parse_deflines` never reads in parts (`store_parts`), so
+    /// input and a file that is not regular (whose records the search then holds where a later
+    /// batch can repeat an earlier one's ids: `run`'s store does not act), and a search without
+    /// `-parse_deflines` (no query repeats another's ids there). `-parse_deflines` never reads in parts (`store_parts`), so
     /// nothing else takes the handle.
     pub(super) fn again_for_repeats(
         &mut self,
@@ -1302,10 +1303,12 @@ impl<'a> Queries<'a> {
     /// query `start`), whole: in the batch; else, of a batch before, among the records read
     /// before the search, or read again from the query file where the loop took that batch's
     /// records out of a LOSAT_X_BNQPACK store (`QueryFileAgain`: the loop dropped their letters
-    /// after their batch's encoding, and keeps none of them with LOSAT_X_RPTSTREAM). LOSAT's
-    /// refusal of the batch where the file cannot be read again (standard input, a file that is
-    /// not regular). A search read batch by batch (LOSAT_X_QSTREAM) has no such queries: it does
-    /// not act under `-parse_deflines`.
+    /// after their batch's encoding, and keeps none of them with LOSAT_X_RPTSTREAM). The store
+    /// does not act where the file cannot be read again (standard input, a file that is not
+    /// regular) and a later batch can repeat an earlier one's ids (`-subject`): the records read
+    /// before the search are held. An error where the file read again no longer holds the record.
+    /// A search read batch by batch (LOSAT_X_QSTREAM) has no such queries: it does not act under
+    /// `-parse_deflines`.
     fn earlier_records(
         &self,
         batch_input: &[FastaRecord],
@@ -1344,7 +1347,7 @@ impl<'a> Queries<'a> {
             };
             let record = earlier(past).with_context(|| {
                 format!(
-                    "query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines, where NCBI BLAST+ shows it as that record and reads its letters there; LOSAT's BLASTN no longer holds that record after its batch where no report reads the query letters (LOSAT_X_BNQPACK), and cannot read it again from standard input or an input that is not a regular file, which is not supported",
+                    "query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines, where NCBI BLAST+ shows it as that record and reads its letters there; LOSAT's BLASTN read that record again from the query file, which no longer holds it (the file changed during the search)",
                     query_input.ordinal(start + index) + 1,
                     past.first_input + 1
                 )

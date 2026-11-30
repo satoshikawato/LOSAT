@@ -4987,33 +4987,25 @@ impl BatchReports<'_> {
     /// NCBI's view of the run's searched queries after the add of the batch of the searched queries
     /// `batch` to the scopes, where a batch added holds a query whose set-up NCBI reads past its
     /// earlier record (`query_batch::RepeatQuery`; `None` in a run without one: nothing is
-    /// copied). Where `batch` holds one, the views of the input records
-    /// (`query_batch::repeat_views`: the query takes the title of its earlier record, which
+    /// copied). Where `batch` holds one, its views are set up in `past_first`
+    /// (`query_batch::add_repeat_views`: the query takes the title of its earlier record, which
     /// may be a record of an earlier batch where the scope spans the run, and every input record
-    /// of the run stays in `query_runs`), cut again as the searched queries are (`query_range`),
-    /// are made anew (`past_first`). The loop searches the batches from the first such batch in
+    /// of the run stays in `query_runs`), cut again as the searched queries are (`query_range`). The loop searches the batches from the first such batch in
     /// the views, all invalid contexts of the query kept in the batch's lengths (the average query
     /// length of the linking cutoffs and the total length read them), and the reports show them.
     fn note_past_first(
         &self,
-        mut batch: std::ops::Range<usize>,
+        batch: std::ops::Range<usize>,
     ) -> Option<std::cell::Ref<'_, [FastaRecord]>> {
-        let scopes = self.query_scopes.borrow();
-        if scopes.as_ref().is_some_and(|scopes| {
-            batch.any(|query| QueryScopes::repeat(Some(scopes), query).is_some())
-        }) {
-            let runs = self.query_runs;
-            let views = crate::blastinput::query_batch::repeat_views(
-                scopes.as_ref(),
-                runs.input_records,
-                |query| runs.input.ordinal(query),
-                true,
-            );
-            *self.past_first.borrow_mut() = views.map(|views| match runs.query_range.as_ref() {
-                Some(range) => cut_queries(&views, range).records,
-                None => views,
-            });
-        }
+        let runs = self.query_runs;
+        crate::blastinput::query_batch::add_repeat_views(
+            &mut self.past_first.borrow_mut(),
+            self.query_scopes.borrow().as_ref(),
+            (runs.input_records, runs.records),
+            |query| runs.input.ordinal(query),
+            runs.query_range.as_ref(),
+            (batch, true),
+        );
         std::cell::Ref::filter_map(self.past_first.borrow(), |views| views.as_deref()).ok()
     }
 

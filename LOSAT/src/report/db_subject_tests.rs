@@ -4926,6 +4926,26 @@ fn prefetched_answer_per_batch() {
     assert_eq!(loads.prefetched(Some(4), a), None);
 }
 
+#[test]
+fn each_batch_keeps_one_prefetch_answer() {
+    // RG-D pf-batch D1, the rule of `HitLoads::note_prefetched`: an answer of the same batch
+    // replaces its earlier one, one of another batch is added after the others, and without
+    // numbered batches (`ReportRead::from`) the last answer is kept. One batch's answer is held
+    // without a vector.
+    let mut answers = PrefetchAnswers::One((Some(3), HitLoad::Loaded));
+    answers.note(Some(3), HitLoad::Throws);
+    assert_eq!(answers, PrefetchAnswers::One((Some(3), HitLoad::Throws)));
+    answers.note(Some(5), HitLoad::Unread);
+    answers.note(Some(3), HitLoad::Loaded);
+    assert_eq!(
+        answers.answers(),
+        [(Some(3), HitLoad::Loaded), (Some(5), HitLoad::Unread)]
+    );
+    let mut unnumbered = PrefetchAnswers::One((None, HitLoad::Loaded));
+    unnumbered.note(None, HitLoad::Throws);
+    assert_eq!(unnumbered, PrefetchAnswers::One((None, HitLoad::Throws)));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360
 // blast_formatter loads each id of an archive as it is (line RG item F3 PR 3b, fix3b6.py's
 // loc_sl2): the Bioseq of a load by the second line's id is that line's.

@@ -3234,10 +3234,11 @@ impl ListedTitles<'_> {
     /// table of fields that read nothing of the subject), with or without `taxdb.bti` on the
     /// search path (`shared::check_prefetched_parsed`, as BLASTX's, BLASTN's, TBLASTN's and
     /// TBLASTX's), by what the call's one walk's prefetch of this batch (`batch`, its number in
-    /// the run's record) gave for each (`hit_loads`, `HitLoads::prefetched`). With it, a holder that NCBI's places give for the Seq-align id is
-    /// refused where its taxonomy texts can differ from the subject's: `batch_prefetch` writes
-    /// the texts of the blob that the subject's own lookup gives (`shared::prefetch_reads`),
-    /// never the holder's. A lookup that fails is the batch's warning (`batch_prefetch`).
+    /// the run's record) gave for each (`hit_loads`, `HitLoads::prefetched`). With it, a holder
+    /// that NCBI's places give for the Seq-align id is refused where its taxonomy texts can
+    /// differ from the subject's: `batch_prefetch` writes the texts of the blob that the
+    /// subject's own lookup gives (`shared::prefetch_reads`), never the holder's. A lookup that
+    /// fails is the batch's warning (`batch_prefetch`).
     pub(super) fn check_prefetched(
         &self,
         database: &BlastpDatabase,

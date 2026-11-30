@@ -15,6 +15,8 @@
 # Line PS item PS15b-4 (review 2 N2): psiblast outfmt 15/16, which LOSAT writes since then (dash.psiblast.f15, f16;
 # dasho.psiblast.f16, dasho.psiblast.pssm2.f15: the report in -out F; dash.psiblast.pssm2.f15, msa2.f16, pssm0.f16,
 # msa0.f15: a PSSM or MSA query through the rounds, whose report starts before NCBI's request).
+# Line PS item PS15b-4 (check 6): dso.psiblast.pssm2.f16, outfmt 16 of a PSSM query with -export_search_strategy
+# /dev/stdout and the report on the pipe (the request comes first, then the document; NCBI 2.17.0, rc 0, stderr empty).
 # Columns: name, program, env, stdout, fsize, setup, args, rc
 name	program	env	stdout	fsize	setup	args	rc
 dash.blastn.f0	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 0 -export_search_strategy -	0
@@ -291,6 +293,7 @@ dash.psiblast.outpssm.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/d
 dash.psiblast.pssm2html.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -html -outfmt 0 -export_search_strategy -	0
 dashm.psiblast.pssm2.f0	psiblast	-	merged	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 0 -export_search_strategy -	0
 dso.psiblast.pssm2.f0	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 0 -export_search_strategy /dev/stdout	0
+dso.psiblast.pssm2.f16	psiblast	-	pipe	-	-	-in_pssm tests/fixtures/db_search/db.ps.asn.rnd.6.asn -db tests/db_search/paja -num_iterations 2 -outfmt 16 -export_search_strategy /dev/stdout	0
 outfull.blastp.dash.f0	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 0 -export_search_strategy - -out /dev/full	6
 outfull.blastp.dash.f7	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 7 -export_search_strategy - -out /dev/full	sig:6
 outfull.blastp.dash.f11	blastp	BATCH_SIZE=1	pipe	-	-	-query tests/fasta/outfmt11/arch_bp_batches.faa -db tests/db_search/arch_sprot -outfmt 11 -export_search_strategy - -out /dev/full	6

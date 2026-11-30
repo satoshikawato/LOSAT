@@ -1207,3 +1207,13 @@ of6_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt "6 qseqid
 of7_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt 7
 of6_loc_2db_f	-archive in/db_l5f.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
 of7_loc_2db_f	-archive in/db_l5f.asn -outfmt 7
+# Rows from of6_loc_2db_h1g2 on (line RG item F3 PR 6c, agent 6D21 of ad-RG-F3-24, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/r6c5/tools/probe_g2.py and tmp/6d19/tools/probe_m2.py, with NCBI's 2>&1 stream (ncbi/<name>.merged). in/db_h1g2.asn: in/db_l5g.asn with the first two Seq-aligns' subjects swapped (the subject gi 900011, OID 4, loads first): the query location AB000011.1 stays OID 0 (the scope resolves the id before the load index decides), prefetch on and off. in/db_m2n.asn: query ids AB000011 without a version, the database list in/db/s3gt in/db/s3gn (s3gn: gi|900021|gb|AB000011.1|NAMEX, an id with a name, which does not pack): NCBI's weak match takes the later handle of the latest version, the named one (OID 4).
+of6_loc_2db_h1g2	-archive in/db_h1g2.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_loc_2db_h1g2_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_h1g2	-archive in/db_h1g2.asn -outfmt 7
+of7_loc_2db_h1g2_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt 7
+of6_loc_2db_h1g2_txc_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt "6 qaccver saccver staxid ssciname"
+of7_loc_2db_h1g2_txc_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2.asn -outfmt 7
+of6_loc_2db_m2n	-archive in/db_m2n.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_loc_2db_m2n_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m2n.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_m2n	-archive in/db_m2n.asn -outfmt 7

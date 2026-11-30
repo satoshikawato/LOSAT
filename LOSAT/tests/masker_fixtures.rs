@@ -1611,7 +1611,7 @@ fn blast_formatter_posts_where_ncbi_does_in_one_file() {
         example_binary("library_command_line"),
     ] {
         let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
-        assert!(ran >= 49, "{ran} rows with a merged stream");
+        assert!(ran >= 58, "{ran} rows with a merged stream");
         assert!(
             differ.is_empty(),
             "{}: rows whose merged stream differs from NCBI's: {differ:?}",

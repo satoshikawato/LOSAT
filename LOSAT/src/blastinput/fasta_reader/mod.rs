@@ -387,6 +387,26 @@ pub struct RecordNames<'a> {
     pub bioseq_ids: Option<&'a believed::BelievedIds>,
 }
 
+/// A record whose names are a `RecordNames`: the shared reader's (`FastaRecord`) and BLASTX's
+/// (`algorithm::blastx::input::FastaRecord`), for code that reads the names of either. No NCBI
+/// counterpart: LOSAT has two record types (as `report::archive::requests::RequestRecord`).
+pub(crate) trait NamedRecord {
+    /// The record's names (the types' own `names`).
+    fn names(&self) -> RecordNames<'_>;
+}
+
+impl NamedRecord for FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        FastaRecord::names(self)
+    }
+}
+
+impl NamedRecord for crate::algorithm::blastx::input::FastaRecord {
+    fn names(&self) -> RecordNames<'_> {
+        crate::algorithm::blastx::input::FastaRecord::names(self)
+    }
+}
+
 impl<'a> RecordNames<'a> {
     /// What `Query=` and `# Query:` show: the title, and with `-parse_deflines` the id before it
     /// (`local_id`, `BelievedIds::bare_id`).

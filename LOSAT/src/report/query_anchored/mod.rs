@@ -1526,16 +1526,16 @@ impl<P: Copy + Ord> MaskSeek<P> {
 /// (`defline_set::compare`), as `x_FillLocList` asks of a mask and a row (`mask_row`; BLASTP's `set_row_masks`, BLASTN's
 /// `pairwise::Rows`). A
 /// record read without `-parse_deflines` has a generated id, which matches no subject's.
-pub(crate) fn alignment_ids_match(
-    query_records: &[crate::blastinput::fasta_reader::FastaRecord],
-    subject_records: &[crate::blastinput::fasta_reader::FastaRecord],
+pub(crate) fn alignment_ids_match<R: crate::blastinput::fasta_reader::NamedRecord>(
+    query_records: &[R],
+    subject_records: &[R],
     listed: Option<&[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>]>,
     q_idx: u32,
     s_idx: u32,
 ) -> bool {
     let Some(query) = query_records
         .get(q_idx as usize)
-        .and_then(crate::blastinput::fasta_reader::FastaRecord::believed)
+        .and_then(|record| record.names().believed)
     else {
         return false;
     };
@@ -1546,7 +1546,7 @@ pub(crate) fn alignment_ids_match(
             .map(crate::report::db_subject::ParsedSubject::alignment_id),
         None => subject_records
             .get(s_idx as usize)
-            .and_then(crate::blastinput::fasta_reader::FastaRecord::believed)
+            .and_then(|record| record.names().believed)
             .map(|ids| &ids.best),
     };
     subject.is_some_and(|subject| {

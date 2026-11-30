@@ -338,7 +338,7 @@ export class RunDirectory {
     return this.storeBuffer;
   }
 
-  /** The bytes of the blocks that hold the user's bytes that the run's reads keep (`readBase`; at most KEEP_BYTES). */
+  /** The bytes of the user's files that the run's reads keep (`readBase`; at most KEEP_BYTES, a piece's exact bytes). */
   get keptBytes(): number {
     return this.store?.keptBytes ?? 0;
   }

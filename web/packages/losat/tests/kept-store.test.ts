@@ -33,7 +33,7 @@ describe("the kept bytes of a run's files", () => {
     // and the new one takes its 3 blocks and 7 after the others'.
     for (let file = 0; file < KEEP_PIECES; file++) get(file, size, 1000, 1000 + 3 * BLOCK_BYTES);
     get(KEEP_PIECES, size, 5, 5 + 10 * BLOCK_BYTES - 3);
-    expect(store.keptBytes).toBe((3 * (KEEP_PIECES - 1) + 10) * BLOCK_BYTES);
+    expect(store.keptBytes).toBe(3 * (KEEP_PIECES - 1) * BLOCK_BYTES + 10 * BLOCK_BYTES - 3);
     reads.length = 0;
     const boundary = 5 + 3 * BLOCK_BYTES;
     get(KEEP_PIECES, size, boundary - 10, boundary + 10);
@@ -86,31 +86,37 @@ describe("the kept bytes of a run's files", () => {
     ]);
   });
 
-  it('takes the bytes of a read that finds no room (the other pieces all being filled) without keeping them', () => {
+  it('takes only its own bytes, without keeping them, in a read that finds no room (the other pieces all being filled)', () => {
     const { store, reads, get } = storeOf();
-    const inner: Array<[number, number]> = [];
-    // A read of KEEP_BYTES elsewhere takes every block, and while it is filled, two reads of another file find none.
+    const inner: Array<[number, number, number]> = [];
+    // A read of KEEP_BYTES elsewhere takes all the room, and while it is filled, reads of other files find none: also one
+    // at a file's start, which would read ahead (R0 of WW4m read 64 KiB there, and kept none of it).
     const bytes = store.read(0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
-      for (let i = 0; i < 2; i++) {
-        const got = store.read(1, 1000, 5, 10, (start, end) => {
-          inner.push([start, end]);
-          return bytesOf(1, start, end);
+      for (const [file, start, end] of [
+        [1, 5, 10],
+        [1, 5, 10],
+        [2, 0, 10],
+      ] as const) {
+        const got = store.read(file, 1_000_000, start, end, (from, until) => {
+          inner.push([file, from, until]);
+          return bytesOf(file, from, until);
         });
-        expect(Buffer.from(got).equals(Buffer.from(bytesOf(1, 5, 10)))).toBe(true);
+        expect(Buffer.from(got).equals(Buffer.from(bytesOf(file, start, end)))).toBe(true);
       }
       return bytesOf(0, at, stop);
     });
     expect(bytes.length).toBe(KEEP_BYTES);
     expect(inner).toEqual([
-      [5, 10],
-      [5, 10],
+      [1, 5, 10],
+      [1, 5, 10],
+      [2, 0, 10],
     ]);
     expect(store.keptBytes).toBe(KEEP_BYTES);
     // Now the ready piece makes room.
     get(1, 1000, 5, 10);
     get(1, 1000, 5, 10);
     expect(reads).toEqual([[1, 5, 10]]);
-    expect(store.keptBytes).toBe(BLOCK_BYTES);
+    expect(store.keptBytes).toBe(5);
   });
 
   it('lets go of the pieces of a file of the run when it forgets it', () => {
@@ -118,7 +124,8 @@ describe("the kept bytes of a run's files", () => {
     get(0, 1000, 0, 10);
     get(1, 1000, 0, 10);
     store.forget(0);
-    expect(store.keptBytes).toBe(BLOCK_BYTES);
+    // The read at the file's start took 64 KiB ahead, within the file's 1000 bytes.
+    expect(store.keptBytes).toBe(1000);
     get(1, 1000, 0, 10);
     get(0, 1000, 0, 10);
     expect(reads.map(([file]) => file)).toEqual([0, 1, 0]);
@@ -187,6 +194,6 @@ describe("two threads of a run on the store that they share (Node worker threads
     expect(a.answers).toEqual([{ reads: [[0, 65536]], error: 'Error: the file changed' }]);
     // B's read begins elsewhere (nothing is kept before it): its own bytes.
     expect(b.answers).toEqual([{ reads: [[500, 40_000]], right: true }]);
-    expect(store.keptBytes).toBe(Math.ceil(39_500 / BLOCK_BYTES) * BLOCK_BYTES);
+    expect(store.keptBytes).toBe(39_500);
   });
 });

@@ -603,8 +603,8 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     return { table, list, contents, main, thread, mainReader, threadReader, a: guest(main), b: guest(thread) };
   }
 
-  it('keeps a piece in whole blocks: 62 pieces of 33 blocks fill KEEP_BYTES, where their bytes alone would leave room for 63', () => {
-    // Before WW4m the bound counted bytes, and kept all 63.
+  it("counts a piece's exact bytes, as before WW4m: 63 pieces of 32 blocks and a byte are all kept (in the spare blocks)", () => {
+    // R0 of WW4m counted the blocks that a piece takes: 62 of them filled KEEP_BYTES, and the 63rd was read again.
     const length = 32 * BLOCK_BYTES + 1;
     const files: Record<string, Uint8Array> = {};
     for (let i = 0; i < 63; i++) files[`f${i}`] = new Uint8Array(length + 1).map((_, k) => (k * 3 + i) % 251);
@@ -614,17 +614,21 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     // Reads elsewhere (from byte 1): each its own bytes.
     fds.forEach((fd, i) => preadChecked(g, fd, files[`f${i}`]!, 1, length));
     expect(reader.reads.length).toBe(63);
-    expect(directory.keptBytes).toBe(62 * 33 * BLOCK_BYTES);
+    expect(directory.keptBytes).toBe(63 * length);
     reader.reads.length = 0;
     preadChecked(g, fds[62]!, files.f62!, 1, length);
-    expect(reader.reads).toEqual([]);
     preadChecked(g, fds[0]!, files.f0!, 1, length);
-    expect(reader.reads).toEqual([[1, 1 + length]]);
-    // A small piece takes a block too.
-    const small = binaryDirectoryOf({ a: new Uint8Array(100), b: new Uint8Array(100) });
-    const h = guest(small.directory);
-    for (const name of ['a', 'b']) expect(h.read(h.open(name).fd, 10).errno).toBe(ERRNO.SUCCESS);
-    expect(small.directory.keptBytes).toBe(2 * BLOCK_BYTES);
+    expect(reader.reads).toEqual([]);
+    // A 64th piece of that size is past KEEP_BYTES by 64 bytes: the piece used longest ago (f0's) goes for it.
+    files.f63 = new Uint8Array(length + 1).fill(3);
+    const more = binaryDirectoryOf(files);
+    const h = guest(more.directory, 3);
+    const all = Object.keys(files).map((name) => h.open(name).fd);
+    all.forEach((fd, i) => preadChecked(h, fd, files[`f${i}`]!, 1, length));
+    expect(more.directory.keptBytes).toBe(63 * length);
+    more.reader.reads.length = 0;
+    preadChecked(h, all[0]!, files.f0!, 1, length);
+    expect(more.reader.reads).toEqual([[1, 1 + length]]);
   });
 
   it('takes a read of more than KEEP_BYTES from its Blob each time, and keeps none of it nor lets other bytes go for it', () => {
@@ -641,7 +645,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
       [1, KEEP_BYTES + 2],
       [1, KEEP_BYTES + 2],
     ]);
-    expect(directory.keptBytes).toBe(BLOCK_BYTES);
+    expect(directory.keptBytes).toBe(50);
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
     expect(reader.reads.length).toBe(3);
   });

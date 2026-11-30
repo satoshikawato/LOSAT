@@ -3376,8 +3376,8 @@ impl TseFeatureIndex {
         b"CDS".to_vec()
     }
 
-    /// `CFeatTree::GetBestGene` for a `Cdregion` feature (`AddGenesForCds` + `x_LookupParentByRef`
-    /// + `s_CollectBestOverlaps`) on the first Bioseq (`pick_on_each_first_bio`): the scan of
+    /// `CFeatTree::GetBestGene` for a `Cdregion` feature (`AddGenesForCds`, `x_LookupParentByRef`
+    /// and `s_CollectBestOverlaps`) on the first Bioseq (`pick_on_each_first_bio`): the scan of
     /// the CDS's ranges against the gene ranges with the fast check and strict `CheckBest`;
     /// genes whose best pairs are equal go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
     /// LOSAT refuses such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`)

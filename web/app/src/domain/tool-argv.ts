@@ -577,9 +577,12 @@ function procfsKey(path: string): { readonly key: string; readonly other: boolea
  * `-logfile` name (`log`, the engine's `log_name`, `folder_present`) every path, is no folder where the model of LOSAT
  * Web's Linux has no directory there (`directory_at`'s `Directory::None`): a file that the model knows (the devices of
  * `LOST_DEVICES`, `/dev/null`, a file of procfs that a user writes, `/proc/self/comm`, and the run's standard streams)
- * and a path outside the directories at the root and the working directory's tree (`/x`; line WQA DECISIONS 81).
+ * and a path outside the directories at the root and the working directory's tree (`/x`; line WQA DECISIONS 81). A
+ * folder whose name is longer than `NAME_MAX` is none on any file system (`directory_at`: procfs and sysfs find no such
+ * name, `/sys/<256 bytes>/..`; line WQA DECISIONS 87, D34 review r5, M1).
  */
 function walkFolder(path: string, rule: WalkRule): boolean {
+  if (byteLength(path.slice(path.lastIndexOf('/') + 1)) > NAME_MAX) return false;
   if (rule === 'output' && within(path, '/proc')) {
     if (path === '/proc') return true;
     const entry = procfsKey(path);

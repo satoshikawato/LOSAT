@@ -2915,13 +2915,22 @@ enum Directory {
     /// (`/etc/default`, `/usr/tmp`): the user cannot change them, and the model does not list
     /// them.
     Unknown,
-    /// No directory: a file that the model knows (`/dev/null`, `SELF`'s `fd/1`) or a name at the
-    /// root that is not there (`/data`).
+    /// No directory: a file that the model knows (`/dev/null`, `SELF`'s `fd/1`), a name at the
+    /// root that is not there (`/data`) and a name longer than `NAME_MAX`, which no file system has:
+    /// one refuses its lookup (`Walk::step`), procfs and sysfs find no such name (`/sys/<256
+    /// bytes>/..`: `ENOENT` on every measured kernel, line WQA DECISIONS 87, D34 review r5, M1).
     None,
 }
 
 /// What the model knows of `directory`, a path without links (`Directory`).
 fn directory_at(directory: &[u8]) -> Directory {
+    let name = directory
+        .rsplit(|byte| *byte == b'/')
+        .next()
+        .unwrap_or_default();
+    if name.len() > NAME_MAX {
+        return Directory::None;
+    }
     if directory == b"/"
         || user_makes(directory)
         || ROOT_DIRECTORIES.contains(&directory)

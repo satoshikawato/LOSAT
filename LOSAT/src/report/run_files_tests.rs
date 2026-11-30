@@ -1249,9 +1249,29 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
             format!("/sys/fs/cgroup/{long}").as_str(),
             unopened(PermissionDenied),
         ),
+        // No file system has a folder of such a name, so a name in it, also after a `..`, is not
+        // found (Linux 5.15 and 6.8; line WQA DECISIONS 87, D34 review r5, M1); where a file
+        // system limits names to `NAME_MAX` its lookup refuses it first.
+        (format!("/sys/{long}/x").as_str(), unopened(NotFound)),
         (
-            format!("/sys/{long}/x").as_str(),
-            unopened(PermissionDenied),
+            format!("/sys/{long}/../../tmp/x.asn").as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/sys/{}/../../tmp/x.asn", "a".repeat(1000)).as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/proc/{long}/../../tmp/x.asn").as_str(),
+            unopened(NotFound),
+        ),
+        (
+            format!("/tmp/{long}/../x.asn").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/{long}/../tmp/x.asn").as_str(),
+            unopened(NameTooLong),
         ),
         // A file system mounted in sysfs on every measured host that refuses such a name
         // (`PROCFS_FIXED`'s `s`: fusectl); a mount of one host only is that host's state, and
@@ -2370,6 +2390,14 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         ("Cargo.toml/..", false, MadeFolder::Outside(true), false),
         ("/tmp/ww4i-x", true, MadeFolder::Outside(true), true),
         ("/proc", true, MadeFolder::Outside(true), false),
+        // Fusectl's mount point is a directory that every measured kernel makes, where a user
+        // makes nothing: "You do not have write permissions" (line WQA D34 review r5, L4).
+        (
+            "/sys/fs/fuse/connections",
+            true,
+            MadeFolder::Outside(true),
+            false,
+        ),
         ("/etc/ww4i-x", false, MadeFolder::Outside(false), false),
         ("/work", false, MadeFolder::Outside(false), false),
     ] {

@@ -81,8 +81,11 @@ function sharedFileTable() {
 // The file functions of one thread with the shared table in front of its own uvwasi functions
 // (`local`, which take the guest's signed i32 values themselves). `directory`: the host directory
 // that descriptor 3 preopens as "/work" (a LOSAT Web reactor's run directory, wasi_thread_worker.js
-// createWasi), else "/".
-function sharedFileImports(table, memory, local, directory) {
+// createWasi), else "/". `waiting(read)` runs each read that may wait for its input without end: of
+// a descriptor of the table that is not a regular file (a FIFO, a terminal, /dev/stdin), and of
+// uvwasi's own descriptors (standard input; the table takes every other file the command reads). A
+// thread worker marks these (wasi_thread_worker.js readWaits).
+function sharedFileImports(table, memory, local, directory, waiting = read => read()) {
   const { os, position, rights, kind } = sharedFileViews(table);
   const slotOf = fd => (fd >>> 0) - SHARED_FD_BASE;
   const shared = fd => slotOf(fd) >= 0 && slotOf(fd) < SHARED_FDS;
@@ -167,10 +170,13 @@ function sharedFileImports(table, memory, local, directory) {
     };
   };
   const allowed = (slot, right) => (rights[2 * slot] & right) !== 0n;
+  // A read of uvwasi's descriptors, which `own` below leaves to it.
+  const uvwasiRead = imports.fd_read;
+  imports.fd_read = (...args) => waiting(() => uvwasiRead(...args));
   own("fd_read", (slot, descriptor, iovs, count, nread) => {
     if (!allowed(slot, RIGHT_FD_READ)) return WASI_ENOTCAPABLE;
     if (!regular(slot)) {
-      view(nread, 4).setUint32(0, Number(transfer(fs.readSync, descriptor, iovs, count, null)), true);
+      view(nread, 4).setUint32(0, Number(waiting(() => transfer(fs.readSync, descriptor, iovs, count, null))), true);
       return;
     }
     ownPosition(slot);

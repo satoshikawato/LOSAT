@@ -1296,6 +1296,132 @@ test("a descriptor that the main thread opened reads on a thread worker (-num_th
   }
 });
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+// A command whose one thread reads its input (fd_read of standard input, or with `file` of that
+// name opened on the preopened "/", such as "dev/stdin") and is not joined, as blastx's query
+// reader at -num_threads 2 and more (LOSAT/src/algorithm/blastx/read_ahead.rs), and whose main
+// thread, once the thread says it reads, writes `text` and exits with `status` (proc_exit): the
+// run ends while the thread may wait in its read.
+function endWhileReading(text, status, file = null) {
+  const types = vector([
+    [0x60, 1, 0x7f, 0],                          // proc_exit(i32)
+    [0x60, 0, 0],                                // _start()
+    [0x60, 1, 0x7f, 1, 0x7f],                    // thread-spawn(i32) -> i32
+    [0x60, 2, 0x7f, 0x7f, 0],                    // wasi_thread_start(i32, i32)
+    [0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f],  // fd_write / fd_read(i32, i32, i32, i32) -> i32
+    // path_open(fd, dirflags, path, path_len, oflags, rights_base, rights_inheriting, fdflags, fd_out) -> i32
+    [0x60, 9, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7e, 0x7e, 0x7f, 0x7f, 1, 0x7f],
+  ]);
+  const imports = [
+    [...name("wasi_snapshot_preview1"), ...name("proc_exit"), 0, 0],
+    [...name("env"), ...name("memory"), 2, 3, 1, ...uleb(16384)],
+    [...name("wasi"), ...name("thread-spawn"), 0, 2],
+    [...name("wasi_snapshot_preview1"), ...name("fd_write"), 0, 4],
+    [...name("wasi_snapshot_preview1"), ...name("path_open"), 0, 5],
+    [...name("wasi_snapshot_preview1"), ...name("fd_read"), 0, 4],
+  ];
+  const load = (address) => [...i32(address), 0x28, 2, 0];                          // i32.load
+  const store = (address, value) => [...i32(address), ...value, 0x36, 2, 0];         // i32.store
+  const bytesAt = (address, bytes) => [...bytes].flatMap((value, i) => [...i32(address + i), ...i32(value), 0x3a, 0, 0]);
+  const pathBytes = Buffer.from(file ?? ""), textBytes = Buffer.from(text);
+  // 0: the thread reads, 8: the descriptor (0: standard input), 16: read iovec, 24: bytes read,
+  // 32: write iovec, 40: bytes written, 64: the path, 256: the text, 512: the bytes read.
+  const main = file === null ? [] : [...bytesAt(64, pathBytes),
+    // if (path_open(3, SYMLINK_FOLLOW, 64, len, 0, FD_READ, 0, 0, 8) != 0) proc_exit(100), as Rust's
+    // std opens a file (/dev/stdin is a link)
+    ...i32(3), ...i32(1), ...i32(64), ...i32(pathBytes.length), ...i32(0), 0x42, 2, 0x42, 0, ...i32(0), ...i32(8),
+    0x10, 3, 0x04, 0x40, ...i32(100), 0x10, 0, 0x0b];
+  main.push(
+    // if (thread-spawn(0) < 1) proc_exit(90)
+    ...i32(0), 0x10, 1, ...i32(1), 0x48, 0x04, 0x40, ...i32(90), 0x10, 0, 0x0b,
+    // block { loop { if (reads) break; memory.atomic.wait32(0, 0, -1) } }
+    0x02, 0x40, 0x03, 0x40, ...i32(0), 0xfe, 0x10, 2, 0, 0x0d, 1,
+    ...i32(0), ...i32(0), 0x42, 0x7f, 0xfe, 0x01, 2, 0, 0x1a, 0x0c, 0, 0x0b, 0x0b,
+    ...bytesAt(256, textBytes), ...store(32, i32(256)), ...store(36, i32(textBytes.length)),
+    ...i32(1), ...i32(32), ...i32(1), ...i32(40), 0x10, 2, 0x1a,               // fd_write(1, ...)
+    ...i32(status), 0x10, 0,                                                     // proc_exit(status)
+  );
+  const thread = [
+    ...i32(0), ...i32(1), 0xfe, 0x17, 2, 0,                                       // reads (atomic store)
+    ...i32(0), ...i32(1), 0xfe, 0x00, 2, 0, 0x1a,                                // notify(0, 1)
+    ...store(16, i32(512)), ...store(20, i32(64)),
+    ...load(8), ...i32(16), ...i32(1), ...i32(24), 0x10, 4, 0x1a];             // fd_read(fd, ...)
+  return Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, types),
+    ...section(2, vector(imports)),
+    ...section(3, vector([[1], [3]])),
+    ...section(7, vector([[...name("memory"), 2, 0], [...name("_start"), 0, 5],
+      [...name("wasi_thread_start"), 0, 6]])),
+    ...section(10, vector([body(main), body(thread)])),
+  ]);
+}
+
+// The threaded command with a standard input that stays open (a FIFO that this test holds open for
+// reading and writing and never writes: a read of it waits, as of a pipe whose writer waits), until
+// it exits or `limitMs` passes (then killed); the seconds to its exit. (A spawn's "pipe" is a socket
+// on Unix, which /dev/stdin cannot open.)
+async function runWithStdinOpen(bytes, argv, env, limitMs) {
+  const { spawn } = require("node:child_process");
+  const { once } = require("node:events");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "losat-wasi-stdin-"));
+  let input = -1;
+  try {
+    const fixture = path.join(directory, "command.wasm"), fifo = path.join(directory, "stdin");
+    assert.ok(WebAssembly.validate(bytes));
+    fs.writeFileSync(fixture, bytes);
+    const made = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+    assert.ifError(made.error);
+    assert.equal(made.status, 0, made.stderr);
+    input = fs.openSync(fifo, fs.constants.O_RDWR);
+    const started = process.hrtime.bigint();
+    const child = spawn(process.execPath, [path.join(__dirname, "run_losat_wasi_threads.js"), fixture, ...argv], {
+      env: hostEnv(env), stdio: [input, "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    // Taken before the exit: either may close first.
+    const read = Promise.all([once(child.stdout, "close"), once(child.stderr, "close")]);
+    const timer = setTimeout(() => child.kill("SIGKILL"), limitMs);
+    const [status, signal] = await once(child, "exit");
+    const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+    clearTimeout(timer);
+    await read;
+    return { status, signal, stdout, stderr, seconds };
+  } finally {
+    if (input >= 0) fs.closeSync(input);
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+// The native process's exit ends a thread that waits in read() on an open pipe; so does the
+// threaded command's end (wasi_thread_host.js waitForWorkers): the run's status and bytes at once,
+// not after the host's 30 s wait for its workers (exit 1), with the read's thread not waited for
+// (an `in_read` record in place of its `exited` one).
+test("a run that ends while its thread waits in a read of an open standard input exits with its status (-num_threads 2)",
+  { skip: process.platform === "win32" && "needs a FIFO" }, async () => {
+  for (const file of [null, "dev/stdin"]) {
+    const bytes = endWhileReading("the run ends\n", 6, file);
+    for (const env of [{}, { LOSAT_WASI_PRESPAWN: "0" }, { LOSAT_WASI_THREADS_DEBUG: "1" }]) {
+      const label = `${file ?? "fd 0"} ${JSON.stringify(env)}`;
+      const result = await runWithStdinOpen(bytes, ["-num_threads", "2"], env, 20000);
+      assert.equal(result.signal, null, `${label}: ${result.stderr}`);
+      assert.equal(result.status, 6, `${label}: ${result.stderr}`);
+      assert.equal(result.stdout, "the run ends\n", label);
+      assert.ok(result.seconds < 10, `${label}: ${result.seconds} s`);
+      if (env.LOSAT_WASI_THREADS_DEBUG) {
+        const events = hostEvents(result.stderr);
+        assert.deepEqual(tidsOf(events, "in_read"), [1], label);
+        assert.deepEqual(tidsOf(events, "exited"), [], label);
+      } else {
+        assert.equal(result.stderr, "", label);
+      }
+    }
+  }
+});
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-228
 // A command whose main thread creates `file` (path_open on the preopened "/" with create and
 // truncate, for writing) and writes "main\n" to it, whose one thread writes "thread\n" with that

@@ -1,4 +1,5 @@
 const { Worker, SHARE_ENV } = require("worker_threads");
+const { WASI } = require("wasi");
 const fs = require("fs");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
@@ -13,7 +14,7 @@ const guardRecord = bytes => require("./wasi_shared_memory").guardRecord(bytes);
 const { sharedFileTable, sharedFileViews } = require("./wasi_files");
 // What every thread of the command runs on, and the file that a thread worker loads.
 const {
-  DEBUG, debug, writeError, START_STATE, START_ORDER, START_TID, START_ARG, SLOT_STATE, START_WORDS,
+  DEBUG, debug, writeError, START_STATE, START_ORDER, START_TID, START_ARG, SLOT_STATE, IN_READ, RUN_ENDED, START_WORDS,
   SLOT_READY, SLOT_TAKEN, SLOT_PREPARING, instantiateWithMemory,
 } = require("./wasi_thread_worker");
 const WORKER_FILE = require.resolve("./wasi_thread_worker");
@@ -469,6 +470,20 @@ async function terminateWorkers(workers) {
   await Promise.allSettled(pending);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
+// The end of a command whose run ended while one of its threads waits in a read that may wait
+// without end (waitForWorkers): WASI's proc_exit, which ends the process with `code` at once, as
+// the native process's exit() ends every thread. node:wasi with returnOnExit false calls uvwasi's
+// proc_exit, C's exit(); Node's own ends (the end of the event loop, process.exit(),
+// worker.terminate()) join every worker thread first, and a thread blocked in read() joins only once
+// its read returns (a Node worker in fs.readSync(0) of a pipe held open 6 s: each of them ended
+// after the 6 s; proc_exit at once, with its code, 2026-12-01, Node 26.8.2).
+function exitProcess(code, memory) {
+  const wasi = new WASI({ version: "preview1", returnOnExit: false });
+  wasi.initialize({ exports: { memory } });
+  wasi.wasiImport.proc_exit(code);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 // Host-owned lifecycle records count attempts, ready confirmations, and real exit
 // events separately. Test-only failure injection never changes search behavior.
@@ -577,14 +592,18 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
   // `options.outside`: the folder preopened as "/outside" beside "/work" on every thread, where a tool run makes the files
   // that the engine puts outside its run directory (createWasi; line NP WW4i, 2026-11-28).
   const files = sharedFileTable(), directory = options.directory, outside = options.outside;
-  const workers = new Set(), exits = new Map(), events = [], standby = [];
+  // `exits`: each running thread's exit, by its worker (a recycled worker's thread: by its tid);
+  // `reads`: by the same key, the thread's tid and its worker's control words (readWait).
+  const workers = new Set(), exits = new Map(), reads = new Map(), events = [], standby = [];
   // LOSAT_WASI_RECYCLE: the workers that run one guest thread after another, the guest threads
   // they run now (tids), and how each of those threads' exit promise is resolved.
   const recycled = [], running = new Set(), returned = new Map();
   let nextTid = 1, attempt = 0, nextSlot = 0, nextStandby = 0, mainMemory, closing = false, failure = null;
   const event = (type, fields = {}) => {
     const record = { event: type, at_ms: performance.now(), ...fields }; events.push(record);
-    if (DEBUG) fs.writeSync(2, `[losat-wasi-event] ${JSON.stringify(record)}\n`);
+    // A failing diagnostic write (a standard error that is full or at its size limit) never
+    // changes the run's end, as debug()'s (wasi_thread_worker.js): the record stays in `events`.
+    if (DEBUG) { try { fs.writeSync(2, `[losat-wasi-event] ${JSON.stringify(record)}\n`); } catch { /* diagnostics only */ } }
   };
   const threadExited = (worker, tid, code) => {
     workers.delete(worker); event("exited", { tid, code });
@@ -616,7 +635,8 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
     const view = new Int32Array(slot.control);
     const waiting = Atomics.compareExchange(view, SLOT_STATE, SLOT_READY, SLOT_TAKEN) === SLOT_READY;
     slot.tid = tid; slot.worker.ref();
-    workers.add(slot.worker); exits.set(slot.worker, slot.exited); event("spawned", { tid, standby: slot.index });
+    workers.add(slot.worker); exits.set(slot.worker, slot.exited); reads.set(slot.worker, { tid, view });
+    event("spawned", { tid, standby: slot.index });
     Atomics.store(view, START_TID, tid); Atomics.store(view, START_ARG, startArg);
     Atomics.store(view, START_ORDER, 1); Atomics.notify(view, START_ORDER, 1);
     if (waiting) { event("ready", { tid, waiting: true }); return tid; }
@@ -625,8 +645,9 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
   // LOSAT_WASI_RECYCLE: a recycled worker's guest thread ends with the worker's `returned`
   // message (the worker lives on). While the guest runs, the main thread cannot receive
   // messages, so whether a worker waits for a thread is read from its control words.
-  const threadStarted = (tid) => {
+  const threadStarted = (tid, view) => {
     running.add(tid); exits.set(tid, new Promise(resolve => returned.set(tid, resolve)));
+    Atomics.store(view, RUN_ENDED, 0); reads.set(tid, { tid, view });
   };
   const threadEnded = (tid, code) => {
     if (!running.delete(tid)) return;
@@ -676,7 +697,7 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
   const startRecycled = (slot, tid, startArg) => {
     const view = slot.state;
     Atomics.store(view, START_STATE, 0);
-    slot.tid = tid; slot.worker.ref(); threadStarted(tid); event("spawned", { tid, recycled: slot.index });
+    slot.tid = tid; slot.worker.ref(); threadStarted(tid, view); event("spawned", { tid, recycled: slot.index });
     Atomics.store(view, START_TID, tid); Atomics.store(view, START_ARG, startArg);
     Atomics.store(view, START_ORDER, 1); Atomics.notify(view, START_ORDER, 1);
     return awaitThreadStart(view, tid);
@@ -694,7 +715,7 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
       // not returned yet): boot a worker for this thread, which then stays.
       let slot;
       try { slot = recycledWorker({ tid, startArg }); } catch (err) { event("spawn_rejected", { tid, error: String(err) }); return -1; }
-      threadStarted(tid); event("spawned", { tid });
+      threadStarted(tid, slot.state); event("spawned", { tid });
       return awaitThreadStart(slot.state, tid);
     }
     const control = new SharedArrayBuffer(4 * START_WORDS), view = new Int32Array(control);
@@ -703,7 +724,7 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
       worker = new Worker(WORKER_FILE, threadWorkerOptions({ module, wasmPath, args, memory: mainMemory,
         startArg, tid, control, files, directory, outside, fault: options.fault || null }));
     } catch (err) { event("spawn_rejected", { tid, error: String(err) }); return -1; }
-    workers.add(worker); event("spawned", { tid });
+    workers.add(worker); event("spawned", { tid }); reads.set(worker, { tid, view });
     exits.set(worker, new Promise(resolve => {
       worker.on("exit", code => { threadExited(worker, tid, code); resolve(); });
     }));
@@ -757,6 +778,49 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
       standby.push(slot); event("standby_spawned", { standby: index });
     }
   };
+  // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+  // Each running thread's end once its run has ended: its exit, or a read of it that may wait
+  // without end (wasi_thread_worker.js readWaits), such as blastx's query reader at -num_threads 2
+  // and more, which the run does not join, in a read of a pipe that stays open. The host takes such
+  // a read (IN_READ 1 to 2: the thread, if its read returns, then runs nothing more) and is given the
+  // keys (of `exits`) of the threads it took; a read that returned before it was taken is not one.
+  // Event-driven: a read that starts once RUN_ENDED is set notifies the host.
+  const threadEnds = async () => {
+    const ends = [...exits].map(async ([key, exited]) => {
+      const { view } = reads.get(key);
+      Atomics.store(view, RUN_ENDED, 1);
+      let gone = false;
+      exited.then(() => { gone = true; });
+      for (;;) {
+        const reading = Atomics.waitAsync(view, IN_READ, 0);
+        await Promise.race([exited, reading.async ? reading.value : undefined]);
+        if (gone) return null;
+        // 1: taken now; 2: taken by an earlier end (a close() after waitForWorkers).
+        if (Atomics.compareExchange(view, IN_READ, 1, 2) !== 0) return key;
+      }
+    });
+    const taken = (await Promise.all(ends)).filter(key => key !== null);
+    // The waits of the threads that exited.
+    for (const { view } of reads.values()) Atomics.notify(view, IN_READ);
+    return taken;
+  };
+  // The threads taken in such a read (`keys`): recorded, and with a command's status (`exitCode`)
+  // the process ends now with it (exitProcess) once every other worker has ended: C's exit() frees
+  // the process's state (Node's and libuv's) under a worker that still runs, and an unused standby
+  // worker that boots then ended the command by SIGABRT (4 of 120 runs of the host test, 2026-12-01,
+  // Node 26.8.2). A reactor's thread cannot be waited for or reused.
+  const leaveReads = async (keys, exitCode) => {
+    if (!keys.length) return;
+    const tids = keys.map(key => reads.get(key).tid);
+    for (const tid of tids) event("in_read", { tid });
+    if (exitCode !== undefined) {
+      closing = true;
+      for (const slot of standby) event("standby_unused", { standby: slot.index });
+      await terminateWorkers(new Set([...standby.splice(0), ...recycled.splice(0)].map(slot => slot.worker)));
+      exitProcess(exitCode, mainMemory);
+    }
+    throw new Error(`WASI thread ${tids.join(", ")} waits in a read after its run ended`);
+  };
   const instantiated = await instantiateMain(module, args, spawnThread, identity.memory, options.imports, files, directory,
     options.environment, outside);
   mainMemory = instantiated.memory;
@@ -767,28 +831,38 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
     instance, memory: mainMemory, module, identity, events,
     start: () => wasi.start(instance),
     setRejectSpawn: predicate => { options.rejectSpawn = predicate; },
-    async waitForWorkers(timeoutMs = 30000) {
+    // The end of a run: every thread's exit, except a thread that waits in a read that may wait
+    // without end (threadEnds), which is not waited for (leaveReads: a command ends with
+    // `exitCode`, its run's status, at once, as WASI's and the native process's exit end it).
+    async waitForWorkers(timeoutMs = 30000, { exitCode } = {}) {
       let timer;
-      try {
-        await Promise.race([Promise.all([...exits.values()]), new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("WASI worker exit timeout")), timeoutMs);
-        })]);
-        exits.clear();
-        if (failure) throw failure;
-        if (workers.size !== 0 || running.size !== 0) throw new Error("unreaped WASI workers");
-        // Return this search's evidence to its owner instead of retaining a
-        // growing history on a repeatedly used reactor host.
-        return events.splice(0);
-      } finally { clearTimeout(timer); }
+      const reading = await Promise.race([threadEnds(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("WASI worker exit timeout")), timeoutMs);
+      })]).finally(() => clearTimeout(timer));
+      if (failure) throw failure;
+      await leaveReads(reading, exitCode);
+      exits.clear(); reads.clear();
+      if (workers.size !== 0 || running.size !== 0) throw new Error("unreaped WASI workers");
+      // Return this search's evidence to its owner instead of retaining a
+      // growing history on a repeatedly used reactor host.
+      return events.splice(0);
     },
-    async close() {
+    // `exitCode`: a command's status, with which the process ends at once if a thread that runs
+    // waits in a read that may wait without end (leaveReads; its worker's termination would wait
+    // for the read, as Node's end of the process would).
+    async close({ exitCode } = {}) {
       closing = true;
       for (const slot of standby) event("standby_unused", { standby: slot.index });
-      await Promise.all([terminateWorkers(workers), terminateWorkers(new Set(standby.splice(0).map(slot => slot.worker))),
-        terminateWorkers(new Set(recycled.splice(0).map(slot => slot.worker)))]);
+      const idle = terminateWorkers(new Set([...standby.splice(0), ...recycled.splice(0)].map(slot => slot.worker)));
+      const ends = threadEnds(), busy = terminateWorkers(workers);
+      // Every worker's termination; or, the idle ones terminated, each running thread's end, which
+      // for a thread taken in a read is that read (its termination waits for the read to return).
+      await leaveReads(await Promise.race([Promise.all([busy, idle]).then(() => []),
+        Promise.all([ends, idle]).then(([keys]) => keys)]), exitCode);
+      await Promise.all([busy, idle]);
       // The shared files that the guest left open.
       for (const descriptor of sharedFileViews(files).os) if (descriptor >= 0) fs.closeSync(descriptor);
-      exits.clear();
+      exits.clear(); reads.clear();
     },
   };
 }

@@ -334,7 +334,8 @@ traps and worker failures terminate the host process and require a fresh one.
 
 `LOSAT_WASI_THREADS_DEBUG=1` writes actual pool size, per-stage job/path
 records and each query reader thread to stderr, plus host spawn-attempt, spawned,
-ready and exit events.
+ready and exit events, and an `in_read` event for each thread still blocked in
+a read when the run ends.
 Pool size is distinct from measured worker activity (null when unmeasured).
 The detailed performance parser rejects absent or inconsistent evidence.
 `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` describes sequential diagnostic chunking;
@@ -374,6 +375,16 @@ give the runner of before).
   this variable an injected startup error ends the command as soon as a
   prebooted worker boots, which can be before the first `thread-spawn`. A
   reactor has no `-num_threads` when it is created, so `auto` boots none there.
+- End of a command run (all settings): when the guest calls `proc_exit` or its
+  main thread returns, the host terminates the idle workers (standby and
+  recycled ones), waits for the guest's other threads to exit, and ends the
+  process with the run's status, as a native run does. A thread blocked in a
+  read that can wait forever (a claimed read: standard input, a FIFO) does not
+  hold the run: the host takes such a thread, so it runs nothing more, and does
+  not wait for the read to return; with `LOSAT_WASI_THREADS_DEBUG=1` it writes
+  an `in_read` event for it. This is why blastx's query reader thread, which
+  waits in a read of an open standard input, does not keep `-num_threads N`
+  (N > 1) from ending when the run fails early.
 - `LOSAT_WASI_RECYCLE=0|1` (`1` when unset; any other value is an error when
   the host is created) keeps a reactor's thread workers between calls, as the
   browser's thread host does. When a guest thread returns, its worker

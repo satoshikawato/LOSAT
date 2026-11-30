@@ -253,7 +253,10 @@ LOSAT_X_NEWTONEXACT_PROF
   and, where cheap, adds a fixture for each side, or writes `gap` with the reason.
 - `LOSAT_STARTUP_TRACE=1` (diagnostic build) startup trace.
 - `LOSAT_WASI_THREADS_DEBUG=1` threaded-WASI scheduling diagnostics (`[losat-thread-pool]`,
-  `[losat-thread-stage]` and `[losat-thread-reader]` lines, and the Node host's events).
+  `[losat-thread-stage]` and `[losat-thread-reader]` lines, and the Node host's events, among them `in_read`
+  for a thread still blocked in a read of standard input or a FIFO when the run ends). At the end of a command
+  run the Node host terminates idle workers, does not wait for such a read, and exits with the run's status as a
+  native run does.
 - `LOSAT_WASI_PRESPAWN=auto|N` (Node threaded runner; `auto` when unset since
   2026-10-18, `0` boots none) boot N thread workers (`auto`: `-num_threads`, the
   pool's N-1 and blastx's query reader thread) before `_start`; with `auto`, a

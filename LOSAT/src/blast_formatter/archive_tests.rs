@@ -411,12 +411,13 @@ impl Write for Chunks {
 }
 
 /// The most lines that one step of the Seq-align's writer writes here: a step is one call of the
-/// encoder (at most one line), or a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose JSON of a
+/// encoder (at most one line), or the start of a member or an element (at most one line) and what
+/// its value starts with: at most a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose JSON of a
 /// `local` id has 4 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
-const STEP_LINES: usize = 4;
+const STEP_LINES: usize = 5;
 
-/// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before each step of its
-/// writer, `ArchiveDocument::write_aligns`), not held whole: a Seq-align nested 1,000 deep (some
+/// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before a step of its writer
+/// once the encoder holds `FLUSH_BYTES`, `ArchiveDocument::write_aligns`), not held whole: a Seq-align nested 1,000 deep (some
 /// 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in pieces of at most `FLUSH_BYTES` and
 /// 2 + `STEP_LINES` of its longest lines (the two that the ASN.1 text encoder keeps and one
 /// step's), the encoder holding as little, with the bytes of the document written whole. Before,

@@ -822,7 +822,8 @@ pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
 /// the query's Seq-aligns as read, cut by `prune_seqalign`; `spill` takes the encoder's final
-/// bytes before each step of the writer (`Spill`), inside a Seq-align as between two.
+/// bytes before a step of the writer once it holds `FLUSH_BYTES` (`Spill`), inside a Seq-align as
+/// between two.
 struct ArchiveDocument<'d> {
     desc: AnnotDesc<'d>,
     aligns: &'d [V<'d>],
@@ -840,7 +841,7 @@ impl SeqAnnotDocument for ArchiveDocument<'_> {
         let mut writer = ValueWriter::new();
         for align in self.aligns {
             enc.element();
-            writer.write(enc, align.ty, align.value, |enc| {
+            writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| {
                 if let Some(spill) = self.spill {
                     spill.borrow_mut().after_step(enc);
                 }

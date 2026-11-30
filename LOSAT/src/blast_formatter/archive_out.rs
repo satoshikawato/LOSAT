@@ -202,15 +202,12 @@ impl ResultsSource for &ResultsOut<'_> {
         flush: &mut dyn FnMut(&mut E),
     ) -> anyhow::Result<()> {
         // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`, which hands
-        // the bytes on before each of its steps, inside a Seq-align as between two.
+        // the bytes on before a step once the encoder holds `FLUSH_BYTES`, inside a Seq-align as
+        // between two.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value, |enc| {
-                if enc.buffered() >= FLUSH_BYTES {
-                    flush(enc);
-                }
-            });
+            writer.write(enc, align.ty, align.value, FLUSH_BYTES, |enc| flush(enc));
         }
         Ok(())
     }
@@ -647,7 +644,7 @@ fn located_endpoint<'a>(
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), spilling finalized bytes after
-/// each element of a list and before each step of a Seq-align's writer when `spill` is present.
+/// each element of a list and before a step of a Seq-align's writer when `spill` is present.
 fn encode_archive<E: Encoder>(
     enc: &mut E,
     doc: &ArchiveDoc<'_>,

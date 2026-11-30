@@ -321,16 +321,23 @@ impl OutBuffer {
         written: &mut Vec<u64>,
     ) {
         self.byte_block_from = usize::MAX;
-        if posts.is_empty()
-            && self.used + bytes.len() < self.capacity
-            && Self::puts_its_bytes(self.stream, piece)
-        {
+        if !(posts.is_empty() && self.add_in_room(piece, bytes)) {
+            self.put_calls(piece, bytes, posts, written);
+        }
+    }
+
+    /// `put` of a call without posts whose bytes end before the end of the buffer's room: adds
+    /// them and says so. `put`'s first test, which `encoder::Traced` makes itself before it calls
+    /// `put`: such a call writes no piece, so `byte_block_from` (read only after a `put`) stays.
+    #[inline(always)]
+    pub(super) fn add_in_room(&mut self, piece: Piece, bytes: &[u8]) -> bool {
+        if self.used + bytes.len() < self.capacity && Self::puts_its_bytes(self.stream, piece) {
             #[cfg(debug_assertions)]
             self.check_room(piece, bytes);
             self.used += bytes.len();
-            return;
+            return true;
         }
-        self.put_calls(piece, bytes, posts, written);
+        false
     }
 
     /// Whether the calls of `piece` on `stream` put exactly the bytes of the `Encoder` call: all

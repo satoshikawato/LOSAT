@@ -1083,16 +1083,34 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), held.last().copied());
         write(&mut self.inner);
-        self.follow(piece, before, last, &[], &mut Vec::new());
+        if !self.follow_in_room(piece, before, last) {
+            self.follow(piece, before, last, &[], &mut Vec::new());
+        }
+    }
+
+    /// `follow` of a call without posts in the common case, inline: the call changed no byte
+    /// before `before` and its bytes end inside the room of NCBI's buffer
+    /// (`out_buffer::OutBuffer::add_in_room`, `put`'s first test). Whether it followed the call;
+    /// else `follow` does. Without a model of the buffer there is nothing to follow.
+    #[inline(always)]
+    fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
+        let Some(buffer) = self.buffer.as_mut() else {
+            return true;
+        };
+        let held = self.inner.held();
+        // `follow`'s `start` is `before` (with no byte before the call, `last` is `None` and so is
+        // the byte at `usize::MAX`); then `held` holds at least `before` bytes.
+        held.get(before.wrapping_sub(1)).copied() == last
+            && buffer.add_in_room(piece, &held[before..])
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
     /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
     /// offsets of `held` where NCBI posts) in `written`.
-    #[inline]
+    #[inline(never)]
     fn follow(
         &mut self,
         piece: Piece,
@@ -1143,16 +1161,19 @@ impl<E: Encoder, P> Traced<E, P> {
         if self.thrown.is_some() {
             return;
         }
-        let before = self.inner.held().len();
-        let last = self.inner.held().last().copied();
+        let held = self.inner.held();
+        let (before, last) = (held.len(), held.last().copied());
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
+        if replaced.is_empty() {
+            if !self.follow_in_room(Piece::Str, before, last) {
+                self.follow(Piece::Str, before, last, &[], &mut Vec::new());
+            }
+            return;
+        }
         let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
         let mut written = Vec::new();
         self.follow(Piece::Str, before, last, &posts, &mut written);
-        if replaced.is_empty() {
-            return;
-        }
         let trace = self.stack_trace();
         let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(string);
         for (byte, written) in replaced.into_iter().zip(written) {

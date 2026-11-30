@@ -94,7 +94,8 @@ pub struct FoundShown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
     /// No searched query of the span holds the keys (a record that a `-query_loc` range skips,
-    /// which NCBI's scope holds too).
+    /// which NCBI's scope holds too), or the one that holds them weakly is not one that NCBI's
+    /// exact rule surely takes (`relation::weak_match_holds`).
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
@@ -201,8 +202,11 @@ impl FoundShown {
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
     /// is `span`, `QueryScopes::span_of`) finds a query for the database sequence `ordinal`,
-    /// whose keys are `keys` (`ParsedSubject::reported_keys`): the one searched query of the span
-    /// that the scope finds by the Seq-align id itself (`QueryIndex::found`). `record(h)` is
+    /// whose keys are `keys` (`ParsedSubject::reported_keys`) and Seq-align id `reported`: the one
+    /// searched query of the span that the scope finds by the Seq-align id itself
+    /// (`QueryIndex::found`), or weakly where NCBI's exact rule of the pair takes one of the
+    /// query's ids (`relation::weak_match_holds`; the weak keys are a superset of it: review 1 of
+    /// line XT item X7-2a-1, B1, decision XT-X7-2b-2). `record(h)` is
     /// the run's searched query `h` for each `h` of `known` (the queries the caller has; an end
     /// of `usize::MAX`: to the run's last searched query, past which it is `None`), a protein
     /// query where `protein`. `Err` where it is not noted ([`NotNoted`]): also where `known`
@@ -212,7 +216,10 @@ impl FoundShown {
         &mut self,
         query: usize,
         ordinal: u32,
-        keys: &crate::seqid::relation::ReportedKeys,
+        (keys, reported): (
+            &crate::seqid::relation::ReportedKeys,
+            &crate::seqid::model::ParsedSeqId,
+        ),
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -227,11 +234,23 @@ impl FoundShown {
             .or_insert_with(|| holders_of(span, &record));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
         // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
-        // written as one found by its own id.
-        let Some(crate::seqid::relation::Found::Query { item: holder, .. }) = holders.found(keys)
+        // written as one found by its own id where NCBI's exact rule of the pair takes it, else
+        // LOSAT keeps its refusal (decision XT-X7-2b-2).
+        let Some(crate::seqid::relation::Found::Query { item: holder, weak }) = holders.found(keys)
         else {
             return Err(NotNoted::NoHolder);
         };
+        if weak
+            && !record(holder).is_some_and(|found| {
+                found
+                    .believed
+                    .iter()
+                    .flat_map(|believed| &believed.ids)
+                    .any(|id| crate::seqid::relation::weak_match_holds(reported, id))
+            })
+        {
+            return Err(NotNoted::NoHolder);
+        }
         let made = self
             .made
             .entry(holder)
@@ -1210,7 +1229,7 @@ pub(crate) fn check(
             .note(
                 query,
                 ordinal,
-                keys,
+                (keys, subject.alignment_id()),
                 scopes.span_of(query),
                 run.known.clone(),
                 run.record,

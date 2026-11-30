@@ -13,6 +13,11 @@ fn believed(text: &str) -> BelievedIds {
     )
 }
 
+/// The first Seq-id of `text`, as a reported Seq-align id.
+fn id(text: &str) -> crate::seqid::model::ParsedSeqId {
+    believed(text).ids[0].clone()
+}
+
 fn keys(text: &str) -> crate::seqid::relation::ReportedKeys {
     let mut keys = Vec::new();
     for id in &believed(text).ids {
@@ -56,7 +61,7 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     seen.note(
         0,
         7,
-        &keys("gb|AAQ00001.1|"),
+        (&keys("gb|AAQ00001.1|"), &id("gb|AAQ00001.1|")),
         0..usize::MAX,
         0..usize::MAX,
         records(&queries),
@@ -72,7 +77,7 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     seen.note(
         1,
         7,
-        &keys("gb|AAQ00001.1|"),
+        (&keys("gb|AAQ00001.1|"), &id("gb|AAQ00001.1|")),
         0..usize::MAX,
         0..usize::MAX,
         records(&queries),
@@ -103,7 +108,7 @@ fn a_found_query_carries_its_record_per_pair_and_batch() {
         found.note(
             query,
             7,
-            &keys("gb|AAQ00001.1|"),
+            (&keys("gb|AAQ00001.1|"), &id("gb|AAQ00001.1|")),
             span,
             0..usize::MAX,
             records(&queries),
@@ -148,10 +153,13 @@ fn a_pdb_query_holds_the_chains_of_its_handle() {
     seen.note(
         0,
         3,
-        &crate::seqid::relation::ReportedKeys {
-            own: chain_321_keys,
-            ..Default::default()
-        },
+        (
+            &crate::seqid::relation::ReportedKeys {
+                own: chain_321_keys,
+                ..Default::default()
+            },
+            &chain_321,
+        ),
         0..usize::MAX,
         0..usize::MAX,
         records(&queries),
@@ -178,7 +186,7 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
         seen.note(
             0,
             1,
-            &key,
+            (&key, &id("gb|AAQ00001.1|")),
             0..usize::MAX,
             0..usize::MAX,
             records(&twice),
@@ -190,7 +198,15 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     let once = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
     let mut seen = FoundShown::default();
     assert_eq!(
-        seen.note(0, 1, &key, 0..usize::MAX, 0..1, records(&once), true),
+        seen.note(
+            0,
+            1,
+            (&key, &id("gb|AAQ00001.1|")),
+            0..usize::MAX,
+            0..1,
+            records(&once),
+            true
+        ),
         Err(NotNoted::NoHolder)
     );
     // No query of the span holds it (the next batch's query is not in the span).
@@ -199,7 +215,7 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
         seen.note(
             1,
             1,
-            &keys("gb|AAQ00009.1|"),
+            (&keys("gb|AAQ00009.1|"), &id("gb|AAQ00009.1|")),
             1..2,
             0..usize::MAX,
             records(&twice),
@@ -324,7 +340,7 @@ fn hides_ordinal_requires_every_reporting_query() {
     seen.note(
         0,
         3,
-        &keys("pdb|1AB1|A"),
+        (&keys("pdb|1AB1|A"), &id("pdb|1AB1|A")),
         0..1,
         0..1,
         records(&queries),
@@ -347,7 +363,7 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     seen.note(
         0,
         3,
-        &keys("pdb|1AB1|A"),
+        (&keys("pdb|1AB1|A"), &id("pdb|1AB1|A")),
         0..1,
         0..1,
         records(&queries),
@@ -753,7 +769,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     seen.note(
         0,
         3,
-        &keys("pdb|1AB1|A"),
+        (&keys("pdb|1AB1|A"), &id("pdb|1AB1|A")),
         0..1,
         0..1,
         records(&queries),
@@ -1150,7 +1166,7 @@ fn a_query_found_weakly_is_noted() {
         seen.note(
             0,
             1,
-            &weak,
+            (&weak, &reported),
             0..usize::MAX,
             0..usize::MAX,
             records(held),
@@ -1169,6 +1185,35 @@ fn a_query_found_weakly_is_noted() {
     let mut seen = FoundShown::default();
     assert_eq!(note(&two, &mut seen), Err(NotNoted::NoHolder));
     assert!(seen.of(0, 1).is_none());
+    // By the name: NCBI takes the query `sp||NAMEW` for `sp|P00041.1|NAMEW` (the release of both),
+    // not `gb||NAMEA_HUMAN` for `sp|P0C000|NAMEA_HUMAN`, which the weak keys also find (superset
+    // only: LOSAT keeps its refusal, decision XT-X7-2b-2).
+    let by_name = |reported: &str, query: &str| {
+        let alignment = id(reported);
+        let weak = crate::seqid::relation::ReportedKeys::of(&alignment, None);
+        let held = [(believed(query), &b"q"[..], 10)];
+        let mut seen = FoundShown::default();
+        let noted = seen.note(
+            0,
+            1,
+            (&weak, &alignment),
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&held),
+            true,
+        );
+        (noted, seen.of(0, 1).is_some())
+    };
+    assert_eq!(by_name("sp|P00041.1|NAMEW", "sp||NAMEW"), (Ok(()), true));
+    assert_eq!(
+        by_name("sp|P0C000|NAMEA_HUMAN", "gb||NAMEA_HUMAN"),
+        (Err(NotNoted::NoHolder), false)
+    );
+    // Its own id is noted whatever the release.
+    assert_eq!(
+        by_name("sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"),
+        (Ok(()), true)
+    );
 }
 
 /// The writers of line RG item X7-2b: BLASTP's tables, organism report and Seq-annots write a

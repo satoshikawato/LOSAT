@@ -366,7 +366,7 @@ fn restore_case(to: &mut [&mut Vec<u8>], from: &[&Vec<u8>]) {
 
 /// Whether a Textseq-id packs (`FindOrCreate`, seq_id_tree.cpp:1165-1185): an accession only that
 /// `ParseAcc` takes.
-fn textseq_packs(text: &TextseqId) -> bool {
+pub(super) fn textseq_packs(text: &TextseqId) -> bool {
     text.name.is_none()
         && text.release.is_none()
         && text

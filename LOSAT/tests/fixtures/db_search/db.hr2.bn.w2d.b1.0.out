@@ -1,0 +1,182 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: vbn.fa; van.fa
+           2 sequences; 600 total letters
+
+
+
+Query= q1 query of S1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_900001.1 S1 record                                                 555     1e-162
+NM_900001.1 S1 record                                                 538     1e-157
+
+
+>NM_900001.1 S1 record
+Length=300
+
+ Score = 555 bits (300),  Expect = 1e-162
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTcccccccTATCAATAA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTCCCCCCCTATCAATAA  60
+
+Query  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+
+Query  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+
+Query  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+
+Query  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+
+
+>NM_900001.1 S1 record
+Length=300
+
+ Score = 538 bits (291),  Expect = 1e-157
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTcccccccTATCAATAA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTCCCCCCCTATCAATAA  60
+
+Query  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+
+Query  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+
+Query  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+
+Query  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 167042
+
+
+Query= q2 second query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_900001.1 S1 record                                                 549     6e-161
+NM_900001.1 S1 record                                                 532     6e-156
+
+
+>NM_900001.1 S1 record
+Length=300
+
+ Score = 549 bits (297),  Expect = 6e-161
+ Identities = 299/300 (99%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTcccccccTATCAATAA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTCCCCCCCTATCAATAA  60
+
+Query  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+
+Query  121  TGGACTTGTTAGGAGCGCACATAATTTTCATAGTGCTGACAATCAGAATGGTACTAGACG  180
+            |||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||
+Sbjct  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+
+Query  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+
+Query  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+
+
+>NM_900001.1 S1 record
+Length=300
+
+ Score = 532 bits (288),  Expect = 6e-156
+ Identities = 299/300 (99%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTcccccccTATCAATAA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ACCCTGACCATCCTATGGAAGTTTCAAGTTATTAGTGACGTGCTCCCCCCCTATCAATAA  60
+
+Query  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAAGTCAAGGAGATGAGTTGGTTCTCTTGGGACGCATGATCCATTAACGACTGACCACAT  120
+
+Query  121  TGGACTTGTTAGGAGCGCACATAATTTTCATAGTGCTGACAATCAGAATGGTACTAGACG  180
+            |||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||
+Sbjct  121  TGGACTTGTTAGGAGCGCACATAATTTTCAGAGTGCTGACAATCAGAATGGTACTAGACG  180
+
+Query  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGTAAGCCCCGTATTTTAAAGATGTGTGGGCGATTTACAGTTGACGTTCTCAGCTGACGT  240
+
+Query  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATGGCAAATTAGCTAGCGCTATCACGAACGGACGGCTAACTGGGTACCAGCTTGCAACT  300
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 167042
+
+
+  Database: vbn.fa
+    Posted date:  Nov 30, 2026  5:09 PM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: van.fa
+    Posted date:  Nov 30, 2026  5:09 PM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

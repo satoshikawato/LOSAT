@@ -1,4 +1,4 @@
-# psiblast: a display lookup's answer that a later load or lookup reads in the query's scope (line DBID hr2w2)
+# psiblast, tblastx, blastn: a display lookup's answer that a later load or lookup reads in the query's scope (line DBID hr2w2)
 
 Rows `db.hr2.ps.w2d.*` of `../../db_search_manifest/psiblast.hr2.tsv` run `psiblast -num_iterations 2` with
 `PRE_FETCH_SEQS_LIMIT=1` and the query `q1.fa` on `-db "tests/db_search/hr2w2/vb tests/db_search/hr2w2/va"`.
@@ -25,10 +25,24 @@ and puts S1's Bioseq in the query's scope for that id, although no load of the r
 that id gets it from the scope, and NCBI 2.17.0 writes S1's record in both rounds. LOSAT refused round 2 before
 line DBID hr2w2's F3 fix (its record of the scope did not hold that answer, and its lookup found Z).
 
+Rows `db.hr2.tx.w2d.*`, `db.hr2.tx.w2f.*` (`../../db_search_manifest/tblastx.hr2.tsv`) and `db.hr2.bn.w2d.*`
+(`blastn.hr2.tsv`) put the same shapes in nucleotide databases and run two query batches (`BATCH_SIZE=1`; `q2.fna`:
+S1's letters and a variant of one letter), as psiblast's two rounds:
+
+- `vbn`: S1, `gi|9101|ref|NM_900001.1|`; `van`: S2, `ref|NM_900001.1|` (shape w2d); `vzn`: Z,
+  `gi|9102|gb|ZZ000001.1|ref|NM_900001.1|` (shape w2f).
+
+In shape w2d each batch's load of S2's hit by `ref|NM_900001.1|` gets S1's Bioseq: NCBI writes S1's record for both
+hits of both batches. LOSAT's TBLASTX refused the second batch of outfmt 0 before line DBID hr2w2's F6 fix (its record
+of the first batch was noted before the walk of the batch's reports, without the walk's held loads and order).
+
 Built with NCBI BLAST+ 2.17.0 in this directory (the `.fa` files are the sources):
 
     makeblastdb -in va.fa -dbtype prot -parse_seqids -out va
     makeblastdb -in vb.fa -dbtype prot -parse_seqids -out vb
     makeblastdb -in vz.fa -dbtype prot -parse_seqids -out vz
+    makeblastdb -in vbn.fa -dbtype nucl -parse_seqids -out vbn
+    makeblastdb -in van.fa -dbtype nucl -parse_seqids -out van
+    makeblastdb -in vzn.fa -dbtype nucl -parse_seqids -out vzn
 
-From line DBID hr2w2's probes (`R/ad50/hr2w2/p1` and, for `vz`, `R/ad52/hr2w2s4/f3p`, 2026-11-30).
+From line DBID hr2w2's probes (`R/ad50/hr2w2/p1` and, for `vz`, `R/ad52/hr2w2s4/f3p`; the nucleotide ones `R/ad53/hr2w2s6/f6p`, 2026-11-30).

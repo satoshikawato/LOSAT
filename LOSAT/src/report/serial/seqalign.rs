@@ -2420,7 +2420,7 @@ pub(crate) fn write_seq_aligns<E: Encoder>(
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:460-476
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:381-386
-fn write_seq_annot<E: Encoder, D: SeqAnnotDocument>(enc: &mut E, document: &D) {
+pub(crate) fn write_seq_annot<E: Encoder, D: SeqAnnotDocument>(enc: &mut E, document: &D) {
     enc.begin_document("Seq-annot");
     enc.begin_sequence("Seq-annot");
     write_desc(enc, &document.desc());
@@ -2481,7 +2481,9 @@ pub fn write_query(
 }
 
 /// Appends to `buf` the Seq-annot of `document` in `format` (the one wrapper: `write_seq_annot`).
-/// On an error of NCBI's object stream, `buf` is left as it was.
+/// On an error of NCBI's object stream, `buf` is left as it was. The tests' plain encoding
+/// (`write_query`); the programs write through `Traced` (`write_query_to`).
+#[cfg(test)]
 pub(crate) fn write_document<D: SeqAnnotDocument>(
     format: SerialFormat,
     document: &D,
@@ -2515,19 +2517,18 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
 }
 
 /// Writes the document of one query to `writer` through `buf`, which is cleared first: what
-/// `write_query` makes, or nothing when the query has no Seq-align. A document with a string byte
-/// that NCBI's ASN.1 text or binary stream writes as `#` with an error message (the default
-/// `eFNP_ReplaceAndWarn`: a database title, a `-parse_deflines` local id with DEL, ...) is
-/// written again through `Traced` (`write_document_to`), with NCBI's posts of those bytes (the
-/// prefix of the running application `app`) on `diagnostics`; a document without one is written
-/// as before.
+/// `write_query` makes, or nothing when the query has no Seq-align. The document is written
+/// through `Traced`: a string byte that NCBI's ASN.1 text or binary stream writes as `#` with an
+/// error message (the default `eFNP_ReplaceAndWarn`: a database title, a `-parse_deflines` local
+/// id with DEL, ...) is written so, with NCBI's posts of those bytes (the prefix of the running
+/// application `app`) on `diagnostics`.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:268-279
 ///
 /// Each document is one object of NCBI's object stream on the report's stream
-/// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. The plain document is
-/// inserted whole, one with a replaced byte as NCBI's pieces; where a device write fails, NCBI's
-/// pieces of it (`document_pieces`) decide NCBI's end.
+/// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. It is inserted as NCBI's
+/// pieces (`write_query_object`); where a device write fails, NCBI's pieces of it
+/// (`document_pieces`) decide NCBI's end.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_query_to(
     format: SerialFormat,
@@ -2550,27 +2551,29 @@ pub(crate) fn write_query_to(
         hsps,
     };
     buf.clear();
-    let written = match write_document(format, &document, buf) {
-        Ok(()) => {
-            writer.site(Site::Serial)?;
-            writer
-                .write_all(buf)
-                .and_then(|()| writer.ncbi_flush())
-                .map_err(Into::into)
-        }
-        Err(SerialError::NonVisibleChar(byte)) => {
-            writer.site(Site::Serial)?;
-            write_document_posting(format, byte, &document, Some(app), buf, writer, diagnostics)
-                .and_then(|()| Ok(writer.ncbi_flush()?))
-        }
-        Err(error) => return Err(SeqAlignError::Serial(error).into()),
+    let post = |replaced: &ReplacedChar| {
+        diagnostics.write_all(&replaced.post(Some(app)))?;
+        diagnostics.flush()
     };
+    let written = match format {
+        SerialFormat::AsnText => write_query_object(
+            Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
+            &document,
+            writer,
+        ),
+        SerialFormat::AsnBinary => write_query_object(
+            Traced::new(AsnBinaryEncoder::new(buf), 0).posting(post),
+            &document,
+            writer,
+        ),
+        SerialFormat::Json => write_query_object(
+            Traced::new(JsonEncoder::new(buf), 0).posting(post),
+            &document,
+            writer,
+        ),
+    }?;
     match written {
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(crate::report::ostream::is_undecided_report_write_failure) =>
-        {
+        Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {
             let (pieces, object) = document_pieces(format, &document);
             writer.resolve_object(&pieces, &object)?;
         }
@@ -2578,6 +2581,31 @@ pub(crate) fn write_query_to(
     }
     writer.site(Site::Report)?;
     Ok(())
+}
+
+/// One query's document written through `enc` (`Traced` with its post function): nothing on an
+/// error of the encoder (the error); else the object's site, then each write of NCBI's object
+/// stream's buffer (its pieces) handed to `writer` by itself, one insertion into the report's
+/// stream, with the posts where NCBI posts them, and `~CObjectOStream`'s flush (the write's
+/// result). NCBI writes each query's Seq-annot with an object stream of its own, so the positions
+/// of its posts (`line N`, `byte N`) and its buffer start again with each query's document; the
+/// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing.
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
+/// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
+fn write_query_object<E: Encoder, D: SeqAnnotDocument>(
+    mut enc: E,
+    document: &D,
+    writer: &mut dyn ReportWrite,
+) -> anyhow::Result<std::io::Result<()>> {
+    write_seq_annot(&mut enc, document);
+    if let Some(error) = enc.error() {
+        return Err(SeqAlignError::Serial(error).into());
+    }
+    writer.site(Site::Serial)?;
+    Ok(enc
+        .flush_to(&mut *writer, true)
+        .and_then(|()| writer.ncbi_flush()))
 }
 
 /// What one Seq-annot document holds (`CreateSeqAnnotFromSeqAlignSet`'s arguments): its `desc`
@@ -2668,65 +2696,6 @@ impl SeqAnnotDocument for QueryDocument<'_, '_> {
             |_| {},
         );
     }
-}
-
-/// `write_document_to` of a document that the plain encoder of `format` stopped on (the byte
-/// `byte`, `NonVisibleChar`): written again through `Traced` into `buf`, and handed to `writer`
-/// with NCBI's post of each replaced byte (`ReplacedChar::post` with the application's prefix
-/// `prefix`) on `diagnostics` where NCBI posts it: after the bytes of the document
-/// that NCBI's buffer (`COStreamBuffer`, `out_buffer`) had written to its output by then, the
-/// output flushed (`cerr` is tied to `cout`; `Traced::flush_to`). NCBI writes each query's
-/// Seq-annot with an object stream of its own (`m_Outfile` takes `MSerial_AsnText` and then
-/// `annot`, cited at the module), so the positions (`line N`, `byte N`) and the buffer start again
-/// with each query's document. The JSON stream escapes such a byte (objostrjson.cpp:731-760), so
-/// its encoder never stops on one.
-///
-/// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
-/// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
-#[cold]
-#[inline(never)]
-pub(crate) fn write_document_posting<D: SeqAnnotDocument>(
-    format: SerialFormat,
-    byte: u8,
-    document: &D,
-    prefix: Option<&str>,
-    buf: &mut Vec<u8>,
-    writer: &mut dyn Write,
-    diagnostics: &mut dyn Write,
-) -> anyhow::Result<()> {
-    buf.clear();
-    let post = |replaced: &ReplacedChar| {
-        diagnostics.write_all(&replaced.post(prefix))?;
-        diagnostics.flush()
-    };
-    match format {
-        SerialFormat::AsnText => write_traced(
-            Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
-            document,
-            writer,
-        ),
-        SerialFormat::AsnBinary => write_traced(
-            Traced::new(AsnBinaryEncoder::new(buf), 0).posting(post),
-            document,
-            writer,
-        ),
-        SerialFormat::Json => Err(SeqAlignError::Serial(SerialError::NonVisibleChar(byte)).into()),
-    }
-}
-
-/// The document written through `enc` (`Traced` with its post function) and handed to `writer`
-/// with the posts; nothing on an error of the encoder.
-fn write_traced<E: Encoder, D: SeqAnnotDocument>(
-    mut enc: E,
-    document: &D,
-    writer: &mut dyn Write,
-) -> anyhow::Result<()> {
-    write_seq_annot(&mut enc, document);
-    if let Some(error) = enc.error() {
-        return Err(SeqAlignError::Serial(error).into());
-    }
-    enc.flush_to(writer, true)?;
-    Ok(())
 }
 
 /// Writes the documents of every query of `hit_lists` (indexed by query) to `writer`, each

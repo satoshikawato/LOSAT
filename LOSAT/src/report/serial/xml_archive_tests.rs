@@ -804,14 +804,6 @@ fn a_pssm_query_s_anonymous_types_are_nested_as_ncbi_s_xml_archive_writes_them()
         if let Some(error) = enc.error() {
             failures.push(format!("{case}: {error:?}"));
         }
-        // The archive's writer takes `Traced`'s path (which posts) for the case with a post.
-        let as_is = crate::report::archive::pssm_written_as_is(
-            crate::report::archive::ArchiveEncoding::Xml,
-            &pssm,
-        );
-        if as_is != posts.is_empty() {
-            failures.push(format!("{case}: written as it is: {as_is}"));
-        }
         let written: Vec<u8> = enc
             .take_replaced_chars()
             .iter()
@@ -896,12 +888,6 @@ fn a_pssm_query_is_written_in_binary_as_ncbi_s_archive_writes_it() {
             failures.push(format!("{case}: a byte replaced"));
         }
         drop(enc);
-        if !crate::report::archive::pssm_written_as_is(
-            crate::report::archive::ArchiveEncoding::Binary,
-            &pssm,
-        ) {
-            failures.push(format!("{case}: not written as it is"));
-        }
         let ncbi = gunzip(test_fixture(&format!("outfmt11/{archive}.bin.gz")));
         let around = |bytes: &[u8], at: usize| bytes[at..(at + 16).min(bytes.len())].to_vec();
         match buf

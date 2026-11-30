@@ -52,8 +52,7 @@ impl Stream {
     /// Whether the stream writes `#` for the byte `byte` of a VisibleString and posts it
     /// (`ReplaceVisibleChar` with `eFNP_ReplaceAndWarn`, `encoder::ReplacedChar`): the one rule
     /// that the encoders (`write_string` of `asn_text` and `asn_ber`; `xml`'s match arms, which
-    /// a test holds to it) and the archive's check of its strings
-    /// (`archive::ArchiveEncoding::writes_text`) read. Text and binary: a byte outside
+    /// a test holds to it) read. Text and binary: a byte outside
     /// `' '..='~'` (`GoodVisibleChar`); XML: a control byte other than NUL, TAB, LF and CR
     /// (`BAD_CHAR`, with NCBI's signed `char`: no byte from 0x80 on).
     ///

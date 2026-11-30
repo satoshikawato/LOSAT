@@ -201,14 +201,14 @@ BLAST+.
    bytes (standard output's buffer of `st_blksize` bytes, 4,096 on a pipe, written when it fills
    and at each flush; the `-out` file's buffer of 8,191 bytes; an object of outfmt 8, 9, 11, 12,
    15 and 16, which NCBI's object stream inserts in pieces of at most 4,096 bytes, is written a
-   block at a time on standard output, as NCBI's pieces write it; tabular rows and SAM lines are
-   inserted one by one, as NCBI's formatters insert them). Where LOSAT inserts at once more than
-   4,096 bytes that NCBI's stream inserts in parts (a tabular row whose letters or titles are that
-   long, which NCBI inserts field by field), NCBI's writes of the full buffer inside them are one
-   write of the same bytes, whole 4,096-byte blocks, which a pipe takes as it takes NCBI's writes
-   and a socket can take in another number. So the first write that meets the closed pipe is the
-   one that ends NCBI's run, and LOSAT ends there as described above. A report whose writes all
-   land before the reader closes ends with code 0 in LOSAT as in NCBI.
+   block at a time on standard output, as NCBI's pieces write it; the archive of outfmt 11, the
+   Seq-align documents of outfmt 8, 9 and 12, the report of outfmt 15 and 16 and each side file
+   of outfmt 13 and 14 are inserted piece by piece
+   as NCBI's object stream inserts them, so that the file's buffer writes where NCBI's does;
+   tabular rows and SAM lines are inserted one by one, as NCBI's formatters insert them). So the
+   first write that meets the closed pipe is the one that ends NCBI's run, and LOSAT ends there as
+   described above. A report whose writes all land before the reader closes ends with code 0 in
+   LOSAT as in NCBI.
    When the reader closes while the run goes on, which write comes first after the close depends
    on how the two processes run (`head -c 0` on a one-query BLASTN outfmt 0 report, 40 runs each:
    LOSAT 0 in 3 and code 6 in 37, before version 1.40 0 in 2 and code 6 in 38; NCBI 2.17.0 141 in

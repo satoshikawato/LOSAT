@@ -53,7 +53,7 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
     }
 
     fn lowercase_runs(&self) -> Vec<(i32, i32)> {
-        crate::algorithm::common::masks::lowercase_runs(self.archive_letters())
+        self.archive_lowercase_runs()
     }
 
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {

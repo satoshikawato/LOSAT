@@ -275,11 +275,23 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
 // A refused first batch (`-parse_deflines` with duplicate query IDs in batch 1) whose set-up check
 // (`refused_batch_setup_error` -> `setup_only: true`) hits a non-`NativeError` refusal (count 0,
 // greedy set-up, or search space overflow) gives way to the duplicate-ID scope refusal and must
-// write each format's prolog once, never twice (`context_statistics::setup_failure`).
+// write each format's prolog once, never twice (`context_statistics::setup_failure`). The two
+// queries are `q1c/dup2_bn.fna`'s letters under one accession with and without a version, whose
+// batch BLASTN keeps refused (a repeat of one id is searched as NCBI does since line RG-KB item
+// 7d).
 #[test]
 fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = temp_dir("refused-prolog");
+    let dup2 = std::fs::read_to_string(manifest.join("tests/db_search/q1c/dup2_bn.fna")).unwrap();
+    let query_path = dir.join("ver2_bn.fna");
+    std::fs::write(
+        &query_path,
+        dup2.replace(">lcl|dup2 first", ">NM_000005 first")
+            .replace(">lcl|dup2 second", ">NM_000005.1 second"),
+    )
+    .unwrap();
+    let query = query_path.to_str().expect("a UTF-8 temporary path");
     let cases: &[(&str, &str, &[&str], &str)] = &[
         (
             "nseq0",
@@ -311,13 +323,7 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
     ];
     for &(tag, db, extra, setup_err) in cases {
         let control = losat()
-            .args([
-                "blastn",
-                "-db",
-                db,
-                "-query",
-                "tests/db_search/q1c/dup2_bn.fna",
-            ])
+            .args(["blastn", "-db", db, "-query", query])
             .args(extra)
             .args(["-outfmt", "6", "-num_threads", "1"])
             .current_dir(manifest)
@@ -335,17 +341,10 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
         );
         let run = |outfmt: &str, out_file: Option<&Path>| {
             let mut cmd = losat();
-            cmd.args([
-                "blastn",
-                "-db",
-                db,
-                "-query",
-                "tests/db_search/q1c/dup2_bn.fna",
-                "-parse_deflines",
-            ])
-            .args(extra)
-            .args(["-outfmt", outfmt, "-num_threads", "1"])
-            .current_dir(manifest);
+            cmd.args(["blastn", "-db", db, "-query", query, "-parse_deflines"])
+                .args(extra)
+                .args(["-outfmt", outfmt, "-num_threads", "1"])
+                .current_dir(manifest);
             if let Some(path) = out_file {
                 cmd.arg("-out").arg(path);
             }
@@ -353,7 +352,7 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
             let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
             assert_eq!(out.status.code(), Some(1), "{tag} of={outfmt}: {stderr}");
             assert!(
-                stderr.contains("two query records have the Seq-id lcl|dup2"),
+                stderr.contains("two query records have the accession of"),
                 "{tag} of={outfmt}: {stderr}"
             );
             match out_file {

@@ -3799,8 +3799,8 @@ fn unreadable_batch_error(
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
-/// `-strand minus`: `ScopeRefusal`, `RepeatQuery`), the run's XML failure for its matrix name
-/// (`xml_matrix`) and whether it writes its search strategy (`with_export`).
+/// `-strand minus`: `ScopeRefusal`, `RepeatQuery`) and the run's XML failure for its matrix name
+/// (`xml_matrix`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
@@ -3819,7 +3819,6 @@ fn tblastx_query_scopes(
         .with_refusal(args.scope_refusal.clone())
         .with_query_range(query_runs.query_range)
         .with_strand(strand)
-        .with_export(args.strategy.is_some())
         .with_xml_matrix_failure(xml_matrix)
     })
 }
@@ -4059,10 +4058,13 @@ fn run_batch_loop(
         // LOSAT's refusal of two queries of the batch's scope with one id, in the one form of every
         // program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
         // `-export_search_strategy` before the batch's request, which NCBI writes with the earlier
-        // record's letters for the repeated id (no request of the batch is written); else after the
+        // record's letters for the repeated id (no request of the batch is written), but for a
+        // batch whose set-up NCBI fails after that request (`QueryScopes::view_failing_batch`: the
+        // request holds the views of its repeats, then the set-up's error comes); else after the
         // batch's checks before its set-up (the query splitter's environment, queries without
-        // letters, the matrix name), where the set-up of the batch's records that are first in the
-        // scope gives NCBI's error of the subjects or the refusal comes, before the search. The
+        // letters, the matrix name), where NCBI's error of the batch's set-up, or the set-up of the
+        // batch's records that are first in the scope gives NCBI's error of the subjects, or the
+        // refusal comes, before the search. The
         // stop is written as the Owner's decision Q-X2c of 2026-11-16 writes TBLASTX's refusals of
         // the search: after the reports of the batches before (for the first batch, the prologs)
         // and the messages of the batch's records. (Round 4 refused after the search, and wrote the
@@ -4077,11 +4079,23 @@ fn run_batch_loop(
                 scope_refusal = Some(refusal);
             }
         }
+        // With `-export_search_strategy`, a refused batch whose set-up NCBI fails after its request
+        // (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views below
+        // hold them and the request is written; the set-up's error comes below
+        // (`refused_batch_error`).
+        let viewed = args.strategy.is_some()
+            && scope_refusal.as_ref().is_some_and(|refusal| {
+                query_scopes
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|scopes| scopes.view_failing_batch(refusal))
+                    .is_some()
+            });
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
         // reads past its earlier record (`BatchReports::note_past_first`).
         let past_first = reports.note_past_first(start..end);
         let query_records = past_first.as_deref().unwrap_or(query_records);
-        if let Some(refusal) = scope_refusal.take_if(|_| args.strategy.is_some()) {
+        if let Some(refusal) = scope_refusal.take_if(|_| args.strategy.is_some() && !viewed) {
             reports.write_before_failed_batch(outputs, done, &warnings)?;
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             return Err(refusal);

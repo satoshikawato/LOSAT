@@ -87,7 +87,10 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
 // queries, and LOSAT's refusal of two queries with one id stops it at the batch of the second
 // (line WQA D10 round 4, 2026-11-20): the batch before is written, the refused batch's titles
 // are not checked, and the search's add of that batch gives the refusal. A batch that NCBI fails
-// at its set-up adds nothing (review M3, 2026-11-20).
+// at its set-up adds nothing (review M3, 2026-11-20). A record with every id of an earlier one
+// is a repeat that LOSAT follows (`RepeatQuery`, line RG-KB item 7d): its batch is not refused,
+// and its own title is not checked (its result shows the earlier record's); the refusal stays
+// for a record with a new id and an earlier one (`>gi|5|lcl|q1` after `>q1`).
 #[test]
 fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -116,8 +119,23 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     };
     let options = super::super::stage_c_tests::options();
     let first = parsed(&["q1", "q2"], 300);
-    // The second `q1`, with a title that the documents refuse.
-    let mut second = parsed(&["q1"], 300);
+    // The second `q1`, with a title that the documents refuse: a repeat, read on.
+    let mut repeat = parsed(&["q1"], 300);
+    repeat[0].title = b", ,".to_vec();
+    let found = scan_queries(
+        &options,
+        false,
+        true,
+        Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
+        &mut |deliver| {
+            deliver(&first)?;
+            deliver(&repeat)
+        },
+    )
+    .unwrap();
+    assert_eq!(found.stops_after, None);
+    // `lcl|q1` with a new id, with a title that the documents refuse.
+    let mut second = parsed(&["gi|5|lcl|q1"], 300);
     second[0].title = b", ,".to_vec();
     let found = scan_queries(
         &options,

@@ -22,6 +22,8 @@ use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
+use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::tabular::SubjectFetch;
 
@@ -1821,6 +1823,47 @@ impl FirstReads {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-640
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+/// NCBI's view of the run's query records after the reading of `batches` (line RG-KB item 7d): a
+/// query whose set-up NCBI reads past its earlier record in a batch that it searches is an invalid
+/// query of the earlier record's title, and the run searches and reports NCBI's view of the input
+/// records `records` (`query_batch::repeat_views`, cut again as the run cuts its searched queries;
+/// `None` without such a query: nothing is copied). Also `input` with the reader's counts
+/// (`query_batch::repeat_counted_input`): a repeat counts its earlier record's letters, so that the
+/// batches after the reading are the reader's.
+fn reader_views(
+    batches: &QueryBatches,
+    records: &[FastaRecord],
+    input: QueryInput,
+    resolved: &ResolvedTblastnArgs,
+) -> (Option<RepeatViews>, QueryInput) {
+    use crate::blastinput::{query_batch, seq_range};
+    let (scopes, range) = (batches.query_scopes.as_ref(), resolved.query_range.as_ref());
+    let views = query_batch::repeat_views(scopes, records, |query| input.ordinal(query), false);
+    let views = views.map(|records| RepeatViews {
+        cut: range.map(|range| seq_range::cut_queries(&records, range).records),
+        records,
+    });
+    (views, query_batch::repeat_counted_input(scopes, input))
+}
+
+/// NCBI's view of the run's input records (`reader_views`).
+struct RepeatViews {
+    /// The input records as NCBI's set-up and reports hold them.
+    records: Vec<FastaRecord>,
+    /// The searched queries, cut from `records` as the run cuts its searched queries
+    /// (`-query_loc`); `None` without a range: `records` are searched whole.
+    cut: Option<Vec<FastaRecord>>,
+}
+
+impl RepeatViews {
+    /// The searched queries of the views.
+    fn searched(&self) -> std::borrow::Cow<'_, [FastaRecord]> {
+        std::borrow::Cow::Borrowed(self.cut.as_deref().unwrap_or(&self.records))
+    }
+}
+
 /// Under `-parse_deflines`, builds the batch/run query scope tracker for TBLASTN.
 fn tblastn_query_scopes(
     believed_queries: bool,
@@ -2084,28 +2127,10 @@ fn search(
             (compo_adjust_mode, scoring),
         )
     });
-    // A query whose set-up NCBI reads past its earlier record in a batch that it searches is an
-    // invalid query of the earlier record's title: the run searches and reports NCBI's view of the
-    // records (`query_batch::repeat_views`; line RG-KB item 7d).
-    let past_first_records = crate::blastinput::query_batch::repeat_views(
-        batches.query_scopes.as_ref(),
-        input_records,
-        |query| query_input.ordinal(query),
-        false,
-    );
-    let input_records: &[FastaRecord] = past_first_records.as_deref().unwrap_or(input_records);
-    let searched_queries = match (&past_first_records, resolved.query_range.as_ref()) {
-        (None, _) => searched_queries,
-        (Some(_), Some(range)) => {
-            std::borrow::Cow::Owned(seq_range::cut_queries(input_records, range).records)
-        }
-        (Some(_), None) => std::borrow::Cow::Borrowed(input_records),
-    };
-    // The batches after the reading are the reader's: a repeat counts its earlier record's letters.
-    let query_input = crate::blastinput::query_batch::repeat_counted_input(
-        batches.query_scopes.as_ref(),
-        query_input,
-    );
+    // NCBI's view of the records and the reader's batches after the reading (`reader_views`).
+    let (views, query_input) = reader_views(&batches, input_records, query_input, &resolved);
+    let input_records: &[FastaRecord] = views.as_ref().map_or(input_records, |v| &v.records[..]);
+    let searched_queries = views.as_ref().map_or(searched_queries, |v| v.searched());
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_memento_priv.hpp:64-74
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289
     // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
@@ -2730,10 +2755,7 @@ fn search(
                 }
                 let messages = crate::report::query_warnings::query_messages(
                     query.seq(),
-                    crate::blastinput::query_batch::QueryScopes::repeat(
-                        batches.query_scopes.as_ref(),
-                        index,
-                    ),
+                    QueryScopes::repeat(batches.query_scopes.as_ref(), index),
                     *valid,
                     index < identity_warned,
                     filtered_empty && !query_batch_skipped[index],

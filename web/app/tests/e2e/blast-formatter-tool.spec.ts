@@ -37,6 +37,14 @@ function runNativeBf(
   return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
 }
 
+/**
+ * SAM (`-outfmt 17`) of the command line without its `@PG` line's `CL:` tag: the command line writes the
+ * process's own command line there (NCBI's `CL:`, before `PN:`) and a run of LOSAT Web has none.
+ */
+function withoutSamCommandLine(bytes: Buffer): Buffer {
+  return Buffer.from(bytes.toString('latin1').replace(/^(@PG\t[^\n]*?)\tCL:[^\n]*?(\tPN:)/m, '$1$2'), 'latin1');
+}
+
 function trackNet(page: Page): string[] {
   const external: string[] = [];
   page.on('request', (req) => {
@@ -226,7 +234,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     const webBytes = await downloadActiveToolOutput(page);
     const native = runNativeBf(['-archive', 'in/bn.asn', '-outfmt', outfmt], BF_DIR);
     expect(native.status).toBe(0);
-    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(native.stdout));
+    expect(sha256(webBytes), `bn.asn outfmt ${outfmt}`).toBe(sha256(outfmt === '17' ? withoutSamCommandLine(native.stdout) : native.stdout));
   }
 
   // Capture results view screenshot at 1280 px and 390 px if requested.

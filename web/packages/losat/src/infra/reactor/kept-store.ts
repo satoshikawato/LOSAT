@@ -502,12 +502,13 @@ export class KeptStore {
       let oldest = -1;
       let oldestUsed = Infinity;
       let oldestBorn = Infinity;
-      this.mine.forEach((own, k) => {
-        if (own.used > oldestUsed || (own.used === oldestUsed && own.born >= oldestBorn)) return;
+      for (let k = 0; k < this.mine.length; k++) {
+        const own = this.mine[k]!;
+        if (own.used > oldestUsed || (own.used === oldestUsed && own.born >= oldestBorn)) continue;
         oldest = k;
         oldestUsed = own.used;
         oldestBorn = own.born;
-      });
+      }
       const shared = this.threads > 1 ? this.oldest(0, KEEP_PIECES, this.place) : -1;
       if (shared >= 0) {
         const f = HEAD_FLOATS + shared * PIECE_FLOATS;

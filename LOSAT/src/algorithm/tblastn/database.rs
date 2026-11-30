@@ -323,16 +323,6 @@ impl TblastnDatabase {
         )
     }
 
-    /// NCBI's posts of each read of a reported subject's definition line by a formatter
-    /// (`shared::title_decodes`), by rank (the key of TBLASTN's report writers), of the subjects
-    /// of `reported`.
-    pub(super) fn title_decodes(
-        &self,
-        reported: &ReportedSubjects,
-    ) -> crate::report::query_warnings::TitleDecodes {
-        shared::title_decodes(&self.db, &reported.ordinals, PROGRAM)
-    }
-
     /// Whether `taxdb.bti` is on the search path, asked once for the run
     /// (`shared::TaxdbRun::found`): the batches' prefetch reads the taxonomy database only then
     /// (`prefetch_messages`).
@@ -575,6 +565,22 @@ impl TblastnDatabase {
     }
 }
 
+/// NCBI's posts of each read of a reported subject's definition line by a formatter
+/// (`shared::title_decodes`), by rank (the key of TBLASTN's report writers), of the subjects of
+/// `reported` in `database`, made where the database has a title that posts; each row asks
+/// whether its read posts (`TabularWriter::title_posts`). Empty without either.
+pub(super) fn title_decodes(
+    database: Option<&TblastnDatabase>,
+    reported: Option<&ReportedSubjects>,
+) -> crate::report::query_warnings::TitleDecodes {
+    match (database, reported) {
+        (Some(database), Some(reported)) => {
+            shared::title_decodes(&database.db, &reported.ordinals, PROGRAM)
+        }
+        _ => Default::default(),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904
 /// Whether the rows of the hit list `list` read its subject (`rows`, by each HSP's engine
 /// identities, the Seq-align's `num_ident`): for `SubjectFetch::Every` a list with HSPs.
@@ -632,10 +638,10 @@ pub(super) struct CallReads<'a> {
 impl<'a> CallReads<'a> {
     /// The reads of a call of `database` (`None`: the subjects are records) whose batches
     /// `batches` makes (each with its searched queries), whose reports read the subjects'
-    /// titles as `title_reads` says (`ParsedShown::titles`).
+    /// titles as the run's prefetch `prefetch` shows them (`ParsedShown::titles`).
     pub(super) fn of(
         database: Option<&'a TblastnDatabase>,
-        title_reads: shared::TitleReads,
+        prefetch: RunPrefetch,
         batches: impl FnOnce() -> Vec<crate::blastinput::seq_range::RangedBatch>,
     ) -> Self {
         let excluded = database.and_then(fetch_excluded);
@@ -653,7 +659,7 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: title_reads == shared::TitleReads::Prefetched,
+            title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
         }
     }
 
@@ -1073,7 +1079,7 @@ pub(super) fn title_stop(
     batches: &[std::ops::Range<usize>],
     before: Option<usize>,
 ) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
-    let shown = reading.shown;
+    let shown = reading.formats.prefetch.shown;
     let Some(database) = database.filter(|_| shown.pairwise || shown.tabular) else {
         return Ok(None);
     };
@@ -1140,7 +1146,7 @@ fn cut_check(
         .collect();
     let has_nullb = pssm && super::nullb_report::hitlists_have_nullb(hitlists);
     let (_, reads, loads) = report_loads(database, titles, &cut, reading, &batches, has_nullb)?;
-    let shown = reading.shown;
+    let shown = reading.formats.prefetch.shown;
     let taxdb = shown.pairwise && database.db.taxdb_found();
     let facts = (
         ordinal,
@@ -1272,9 +1278,8 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
 /// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
-/// subjects, at the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once
-/// by the run: review 3 of line RG-KB item 9b-2, R3-L2).
-pub(super) fn parsed_shown(
+/// subjects, at the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`RunPrefetch`, which reads it once).
+fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     limit: Option<i32>,
 ) -> crate::algorithm::common::database::ParsedShown {
@@ -1357,7 +1362,7 @@ pub(super) fn parsed_shown(
 /// (`shared::PrefetchFormat`, the one owner of whether a batch prefetches): outfmt 10, 18 and 20
 /// as the tabular 6, which NCBI prefetches for alike (`s_IsPrefetchFormat`); a run writes at
 /// least one format, outfmt 0 stands for none.
-pub(super) fn prefetch_format(
+fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
     let number =
@@ -1370,6 +1375,56 @@ pub(super) fn prefetch_format(
                 }
             });
     shared::PrefetchFormat::of(number, false)
+}
+
+/// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
+/// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
+/// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`), and what the reports
+/// show of the reported sequences at it (`parsed_shown`), for every batch and the reported
+/// sequences (`reported_subjects`).
+#[derive(Clone, Copy)]
+pub(super) struct RunPrefetch {
+    pub(super) format: shared::PrefetchFormat,
+    pub(super) limit: Option<i32>,
+    pub(super) shown: shared::ParsedShown,
+}
+
+impl RunPrefetch {
+    /// Of the run's formats `formats`, at the run's `PRE_FETCH_SEQS_LIMIT`.
+    pub(super) fn of(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> Self {
+        Self::at(formats, shared::prefetch_seqs_limit())
+    }
+
+    /// Of the formats `formats`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
+    pub(super) fn at(
+        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        limit: Option<i32>,
+    ) -> Self {
+        Self {
+            format: prefetch_format(formats),
+            limit,
+            shown: parsed_shown(formats, limit),
+        }
+    }
+
+    /// With the run's formats `all`, as the batches' checks and the reports read them.
+    pub(super) fn with<'a, 'f>(
+        self,
+        all: &'a [crate::api::local_blast::FormatOutput<'f>],
+    ) -> RunFormats<'a, 'f> {
+        RunFormats {
+            all,
+            prefetch: self,
+        }
+    }
+}
+
+/// A TBLASTN run's formats `all` with their prefetch `prefetch` (`RunPrefetch`), made where each
+/// batch's check (`tblastn_app::FoundCheck`) and the reports (`ReportReading`) read them.
+#[derive(Clone, Copy)]
+pub(super) struct RunFormats<'a, 'f> {
+    pub(super) all: &'a [crate::api::local_blast::FormatOutput<'f>],
+    pub(super) prefetch: RunPrefetch,
 }
 
 /// What the formats `formats` do after a subject whose lookup throws where its batch's prefetch is
@@ -1463,7 +1518,7 @@ pub(super) fn reported_subjects(
 ) -> Result<ReportedSubjects> {
     use super::x_subject_store::SubjectLetters;
     let gapped = reading.gapped;
-    let shown = reading.shown;
+    let shown = reading.formats.prefetch.shown;
     for hitlist in hitlists.iter_mut() {
         hitlist.drop_zero_score_hsps();
     }
@@ -1490,8 +1545,9 @@ pub(super) fn reported_subjects(
     let mut taxdb_found: Option<bool> = None;
     // The holders whose records the writers write for subjects (`shared::ShownHolders`), with
     // the reports as line RG item X7 sorts them.
-    let found_formats =
-        super::stage_e_report::found_formats(reading.formats.iter().map(|format| format.outfmt));
+    let found_formats = super::stage_e_report::found_formats(
+        reading.formats.all.iter().map(|format| format.outfmt),
+    );
     let writers = super::stage_e_report::found_writers(&found_formats);
     let holders = shared::ShownHolders::new(
         &database.db,
@@ -1630,8 +1686,8 @@ pub(super) fn reported_subjects(
 /// `title_stop`).
 #[derive(Clone, Copy)]
 pub(super) struct ReportReading<'a, 'f> {
-    /// The run's formats.
-    pub(super) formats: &'a [crate::api::local_blast::FormatOutput<'f>],
+    /// The run's formats, with their prefetch (`RunPrefetch`).
+    pub(super) formats: RunFormats<'a, 'f>,
     /// The `-outfmt` values of the call's other searches and whether it has `-html` links
     /// (`after_throw`).
     pub(super) call: (&'a [&'a str], bool),
@@ -1641,12 +1697,6 @@ pub(super) struct ReportReading<'a, 'f> {
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_finds`).
     pub(super) seen: crate::report::query_bioseq::SeenFrom<'a>,
-    /// The run's `PRE_FETCH_SEQS_LIMIT`, read once by the run (`shared::prefetch_seqs_limit`;
-    /// review 3 of line RG-KB item 9b-2, R3-L2): the batches' prefetch (`report_loads`).
-    pub(super) prefetch_limit: Option<i32>,
-    /// What the reports `formats` show of the reported sequences at that limit (`parsed_shown`),
-    /// made once by the run.
-    pub(super) shown: shared::ParsedShown,
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal
@@ -1670,16 +1720,15 @@ fn report_loads(
         call,
         pairwise,
         gapped,
-        prefetch_limit,
         ..
     } = reading;
-    let format = prefetch_format(formats);
+    let format = formats.prefetch.format;
     let titled = |ordinal: usize| match titles.get(&u32::try_from(ordinal).ok()?) {
         Some(ReportedHeader::Parsed(subject)) => Some(subject.as_ref()),
         _ => None,
     };
     let prefetch = shared::BatchPrefetch::at(
-        prefetch_limit,
+        formats.prefetch.limit,
         format,
         hitlists.len(),
         0,
@@ -1707,7 +1756,7 @@ fn report_loads(
             .map(move |list| (query, list.oid as u32))
     }));
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = after_throw(formats, call);
+    let after = after_throw(formats.all, call);
     // A pairwise report's reads, of the subjects' lengths (`pairwise_read_order`), where its
     // batch reads them one by one.
     let pairwise_keys = |query: usize| -> Result<Option<crate::report::db_subject::PairwiseReads>> {

@@ -122,13 +122,11 @@ fn hitlist(lists: &[(i32, i32)]) -> KappaResultHitList {
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
-        formats: &[],
+        formats: RunPrefetch::at(&[], None).with(&[]),
         call: (&[], false),
         pairwise: None,
         gapped: true,
         seen: Default::default(),
-        prefetch_limit: None,
-        shown: parsed_shown(&[], None),
     }
 }
 

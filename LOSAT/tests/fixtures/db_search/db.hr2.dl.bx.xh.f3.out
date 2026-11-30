@@ -1,0 +1,115 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: dlpA.fa; dlpB.fa; dlpC.fa
+           3 sequences; 240 total letters
+
+
+
+Query= qX
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               169     6e-62
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1      1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+XX_000001.1  1    SKTNFPANSKRYIVAYFRNGMHCWHD.MPDACTIDQ.EQFVMYVGCVGT.PYQYSSYPVA  60
+
+Query_1      181  ELPDAAHHCSPPQDWHKMDL  240
+XX_000001.1  61   DHKNNPLEKIMNNT.TGAPQ  80
+
+For reading frame -2 of query sequence:
+
+Query_1      155  ILSTCLRSADRMV  117
+XX_000001.1  41   VMYVGCVGT.PYQ  53
+
+For reading frame -3 of query sequence:
+
+Query_1      34  RKRYHA  17
+XX_000001.1  35  DQ.EQF  40
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+Query= qH
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 167     8e-61
+XX_000001.1 X copy in Y                                               11.2    8.0  
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2      1    KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  180
+HB_000001.1  1    ............................................................  60
+
+Query_2      181  SVIWIHNFDQRPAQCIFSRK  240
+HB_000001.1  61   ....................  80
+
+For reading frame +3 of query sequence:
+
+Query_2      180  VCY  188
+XX_000001.1  18   RNG  20
+
+For reading frame -3 of query sequence:
+
+Query_2      184  QTKTVCIYG  158
+HB_000001.1  70   .RPAQ..FS  78
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: dlpA.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

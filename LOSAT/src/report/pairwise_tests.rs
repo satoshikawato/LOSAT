@@ -1098,7 +1098,7 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
         let (_, right) = rows.line(1, 0, 0, last).unwrap().unwrap();
         let scrn_width = (line_length as u32).wrapping_mul(letters);
         assert_eq!(
-            i64::from(right) + 1,
+            right as i64 + 1,
             ncbi_first_screen_right(&segments, plus, letters, scrn_width) + 1,
             "plus={plus} letters={letters} L={line_length} segments={segments:?}"
         );

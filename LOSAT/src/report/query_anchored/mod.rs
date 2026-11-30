@@ -46,8 +46,8 @@ pub(crate) enum SeqKey {
 /// the subject's first position (0-based, in the records; `None` for a gap) and its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Segment {
-    pub(crate) query: Option<u32>,
-    pub(crate) subject: Option<u32>,
+    pub(crate) query: Option<u64>,
+    pub(crate) subject: Option<u64>,
     pub(crate) len: u32,
 }
 
@@ -184,11 +184,11 @@ impl Hsps {
         subject: u32,
         starts: &[SubjectPos],
         lens: &[i32],
-        query_offset: u32,
-        subject_offset: u32,
+        query_offset: u64,
+        subject_offset: u64,
         strands: HspStrands,
     ) {
-        let position = |start: SubjectPos, offset: u32| (start >= 0).then(|| start as u32 + offset);
+        let position = |start: SubjectPos, offset: u64| (start >= 0).then(|| start as u64 + offset);
         self.segments.extend(
             starts
                 .chunks_exact(2)

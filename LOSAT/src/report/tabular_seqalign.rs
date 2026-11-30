@@ -338,12 +338,14 @@ fn translation_exception(
 /// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
 /// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
 /// which wraps past `size` and returns none whenever `to >= size`.
-fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
+fn seq_string_range(size: u32, minus: bool, from: u64, to: u64) -> Option<(u32, u32)> {
+    let size = u64::from(size);
     if minus && to >= size {
         return None;
     }
     let end = to.saturating_add(1).min(size);
-    (from < end).then_some((from, end))
+    // `from < end <= size`: both fit the vector's `u32` positions.
+    (from < end).then(|| (from as u32, end as u32))
 }
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
@@ -457,12 +459,7 @@ pub(crate) fn row_hsp<'r>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     // (translated: each row swapped where its own strand is minus; not translated: the query as
     // it is, the subject swapped where its strand, or the query's, is minus.)
-    let first_last = |row: usize| {
-        (
-            i64::from(aln.seq_start(row)) + 1,
-            i64::from(aln.seq_stop(row)) + 1,
-        )
-    };
+    let first_last = |row: usize| (aln.seq_start(row) as i64 + 1, aln.seq_stop(row) as i64 + 1);
     let (q_first, q_last) = first_last(0);
     let (s_first, s_last) = first_last(1);
     let minus = |row: usize| ds.strands[row] == Strand::Minus;
@@ -522,7 +519,7 @@ pub(crate) fn row_reads<E: From<ReadStop>>(
     plan: &RowPlan,
     ctx: &RowContext<'_>,
     buffers: &mut RowBuffers,
-    mut read: impl FnMut(usize, bool, u32, u32) -> Result<(), E>,
+    mut read: impl FnMut(usize, bool, u64, u64) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some(ds) = plan
         .ds
@@ -805,7 +802,8 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         for part in parts.0 {
             // `SetFrom` and `SetTo` of a `TSignedSeqPos` into the `TSeqPos` range.
             let position = |subject: u32| {
-                map.seq_pos_from_aln_pos(0, map.aln_pos_from_seq_pos_none(1, subject) as u32) as u32
+                let aln_pos = map.aln_pos_from_seq_pos_none(1, u64::from(subject));
+                map.seq_pos_from_aln_pos(0, aln_pos as u32) as u32
             };
             let query_part = SeqRange::new(position(part.from), position(part.to()));
             query_ranges.combine_with(query_part.fix_minus_strand());

@@ -78,7 +78,7 @@ pub(super) fn query_record_masks(
 
 /// Appends the letters `from..=to` (positions in `record`'s whole record) of `record`, whose
 /// searched letters start at its interval's start, upper case, as far as the record has them.
-fn record_letters(record: &FastaRecord, from: u32, to: u32, out: &mut Vec<u8>) {
+fn record_letters(record: &FastaRecord, from: u64, to: u64, out: &mut Vec<u8>) {
     let shift = record.placement().offset;
     for position in from as usize - shift..=to as usize - shift {
         let Some(&letter) = record.sequence.get(position) else {

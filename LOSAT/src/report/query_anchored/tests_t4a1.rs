@@ -36,7 +36,7 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
         }
         let widths = [1 + 2 * rng.below(2), 1 + 2 * rng.below(2)];
         let plus = [rng.below(2) == 0, rng.below(2) == 0];
-        let mut starts = vec![-1i32; num_segs * 2];
+        let mut starts = vec![-1i64; num_segs * 2];
         for row in 0..2 {
             let first = rng.below(20);
             let total: u32 = (0..num_segs)
@@ -55,7 +55,7 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
                 } else {
                     first + total - done - size
                 };
-                starts[s * 2 + row] = start as i32;
+                starts[s * 2 + row] = i64::from(start);
                 done += size;
             }
         }
@@ -83,7 +83,8 @@ fn row_loc_list_matches_fill_loc_list() {
         let ds = random_denseg(&mut rng);
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         for row in 0..2 {
-            let (lo, hi) = (map.seq_start(row), map.seq_stop(row));
+            // The rows are short: their positions fit the masks' `u32`.
+            let (lo, hi) = (map.seq_start(row) as u32, map.seq_stop(row) as u32);
             // Masks inside, outside and across the row's ends, adjacent, of one position, at
             // its first position (column 0 or the row's first residue), with frames.
             let mut masks: Vec<Mask> = Vec::new();

@@ -2050,8 +2050,10 @@ impl<'p> PrePass<'p, '_, '_> {
                         None => return Err(LetterError::Read(maps.error(row, self.scope), key)),
                     },
                 };
+                // `CSeqVector` reads in `TSeqPos`: a subject of 2^31 letters or more is refused
+                // before (D4), and the -1 sentinel narrows to NCBI's 4294967295.
                 vector
-                    .read(from, to)
+                    .read(from as u32, to as u32)
                     .map_err(|error| LetterError::Read(error, key))
             });
             // `CAlnVec`'s vector of a row makes its Bioseq's sequence map.

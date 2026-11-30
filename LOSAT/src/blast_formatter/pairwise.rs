@@ -1241,12 +1241,17 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
 /// go.
-fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+fn push_letters(letters: &[u8], start: u64, from: u64, to: u64, out: &mut Vec<u8>) {
     let (Some(from), Some(to)) = (from.checked_sub(start), to.checked_sub(start)) else {
         return;
     };
-    let end = (to as usize + 1).min(letters.len());
-    if let Some(range) = letters.get(from as usize..end) {
+    let Ok(from) = usize::try_from(from) else {
+        return;
+    };
+    let end = usize::try_from(to)
+        .map_or(usize::MAX, |to| to.saturating_add(1))
+        .min(letters.len());
+    if let Some(range) = letters.get(from..end) {
         out.extend_from_slice(range);
     }
 }
@@ -1296,8 +1301,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     }
                     let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
                     let length = ambiguity.length();
-                    let lo = (from as usize).min(length);
-                    let hi = (to as usize).saturating_add(1).min(length);
+                    let lo = usize::try_from(from).unwrap_or(usize::MAX).min(length);
+                    let hi = usize::try_from(to)
+                        .unwrap_or(usize::MAX)
+                        .saturating_add(1)
+                        .min(length);
                     if lo < hi {
                         let letters = db
                             .loader_iupac_range_with(ordinal, lo, hi, ambiguity)

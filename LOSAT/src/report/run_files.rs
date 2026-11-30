@@ -755,6 +755,31 @@ impl OpenFiles {
         self.log_target(name)
     }
 
+    // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
+    // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
+    // whether that opening succeeds without making it (line WQA D40, WQA DECISIONS 87).
+    /// Whether [`OpenFiles::create`] of `name` opens a file, without opening, making or emptying
+    /// one (`ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
+    /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
+    /// (`receiver_output_name`), without its opening in the run's table: `Err` exactly where
+    /// `create` gives `Err`.
+    pub(crate) fn can_create(&self, name: &(impl AsRef<OsStr> + ?Sized)) -> Result<(), Unopened> {
+        let name = name.as_ref();
+        let Some(table) = &self.table else {
+            return disk_can_create(name);
+        };
+        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
+            OutputName::Unopened => Err(Unopened),
+            OutputName::File { .. }
+            | OutputName::Stdout
+            | OutputName::Discard
+            | OutputName::Full
+            | OutputName::StandardError
+            | OutputName::Special
+            | OutputName::Existing => Ok(()),
+        }
+    }
+
     /// The output file `name` that a tool opens by name for writing (NCBI's `CNcbiOfstream` of the
     /// name: `-out FILE` of windowmasker, which made or emptied the file; the callers take `-` and
     /// the empty name first). On `Disk` the file of the file system, made or emptied
@@ -792,31 +817,6 @@ impl OpenFiles {
                 Ok(Created::Refused(special_output_refusal(name)))
             }
             OutputName::Existing => Ok(Created::Refused(existing_output_refusal(name))),
-        }
-    }
-
-    // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
-    // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
-    // whether that opening succeeds without making it (line WQA D40, WQA DECISIONS 87).
-    /// Whether [`OpenFiles::create`] of `name` opens a file, without opening, making or emptying
-    /// one (`ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
-    /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
-    /// (`receiver_output_name`), without its opening in the run's table: `Err` exactly where
-    /// `create` gives `Err`.
-    pub(crate) fn can_create(&self, name: &(impl AsRef<OsStr> + ?Sized)) -> Result<(), Unopened> {
-        let name = name.as_ref();
-        let Some(table) = &self.table else {
-            return disk_can_create(name);
-        };
-        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
-            OutputName::Unopened => Err(Unopened),
-            OutputName::File { .. }
-            | OutputName::Stdout
-            | OutputName::Discard
-            | OutputName::Full
-            | OutputName::StandardError
-            | OutputName::Special
-            | OutputName::Existing => Ok(()),
         }
     }
 

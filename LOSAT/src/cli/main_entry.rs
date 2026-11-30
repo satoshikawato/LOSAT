@@ -269,8 +269,9 @@ fn run_main_entry() -> Result<()> {
     // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the registry's `[DEBUG]`, `[Diag]`,
     // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
     // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
-    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments.
-    if dryrun && start.program() != "rpsbproc" {
+    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments
+    // (`ncbi_environment::dry_run_reads_inputs`).
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(start.program()) {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }

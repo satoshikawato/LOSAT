@@ -229,7 +229,8 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// `supplied` and `start` reads. Version requests (`-version`, `-version-full`,
 /// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, and so
 /// does a command line that the program's argument reader does not accept (an argument error,
-/// `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87), so only the
+/// `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun` of a
+/// program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only the
 /// registry inputs recorded by `start` apply.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
@@ -242,9 +243,17 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         push_file(&mut inputs.files, path.clone());
     }
     let word_refs: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
-    let Preparsed::Words { words: read, .. } = preparse(&word_refs) else {
+    let Preparsed::Words {
+        words: read,
+        dryrun,
+        ..
+    } = preparse(&word_refs)
+    else {
         return inputs;
     };
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(program) {
+        return inputs;
+    }
     let read: Vec<OsString> = read.into_iter().map(OsStr::to_os_string).collect();
     let Some(args) = accepted(program, &read) else {
         return inputs;

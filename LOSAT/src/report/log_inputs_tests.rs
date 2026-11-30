@@ -1544,6 +1544,63 @@ fn a_command_line_that_the_reader_ends_reads_no_input() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Line WQA D40 (fix-d40/probe-res y1-y8, NCBI 2.17.0): `-dryrun` ends the run after the reader
+// where the program keeps NCBI's default `DryRun` (exit status 0, the file as it was), so the
+// check counts no input there; makeprofiledb's and rpsbproc's `DryRun` run their `Init`, which
+// opens their inputs (`ncbi_environment::dry_run_reads_inputs`).
+#[test]
+fn a_dry_run_reads_no_input_where_dry_run_runs_nothing() {
+    let dir = fresh_dir("d40-dryrun");
+    let t = dir.join("T");
+    std::fs::create_dir_all(&t).unwrap();
+    write_volume_files(&t, "p1", &["pin", "phr", "psq"]);
+    let q = dir.join("q.fa");
+    std::fs::write(&q, ">q\nMKV\n").unwrap();
+    let (t_name, q_name) = (t.to_str().unwrap(), q.to_str().unwrap());
+    let p1 = t.join("p1");
+    let argv = |words: &[&str]| -> Vec<OsString> {
+        let named = words.iter().map(|&word| match word {
+            "T" => t_name,
+            "Q" => q_name,
+            "P1" => p1.to_str().unwrap(),
+            _ => word,
+        });
+        named.map(OsString::from).collect()
+    };
+    let pin = t.join("p1.pin");
+    let rows: [(&str, &[&str], &std::path::Path, bool); 6] = [
+        (
+            "blastdbcmd",
+            &["-list", "T", "-list_outfmt", "%t"],
+            &pin,
+            false,
+        ),
+        ("blastdbcmd", &["-db", "P1", "-entry", "all"], &pin, false),
+        ("blastdbcheck", &["-dir", "T"], &pin, false),
+        ("blastp", &["-query", "Q"], &q, false),
+        ("makeblastdb", &["-in", "Q", "-dbtype", "prot"], &q, false),
+        ("makeprofiledb", &["-in", "Q"], &q, true),
+    ];
+    for (program, words, path, dry_run_reads) in rows {
+        assert!(refused(program, &argv(words), path), "{program} {words:?}");
+        let mut line = argv(words);
+        line.push("-dryrun".into());
+        assert_eq!(
+            refused(program, &line, path),
+            dry_run_reads,
+            "{program} {line:?}"
+        );
+        let mut line = argv(&["-dryrun"]);
+        line.extend(argv(words));
+        assert_eq!(
+            refused(program, &line, path),
+            dry_run_reads,
+            "{program} {line:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // deltablast's default `-rpsdb` (`cdd_delta`) comes from the reader's arguments as blastdbcmd's
 // `nr` (`Args::defaults`): counted without `-rpsdb`, not where `-rpsdb` names another database.
 #[test]

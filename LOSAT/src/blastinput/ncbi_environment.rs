@@ -1950,6 +1950,18 @@ pub enum Preparsed<S> {
     },
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 1035-1041
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
+/// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
+/// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
+/// `Init` (`rpsbproc::dry_run`, makeprofiledb's `ncbi_app::Tool::dry_run`); every other program
+/// keeps NCBI's default `DryRun`, which reads nothing (`cli::main_entry`, `ncbi_app`). The one
+/// owner of that list for the runs and the `-logfile` check (`report::log_inputs`, line WQA D40).
+pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
+    matches!(program, "rpsbproc" | "makeprofiledb")
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1015
 /// The words NCBI's application takes before its argument reader: `-version` and the full
 /// versions anywhere before `--` (but not as the value of `-logfile` or `-conffile`; the first

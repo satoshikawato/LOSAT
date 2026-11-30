@@ -30,11 +30,13 @@
   a sequence with a taxid (the subjects' prefetch, a query, a row's query, or a row's subject
   that the prefetch does not load) where it comes before the first row that looks a taxonomy
   name up. Before, the messages of opening always came before that row.
-- `losat blast_formatter -outfmt 6`, `7`, `10` and `20` now also write archives on a database
-  whose subjects have taxids where the prefetch does not load them (`PRE_FETCH_SEQS_LIMIT=0`, or
-  Seq-aligns that NCBI BLAST+'s prefetch cannot read) and the taxonomy database writes a
-  message: as NCBI BLAST+ 2.17.0, each message at the row that loads its subject. Before, such
-  an archive was refused.
+- `losat blast_formatter -outfmt 0` to `4` (with or without `-html`), `6`, `7`, `10` and `20` now
+  also write archives on a database whose subjects have taxids where the prefetch does not load
+  them (`PRE_FETCH_SEQS_LIMIT=0`, or Seq-aligns that NCBI BLAST+'s prefetch cannot read) and the
+  taxonomy database writes a message: as NCBI BLAST+ 2.17.0, each message where the report loads
+  its subject (in `6`, `7`, `10` and `20` at the row; in `0` to `4` before the subject's
+  description line, or before its alignment where the description lines do not show it). Before,
+  such an archive was refused.
 - `losat blast_formatter -outfmt 6`, `7`, `10` and `20`, and for archives of query sequences also
   `-outfmt 0` to `4` (with or without `-html`), now also write archives of `-subject` sequences
   where one sequence has a local id among other ids (or several local ids), as NCBI BLAST+ 2.17.0

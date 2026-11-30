@@ -34,7 +34,7 @@ use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
     pairwise_database_masked, prefetch_messages, prefetch_warning_of, refuse_described_lines,
-    refuse_described_records, ReportedHeader, TitleReads,
+    refuse_described_records, subject_read_texts, ReportedHeader, RowLookups, TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
@@ -43,7 +43,7 @@ use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::{seq_align_id, Stop};
-use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
+use crate::report::db_subject::{rank_joins_as_copy, HitLoad, HitLoads, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::pairwise::psiblast_round::{
@@ -365,34 +365,20 @@ pub(super) fn print_object(
         }
     }
 
-    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule).
+    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule); the
+    // subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s
+    // prefetch cannot read) write theirs where the report reads them (`query_reads`).
     let load_texts = match db {
         Some(db) => prefetch_messages(
             db,
             inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
-                SubjectSource::Database {
-                    ordinal, header, ..
-                } => Some((
-                    *ordinal,
-                    match header {
-                        ReportedHeader::Parsed(subject) => Some(&**subject),
-                        ReportedHeader::Stored(_) => None,
-                    },
-                )),
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
+            subjects.sources[..prefetched_subjects]
+                .iter()
+                .filter_map(database_subject),
             PROGRAM,
         )?,
         None => Vec::new(),
     };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
-        return Err(refused(
-            "texts of the taxonomy database at the loads of the subjects, which the report \
-             makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
-             that NCBI BLAST+'s prefetch cannot read)",
-        ));
-    }
 
     // Pre-pass validation of all HSPs, Bioseq/database letter reads, and query-anchored abort
     // conditions before writing the object's first byte, without holding all queries' row strings
@@ -420,6 +406,71 @@ pub(super) fn print_object(
         ungapped,
         matrix,
     )?;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1947-1955
+    // A subject that the prefetch does not load is loaded where the report reads it first in the
+    // run (its description line, else its alignment's heading), after the prefetch's loads and
+    // the reports before: the texts of those loads, by query, as the search programs place them
+    // (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
+    let mut query_reads = Vec::new();
+    if let Some(db) = db.filter(|_| subjects.sources.len() > prefetched_subjects) {
+        let reading = view.reading(
+            formatting.formatting.report_sort(),
+            formatting.counts.shown(),
+        );
+        let mut loaded = vec![false; subjects.sources.len()];
+        let mut hits = Vec::new();
+        for (q, pq) in planned.iter().enumerate() {
+            build_query_hits(
+                q,
+                pq,
+                &queries,
+                &subjects.sources,
+                &shown,
+                &scope,
+                inputs,
+                &codes,
+                &mut letters,
+                &mut scratch,
+                nucleotide,
+                matrix,
+                false,
+                &mut hits,
+            )?;
+            let parsed: Vec<Option<Arc<ParsedSubject>>> = pq
+                .runs
+                .iter()
+                .map(|&at| shown[at as usize].parsed.clone())
+                .collect();
+            let reads = crate::report::x_pairwise_par::QueryGroup::read_order(
+                hits.iter().map(|hit| (hit.hit.s_idx, hit)),
+                |hit| crate::report::hit_sort::HspScores::of(hit),
+                |previous, s_idx| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize),
+                reading,
+                false,
+                None,
+            )
+            .subjects();
+            let loads: Vec<_> = reads
+                .into_iter()
+                .filter_map(|key| {
+                    let at = pq.runs[key] as usize;
+                    let first =
+                        at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
+                    let (ordinal, parsed) = database_subject(&subjects.sources[at])?;
+                    first.then_some((key as u32, ordinal, parsed))
+                })
+                .collect();
+            query_reads.push(subject_read_texts(
+                db,
+                inputs.taxdb,
+                loads,
+                RowLookups::None,
+                PROGRAM,
+            )?);
+        }
+    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:90, 224
     let html = formatting.html;
@@ -496,7 +547,8 @@ pub(super) fn print_object(
     };
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
-    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
+    let mut warnings =
+        QueryWarnings::of_posts(&[], None, &mut posts).with_subject_reads(&query_reads);
     let loads = HitLoads::default();
     let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
         lambda: 0.0,
@@ -927,6 +979,23 @@ fn write_query_range(
         row_masks,
         loads,
     )
+}
+
+/// The ordinal id and the parsed Seq-ids (`None`: a stored header) of a database subject, whose
+/// load may write a text of the taxonomy database; `None` for a Bioseq of the request.
+fn database_subject(source: &SubjectSource) -> Option<(u32, Option<&ParsedSubject>)> {
+    match source {
+        SubjectSource::Database {
+            ordinal, header, ..
+        } => Some((
+            *ordinal,
+            match header {
+                ReportedHeader::Parsed(subject) => Some(&**subject),
+                ReportedHeader::Stored(_) => None,
+            },
+        )),
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+    }
 }
 
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the

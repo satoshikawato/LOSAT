@@ -487,6 +487,7 @@ impl SamDocument {
         // NCBI reference (598d8ae6): c++/include/util/range.hpp:290-309
         // An empty `CAlnMap::TSignedRange` has `GetFrom() == GetToOpen() == i32::MAX`.
         let empty_range = (i64::from(i32::MAX), i64::from(i32::MAX));
+        let ref_from = ref_range.map(|(from, _)| from);
         let ref_range = ref_range.unwrap_or(empty_range);
         let tgt_range = tgt_range.unwrap_or(empty_range);
         // NM: `m_NumDif`, an `int`, adds the count of each operation other than M (`AddSegment`).
@@ -566,9 +567,14 @@ impl SamDocument {
         buf.push(b'\t');
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:193-196
         // Adding 1 to the reference range start wraps in 32-bit signed `TSignedSeqPos`,
-        // sign-extends to 64-bit, and prints as unsigned `Uint8` (`18446744071562067968` for an
-        // empty reference range).
-        let pos = ((ref_range.0 as i32).wrapping_add(1) as i64) as u64;
+        // sign-extends to 64-bit, and prints as unsigned `Uint8`: `18446744071562067968` for an
+        // empty reference range (its start is `i32::MAX`). A start of a reference of 2^31 letters
+        // or more is its value plus 1 (line RG-D2 item ls, Owner Q-LS-OUT=A, 2026-11-30): only
+        // the empty range wraps, every start below 2^31-1 is the same either way.
+        let pos = match ref_from {
+            Some(from) => from as u64 + 1,
+            None => ((ref_range.0 as i32).wrapping_add(1) as i64) as u64,
+        };
         push_u64(buf, pos);
         buf.extend_from_slice(b"\t255\t");
         if let Some(front) = clip_front {

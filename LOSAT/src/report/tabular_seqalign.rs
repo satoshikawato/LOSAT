@@ -345,7 +345,7 @@ fn seq_string_range(size: u32, minus: bool, from: u64, to: u64) -> Option<(u32, 
     }
     let end = to.saturating_add(1).min(size);
     // `from < end <= size`: both fit the vector's `u32` positions.
-    (from < end).then(|| (from as u32, end as u32))
+    (from < end).then_some((from as u32, end as u32))
 }
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with

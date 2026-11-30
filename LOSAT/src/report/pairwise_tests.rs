@@ -877,6 +877,100 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
     assert!(blastp_text(1431655766).starts_with("Query  1   MRKVL  5\n"));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1597-1626 (quoted at
+// `write_sequence_row`): a row's first and last positions on a line are printed in decimal and
+// the start column is as wide as the HSP's largest zero-based end. The Sbjct positions of a
+// subject of 2^31 letters or more (Owner Q-D2T-LONGSEQ=A, 2026-11-30; Q-LS-OUT=A) are their
+// values, not the Int4 or TSeqPos wraps: at 2^31, 2^32-1, 2^32 and 2^33+5, on a BLASTN row of
+// letters (both strands) and a TBLASTN row of codons (a plus frame and frame -1).
+#[test]
+fn sbjct_positions_past_int4_are_their_values() {
+    let text = |write: &dyn Fn(&mut Vec<u8>) -> io::Result<()>| {
+        let mut output = Vec::new();
+        write(&mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    // The three rows of one line: the query's from 1 to 5, the middle line, the subject's from
+    // `from` to `to`, in a start column of `width` digits.
+    let rows = |letters: &str, middle: &str, from: usize, to: usize, width: usize| {
+        format!(
+            "Query  {:<width$}  {letters}  5\n{:pad$}{middle}\nSbjct  {from:<width$}  {letters}  {to}\n\n",
+            1,
+            "",
+            pad = 7 + width + 2
+        )
+    };
+    let blastn_config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    for start in [1usize << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        let width = digit_count(start + 14 - 1);
+        assert_eq!(width, 10, "{start}");
+        for minus in [false, true] {
+            let (s_start, s_end) = if minus {
+                (start + 4, start)
+            } else {
+                (start, start + 4)
+            };
+            let hit = Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                query_frame: if minus { -1 } else { 1 },
+                gap_info: None,
+                ..make_hit()
+            };
+            assert_eq!(
+                text(&|out| write_alignment_with_sequences(
+                    out,
+                    &hit,
+                    "ACGTA",
+                    "ACGTA",
+                    Default::default(),
+                    None,
+                    &blastn_config,
+                    &PlainRows,
+                )),
+                rows("ACGTA", "|||||", s_start, s_end, digit_count(start + 4 - 1)),
+                "blastn subject {s_start}..{s_end}"
+            );
+        }
+        // The plus frame whose codons start at `start` (+1 at 3k+1, +2 at 3k+2, +3 at 3k+3), and
+        // frame -1 of a record that ends at `start + 14`.
+        let plus_frame = ((start - 1) % 3 + 1) as i8;
+        for frame in [plus_frame, -1] {
+            let (s_start, s_end) = if frame < 0 {
+                (start + 14, start)
+            } else {
+                (start, start + 14)
+            };
+            let mut hit = PairwiseHit::from(Hit {
+                length: 5,
+                q_start: 1,
+                q_end: 5,
+                s_start,
+                s_end,
+                gap_info: None,
+                ..make_hit()
+            });
+            hit.query_seq = Some("MRKVL".to_string());
+            hit.subject_seq = Some("MRKVL".to_string());
+            hit.query_frame = None;
+            hit.subject_frame = Some(frame);
+            // The frame's record ends at the HSP's last nucleotide on its strand.
+            hit.subject_length = Some(start + 14);
+            assert_eq!(
+                text(&|out| write_tblastn_alignment(out, &hit, None, &PairwiseConfig::default())),
+                rows("MRKVL", "MRKVL", s_start, s_end, width),
+                "tblastn subject {s_start}..{s_end}"
+            );
+        }
+    }
+}
+
 // `write_buffered` writes every letter once and in order across its buffer's ends, `char`s of
 // two to four bytes included.
 #[test]

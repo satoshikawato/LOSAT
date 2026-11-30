@@ -437,7 +437,7 @@ pub(super) fn write_tblastx_tabular(
                 let s_frame = match subjects.seen_at(q_idx, hit.s_idx as usize) {
                     Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
                         hsp.subject_frame > 0,
-                        i32::try_from(hit.s_start)?,
+                        hit.s_start as SubjectPos,
                         bioseq.length(),
                     ),
                     None => translation_frame(

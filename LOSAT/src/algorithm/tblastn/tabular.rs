@@ -586,9 +586,11 @@ pub(super) fn write_tblastn_tabular(
                 // The protein query has no strand (frame 0); the subject's frame is read in its
                 // whole record, as the XML's `Hit_frame` (`translation_frame`).
                 let s_frame = match seen_bioseq {
-                    Some(bioseq) => {
-                        crate::report::query_bioseq::ncbi_frame(frame > 0, s_start, bioseq.length())
-                    }
+                    Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
+                        frame > 0,
+                        i64::from(s_start),
+                        bioseq.length(),
+                    ),
                     None => translation_frame(
                         frame > 0,
                         i64::from(s_start.min(s_end)),

@@ -1082,3 +1082,32 @@ fn html_spans_cover_a_query_mask_and_its_gaps() {
     );
     assert_eq!(got.matches(OPEN).count(), 1);
 }
+
+// A row's starts stay 64-bit through the merge (`aln_mix::merge`; `CAlnMix` keeps a row's
+// positions in `TSeqPos`, line RG-D2 item ls widens them for subjects of 2^31 letters or more,
+// Owner Q-D2T-LONGSEQ=A, 2026-11-30): a subject start of 2^33+5 in the Dense-seg, and one of 7
+// moved by a remap offset of 2^32 (`push_dense_seg`), are the merged Dense-seg's starts, and a
+// gap of the second subject stays -1.
+#[test]
+fn subject_starts_past_int4_merge_as_their_values() {
+    let far: SubjectPos = (1 << 33) + 5;
+    let mut hsps = Hsps::default();
+    hsps.push_dense_seg(0, &[0, far], &[5], 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        1,
+        &[0, 7, 3, -1, 4, 10],
+        &[3, 1, 1],
+        0,
+        1 << 32,
+        HspStrands::default(),
+    );
+    let denseg = super::aln_mix::merge(&hsps, &[0, 1])
+        .expect("a merge")
+        .expect("a Dense-seg");
+    let near: SubjectPos = 1 << 32;
+    assert_eq!(denseg.lens, [3, 1, 1]);
+    assert_eq!(
+        denseg.starts,
+        [0, far, near + 7, 3, far + 3, -1, 4, far + 4, near + 10]
+    );
+}

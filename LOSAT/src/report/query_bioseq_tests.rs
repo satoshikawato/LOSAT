@@ -260,6 +260,11 @@ fn ncbi_frame_matches_get_frame_formula() {
     assert_eq!(ncbi_frame(false, 659, 52), 0);
     assert_eq!(ncbi_frame(false, 360, 220), 1);
     assert_eq!(ncbi_frame(false, 360, 221), 0);
+    // Subject starts of 2^31 or more (line RG-D2 item ls): the same formula in 64 bits.
+    assert_eq!(ncbi_frame(true, (1 << 31) + 1, 50), 3);
+    assert_eq!(ncbi_frame(true, 1 << 32, 50), 1);
+    assert_eq!(ncbi_frame(true, (1 << 33) + 6, 50), 2);
+    assert_eq!(ncbi_frame(false, 1 << 32, 50), 1);
     assert_eq!(ncbi_frame(false, 360, 222), -1);
     assert_eq!(ncbi_frame(false, 194, 220), -3);
 }

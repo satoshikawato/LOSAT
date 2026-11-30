@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Compare CLI v2 with NCBI 2.17.0's frozen output (in LOSAT's wording) and the NCBI oracle.
 
 The frozen files `LOSAT/tests/fixtures/cli_v2/<program>-fmt<outfmt>.raw.gz` are NCBI 2.17.0+'s stdout of

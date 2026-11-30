@@ -645,7 +645,7 @@ fn stream_threw(
         StreamThrow::Json(thrown) => {
             made.posts.push(DocumentPost {
                 at,
-                text: thrown.post(Some(program)),
+                text: thrown.post(post_prefix(program)),
             });
             thrown.exception()
         }

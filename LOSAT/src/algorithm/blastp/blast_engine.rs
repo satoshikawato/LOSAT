@@ -11624,7 +11624,7 @@ fn prefetch_call<'a>(
     let format_plans: &[BlastpReport] = &requested_formats;
     // Final hits in record coordinates (`shift_hsp_to_records`) and PHI-BLAST per-occurrence split.
     shift_and_split_hit_lists(
-        (&mut hit_lists, &engine_counts),
+        &mut hit_lists,
         ranges,
         phi_call.as_mut(),
         database.is_none(),
@@ -12079,11 +12079,11 @@ fn report_call(
         shown_subjects,
         x_rows_pool,
     );
-    // PHI-BLAST's occurrence lists, with their engine counts (`PhiCall::occurrence_counts`).
-    let rows_of_lists =
-        |lists: &[Option<BlastpHitList>], first: usize, counts: &super::seqalign::EngineCounts| {
-            row_inputs.build(lists, first, counts)
-        };
+    // PHI-BLAST's occurrence lists, whose Seq-aligns count no identities
+    // (`EngineCounts::phi`).
+    let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
+        row_inputs.build(lists, first, super::seqalign::EngineCounts::phi())
+    };
     let rows_of =
         |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
     let phi_reports = report_write::PhiPairwise::of(
@@ -12626,7 +12626,7 @@ fn start_phi_call(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
 #[allow(clippy::too_many_arguments)]
 fn shift_and_split_hit_lists(
-    (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &super::seqalign::EngineCounts),
+    hit_lists: &mut [Option<BlastpHitList>],
     ranges: &BlastpRanges<'_>,
     phi_call: Option<&mut phi_hooks::PhiCall>,
     is_subject_input: bool,
@@ -12645,7 +12645,7 @@ fn shift_and_split_hit_lists(
         }
     };
     if let Some(phi) = phi_call {
-        phi.split_occurrences(hit_lists, engine_counts);
+        phi.split_occurrences(hit_lists);
         if is_subject_input {
             phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }

@@ -773,15 +773,13 @@ pub(super) fn write_xml(
 }
 
 /// PHI-BLAST's outfmt 0 (`write_pairwise`): the call's searches and the rows of a query's hit
-/// lists (`rows_of_lists` of `run_call`), which it makes for each occurrence: the occurrence's
-/// list, its index (the key of its HSPs' engine counts) and its query's engine counts
-/// (`PhiCall::occurrence_counts`).
+/// lists (`rows_of_lists` of `run_call`), which it makes for each occurrence.
 #[derive(Clone, Copy)]
 pub(super) struct PhiPairwise<'a> {
     pub(super) call: &'a super::phi_hooks::PhiCall,
     #[allow(clippy::type_complexity)]
     pub(super) rows_of_lists:
-        &'a dyn Fn(&[Option<BlastpHitList>], usize, &EngineCounts) -> Result<Vec<PairwiseHit>>,
+        &'a dyn Fn(&[Option<BlastpHitList>], usize) -> Result<Vec<PairwiseHit>>,
     /// Each query's messages as PHI-BLAST's report writes them before the query's report
     /// (`report_prep::phi_result_warnings`).
     pub(super) result_warnings: &'a [Vec<u8>],
@@ -793,11 +791,7 @@ impl<'a> PhiPairwise<'a> {
     #[allow(clippy::type_complexity)]
     pub(super) fn of(
         call: Option<&'a super::phi_hooks::PhiCall>,
-        rows_of_lists: &'a dyn Fn(
-            &[Option<BlastpHitList>],
-            usize,
-            &EngineCounts,
-        ) -> Result<Vec<PairwiseHit>>,
+        rows_of_lists: &'a dyn Fn(&[Option<BlastpHitList>], usize) -> Result<Vec<PairwiseHit>>,
         result_warnings: Option<&'a [Vec<u8>]>,
     ) -> Option<Self> {
         call.zip(result_warnings)
@@ -1109,12 +1103,11 @@ pub(super) fn write_pairwise(
                 let search = phi.call.search_of(batch);
                 let occurrences = search.map_or(&[][..], |search| &search.occurrences[..]);
                 let occ_lists = phi.call.occurrence_lists(batch.searched);
-                let occ_counts = phi.call.occurrence_counts(batch.searched);
                 let mut occurrence_hits = Vec::with_capacity(occurrences.len());
                 for occurrence in 0..occurrences.len() {
                     let mut rows = match occ_lists.get(occurrence) {
                         Some(slot @ Some(_)) => {
-                            (phi.rows_of_lists)(std::slice::from_ref(slot), occurrence, occ_counts)?
+                            (phi.rows_of_lists)(std::slice::from_ref(slot), batch.searched)?
                         }
                         _ => Vec::new(),
                     };
@@ -1520,9 +1513,6 @@ pub(super) fn write_custom_tabular(
             } else {
                 phi.call.occurrence_lists(searched)
             };
-            // The engine counts of its HSPs, keyed by occurrence as the lists below are
-            // (`PhiCall::occurrence_counts`).
-            let occ_counts = phi.call.occurrence_counts(searched);
             let lists: Vec<Option<BlastpHitList>> = (0..result_queries.len())
                 .map(|occurrence| occ_lists.get(occurrence).cloned().flatten())
                 .collect();
@@ -1532,11 +1522,8 @@ pub(super) fn write_custom_tabular(
             let entry_rows = |window: Range<usize>| -> Result<Vec<PairwiseHit>> {
                 let mut all = Vec::new();
                 for index in window {
-                    let mut rows = (phi.rows_of_lists)(
-                        std::slice::from_ref(&lists[index]),
-                        index,
-                        occ_counts,
-                    )?;
+                    let mut rows =
+                        (phi.rows_of_lists)(std::slice::from_ref(&lists[index]), searched)?;
                     for row in &mut rows {
                         row.hit.q_idx = index as u32;
                     }
@@ -1593,7 +1580,8 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
-                engine_counts: occ_counts,
+                // Its Seq-aligns count no identities (`EngineCounts::phi`).
+                engine_counts: EngineCounts::phi(),
                 ..tab
             };
             tabular::write_blastp_tabular(

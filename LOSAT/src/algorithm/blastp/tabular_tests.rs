@@ -58,6 +58,23 @@ fn report(
     app: BlastpApp,
     hit_lists: &[Option<BlastpHitList>],
 ) -> (String, String) {
+    report_with(
+        number,
+        fields,
+        app,
+        hit_lists,
+        &crate::algorithm::blastp::seqalign::EngineCounts::default(),
+    )
+}
+
+/// `report`, with the Seq-aligns' counts `engine_counts`.
+fn report_with(
+    number: i32,
+    fields: &str,
+    app: BlastpApp,
+    hit_lists: &[Option<BlastpHitList>],
+    engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
+) -> (String, String) {
     let format = ReportFormat::from_number(number).unwrap();
     let spec = TabularSpec::of_app(
         format,
@@ -98,7 +115,7 @@ fn report(
         epilog: Some(2),
         taxdb_found: false,
         names: None,
-        engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts::default(),
+        engine_counts,
         query_other_coding: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -248,4 +265,24 @@ fn a_row_prints_its_seqalign_ends_and_its_own_coverage() {
         out,
         "q1\t1\t113\t1\t100\t113\t100\nq1\t19\t58\t101\t140\t113\t30\n"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
+// PHI-BLAST's Seq-aligns count no identities (`EngineCounts::phi`), so `nident` alone, which opens
+// the alignment's rows only on a count above 0, prints 0 (NCBI 2.17.0, psiblast `-phi_pattern`
+// `-outfmt "6 qseqid sseqid nident"`, line DBID phirc probe f6n: `qp1 NP_100001.1 0`, with or
+// without a holder); another search's prints its count.
+#[test]
+fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
+    let lists = [
+        Some(hit_list(vec![vec![hit((1, 40), (1, 40), 0)]], 1)),
+        None,
+    ];
+    let fields = "qseqid sseqid nident";
+    let phi = crate::algorithm::blastp::seqalign::EngineCounts::phi();
+    let (out, _) = report_with(6, fields, BlastpApp::Psiblast, &lists, phi);
+    assert_eq!(out, "q1\ts1\t0\n");
+    let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
+    assert_eq!(out, "q1\ts1\t38\n");
 }

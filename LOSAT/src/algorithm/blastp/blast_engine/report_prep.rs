@@ -1623,8 +1623,8 @@ impl HeldLetters {
     /// (`recount_shown_identities`, with the rows' matrix, `ResolvedBlastpArgs::shown_matrix`;
     /// the queries `query_records` of the run `args` and the subjects' letters `subjects` as the
     /// reports read them), and those of PHI-BLAST's occurrence lists, which its reports read
-    /// (`phi`: `PhiCall::occurrences_mut`, each query's counted into its own engine counts), after
-    /// the checks of the reports and before any of their rows.
+    /// (`phi`: `PhiCall::occurrences_mut`), after the checks of the reports and before any of
+    /// their rows.
     pub(super) fn recounted(
         shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         query_offsets: &crate::blastinput::seq_range::Placements,
@@ -1690,11 +1690,8 @@ impl HeldLetters {
         let held = Self { held };
         let is_phi = phi.is_some();
         let (occurrences, phi_shown) = match phi {
-            Some(phi) => {
-                let (lists, counts, shown) = phi.occurrences_mut();
-                (Some((lists, counts)), shown)
-            }
-            None => (None, &[][..]),
+            Some(phi) => phi.occurrences_mut(),
+            None => (&mut [][..], &[][..]),
         };
         let letters = (
             ShownQueries::of_shown(query_records, args, phi_shown),
@@ -1703,11 +1700,11 @@ impl HeldLetters {
         );
         let counted = (false, Some((&held, query_offsets)));
         recount_of_call(is_phi, hit_lists, letters, counted, engine_counts);
-        for (lists, counts) in occurrences
-            .into_iter()
-            .flat_map(|(lists, counts)| lists.iter_mut().zip(counts.iter_mut()))
-        {
-            recount_of_call(true, lists, letters, counted, counts);
+        // The occurrence lists' engine counts are 0 whatever the letters (`EngineCounts::phi`): the
+        // ones this recount keeps are not read.
+        let mut phi_counts = EngineCounts::default();
+        for lists in occurrences {
+            recount_of_call(true, lists, letters, counted, &mut phi_counts);
         }
         Ok(held)
     }

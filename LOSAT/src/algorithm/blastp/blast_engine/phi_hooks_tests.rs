@@ -159,7 +159,7 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
         best_evalue: 1e-10,
     });
     hit_list.hsplist_count = 1;
-    let (parts, _) = split_hit_list_by_occurrence(Some(&mut hit_list), 65_689, |_oid, hsp| {
+    let parts = split_hit_list_by_occurrence(Some(&mut hit_list), 65_689, |_oid, hsp| {
         hsp.take_phi_occurrence()
             .expect("PHI occurrence attached")
             .index()
@@ -187,90 +187,6 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
         .hsps
         .iter()
         .all(|hsp| hsp.subject_frame == 0));
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
-// The split sorts an occurrence's lists again (the higher first score first), so an HSP's place
-// in its occurrence's list is not its place in the query's: the engine's counts that the call's
-// recount kept of an HSP go with it (`EngineCounts::moved`), where PHI-BLAST's reports read them
-// (`PhiCall::occurrence_counts`, line DBID phirc). C's old place (list 1, HSP 0) is B's new one in
-// occurrence 0, so a lookup by the old places would give B C's counts.
-#[test]
-fn the_split_moves_the_engine_counts_with_their_hsps() {
-    let make_hsp = |s_idx, raw_score, occ: usize| {
-        BlastpHsp {
-            identity: 100.0,
-            length: 40,
-            mismatch: 0,
-            gapopen: 0,
-            q_start: 1,
-            q_end: 40,
-            s_start: 1,
-            s_end: 40,
-            gapped_q_start: 0,
-            gapped_s_start: 0,
-            e_value: 1e-10,
-            bit_score: 80.0,
-            num_ident: 40,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
-            query_length: 100,
-            q_idx: 0,
-            s_idx,
-            raw_score,
-            gap_info: None,
-            num_positives: 40,
-            comp_adjustment_method: 0,
-            seqalign_ends_from_ops: false,
-            engine_uncounted: false,
-            num: 1,
-        }
-        .with_phi_occurrence(PhiOccurrenceIndex::new(occ))
-    };
-    let mut hit_list = BlastpHitList::new(2);
-    for (oid, hsps) in [
-        (0, vec![make_hsp(0, 50, 1), make_hsp(0, 40, 0)]),
-        (1, vec![make_hsp(1, 100, 0)]),
-    ] {
-        hit_list.hsplist_array.push(BlastpHspList {
-            oid,
-            query_index: 0,
-            hsps,
-            best_evalue: 1e-10,
-        });
-    }
-    hit_list.hsplist_count = 2;
-    let (parts, moves) = split_hit_list_by_occurrence(Some(&mut hit_list), 2, |_oid, hsp| {
-        hsp.take_phi_occurrence()
-            .expect("PHI occurrence attached")
-            .index()
-    });
-    let occurrence_0 = parts[0].as_ref().expect("occurrence 0 has HSPs");
-    let oids: Vec<u32> = occurrence_0.hsplist_array[..occurrence_0.hsplist_count]
-        .iter()
-        .map(|list| list.oid)
-        .collect();
-    assert_eq!(oids, [1, 0]);
-    let mut moves = moves;
-    moves.sort_unstable();
-    // A (list 0, HSP 0) to occurrence 1; B (list 0, HSP 1) and C (list 1, HSP 0) to occurrence 0,
-    // C first.
-    assert_eq!(
-        moves,
-        [
-            ((0, 0), (1, 0, 0)),
-            ((0, 1), (0, 1, 0)),
-            ((1, 0), (0, 0, 0))
-        ]
-    );
-    let mut engine_counts = crate::algorithm::blastp::seqalign::EngineCounts::default();
-    engine_counts.keep((0, 0, 1), (7, 9));
-    engine_counts.keep((0, 1, 0), (5, 6));
-    let moved = engine_counts.moved(moves.iter().map(|&((list, hsp), to)| ((0, list, hsp), to)));
-    assert_eq!(moved.num_ident((0, 1, 0), 99), 7);
-    assert_eq!(moved.num_ident((0, 0, 0), 99), 5);
-    assert_eq!(moved.num_ident((1, 0, 0), 99), 99);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300

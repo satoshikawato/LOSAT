@@ -191,23 +191,7 @@ fn blastn(
     switches: &[(&str, &str)],
     out: Option<&Path>,
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-            || text.starts_with("BLEMIR_")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_xml_stream_worker");
-    command
-        .arg("blastn")
-        .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .env("BATCH_SIZE", batch)
-        .envs(switches.iter().copied());
+    let (mut command, log) = blastn_command(args, threads, batch, switches);
     let out_dir = out.map(|out| out.parent().expect("the -out directory"));
     if let (Some(out), Some(dir)) = (out, out_dir) {
         let _ = std::fs::remove_dir_all(dir);
@@ -237,6 +221,34 @@ fn blastn(
         files,
         stderr: output.stderr,
     }
+}
+
+/// The command of `blastn`'s search (without `-out`), with the worker log it made.
+fn blastn_command(
+    args: &[&str],
+    threads: u32,
+    batch: &str,
+    switches: &[(&str, &str)],
+) -> (Command, Option<TempFile>) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
+            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
+            || text.starts_with("BLEMIR_")
+        {
+            command.env_remove(name);
+        }
+    }
+    let log = worker_log_if_unset(&mut command, "blastn_xml_stream_worker");
+    command
+        .arg("blastn")
+        .args(args)
+        .args(["-num_threads", &threads.to_string()])
+        .env("BATCH_SIZE", batch)
+        .envs(switches.iter().copied());
+    (command, log)
 }
 
 /// The `[X_STATS] RPTSTREAM` line taken out of `run`'s standard error (with the other `[X_STATS]`
@@ -797,6 +809,100 @@ fn a_post_before_a_refused_first_report_writes_the_start_on_standard_output_only
                     "{what}: -out holds {} bytes",
                     file.report.len()
                 );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+/// With the two streams in one pipe (`2>&1`), the start of an XML2 or JSON document comes before a
+/// reader's warning that a later batch posts before its search, where the first report is held (a
+/// `-subject` run) and standard output is tied to `cerr`: NCBI BLAST+ 2.17.0 (probe 2026-11-30,
+/// `-subject`, batch of 400 letters, six queries with a line of digits in the second): the start
+/// (275 bytes of outfmt 16, 20 of 15), then the warning line, then the reports. A `-out` file is
+/// not tied: the warning comes first, the start with the first report.
+#[test]
+fn a_later_batchs_post_comes_after_the_start_on_standard_output_only() {
+    let dir = TempDir::new("posted_order");
+    let subject = fasta("LC738868.fasta");
+    let out = dir.path("out").join("o.out");
+    let query = pieces(&dir, "order.fa", None, b"");
+    let mut text = std::fs::read(&query).expect("read the pieces");
+    let second = text
+        .windows(4)
+        .position(|window| window == b"\n>p1")
+        .expect("the second query")
+        + 1;
+    let line_end = second
+        + text[second..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .unwrap()
+        + 1;
+    text.splice(line_end..line_end, b"ACGT12ACGT\n".iter().copied());
+    std::fs::write(&query, text).expect("write the query");
+    const WARNING: &[u8] = b"FASTA-Reader: Ignoring invalid residues at position(s): ";
+    for (outfmt, start) in [("16", 275usize), ("15", 20)] {
+        let args = [
+            "-task",
+            "megablast",
+            "-query",
+            query.to_str().unwrap(),
+            "-subject",
+            subject.to_str().unwrap(),
+            "-outfmt",
+            outfmt,
+        ];
+        for threads in [1, 4] {
+            for switches in [&[][..], &[OFF]] {
+                let what = format!("outfmt {outfmt} threads {threads} {switches:?}");
+                for to_file in [false, true] {
+                    let (mut command, _log) = blastn_command(&args, threads, "400", switches);
+                    if to_file {
+                        let _ = std::fs::remove_dir_all(out.parent().unwrap());
+                        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+                        command.arg("-out").arg(&out);
+                    }
+                    let (mut reader, writer) = std::io::pipe().expect("a pipe");
+                    command
+                        .stdout(writer.try_clone().expect("the pipe's writer"))
+                        .stderr(writer);
+                    let mut child = command.spawn().expect("run LOSAT");
+                    // The command holds the writer ends: drop it so that the reader ends.
+                    drop(command);
+                    let mut merged = Vec::new();
+                    std::io::Read::read_to_end(&mut reader, &mut merged).expect("read the pipe");
+                    assert!(child.wait().unwrap().success(), "{what}");
+                    let at = merged
+                        .windows(WARNING.len())
+                        .position(|window| window == WARNING)
+                        .unwrap_or_else(|| panic!("{what}: no warning"));
+                    let head: &[u8] = if outfmt == "16" {
+                        b"<?xml version=\"1.0\""
+                    } else {
+                        b"{\n\"BlastOutput2\": [\n"
+                    };
+                    if to_file {
+                        assert_eq!(at, 0, "{what} -out: the warning first");
+                        let file = std::fs::read(&out).expect("the -out file");
+                        assert!(file.starts_with(head), "{what} -out: the start in the file");
+                        assert!(
+                            merged.starts_with(WARNING)
+                                && merged.ends_with(b"\n")
+                                && merged.iter().filter(|&&b| b == b'\n').count() == 1,
+                            "{what} -out: only the warning: {}",
+                            String::from_utf8_lossy(&merged)
+                        );
+                    } else {
+                        assert_eq!(at, start, "{what}: the start before the warning");
+                        assert!(merged.starts_with(head), "{what}: starts with the start");
+                        assert_eq!(
+                            merged.windows(head.len()).filter(|w| *w == head).count(),
+                            1,
+                            "{what}: the start once"
+                        );
+                    }
+                }
             }
         }
     }

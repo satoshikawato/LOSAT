@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::TblastnDatabase;
+use super::database::{CallReads, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -1669,15 +1669,14 @@ struct FoundCheck<'a, 'f> {
     database: &'a TblastnDatabase,
     /// The `-parse_deflines` scopes of the batches (`QueryScopes`).
     scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
-    formats: &'a [crate::api::local_blast::FormatOutput<'f>],
+    /// The run's formats, with what the reports show of the reported sequences, made once by the
+    /// run at its `PRE_FETCH_SEQS_LIMIT` (`database::RunPrefetch`).
+    formats: super::database::RunFormats<'a, 'f>,
     /// `-query_loc`.
     ranged: bool,
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
     titles: &'a super::database::DatabaseTitles,
-    /// What the reports show of the reported sequences (`database::parsed_shown`), made once by
-    /// the run at its `PRE_FETCH_SEQS_LIMIT` (review 3 of line RG-KB item 9b-2, R3-L2).
-    shown: crate::algorithm::common::database::ParsedShown,
 }
 
 impl FoundCheck<'_, '_> {
@@ -1716,8 +1715,9 @@ impl FoundCheck<'_, '_> {
                 queries.get(query).filter(|_| query < range.end)?,
             )
         };
-        let formats =
-            super::stage_e_report::found_formats(self.formats.iter().map(|format| format.outfmt));
+        let formats = super::stage_e_report::found_formats(
+            self.formats.all.iter().map(|format| format.outfmt),
+        );
         let writers = super::stage_e_report::found_writers(&formats);
         let run = crate::report::query_bioseq::SeenRun {
             shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
@@ -1734,7 +1734,7 @@ impl FoundCheck<'_, '_> {
             found: crate::report::query_bioseq::NOT_COMPARED,
         };
         let xml = crate::blastinput::query_batch::outfmts_have_xml(
-            self.formats.iter().map(|format| format.outfmt),
+            self.formats.all.iter().map(|format| format.outfmt),
         );
         let generated = || {
             scope_of_batch(
@@ -1763,7 +1763,7 @@ impl FoundCheck<'_, '_> {
                 }),
             database.oid_map(),
             &batch_queries,
-            self.shown,
+            self.formats.prefetch.shown,
             query_bioseqs,
             &run,
             "TBLASTN",
@@ -2280,16 +2280,9 @@ fn search(
         let mut found_refusal: Option<(std::ops::Range<usize>, anyhow::Error)> = None;
         // NCBI's fetches with `check_oid_exclusion` of the redo and the traceback, one check for
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
-        // The first format, whose prefetch each batch asks (`database::prefetch_format`).
-        let prefetch_format = super::database::prefetch_format(&outputs.formats);
-        // The run's `PRE_FETCH_SEQS_LIMIT`, read once, and what the reports show of the reported
-        // sequences at it (`database::parsed_shown`), made once for every batch and the reported
-        // sequences (`database::reported_subjects`; review 3 of line RG-KB item 9b-2, R3-L2).
-        let prefetch_limit = crate::algorithm::common::database::prefetch_seqs_limit();
-        let parsed_shown = super::database::parsed_shown(&outputs.formats, prefetch_limit);
-        let reads = super::database::CallReads::of(database, parsed_shown.titles, || {
-            query_input.batches(batch_size)
-        });
+        // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
+        let prefetch = super::database::RunPrefetch::of(&outputs.formats);
+        let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there
         // is none. A batch whose range does not match is searched by the loop.
@@ -2517,12 +2510,11 @@ fn search(
                 let found = FoundCheck {
                     database,
                     scopes: batches.query_scopes.as_ref(),
-                    formats: &outputs.formats,
+                    formats: prefetch.with(&outputs.formats),
                     ranged: resolved.query_range.is_some(),
                     pssm: pssm.as_deref(),
                     input_records,
                     titles: &titles,
-                    shown: parsed_shown,
                 };
                 let batch = (range.clone(), batch_input.clone());
                 if let Some(refusal) =
@@ -2569,7 +2561,7 @@ fn search(
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
         let first_prefetches = first_number.is_some()
-            && crate::algorithm::common::database::prefetches_subjects(Some(prefetch_format));
+            && crate::algorithm::common::database::prefetches_subjects(Some(prefetch.format));
         // The query records that NCBI's scope holds at the prefetch of the batch of the searched
         // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
         // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
@@ -2604,7 +2596,7 @@ fn search(
                 &titles,
                 &results,
                 &spans,
-                (prefetch_format, resolved.gapped, pssm.is_some()),
+                (prefetch.format, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -2640,13 +2632,11 @@ fn search(
         // crashes at ends the run there, before that prefetch stop (`database::title_stop`).
         let failed_at = failed.as_ref().map(|(range, _)| range.start);
         let reading = super::database::ReportReading {
-            formats: &outputs.formats,
+            formats: prefetch.with(&outputs.formats),
             call: (outputs.other_outfmts, resolved.html.is_some()),
             pairwise: pairwise_reading(&resolved, &outputs.formats),
             gapped: resolved.gapped,
             seen: query_bioseqs.numbered_from(0),
-            prefetch_limit,
-            shown: parsed_shown,
         };
         let titled = (database, &titles, reading, pssm.is_some());
         if let Some(stop) = super::database::title_stop(titled, &results, &spans, failed_at)? {
@@ -2920,7 +2910,7 @@ fn search(
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.
-                        if !prefetch_off(prefetch_format, seq_aligns) && seq_aligns > 0 {
+                        if !prefetch_off(prefetch.format, seq_aligns) && seq_aligns > 0 {
                             if has_nullb
                                 && super::nullb_report::hitlists_have_empty_subject_row_db(hitlists)
                             {
@@ -2953,7 +2943,7 @@ fn search(
                                     super::database::LoadedBefore {
                                         hits: &hits[..span.start],
                                         spans: &batch_spans,
-                                        format: prefetch_format,
+                                        format: prefetch.format,
                                         rows: first_rows,
                                         cuts: xml_cuts,
                                     },
@@ -3081,7 +3071,7 @@ fn search(
                 super::database::LoadedBefore {
                     hits: &results,
                     spans: &batch_spans,
-                    format: prefetch_format,
+                    format: prefetch.format,
                     rows: first_rows,
                     cuts: xml_cuts,
                 },
@@ -3145,14 +3135,7 @@ fn search(
             ungapped: args.ungapped,
             html: resolved.html.clone(),
             is_html: args.html,
-            // NCBI's posts of each read of a reported sequence's definition line by the rows or
-            // the pairwise report, made where the database has a title that posts (`shared::title_decodes`);
-            // each reader asks whether its read posts (`TabularWriter::title_posts`,
-            // `QueryWarnings::title_read`).
-            title_decodes: match (&reported, database) {
-                (Some(reported), Some(database)) => database.title_decodes(reported),
-                _ => Default::default(),
-            },
+            title_decodes: super::database::title_decodes(database, reported.as_ref()),
         };
         // The records of a subject set whose ids `-parse_deflines` read, by subject index.
         let records_parsed = if args.parse_deflines && reported.is_none() {

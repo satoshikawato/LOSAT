@@ -537,6 +537,9 @@ pub(crate) struct TseFeatureIndex {
     /// Per Bioseq whose `CSeqMap` NCBI cannot build: the throw of every use of its map
     /// (`record_bioseq`, `BioseqFeatureView::seq_map`).
     map_throws: HashMap<usize, MapThrow>,
+    /// Per Bioseq whose `CSeqMap` is built from its `seq-data`: the map's one piece's length
+    /// (its `inst` length; `record_bioseq`, `BioseqFeatureView::zero_frame`).
+    data_lengths: HashMap<usize, u64>,
     /// Per `ref` Bioseq whose reference has one Seq-id (`CSeq_loc::GetId`): that Seq-id, which
     /// `CSeqdesc_CI` resolves at the start of each of its titles.
     ref_ids: HashMap<usize, IdRef>,
@@ -957,6 +960,8 @@ impl TseFeatureIndex {
         let from_data = inst.member(member::seq_inst::SEQ_DATA.index()).is_some();
         if let Some(t) = map_throw(from_data, ext, repr, length) {
             self.map_throws.insert(bio_idx, t);
+        } else if let (true, Some(n)) = (from_data, length) {
+            self.data_lengths.insert(bio_idx, n);
         }
         if repr == seq_repr::SEG {
             let other = match ext {
@@ -4378,7 +4383,8 @@ struct WalkStart {
 }
 
 /// A map being walked (`BioseqFeatureView::walk_map`): its Bioseq, the range of it the walk
-/// covers, whether the walk goes through it backward, its next piece and that piece's position.
+/// covers, whether the walk goes through it backward, its next piece and that piece's position,
+/// and the position on the start's map where the walk enters the range (`top_at`).
 struct WalkFrame {
     bio: u32,
     lo: u64,
@@ -4386,6 +4392,7 @@ struct WalkFrame {
     rev: bool,
     next: usize,
     pos: u64,
+    top_at: u64,
 }
 
 /// The pieces a walk may step through before LOSAT stops modeling it (`Thrown::Unmodeled`).
@@ -4536,11 +4543,13 @@ impl BioseqFeatureView<'_> {
     /// one that starts at that length walks no piece (`walk_past_length`). A map's walk ends at
     /// the end of its range, where the length of the piece after the last one in range is
     /// resolved. A walk into a map whose pieces all end at or before the frame's first position
-    /// (its last one on a frame walked backward) pushes nothing (`find_piece`). A walk backward
-    /// through a map with more than one reference or a `whole` one, a reference of length zero
-    /// strictly inside a map's range that the TSE resolves (NCBI walks into it) and a walk of
-    /// more than `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its
-    /// push (`seq_map`).
+    /// (its last one on a frame walked backward) pushes nothing (`find_piece`). A reference of
+    /// length zero strictly inside a map's range that the TSE resolves is looked up with the
+    /// scope, found at `max_depth` and pushed above it (`zero_frame`), after which NCBI's
+    /// position may lag behind the walk's, which ends where it wraps (`lagged_end`). A walk
+    /// backward through a map with more than one reference or a `whole` one and a walk of more
+    /// than `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its push
+    /// (`seq_map`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,370-386,412-470
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,2263-2285
@@ -4569,6 +4578,7 @@ impl BioseqFeatureView<'_> {
                 p.is_ref() && max_depth == 0
             });
         }
+        let ranged = start.range.is_some();
         let mut stack = vec![WalkFrame {
             bio: start.bio,
             lo,
@@ -4576,14 +4586,26 @@ impl BioseqFeatureView<'_> {
             rev: false,
             next: 0,
             pos: 0,
+            top_at: lo,
         }];
+        // How far NCBI's iterator position lags behind the walk's (`zero_frame`).
+        let mut lag = 0u32;
         while let Some(top) = stack.last_mut() {
             let pieces = &index.map_pieces[&(top.bio as usize)];
             let Some(&p) = pieces.get(top.next) else {
+                // Pieces that end inside the range leave the iterator on the map's end there.
+                let f = &*top;
+                if f.lo < f.pos
+                    && f.pos < f.hi
+                    && Self::lagged_end(f.lo, f.rev, f.top_at, f.pos, lag, ranged)?
+                {
+                    return Ok(());
+                }
                 stack.pop();
                 continue;
             };
             let (bio, i, at, lo, hi, rev) = (top.bio, top.next, top.pos, top.lo, top.hi, top.rev);
+            let top_at = top.top_at;
             top.next += 1;
             *steps += 1;
             if *steps > WALK_STEPS {
@@ -4596,15 +4618,41 @@ impl BioseqFeatureView<'_> {
                 continue;
             }
             let len = self.segment_length(bio, i, p)?;
-            // NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
-            if len == 0 && p.is_ref() && lo < at && scope.tse_found(p.id) {
-                return Err(Thrown::Unmodeled(WALK_ZERO_REF));
-            }
             let end = at.saturating_add(len);
             if let Some(top) = stack.last_mut() {
                 top.pos = end;
             }
-            if end <= lo || len == 0 || p.empty || !scope.tse_found(p.id) {
+            // The iterator stands on the pieces in the range, one of length zero strictly
+            // inside it.
+            // NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
+            if end <= lo {
+                continue;
+            }
+            if Self::lagged_end(lo, rev, top_at, at, lag, ranged)? {
+                return Ok(());
+            }
+            if len == 0 {
+                // A reference of length zero that the TSE resolves is found at `max_depth`,
+                // where the feature search of its empty range finds nothing, and pushed above
+                // it (`zero_frame`).
+                // NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2263-2285
+                if p.is_ref() && scope.tse_found(p.id) {
+                    if let Some(sub) = scope.bio(p.id) {
+                        index.note_made(p.id);
+                        if stack.len() > max_depth {
+                            *found = true;
+                        } else {
+                            let self_ref = (stack.len() + 1).is_multiple_of(64)
+                                && stack.iter().any(|f| f.bio == sub);
+                            let exact = stack.len() == max_depth;
+                            let d = self.zero_frame(sub, p, rev || p.minus, exact, self_ref)?;
+                            lag = lag.wrapping_add(d);
+                        }
+                    }
+                }
+                continue;
+            }
+            if p.empty || !scope.tse_found(p.id) {
                 continue;
             }
             let Some(sub) = scope.bio(p.id) else {
@@ -4649,6 +4697,11 @@ impl BioseqFeatureView<'_> {
                 rev: sub_rev,
                 next: 0,
                 pos: 0,
+                top_at: if rev {
+                    top_at + (hi - vhi)
+                } else {
+                    top_at + (vlo - lo)
+                },
             });
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:462-470
             if stack.len().is_multiple_of(64)
@@ -4679,7 +4732,7 @@ impl BioseqFeatureView<'_> {
     }
 
     /// NCBI's `x_FindSegment` on Bioseq `bio`'s map (`pieces`): the first piece that ends past
-    /// position `pos`, with its index and position, resolving the lengths in order up to it
+    /// position `pos`, with its index, position and end, resolving the lengths in order up to it
     /// (`segment_length`); `None` when every piece ends at or before `pos`, all of their lengths
     /// resolved.
     ///
@@ -4689,12 +4742,12 @@ impl BioseqFeatureView<'_> {
         bio: u32,
         pieces: &[MapPiece],
         pos: u64,
-    ) -> Result<Option<(usize, u64)>, Thrown> {
+    ) -> Result<Option<(usize, u64, u64)>, Thrown> {
         let mut at = 0u64;
         for (i, &p) in pieces.iter().enumerate() {
             let end = at.saturating_add(self.segment_length(bio, i, p)?);
             if end > pos {
-                return Ok(Some((i, at)));
+                return Ok(Some((i, at, end)));
             }
             at = end;
         }
@@ -4716,7 +4769,7 @@ impl BioseqFeatureView<'_> {
         len: u64,
         found: impl Fn(MapPiece) -> bool,
     ) -> Result<(), Thrown> {
-        let Some((i, at)) = self.find_piece(bio, pieces, len)? else {
+        let Some((i, at, _)) = self.find_piece(bio, pieces, len)? else {
             return Ok(());
         };
         if at < len || !found(pieces[i]) {
@@ -4725,6 +4778,97 @@ impl BioseqFeatureView<'_> {
             }
         }
         Ok(())
+    }
+
+    /// NCBI's push of a reference of length zero (`p`) to Bioseq `sub`: a frame of no range at
+    /// `p.start`, through the piece there (`find_piece`; none pushes nothing). The iterator
+    /// stands on that piece when it starts at `p.start`, then moves on to the next one; else it
+    /// stands on the next one. It resolves the length of that next one. Standing on a reference
+    /// the TSE resolves at the exact level (`exact`), it throws `eOutOfRange` (no piece is in
+    /// the frame's range). Standing on the next one, the frame's length wraps below zero: NCBI's
+    /// position lags behind from then on by that piece's position less `p.start`, which this
+    /// gives (else 0). A map from data is one piece of the Bioseq's length. A push backward
+    /// (`backward`) or to another map with no piece is not modeled. A push at a 64th map on the
+    /// stack whose map is lower down (`self_ref`) throws `eSelfReference`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,321-327,412-470,482-539
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:557-569,592-603,629-689
+    /// NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:557-561
+    fn zero_frame(
+        &self,
+        sub: u32,
+        p: MapPiece,
+        backward: bool,
+        exact: bool,
+        self_ref: bool,
+    ) -> Result<u32, Thrown> {
+        if backward {
+            return Err(Thrown::Unmodeled(WALK_ZERO_REF));
+        }
+        let index = self.index;
+        let from = p.start;
+        let Some(pieces) = self.seq_map(sub)? else {
+            let Some(&n) = index.data_lengths.get(&(sub as usize)) else {
+                return Err(Thrown::Unmodeled(WALK_ZERO_REF));
+            };
+            if from >= n {
+                return Ok(0);
+            }
+            if self_ref {
+                return Err(Thrown::SelfReference);
+            }
+            return Ok(if from > 0 { (n - from) as u32 } else { 0 });
+        };
+        let Some((i, at, end)) = self.find_piece(sub, pieces, from)? else {
+            return Ok(0);
+        };
+        if self_ref {
+            return Err(Thrown::SelfReference);
+        }
+        let on = if at < from { i + 1 } else { i };
+        if let Some(&q) = pieces.get(on) {
+            if on > i {
+                self.step_onto(sub, on, q)?;
+            }
+            if exact && q.is_ref() && index.scope().tse_found(q.id) {
+                index.note_made(q.id);
+                return Err(Thrown::OutOfRange);
+            }
+        }
+        if at < from {
+            return Ok((end - from) as u32);
+        }
+        if let Some(&q) = pieces.get(i + 1) {
+            self.step_onto(sub, i + 1, q)?;
+        }
+        Ok(0)
+    }
+
+    /// Whether NCBI's iterator ends the walk on the piece at `at` (or the map's end there) of a
+    /// frame (`lo`, `rev`, `top_at` of `WalkFrame`) while its position lags `lag` behind the
+    /// walk's (`zero_frame`): its position wraps to the end of a whole walk's search range. A
+    /// lag is not modeled on a walk with a range (`ranged`: it moves the search window) or
+    /// backward through the frame.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:344-352,541-569,592-603,683-689
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:724-730
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2263-2266
+    fn lagged_end(
+        lo: u64,
+        rev: bool,
+        top_at: u64,
+        at: u64,
+        lag: u32,
+        ranged: bool,
+    ) -> Result<bool, Thrown> {
+        if lag == 0 {
+            return Ok(false);
+        }
+        if ranged || rev {
+            return Err(Thrown::Unmodeled(WALK_ZERO_REF));
+        }
+        let pos = top_at + (at.max(lo) - lo);
+        Ok((pos as u32).wrapping_sub(lag) == u32::MAX)
     }
 
     /// The iterator's step onto piece `i` (`p`) of Bioseq `bio`'s map past a range, which only
@@ -5243,6 +5387,8 @@ enum Thrown {
     Unknown(Vec<u8>),
     /// `CSeqMapException` `eSelfReference` of a map iterator.
     SelfReference,
+    /// `CSeqMapException` `eOutOfRange` of a map iterator standing on a piece out of its range.
+    OutOfRange,
     /// `CObjmgrUtilException` `eUnknownLength` of `sequence::GetLength`.
     UnknownLength,
     /// The exception of `GetReverseComplement` for a location it does not support.
@@ -5295,6 +5441,16 @@ impl Thrown {
                     function: Some("ncbi::objects::CSeqMap_CI::x_Push"),
                 },
                 b"Self-reference in CSeqMap".to_vec(),
+            ),
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:323-327
+            Thrown::OutOfRange => (
+                ThrowSite {
+                    file: "src/objmgr/seq_map_ci.cpp",
+                    line: 326,
+                    kind: "CSeqMapException::eOutOfRange",
+                    function: None,
+                },
+                b"Iterator out of range".to_vec(),
             ),
             // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:108-113
             Thrown::UnknownLength => (

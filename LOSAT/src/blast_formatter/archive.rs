@@ -18,6 +18,7 @@
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -861,8 +862,9 @@ impl SeqAnnotDocument for ArchiveDocument<'_> {
 pub(super) struct Spill<'w> {
     out: &'w mut dyn Write,
     lag: usize,
-    /// The final bytes held back.
-    held: Vec<u8>,
+    /// The final bytes held back, in a ring: handing bytes on from its front moves none of those
+    /// kept (at a deep nest the encoder hands on about one line a step and `lag` is larger).
+    held: VecDeque<u8>,
     /// The bytes handed to `out`.
     written: usize,
     /// The first error of `out`, after which nothing more is handed on.
@@ -877,14 +879,14 @@ impl<'w> Spill<'w> {
         Spill {
             out,
             lag,
-            held: Vec::new(),
+            held: VecDeque::new(),
             written: 0,
             error: None,
         }
     }
 
     pub(super) fn into_parts(self) -> (Vec<u8>, usize, Option<std::io::Error>) {
-        (self.held, self.written, self.error)
+        (Vec::from(self.held), self.written, self.error)
     }
 
     /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
@@ -905,7 +907,10 @@ impl<'w> Spill<'w> {
             let lag = self.lag.max(enc.ncbi_buffer_capacity());
             enc.flush_to(&mut self.held, false).and_then(|()| {
                 let count = self.held.len().saturating_sub(lag);
-                self.out.write_all(&self.held[..count])?;
+                let (front, back) = self.held.as_slices();
+                let first = count.min(front.len());
+                self.out.write_all(&front[..first])?;
+                self.out.write_all(&back[..count - first])?;
                 self.held.drain(..count);
                 self.written += count;
                 Ok(())
@@ -1003,7 +1008,7 @@ fn write_streamed(
             } else {
                 SPILL_LAG
             },
-            held: Vec::new(),
+            held: VecDeque::new(),
             written: 0,
             error: None,
         });
@@ -1016,7 +1021,7 @@ fn write_streamed(
         let mut spill = spill.borrow_mut();
         (
             plain,
-            std::mem::take(&mut spill.held),
+            Vec::from(std::mem::take(&mut spill.held)),
             spill.written,
             spill.error.take(),
         )

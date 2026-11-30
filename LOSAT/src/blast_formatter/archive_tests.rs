@@ -460,7 +460,7 @@ fn a_deep_seq_align_is_handed_on_while_it_is_written() {
         let (held, written, error) = {
             let mut spill = spill.borrow_mut();
             (
-                std::mem::take(&mut spill.held),
+                Vec::from(std::mem::take(&mut spill.held)),
                 spill.written,
                 spill.error.take(),
             )

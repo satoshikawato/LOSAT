@@ -1638,7 +1638,7 @@ fn display_rows<W: ReportWrite + ?Sized>(
             &mut prev_stop,
             sequences,
         )?;
-        // One insertion of the row set (`out << rowdata`).
+        // One insertion of the row set.
         writer.insertion(&out)?;
         j += line_length as i64;
     }

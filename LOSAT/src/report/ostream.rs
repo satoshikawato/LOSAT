@@ -646,7 +646,7 @@ impl Core {
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): gcc-11 libstdc++-v3/include/bits/fstream.tcc (`basic_filebuf`'s
+    // libstdc++ reference (gcc-11): libstdc++-v3/include/bits/fstream.tcc (`basic_filebuf`'s
     // `overflow` and `xsputn`), libstdc++-v3/config/io/basic_file_stdio.cc (`xsputn_2`, `xwritev`)
     /// NCBI's write `write` of the `-out` file's buffer (the C++ file buffer): what it holds and
     /// `run` (the bytes it took since, `insert_cut_run`), then `insertion`. A `put` at its full

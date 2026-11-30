@@ -2446,7 +2446,7 @@ fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
         let mut prev_stop = [0i32; 2];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1470
         // Each block of `line_length` columns, its empty line too, is formatted into a string
-        // stream and inserted whole (`out << rowdata`): one insertion.
+        // stream and inserted whole: one insertion.
         writer.end_insertion()?;
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             let line = aln_start..(aln_start + line_length).min(aln_len);
@@ -3041,7 +3041,7 @@ fn format_ncbi_ka_value(value: f64) -> String {
 
 #[inline]
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:596-617
-/// One `sprintf(buffer, "%#8.3g ", value)` of `PrintKAParameters`, one insertion.
+/// One value of `PrintKAParameters` (C format %#8.3g, then a space): one insertion.
 fn write_ncbi_ka_field<W: ReportWrite + ?Sized>(writer: &mut W, value: f64) -> io::Result<()> {
     writer.end_insertion()?;
     write!(writer, "{:>8} ", format_ncbi_ka_value(value))?;
@@ -3529,7 +3529,7 @@ pub(crate) fn write_blastp_query_header<W: ReportWrite + ?Sized>(
     // `-html` (D4 of the T4 survey): the label in bold and the line HTML-encoded and wrapped
     // with `fWrap_HTMLPre` (`x_WrapOutputLine`, `report::html::write_html_wrapped`).
     if html {
-        // `"<b>" << label << "=</b> "`: three insertions.
+        // The bold tag, the label, then "=" and the closing tag: three insertions.
         crate::cli::insert(writer, b"<b>")?;
         crate::cli::insert(writer, b"Query")?;
         crate::cli::insert(writer, b"=</b> ")?;
@@ -3733,7 +3733,7 @@ fn write_epilog_end<W: ReportWrite + ?Sized>(
         )?;
     }
     if html {
-        // `kHTML_Suffix << "\n"`: the suffix, then its line feed.
+        // The HTML suffix, then its line feed: two insertions.
         let (suffix, line_feed) = HTML_SUFFIX.split_at(HTML_SUFFIX.len() - 1);
         writer.insertion(suffix)?;
         writer.insertion(line_feed)?;

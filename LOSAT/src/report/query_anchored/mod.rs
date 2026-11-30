@@ -1440,6 +1440,19 @@ impl HspMasks {
         self.frames[row] = frame;
     }
 
+    /// `set_row_across` of the masks added by `add_meeting` since the last `set_row_met` (those
+    /// that meet either row's range, each once, in their list's order): the translated programs'
+    /// rows, whose masks `x_FillLocList` places at the subject row's columns, in the subject
+    /// row's units, where the ids `Match` (`mask_row`).
+    pub(crate) fn set_row_met_across(&mut self, row: usize, frame: i8, rows: [RowPlace<'_>; 2]) {
+        let mut met = std::mem::take(&mut self.met);
+        met.sort_by_key(|&(index, _)| index);
+        met.dedup_by_key(|&mut (index, _)| index);
+        self.set_row_across(row, frame, rows, met.iter().map(|&(_, mask)| mask));
+        met.clear();
+        self.met = met;
+    }
+
     /// Puts row `row`'s masked letters of the whole row `letters` in lower case (`output_seq`
     /// of every column, without `html`): the rows of the hit records that the library API and
     /// the Web adapter hand out show their masks so.

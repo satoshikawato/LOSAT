@@ -1136,3 +1136,43 @@ fn a_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
     masks.set_row_across(1, 0, rows, [(8, 25, 0), (29, 30, 0)]);
     assert_eq!(masks.row(1), Some((&[(9, 10, 0), (9, 10, 0)][..], 0)));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+// The translated programs' rows (fix round 1 of line RG-X item X7-1w, probe fix1/tr): a BLASTX
+// query row of 100 residues on nucleotides 0..=299 (width 3) and a subject row of 100 residues at
+// 289..=388. A mask's positions go as they are to the row that meets them first.
+#[test]
+fn set_row_met_across_places_each_met_mask_once_in_list_order() {
+    let q_letters = [b'A'; 100];
+    let s_letters = [b'K'; 100];
+    let residue = |_: usize| true;
+    let rows = [
+        RowPlace {
+            letters: &q_letters,
+            residue: &residue,
+            seq_range: (0, 299),
+            plus: true,
+            width: 3,
+        },
+        RowPlace {
+            letters: &s_letters,
+            residue: &residue,
+            seq_range: (289, 388),
+            plus: true,
+            width: 1,
+        },
+    ];
+    // 318-380 meets the subject row only, 10-20 the query row only, 295-300 both (once).
+    let seek = MaskSeek::new([(318u32, 380u32), (10, 20), (295, 300)]);
+    let mut masks = HspMasks::default();
+    masks.add_meeting(&seek, 0, 299, |from, to| (from, to, 1));
+    masks.add_meeting(&seek, 289, 388, |from, to| (from, to, 1));
+    masks.set_row_met_across(0, 1, rows);
+    assert_eq!(
+        masks.row(0),
+        Some((&[(29, 91, 1), (3, 6, 1), (98, 99, 1)][..], 1))
+    );
+    // The next row starts with no met masks.
+    masks.set_row_met_across(0, 1, rows);
+    assert_eq!(masks.row(0), None);
+}

@@ -1052,6 +1052,20 @@ pub(super) fn pairwise_hits(
     let mut hits = Vec::new();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    let database_ids = match shown {
+        ShownSubjects::Database { reported, .. } => Some(reported.parsed()),
+        ShownSubjects::Fasta { .. } => None,
+    };
+    // Whether a query's and a subject's Seq-align ids `CSeq_id::Match`.
+    let ids_match = |q_idx: u32, s_idx: u32| {
+        crate::report::query_anchored::alignment_ids_match(
+            queries,
+            subjects,
+            database_ids,
+            q_idx,
+            s_idx,
+        )
+    };
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let absolute = batch.query_ordinal + qidx;
@@ -1106,11 +1120,31 @@ pub(super) fn pairwise_hits(
                     if html_masks.is_some() {
                         row_masks.clear();
                     }
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+                    // Where the ids `Match`, a query mask may take the subject row's columns
+                    // (`query_anchored::mask_row`). A stored `-` is a residue of the subject.
+                    let s_residue = |column: usize| {
+                        a.sseq.as_bytes()[column] != b'-'
+                            || a.subject_stored_gaps
+                                .binary_search(&(column as u32))
+                                .is_ok()
+                    };
+                    let subject_row = (!query_masks.is_empty()
+                        && !a.sseq.is_empty()
+                        && ids_match(absolute as u32, list.oid as u32))
+                    .then(|| crate::report::query_anchored::RowPlace {
+                        letters: a.sseq.as_bytes(),
+                        residue: &s_residue,
+                        seq_range: ((a.sstart - 1) as u32, (a.send - 1) as u32),
+                        plus: true,
+                        width: 1,
+                    });
                     let query_seq = query_row_masks(
                         a.qseq,
                         (a.qstart, a.qend),
                         a.frame,
                         &query_masks,
+                        subject_row,
                         &mut row_masks,
                     );
                     if let Some(table) = html_masks.as_deref_mut() {
@@ -1176,10 +1210,10 @@ pub(super) fn pairwise_hits(
     // (`FastaRecord::archive_lowercase_runs`). `-db_soft_mask` and `-db_hard_mask`: the stored
     // masks by NCBI's Seq-id (`ReportedSubjects::shown_db_masks`).
     if let Some(masks) = db_subject_masks(shown, &hits) {
-        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &masks, html_masks);
+        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &masks, html_masks, ids_match);
     } else if subjects.iter().any(FastaRecord::has_lowercase_runs) {
         let kept = super::x_soft_subject::x_subject_masks(&hits, subjects);
-        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &kept, html_masks);
+        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &kept, html_masks, ids_match);
     }
     Ok(hits)
 }
@@ -1204,12 +1238,17 @@ pub(super) fn pairwise_hits(
 /// case. A mask of another frame never shows on the row (`x_OutputSeq` passes over it), so the
 /// row does not hold it. The row comes back so, as the hit records that the library API and
 /// LOSAT Web hand out show it. An HSP without query letters (an ungapped HSP of length 0,
-/// `-window_size 0`) has no mask.
+/// `-window_size 0`) has no mask. With `subject_row` (the subject's id `Match`es the query's)
+/// the masks that meet the subject row's range count too, and a mask that misses the query row's
+/// range takes the subject row's columns, its nucleotide positions read as the subject's
+/// residues (`HspMasks::set_row_met_across`, `x_FillLocList`; probe of fix round 1 of line RG-X
+/// item X7-1w, fix1/tr).
 fn query_row_masks(
     row: String,
     ends: (i32, i32),
     frame: i8,
     query_masks: &[(i8, MaskSeek<u32>)],
+    subject_row: Option<crate::report::query_anchored::RowPlace<'_>>,
     masks: &mut crate::report::query_anchored::HspMasks,
 ) -> String {
     let Some((_, seek)) = query_masks
@@ -1225,15 +1264,22 @@ fn query_row_masks(
     let range = ((first - 1) as u32, (last - 1) as u32);
     masks.add_meeting(seek, range.0, range.1, |from, to| (from, to, frame));
     let letters = row.as_bytes();
-    masks.set_row_met(
-        0,
-        frame,
-        letters,
-        |column| letters[column] != b'-',
-        range,
-        frame > 0,
-        3,
-    );
+    let residue = |column: usize| letters[column] != b'-';
+    match subject_row {
+        Some(subject_row) => {
+            let (low, high) = subject_row.seq_range;
+            masks.add_meeting(seek, low, high, |from, to| (from, to, frame));
+            let query_row = crate::report::query_anchored::RowPlace {
+                letters,
+                residue: &residue,
+                seq_range: range,
+                plus: frame > 0,
+                width: 3,
+            };
+            masks.set_row_met_across(0, frame, [query_row, subject_row]);
+        }
+        None => masks.set_row_met(0, frame, letters, residue, range, frame > 0, 3),
+    }
     if masks.row(0).is_none() {
         return row;
     }

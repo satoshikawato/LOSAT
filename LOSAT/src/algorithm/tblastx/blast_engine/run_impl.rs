@@ -2714,6 +2714,10 @@ fn write_tblastx_outputs(
                                 &db_code,
                                 &run.ranges.input.placements,
                                 run.ranges.subject_placements,
+                            )
+                            .with_database_ids(
+                                run.database
+                                    .map(|database| database.reported.parsed.as_slice()),
                             );
                             // The final list is in report order, queries in input order: each batch's
                             // lists come in query order (`HitCollector::finish`, `culled_hit_order`)
@@ -3149,6 +3153,10 @@ fn report_counts<S: TbxScore>(
                     db_code,
                     &run.ranges.input.placements,
                     run.ranges.subject_placements,
+                )
+                .with_database_ids(
+                    run.database
+                        .map(|database| database.reported.parsed.as_slice()),
                 ),
                 pairwise_masks.as_mut(),
             ),
@@ -3163,6 +3171,8 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 &run.ranges.input.placements,
                 run.ranges.subject_placements,
+                run.database
+                    .map(|database| database.reported.parsed.as_slice()),
                 pairwise_masks.as_mut(),
             ),
         });

@@ -8559,6 +8559,7 @@ fn write_reports_without_queries(
                         .map(|links| crate::report::html_ids::HtmlReport::new(links, [])),
                     unreadable_query: None,
                     section: None,
+                    unconverted: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before
                 // (`write_pairwise_prologs`): the epilog alone.

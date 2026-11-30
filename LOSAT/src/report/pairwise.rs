@@ -66,6 +66,11 @@ pub struct PairwiseConfig {
     /// section (`-show_domain_hits`); `None` otherwise (psiblast's first round then writes its
     /// round's heading, `BlastpSections::head`).
     pub section: Option<SectionHeading>,
+    /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) of the query's
+    /// HSPs that LOSAT's `blast_formatter` read from an archive and could not convert
+    /// (`PairwiseEdge::Unconverted`): the alignment display throws it at the first of them that it
+    /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
+    pub(crate) unconverted: Option<crate::ncbi_exception::NcbiException>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
@@ -101,6 +106,7 @@ impl Default for PairwiseConfig {
             html: None,
             unreadable_query: None,
             section: None,
+            unconverted: None,
         }
     }
 }
@@ -425,6 +431,12 @@ pub(crate) enum PairwiseEdge {
     /// the HSP inside its per-HSP `try` block, and outfmt 1-4 merges the query segment without a
     /// subject row.
     NullbEmptySubjectRow { left: bool },
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+    /// `blast_formatter`: a Std-seg Seq-align of an archive that NCBI cannot convert to a Dense-seg
+    /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
+    /// report reads: the hit carries its query and subject only. The alignment display throws at
+    /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
+    Unconverted,
 }
 
 impl PairwiseHit {

@@ -543,6 +543,7 @@ pub(super) fn print_object(
         // The round's heading is the formatter's own (`write_query_preamble` of psiblast's
         // and deltablast's archives); it writes no domain search section.
         section: None,
+        unconverted: None,
     };
     let query_titles: Vec<Arc<[u8]>> = queries
         .iter()

@@ -37,8 +37,9 @@ pub(crate) type FoundOf<'a, 's> = &'a dyn Fn(usize, usize) -> Option<&'s FoundBi
 /// `queries_before` is the number of queries earlier calls added (a query's reference key);
 /// `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all its HSPs (one
 /// record per subject). A subject whose Bioseq the scope of the query finds as a query (`found`,
-/// line RG item X7-2b) is that query's Bioseq: its SAM id (`ParsedSubject::sam_id` of its
-/// record), its length (`@SQ LN:` and the clips) and, with `SQ`, its letters.
+/// line RG item X7-2b) is that query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ`
+/// its letters, and the SAM id that `GetAccVer` gives from the sequence's Seq-align id and the
+/// query's ids (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam<'s>(
     document: &mut SamDocument,
@@ -81,7 +82,7 @@ pub(crate) fn add_blastn_sam<'s>(
                     s_idx as u64,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
-                // (`ParsedSubject::sam_id`).
+                // (`ParsedSubject::sam_id`), or of the query's that the scope finds for it.
                 SubjectNames::Database {
                     ordinals,
                     oids,
@@ -89,10 +90,8 @@ pub(crate) fn add_blastn_sam<'s>(
                     ..
                 } => (
                     database_sam_id(
-                        match seen {
-                            Some(bioseq) => Some(&*bioseq.record),
-                            None => parsed.get(s_idx).and_then(Option::as_deref),
-                        },
+                        parsed.get(s_idx).and_then(Option::as_deref),
+                        seen.map(|bioseq| &*bioseq.record),
                         oids,
                         ordinals[s_idx],
                     ),

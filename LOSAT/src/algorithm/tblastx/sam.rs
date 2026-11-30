@@ -205,6 +205,7 @@ pub(crate) fn write_tblastx_sam(
                 } => (
                     database_sam_id(
                         parsed.get(s_idx).and_then(Option::as_deref),
+                        None,
                         *oids,
                         ordinals[s_idx],
                     ),

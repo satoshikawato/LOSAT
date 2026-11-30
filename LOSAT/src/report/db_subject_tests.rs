@@ -127,6 +127,42 @@ fn sam_names_the_subject_by_an_accession_of_its_bioseq() {
     );
 }
 
+// NCBI BLAST+ 2.17.0 `blastn -db kcn -query qnn_<kind>_{1,2}.fna -outfmt 17 -parse_deflines`
+// (line RG item X7-2b, probe `x72b/w18`, 2026-12-01, with and without `PRE_FETCH_SEQS_LIMIT=0`):
+// a database sequence whose Bioseq the scope finds as the query is named in QNAME by
+// `GetAccVer` of its Seq-align id: the id itself where it is an accession with a version
+// (`gb|KCW91005.1|KCNAMEE`, found by the query `gb||KCNAMEE`: `KCW91005.1`, not the query's
+// `KCNAMEE`), else the found query's ids (`gb|KCW91004|` found by `gb|KCW91004.1|`:
+// `KCW91004.1`; `gb||KCNAMEF` by `gb|KCW91006.1|KCNAMEF`: `KCW91006.1`; `pir|KCPIR7|` by
+// `pir||KCPIR7`: `KCPIR7`), else the Seq-align id (a generated `lcl|Query_1`: decision
+// XT-X7-2b-10).
+#[test]
+fn sam_names_a_found_subject_by_its_accession_else_by_the_found_query_ids() {
+    let name = |db: &str, query: &str| {
+        let (subject, found) = (record_subject(db, false), record_subject(query, false));
+        let mut name = Vec::new();
+        crate::report::seqid::SeqId::Db(subject.sam_id_found_as(&found)).sam_name(&mut name);
+        String::from_utf8(name).unwrap()
+    };
+    assert_eq!(
+        name(">gb|KCW91005.1|KCNAMEE s", ">gb||KCNAMEE q"),
+        "KCW91005.1"
+    );
+    assert_eq!(name(">gb|KCW91004| s", ">gb|KCW91004.1| q"), "KCW91004.1");
+    assert_eq!(
+        name(">gb||KCNAMEF s", ">gb|KCW91006.1|KCNAMEF q"),
+        "KCW91006.1"
+    );
+    assert_eq!(name(">pir|KCPIR7| s", ">pir||KCPIR7 q"), "KCPIR7");
+    assert_eq!(name(">lcl|kco1 s", ">lcl|kco1 q"), "kco1");
+    assert_eq!(name(">lcl|Query_1 s", ">lcl|Query_1 q"), "Query_1");
+    // The found query's own SAM id is not what NCBI writes where the Seq-align id differs.
+    let mut own = Vec::new();
+    crate::report::seqid::SeqId::Db(record_subject(">gb||KCNAMEE q", false).sam_id())
+        .sam_name(&mut own);
+    assert_eq!(own, b"KCNAMEE");
+}
+
 fn description(first: &str) -> String {
     let (mut line, title) = subject(first).description(true);
     line.extend_from_slice(&title.text);

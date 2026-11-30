@@ -5242,6 +5242,15 @@ impl ParsedSubject {
         forced_accession(&self.alignment_id, &self.target().ids)
     }
 
+    /// The Seq-id that NCBI's SAM formatter names the subject by where the scope finds the
+    /// Bioseq `found` (a query's: `report::query_bioseq::FoundShown`) for its Seq-align id:
+    /// `GetAccVer` answers the Seq-align id itself where it is an accession with a version, else
+    /// reads the found Bioseq's ids (as [`ParsedSubject::sam_id`] reads the subject's own), else
+    /// keeps the Seq-align id (line RG item X7-2b, decision XT-X7-2b-10).
+    pub fn sam_id_found_as<'a>(&'a self, found: &'a ParsedSubject) -> &'a ParsedSeqId {
+        forced_accession(&self.alignment_id, &found.target().ids)
+    }
+
     /// The label of the subject's rows in a query-anchored report (outfmt 1 to 4): the Bioseq's
     /// Seq-ids as `x_FillSeqid` reads them, with `-show_gis` (`report::query_anchored::fill_seqid`).
     pub(crate) fn anchored_label(&self, out: &mut Vec<u8>) {

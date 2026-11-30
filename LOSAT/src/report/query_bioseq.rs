@@ -598,8 +598,10 @@ impl FoundWriters<'_> {
     /// 7, 10 and 20) and the organism report (outfmt 18) write the query's record, length and the
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
     /// archive the Seq-align id, in a program whose rows read the found query's letters
-    /// ([`rows_read_found`]), and SAM (BLASTN's) the query's SAM id, length and letters. The
-    /// pairwise, query-anchored and structured reports (X7-2c, X7-3) keep LOSAT's refusal. The
+    /// ([`rows_read_found`]), and SAM (BLASTN's) the query's length and letters and the SAM id
+    /// that `GetAccVer` gives from the Seq-align id and the query's ids
+    /// (`ParsedSubject::sam_id_found_as`). The pairwise, query-anchored and structured reports
+    /// (X7-2c, X7-3) keep LOSAT's refusal. The
     /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
     /// are checked apart ([`first_rows_throw`]).
     pub(crate) fn writes_found(&self) -> bool {

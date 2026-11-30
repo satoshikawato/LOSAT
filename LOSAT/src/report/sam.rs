@@ -71,17 +71,27 @@ pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> Se
 }
 
 /// The Seq-id that SAM names a database sequence by: an id of its Bioseq where it has parsed
-/// Seq-ids (`ParsedSubject::sam_id`), else its `BL_ORD_ID` (the OID of `ordinal`).
+/// Seq-ids (`ParsedSubject::sam_id`), else its `BL_ORD_ID` (the OID of `ordinal`). Where the
+/// scope finds a query's Bioseq `found` for its Seq-align id (`report::query_bioseq::FoundShown`,
+/// by the query's own, weak or generated id: line RG item X7-2b, decision XT-X7-2b-10),
+/// `GetAccVer` still answers the Seq-align id itself where that is an accession with a version,
+/// else reads the found Bioseq's ids, else keeps the Seq-align id
+/// (`ParsedSubject::sam_id_found_as`): never the found record's own Seq-align id.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2763
 pub fn database_sam_id<'a>(
     subject: Option<&'a crate::report::db_subject::ParsedSubject>,
+    found: Option<&'a crate::report::db_subject::ParsedSubject>,
     oids: crate::seqdb::OidMap<'_>,
     ordinal: u32,
 ) -> SeqId<'a> {
-    match subject {
-        Some(subject) => SeqId::Db(subject.sam_id()),
-        None => SeqId::BlOrdId(oids.oid(ordinal)),
+    match (subject, found) {
+        (Some(subject), Some(found)) => SeqId::Db(subject.sam_id_found_as(found)),
+        (Some(subject), None) => SeqId::Db(subject.sam_id()),
+        // Only a sequence with parsed Seq-ids is found as a query (`FoundShown::note` and
+        // `note_generated_find` read its `ParsedSubject`).
+        (None, _) => SeqId::BlOrdId(oids.oid(ordinal)),
     }
 }
 

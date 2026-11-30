@@ -187,6 +187,28 @@ fn refuse_mixed_alternatives<'i>(
     Ok(())
 }
 
+/// The Seq-ids that a subject's sequence brings to the scope for [`refuse_mixed_alternatives`]:
+/// a database sequence's definition lines' ids, a `-subject` Bioseq's ids, or the query's
+/// ([`QueryEntry::met_ids`]).
+fn source_ids<'s>(
+    source: &'s SubjectSource,
+    scope: &'s ScopeBioseqs<'_, '_>,
+) -> Vec<&'s ParsedSeqId> {
+    match source {
+        SubjectSource::Database {
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } => subject
+            .deflines()
+            .iter()
+            .flat_map(|line| &line.ids)
+            .collect(),
+        SubjectSource::Database { .. } => Vec::new(),
+        SubjectSource::Bioseq(at) => scope.subjects[*at].ids().collect(),
+        SubjectSource::Query(at) => scope.queries[*at].met_ids().collect(),
+    }
+}
+
 /// The refusal of a form that the tabular formats do not write yet.
 fn refused(what: &str) -> anyhow::Error {
     refused_in(super::refusals::TABULAR_FORMATS, what)
@@ -2026,21 +2048,6 @@ pub(super) fn print_object(
         printed[s_idx] = true;
     }
     if spec.has(TabularField::QuerySeqId) || spec.has(TabularField::SubjectSeqId) {
-        let source_ids = |source: &SubjectSource| -> Vec<&ParsedSeqId> {
-            match source {
-                SubjectSource::Database {
-                    header: ReportedHeader::Parsed(subject),
-                    ..
-                } => subject
-                    .deflines()
-                    .iter()
-                    .flat_map(|line| &line.ids)
-                    .collect(),
-                SubjectSource::Database { .. } => Vec::new(),
-                SubjectSource::Bioseq(at) => scope.subjects[*at].ids().collect(),
-                SubjectSource::Query(at) => queries[*at].met_ids().collect(),
-            }
-        };
         let row_queries = plans
             .iter()
             .flat_map(|plan| &plan.rows)
@@ -2051,7 +2058,12 @@ pub(super) fn print_object(
             .flatten()
             .chain(queries.iter().flat_map(QueryEntry::met_ids))
             .chain(checks.lookups.rows.iter().flat_map(QueryEntry::met_ids))
-            .chain(subjects.sources.iter().flat_map(&source_ids));
+            .chain(
+                subjects
+                    .sources
+                    .iter()
+                    .flat_map(|source| source_ids(source, &scope)),
+            );
         let mut shown: Vec<&ParsedSeqId> = Vec::new();
         if spec.has(TabularField::QuerySeqId) {
             shown.extend(row_queries.flat_map(QueryEntry::met_ids));
@@ -2059,7 +2071,7 @@ pub(super) fn print_object(
         if spec.has(TabularField::SubjectSeqId) {
             for (s_idx, source) in subjects.sources.iter().enumerate() {
                 if printed[s_idx] {
-                    shown.extend(source_ids(source));
+                    shown.extend(source_ids(source, &scope));
                 }
             }
         }

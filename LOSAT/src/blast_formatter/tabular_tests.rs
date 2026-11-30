@@ -1,5 +1,5 @@
-//! blast_formatter's tabular driver: the formatter's matrix, the options' matrix name and the
-//! ids that the rows show for a local id.
+//! blast_formatter's tabular driver: the formatter's matrix, the options' matrix name, the
+//! ids that the rows show for a local id and the GenBank/EMBL/DDBJ families whose ids it refuses.
 
 use super::*;
 
@@ -152,4 +152,28 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
     assert_eq!(length(&made, 2), None);
     made.make(BioseqKey::Subject(2));
     assert_eq!(length(&made, 2), Some(Ok(8)));
+}
+
+#[test]
+fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = ParsedSeqId::Genbank(text(b"AB000011", 1));
+    let emb = ParsedSeqId::Embl(text(b"AB000011", 1));
+    let ddbj = ParsedSeqId::Ddbj(text(b"AB000011", 1));
+    // Another accession of the family: the same prefix, number of digits and version.
+    let emb_14 = ParsedSeqId::Embl(text(b"AB000014", 1));
+    let gb_2 = ParsedSeqId::Genbank(text(b"AB000011", 2));
+    let gi = ParsedSeqId::Gi(5);
+    assert!(one_handle(&gb, &emb) && one_handle(&emb, &ddbj));
+    assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
+    assert!(refuse_mixed_alternatives([&gb, &gb_2, &gi], [&gb, &gb_2]).is_ok());
+    assert!(refuse_mixed_alternatives([&gb, &emb], [&gb]).is_err());
+    assert!(refuse_mixed_alternatives([&ddbj, &emb], [&emb]).is_err());
+    assert!(refuse_mixed_alternatives([&gb, &emb_14], [&emb_14]).is_err());
+    assert!(refuse_mixed_alternatives([&gb_2, &emb], [&emb, &gb_2]).is_ok());
+    assert!(refuse_mixed_alternatives([&gb, &emb, &gb_2], [&gi, &gb_2]).is_ok());
 }

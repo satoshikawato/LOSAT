@@ -646,10 +646,11 @@ fn round_call_error(
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
     // NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made
     // it before the failure (once per run: a round before posted its own), then the posts of the
-    // titles that its Seq-aligns read before the failure. Made after the prolog, the warnings and
-    // the request's posts, as the search of one round makes them (`search`): LOSAT's refusal of
-    // the failed round's title posts (e.g. both 803.10 and 803.7 in one round) comes where its
-    // other refusals at a query batch come, after what NCBI writes first.
+    // titles that its Seq-aligns read before the failure, then those of its prefetch where it
+    // fails after it (`ErrorAfterBatchReports::prefetch_posts`). Made after the prolog, the
+    // warnings and the request's posts, as the search of one round makes them (`search`): LOSAT's
+    // refusal of the failed round's title posts (e.g. both 803.10 and 803.7 in one round) comes
+    // where its other refusals at a query batch come, after what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
         failure
@@ -661,7 +662,7 @@ fn round_call_error(
         Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
         None => Default::default(),
     };
-    for posts in utf8.iter().chain([&titled]) {
+    for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     Ok(failure.error)
@@ -2712,9 +2713,11 @@ pub(super) struct PssmMaking<'a> {
 impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
     /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
-    /// call's error), and the round's next PSSM into its outcome (`RoundOutcome::next`, with its
-    /// read warnings, `next_warnings`), of the round `io`, with the search's `contexts`, `gapped`
-    /// Karlin-Altschul parameters and `database` (whose OIDs the listed subjects have).
+    /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
+    /// found query's letters, line RG item X7), and the round's next PSSM into its outcome
+    /// (`RoundOutcome::next`, with its read warnings, `next_warnings`), of the round `io`, with the
+    /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
+    /// listed subjects have).
     pub(super) fn make(
         &self,
         args: &ResolvedBlastpArgs,
@@ -2725,7 +2728,10 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        reads: &super::database::PssmReads,
+        (reads, found_refusal): (
+            &super::database::PssmReads,
+            &dyn Fn(usize) -> Option<anyhow::Error>,
+        ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = SubjectKeys {
@@ -2745,7 +2751,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                keys,
+                (keys, found_refusal),
             )?);
         }
         if let (Some(next), Some(io)) = (&self.next, io) {

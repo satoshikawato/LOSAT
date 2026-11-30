@@ -1156,6 +1156,105 @@ fn cut_check(
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
 
+/// The batch of a run's held refusal of a sequence found by a generated id, which NCBI meets where
+/// it formats the batch, after its prefetch (line RG item X7-1r), on the model of the run cut after
+/// it (`held_batch`), for that prefetch alone: the batch is cut before the checks of the reported
+/// sequences, as a failed batch, and the batches before are checked and reported as without it.
+pub(super) struct HeldBatch {
+    /// The batch's searched queries.
+    pub(super) span: std::ops::Range<usize>,
+    /// The final hit lists of the queries up to the batch's end, the subjects named by rank in
+    /// `reported`.
+    pub(super) hitlists: Vec<KappaResultHitList>,
+    /// The reported sequences of those queries (`reported_subjects`).
+    pub(super) reported: ReportedSubjects,
+    /// Whether those hit lists have NULLB rows (a PSSM search, `nullb_report`).
+    pub(super) nullb: bool,
+}
+
+/// The held batch of the searched queries `span` on the run cut after it (`HeldBatch`): the final
+/// hit lists `hitlists` (subjects named by ordinal id) of the queries up to its end and the batches
+/// of `batches` that end there, through `reported_subjects` (the one model of what the batches
+/// read and of LOSAT's checks of their sequences, here without letters; `pssm` for a PSSM search),
+/// as `title_stop` models a cut run (`cut_check`). `None` where that model refuses a sequence or
+/// fails to read one: the batch's prefetch writes no text then, and the held refusal follows the
+/// reports of the batches before, which the model of the run cut before the batch reports.
+pub(super) fn held_batch(
+    database: &TblastnDatabase,
+    titles: &DatabaseTitles,
+    (hitlists, batches, span, pssm): (
+        &[KappaResultHitList],
+        &[std::ops::Range<usize>],
+        std::ops::Range<usize>,
+        bool,
+    ),
+    (stores, reading): (
+        super::x_subject_store::SubjectLetters<'_>,
+        ReportReading<'_, '_>,
+    ),
+) -> Option<HeldBatch> {
+    let mut cut = hitlists.get(..span.end)?.to_vec();
+    let batches: Vec<std::ops::Range<usize>> = batches
+        .iter()
+        .filter(|batch| batch.end <= span.end)
+        .cloned()
+        .collect();
+    let nullb = pssm && super::nullb_report::hitlists_have_nullb(&cut);
+    let letters = (stores, false);
+    let reported = reported_subjects(
+        database, titles, &mut cut, letters, reading, &batches, nullb,
+    )
+    .ok()?;
+    Some(HeldBatch {
+        span,
+        hitlists: cut,
+        reported,
+        nullb,
+    })
+}
+
+/// One query batch of the prefetches of a TBLASTN `-db` run: its searched queries, the model of
+/// its subjects, the final hit lists by rank of that model, whether they have NULLB rows, and
+/// whether the batch is reported.
+pub(super) type PrefetchedBatch<'a> = (
+    &'a std::ops::Range<usize>,
+    &'a ReportedSubjects,
+    &'a [KappaResultHitList],
+    bool,
+    bool,
+);
+
+impl HeldBatch {
+    /// The held batch among the prefetches (`PrefetchedBatch`): prefetched on its own model, not
+    /// reported.
+    pub(super) fn prefetched(&self) -> PrefetchedBatch<'_> {
+        (
+            &self.span,
+            &self.reported,
+            &self.hitlists[..],
+            self.nullb,
+            false,
+        )
+    }
+}
+
+/// `shared::batch_loads_failure` of the prefetch of the batch of the searched queries `span` that
+/// failed with `error`, in a run with the held batch `held`: `Ok(None)` for LOSAT's refusal of the
+/// held batch's prefetch, which writes no text then (the held refusal follows the reports of the
+/// batches before, `HeldBatch`), else the stop of the batch's loads or the refusal.
+pub(super) fn loads_failure(
+    held: Option<&HeldBatch>,
+    span: std::ops::Range<usize>,
+    error: anyhow::Error,
+) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
+    let held = held.is_some_and(|held| held.span == span);
+    match shared::batch_loads_failure(span, error) {
+        Ok(stop) => Ok(Some(stop)),
+        Err(_) if held => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The Seq-aligns of the results `hitlists` that NCBI's prefetch counts against
 /// `PRE_FETCH_SEQS_LIMIT` (`shared::prefetch_off`): one for each HSP of a `gapped` search, one
 /// for each subject of an ungapped one (`-ungapped`, `shared::subject_seq_aligns`).

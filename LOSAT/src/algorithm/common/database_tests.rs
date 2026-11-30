@@ -1193,6 +1193,7 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
             error: anyhow::anyhow!("unreadable"),
             utf8: None,
             title_reads,
+            prefetch_posts: Default::default(),
         })
     };
     // The reads of the batch's Seq-aligns before the first read of the failed one, then it.

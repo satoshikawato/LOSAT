@@ -1560,6 +1560,7 @@ pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f
         // Blast_HSPInit callocs the HSP: no composition adjustment yet.
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -2146,11 +2147,15 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // LOSAT's limits, checked where NCBI starts the search: the options that NCBI runs and
     // LOSAT's blastp engine does not implement. `-ungapped` is searched (series NP, O4b: the
     // ungapped search, `prelim_kernel::BlastpPrelimKernel::ungapped_subject`).
-    // An infinite -evalue, or DBL_MAX with the composition-based redo (decision D12;
-    // `protein_options_check::check_evalue_limit`). A smaller -evalue such as 1e308 runs.
+    // An infinite -evalue or DBL_MAX with the composition-based redo of BLASTP and PSIBLAST
+    // (decision D12; `protein_options_check::check_evalue_limit`). A smaller -evalue such as
+    // 1e308 runs, and RPSBLAST's redo takes both (line RG item X-evalue-nan).
     crate::blastinput::protein_options_check::check_evalue_limit(
         args.evalue,
-        args.comp_based_stats.is_enabled(),
+        crate::blastinput::protein_options_check::composition_redo_reads_empty_lists(
+            args.comp_based_stats.is_enabled(),
+            args.app == BlastpApp::Rpsblast,
+        ),
         program,
     )?;
     // psiblast `-phi_pattern` (item PS8a): LOSAT's refusals of a pattern whose compilation
@@ -3654,7 +3659,10 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// `num_positives` of the search's letters (blast_seqalign.cpp:1199-1222), and the outfmt 0
 /// report reads that `num_ident` back for `-sorthits` and `-sorthsps`
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
-/// kept in `engine_counts` first.
+/// kept in `engine_counts` first. An HSP that the engine handed back uncounted
+/// (`BlastpHsp::engine_uncounted`: rpsblast's and rpstblastn's lists that their composition-based
+/// redo hands back raw, `redo1::Kept::hand_back_counts`) is counted from its letters, its engine
+/// counts 0 and 0.
 ///
 /// With `held` (the letters of the holders whose records the reports write for subjects,
 /// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
@@ -3664,6 +3672,8 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
 fn recount_shown_identities<const PHI: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
     queries: ShownQueries<'_>,
@@ -3712,7 +3722,7 @@ fn recount_shown_identities<const PHI: bool>(
                 } else {
                     query.recounted() || subject.recounted()
                 };
-            if !recounted {
+            if !recounted && !hsp.engine_uncounted {
                 continue;
             }
             let implicit = [GapEditOp::Sub(hsp.length as u32)];

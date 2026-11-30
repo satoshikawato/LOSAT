@@ -233,6 +233,13 @@ export interface EngineRunRequest {
    * the bytes that it asks for at a time; none is copied whole (line WQA D12a, 2026-11-20).
    */
   readonly files?: readonly DirectoryFile[];
+  /**
+   * The `BLASTDB` of the run's command line (`BLASTDB=<folders> losat …`; docs/web/abi_v2.md §3): folders of `files`,
+   * relative to the run's working directory, `:` between them, which NCBI's search path holds after the current
+   * directory. The engine's environment has it for this run, so that the run looks up the files that NCBI finds along
+   * its search path (taxonomy files, GI masks, `DBLIST` members) as its command does. None: no `BLASTDB`.
+   */
+  readonly blastdb?: string;
   readonly requestedThreads: number | 'auto';
   /** The file of `-window_masker_db`, when the argv has it. */
   readonly windowMasker?: CountsFile;
@@ -504,7 +511,9 @@ export interface ToolEngine {
    */
   runTool(argv: readonly string[], options?: ToolRunOptions): Promise<ToolRunResult>;
   /**
-   * Checks the words of a tool as the command line checks them before the tool opens a file. It reads the run's registry
+   * Checks the words of a tool as the command line checks them, up to where the tool reads an input past its start
+   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, makeblastdb's
+   * up to the log's opening of `-logfile`, which reads the title of an input database, with the run's error. It reads the run's registry
    * files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so give it the same `directory` as
    * `runTool`: it opens them on the instance that the Engine worker has loaded (a threaded runtime that the searches use
    * stays as it is), and takes its turn there like a run (it waits behind a run in progress). It does not make the engine

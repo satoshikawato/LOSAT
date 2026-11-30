@@ -1264,7 +1264,7 @@ pub(super) fn loads_failure(
 }
 
 /// The Seq-aligns of the results `hitlists` that NCBI's prefetch counts against
-/// `PRE_FETCH_SEQS_LIMIT` (`shared::prefetch_off`): one for each HSP of a `gapped` search, one
+/// `PRE_FETCH_SEQS_LIMIT` (`RunPrefetch::off`): one for each HSP of a `gapped` search, one
 /// for each subject of an ungapped one (`-ungapped`, `shared::subject_seq_aligns`).
 pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> usize {
     hitlists

@@ -246,3 +246,42 @@ fn masks_move_into_the_record_and_stop_at_the_interval() {
     assert_eq!(record_mask(0, 99, 100, 500), None);
     assert_eq!(record_mask(100, 120, 100, 500), None);
 }
+
+// A batch's part of the query input numbers its queries from 0, as the batch's lists do; without
+// `-query_loc` it has no placements either (the reports of one batch, `common::report_stream`).
+#[test]
+fn a_batch_input_is_the_batch_part_numbered_from_zero() {
+    let placements = (0..5)
+        .map(|index| RecordPlacement {
+            offset: 10 * index,
+            length: 100 + index,
+        })
+        .collect();
+    let input = QueryInput {
+        placements: Placements(placements),
+        ordinals: vec![0, 1, 3, 4, 6],
+        input_lengths: vec![100; 7],
+        skipped: vec![false, false, true, false, false, true, false],
+        range_length: Some(50),
+    };
+    let batch = input.of_batch(2..4);
+    assert!(batch.placements.ranged());
+    assert_eq!(
+        (batch.placements.offset(0), batch.placements.length(1, 7)),
+        (20, 103)
+    );
+    assert_eq!(batch.placements.0.len(), 2);
+    assert_eq!(batch.ordinals, [3, 4]);
+    assert_eq!(batch.range_length, Some(50));
+    let whole = QueryInput {
+        placements: Placements::default(),
+        ordinals: vec![0, 1, 2],
+        input_lengths: vec![10; 3],
+        skipped: vec![false; 3],
+        range_length: None,
+    };
+    let batch = whole.of_batch(1..3);
+    assert!(!batch.placements.ranged());
+    assert_eq!(batch.placements.offset(1), 0);
+    assert_eq!(batch.ordinals, [1, 2]);
+}

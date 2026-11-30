@@ -345,6 +345,24 @@ impl QueryInput {
         }
     }
 
+    /// The query input of the searched queries `searched` (a batch's), numbered from 0 as the
+    /// batch's lists number them: their placements (with `-query_loc`; the reports read only
+    /// these) and input positions, and the range length. The input records' lengths are not the
+    /// reports' (left empty). The reports of one batch read it (`common::report_stream`).
+    pub fn of_batch(&self, searched: std::ops::Range<usize>) -> Self {
+        Self {
+            placements: if self.placements.ranged() {
+                Placements(self.placements.0[searched.clone()].to_vec())
+            } else {
+                Placements::default()
+            },
+            ordinals: self.ordinals[searched].to_vec(),
+            input_lengths: Vec::new(),
+            skipped: Vec::new(),
+            range_length: self.range_length,
+        }
+    }
+
     /// The query batches of the input with a fixed batch size: NCBI reads batches while
     /// records remain (`End` of the input is false), so a batch can hold only skipped records (NCBI then
     /// stops with `Empty CBlastQueryVector`, and no batch follows). A batch size of 0

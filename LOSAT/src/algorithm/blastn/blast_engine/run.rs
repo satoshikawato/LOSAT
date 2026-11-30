@@ -9673,7 +9673,7 @@ fn run_in_pool(
             let batch_repeats = take(&mut repeat_hits, repeats_at);
             let batch_karlin = take(&mut context_karlin, 2 * at);
             let batch_searchsp = take(&mut query_eff_searchsp, 2 * at);
-            let batch_input = x_rpt_stream::batch_input(query_input, start..end);
+            let batch_input = query_input.of_batch(start..end);
             let batch_ranges = ReportRanges {
                 queries: &batch_input,
                 subjects: subject_ranges,

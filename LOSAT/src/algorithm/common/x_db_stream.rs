@@ -55,7 +55,7 @@
 //! error of the disk in the rest comes in the search's read of the sequence and not in the check:
 //! TBLASTX fails the batch that reads it, if one does, as the copy failed the first batch with a
 //! valid context, except that a batch without one that comes first and is reported with the batch
-//! (`tblastx::report_stream`) is reported before LOSAT's refusal.
+//! (`common::report_stream`) is reported before LOSAT's refusal.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:374-376 (the sequence of
 //! the search is the mapped volume's bytes, not a copy)

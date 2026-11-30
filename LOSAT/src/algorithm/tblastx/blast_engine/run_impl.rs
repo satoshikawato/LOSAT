@@ -89,9 +89,8 @@ mod x_subject_next;
 )]
 mod x_batch_pipe;
 // The reports of each query batch written when the batch loop takes it (line DBID, ID4t fix 2b;
-// see tblastx/report_stream.rs). A child module of this file, as x_batch_pipe is.
-#[path = "../report_stream.rs"]
-mod report_stream;
+// see common/report_stream.rs, the one owner of that decision).
+use crate::algorithm::common::report_stream;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:484-658
 // (`SetupQueries_OMF`) and c++/src/algo/blast/core/lookup_wrap.c:61-195 (`LookupTableWrapInit_MT`).
 // The flags, the query frames and the lookup table of a query batch (a child module, so that it
@@ -3415,7 +3414,13 @@ fn run_in_pool(
     // time where only the debugging output keeps them there (`report_stream::Writes::Held`,
     // `BatchReports::write_batches`).
     let x_check = Instant::now();
-    let stream = report_stream::check(outputs, query_runs.input, sizes.current());
+    let stream = report_stream::check(
+        outputs,
+        query_runs.input,
+        sizes.current(),
+        stream_family,
+        writes_debug_output,
+    );
     reports.writes.set(report_stream::Writes::of(stream));
     // Diagnostic (LOSAT_X_STATS): whether the loop writes each batch's reports, or why not. No NCBI
     // counterpart.
@@ -3478,6 +3483,30 @@ fn x_pipe_wanted(parallel_pool: &crate::utils::threading::SearchPool<'_>) -> boo
         crate::utils::xreach::x_reach!("LOSAT_X_TBXPIPE", false);
     }
     wanted
+}
+
+/// How the loop writes the reports of TBLASTX's format `outfmt` (`report_stream::check`).
+fn stream_family(outfmt: &[u8]) -> report_stream::Family {
+    let format = report::output_format(outfmt);
+    // The custom tabular reports (line CLI C2, PR 2): their writer refuses a name of the
+    // taxonomy database for a subject with a taxid (DECISIONS 3) and reads the taxids and
+    // definition lines of the reported sequences, which a later batch's report call would do
+    // after the first batch's rows were written; and outfmt 20's header line comes with the
+    // first report. They keep the one report call after the search, where every refusal comes
+    // before the first byte, and never take the streamed path of the default 6 and 7.
+    if let report::TblastxOutputFormat::CustomTabular(_) = format {
+        return report_stream::Family::CustomTabular;
+    }
+    // Outfmt 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1): NCBI's exception of a
+    // section's merge comes where NCBI's does (`query_anchored::write_section`), and the refusal of
+    // a `-db` sequence whose generated id is that of a query of its batch
+    // (`anchored::refuse_pairwise_reports`) before that batch's first byte, after the batches
+    // before, as NCBI's error in a later batch's format (DECISIONS T3a-7 (2) of line RG, BLASTN's
+    // and BLASTP's per batch and block).
+    match format.is_pairwise() || format.is_tabular() {
+        true => report_stream::Family::PerBatch,
+        false => report_stream::Family::Other,
+    }
 }
 
 // No NCBI counterpart: LOSAT's debugging output, which keeps the batches searched one at a time
@@ -4965,7 +4994,7 @@ impl BatchReports<'_> {
         let ranges = if first == 0 {
             self.query_runs
         } else {
-            batch_input = report_stream::batch_input(self.query_runs.input, reported.clone());
+            batch_input = self.query_runs.input.of_batch(reported.clone());
             batch_runs = QueryRuns {
                 input_records: self.query_runs.input_records,
                 records: queries,

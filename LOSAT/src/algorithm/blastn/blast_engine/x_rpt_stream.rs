@@ -10,7 +10,7 @@
 //! 0) and given its gie to the mixer. It calls the same report code
 //! (`write_reports`) with the batch's queries, their final lists numbered from 0 (as the batch
 //! made them), their warnings, lengths, masks, Karlin-Altschul blocks and search spaces, and the
-//! batch's part of the query ranges; after the loop it calls it once more with no query and the
+//! batch's part of the query ranges (`QueryInput::of_batch`); after the loop it calls it once more with no query and the
 //! epilog. The lists are then dropped (the batch's other per-query values are not kept either).
 //!
 //! Why the bytes are those of the reports written after the loop:
@@ -149,13 +149,12 @@
 //! `one_batch`: 1 when the checks were skipped for a search of one batch; `check_s`: the seconds of
 //! `check`).
 
-use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 
 use crate::api::local_blast::ReportOutputs;
-use crate::blastinput::seq_range::{next_ranged_batch, Placements, QueryInput};
+use crate::blastinput::seq_range::{next_ranged_batch, QueryInput};
 use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
@@ -372,24 +371,6 @@ pub(super) fn sam_document(args: &BlastnArgs, spec: crate::report::sam::SamSpec)
         crate::wording::LOSAT_VERSION,
         args.command_line.clone(),
     )
-}
-
-/// The query input of the searched queries `searched` (a batch's), numbered from 0 as the batch's
-/// lists number them: their placements (with `-query_loc`; the reports read only these:
-/// `shift_to_records`, `pairwise_hits`, `blastn_pairwise_report`) and input positions, and the
-/// range length. The input records' lengths are not the reports' (left empty).
-pub(super) fn batch_input(query_input: &QueryInput, searched: Range<usize>) -> QueryInput {
-    QueryInput {
-        placements: if query_input.placements.ranged() {
-            Placements(query_input.placements.0[searched.clone()].to_vec())
-        } else {
-            Placements::default()
-        },
-        ordinals: query_input.ordinals[searched].to_vec(),
-        input_lengths: Vec::new(),
-        skipped: Vec::new(),
-        range_length: query_input.range_length,
-    }
 }
 
 /// The reasons of `check` that need neither the query records nor the subjects: the switch off,

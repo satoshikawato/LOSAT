@@ -14,6 +14,7 @@
 //! - The chunks of a translated subject frame and their scan ranges (`translated_chunks`)
 //! - The context of an offset of a concatenated query without the binary search (`x_context_table`)
 //! - The two-hit walks on keys of score and step, of blastp, BLASTX and TBLASTX (`x_key_walk`)
+//! - Whether a search's loop writes each query batch's reports when it takes the batch (`report_stream`)
 
 pub(crate) mod database;
 pub(crate) mod db_mask_search;
@@ -26,6 +27,7 @@ pub(crate) mod hard_chunk_scan;
 pub(crate) mod hard_chunk_walk;
 pub(crate) mod masks;
 pub(crate) mod query_batch_tables;
+pub(crate) mod report_stream;
 pub(crate) mod tabular;
 pub(crate) mod translated_chunks;
 pub(crate) mod unknown_matrix;

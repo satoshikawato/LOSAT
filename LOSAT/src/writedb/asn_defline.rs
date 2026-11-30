@@ -3373,7 +3373,8 @@ impl TseFeatureIndex {
                     // Each handle has a key of its own, which the union may overstate: NCBI may
                     // or may not collect it here (an order tie).
                     if key.multi {
-                        let key = OrderLookup::XrefGene.of_feature(cand_loc, &[cds_loc as *const CompactLoc as usize, bi]);
+                        let key = OrderLookup::XrefGene
+                            .of_feature(cand_loc, &[cds_loc as *const CompactLoc as usize, bi]);
                         if self.order_pick(key, 2, FEAT_MULTI_HANDLE) == 1 {
                             continue;
                         }
@@ -3492,9 +3493,10 @@ impl TseFeatureIndex {
     /// and `s_CollectBestOverlaps`) on the first Bioseq (`pick_on_each_first_bio`): the scan of
     /// the CDS's ranges against the gene ranges with the fast check and strict `CheckBest`;
     /// genes whose best pairs are equal go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
-    /// LOSAT refuses such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`)
-    /// or with a gene that has a circular handle (`FEAT_CIRCULAR`). No gene when `GetStrand`
-    /// of a location under one Seq-id in the tree throws (create_defline catches it).
+    /// Such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`) or with a gene
+    /// that has a circular handle (`FEAT_CIRCULAR`), and pairs LOSAT does not model, make an
+    /// order tie (`least_pair_gene`, `order_pick`). No gene when `GetStrand` of a location under
+    /// one Seq-id in the tree throws (create_defline catches it).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1647-1663,1741-1759,1762-1806,1850-1877
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2106-2142,2234-2250,2488-2491,2531-2700
@@ -3605,10 +3607,12 @@ impl TseFeatureIndex {
             // The pairs of a gene whose ranges (or the CDS's) are the union of its handles'
             // (`odd`) may be other: of two or more genes, each such gene may be the one, else
             // the gene of the others (an order tie).
-            let odd = |p: &(GenePair, usize, Option<&'static str>)| {
-                cds_entries.odd.or(p.2)
-            };
-            let known: GenePairs = passed.iter().filter(|p| odd(p).is_none()).copied().collect();
+            let odd = |p: &(GenePair, usize, Option<&'static str>)| cds_entries.odd.or(p.2);
+            let known: GenePairs = passed
+                .iter()
+                .filter(|p| odd(p).is_none())
+                .copied()
+                .collect();
             let found = self.least_pair_gene(
                 cds,
                 bi,
@@ -3809,8 +3813,8 @@ impl TseFeatureIndex {
         } else {
             &cds.loc
         };
-        let first_bio =
-            OrderLookup::FirstBio.of_feature(cds, &[OrderLookup::Biosrc as usize, usize::from(rev)]);
+        let first_bio = OrderLookup::FirstBio
+            .of_feature(cds, &[OrderLookup::Biosrc as usize, usize::from(rev)]);
         let best = self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| {
             self.master_gap_on(bi)?;
             let (Some(src_index), Some((cds_from, cds_to))) = (
@@ -3888,22 +3892,24 @@ impl TseFeatureIndex {
             let odd: Vec<bool> = cands.iter().map(|c| c.3.is_some()).collect();
             let gis: Vec<usize> = cands.iter().map(|c| c.2).collect();
             let key = OrderLookup::ContainedGene.of_feature(cds, &[&[bi][..], &gis[..]].concat());
-            Ok(self.odd_order_pick(key, cands.iter().find_map(|c| c.3), &odd, |order| {
-                let mut order = order.to_vec();
-                order.sort_by(|&a, &b| {
-                    let (a, b) = (&cands[a], &cands[b]);
-                    if a.0 != b.0 {
-                        return a.0.cmp(&b.0);
-                    }
-                    let ga = &self.genes[a.2];
-                    let gb = &self.genes[b.2];
-                    if self.locs_same_intervals(&ga.loc, &gb.loc) {
-                        return ga.gene.get_label().cmp(&gb.gene.get_label());
-                    }
-                    std::cmp::Ordering::Equal
-                });
-                order.first().map(|&i| cands[i].2)
-            }))
+            Ok(
+                self.odd_order_pick(key, cands.iter().find_map(|c| c.3), &odd, |order| {
+                    let mut order = order.to_vec();
+                    order.sort_by(|&a, &b| {
+                        let (a, b) = (&cands[a], &cands[b]);
+                        if a.0 != b.0 {
+                            return a.0.cmp(&b.0);
+                        }
+                        let ga = &self.genes[a.2];
+                        let gb = &self.genes[b.2];
+                        if self.locs_same_intervals(&ga.loc, &gb.loc) {
+                            return ga.gene.get_label().cmp(&gb.gene.get_label());
+                        }
+                        std::cmp::Ordering::Equal
+                    });
+                    order.first().map(|&i| cands[i].2)
+                }),
+            )
         })?;
         Ok(best.map(|gi| &self.genes[gi]))
     }

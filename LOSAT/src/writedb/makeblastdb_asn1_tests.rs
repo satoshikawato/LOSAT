@@ -1064,6 +1064,101 @@ fn d3c5_scope_order_cases_are_refused_cleanly() {
     }
 }
 
+/// Titles whose picks of an order tie (an order of features LOSAT does not model) differ in the
+/// text alone go on where makeblastdb does not keep the title, as in NCBI BLAST+ 2.17.0 (rc 0,
+/// no message, NCBI's `.nhr` and `.nsq`): the seg Bioseq `S` (no sequence data) over a CDS pick
+/// with a circular CDS (`FEAT_CIRCULAR`) or a gene pick with a circular gene, and the protein of
+/// a CDS on two Bioseqs whose two sources hold it alike in a nucleotide run (`FEAT_HANDLE_ORDER`).
+/// The protein run of that entry keeps the title and is refused with the tie's code
+/// (impl/fix7/tie4/gen `s_seg_circ_cds`, `s_seg_circ_gene`, `m_src_bn_cnb` of PR #1675's
+/// records).
+#[test]
+fn order_ties_of_titles_makeblastdb_does_not_keep_go_on() {
+    let seg_circ_cds = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data cdregion { frame one }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } } } } },
+    seq { id { local str "S" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 30, ext seg { int { from 0, to 29, id local str "N" } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    let seg_circ_gene = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data gene { locus "G1" }, location int { from 0, to 29, strand plus, id local str "N" } }, { data gene { locus "G2" }, location mix { int { from 15, to 29, strand plus, id local str "N" }, int { from 0, to 14, strand plus, id local str "N" } } }, { data cdregion { frame one }, location int { from 0, to 14, strand plus, id local str "N" } } } } } },
+    seq { id { local str "S" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 30, ext seg { int { from 0, to 29, id local str "N" } } } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    let src_bn_cnb = br#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data biosrc { org { taxname "Xb" } }, location mix { int { from 0, to 29, strand plus, id local str "B" }, int { from 0, to 29, strand plus, id local str "N" } } }, { data biosrc { org { taxname "Xa" } }, location mix { int { from 0, to 29, strand plus, id local str "N" }, int { from 0, to 29, strand plus, id local str "B" } } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 10, to 19, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "B" } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let seg_files = [
+        "bd0418d1011e2baa70432e665a6dcabd08db731c2ac85d8a81a504e6f3d408b4",
+        "5b9d57248d1848fe744b851e7f193dd6b0bb59450cce0a06f8911a5e774edbe7",
+    ];
+    let src_files = [
+        "ae1a9301ce1171f2dff849cd49c8db5227c97286e5750dab222ee033bcc58d2e",
+        "9c2a7617faaf79870e6e291f94f33c1d0d5fbb44105de8bce89279d9e609ffa1",
+    ];
+    for (label, bytes, files) in [
+        ("s_seg_circ_cds", seg_circ_cds.as_slice(), seg_files),
+        ("s_seg_circ_gene", seg_circ_gene.as_slice(), seg_files),
+        ("m_src_bn_cnb_nucl", src_bn_cnb.as_slice(), src_files),
+    ] {
+        let dir = TempDir::unique(&format!("asn1-order-tie-{label}"));
+        let out = format!("{}/db", dir_string(&dir));
+        let words: Vec<String> = [
+            "-in",
+            "-",
+            "-input_type",
+            "asn1_txt",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "T",
+            "-out",
+            out.as_str(),
+        ]
+        .iter()
+        .map(|w| w.to_string())
+        .collect();
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, bytes);
+        assert_eq!(rc, 0, "{label}: {}", String::from_utf8_lossy(&stderr));
+        assert!(
+            stderr.is_empty(),
+            "{label}: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        for (ext, want) in ["nhr", "nsq"].iter().zip(files) {
+            let got = sha256_hex(&std::fs::read(dir.join(format!("db.{ext}"))).unwrap());
+            assert_eq!(got, want, "{label}: db.{ext}");
+        }
+    }
+    refuse_scope_order(
+        "m_src_bn_cnb",
+        src_bn_cnb,
+        "prot",
+        "the pick changes with the Bioseq NCBI searches first",
+    );
+}
+
 /// Runs `makeblastdb` on `bytes` and checks that it refuses with `substr` and leaves no volume.
 fn refuse_scope_order(label: &str, bytes: &[u8], dbtype: &str, substr: &str) {
     let env_default = MakedbEnv {

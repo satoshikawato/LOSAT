@@ -142,6 +142,27 @@ fn packed_points_make_one_reference_each() {
 /// The titles of every Bioseq of ASN.1 text `input` in the order makeblastdb's reader gives them
 /// (stored or not), or the error that ended the reading.
 fn titles_of(input: &str) -> Result<Vec<String>, WriteDbError> {
+    Ok(title_picks_of(input)?.into_iter().map(|t| t.text).collect())
+}
+
+/// A title of `title_picks_of`: the text at the first pick of every tie, the other texts the
+/// picks give, and the code of the order tie that gave them (`AsnTitle`).
+#[derive(Debug)]
+struct TitlePicks {
+    text: String,
+    alternatives: Vec<String>,
+    pick_order: Option<&'static str>,
+}
+
+impl TitlePicks {
+    /// Whether the picks give `want` (the text or one of the others).
+    fn gives(&self, want: &str) -> bool {
+        self.text == want || self.alternatives.iter().any(|a| a == want)
+    }
+}
+
+/// `titles_of` with what the picks of order ties give (`TitlePicks`).
+fn title_picks_of(input: &str) -> Result<Vec<TitlePicks>, WriteDbError> {
     use crate::report::serial::asn_input::Utf8TagOnce;
     use crate::writedb::asn_source::{AsnFormat, AsnStream};
     let mut cursor = std::io::Cursor::new(input.as_bytes());
@@ -149,9 +170,14 @@ fn titles_of(input: &str) -> Result<Vec<String>, WriteDbError> {
     let mut utf8_once = Utf8TagOnce::default();
     let mut warn = |_: &[u8]| {};
     let mut titles = Vec::new();
+    let text = |t: &[u8]| String::from_utf8_lossy(t).into_owned();
     while let Some(mut src) = stream.next_source(false, &mut warn, &mut utf8_once)? {
         while let Some(bio) = src.next_bioseq(&mut warn)? {
-            titles.push(String::from_utf8_lossy(&bio.title).into_owned());
+            titles.push(TitlePicks {
+                text: text(&bio.title),
+                alternatives: bio.title_alternatives.iter().map(|a| text(a)).collect(),
+                pick_order: bio.title_pick_order,
+            });
         }
     }
     Ok(titles)
@@ -638,19 +664,28 @@ fn equal_score_features_follow_the_handle_range_keys() {
     }
 }
 
-/// Features NCBI orders by a range LOSAT does not model end the title with LOSAT's refusal: a
-/// circular source among two, and a source with pieces under two Seq-ids of `N` among two (NCBI
-/// BLAST+ 2.17.0 names `Csrc` and `Nsrc`). A source whose piece under the CDS's Seq-id does not
-/// hold the CDS is no candidate (NCBI names it neither alone nor beside `Nsrc`), so no refusal.
+/// Features NCBI orders by a range LOSAT does not model make an order tie: a circular source
+/// among two, and a source with pieces under two Seq-ids of `N` among two (NCBI BLAST+ 2.17.0
+/// names `Csrc` and `Nsrc`). The title is made with each first; the texts differ alone, so the
+/// title carries the others with the tie's code (`AsnTitle`), which makeblastdb refuses where it
+/// keeps the title. A source whose piece under the CDS's Seq-id does not hold the CDS is no
+/// candidate (NCBI names it neither alone nor beside `Nsrc`), so no tie.
 #[test]
-fn equal_score_features_of_unmodeled_ranges_are_refused() {
+fn equal_score_features_of_unmodeled_ranges_are_order_ties() {
+    let order_tie = |input: &str, code: &str, ncbi: &str| {
+        let titles = title_picks_of(input).unwrap();
+        let p = &titles[2];
+        assert_eq!(p.pick_order, Some(code), "{p:?}");
+        assert!(!p.alternatives.is_empty() && p.gives(ncbi), "{p:?}");
+    };
     let circular = r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
             { data biosrc { org { taxname "Csrc" } }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 19, strand plus, id local str "N" } } },
             { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#;
-    match titles_of(&tie_probe(circular)) {
-        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_CIRCULAR), "{msg}"),
-        other => panic!("{other:?}"),
-    }
+    order_tie(
+        &tie_probe(circular),
+        FEAT_CIRCULAR,
+        "unnamed protein product [Csrc]",
+    );
     let two_ids = |hsrc: &str| {
         tie_probe(&format!(
             r#"{{ {{ data biosrc {{ org {{ taxname "Nsrc" }} }}, location int {{ from 0, to 29, strand plus, id local str "N" }} }},
@@ -666,15 +701,17 @@ fn equal_score_features_of_unmodeled_ranges_are_refused() {
     let holds_cds = format!(
         "int {{ from 10, to 19, strand plus, id local str \"N\" }}, int {{ from 0, to 19, strand plus, {gb} }}"
     );
-    match titles_of(&two_ids(&holds_cds)) {
-        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_MULTI_HANDLE), "{msg}"),
-        other => panic!("{other:?}"),
-    }
+    order_tie(
+        &two_ids(&holds_cds),
+        FEAT_MULTI_HANDLE,
+        "unnamed protein product [Nsrc]",
+    );
     let misses_cds = format!(
         "int {{ from 0, to 14, strand plus, id local str \"N\" }}, int {{ from 15, to 29, strand plus, {gb} }}"
     );
-    let titles = titles_of(&two_ids(&misses_cds)).unwrap();
-    assert_eq!(titles[2], "unnamed protein product [Nsrc]");
+    let titles = title_picks_of(&two_ids(&misses_cds)).unwrap();
+    assert_eq!(titles[2].text, "unnamed protein product [Nsrc]");
+    assert!(titles[2].alternatives.is_empty(), "{:?}", titles[2]);
 }
 
 /// A piece `from`..`to` on the plus strand of Bioseq `id`, as an ASN.1 `int`.
@@ -689,9 +726,10 @@ fn plus_int(from: u32, to: u32, id: &str) -> String {
 /// (NCBI BLAST+ 2.17.0), while one gene that passes on one of the Bioseqs only is the gene in one
 /// declaration order and no gene in the other (`cnb`: `Gb` with B first, none with N first;
 /// `cbn`: none with B first, `Ga` with N first). Two sources are ordered by their ranges on that
-/// Bioseq (NCBI: `Xb` with B first, `Xa` with N first). LOSAT refuses the picks that change with
-/// the first Bioseq, and takes one that every first Bioseq gives (impl/fix7/tie4/gen `m_*` and
-/// `t5b_*` of PR #1675's records).
+/// Bioseq (NCBI: `Xb` with B first, `Xa` with N first). LOSAT makes the title with each first
+/// Bioseq: picks that change it make an order tie (`FEAT_HANDLE_ORDER`, refused where makeblastdb
+/// keeps the title), and one that every first Bioseq gives is the title (impl/fix7/tie4/gen `m_*`
+/// and `t5b_*` of PR #1675's records).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2924-2925,3352-3366,3432-3442
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1810-1821,2488-2491,2613-2632
@@ -730,75 +768,135 @@ fn a_cds_on_two_bioseqs_takes_the_pick_of_either_first_bioseq() {
             plus_int(0, 20, "B")
         ),
     );
-    let probes: [(&str, bool, Vec<&String>, &String, Option<&str>); 15] = [
+    // NCBI's title of P: the one title of every first Bioseq (`One`), or one of the order tie's
+    // (`Tie`, `FEAT_HANDLE_ORDER`).
+    enum Want {
+        One(&'static str),
+        Tie(&'static str),
+    }
+    use Want::{One, Tie};
+    let probes: [(&str, bool, Vec<&String>, &String, Want); 15] = [
         (
             "m_gene_bn_cnb",
             false,
             vec![&gb, &ga],
             &cnb,
-            Some("Ga gene product"),
+            One("Ga gene product"),
         ),
         (
             "m_gene_bn_cbn",
             false,
             vec![&gb, &ga],
             &cbn,
-            Some("Gb gene product"),
+            One("Gb gene product"),
         ),
         (
             "m_gene_nb_cnb",
             true,
             vec![&gb, &ga],
             &cnb,
-            Some("Ga gene product"),
+            One("Ga gene product"),
         ),
         (
             "m_gene_nb_cbn",
             true,
             vec![&gb, &ga],
             &cbn,
-            Some("Gb gene product"),
+            One("Gb gene product"),
         ),
-        ("m_gene_bn_cnb_one", false, vec![&gb], &cnb, None),
-        ("t5b_gene_nb_cnb_one", true, vec![&gb], &cnb, None),
-        ("t5b_gene_bn_cbn_one", false, vec![&ga], &cbn, None),
-        ("t5b_gene_nb_cbn_one", true, vec![&ga], &cbn, None),
-        ("m_src_bn_cnb", false, vec![&xb, &xa], &cnb, None),
-        ("m_src_bn_cbn", false, vec![&xb, &xa], &cbn, None),
-        ("m_src_nb_cnb", true, vec![&xb, &xa], &cnb, None),
-        ("m_src_nb_cbn", true, vec![&xb, &xa], &cbn, None),
+        (
+            "m_gene_bn_cnb_one",
+            false,
+            vec![&gb],
+            &cnb,
+            Tie("Gb gene product"),
+        ),
+        (
+            "t5b_gene_nb_cnb_one",
+            true,
+            vec![&gb],
+            &cnb,
+            Tie("unnamed protein product"),
+        ),
+        (
+            "t5b_gene_bn_cbn_one",
+            false,
+            vec![&ga],
+            &cbn,
+            Tie("unnamed protein product"),
+        ),
+        (
+            "t5b_gene_nb_cbn_one",
+            true,
+            vec![&ga],
+            &cbn,
+            Tie("Ga gene product"),
+        ),
+        (
+            "m_src_bn_cnb",
+            false,
+            vec![&xb, &xa],
+            &cnb,
+            Tie("unnamed protein product [Xb]"),
+        ),
+        (
+            "m_src_bn_cbn",
+            false,
+            vec![&xb, &xa],
+            &cbn,
+            Tie("unnamed protein product [Xb]"),
+        ),
+        (
+            "m_src_nb_cnb",
+            true,
+            vec![&xb, &xa],
+            &cnb,
+            Tie("unnamed protein product [Xa]"),
+        ),
+        (
+            "m_src_nb_cbn",
+            true,
+            vec![&xb, &xa],
+            &cbn,
+            Tie("unnamed protein product [Xa]"),
+        ),
         (
             "m_src_bn_cnb_one",
             false,
             vec![&xa],
             &cnb,
-            Some("unnamed protein product [Xa]"),
+            One("unnamed protein product [Xa]"),
         ),
         (
             "m_src_bn_cnb_nodiff",
             false,
             vec![&xb, &xa_short],
             &cnb,
-            Some("unnamed protein product [Xa]"),
+            One("unnamed protein product [Xa]"),
         ),
         (
             "t5b_src_nb_cnb_one",
             true,
             vec![&xa],
             &cnb,
-            Some("unnamed protein product [Xa]"),
+            One("unnamed protein product [Xa]"),
         ),
     ];
     for (name, n_first, feats, cds, want) in probes {
         let mut table: Vec<&str> = feats.iter().map(|f| f.as_str()).collect();
         table.push(cds);
         let input = tie_probe_in(n_first, &format!("{{ {} }}", table.join(", ")));
-        match (titles_of(&input), want) {
-            (Ok(titles), Some(want)) => assert_eq!(titles[2], want, "{name}"),
-            (Err(WriteDbError::Unsupported(msg)), None) => {
-                assert!(msg.contains(FEAT_HANDLE_ORDER), "{name}: {msg}")
+        let titles = title_picks_of(&input).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let p = &titles[2];
+        match want {
+            One(want) => {
+                assert_eq!(p.text, want, "{name}");
+                assert!(p.alternatives.is_empty(), "{name}: {p:?}");
             }
-            (other, _) => panic!("{name}: {other:?}"),
+            Tie(ncbi) => {
+                assert_eq!(p.pick_order, Some(FEAT_HANDLE_ORDER), "{name}: {p:?}");
+                assert!(!p.alternatives.is_empty() && p.gives(ncbi), "{name}: {p:?}");
+            }
         }
     }
 }
@@ -1287,15 +1385,23 @@ fn the_gene_of_a_cds_follows_the_cfeattree_scan() {
     }
 }
 
-/// Genes that hold a CDS alike out of more than 16 gene ranges are refused (`FEAT_SORT_ORDER`:
-/// NCBI BLAST+ 2.17.0 names `G09` of the 17 equal genes of impl/fix7/tie4/gen/t5a_sort17.asn,
-/// as its sort orders them), and so are genes that hold a CDS alike when one of them has a
-/// circular handle on the CDS's Bioseq (`FEAT_CIRCULAR`, a split gene twice on a circular `N`;
-/// LOSAT's refusal only, with no NCBI probe).
+/// Genes that hold a CDS alike out of more than 16 gene ranges make an order tie
+/// (`FEAT_SORT_ORDER`: NCBI BLAST+ 2.17.0 names `G09` of the 17 equal genes of
+/// impl/fix7/tie4/gen/t5a_sort17.asn, as its sort orders them), and so do genes that hold a CDS
+/// alike when one of them has a circular handle on the CDS's Bioseq (`FEAT_CIRCULAR`, a split
+/// gene twice on a circular `N`; no NCBI probe): the title is made with each gene first, and
+/// makeblastdb refuses it where it keeps the title.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1762-1806,2531-2700
 #[test]
-fn equal_gene_pairs_of_unmodeled_orders_are_refused() {
+fn equal_gene_pairs_of_unmodeled_orders_are_order_ties() {
+    let order_tie = |input: &str, code: &str, picks: &[&str]| {
+        let titles = title_picks_of(input).unwrap();
+        let p = &titles[1];
+        assert_eq!(p.pick_order, Some(code), "{p:?}");
+        assert_eq!(p.alternatives.len() + 1, picks.len(), "{p:?}");
+        assert!(picks.iter().all(|t| p.gives(t)), "{p:?}");
+    };
     let gene =
         |locus: &str, loc: &str| format!("{{ data gene {{ locus \"{locus}\" }}, location {loc} }}");
     let cds = |loc: &str| {
@@ -1311,10 +1417,9 @@ fn equal_gene_pairs_of_unmodeled_orders_are_refused() {
         genes.join(", "),
         cds(&plus_int(10, 19, "N"))
     );
-    match titles_of(&npd_probe(false, &sort17)) {
-        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_SORT_ORDER), "{msg}"),
-        other => panic!("{other:?}"),
-    }
+    let sort17_picks: Vec<String> = (1..=17).map(|i| format!("G{i:02} gene product")).collect();
+    let sort17_picks: Vec<&str> = sort17_picks.iter().map(String::as_str).collect();
+    order_tie(&npd_probe(false, &sort17), FEAT_SORT_ORDER, &sort17_picks);
     let over = format!(
         "mix {{ {}, {} }}",
         plus_int(20, 29, "N"),
@@ -1326,10 +1431,11 @@ fn equal_gene_pairs_of_unmodeled_orders_are_refused() {
         gene("Gb", &over),
         cds(&plus_int(5, 9, "N"))
     );
-    match titles_of(&npd_probe(true, &split)) {
-        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_CIRCULAR), "{msg}"),
-        other => panic!("{other:?}"),
-    }
+    order_tie(
+        &npd_probe(true, &split),
+        FEAT_CIRCULAR,
+        &["Ga gene product", "Gb gene product"],
+    );
 }
 
 /// Features with equal ranges follow the order of `CFeat_CI` (`AnnotView::cfeat_ci_cmp`): of two

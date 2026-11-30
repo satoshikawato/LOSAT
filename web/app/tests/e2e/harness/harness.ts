@@ -6,6 +6,8 @@
 //   place) and the real Data worker of the application as the receiver;
 // and, with the engine (engine.ts, S09), searches through the application, the contract
 // suites against the real reactor and Engine worker, and the runtime checks.
+// First, so that each worker that the page starts is traced (workers.ts).
+import './workers';
 import type { OutputStream } from 'losat/ports';
 import { startDataWorker } from '../../../src/infra/data-worker/gateway';
 import * as engine from './engine';

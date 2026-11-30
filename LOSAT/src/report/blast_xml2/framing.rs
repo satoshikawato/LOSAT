@@ -28,18 +28,19 @@ use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
 use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
-use crate::report::serial::xml::{XmlThrow, XML2_ROOT_ATTRIBUTES};
+use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
 /// What a report's writer hands the framing with the report's bytes (`Xml2Document::report`):
 /// what NCBI posts while it writes the report (`DocumentPost`, at offsets of the report), and the
-/// exception of a 14 side file, which ends the run when the report is written (blastxml2_format.cpp:
-/// 768-778 has no `catch`; outfmt 16's report catches its exception and posts it,
-/// `report::blast_xml2::writer`). Dropping it loses them, so it is `must_use`.
+/// exception of a 14 or 13 side file, which ends the run when the report is written
+/// (blastxml2_format.cpp:768-778 and 859-869 have no `catch`; outfmt 16's and 15's reports catch
+/// their exceptions and post them, `report::blast_xml2::writer`). Dropping it loses them, so it is
+/// `must_use`.
 #[derive(Clone, Debug, Default)]
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<XmlThrow>>,
+    pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
@@ -391,6 +392,18 @@ impl Xml2Carries {
         }
         carries[format] = carry;
     }
+
+    /// Appends to `out` the start of the document of kind `kind` of the format at `format`
+    /// (`Xml2Document::start`) unless a call wrote it, and hands the started document on: the
+    /// calls after it write no start of their own. psiblast's round driver starts the documents
+    /// before what it writes into the report's stream ahead of the run's first call (a PSSM
+    /// query's search strategy request, `blastp::blast_engine::psi_round`).
+    pub fn start(&self, format: usize, kind: Xml2Kind, out: &mut Vec<u8>) {
+        let mut document = Xml2Document::with_files(kind, false, NoSideFiles);
+        document.resume(self.take(format));
+        document.start(out);
+        self.put(format, document.take_carry());
+    }
 }
 
 impl<F: SideFiles> Xml2Document<F> {
@@ -719,9 +732,9 @@ impl<F: SideFiles> Xml2Document<F> {
             }));
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
         // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
-        if let Some(thrown) = ends_run {
+        if let Some(exception) = ends_run {
             self.files.write_file(self.written, report)?;
-            self.posts.ends_run = Some(Box::new(thrown.exception()));
+            self.posts.ends_run = Some(exception);
             return Ok(());
         }
         match self.kind {

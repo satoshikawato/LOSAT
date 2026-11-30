@@ -1,0 +1,1 @@
+Error: database sequence 0 has no definition line that holds its Seq-align id; this is not supported by LOSAT's BLAST_FORMATTER

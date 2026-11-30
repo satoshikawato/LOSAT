@@ -8,7 +8,7 @@
 import type { DirectoryFile, PrintedKind } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildMaskingArgv, namesOption, runFileNames } from '../domain/tool-argv';
+import { buildMaskingArgv, checkArgvWithoutInput, runFileNames } from '../domain/tool-argv';
 import { MASKING_TOOLS, maskingOptionParameters, toolPrintsKind, type MaskingTool, type ToolId } from '../domain/tools';
 import type { ToolRequest } from './coordinator';
 import { EMPTY_FASTA_INPUT, FastaToolDraft, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
@@ -134,16 +134,15 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
   }
 
   /**
-   * The argv of the check: an input not given yet is named `input.fa` (none where the words name `-in` themselves). A
-   * database of the files of the run that `-in` cannot name (`databaseRefusal`) is the check's refusal, unless the words
-   * print help or the version.
+   * The argv of the check: the run's, with the form's input (`fastaInputName`; none for help and the version), and
+   * without `-in` while the form has none (`checkArgvWithoutInput`). A database of the files of the run that `-in` cannot
+   * name (`databaseRefusal`) is the check's refusal, unless the words print help or the version.
    */
   protected validationArgv(state: MaskingDraftState, extra: readonly string[]): readonly string[] {
-    const prints = this.printsKindOf(state, extra) !== null;
-    const refusal = prints ? undefined : this.databaseRefusal(state);
+    if (this.printsKindOf(state, extra) !== null) return this.argvOf(state, extra, undefined);
+    const refusal = this.databaseRefusal(state);
     if (refusal !== undefined) throw new Error(refusal);
-    const placeholder = prints || namesOption(extra, '-in') ? undefined : 'input.fa';
-    return this.argvOf(state, extra, this.inputNameOf(state, extra) ?? placeholder);
+    return checkArgvWithoutInput(this.argvOf(state, extra, this.fastaInputName(state)));
   }
 
   /**

@@ -631,6 +631,8 @@ fn run_inner(
             failure,
         )
     });
+    // `-query -`: `cin`, which is tied to `cout` (`ostream::before_read`).
+    let from_cin = query_file.is_standard_input();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
     let mut query_stream =
         query_settings.stream(query_file, archive.is_some() || strategy.is_some());
@@ -983,10 +985,11 @@ fn run_inner(
             .map_err(refused),
         }
     };
-    // NCBI: a batch size of 0 makes the first batch empty, and its query factory refuses it.
-    if batch_size == 0 && !query_stream.at_eof() {
-        return Err(engine("Empty CBlastQueryVector"));
-    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+    // The run waits where it reads its queries (`ostream::before_read`): before the first batch
+    // (after the prolog) and after each batch is delivered (searched and reported, or queued with
+    // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
+    // reads no more (`input_source::read_source_batches`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
@@ -996,6 +999,7 @@ fn run_inner(
             query_range.as_ref(),
             deliver,
             warn,
+            &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
     };
     let mut render = |diagnostics: &mut dyn Write,
@@ -2073,20 +2077,27 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
         )?;
-        let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) else {
-            return Ok(());
-        };
-        requests.write(
-            strategy,
-            queries_before,
-            queries,
-            queries.first().map(FastaRecord::placement),
-        )?;
-        let posts = strategy.take_all_posts();
-        if self.held.is_some_and(|held| held.push_posts(posts.clone())) {
-            return Ok(());
+        let mut posts = crate::report::diag_log::Posts::new();
+        if let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) {
+            requests.write(
+                strategy,
+                queries_before,
+                queries,
+                queries.first().map(FastaRecord::placement),
+            )?;
+            posts = strategy.take_all_posts();
+            if self.held.is_some_and(|held| held.push_posts(posts.clone())) {
+                posts = crate::report::diag_log::Posts::new();
+            }
         }
-        Ok(posts.write(diagnostics, self.archive)?)
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-279
+        // The batch's search follows: what NCBI wrote before it is made, with or without the
+        // strategy file (`ostream::before_wait`).
+        Ok(crate::report::ostream::before_wait(
+            &posts,
+            diagnostics,
+            self.archive,
+        )?)
     }
 
     /// The batch `queries` (after `queries_before` queries) is reported with the results

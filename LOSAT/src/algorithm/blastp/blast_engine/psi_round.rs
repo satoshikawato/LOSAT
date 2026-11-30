@@ -16,10 +16,11 @@
 //! batch before its reports). The outfmt 0 to 4 prolog and outfmt 20's line of the field names are
 //! the driver's, before the first batch and so before a PSSM query's request and files
 //! (`write_pairwise_prologs`); the prologs that come with the first report come with the first call
-//! (`x_prolog`); every call writes no epilog, which the driver writes after the last query (outfmt
-//! 7's count is that of the rounds). The PSSM files are written between the calls, where NCBI
-//! writes them, after the report of the round before (with `-in_pssm` the input PSSM before round
-//! 1, `algorithm::psiblast::in_pssm_files`).
+//! (`x_prolog`), except a PSSM query's start of the XML2 and JSON documents, which the driver
+//! writes before the query's request (`start_round_documents`); every call writes no epilog, which
+//! the driver writes after the last query (outfmt 7's count is that of the rounds). The PSSM files
+//! are written between the calls, where NCBI writes them, after the report of the round before
+//! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -196,6 +197,26 @@ pub(super) fn search_rounds(
         outputs.diagnostics.write_all(&warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
         return Err(error);
+    }
+    Ok(())
+}
+
+/// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
+/// `run_queries`), where the driver writes it before the first call: once, through the documents
+/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
+/// flushed, as the first report's start is.
+fn start_round_documents(
+    outputs: &mut ReportOutputs<'_>,
+    xml2_carries: &crate::report::blast_xml2::Xml2Carries,
+) -> Result<()> {
+    for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
+            let mut start = Vec::new();
+            xml2_carries.start(format_index, kind, &mut start);
+            let mut writer = format.sink.open()?;
+            writer.write_all(&start)?;
+            writer.flush()?;
+        }
     }
     Ok(())
 }
@@ -619,17 +640,19 @@ fn round_reports<'r>(
 
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
-/// reports of the rounds before (`search`'s rule for the batches): psiblast writes the outfmt 0
-/// prolog if nothing was written (`calls` 0), and the reader's messages of a batch whose first
-/// round fails (`reader_warnings`, with NCBI's posts of the bytes replaced in the query's request,
-/// which round 1's report did not place); deltablast wrote both at the start of its batch. Then
-/// NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made it
-/// before the failure (once per run: a round before posted its own).
+/// reports of the rounds before (`search`'s rule for the batches): psiblast writes the start of the
+/// XML2 and JSON documents if nothing wrote it (`prolog`: no call reported before the failed one,
+/// and the driver wrote no start before a PSSM query's request, `start_round_documents`), and the
+/// reader's messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of
+/// the bytes replaced in the query's request, which round 1's report did not place); deltablast
+/// wrote both at the start of its batch. Then NCBI's warning of its first read of a UTF8String
+/// header, where the round's Seq-aligns made it before the failure (once per run: a round before
+/// posted its own).
 #[allow(clippy::too_many_arguments)]
 fn round_call_error(
     error: anyhow::Error,
     args: &ResolvedBlastpArgs,
-    calls: usize,
+    prolog: bool,
     round: u32,
     reader_warnings: &[u8],
     subject_source: BlastpSubjectSource<'_>,
@@ -658,7 +681,7 @@ fn round_call_error(
         None => Default::default(),
     };
     let delta = args.delta.is_some();
-    if calls == 0 {
+    if prolog {
         write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
     }
     if round == 1 && !delta {
@@ -1107,7 +1130,7 @@ fn search_delta_batch(
         round_call_error(
             error,
             &domain.args,
-            formatted.max(1),
+            false,
             1,
             &[],
             domain.subject_source(),
@@ -1270,7 +1293,7 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls,
+                            *calls == 0,
                             1,
                             &[],
                             subject_source,
@@ -1399,7 +1422,7 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls,
+                            *calls == 0,
                             1,
                             &[],
                             subject_source,
@@ -1518,7 +1541,7 @@ fn search_delta_batch(
             return Err(round_call_error(
                 error,
                 args,
-                call.formatted.max(1),
+                false,
                 1,
                 &[],
                 subject_source,
@@ -1609,6 +1632,9 @@ fn run_queries(
     // The `Hit`s of the XML2 and JSON report held across the calls, which the next query's first
     // round or the epilog makes (`HitLoads::held_out`, `CallReads::held_in`).
     let mut held = crate::report::db_subject::HeldCarry::default();
+    // Whether the driver wrote the start of those documents (`start_round_documents`, before a
+    // PSSM query's request); else the run's first call writes it with its report (`x_prolog`).
+    let mut documents_started = false;
     for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
@@ -1775,31 +1801,23 @@ fn run_queries(
                                 write_round_pssm(args, &mut files, current, outputs)?
                             }
                             (None, Some(input)) if round == 1 => {
+                                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506
+                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                // the query's request (`SaveSearchStrategy`, :340), which the posts
+                                // below release into the report's stream where it is the stream of
+                                // `-export_search_strategy -` (`ostream::CoutStrategy`), and before
+                                // a file that cannot be written, or NCBI's throw in it, stops the
+                                // run here: round 1's call then writes no start of its own.
+                                start_round_documents(outputs, &xml2_carries)?;
+                                documents_started = true;
                                 // NCBI's posts of the bytes replaced in the search strategy request
                                 // (written above, before round 1) come before those of the PSSM
                                 // file that round 1 writes.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
-                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
-                                // a file that cannot be written, or NCBI's throw in it, stops the
-                                // run here.
-                                let written = files
-                                    .write(input.asn.as_deref(), input.ascii.as_deref())
-                                    .and_then(|()| match input.thrown.take() {
-                                        Some(thrown) => Err(thrown.into()),
-                                        None => Ok(()),
-                                    });
-                                if let Err(error) = written {
-                                    if calls == 0 {
-                                        write_pairwise_prologs(
-                                            args,
-                                            subject_source,
-                                            subject_label,
-                                            outputs,
-                                            false,
-                                        )?;
-                                    }
-                                    return Err(error);
+                                files.write(input.asn.as_deref(), input.ascii.as_deref())?;
+                                if let Some(thrown) = input.thrown.take() {
+                                    return Err(thrown.into());
                                 }
                                 // Only the ASCII PSSM is written again (after a round 1 without
                                 // alignments; the ASN.1 text is then made with the write-back).
@@ -1871,7 +1889,7 @@ fn run_queries(
                                 &round_reports(
                                     reader_warnings,
                                     calls,
-                                    calls == 0 && delta.is_none(),
+                                    calls == 0 && delta.is_none() && !documents_started,
                                     &io,
                                     batches,
                                     query,
@@ -1886,7 +1904,7 @@ fn run_queries(
                                 return Err(round_call_error(
                                     error,
                                     args,
-                                    calls,
+                                    calls == 0 && !documents_started,
                                     round,
                                     &batches.warnings[query],
                                     subject_source,

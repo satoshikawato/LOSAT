@@ -1840,7 +1840,10 @@ export class SearchDraft {
     const { querySource, queryFile, subjectSource, database, filteringDb } = state;
     return assembleSearchDirectory({
       ...(subjectSource === 'database' && database.discovery !== undefined && database.selected !== undefined
-        ? { subjectDb: { discovery: database.discovery, selectedName: database.selected }, filterFiles: activeFilterFiles }
+        ? {
+            subjectDb: { discovery: database.discovery, selectedName: database.selected, kind: programById(state.program).subject },
+            filterFiles: activeFilterFiles,
+          }
         : {}),
       ...(usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined
         ? { filteringDb: { discovery: filteringDb.discovery, selectedName: filteringDb.selected } }

@@ -36,5 +36,7 @@ mod blastx_ungap_sent;
 mod blastx_ungapped_short_link;
 #[path = "../blastx_unit_cap.rs"]
 mod blastx_unit_cap;
+#[path = "../blastx_wait_points.rs"]
+mod blastx_wait_points;
 #[path = "../run_local_blastx.rs"]
 mod run_local_blastx;

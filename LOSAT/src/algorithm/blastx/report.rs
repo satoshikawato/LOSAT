@@ -7,6 +7,7 @@ use crate::algorithm::tblastx::report::display_codon;
 use crate::{common::GapEditOp, report::query_warnings::EMPTY_DATABASE_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
+use super::PROTEIN_SUBJECTS;
 use crate::report::query_anchored::MaskSeek;
 use crate::utils::matrix::protein_display_score;
 use anyhow::{ensure, Result};
@@ -395,13 +396,13 @@ impl RecordsParsed {
                 };
                 let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
                 let ids = subject
-                    .tabular_ids(true)
+                    .tabular_ids(PROTEIN_SUBJECTS)
                     .map_err(|problem| refused(subject, problem))?;
                 // A record's definition line is not looked up (`AllTabularIds::failed` is false).
                 Ok(Some(RecordTabularIds {
                     ids: ids.map(|ids| ids.map(text)),
                     all_ids: subject
-                        .all_tabular_ids(true)
+                        .all_tabular_ids(PROTEIN_SUBJECTS)
                         .map_err(|problem| refused(subject, problem))?
                         .ids,
                 }))
@@ -708,14 +709,6 @@ pub(super) fn render_queries_with(
     )
 }
 
-/// Whether the description lines of the run's subjects are read as protein ones
-/// (`common::database::refuse_described_lines`): BLASTX's subjects are, also where another
-/// application runs a BLASTX strategy. RPSTBLASTN's runs keep the reading they had when the
-/// refusals took it from the program's name, which did not list RPSTBLASTN.
-fn described_protein(options: &ResolvedOptions) -> bool {
-    options.rpstblastn.is_none()
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1420
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1578
 #[allow(clippy::too_many_arguments)]
@@ -808,7 +801,7 @@ fn write_pairwise(
                         &s.title,
                         &crate::report::defline::UNNAMED_SOURCE,
                         parsed.shown(index),
-                        true,
+                        PROTEIN_SUBJECTS,
                         false,
                     )
                 })
@@ -869,7 +862,7 @@ fn write_pairwise(
                 ))
             },
             records_parsed,
-            described_protein(options),
+            PROTEIN_SUBJECTS,
             options.program().refusal,
         )?;
     }
@@ -904,7 +897,7 @@ fn write_pairwise(
             parsed,
             |rank| reported.loads().load(rank as usize),
             |rank| reported.oid(rank as usize),
-            described_protein(options),
+            PROTEIN_SUBJECTS,
             options.program().refusal,
         )?;
         let mut reported_ranks: Vec<Vec<u32>> = vec![Vec::new(); queries.len()];

@@ -508,7 +508,7 @@ impl PsiblastArgs {
 /// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
 /// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
 /// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
-/// but those four (item PS15b-3 of line PS).
+/// but those four (item PS15b-6 of line PS).
 pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
     match number {
         13..=16 => app == BlastpApp::Psiblast,

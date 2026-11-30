@@ -514,7 +514,9 @@ const NOT_YET_MAPPED: &[&str] = &[
     "CWinMaskConfig",
     "(): Attempt to get unassigned member ",
     "(): Invalid choice selection: ",
+    "ncbi::blastdbindex::",
     // Class prefixes (`<Class>: `).
+    "CSeq_loc_CI:",
     "CFastaReader:",
     "CObjectOStream",
     "CObjectIStream",
@@ -538,6 +540,10 @@ const NCBI_ONLY: &[&str] = &[
     "[CConn_Streambuf::CConn_Streambuf()]",
     "CReadDispatcher: Exception: failed to send request",
 ];
+
+/// Classes of one word, whose names the pattern of [`names_internals_at`] does not tell from a
+/// word of English (`CTime`, `CBioseq`); the texts of the table that name one.
+const SINGLE_WORD_CLASSES: &[&[u8]] = &[b"CTime", b"CBioseq"];
 
 /// The length of the identifier that starts `text`.
 fn identifier_len(text: &[u8]) -> usize {
@@ -564,6 +570,9 @@ fn names_internals_at(text: &[u8], at: usize) -> bool {
     }
     let length = identifier_len(rest);
     let (name, after) = rest.split_at(length);
+    if SINGLE_WORD_CLASSES.contains(&name) {
+        return true;
+    }
     if name.len() > 2 && name[0] == b'C' && name[1].is_ascii_uppercase() {
         let lower = name[2..]
             .iter()
@@ -624,11 +633,7 @@ fn internal_names_are_one_to_one_and_losats_words() {
     let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
     assert!(pairs.len() >= 17, "{} entries", pairs.len());
     for (k, (ncbi, losat)) in pairs.iter().enumerate() {
-        // `CTime` is a class whose name the pattern does not tell from a word.
-        assert!(
-            names_internals(ncbi.as_bytes()) || ncbi.ends_with("CTime"),
-            "{ncbi:?}"
-        );
+        assert!(names_internals(ncbi.as_bytes()), "{ncbi:?}");
         assert!(!names_internals(losat.as_bytes()), "{losat:?}");
         assert_eq!(losat_text(ncbi), *losat, "{ncbi:?}");
         assert_eq!(losat_text(losat), *losat, "{losat:?}");

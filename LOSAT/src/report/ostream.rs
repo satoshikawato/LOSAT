@@ -33,8 +33,8 @@ pub enum Site {
     Silent,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
-    /// blastxml_format.cpp:745-764): the exception is caught there, `Failed
-    /// s_BlastXMLAddIteration Q(0/1` (sic) is posted, and the run goes on with the next query,
+    /// blastxml_format.cpp:745-764): the exception is caught there, the failure post that names
+    /// the function and `Q(0/1` (sic) is made, and the run goes on with the next query,
     /// whose first insertion into the bad stream throws again. The error of the failed insertion
     /// is `ReportWriteFailure::caught` (`is_caught_report_write_failure`): the query's report stops
     /// there (no later `Hit` is made). On standard output the post's tie throws

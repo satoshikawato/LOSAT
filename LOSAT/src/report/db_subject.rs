@@ -7320,8 +7320,10 @@ pub struct HitLoads {
 /// call's walk reads for a holder that no report of the call names: the description line of a
 /// pairwise report looks its title up again by the display id of those lines
 /// ([`described_line`]): the program's database's (`common::database::holder_lines`); a test's
-/// walk without a database reads none (`NO_HOLDER_LINES`).
-pub type HolderLines<'h> = &'h dyn Fn(DbSequence) -> Option<crate::seqid::DeflineSet>;
+/// walk without a database reads none (`NO_HOLDER_LINES`). A call's walk reads each holder's
+/// lines once ([`HitLoads::after`]).
+pub type HolderLines<'h> =
+    &'h dyn Fn(DbSequence) -> Option<std::sync::Arc<crate::seqid::DeflineSet>>;
 
 /// [`HolderLines`] of a test's walk without a database: only the records of the call's reports.
 #[cfg(test)]
@@ -7543,6 +7545,20 @@ impl HitLoads {
                     })
                 })
         };
+        // The database's lines of a holder that no report names, read once per holder (each
+        // description of a subject that it holds asks them; review of line DBID hr2dl, N3).
+        let holder_sets = std::cell::RefCell::new(rustc_hash::FxHashMap::<
+            u32,
+            Option<std::sync::Arc<crate::seqid::DeflineSet>>,
+        >::default());
+        let read_holder = |holder: DbSequence| {
+            holder_sets
+                .borrow_mut()
+                .entry(holder.ordinal())
+                .or_insert_with(|| holders(holder))
+                .clone()
+        };
+        let holders: HolderLines<'_> = &read_holder;
         for (report, (read, keys)) in reports.iter().enumerate() {
             if read.prefetch_fails {
                 let subjects = failed_prefetches.entry(read.batch).or_default();
@@ -8763,7 +8779,7 @@ fn described_line<'p>(
     };
     let display = match holder_record(holder) {
         Some(record) => display(&record.set),
-        None => holders(holder).and_then(|set| display(&set)),
+        None => holders(holder).as_deref().and_then(display),
     };
     Some(display.and_then(|display| walk.display_held(display.as_ref(), holder, line as u32)))
 }

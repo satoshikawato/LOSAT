@@ -3690,9 +3690,9 @@ pub(crate) fn read_header(
 pub(crate) fn holder_lines(
     db: &SeqDb,
     holder: crate::seqdb::DbSequence,
-) -> Option<crate::seqid::DeflineSet> {
+) -> Option<std::sync::Arc<crate::seqid::DeflineSet>> {
     match db.read_header(holder.ordinal()) {
-        Ok(crate::seqdb::SequenceHeader::Parsed(set)) => Some(set),
+        Ok(crate::seqdb::SequenceHeader::Parsed(set)) => Some(std::sync::Arc::new(set)),
         _ => None,
     }
 }

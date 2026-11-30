@@ -4643,7 +4643,9 @@ fn a_holder_that_no_report_names_describes_the_line_of_its_display_lookup() {
     });
     assert!(subject.lookup_gives_holder(holder));
     let parsed = |key: usize| (key == 2).then_some(&subject);
-    let lines_of = |sequence: DbSequence| (sequence == holder).then(|| record.set.clone());
+    let lines_of = |sequence: DbSequence| {
+        (sequence == holder).then(|| std::sync::Arc::new(record.set.clone()))
+    };
     let holders: [(HolderLines<'_>, Option<Option<Described>>); 2] = [
         (&lines_of, Some(Some(Described::Line(1)))),
         (NO_HOLDER_LINES, Some(None)),

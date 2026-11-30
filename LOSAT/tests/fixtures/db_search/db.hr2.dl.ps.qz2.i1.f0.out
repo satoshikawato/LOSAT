@@ -1,0 +1,88 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: dlpAq.fa; dlpB.fa; dlpC.fa
+           3 sequences; 240 total letters
+
+Results from round 1
+
+
+Query= XX_000001.1 qZ
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000009.1 X copy in Y                                               169     5e-62
+
+
+>YA_000001.1 Y protein
+ XX_000009.1 X copy in Y
+Length=80
+
+ Score = 169 bits (429),  Expect = 5e-62, Method: Compositional matrix adjust.
+ Identities = 4/80 (5%), Positives = 12/80 (15%), Gaps = 0/80 (0%)
+
+Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+                   +      +        + T         R   ++       D     +    
+Sbjct  1   SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVA  60
+
+Query  61  ELPDAAHHCSPPQDWHKMDL  80
+           +  +          W     
+Sbjct  61  DHKNNPLEKIMNNTWTGAPQ  80
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.510    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: dlpAq.fa
+    Posted date:  Nov 30, 2026  5:28 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: dlpC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

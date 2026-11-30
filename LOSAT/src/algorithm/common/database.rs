@@ -5316,10 +5316,12 @@ impl TitleReads {
 // - One at each `Hit` that loads its subject, after the load (`GetBioseqHandle`), before the
 //   taxonomy lookups of its definition lines: BLAST XML (5), and the XML2 and JSON formats (13 to
 //   16), which read all of a query's before its report (`HitPosts::hit`).
-// - Two at each Seq-align of a subject that the organism report (18) does not skip (one of the
-//   subject of the Seq-align before it): `ExtractBlastDefline` after the load, then
-//   `GetDisplayIds` at its first definition line, before that line's lookup, unless its title
-//   throws first (`report::tax_report`).
+// - Two at each Seq-align that the organism report (18) does not skip (it skips one whose subject
+//   is that of the last Seq-align it took without an exception of a title or a taxonomy lookup,
+//   so none where every lookup throws: without a taxonomy database, as in the rows
+//   `db.tchar.*.18` and `.18h`): `ExtractBlastDefline` after the load, then `GetDisplayIds` at its
+//   first definition line, before that line's lookup, unless its title throws first
+//   (`report::tax_report`).
 /// LOSAT's refusal of a reported database sequence `ordinal` of `db` whose stored title held a
 /// byte outside ' ' ..= '~' (`replaced_bytes`, `StoredTitle`) where the run's reports read its
 /// definition line where LOSAT does not write NCBI's posts of it (`reads`, [`TitleReads`]; with

@@ -1553,7 +1553,7 @@ pub(super) fn reported_subjects(
         });
         // The length of a sequence the reports read is its store's; of another, read from the
         // index and its last byte (`XDbStream::read_length`, NCBI's `GetSeqLength`).
-        let stored = || {
+        let stored = |read_ordinal: u32| {
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
             };
@@ -1564,21 +1564,45 @@ pub(super) fn reported_subjects(
                 )
             })
         };
+        // The subject's own reads are those of `check_loads_read`; the reports read the letters of
+        // a holder (another sequence) up to the subject's last aligned base.
+        let holder_end = if read_ordinal == ordinal {
+            None
+        } else {
+            let length = match stores {
+                SubjectLetters::Stream(stream) => stream.read_length(ordinal as usize)?,
+                _ => stored(ordinal)?.len(),
+            };
+            let rank = i32::try_from(rank)?;
+            let mut to = None;
+            for list in x_loaded_lists(hitlists, &prefetch, letters) {
+                if list.oid == rank {
+                    to = to.max(x_last_aligned(list, length)?);
+                }
+            }
+            if let Some(to) = to {
+                shared::check_holder_read(&database.db, read_ordinal, to).map_err(|error| {
+                    shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
+                })?;
+            }
+            to
+        };
         lengths.push(if letters {
             let store = match stores {
                 SubjectLetters::Stream(stream) => {
                     let store = stream.read(read_ordinal as usize)?;
-                    // The subject's own reads are those of `check_loads_read`; the letters of a
-                    // holder (another sequence) are its fetch whole.
-                    if read_ordinal != ordinal {
-                        stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
+                    // Data that no read can read (`AmbiguityFault::meets`) are the error of the
+                    // fetch of the holder's letters.
+                    if let Some(to) = holder_end {
+                        let end = crate::seqdb::loader_end(store.len(), to);
+                        stream.fetched_to(read_ordinal as usize, end, stream.traceback_fetch())?;
                     }
                     // The letters of NCBI's data loader (`XDbStream::loader_of`).
                     stream
                         .loader_of(read_ordinal as usize, &store)
                         .unwrap_or(store)
                 }
-                _ => stored()?.clone(),
+                _ => stored(read_ordinal)?.clone(),
             };
             let length = store.len();
             kept.push(store);
@@ -1586,7 +1610,7 @@ pub(super) fn reported_subjects(
         } else {
             match stores {
                 SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
-                _ => stored()?.len(),
+                _ => stored(read_ordinal)?.len(),
             }
         });
     }
@@ -1639,29 +1663,46 @@ fn check_loads_read(
     prefetch: &shared::BatchPrefetch,
     letters: bool,
 ) -> Result<()> {
-    let read = hitlists
-        .iter()
-        .enumerate()
-        .filter(|&(query, _)| letters || prefetch.prefetches(query))
-        .flat_map(|(_, hitlist)| hitlist.lists());
-    for list in read {
+    for list in x_loaded_lists(hitlists, prefetch, letters) {
         let ordinal = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
         if !stream.ambiguity_unread(ordinal) {
             continue;
         }
         let length = stream.read_length(ordinal)?;
-        let subject_len = i32::try_from(length)?;
-        let last = list.hsps.hsps.iter().map(|linked| {
-            let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
-            start.max(end)
-        });
-        let Some(last) = last.max() else {
+        let Some(last) = x_last_aligned(list, length)? else {
             continue;
         };
-        let end = crate::seqdb::loader_end(length, usize::try_from(last)?);
+        let end = crate::seqdb::loader_end(length, last);
         stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
     }
     Ok(())
+}
+
+/// The lists of `hitlists` whose subjects' aligned bases the reports read through NCBI's data
+/// loader: the lists of the queries whose batch prefetches (`BatchPrefetch::prefetches`) and,
+/// where the reports show letters (`letters`), of every query (`check_loads_read`, and
+/// `shared::check_holder_read` of their holders in `reported_subjects`).
+fn x_loaded_lists<'h>(
+    hitlists: &'h [KappaResultHitList],
+    prefetch: &'h shared::BatchPrefetch,
+    letters: bool,
+) -> impl Iterator<Item = &'h KappaResultList> + 'h {
+    hitlists
+        .iter()
+        .enumerate()
+        .filter(move |&(query, _)| letters || prefetch.prefetches(query))
+        .flat_map(|(_, hitlist)| hitlist.lists())
+}
+
+/// The end of the last aligned base of `list` (`stage_e_report::subject_endpoints`) in its subject
+/// of `length` bases, `None` for a list without HSPs.
+fn x_last_aligned(list: &KappaResultList, length: usize) -> Result<Option<usize>> {
+    let subject_len = i32::try_from(length)?;
+    let last = list.hsps.hsps.iter().map(|linked| {
+        let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
+        start.max(end)
+    });
+    Ok(last.max().map(usize::try_from).transpose()?)
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads

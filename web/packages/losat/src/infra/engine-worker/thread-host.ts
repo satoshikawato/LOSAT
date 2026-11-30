@@ -51,8 +51,9 @@ export interface ThreadHostOptions {
    */
   readonly use: InstanceUse;
   /**
-   * The run's working directory of the instance (run-directory.ts), on a table of descriptors in a SharedArrayBuffer:
-   * each thread worker shares the table, and each thread starts with the directory's files of the run that spawns it.
+   * The run's working directory of the instance (run-directory.ts), on a table of descriptors and kept bytes in a
+   * SharedArrayBuffer: each thread worker shares the table, and each thread starts with the directory's files of the run
+   * that spawns it.
    * An empty one of its own by default (an instance without files).
    */
   readonly directory?: RunDirectory;

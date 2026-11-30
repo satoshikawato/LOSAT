@@ -2,9 +2,10 @@
 // the engine calls them: the preopen `.`, opening a file by its path, reading it in place, a descriptor that one
 // thread opened read on another, and a search's directory that writes nothing (line WQA D12a, 2026-11-20); a tool's
 // writable directory, the overlay of the run's files on the user's (line NP WW4b1, D-WW4b-1, 2026-11-27): each call
-// that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves.
+// that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
+// reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { describe, expect, it } from 'vitest';
-import { AHEAD_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import { AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
 
 const ERRNO = {
   SUCCESS: 0,
@@ -44,9 +45,9 @@ function syncReader(contents: Map<Blob, Uint8Array>): { read: BlobReader; reads:
   };
 }
 
-/** A guest of 64 KiB, the directory's WASI functions in front of a shim that answers EBADF, and helpers to call them. */
-function guest(directory: RunDirectory) {
-  const memory = new WebAssembly.Memory({ initial: 1 });
+/** A guest of 64 KiB (or `pages` of it), the directory's WASI functions in front of a shim that answers EBADF, and helpers to call them. */
+function guest(directory: RunDirectory, pages = 1) {
+  const memory = new WebAssembly.Memory({ initial: pages });
   const base: Record<string, Call> = {};
   for (const name of [
     'fd_prestat_get',
@@ -573,6 +574,167 @@ describe("the run's working directory", () => {
 });
 
 /** The files that a run left, by name, with their bytes (`takeWritten`, each piece at most a chunk). */
+describe("the bytes that a run's reads keep: one store for the run, which its threads share (line NP WW4m)", () => {
+  /** fd_pread of `length` bytes at `offset` through `g`, checked against `bytes`. */
+  function preadChecked(g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array, offset: number, length: number) {
+    g.view().setUint32(3072, 4096, true);
+    g.view().setUint32(3076, length, true);
+    expect(g.wasi.fd_pread!(fd, 3072, 1, BigInt(offset), 2048)).toBe(ERRNO.SUCCESS);
+    const count = Math.min(length, Math.max(0, bytes.length - offset));
+    expect(g.view().getUint32(2048, true)).toBe(count);
+    expect(Buffer.from(new Uint8Array(g.view().buffer, 4096, count)).equals(Buffer.from(bytes.subarray(offset, offset + length)))).toBe(true);
+  }
+
+  /** The Engine worker's directory and a thread worker's on one table, each with its own reads of the Blobs. */
+  function threadsOf(files: Record<string, Uint8Array>) {
+    const table = new SharedArrayBuffer(TABLE_BYTES);
+    const contents = new Map<Blob, Uint8Array>();
+    const list = Object.entries(files).map(([name, bytes]) => {
+      const file = new Blob([bytes as BlobPart]);
+      contents.set(file, bytes);
+      return { name, file };
+    });
+    const mainReader = syncReader(contents);
+    const threadReader = syncReader(contents);
+    const main = new RunDirectory(table, mainReader.read);
+    main.open(list);
+    const thread = new RunDirectory(table, threadReader.read);
+    thread.take(list);
+    return { table, list, contents, main, thread, mainReader, threadReader, a: guest(main), b: guest(thread) };
+  }
+
+  it('keeps a piece in whole blocks: 62 pieces of 33 blocks fill KEEP_BYTES, where their bytes alone would leave room for 63', () => {
+    // Before WW4m the bound counted bytes, and kept all 63.
+    const length = 32 * BLOCK_BYTES + 1;
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 63; i++) files[`f${i}`] = new Uint8Array(length + 1).map((_, k) => (k * 3 + i) % 251);
+    const { directory, reader } = binaryDirectoryOf(files);
+    const g = guest(directory, 3);
+    const fds = Object.keys(files).map((name) => g.open(name).fd);
+    // Reads elsewhere (from byte 1): each its own bytes.
+    fds.forEach((fd, i) => preadChecked(g, fd, files[`f${i}`]!, 1, length));
+    expect(reader.reads.length).toBe(63);
+    expect(directory.keptBytes).toBe(62 * 33 * BLOCK_BYTES);
+    reader.reads.length = 0;
+    preadChecked(g, fds[62]!, files.f62!, 1, length);
+    expect(reader.reads).toEqual([]);
+    preadChecked(g, fds[0]!, files.f0!, 1, length);
+    expect(reader.reads).toEqual([[1, 1 + length]]);
+    // A small piece takes a block too.
+    const small = binaryDirectoryOf({ a: new Uint8Array(100), b: new Uint8Array(100) });
+    const h = guest(small.directory);
+    for (const name of ['a', 'b']) expect(h.read(h.open(name).fd, 10).errno).toBe(ERRNO.SUCCESS);
+    expect(small.directory.keptBytes).toBe(2 * BLOCK_BYTES);
+  });
+
+  it('takes a read of more than KEEP_BYTES from its Blob each time, and keeps none of it nor lets other bytes go for it', () => {
+    const big = new Uint8Array(KEEP_BYTES + 3).map((_, k) => (k * 5) % 247);
+    const { directory, reader } = binaryDirectoryOf({ big, small: new Uint8Array(50).fill(7) });
+    const g = guest(directory, 130);
+    const small = g.open('small').fd;
+    const fd = g.open('big').fd;
+    expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
+    preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
+    preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
+    expect(reader.reads).toEqual([
+      [0, 50],
+      [1, KEEP_BYTES + 2],
+      [1, KEEP_BYTES + 2],
+    ]);
+    expect(directory.keptBytes).toBe(BLOCK_BYTES);
+    expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
+    expect(reader.reads.length).toBe(3);
+  });
+
+  it('gives a thread the bytes that another thread of the run read, with no read of its own', () => {
+    // Before WW4m each thread kept its own: the thread read them again.
+    const nin = new Uint8Array(10_000).map((_, k) => (k * 7) % 253);
+    const { a, b, mainReader, threadReader } = threadsOf({ 'db.pin': nin });
+    const { fd } = a.open('db.pin');
+    preadChecked(a, fd, nin, 0, 100);
+    preadChecked(b, fd, nin, 0, 100);
+    preadChecked(b, fd, nin, 5000, 50);
+    preadChecked(b, fd, nin, nin.length - 8, 8);
+    expect(mainReader.reads).toEqual([[0, nin.length]]);
+    expect(threadReader.reads).toEqual([]);
+  });
+
+  it('reads the blocks that two threads take in turn ahead as one stream (the blocks of a database that a search\'s threads take)', () => {
+    // Before WW4m each thread's next block followed the other's, not its own: a read of its own bytes for every block.
+    const letters = new Uint8Array(3 * AHEAD_BYTES).map((_, k) => (k * 5) % 233);
+    const { a, b, mainReader, threadReader } = threadsOf({ 'db.psq': letters });
+    const { fd } = a.open('db.psq');
+    const block = 50_000;
+    let blocks = 0;
+    for (let at = 0; at + block <= letters.length; at += block) preadChecked(blocks++ % 2 === 0 ? a : b, fd, letters, at, block);
+    expect(blocks).toBe(62);
+    const reads = [...mainReader.reads, ...threadReader.reads].sort(([x], [y]) => x - y);
+    reads.slice(1).forEach(([start], i) => expect(start).toBe(reads[i]![1]));
+    expect(reads.slice(0, 5).map(([start, end]) => end - start)).toEqual([65536, 131072, 262144, 524288, 1048576]);
+    expect(reads.length).toBeLessThanOrEqual(7);
+  });
+
+  it('lets go of the piece used longest ago by any thread of the run, at most KEEP_PIECES pieces for the run', () => {
+    // Before WW4m each thread kept KEEP_PIECES of its own: with two threads, nothing went.
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i <= KEEP_PIECES; i++) files[`f${i}`] = new Uint8Array(200).fill(i);
+    const { a, b, mainReader, threadReader } = threadsOf(files);
+    const fds = Object.keys(files).map((name) => a.open(name).fd);
+    for (let i = 0; i < KEEP_PIECES; i++) preadChecked(i % 2 === 0 ? a : b, fds[i]!, files[`f${i}`]!, 0, 10);
+    // f0 is used again (by the other thread): f1 is now the one used longest ago, and goes for f64.
+    preadChecked(b, fds[0]!, files.f0!, 50, 10);
+    preadChecked(b, fds[KEEP_PIECES]!, files[`f${KEEP_PIECES}`]!, 0, 10);
+    mainReader.reads.length = 0;
+    threadReader.reads.length = 0;
+    preadChecked(a, fds[0]!, files.f0!, 100, 10);
+    preadChecked(b, fds[3]!, files.f3!, 100, 10);
+    expect(mainReader.reads).toEqual([]);
+    expect(threadReader.reads).toEqual([]);
+    // f1 was the thread's own: it went all the same.
+    preadChecked(b, fds[1]!, files.f1!, 100, 10);
+    expect(threadReader.reads).toEqual([[100, 110]]);
+  });
+
+  it("keeps the run's bytes as its threads start and return, and gives the next run none of them", () => {
+    const first = new TextEncoder().encode('first run');
+    const { list, main, thread, a, b, mainReader, threadReader, contents } = threadsOf({ 'db.pin': first });
+    const { fd } = a.open('db.pin');
+    preadChecked(b, fd, first, 0, 9);
+    // The thread returns (`take([])`) and another starts with the run's files: the bytes stay the run's.
+    thread.take([]);
+    thread.take(list);
+    preadChecked(a, fd, first, 0, 9);
+    expect(mainReader.reads).toEqual([]);
+    expect(threadReader.reads).toEqual([[0, 9]]);
+    // The next run: a file of the same name and size, other bytes.
+    const other = new TextEncoder().encode('other run');
+    const next = [{ name: 'db.pin', file: new Blob([other as BlobPart]) }];
+    contents.set(next[0]!.file, other);
+    main.open(next);
+    thread.take(next);
+    expect(main.keptBytes).toBe(0);
+    const again = a.open('db.pin').fd;
+    preadChecked(b, again, other, 0, 9);
+    preadChecked(a, again, other, 0, 9);
+    expect(threadReader.reads).toEqual([
+      [0, 9],
+      [0, 9],
+    ]);
+  });
+
+  it("lets go of a removed user's file's bytes once no descriptor has it open", () => {
+    const w = writableOf({ 'a.fa': '>a\nACGT\n', 'b.fa': '>b\nTTTT\n' });
+    expect(w.contents('a.fa')).toBe('>a\nACGT\n');
+    expect(w.contents('b.fa')).toBe('>b\nTTTT\n');
+    const both = w.directory.keptBytes;
+    expect(w.unlink('a.fa')).toBe(ERRNO.SUCCESS);
+    expect(w.directory.keptBytes * 2).toBe(both);
+    w.reader.reads.length = 0;
+    expect(w.contents('b.fa')).toBe('>b\nTTTT\n');
+    expect(w.reader.reads).toEqual([]);
+  });
+});
+
 function writtenOf(directory: RunDirectory): Array<[string, Uint8Array]> {
   return directory.takeWritten().map((file) => {
     const pieces = [...file.pieces()];

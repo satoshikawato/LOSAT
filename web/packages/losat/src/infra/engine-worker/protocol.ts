@@ -311,7 +311,7 @@ export interface ThreadPrepare {
   readonly faults: MessagePort;
   /** The use count of the instance (instance-use.ts): a thread counts itself off when it returns. */
   readonly use: SharedArrayBuffer;
-  /** The table of the descriptors of the run's working directory that the instance's threads share (run-directory.ts). */
+  /** The table of the descriptors and kept bytes of the run's working directory that the instance's threads share (run-directory.ts). */
   readonly directory: SharedArrayBuffer;
 }
 

@@ -1,0 +1,42 @@
+// A worker thread for tests/kept-store.test.ts: a thread of a run that reads a file's bytes through the run's kept store
+// (src/infra/reactor/kept-store.ts) on the buffer that the threads share, as a thread worker's directory does. Its read of
+// the "Blob" makes the file's bytes from their position, and can hold until the test lets it go (`hold`: the thread then
+// stays inside its read, on a piece being filled) and fail (`fail`). It reports each read's bytes and its own reads of the
+// file. Run by Node itself (type stripping), so it uses no syntax that needs a transform.
+import { parentPort, workerData } from 'node:worker_threads';
+import { KeptStore } from '../../src/infra/reactor/kept-store.ts';
+
+interface Ask {
+  readonly file: number;
+  readonly size: number;
+  readonly start: number;
+  readonly end: number;
+  readonly hold?: boolean;
+  readonly fail?: boolean;
+}
+
+const { buffer, gate } = workerData as { buffer: SharedArrayBuffer; gate: SharedArrayBuffer };
+const store = new KeptStore(buffer, 0);
+// gate[0]: set to 1 once a held read has begun; gate[1]: set to 1 by the test to let it go.
+const words = new Int32Array(gate);
+const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at / 251)) % 256;
+
+parentPort!.on('message', (ask: Ask) => {
+  const reads: Array<[number, number]> = [];
+  try {
+    const bytes = store.read(store.run, ask.file, ask.size, ask.start, ask.end, (start, end) => {
+      reads.push([start, end]);
+      if (ask.hold === true) {
+        Atomics.store(words, 0, 1);
+        Atomics.notify(words, 0);
+        Atomics.wait(words, 1, 0);
+      }
+      if (ask.fail === true) throw new Error('the file changed');
+      return Uint8Array.from({ length: end - start }, (_, k) => byteAt(ask.file, start + k));
+    });
+    const right = bytes.length === ask.end - ask.start && bytes.every((byte, k) => byte === byteAt(ask.file, ask.start + k));
+    parentPort!.postMessage({ reads, right });
+  } catch (error) {
+    parentPort!.postMessage({ reads, error: String(error) });
+  }
+});

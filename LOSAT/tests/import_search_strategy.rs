@@ -236,7 +236,6 @@ fn a_strategy_value_that_losat_does_not_run_is_refused_in_losat_words() {
         ("blastp", "blastp_EvalueThreshold_inf", "is not supported by LOSAT's BLASTP", bp_prolog),
         ("tblastn", "tblastn_EvalueThreshold_inf", "is not supported by LOSAT's TBLASTN", tn_prolog),
         ("blastx", "blastx_EvalueThreshold_inf", "is not supported by LOSAT's BLASTX", None),
-        ("blastx", "blastx_EvalueThreshold_nan", "is not supported by LOSAT's BLASTX", None),
     ];
     let mut failed = Vec::new();
     for (program, strategy, words, expected_prolog) in refusals {

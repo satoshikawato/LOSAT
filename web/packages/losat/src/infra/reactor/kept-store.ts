@@ -20,10 +20,14 @@
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
 // blocks under it. A read of the Blob happens outside the lock, on a piece that it reserved as being filled: a thread
 // that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler changes and
-// notifies once the bytes are in or its read failed (the piece is then freed, and each waiter reads for itself, so that
-// each reports its own error), then looks again. A piece being filled is never taken for another; where no blocks can be
-// had (the others are all being filled), a read takes its bytes without keeping them. The serial instance never waits:
-// its one thread fills a piece only within a read of its own, after it looked up its bytes.
+// notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however its read
+// ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and reads the bytes
+// itself, and the others wait on that read, so that each thread that cannot have the bytes reports its own error. A
+// piece being filled is never taken for another; where no room can be had (the others are all being filled), a read
+// takes its bytes without keeping them. Every wait, for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as
+// every wait of the package does: WebKit ends a worker whose thread waits only once the wait returns
+// (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends the run's workers while one may be inside a fill. The
+// serial instance never waits: its one thread fills a piece only within a read of its own, after it looked up its bytes.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
 // files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are
@@ -51,6 +55,11 @@ export const BLOCK_BYTES = 4096;
  */
 export const SPARE_BYTES = KEEP_PIECES * BLOCK_BYTES;
 const BLOCKS = (KEEP_BYTES + SPARE_BYTES) / BLOCK_BYTES;
+/**
+ * The longest that a wait of the store waits before it looks again (thread-host.ts `WAIT_SLICE_MS`): a worker that WebKit
+ * is ending ends between two slices, and a wait that a notify ended looks again at once.
+ */
+export const WAIT_SLICE_MS = 100;
 
 // The Int32 words of the store: first its own.
 /** 0 when free, 1 when a thread holds it, 2 when a thread holds it and another waits for it. */
@@ -217,15 +226,15 @@ export class KeptStore {
         continue;
       }
       if (at >= end) return out!;
-      let data: Uint8Array;
+      let data: Uint8Array | undefined;
       try {
-        data = read(at, stop);
-        if (data.length !== stop - at) throw new Error(`a read of ${stop - at} bytes of a file gave ${data.length}`);
-      } catch (error) {
-        if (reserved >= 0) this.settle(reserved, reservedSeq, undefined);
-        throw error;
+        const got = read(at, stop);
+        if (got.length !== stop - at) throw new Error(`a read of ${stop - at} bytes of a file gave ${got.length}`);
+        data = got;
+      } finally {
+        // However the read ended: the bytes go into the piece, or the piece is freed, and its waiters look again.
+        if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       }
-      if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       if (out === undefined) return data.subarray(0, end - at);
       out.set(data.subarray(0, end - at), at - start);
       return out;
@@ -417,12 +426,15 @@ export class KeptStore {
     }
   }
 
-  /** Waits until the piece's word is no longer `seq` (its bytes are in, or its read failed). */
+  /**
+   * Waits until the piece's word is no longer `seq` (its bytes are in, or its read failed), or for WAIT_SLICE_MS: the
+   * read then looks again, and waits again while the piece is still being filled.
+   */
   private wait(piece: number, seq: number): void {
     if (!this.shared) throw new Error("a read waits for bytes that its own thread reads: the serial instance's store has one thread");
     Atomics.add(this.ints, WAITING, 1);
     try {
-      Atomics.wait(this.ints, HEAD_INTS + piece * PIECE_INTS + SEQ, seq);
+      Atomics.wait(this.ints, HEAD_INTS + piece * PIECE_INTS + SEQ, seq, WAIT_SLICE_MS);
     } finally {
       Atomics.sub(this.ints, WAITING, 1);
     }
@@ -433,13 +445,16 @@ export class KeptStore {
     if (this.shared) Atomics.notify(this.ints, HEAD_INTS + piece * PIECE_INTS + SEQ);
   }
 
-  /** Takes the lock, waiting while another thread holds it (a futex lock: 2 when a thread may wait for it). */
+  /**
+   * Takes the lock, waiting while another thread holds it (a futex lock: 2 when a thread may wait for it), in slices of
+   * WAIT_SLICE_MS after each of which it tries again.
+   */
   private lock(): void {
     let held = Atomics.compareExchange(this.ints, LOCK, 0, 1);
     if (held === 0) return;
     if (!this.shared) throw new Error("the serial instance's store is locked by its own thread");
     for (;;) {
-      if (held === 2 || Atomics.compareExchange(this.ints, LOCK, 1, 2) !== 0) Atomics.wait(this.ints, LOCK, 2);
+      if (held === 2 || Atomics.compareExchange(this.ints, LOCK, 1, 2) !== 0) Atomics.wait(this.ints, LOCK, 2, WAIT_SLICE_MS);
       held = Atomics.compareExchange(this.ints, LOCK, 0, 2);
       if (held === 0) return;
     }

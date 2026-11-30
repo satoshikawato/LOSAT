@@ -1,11 +1,11 @@
 // The kept bytes of a run's files (src/infra/reactor/kept-store.ts; line NP WW4m, 2026-11-30): one store for the run's
 // threads, in blocks, read ahead as run-directory.ts reads; what its blocks hold when pieces take blocks that do not
-// follow one another, positions past 2^32, a read that finds no room, and two threads (Node worker threads on one
-// SharedArrayBuffer) of which one waits for the bytes that the other is reading. The store's reads through the run's
-// directory are tested in run-directory.test.ts.
+// follow one another, positions past 2^32, a read that finds no room, a fill that fails or whose file the run forgets,
+// and two threads (Node worker threads on one SharedArrayBuffer) of which one waits, in slices, for the bytes that the
+// other is reading or for the lock. The store's reads through the run's directory are tested in run-directory.test.ts.
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES, KeptStore, STORE_BYTES } from '../src/infra/reactor/kept-store.ts';
+import { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES, KeptStore, STORE_BYTES, WAIT_SLICE_MS } from '../src/infra/reactor/kept-store.ts';
 
 /** The byte of the file `file` at `at` (any position: the bytes of a file never repeat in a short span). */
 const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at / 251)) % 256;
@@ -130,6 +130,33 @@ describe("the kept bytes of a run's files", () => {
     get(0, 1000, 0, 10);
     expect(reads.map(([file]) => file)).toEqual([0, 1, 0]);
   });
+
+  it('frees the piece of a fill that fails, also one that gave fewer bytes than it asked for, and keeps the next read', () => {
+    const { store, reads, get } = storeOf();
+    expect(() => store.read(0, 1000, 0, 10, () => bytesOf(0, 0, 999))).toThrow(/a read of 1000 bytes of a file gave 999/);
+    expect(() =>
+      store.read(0, 1000, 0, 10, () => {
+        throw new Error('the file changed');
+      }),
+    ).toThrow(/the file changed/);
+    expect(store.keptBytes).toBe(0);
+    get(0, 1000, 0, 10);
+    get(0, 1000, 10, 20);
+    expect(reads).toEqual([[0, 0, 1000]]);
+    expect(store.keptBytes).toBe(1000);
+  });
+
+  it('gives the bytes of a read whose file the run forgets while it fills its piece, and keeps none of them', () => {
+    const { store, reads, get } = storeOf();
+    const bytes = store.read(0, 1_000_000, 0, 1000, (at, stop) => {
+      store.forget(0);
+      return bytesOf(0, at, stop);
+    });
+    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, 0, 1000)))).toBe(true);
+    expect(store.keptBytes).toBe(0);
+    get(0, 1_000_000, 0, 1000);
+    expect(reads).toEqual([[0, 0, 65536]]);
+  });
 });
 
 describe("two threads of a run on the store that they share (Node worker threads, one SharedArrayBuffer)", () => {
@@ -140,7 +167,7 @@ describe("two threads of a run on the store that they share (Node worker threads
 
   /** A worker thread of the run (tests/support/kept-store-worker.ts) and what it answers to its asks, in order. */
   function thread(buffer: SharedArrayBuffer, gate: SharedArrayBuffer) {
-    const answers: Array<{ reads: Array<[number, number]>; right?: boolean; error?: string }> = [];
+    const answers: Array<{ reads: Array<[number, number]>; right?: boolean; error?: string; waits?: Array<number | undefined> }> = [];
     const worker = new Worker(new URL('./support/kept-store-worker.ts', import.meta.url), { workerData: { buffer, gate } });
     workers.push(worker);
     worker.on('message', (answer: (typeof answers)[number]) => answers.push(answer));
@@ -150,6 +177,16 @@ describe("two threads of a run on the store that they share (Node worker threads
   /** Waits for a step of the worker threads, which start slowly on a loaded machine. */
   const until = (check: () => void) => vi.waitFor(check, { timeout: 30_000, interval: 5 });
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Lets go of the held read of the threads on `gate`. */
+  const letGo = (words: Int32Array) => {
+    Atomics.store(words, 1, 1);
+    Atomics.notify(words, 1);
+  };
+  /** That a thread waited, each wait for at most WAIT_SLICE_MS (none untimed), at least `times` times. */
+  const slicedWaits = (waits: Array<number | undefined> | undefined, times: number) => {
+    expect(waits!.length).toBeGreaterThanOrEqual(times);
+    expect(waits!.every((timeout) => timeout === WAIT_SLICE_MS)).toBe(true);
+  };
 
   it('a thread that needs bytes that another is reading waits for them, then takes them without a read of its own', async () => {
     const buffer = new SharedArrayBuffer(STORE_BYTES);
@@ -164,14 +201,15 @@ describe("two threads of a run on the store that they share (Node worker threads
     // B asks for bytes of that piece: it waits, and stays waiting while A holds.
     b.worker.postMessage({ file: 3, size: 1_000_000, start: 500, end: 40_000 });
     await until(() => expect(store.waiting).toBe(1));
-    await pause(100);
+    await pause(3 * WAIT_SLICE_MS);
     expect(b.answers).toEqual([]);
-    Atomics.store(words, 1, 1);
-    Atomics.notify(words, 1);
+    letGo(words);
     await until(() => expect(b.answers.length).toBe(1));
     await until(() => expect(a.answers.length).toBe(1));
-    expect(a.answers).toEqual([{ reads: [[0, 65536]], right: true }]);
-    expect(b.answers).toEqual([{ reads: [], right: true }]);
+    expect(a.answers).toMatchObject([{ reads: [[0, 65536]], right: true }]);
+    expect(b.answers).toMatchObject([{ reads: [], right: true }]);
+    // B waited in slices (R0 of WW4m waited with no timeout: once, until A's notify).
+    slicedWaits(b.answers[0]!.waits, 2);
     expect(store.waiting).toBe(0);
     expect(store.keptBytes).toBe(65536);
   });
@@ -187,13 +225,78 @@ describe("two threads of a run on the store that they share (Node worker threads
     await until(() => expect(Atomics.load(words, 0)).toBe(1));
     b.worker.postMessage({ file: 3, size: 1_000_000, start: 500, end: 40_000 });
     await until(() => expect(store.waiting).toBe(1));
-    Atomics.store(words, 1, 1);
-    Atomics.notify(words, 1);
+    letGo(words);
     await until(() => expect(b.answers.length).toBe(1));
     await until(() => expect(a.answers.length).toBe(1));
-    expect(a.answers).toEqual([{ reads: [[0, 65536]], error: 'Error: the file changed' }]);
-    // B's read begins elsewhere (nothing is kept before it): its own bytes.
-    expect(b.answers).toEqual([{ reads: [[500, 40_000]], right: true }]);
+    expect(a.answers).toMatchObject([{ reads: [[0, 65536]], error: 'Error: the file changed' }]);
+    // B's read begins elsewhere (nothing is kept before it): its own bytes, which it reserved and keeps.
+    expect(b.answers).toMatchObject([{ reads: [[500, 40_000]], right: true }]);
+    slicedWaits(b.answers[0]!.waits, 1);
     expect(store.keptBytes).toBe(39_500);
+  });
+
+  it('a thread that waits for bytes of a file that the run forgets meanwhile looks again and reads them; the fill is not kept', async () => {
+    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const gate = new SharedArrayBuffer(8);
+    const words = new Int32Array(gate);
+    const store = new KeptStore(buffer);
+    const a = thread(buffer, gate);
+    const b = thread(buffer, gate);
+    a.worker.postMessage({ file: 3, size: 1_000_000, start: 0, end: 1000, hold: true });
+    await until(() => expect(Atomics.load(words, 0)).toBe(1));
+    b.worker.postMessage({ file: 3, size: 1_000_000, start: 500, end: 40_000 });
+    await until(() => expect(store.waiting).toBe(1));
+    store.forget(3);
+    // B does not wait for A any more: it reads for itself while A still holds.
+    await until(() => expect(b.answers.length).toBe(1));
+    expect(b.answers).toMatchObject([{ reads: [[500, 40_000]], right: true }]);
+    expect(a.answers).toEqual([]);
+    letGo(words);
+    await until(() => expect(a.answers.length).toBe(1));
+    expect(a.answers).toMatchObject([{ reads: [[0, 65536]], right: true }]);
+    // A's piece was forgotten as it filled: only B's bytes are kept.
+    expect(store.keptBytes).toBe(39_500);
+    expect(store.waiting).toBe(0);
+  });
+
+  it('a read that takes bytes of a ready piece and then of one being filled waits after its first bytes, then takes the rest', async () => {
+    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const gate = new SharedArrayBuffer(8);
+    const words = new Int32Array(gate);
+    const { store, get } = storeOf(buffer);
+    // The ready piece: the file's first 64 KiB. A goes on from it (128 KiB) and holds while it fills.
+    get(3, 1_000_000, 0, 1000);
+    const a = thread(buffer, gate);
+    const b = thread(buffer, gate);
+    a.worker.postMessage({ file: 3, size: 1_000_000, start: 65536, end: 65600, hold: true });
+    await until(() => expect(Atomics.load(words, 0)).toBe(1));
+    b.worker.postMessage({ file: 3, size: 1_000_000, start: 60_000, end: 70_000 });
+    await until(() => expect(store.waiting).toBe(1));
+    letGo(words);
+    await until(() => expect(b.answers.length).toBe(1));
+    await until(() => expect(a.answers.length).toBe(1));
+    expect(a.answers).toMatchObject([{ reads: [[65536, 65536 + 131072]], right: true }]);
+    expect(b.answers).toMatchObject([{ reads: [], right: true }]);
+    expect(store.keptBytes).toBe(65536 + 131072);
+  });
+
+  it('a thread that finds the lock held waits for it in slices, then reads', async () => {
+    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const gate = new SharedArrayBuffer(8);
+    const store = new KeptStore(buffer);
+    // The test holds the lock, the store's first word (kept-store.ts LOCK: 1 held, 2 held and waited for).
+    const lock = new Int32Array(buffer, 0, 1);
+    expect(Atomics.compareExchange(lock, 0, 0, 1)).toBe(0);
+    const b = thread(buffer, gate);
+    b.worker.postMessage({ file: 3, size: 1_000_000, start: 0, end: 1000 });
+    await until(() => expect(Atomics.load(lock, 0)).toBe(2));
+    await pause(3 * WAIT_SLICE_MS);
+    expect(b.answers).toEqual([]);
+    Atomics.store(lock, 0, 0);
+    Atomics.notify(lock, 0);
+    await until(() => expect(b.answers.length).toBe(1));
+    expect(b.answers).toMatchObject([{ reads: [[0, 65536]], right: true }]);
+    slicedWaits(b.answers[0]!.waits, 2);
+    expect(store.keptBytes).toBe(65536);
   });
 });

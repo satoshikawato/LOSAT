@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "prd_h1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "prd_h1 (parsed Seq-ids)",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-29T10:56:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49821,
+  "bytes-to-cache": 264,
+  "files": [
+    "prd_h1.pdb",
+    "prd_h1.phr",
+    "prd_h1.pin",
+    "prd_h1.pnd",
+    "prd_h1.pni",
+    "prd_h1.pog",
+    "prd_h1.pos",
+    "prd_h1.pot",
+    "prd_h1.psq",
+    "prd_h1.ptf",
+    "prd_h1.pto"
+  ]
+}

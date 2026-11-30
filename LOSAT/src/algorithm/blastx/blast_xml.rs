@@ -320,7 +320,7 @@ fn xml_rows(
                 b'-'
             });
             srow.push(if consume_s {
-                subject.sequence[si]
+                crate::report::row_letters::shown_subject_letter(&subject.sequence, si, b'-')
             } else {
                 b'-'
             });

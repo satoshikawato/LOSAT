@@ -1,0 +1,15 @@
+# NCBI BLAST+ 2.17.0 blastn, blastx, tblastn and tblastx (official Linux x64 build), `PROGRAM -db DATABASE -query QUERY ARGUMENTS
+# -num_threads 1 -out FILE` run in LOSAT/ on the databases and queries of tests/db_search: the sizes of the write calls to the
+# -out file, seen under `valgrind --trace-syscalls=yes` (a gathered write, writev, is one call), 2026-11-30 (line RG item T8g
+# survey). The pairwise reports of these runs cross the file buffer's 8,191 bytes 21 times (writes over 8,191 bytes
+# and the gathered 8,191 of blastx). The first write is the version line and the blank line after it (`BLASTN 2.17.0+\n\n`;
+# -html: the page's head with it). columns: program, database, query, arguments, sizes of the writes
+blastn	tests/db_search/nslice	tests/db_search/nslice_q.fna	-outfmt 0	16,1,8287,7620,1,5964,1,8351,118,1,217,216,150,1,237
+blastn	tests/db_search/nslice	tests/db_search/nslice_q.fna	-outfmt 0 -html	158,1,8366,8266,137,1,6050,1,8408,118,1,224,223,150,1,260
+blastn	tests/db_search/nslice	tests/db_search/nslice_q.fna	-outfmt 0 -line_length 3000	16,1,10148,2442,1,4877,1,6679,1,217,216,150,1,237
+blastn	tests/db_search/nslice	tests/db_search/nslice_q.fna	-outfmt 1	16,1,8422,509,1,4338,1,6765,1,217,216,150,1,237
+blastn	tests/db_search/nslice	tests/db_search/nslice_q.fna	-outfmt 2	16,1,8422,509,1,4338,1,6765,1,217,216,150,1,237
+blastx	tests/db_search/bslice	tests/db_search/bslice_q.fna	-outfmt 0	16,1,8191,8196,7199,1,6312,1,250,1,296
+tblastn	tests/db_search/tslice	tests/db_search/tslice_q.faa	-outfmt 0	17,1,3326,1,2831,1,7426,1,5027,1,3364,1,8218,3081,1,2460,1,249,1,295
+tblastx	tests/db_search/xslice	tests/db_search/xslice_q.fna	-outfmt 0	17,1,8204,8279,2336,1,8340,8202,399,1,8213,8197,7321,1,8248,8002,1,91,1,264
+tblastx	tests/db_search/xslice	tests/db_search/xslice_q.fna	-outfmt 1	17,1,8283,3518,1,8358,2716,1,8565,2706,1,8115,1,91,1,264

@@ -2131,26 +2131,6 @@ fn one_row(
     out
 }
 
-/// A device that keeps the size of each write call (a gathered write is one call).
-struct WriteSizes(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
-
-impl std::io::Write for WriteSizes {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().push(buf.len());
-        Ok(buf.len())
-    }
-
-    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
-        let taken = bufs.iter().map(|buf| buf.len()).sum();
-        self.0.lock().unwrap().push(taken);
-        Ok(taken)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1109
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
@@ -2161,7 +2141,7 @@ impl std::io::Write for WriteSizes {
 // under `strace`), with the flush of the query's `CBlastTabularInfo` after the row.
 #[test]
 fn a_rows_insertions_are_ncbis_and_make_its_write_calls() {
-    use crate::report::ostream::{ReportStream, ReportWrite as _, Site};
+    use crate::report::ostream::{ReportStream, ReportWrite as _, Site, WriteSizes};
     for (format, number, delimiter) in [
         (ReportFormat::Tabular, 6, b'\t'),
         (ReportFormat::CommaSeparatedValues, 10, b','),

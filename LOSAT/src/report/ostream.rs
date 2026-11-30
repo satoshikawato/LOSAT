@@ -3725,6 +3725,30 @@ impl std::io::Write for CliStderr {
     }
 }
 
+/// No NCBI counterpart (test plumbing): a device that keeps the size of each write call made to
+/// it, a gathered write (`writev`) as one call, as `strace` and valgrind's `--trace-syscalls` see
+/// NCBI's writes.
+#[cfg(test)]
+pub(crate) struct WriteSizes(pub(crate) std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+
+#[cfg(test)]
+impl std::io::Write for WriteSizes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let taken = bufs.iter().map(|buf| buf.len()).sum();
+        lock(&self.0).push(taken);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(all(test, unix))]
 #[path = "ostream_tests.rs"]
 mod tests;

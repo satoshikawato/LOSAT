@@ -32,3 +32,12 @@
   not ASCII) it made a whole database where NCBI's makes none, or more of one where the message comes later in the
   input, and after an error it ended with that error's exit status (1, 2 or 255) instead of 0. An error in the
   arguments and a refusal of LOSAT's own keep exit status 1.
+- `losat makeblastdb` that ends with a refusal or a failed write of LOSAT's own writes no message of NCBI's
+  `~CBuildDatabase` after it (such as `Error: [makeblastdb] No sequences matched any of the taxids provided.` for a
+  `-taxid_map` that matched no sequence). Before, the message followed the refusal of a version 5 database with
+  `-parse_seqids` whose GI-only sequence lies between sequences with other ids, where NCBI's makeblastdb 2.17.0 aborts
+  before it writes the message (SIGABRT), LOSAT's other refusals of the build (`LOSAT database creation error:` and
+  `Error:`), and a failed write of an LMDB file of the database (`Error: <file>: <the system's message>`), which LOSAT
+  now ends as it ends its refusals. LOSAT's refusal of the database it built where NCBI's reader crashes (an index
+  file that a full disk left empty) now keeps its words after an ASN.1 input whose annotation failed NCBI's diagnostic
+  stream (`Failed to parse location of`), where before only a line feed was written.

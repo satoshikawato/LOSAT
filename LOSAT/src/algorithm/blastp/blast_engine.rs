@@ -6900,14 +6900,7 @@ fn search(
     // through the options memento into the options that every query batch reuses: the first
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
     // the warning. These are the searched queries of the first batch.
-    let identity_warned = if args.identity_cbs_reset {
-        batches
-            .starts
-            .get(1)
-            .map_or(batches.searched_done, |&(_, searched)| searched)
-    } else {
-        0
-    };
+    let identity_warned = batches.identity_warned(args.identity_cbs_reset);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -7293,12 +7286,18 @@ fn search(
                 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): each block's search builds the next block's lookup
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
+                // A block's part of the search's input: its repeats count their earlier records'
+                // letters as the reader's batches do (`x_block_input`, as `PrelimOnly::Block`'s).
+                let x_batches = query_input.batches(batch_size);
+                let x_input = |block: &std::ops::Range<usize>| {
+                    query_input.slice(x_block_input(&x_batches, block))
+                };
                 for (index, block) in blocks.iter().enumerate() {
                     let block_queries = &searched_queries[block.clone()];
-                    let x_next_queries = blocks
+                    let x_next = blocks
                         .get(index + 1)
-                        .map(|next| &searched_queries[next.clone()]);
-                    let block_input = seq_range::QueryInput::whole(block_queries);
+                        .map(|next| (&searched_queries[next.clone()], x_input(next)));
+                    let block_input = x_input(block);
                     let records_before = x_records.as_ref().map_or(0, Vec::len);
                     let x_first_query =
                         u32::try_from(block.start).expect("a query index of the call fits q_idx");
@@ -7342,7 +7341,7 @@ fn search(
                             .map(|offset| offset as &mut (dyn FormatObserver + Send)),
                     };
                     let x_later_blocks = blocks.len() - index - 1;
-                    x_ahead.run_block(x_next_queries, x_later_blocks, |x_block| {
+                    x_ahead.run_block(x_next, x_later_blocks, |x_block| {
                         run_resolved_in_pool(
                             args.clone(),
                             block_queries,

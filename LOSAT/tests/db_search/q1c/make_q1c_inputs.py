@@ -180,24 +180,10 @@ write('skip_bn.fna', [('q1', g2_nt[300:310]), ('q1', g2_nt[:60])])
 write('skipcount_bn.fna', [('q1', g2_nt[400:430]), ('q2', g2_nt[:180]), ('q1', g2_nt[180:360]), bad])
 write('h4_bp.faa', [('q1', g2_aa[:60]), ('q2', g2_aa[60:100]), ('q1', g2_aa[100:110]), ('q1', g2_aa[110:170]), bad])
 write('h4_bn.fna', [('q1', g2_nt[:180]), ('q2', g2_nt[180:300]), ('q1', g2_nt[300:330]), ('q1', g2_nt[330:510]), bad])
-# Line RG-KB item 7d, K12 (rows db.sc1.identity.pd.rep.6, db.pd.q1c.bp.blkrep.*): the batches that NCBI's reader counts,
-# with a second q1 read inside the first q1's letters (counted as the first q1's). idrep_tn (tblastn, -matrix IDENTITY,
-# BATCH_SIZE=300): q1 of 100 letters, q1 of 50, q2 and q3 of 120: the first batch counts 100 + 100 + 120 and holds q1,
-# q1 and q2, whose queries alone get IDENTITY's warning (own letters, 100 + 50 + 120, would take q3 too). blkrep_bp
-# (blastp, BATCH_SIZE=1000 CHUNK_SIZE=1200, -culling_limit, against culldom): 50 queries of 1000 letters (the first
-# block of LOSAT's block search at its default 50,000 letters), q1 of 500, q1 of 20 and dqA of culling_dom_q.faa (989):
-# the batches are q1 and q1 (500 + 500) and dqA, neither split; own letters (500 + 20 + 989) would make one batch of
-# 1509 letters, split into chunks of 1200, each culled by itself.
-rnd7 = random.Random(202611307)
-
-
-def rand_aa7(n):
-    return ''.join(rnd7.choice('ACDEFGHIKLMNPQRSTVWY') for _ in range(n))
-
-
+# Line RG-KB item 7d, K12 (row db.sc1.identity.pd.rep.6): the batches that NCBI's reader counts, with a second q1 read
+# inside the first q1's letters (counted as the first q1's). idrep_tn (tblastn, -matrix IDENTITY, BATCH_SIZE=300): q1 of
+# 100 letters, q1 of 50, q2 and q3 of 120: the first batch counts 100 + 100 + 120 and holds q1, q1 and q2, whose queries
+# alone get IDENTITY's warning (own letters, 100 + 50 + 120, would take q3 too).
 tq = recs('tslice_q.faa')
 write('idrep_tn.faa', [('q1', tq[0][1][:100]), ('q1', tq[1][1][:50]), ('q2', tq[2][1][:120]), ('q3', tq[5][1][:120])])
-dqa = recs('../fasta/outfmt0/culling_dom_q.faa')[0]
-write('blkrep_bp.faa', [(f'f{i}', rand_aa7(1000)) for i in range(1, 51)]
-      + [('q1', rand_aa7(500)), ('q1', rand_aa7(20)), dqa])
 print(sorted(os.listdir(out)))

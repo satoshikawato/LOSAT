@@ -3804,6 +3804,30 @@ fn unreadable_batch_error(
     }
 }
 
+/// The batch's records join the run's scopes (`QueryScopes::add_batch`, `start` its first searched
+/// query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
+/// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
+/// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
+/// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
+fn add_batch_to_scopes(
+    query_scopes: &std::cell::RefCell<Option<QueryScopes>>,
+    records: &[FastaRecord],
+    skipped: &[bool],
+    start: usize,
+    export: bool,
+) -> (Option<anyhow::Error>, bool) {
+    let mut scopes = query_scopes.borrow_mut();
+    let Some(scopes) = scopes.as_mut() else {
+        return (None, false);
+    };
+    let refusal = scopes.add_batch(records, skipped, start).err();
+    let viewed = export
+        && refusal
+            .as_ref()
+            .is_some_and(|refusal| scopes.view_failing_batch(refusal).is_some());
+    (refusal, viewed)
+}
+
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
@@ -4077,28 +4101,13 @@ fn run_batch_loop(
         // the search: after the reports of the batches before (for the first batch, the prologs)
         // and the messages of the batch's records. (Round 4 refused after the search, and wrote the
         // batch's request.)
-        let mut scope_refusal = None;
-        if let Some(scopes) = query_scopes.borrow_mut().as_mut() {
-            if let Err(refusal) = scopes.add_batch(
-                &query_runs.input_records[input_start..input_end],
-                &input.skipped[input_start..input_end],
-                start,
-            ) {
-                scope_refusal = Some(refusal);
-            }
-        }
-        // With `-export_search_strategy`, a refused batch whose set-up NCBI fails after its request
-        // (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views below
-        // hold them and the request is written; the set-up's error comes below
-        // (`refused_batch_error`).
-        let viewed = args.strategy.is_some()
-            && scope_refusal.as_ref().is_some_and(|refusal| {
-                query_scopes
-                    .borrow_mut()
-                    .as_mut()
-                    .and_then(|scopes| scopes.view_failing_batch(refusal))
-                    .is_some()
-            });
+        let (mut scope_refusal, viewed) = add_batch_to_scopes(
+            query_scopes,
+            &query_runs.input_records[input_start..input_end],
+            &input.skipped[input_start..input_end],
+            start,
+            args.strategy.is_some(),
+        );
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
         // reads past its earlier record (`BatchReports::note_past_first`).
         let past_first = reports.note_past_first(start..end);

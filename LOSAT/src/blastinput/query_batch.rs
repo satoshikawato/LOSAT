@@ -2569,6 +2569,18 @@ impl QueryBatches {
         self.stop = Some((warnings, error));
     }
 
+    /// The searched queries before this one that IDENTITY's reset of the composition mode warns
+    /// (`reset`): the first batch's (`searched_done` with one batch or none), as NCBI resets the
+    /// options that every batch reuses at the first batch; none without the reset.
+    pub(crate) fn identity_warned(&self, reset: bool) -> usize {
+        if !reset {
+            return 0;
+        }
+        self.starts
+            .get(1)
+            .map_or(self.searched_done, |&(_, searched)| searched)
+    }
+
     /// The searched queries of the batch of the searched query `query`.
     pub(crate) fn searched_span(&self, query: usize) -> std::ops::Range<usize> {
         let after = self

@@ -1153,37 +1153,21 @@ pub(super) fn print_object(
     // Seq-align as the archive holds it (`prefetch_reads`), then the loads of their subjects.
     // One of NCBI's exceptions there ends the reads: NCBI posts its warning and loads nothing
     // (the rows load their subjects).
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match prefetch_limit {
-        None | Some(i32::MAX) => true,
-        Some(0) => false,
-        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-    };
-    let prefetched =
-        prefetches && prefetch_reads(sets, alignments, super::refusals::TABULAR_FORMATS)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
-            }
-        }
-    }
-    let prefetched_subjects = subjects.sources.len();
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    if prefetched {
-        prefetch_maps(
+    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetched = prefetches
+        && prefetch_object(
             sets,
             alignments,
             &mut subjects,
             inputs,
             &scope,
-            &mut made,
+            Some(&mut made),
             super::refusals::TABULAR_FORMATS,
         )?;
-    }
+    let prefetched_subjects = subjects.sources.len();
     let length_throws = made.length_throws(&subjects.sources, &scope);
 
     // The queries' reports as NCBI makes them, read before any byte (every refusal comes
@@ -2374,6 +2358,91 @@ impl MadeMaps {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:725-760
+/// Whether `BlastFormatter_PreFetchSequenceData` reads the object's Seq-aligns (`s_PreFetchSeqs`):
+/// unless `PRE_FETCH_SEQS_LIMIT` (`limit`, `None` unset) is 0 or below the count of the
+/// Seq-aligns of `sets` (`INT_MAX` always loads).
+pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
+    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
+    match limit {
+        None | Some(i32::MAX) => true,
+        Some(0) => false,
+        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 760-786
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1137
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3320-3330
+// NCBI reference (598d8ae6): c++/include/objmgr/tse_handle.hpp:452-456
+/// The prefetch of an object that `prefetches` reads (the one owner for the tabular, pairwise and
+/// structured reports): the ids and ranges of every Seq-align as the archive holds it
+/// (`prefetch_reads`), then `LoadSequencesToScope`, whose delta takes the length of each subject
+/// of a range flipped for a minus query row over a plus subject row: for an id that no Bioseq of
+/// an object without a database holds (`ScopeBioseqs::holds_none`) the handle is null and
+/// `GetBioseqLength` throws, before any map. One of NCBI's exceptions there ends the prefetch:
+/// NCBI posts its warning and loads nothing (`Ok(false)`; the rows load their subjects).
+/// Otherwise the subjects of the Seq-aligns are indexed in their order (an unheld id has none)
+/// and, where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the
+/// formats `formats`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prefetch_object<'db, 'r>(
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    subjects: &mut Subjects<'db>,
+    inputs: &ObjectInputs<'db>,
+    scope: &ScopeBioseqs<'_, 'r>,
+    made: Option<&mut MadeMaps>,
+    formats: &'static str,
+) -> Result<bool> {
+    if !prefetch_reads(sets, alignments, formats)? {
+        return Ok(false);
+    }
+    let unheld = |id: &ParsedSeqId| inputs.database.is_none() && scope.holds_none(id);
+    for set in sets {
+        for align in read_set(&alignments[set.clone()], false) {
+            let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+            if unheld(id) && prefetch_flipped(&align, formats)? {
+                return Ok(false);
+            }
+        }
+    }
+    for set in sets {
+        for &align in &alignments[set.clone()] {
+            let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
+            if !unheld(id) {
+                subjects.index_of(inputs, scope, id)?;
+            }
+        }
+    }
+    if let Some(made) = made {
+        prefetch_maps(sets, alignments, subjects, inputs, scope, made, formats)?;
+    }
+    Ok(true)
+}
+
+/// A Seq-align read's stop in the prefetch, a form LOSAT does not read refused in `formats`.
+fn prefetch_read_stop(stop: ReadStop, formats: &'static str) -> anyhow::Error {
+    match stop {
+        ReadStop::Stop(stop) => super::archive::stop_error(stop),
+        ReadStop::Unsupported(what) => refused_in(formats, what),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:675-685
+/// Whether `s_ExtractSeqidsAndRanges` flips the subject range of `align`: a minus query row over
+/// a plus subject row (`GetSeqStrand`; a Std-seg Seq-align's of its first Std-seg, `std_strand`;
+/// a Dense-seg's as the tabular formats read it, `ReadAlign::dense_seg`).
+fn prefetch_flipped(align: &ReadAlign<'_>, formats: &'static str) -> Result<bool> {
+    let read_stop = |stop| prefetch_read_stop(stop, formats);
+    Ok(if align.variant() == "std" {
+        align.std_strand(0).map_err(read_stop)? == Strand::Minus
+            && align.std_strand(1).map_err(read_stop)? == Strand::Plus
+    } else {
+        align.dense_seg(false).map_err(read_stop)?.strands == [Strand::Minus, Strand::Plus]
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
@@ -2421,32 +2490,23 @@ pub(super) fn prefetch_maps<'db, 'r>(
             ),
         )
     };
-    let read_stop = |stop: ReadStop| match stop {
-        ReadStop::Stop(stop) => super::archive::stop_error(stop),
-        ReadStop::Unsupported(what) => refused_in(formats, what),
-    };
+    let read_stop = |stop: ReadStop| prefetch_read_stop(stop, formats);
     // By Seq-align: its subject id, the subject's index (`None`: an id that no Bioseq holds),
     // the range, and whether the range is taken back from the subject's length.
     let mut entries: Vec<(&ParsedSeqId, Option<usize>, u32, u32, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
-            let (from, to, flipped) = if align.variant() == "std" {
+            let (from, to) = if align.variant() == "std" {
                 // `prefetch_reads` read this range without NCBI's exceptions.
-                let (from, to) = align.std_range(1).map_err(read_stop)?;
-                let strand = |row| align.std_strand(row).map_err(read_stop);
-                (
-                    from,
-                    to,
-                    strand(0)? == Strand::Minus && strand(1)? == Strand::Plus,
-                )
+                align.std_range(1).map_err(read_stop)?
             } else {
                 let ds = align.dense_seg(false).map_err(read_stop)?;
-                let (from, to) = subject_range(&align, &ds).ok_or_else(|| {
+                subject_range(&align, &ds).ok_or_else(|| {
                     unread("a Seq-align whose subject row's range is not one interval")
-                })?;
-                (from, to, ds.strands == [Strand::Minus, Strand::Plus])
+                })?
             };
+            let flipped = prefetch_flipped(&align, formats)?;
             let s_idx = if inputs.database.is_none() && scope.holds_none(id) {
                 None
             } else {
@@ -2472,12 +2532,9 @@ pub(super) fn prefetch_maps<'db, 'r>(
     let mut resolved = None;
     let mut total = 0u64;
     for &(_, s_idx, from, to, flipped) in &entries {
+        // (A flipped range of an id that no Bioseq holds ended the prefetch before any map,
+        // `prefetch_object`.)
         let Some(s_idx) = s_idx else {
-            if flipped {
-                return Err(unread(
-                    "a minus query row over a plus row of a subject id that no Bioseq holds",
-                ));
-            }
             resolved.get_or_insert(intervals.len());
             total += u64::from(to - from) + 1;
             continue;

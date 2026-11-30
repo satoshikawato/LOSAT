@@ -26,7 +26,7 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
+    formatter_matrix, prefetch_object, prefetches, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
     BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
     SubjectSource, Subjects,
 };
@@ -221,22 +221,21 @@ pub(super) fn print_object(
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match &prefetch_limit {
-        Ok(None) | Ok(Some(i32::MAX)) => true,
-        Ok(Some(0)) => false,
-        Ok(Some(limit)) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(*limit),
-        Err(_) => false,
-    };
-    let prefetched = prefetches && prefetch_reads(sets, alignments, PAIRWISE_FORMATS)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
-            }
-        }
-    }
+    // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
+    // `read_bioseq_map`.)
+    let prefetches = prefetch_limit
+        .as_ref()
+        .is_ok_and(|limit| prefetches(*limit, sets));
+    let prefetched = prefetches
+        && prefetch_object(
+            sets,
+            alignments,
+            &mut subjects,
+            inputs,
+            &scope,
+            None,
+            PAIRWISE_FORMATS,
+        )?;
     let prefetched_subjects = subjects.sources.len();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656

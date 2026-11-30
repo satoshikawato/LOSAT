@@ -25,7 +25,7 @@ use super::pairwise::{pairwise_covered, subject_range};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    prefetch_maps, prefetch_reads, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
+    prefetch_object, prefetches, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
     ObjectInputs, QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -677,40 +677,22 @@ impl Document {
         };
 
         let mut subjects = Subjects::default();
-        let seq_aligns: usize = sets.iter().map(Range::len).sum();
-        let prefetches = match prefetch_limit {
-            None | Some(i32::MAX) => true,
-            Some(0) => false,
-            Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-        };
-        let prefetched = prefetches && prefetch_reads(sets, alignments, STRUCTURED_FORMATS)?;
-        if prefetched {
-            for set in sets {
-                for &align in &alignments[set.clone()] {
-                    let id = seq_align_id(align, 1).map_err(stop_error)?;
-                    if inputs.database.is_none() && scope.holds_none(id) {
-                        continue;
-                    }
-                    subjects.index_of(&inputs, &scope, id)?;
-                }
-            }
-        }
-        let prefetched_subjects = subjects.sources.len();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
         // (`hit_subject`): the prefetch's, then those of each HSP's rows
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
-        if prefetched {
-            prefetch_maps(
+        let prefetches = prefetches(prefetch_limit, sets);
+        let prefetched = prefetches
+            && prefetch_object(
                 sets,
                 alignments,
                 &mut subjects,
                 &inputs,
                 &scope,
-                &mut made,
+                Some(&mut made),
                 STRUCTURED_FORMATS,
             )?;
-        }
+        let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
         // The Seq-align subject ids that NCBI's scope of an object without a database gets no

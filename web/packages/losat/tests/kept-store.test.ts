@@ -440,6 +440,73 @@ describe("the kept bytes of a run's files", () => {
     expect(b.reads.length).toBe(1);
   });
 
+  it("stamps a use of a shared piece under the run's lock, after the thread's own bytes: the shared piece used last goes last, whichever thread used it", () => {
+    // The second review of R3b (nit B): A takes its own bytes without the lock, then those of its shared piece Z under the
+    // lock; meanwhile (inside A's put of its own bytes, standing for another thread) B uses Z, then its shared piece Y. Z,
+    // used last (by A), goes after Y once the run's shared pieces are full. With A's stamp taken before its own bytes, Z
+    // was taken as used before Y, and went first.
+    const size = 1_000_000;
+    const buffer = makeStore(3, false);
+    const [a, b, c] = [threadOf(buffer), threadOf(buffer), threadOf(buffer)];
+    a.get(0, size, 100_000, 100_100);
+    a.get(0, size, 100_100, 100_110);
+    b.get(1, size, 0, 10);
+    expect(a.reads).toEqual([
+      [0, 100_000, 100_100],
+      [0, 100_100, 100_100 + FIRST_AHEAD_BYTES],
+    ]);
+    expect(b.reads).toEqual([[1, 0, FIRST_AHEAD_BYTES]]);
+    // B's reads run where A holds no lock (in a store that no other thread shares, a held lock is an error).
+    const bytes = new Uint8Array(100);
+    let nested = false;
+    a.store.read(0, size, 100_050, 100_150, () => expect.unreachable('the bytes are kept'), (part, at) => {
+      bytes.set(part, at);
+      if (nested) return;
+      nested = true;
+      b.get(0, size, 100_200, 100_210);
+      b.get(1, size, 20, 30);
+    });
+    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, 100_050, 100_150)))).toBe(true);
+    expect(b.reads.length).toBe(1);
+    // C's reads ahead from file starts fill the run's shared pieces; its next lets go of the one used longest ago: Y (B's
+    // charge falls), not Z.
+    for (let file = 2; file < KEEP_PIECES; file++) c.get(file, size, 0, 10);
+    expect(c.store.sharedBytes).toBe(KEEP_PIECES * FIRST_AHEAD_BYTES);
+    c.get(KEEP_PIECES, size, 0, 10);
+    expect([a.store.chargedBytes, b.store.chargedBytes]).toEqual([100 + FIRST_AHEAD_BYTES, 0]);
+    b.get(0, size, 100_300, 100_310);
+    b.get(1, size, 40, 50);
+    expect(b.reads).toEqual([
+      [1, 0, FIRST_AHEAD_BYTES],
+      [1, 40, 50],
+    ]);
+  });
+
+  it("stamps a thread's own piece when it keeps it, after its read of the Blob: its shared piece that another thread used meanwhile goes first", () => {
+    // The second review of R3b (nit B), its keep: A keeps its own piece K after its read of the Blob, during which B uses
+    // A's shared piece Z. A's 65th piece lets go of Z, used before K, as A's own store did before WW4m (A used Z before K
+    // there). With the stamp of A's pass taken before its read of the Blob, K went.
+    const size = 1_000_000;
+    const [a, b] = threadsOf(2);
+    a!.get(0, size, 0, 10);
+    const bytes = readOf(a!.store, 1, size, 500_000, 500_010, (at, stop) => {
+      b!.get(0, size, 100, 110);
+      return bytesOf(1, at, stop);
+    });
+    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(1, 500_000, 500_010)))).toBe(true);
+    expect(b!.reads).toEqual([]);
+    // A's other pieces, each used after both: Z, K and 62 own pieces make 64.
+    for (let k = 0; k < KEEP_PIECES - 2; k++) a!.get(2, size, 100_000 + 1000 * k, 100_000 + 1000 * k + 10);
+    expect(a!.store.chargedBytes).toBe(FIRST_AHEAD_BYTES + 10 * (KEEP_PIECES - 1));
+    a!.get(2, size, 900_000, 900_010);
+    expect(a!.store.chargedBytes).toBe(10 * KEEP_PIECES);
+    a!.reads.length = 0;
+    a!.get(1, size, 500_000, 500_010);
+    expect(a!.reads).toEqual([]);
+    a!.get(0, size, 200, 210);
+    expect(a!.reads).toEqual([[0, 200, 210]]);
+  });
+
   for (const threads of [1, 2]) {
     const instance = threads === 1 ? 'the serial instance' : 'a run of 2 threads';
 

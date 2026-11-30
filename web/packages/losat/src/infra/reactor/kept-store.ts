@@ -40,8 +40,11 @@
 // blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no
 // other thread changes (review of R3, nit 3). The lock is taken where another thread let go of the piece (`forget`), or
 // where a shared piece made before it held some of its bytes when it was made: a read takes them from the piece made
-// first. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as being filled.
-// A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
+// first. Each use takes a stamp from the run's clock: the uses that the table records (a shared piece's, a new or kept
+// piece's) and the uses of own pieces under the lock take it while they hold the lock, so that the stamps of shared
+// pieces grow in the order in which the threads hold it; the bytes of own pieces taken without the lock take their own
+// stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for a shared piece, on a piece that
+// it reserved as being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
 // changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
 // its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and
 // reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports its
@@ -122,8 +125,8 @@ const SEQ = 4;
 const OWNER = 5;
 const PIECE_INTS = 8;
 // Then per block, the block after it in its piece or in the free chain, plus 1 (0: none).
-// The Float64 words: the store's clock of uses (a BigInt64 word that each pass of a read adds 1 to, `Atomics.add`, also
-// outside the lock) and count of pieces made, then each piece's start in its file, length, last use and when it was made
+// The Float64 words: the store's clock of uses (a BigInt64 word that a read adds 1 to, `Atomics.add`, under the lock and
+// for the bytes of own pieces that it takes without the lock, `KeptStore.stamp`) and count of pieces made, then each piece's start in its file, length, last use and when it was made
 // (the piece made first goes first among those last used together, as a list in order would).
 const CLOCK = 0;
 const BORN = 1;
@@ -361,14 +364,16 @@ export class KeptStore {
       let stop = 0;
       let ahead = 0;
       let keep = false;
-      const use = Number(Atomics.add(this.clock, 0, 1n)) + 1;
       // The thread's own pieces are its own arrays, which no other thread changes: the bytes that they keep are taken
       // without the lock (review of R3, nit 3) while the piece is still in the table (no other thread let go of it) and no
-      // shared piece made before it held its bytes (a read takes them from the piece made first).
+      // shared piece made before it held its bytes (a read takes them from the piece made first). Their use takes its own
+      // stamp, which only the thread's own pieces keep.
+      let ownUse = 0;
       while (at < end) {
         const own = this.ownAt(file, at);
         if (own === undefined || own.shadowed || Atomics.load(this.ints, this.piecesAt + own.piece * PIECE_INTS + SEQ) !== own.seq) break;
-        own.used = use;
+        if (ownUse === 0) ownUse = this.stamp();
+        own.used = ownUse;
         fromAhead = own.ahead;
         const until = Math.min(end, own.start + own.bytes.length);
         put(own.bytes.subarray(at - own.start, until - own.start), at - start);
@@ -377,6 +382,10 @@ export class KeptStore {
       if (at >= end) return;
       this.lock();
       try {
+        // The uses under the lock take a stamp taken under it: a stamp taken before the thread's own bytes (without the
+        // lock) would mark a shared piece that it uses after another thread's uses as used before them (second review of
+        // R3b, nit B).
+        const use = this.stamp();
         this.release();
         while (at < end) {
           const own = this.ownAt(file, at);
@@ -438,7 +447,7 @@ export class KeptStore {
         // However the read ended: the bytes go into the piece, or the piece is freed, and its waiters look again.
         if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       }
-      if (keep) this.keep(file, at, data, ahead, use);
+      if (keep) this.keep(file, at, data, ahead);
       put(data.subarray(0, end - at), at - start);
       return;
     }
@@ -463,10 +472,15 @@ export class KeptStore {
     this.wake(piece);
   }
 
-  /** Keeps the bytes `bytes` of the file from `start` that this thread's read took as its own piece, used at `use`. */
-  private keep(file: number, start: number, bytes: Uint8Array, ahead: number, use: number): void {
+  /**
+   * Keeps the bytes `bytes` of the file from `start` that this thread's read took as its own piece, used now: a stamp of
+   * the read's pass before its read of the Blob would mark it used before the uses of the thread's shared pieces by other
+   * threads meanwhile (second review of R3b, nit B), which a thread's own store before WW4m never saw.
+   */
+  private keep(file: number, start: number, bytes: Uint8Array, ahead: number): void {
     this.lock();
     try {
+      const use = this.stamp();
       this.release();
       if (!this.makeRoom(bytes.length, bytes.length)) return;
       let piece = this.ownFirst;
@@ -796,6 +810,11 @@ export class KeptStore {
   /** Wakes the threads that wait on the piece's word. */
   private wake(piece: number): void {
     if (this.shared) Atomics.notify(this.ints, this.piecesAt + piece * PIECE_INTS + SEQ);
+  }
+
+  /** The next stamp of the run's clock of uses: later than every stamp taken before by any thread of the run. */
+  private stamp(): number {
+    return Number(Atomics.add(this.clock, 0, 1n)) + 1;
   }
 
   /**

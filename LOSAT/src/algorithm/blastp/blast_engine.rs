@@ -5088,13 +5088,14 @@ fn open_search_database(
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:96-171
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:243,254
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:325
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-152
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+            // psiblast and deltablast (`CPsiBlast` with the run's threads) have no split by
+            // queries: their search is multithreaded at more than one thread.
             let mt_stop = if rps {
                 false
-            } else if matches!(
-                args.app,
-                crate::algorithm::blastp::args::BlastpApp::Psiblast
-            ) {
+            } else if args.app.is_psi() {
                 crate::algorithm::common::database::ncbi_effective_threads(resolved.num_threads) > 1
             } else {
                 let max_db = if resolved.word_size > 4 {
@@ -6340,6 +6341,11 @@ fn psiblast_stop_at_invalid_query(
     let query_length = searched_queries[searched_start].seq().len();
     let error = match protein_query_split_sizes(10000) {
         _ if split_stop.is_some() => split_stop.expect("the chunks' stop"),
+        // PHI-BLAST's first round is `CLocalBlast`'s (psiblast_app.cpp:251-255), the others
+        // `CPsiBlast`'s.
+        _ if read_stop && args.phi.is_some() => read_failure
+            .expect("the first read's failure")
+            .local_blast_error(args.app.name()),
         _ if read_stop => read_failure
             .expect("the first read's failure")
             .error(args.app.name()),

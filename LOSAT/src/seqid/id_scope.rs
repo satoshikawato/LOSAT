@@ -16,9 +16,10 @@ use std::sync::Mutex;
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use super::relation::SeqIdKeys;
+
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
-use super::relation::IdKeys;
 pub(crate) use super::relation::{
     kind_keys, match_form, name_keys, scope_finds, version_key, version_keys, weak_keys,
     ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
@@ -91,7 +92,7 @@ struct Records {
     /// BLASTX's, whose reader takes none, and a record whose id is generated or local `Subject_N`,
     /// which the reports show another way.
     ids: [HashMap<u64, Option<RecordMark>>; 2],
-    /// The keys that the subjects' `pir` or `prf` accessions alone find (`IdKeys::finds_only_name`),
+    /// The keys that the subjects' `pir` or `prf` accessions alone find (`SeqIdKeys::finds_only_name`),
     /// for a query read after them (`pssm_search` reads the subjects first). The other `weak_keys`
     /// need no set: they are other kinds of `version_keys` and `name_keys`, which `add_record` asks
     /// of `ids` either way.
@@ -143,7 +144,7 @@ impl IdScope {
             keys.clear();
             scope_keys(id, &mut keys);
             let found = keys.iter().find_map(|key| other.get(key));
-            let id_keys = IdKeys::of(id);
+            let id_keys = SeqIdKeys::of(id);
             kinds.clear();
             let only_name = id_keys.kinds(&mut kinds);
             let finds = if query {

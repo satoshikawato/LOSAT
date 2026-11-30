@@ -38,7 +38,7 @@ const VERSION_KIND: &[u8] = b"version kind";
 
 /// The keys of the part `part` (in upper case) of a text Seq-id under the label `label`
 /// (`NAME_KIND`, `VERSION_KIND`): of its kind `kind`, and of the other kind. The label and the
-/// part are hashed once for both (each key is `part_key`'s).
+/// part are hashed once for both.
 fn part_keys(label: &[u8], part: &[u8], kind: bool) -> (u64, u64) {
     let mut own = DefaultHasher::new();
     (label, part).hash(&mut own);
@@ -46,13 +46,6 @@ fn part_keys(label: &[u8], part: &[u8], kind: bool) -> (u64, u64) {
     kind.hash(&mut own);
     (!kind).hash(&mut other);
     (own.finish(), other.finish())
-}
-
-/// One key of `part_keys`: of the kind `kind`.
-fn part_key(label: &[u8], part: &[u8], kind: bool) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (label, part, kind).hash(&mut hasher);
-    hasher.finish()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
@@ -79,19 +72,20 @@ fn part_key(label: &[u8], part: &[u8], kind: bool) -> u64 {
 /// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
 /// for `pir||ABCD`.
 pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    IdKeys::of(id).weak(keys);
+    SeqIdKeys::for_weak(id).weak(keys);
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    IdKeys::of(id).kinds(keys);
+    SeqIdKeys::of(id).kinds(keys);
 }
 
 /// The keys of the Seq-id `id` by which the scope relates it to the ids of other sequences, each
 /// built once: its `version_keys` and `name_keys`, and from them its `kind_keys` and `weak_keys`
-/// (`id_scope::IdScope::add_record` asks all of them of each id it reads).
+/// (`id_scope::IdScope::add_record` asks `kinds` and `finds_only_name` of each id it reads, and
+/// `kind_keys` and `weak_keys` ask one each).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct IdKeys<'i> {
+pub(crate) struct SeqIdKeys<'i> {
     id: &'i ParsedSeqId,
     /// `version_keys(id)`.
     pub(crate) versions: Option<(u64, u64)>,
@@ -99,7 +93,22 @@ pub(crate) struct IdKeys<'i> {
     pub(crate) names: Option<(u64, u64)>,
 }
 
-impl<'i> IdKeys<'i> {
+impl<'i> SeqIdKeys<'i> {
+    /// The keys of `id` for `weak` alone (`weak_keys`): `versions` is left out (`None`) where
+    /// `weak` does not read it, for an id that has a version or is not a text Seq-id.
+    fn for_weak(id: &'i ParsedSeqId) -> Self {
+        let versions = id
+            .textseq()
+            .is_some_and(|text| text.version.is_none())
+            .then(|| version_keys(id))
+            .flatten();
+        Self {
+            id,
+            versions,
+            names: name_keys(id),
+        }
+    }
+
     /// The keys of `id`.
     pub(crate) fn of(id: &'i ParsedSeqId) -> Self {
         Self {
@@ -179,14 +188,7 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
-    let text = id.textseq()?;
-    let mut buf = [0; KEY_PART];
-    let accession = upper_part(text.accession.as_ref()?, &mut buf);
-    Some(part_key(
-        VERSION_KIND,
-        &accession,
-        text.version.is_some() == own,
-    ))
+    version_keys(id).map(|(own_kind, other_kind)| if own { own_kind } else { other_kind })
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156

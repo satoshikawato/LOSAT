@@ -267,8 +267,11 @@ test('a record that is both a query and a subject and has masks: outfmt 0 is the
     const cli = nativeRun(words, record, record, format, firstNames);
     expect(cli.status, `-outfmt ${format}: ${cli.stderr}`).toBe(0);
     expect(first.outputs[format].equals(cli.stdout), `run 1, -outfmt ${format}`).toBe(true);
+    // The warnings are those of the run's own format (-outfmt 6).
+    if (format === 6) expect(first.warnings, 'run 1: the warnings of -outfmt 6').toBe(cli.stderr.toString('utf8'));
   }
   const cli = nativeRun(words, record, record, 0, secondNames);
   expect(cli.status, `run 2: ${cli.stderr}`).toBe(0);
   expect(second.outputs[0].equals(cli.stdout), 'run 2, outfmt 0').toBe(true);
+  expect(second.warnings, 'run 2: the warnings of outfmt 0').toBe(cli.stderr.toString('utf8'));
 });

@@ -19,6 +19,7 @@ use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, Subj
 use crate::report::sam::{
     database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
 };
+use crate::report::shown_bioseq::FoundBioseq;
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
 pub(crate) struct SubjectLengths<'a> {
@@ -28,20 +29,26 @@ pub(crate) struct SubjectLengths<'a> {
     pub whole: &'a dyn Fn(usize) -> usize,
 }
 
+/// The query Bioseq that NCBI's scope finds for a reported database sequence, by the call's query
+/// and the subject's rank (`report::query_bioseq::FoundFrom::of`; none for a subject set).
+pub(crate) type FoundOf<'a, 's> = &'a dyn Fn(usize, usize) -> Option<&'s FoundBioseq>;
+
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
 /// `queries_before` is the number of queries earlier calls added (a query's reference key);
 /// `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all its HSPs (one
-/// record per subject).
+/// record per subject). A subject whose Bioseq the scope of the query finds as a query (`found`,
+/// line RG item X7-2b) is that query's Bioseq: its SAM id (`ParsedSubject::sam_id` of its
+/// record), its length (`@SQ LN:` and the clips) and, with `SQ`, its letters.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_blastn_sam(
+pub(crate) fn add_blastn_sam<'s>(
     document: &mut SamDocument,
     ungapped: bool,
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     queries_before: usize,
-    subjects: SubjectNames<'_>,
+    subjects: SubjectNames<'s>,
     subject_placements: &Placements,
-    lengths: &SubjectLengths<'_>,
+    (lengths, found): (&SubjectLengths<'_>, FoundOf<'_, 's>),
     letters: &mut dyn SamLetters,
 ) -> Result<()> {
     let run = RunRecord {
@@ -52,18 +59,21 @@ pub(crate) fn add_blastn_sam(
     };
     let mut sam_subjects: Vec<SamSequence<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
+    let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
         };
         sam_subjects.clear();
         hsp_records.clear();
+        found_subjects.clear();
         for hsp_list in &hit_list.hsplist_array {
             if hsp_list.hsps.is_empty() {
                 continue;
             }
             let s_idx = hsp_list.hsps[0].s_idx as usize;
             let subject = sam_subjects.len() as u32;
+            let seen = found(q_idx, s_idx);
             let (id, offset, key) = match subjects {
                 SubjectNames::Records(records) => (
                     fasta_sam_id(&records[s_idx]),
@@ -79,7 +89,10 @@ pub(crate) fn add_blastn_sam(
                     ..
                 } => (
                     database_sam_id(
-                        parsed.get(s_idx).and_then(Option::as_deref),
+                        match seen {
+                            Some(bioseq) => Some(&*bioseq.record),
+                            None => parsed.get(s_idx).and_then(Option::as_deref),
+                        },
                         oids,
                         ordinals[s_idx],
                     ),
@@ -87,16 +100,23 @@ pub(crate) fn add_blastn_sam(
                     u64::from(ordinals[s_idx]),
                 ),
             };
+            let (searched_length, length) = match seen {
+                Some(bioseq) => {
+                    found_subjects.push((s_idx, bioseq));
+                    (bioseq.length(), bioseq.length())
+                }
+                None => ((lengths.searched)(s_idx), (lengths.whole)(s_idx)),
+            };
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id,
-                    searched_length: (lengths.searched)(s_idx) as i32,
+                    searched_length: searched_length as i32,
                     offset,
                     use_this_seqid: &[],
                 }),
                 key,
                 index: s_idx,
-                length: (lengths.whole)(s_idx) as i32,
+                length: length as i32,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -133,9 +153,50 @@ pub(crate) fn add_blastn_sam(
                 .placements
                 .length(q_idx, query_record.searched_length as usize) as i32,
         };
-        document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
+        if found_subjects.is_empty() {
+            document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
+        } else {
+            let mut letters = FoundLetters {
+                letters: &mut *letters,
+                found: &found_subjects,
+            };
+            document.query(&run, &query, &sam_subjects, &hsp_records, &mut letters)?;
+        }
     }
     Ok(())
+}
+
+/// The letters of a query's SAM records where the scope finds a query for some of its subjects
+/// (`add_blastn_sam`): those subjects' are the found queries' (`FoundBioseq::letters`), the
+/// others' are `letters`'.
+struct FoundLetters<'l, 'f> {
+    letters: &'l mut dyn SamLetters,
+    /// By subject index: the Bioseq that the scope finds for it.
+    found: &'l [(usize, &'f FoundBioseq)],
+}
+
+impl SamLetters for FoundLetters<'_, '_> {
+    fn letters(
+        &mut self,
+        row: SamRow,
+        index: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        match self.found.iter().find(|(s_idx, _)| *s_idx == index) {
+            Some((_, bioseq)) if row == SamRow::Subject => {
+                // `from` and `to` lie within the found query's length (`SamDocument::query`).
+                let letters = bioseq
+                    .letters()
+                    .get(from..to)
+                    .context("a SAM record lies outside its found query's letters")?;
+                out.extend_from_slice(letters);
+                Ok(())
+            }
+            _ => self.letters.letters(row, index, from, to, out),
+        }
+    }
 }
 
 /// Where the letters of the subjects come from.

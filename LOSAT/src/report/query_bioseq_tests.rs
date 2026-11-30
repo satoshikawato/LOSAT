@@ -1216,8 +1216,9 @@ fn a_query_found_weakly_is_noted() {
     );
 }
 
-/// The writers of line RG item X7-2b: BLASTP's tables, organism report and Seq-annots write a
-/// found query's Bioseq; a pairwise or structured report, or another program, does not yet.
+/// The writers of line RG item X7-2b: BLASTP's and BLASTN's tables, organism report and
+/// Seq-annots, and BLASTN's SAM, write a found query's Bioseq; a pairwise or structured report,
+/// or another program, does not yet.
 #[test]
 fn the_writers_of_a_found_bioseq() {
     use crate::blastinput::app::Program;
@@ -1241,5 +1242,26 @@ fn the_writers_of_a_found_bioseq() {
     )
     .writes_found());
     assert!(!writers(Program::Blastp, vec![FoundWriter::Pairwise]).writes_found());
-    assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).writes_found());
+    assert!(writers(
+        Program::Blastn,
+        vec![
+            FoundWriter::Table(None),
+            FoundWriter::Sam {
+                target_letters: true
+            },
+            FoundWriter::Annots
+        ]
+    )
+    .writes_found());
+    assert!(!writers(
+        Program::Blastn,
+        vec![
+            FoundWriter::Sam {
+                target_letters: false
+            },
+            FoundWriter::Anchored
+        ]
+    )
+    .writes_found());
+    assert!(!writers(Program::Tblastx, vec![FoundWriter::Table(None)]).writes_found());
 }

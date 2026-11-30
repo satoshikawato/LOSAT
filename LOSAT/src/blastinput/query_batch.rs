@@ -702,6 +702,21 @@ impl<'a> BatchQueries<'a> {
         }
     }
 
+    /// These queries with the records of the scope's numbers (`GeneratedQueries::with_records`;
+    /// `Shown` unchanged: its holders' records come from the caller's `SeenRun::record`).
+    pub(crate) fn with_records(
+        self,
+        records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+        protein: bool,
+    ) -> Self {
+        match self {
+            BatchQueries::Generated(generated) => {
+                BatchQueries::Generated(generated.with_records(records, protein))
+            }
+            shown => shown,
+        }
+    }
+
     /// The result `checked` of the check of the batch's reported sequences against these queries
     /// (`report::query_bioseq::check`), as its caller gives it. A refusal of a sequence found by a
     /// generated id is held (`Ok(Some)`): the caller gives it after the batch's prefetch, whose

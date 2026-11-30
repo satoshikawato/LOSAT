@@ -459,10 +459,12 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
 /// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
-/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
-/// write the query's Bioseq ([`FoundWriters::writes_found`]).
+/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`; BLASTN's,
+/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`), so its
+/// reports write the query's Bioseq ([`FoundWriters::writes_found`]).
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
-    matches!(program, crate::blastinput::app::Program::Blastp)
+    use crate::blastinput::app::Program;
+    matches!(program, Program::Blastp | Program::Blastn)
 }
 
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
@@ -561,14 +563,17 @@ impl FoundWriters<'_> {
     /// 7, 10 and 20) and the organism report (outfmt 18) write the query's record, length and the
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
     /// archive the Seq-align id, in a program whose rows read the found query's letters
-    /// ([`rows_read_found`]). The pairwise, query-anchored and structured reports (X7-2c, X7-3)
-    /// and SAM keep LOSAT's refusal.
+    /// ([`rows_read_found`]), and SAM (BLASTN's) the query's SAM id, length and letters. The
+    /// pairwise, query-anchored and structured reports (X7-2c, X7-3) keep LOSAT's refusal.
     pub(crate) fn writes_found(&self) -> bool {
         rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
                 matches!(
                     writer,
-                    FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::Table(_)
+                    FoundWriter::Annots
+                        | FoundWriter::TaxReport
+                        | FoundWriter::Table(_)
+                        | FoundWriter::Sam { .. }
                 )
             })
     }

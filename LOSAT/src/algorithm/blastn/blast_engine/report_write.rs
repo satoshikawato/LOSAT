@@ -279,10 +279,15 @@ pub(super) fn write_sam(
                 report.queries_before,
                 subject_names_of(report),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|rank| lengths[rank],
-                    whole: &|rank| lengths[rank],
-                },
+                (
+                    &sam::SubjectLengths {
+                        searched: &|rank| lengths[rank],
+                        whole: &|rank| lengths[rank],
+                    },
+                    // The query Bioseqs that the scopes find for the reported sequences (line
+                    // RG item X7-2b).
+                    &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Database(&letters_of),
@@ -304,16 +309,19 @@ pub(super) fn write_sam(
                 report.queries_before,
                 SubjectNames::Records(report.subjects.records()),
                 report.ranges.subjects.placements,
-                &sam::SubjectLengths {
-                    searched: &|s_idx| report.subjects.len(s_idx),
-                    whole: &|s_idx| {
-                        report
-                            .ranges
-                            .subjects
-                            .placements
-                            .length(s_idx, report.subjects.len(s_idx))
+                (
+                    &sam::SubjectLengths {
+                        searched: &|s_idx| report.subjects.len(s_idx),
+                        whole: &|s_idx| {
+                            report
+                                .ranges
+                                .subjects
+                                .placements
+                                .length(s_idx, report.subjects.len(s_idx))
+                        },
                     },
-                },
+                    &|_, _| None,
+                ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
                     subjects: sam::SubjectSource::Records(whole_records),

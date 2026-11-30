@@ -6716,10 +6716,9 @@ fn search_cli(
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
-        found_queries: !args.parse_deflines
-            && database
-                .as_ref()
-                .is_some_and(database::BlastnDatabase::parsed_seqids),
+        found_queries: database
+            .as_ref()
+            .is_some_and(database::BlastnDatabase::parsed_seqids),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
@@ -9179,14 +9178,17 @@ fn run_in_pool(
             let searched = batch_records.searched();
             let record = |query: usize| {
                 // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
-                // so read the query length from `lengths` (set before the search).
+                // so read the query length from `lengths` (set before the search); its letters
+                // are kept where a report reads them (`x_query_drop::Rule::found_queries`). The
+                // check notes no own id under `-query_loc` (`SeenRun::shows`), whose searched
+                // records are cut.
                 let record = searched.get(query.checked_sub(start)?)?;
                 Some(crate::report::query_bioseq::QueryRecordRef {
                     believed: Some(record.believed()?),
                     local_id: &record.local_id,
                     title: &record.title,
                     length: *lengths.get(query)?,
-                    letters: &[],
+                    letters: record.seq(),
                 })
             };
             let writers = found_writers(&output_formats);
@@ -9247,11 +9249,27 @@ fn run_in_pool(
             let generated = || batch_scope(usize::MAX);
             let later = (xml && !matches!(queries, x_query_stream::Queries::Records { .. }))
                 .then(|| 1..query_input.input_lengths.len() + 1);
+            // The record of each number of that scope, whose Bioseq the reports write for a
+            // sequence that it finds (line RG item X7-2b, `GeneratedQueries::with_records`):
+            // whole under `-query_loc`, its length the input length, its letters where kept (as
+            // `found`).
+            let (scope_records, scope_first) = match &queries {
+                x_query_stream::Queries::Records { input, .. } if xml => (&input[..], 0),
+                _ => (input_records, input_start),
+            };
+            let found_record = |item: usize| {
+                let record = scope_records.get(item)?;
+                Some(crate::report::query_bioseq::QueryRecordRef {
+                    length: *query_input.input_lengths.get(scope_first + item)?,
+                    ..crate::report::query_bioseq::QueryRecordRef::of(record)
+                })
+            };
             let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
                 query_scopes.as_ref(),
                 &generated,
                 later,
-            );
+            )
+            .with_records(&found_record, false);
             let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 &titles,
                 batch_hit_lists

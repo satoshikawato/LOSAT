@@ -271,6 +271,33 @@ pub(crate) fn xml_rows_into(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+// `blastp::blast_engine::report_prep::HeldLetters`: the rows read the Bioseq that the scope
+// gives for the Seq-align id)
+/// `xml_rows_into` of an HSP of a reported sequence whose Bioseq NCBI's scope finds as a query
+/// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
+/// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
+/// character, `context_rows_into`).
+pub(crate) fn found_rows_into(
+    hsp: &BlastnHsp,
+    queries: QueryRecords<'_>,
+    found: &[u8],
+    query_row: &mut Vec<u8>,
+    subject_row: &mut Vec<u8>,
+) -> Result<()> {
+    let query = queries
+        .record(hsp.q_idx as usize)
+        .context("BLASTN HSP of an unknown query")?;
+    displayed_rows_into(
+        hsp,
+        query,
+        (found.len(), true),
+        |from, to| found.get(from..to).unwrap_or_default().to_vec(),
+        query_row,
+        subject_row,
+    )
+}
+
 /// What the displayed rows of an HSP read besides the HSP (`pairwise_hits`).
 pub(crate) struct Rows<'a> {
     queries: QueryRecords<'a>,

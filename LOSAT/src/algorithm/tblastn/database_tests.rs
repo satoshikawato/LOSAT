@@ -363,3 +363,18 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
     }
     std::fs::remove_dir_all(&cwd).unwrap();
 }
+
+// The run's prefetch answers each batch and the run at its own limit, which the run reads once
+// (`RunPrefetch::off`, `RunPrefetch::prefetches_subjects`; review 5 of line RG-KB item 9b-2,
+// R5a-N1), not at the environment's: a positive limit other than `INT_MAX` turns off the
+// prefetch of a batch of more Seq-aligns, the limit 0 that of every batch, and the pairwise
+// report (no format) prefetches at any limit.
+#[test]
+fn the_run_prefetch_answers_at_its_own_limit() {
+    let unset = RunPrefetch::at(&[], None);
+    assert!(!unset.off(0) && !unset.off(usize::MAX) && unset.prefetches_subjects());
+    let two = RunPrefetch::at(&[], Some(2));
+    assert!(!two.off(2) && two.off(3) && two.prefetches_subjects());
+    assert!(RunPrefetch::at(&[], Some(0)).off(0));
+    assert!(!RunPrefetch::at(&[], Some(i32::MAX)).off(usize::MAX));
+}

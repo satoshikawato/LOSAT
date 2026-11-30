@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 27] = [
+const REFUSED_ROWS: [RefusedRow; 29] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -826,6 +826,26 @@ const REFUSED_ROWS: [RefusedRow; 27] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a query location of a local or general id that the database holds",
+    },
+    // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
+    // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_display",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align past the Seq-aligns of the description table",
+    },
+    // A Disc-seg under `-sorthits 1` with more subjects than `-num_descriptions`: the sort's order
+    // decides whether NCBI's description table reads it (here it does: NCBI's error).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_sort_past_table",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Invalid input format for BLAST Archive.",
+        losat_err: "more subjects than -num_descriptions",
     },
 ];
 

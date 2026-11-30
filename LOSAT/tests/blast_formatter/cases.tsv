@@ -1015,3 +1015,37 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from pw0_disc on (line WQA item D43, ad-WQA-29, 2026-11-30): Seq-aligns of discontinuous segments (Disc-seg). NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under unshare -cn, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mkdisc.py: in/disc.asn is in/bn.asn with its Seq-align the one part of a Disc-seg that carries the same scores; in/disc_two.asn, in/bn.asn with one Disc-seg of two parts of its Seq-align (query letters 11-50 and 61-100) and no hsp_percent_coverage; in/disc_after.asn, in/bn.asn with its Seq-align, then the Disc-seg of in/disc.asn; in/disc_q2.asn, in/db.asn with the first Seq-align of its second query in a Disc-seg as in in/disc.asn. NCBI's GetDenseg() throws on a Disc-seg (an invalid archive): a tabular report ends at the row whose fields need the alignment's counts, a pairwise or query-anchored one after the Query= lines of the query whose description table, or sort of -sorthits or -sorthsps, reads it. refused_pw_disc_display (only NCBI's alignment display reads the Disc-seg) and refused_pw_disc_sort_past_table (a sort, and more subjects than -num_descriptions) are LOSAT's refusals; NCBI's bytes stay in ncbi/.
+pw0_disc	-archive in/disc.asn
+qa1_disc	-archive in/disc.asn -outfmt 1
+qa2_disc	-archive in/disc.asn -outfmt 2
+qa3_disc	-archive in/disc.asn -outfmt 3
+qa4_disc	-archive in/disc.asn -outfmt 4
+of6_disc	-archive in/disc.asn -outfmt 6
+of7_disc	-archive in/disc.asn -outfmt 7
+of10_disc	-archive in/disc.asn -outfmt 10
+of20_disc	-archive in/disc.asn -outfmt 20
+of6_disc_fields	-archive in/disc.asn -outfmt '6 qseqid sseqid evalue bitscore score qcovhsp'
+of7_disc_fields	-archive in/disc.asn -outfmt '7 qseqid sseqid evalue bitscore'
+of10_disc_fields	-archive in/disc.asn -outfmt '10 qseqid sseqid evalue qlen slen stitle'
+of20_disc_fields	-archive in/disc.asn -outfmt '20 qseqid sseqid evalue'
+of6_disc_qcovs	-archive in/disc.asn -outfmt '6 qseqid sseqid qcovs'
+of6_disc_qcovus	-archive in/disc.asn -outfmt '6 qseqid sseqid qcovus'
+of6_disc_two	-archive in/disc_two.asn -outfmt 6
+of6_disc_two_qcovhsp	-archive in/disc_two.asn -outfmt '6 qseqid sseqid qcovhsp evalue'
+pw0_disc_two	-archive in/disc_two.asn
+of6_disc_after	-archive in/disc_after.asn -outfmt 6
+of7_disc_after	-archive in/disc_after.asn -outfmt 7
+pw0_disc_after	-archive in/disc_after.asn
+qa3_disc_after	-archive in/disc_after.asn -outfmt 3
+of6_disc_q2	-archive in/disc_q2.asn -outfmt 6
+of7_disc_q2	-archive in/disc_q2.asn -outfmt 7
+of20_disc_q2	-archive in/disc_q2.asn -outfmt 20
+pw0_disc_q2	-archive in/disc_q2.asn
+qa1_disc_q2	-archive in/disc_q2.asn -outfmt 1
+pw0_disc_sorthits1	-archive in/disc.asn -sorthits 1
+pw0_disc_sorthsps1	-archive in/disc.asn -sorthsps 1
+pw0_disc_q2_sorthits3	-archive in/disc_q2.asn -sorthits 3
+pw0_disc_q2_sorthsps2	-archive in/disc_q2.asn -sorthsps 2
+refused_pw_disc_display	-archive in/disc.asn -num_descriptions 0
+refused_pw_disc_sort_past_table	-archive in/disc_q2.asn -sorthits 1 -num_descriptions 1

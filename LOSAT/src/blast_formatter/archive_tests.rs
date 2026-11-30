@@ -492,8 +492,8 @@ fn a_tabular_row_of_discontinuous_segments_throws_where_the_counts_open() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1145, 1518-1531
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
 // Discontinuous segments that the description table reads end the report after the query's
-// `Query=` lines (`GetAlignmentLength`'s `GetDenseg()`); those that only the alignments'
-// display reads, or that the sort reads, are refused.
+// `Query=` lines (`GetAlignmentLength`'s `GetDenseg()`), also under a sort when the table reads
+// every run; those that only the alignments' display reads are refused.
 #[test]
 fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
     let dense = dense_at(0, 100, 120);
@@ -519,8 +519,21 @@ fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
         }
     }
     let one = bn_with(std::slice::from_ref(&disc));
-    for words in [["-num_descriptions", "0"], ["-sorthits", "1"]] {
-        let (status, out, err) = run_on(&one, &[&words[..], &["-outfmt", "0"]].concat());
+    // A sort reads every Seq-align first and the table then reads every run: the same end.
+    let unsorted = run_on(&one, &["-outfmt", "0"]);
+    for words in [["-sorthits", "1"], ["-sorthsps", "1"], ["-sorthits", "3"]] {
+        assert_eq!(
+            run_on(&one, &[&words[..], &["-outfmt", "0"]].concat()),
+            unsorted,
+            "{words:?}"
+        );
+    }
+    // Only the alignments' display reads it (with a sort: the order would decide).
+    for words in [
+        &["-num_descriptions", "0"][..],
+        &["-num_descriptions", "0", "-sorthits", "1"][..],
+    ] {
+        let (status, out, err) = run_on(&one, &[words, &["-outfmt", "0"]].concat());
         assert_eq!((status, out.as_slice()), (1, &b""[..]), "{words:?}");
         assert!(err.contains("a discontinuous Seq-align"), "{err}");
     }

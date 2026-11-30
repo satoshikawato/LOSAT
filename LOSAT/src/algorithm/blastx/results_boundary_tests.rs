@@ -200,3 +200,27 @@ fn filled_to_cutoff_counts_the_entries_at_or_below_it() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:88-99
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:252-275
+// A NaN e-value is neither at or below the cutoff nor below the worst one, and against the full
+// heap's worst entry it compares as neither better nor worse (the C comparison gives 0): the
+// scores decide, then the subjects.
+#[test]
+fn a_nan_evalue_is_ordered_by_score_then_subject_against_the_worst_entry() {
+    let mut heap = CompoHeap::new(1);
+    heap.insert(HeapEntry {
+        list: HspList {
+            query_index: 0,
+            oid: 5,
+            hsps: Vec::new(),
+            best_evalue: 0.1,
+        },
+        best_score: 100,
+    });
+    assert!(heap.would_insert(f64::NAN, 101, 5));
+    assert!(!heap.would_insert(f64::NAN, 99, 5));
+    assert!(heap.would_insert(f64::NAN, 100, 6));
+    assert!(!heap.would_insert(f64::NAN, 100, 5));
+    assert!(!heap.would_insert(f64::NAN, 100, 4));
+}

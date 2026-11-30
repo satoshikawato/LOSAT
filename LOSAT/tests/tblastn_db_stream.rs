@@ -231,6 +231,11 @@ fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
 // valid context, so the sequence file is read by the first batch with one (as
 // `tblastn_db_search.rs` `the_sequence_file_is_read_by_the_first_batch_with_a_valid_context`).
+// tblastn_app.cpp:275-305,351: LOSAT's refusal of a sequence file shorter than its index says
+// comes where NCBI's read error of that batch would, after the reports of the batches before (for
+// the first batch, the outfmt 0 prolog) and the batch's reader messages, as TBLASTX's (line RG
+// series D, item tbn-unr-fold; before, the run stopped there without the reports of the batches
+// before), in outfmt 0, 6 and 7 at 1, 2 and 4 threads (5 and 11: rows db.tbnunr.*).
 #[test]
 fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
     let dir = temp_dir("unreadable");
@@ -251,14 +256,44 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
     let query = dir.join("xx.faa");
     std::fs::write(&query, both).unwrap();
     let env = [("BATCH_SIZE", "1")];
-    let one = tblastn(&query, &db, &[], 1, &env);
-    assert_ne!(one.0, Some(0), "{}", one.2);
-    assert!(one.2.contains("passes the end of the file"), "{}", one.2);
-    for threads in [2, 4] {
+    for outfmt in ["0", "6", "7"] {
+        let args = ["-outfmt", outfmt];
+        let one = tblastn(&query, &db, &args, 1, &env);
+        assert_eq!(one.0, Some(1), "outfmt {outfmt}: {}", one.2);
+        // The first batch's warning (no valid context), then the refusal.
+        let lines: Vec<&str> = one.2.lines().collect();
         assert!(
-            tblastn(&query, &db, &[], threads, &env) == one,
-            "{threads} threads"
+            lines.len() == 2
+                && lines[0].starts_with("Warning: [tblastn] Query_1 xx all X: ")
+                && lines[1].contains("passes the end of the file"),
+            "outfmt {outfmt}: {}",
+            one.2
         );
+        // The report of the first batch only (NCBI BLAST+ 2.17.0 writes no hit count for a query
+        // without a valid context), without the epilog; the two empty lines before the next
+        // `Query=` are the next batch's (blast_format.cpp:1491).
+        let report = String::from_utf8_lossy(&one.1);
+        match outfmt {
+            "0" => assert!(
+                report.matches("Query= ").count() == 1
+                    && report.contains("Query= xx all X\n")
+                    && report.ends_with("\n\nEffective search space used: 0\n")
+                    && !report.contains("Posted date"),
+                "{report}"
+            ),
+            "6" => assert!(report.is_empty(), "{report}"),
+            _ => assert!(
+                report.starts_with("# TBLASTN (LOSAT 0.2.0)\n# Query: xx all X\n# Database: ")
+                    && report.lines().count() == 3,
+                "{report}"
+            ),
+        }
+        for threads in [2, 4] {
+            assert!(
+                tblastn(&query, &db, &args, threads, &env) == one,
+                "outfmt {outfmt}, {threads} threads"
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

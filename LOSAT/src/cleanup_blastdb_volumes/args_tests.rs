@@ -7,10 +7,10 @@ fn os(words: &[&str]) -> Vec<OsString> {
 }
 
 fn err_80(msg: &str) -> ParseOutcome {
-    ParseOutcome::Error(format!(
-        "{}{PROG}: error: {msg}\n",
-        usage_text(DEFAULT_COLUMNS)
-    ))
+    ParseOutcome::Error {
+        usage: usage_text(DEFAULT_COLUMNS),
+        line: format!("{PROG}: error: {msg}\n"),
+    }
 }
 
 #[test]
@@ -251,10 +251,10 @@ fn help_and_usage_wrap_by_terminal_columns() {
     // Error usage wraps with `columns` while the error message itself is unwrapped.
     assert_eq!(
         parse_with_columns(&os(&["-db", "x"]), 200),
-        ParseOutcome::Error(format!(
-            "{}{PROG}: error: the following arguments are required: -dbtype\n",
-            usage_text(200)
-        ))
+        ParseOutcome::Error {
+            usage: usage_text(200),
+            line: format!("{PROG}: error: the following arguments are required: -dbtype\n"),
+        }
     );
 }
 

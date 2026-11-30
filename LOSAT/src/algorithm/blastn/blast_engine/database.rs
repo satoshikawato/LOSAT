@@ -2591,12 +2591,16 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
     let holders = shared::ShownHolders::new(
         db,
         (crate::blastinput::app::Program::Blastn, Some(writers)),
         database.program,
+        lookups,
     );
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
@@ -2639,7 +2643,10 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;

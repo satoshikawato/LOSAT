@@ -3760,7 +3760,8 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
 // the records' coordinates (`shift_hsp_to_records`) and the queries' searched letters (a
 // `-query_loc` interval, here 4-12 of a record of 12): it reads them back by the start of the
 // query's interval, as the rows do (line RG item XT-qlocrc, 2026-11-30: from the record's start
-// it compared the holder's MKVLA with LAWWW and wrote 0 identities, row db.hr2.bp.aHg.ql2.6).
+// it read past the interval's letters, row db.hr2.bp.aHg.ql2.6). The HSP starts inside the
+// interval (record letter 5 = its second letter), so one letter off either way gives other counts.
 #[test]
 fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     use crate::blastinput::seq_range::{Placements, RecordPlacement};
@@ -3769,8 +3770,8 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
         length: 5,
         mismatch: 3,
         gapopen: 0,
-        q_start: 4,
-        q_end: 8,
+        q_start: 5,
+        q_end: 9,
         s_start: 1,
         s_end: 5,
         e_value: 0.0,
@@ -3791,7 +3792,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     });
     let queries = vec![FastaRecord::new("q".to_string(), b"", b"MKVLAWWWW")];
     let subjects = vec![FastaRecord::new("s".to_string(), b"", b"MKVLW")];
-    let held = report_prep::HeldLetters::of_holders(vec![(0, encode_protein_sequence(b"MKVLA"))]);
+    let held = report_prep::HeldLetters::of_holders(vec![(0, encode_protein_sequence(b"KVLAW"))]);
     let query_offsets = Placements(vec![RecordPlacement {
         offset: 3,
         length: 12,

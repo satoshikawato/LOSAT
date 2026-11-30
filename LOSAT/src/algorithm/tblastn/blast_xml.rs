@@ -105,7 +105,7 @@ pub(super) struct PreparedXml {
     /// By subject index: the names of the subjects with hits.
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
-    subject_lengths: Vec<i32>,
+    subject_lengths: Vec<SubjectPos>,
     /// By rank: the reported database sequences with parsed Seq-ids (empty for `-subject` and
     /// without them), whose copies of one record are shown in one `Hit`
     /// (`db_subject::joins_as_copy`).
@@ -278,7 +278,7 @@ pub(super) fn prepare(
         ShownSubjects::Database { reported, .. } => reported.records.len(),
     };
     subject_names.resize_with(count, || None);
-    let mut subject_lengths = vec![0i32; count];
+    let mut subject_lengths: Vec<SubjectPos> = vec![0; count];
     // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
     // answer; a subject set's records are always loaded).
     let every_loaded = crate::report::db_subject::HitLoads::default();
@@ -331,7 +331,7 @@ pub(super) fn prepare(
         )?);
         // The whole record (`-subject_loc` searches part of it).
         subject_lengths[s_idx] =
-            i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
+            SubjectPos::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
     }
     let (db_name, db_num, db_len, db_len_overflow) = match shown {
         ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
@@ -623,7 +623,7 @@ impl PreparedXml {
                         .as_ref()
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, i64::from(self.subject_lengths[first]));
+                    let hit = XmlHit::of(names, self.subject_lengths[first]);
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
@@ -725,7 +725,7 @@ impl PreparedXml {
                                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                                 // translated coordinates use three nucleotide letters per
                                 // residue and reverse strand endpoints run in descending order.
-                                let subject_len = i32::try_from(subject_seq.len())?;
+                                let subject_len = SubjectPos::try_from(subject_seq.len())?;
                                 let (s_start, s_end) =
                                     super::stage_e_report::subject_endpoints(hsp, subject_len);
                                 // The rows, without the lower case of the masks (a PSSM query's
@@ -758,10 +758,7 @@ impl PreparedXml {
                                 )?;
                                 // The Seq-align's endpoints, lower first: the minus frame's
                                 // outfmt 6 order is not the XML's.
-                                let (hit_from, hit_to) = (
-                                    SubjectPos::from(s_start.min(s_end)),
-                                    SubjectPos::from(s_start.max(s_end)),
-                                );
+                                let (hit_from, hit_to) = (s_start.min(s_end), s_start.max(s_end));
                                 let invalidated =
                                     payload.nullb.is_some_and(|n| n.scores_invalidated);
                                 hsps.hsp(&XmlHsp {
@@ -781,7 +778,7 @@ impl PreparedXml {
                                         frame > 0,
                                         hit_from,
                                         hit_to,
-                                        i64::from(record_length),
+                                        record_length,
                                     ),
                                     qrow: qrow.as_bytes(),
                                     srow: srow.as_bytes(),

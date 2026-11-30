@@ -16,6 +16,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ProteinScoringSpec;
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{
     format_bitscore_ncbi, format_evalue_ncbi_tabular, format_percent_identity_ncbi,
 };
@@ -1277,7 +1278,7 @@ fn write_tabular(
                 let hsp = &linked.hsp;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // Stage D's local subject coordinate conversion is 1-offset.
-                let subject_len = i32::try_from(subject_letters.length(oid))?;
+                let subject_len = SubjectPos::try_from(subject_letters.length(oid))?;
                 let (s_start, s_end) = subject_endpoints(hsp, subject_len);
                 // The coordinates in the searched letters, moved into the records
                 // (`record_coordinates`).
@@ -1392,10 +1393,10 @@ pub(super) fn record_coordinates(
     ranges: &ReportRanges<'_>,
     q_idx: usize,
     s_idx: usize,
-    (q_start, q_end, s_start, s_end): (i32, i32, i32, i32),
-) -> Result<(i32, i32, i32, i32)> {
+    (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
+) -> Result<(i32, i32, SubjectPos, SubjectPos)> {
     let q_shift = i32::try_from(ranges.queries.offset(q_idx))?;
-    let s_shift = i32::try_from(ranges.subjects.offset(s_idx))?;
+    let s_shift = SubjectPos::try_from(ranges.subjects.offset(s_idx))?;
     Ok((
         q_start + q_shift,
         q_end + q_shift,
@@ -1434,15 +1435,17 @@ fn tabular_subject_ids(
 /// of the minus strand, before the records' offsets (`record_coordinates`).
 pub(super) fn subject_endpoints(
     hsp: &super::search_gapped::GappedHsp,
-    subject_len: i32,
-) -> (i32, i32) {
-    let frame = i32::from(hsp.frame);
+    subject_len: SubjectPos,
+) -> (SubjectPos, SubjectPos) {
+    // The 64-bit sums of NCBI's int ones: the same values where those fit.
+    let frame = SubjectPos::from(hsp.frame);
+    let (start, end) = (SubjectPos::from(hsp.s_start), SubjectPos::from(hsp.s_end));
     if frame > 0 {
-        (3 * hsp.s_start + frame, 3 * hsp.s_end + frame - 1)
+        (3 * start + frame, 3 * end + frame - 1)
     } else {
         (
-            subject_len - 3 * hsp.s_start + frame + 1,
-            subject_len - 3 * hsp.s_end + frame + 2,
+            subject_len - 3 * start + frame + 1,
+            subject_len - 3 * end + frame + 2,
         )
     }
 }
@@ -1460,7 +1463,7 @@ pub(super) fn hsp_scores(
     subject_len: usize,
 ) -> Result<crate::report::hit_sort::HspScores> {
     let hsp = &linked.hsp;
-    let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_len)?);
+    let (s_start, s_end) = subject_endpoints(hsp, SubjectPos::try_from(subject_len)?);
     Ok(crate::report::hit_sort::HspScores::of_values(
         payload.bit_score,
         linked.evalue,
@@ -1541,7 +1544,8 @@ fn pairwise_hits(
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // translated coordinates use three nucleotide letters per
                 // residue and reverse strand endpoints run in descending order.
-                let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_seq.len())?);
+                let (s_start, s_end) =
+                    subject_endpoints(hsp, SubjectPos::try_from(subject_seq.len())?);
                 let query_letters = QueryLetters::new(query, query_bioseq);
                 let edge = match payload.nullb {
                     Some(nullb) if nullb.subject_row_empty => {

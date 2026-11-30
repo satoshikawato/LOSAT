@@ -1650,7 +1650,7 @@ fn check_loads_read(
             continue;
         }
         let length = stream.read_length(ordinal)?;
-        let subject_len = i32::try_from(length)?;
+        let subject_len = crate::core::subject_pos::SubjectPos::try_from(length)?;
         let last = list.hsps.hsps.iter().map(|linked| {
             let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
             start.max(end)

@@ -1274,14 +1274,36 @@ impl<'a> QueryWarnings<'a> {
         let Some(warnings) = warnings else {
             return Ok(None);
         };
+        warnings.enter_phi_batch(queries, searched, report)?;
+        Ok(Some(PhiBatchWarnings { warnings }))
+    }
+
+    /// `phi_batch` without its guard, for a writer that holds these warnings across its batches
+    /// (the XML2 and JSON documents of PHI-BLAST's results, `blast_xml::write_blastp_xml`): the
+    /// posts of `queries`, then the batch's mode until `leave_phi_batch`.
+    pub fn enter_phi_batch(
+        &mut self,
+        queries: std::ops::Range<usize>,
+        searched: usize,
+        report: &mut dyn Write,
+    ) -> io::Result<()> {
         for query in queries {
-            warnings.before_query(query, report)?;
+            self.before_query(query, report)?;
         }
-        warnings.phi_batch = true;
-        if let Some(cursor) = warnings.reads.as_mut() {
+        self.phi_batch = true;
+        if let Some(cursor) = self.reads.as_mut() {
             cursor.batch = Some(searched);
         }
-        Ok(Some(PhiBatchWarnings { warnings }))
+        Ok(())
+    }
+
+    /// The end of a PHI-BLAST batch's mode (`enter_phi_batch`, the drop of `phi_batch`'s guard):
+    /// each query's posts and reads are its own again.
+    pub fn leave_phi_batch(&mut self) {
+        self.phi_batch = false;
+        if let Some(cursor) = self.reads.as_mut() {
+            cursor.batch = None;
+        }
     }
 
     /// Writes the warnings of query `index`, after the report written so far (`report`)
@@ -1357,10 +1379,7 @@ impl std::ops::DerefMut for PhiBatchWarnings<'_, '_> {
 
 impl Drop for PhiBatchWarnings<'_, '_> {
     fn drop(&mut self) {
-        self.warnings.phi_batch = false;
-        if let Some(cursor) = self.warnings.reads.as_mut() {
-            cursor.batch = None;
-        }
+        self.warnings.leave_phi_batch();
     }
 }
 

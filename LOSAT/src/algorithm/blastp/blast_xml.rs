@@ -96,6 +96,9 @@ pub(crate) struct XmlResult {
     pub query: usize,
     /// The end of the call's queries whose warnings come before the result: its batch's end.
     pub warned: usize,
+    /// The batch's query with letters (`phi_hooks::PhiBatch::searched`), whose reads every result
+    /// of the batch reads (`QueryWarnings::enter_phi_batch`).
+    pub searched: usize,
 }
 
 /// How NCBI shows result `index` of `results` (`BlastpXml::results`): its query's show under the
@@ -122,6 +125,30 @@ fn result_show(
 /// with the document's header before the first query and its end after the last when
 /// `xml.epilog`. `rows` gives the rows of each query's HSPs, in the lists' order.
 pub(crate) fn write_blastp_xml<W: StructuredXml>(
+    xml: &BlastpXml<'_>,
+    document: &mut W,
+    hit_lists: &[Option<BlastpHitList>],
+    rows: &mut QueryRows<'_>,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
+    mut warnings: Option<&mut QueryWarnings<'_>>,
+) -> Result<()> {
+    let written = write_documents(
+        xml,
+        document,
+        hit_lists,
+        rows,
+        writer,
+        warnings.as_deref_mut(),
+    );
+    // A PHI-BLAST batch's mode ends with its document, also where it fails.
+    if let (Some(_), Some(warnings)) = (xml.results, warnings) {
+        warnings.leave_phi_batch();
+    }
+    written
+}
+
+/// `write_blastp_xml`'s documents.
+fn write_documents<W: StructuredXml>(
     xml: &BlastpXml<'_>,
     document: &mut W,
     hit_lists: &[Option<BlastpHitList>],
@@ -236,8 +263,25 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             .results
             .map_or(q_idx + 1, |results| results[q_idx].warned);
         if let Some(warnings) = warnings.as_deref_mut() {
-            for query in warned..warned_end {
-                warnings.before_query(query, &mut *writer)?;
+            match xml.results {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+                // A PHI-BLAST batch's posts before its first result, whose results all read the
+                // subjects of its query with letters (`QueryWarnings::phi_batch`, as the other
+                // formats' writers).
+                Some(results) if warned_end > warned => {
+                    warnings.leave_phi_batch();
+                    warnings.enter_phi_batch(
+                        warned..warned_end,
+                        results[q_idx].searched,
+                        &mut *writer,
+                    )?;
+                }
+                Some(_) => {}
+                None => {
+                    for query in warned..warned_end {
+                        warnings.before_query(query, &mut *writer)?;
+                    }
+                }
             }
         }
         warned = warned.max(warned_end);
@@ -256,6 +300,9 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             // Queries whose results join the unwritten held report were still read, exported and
             // searched before the stopping batch, so their warnings and requests follow.
             if let Some(warnings) = warnings.as_deref_mut() {
+                if xml.results.is_some() {
+                    warnings.leave_phi_batch();
+                }
                 for later in warned..queries {
                     warnings.before_query(later, &mut *writer)?;
                 }
@@ -389,6 +436,9 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             warnings.as_deref_mut(),
         )?;
         buf.clear();
+    }
+    if let (Some(_), Some(warnings)) = (xml.results, warnings.as_deref_mut()) {
+        warnings.leave_phi_batch();
     }
     if xml.epilog {
         // A held report that fails at the epilog (`CaughtException`) is posted before the

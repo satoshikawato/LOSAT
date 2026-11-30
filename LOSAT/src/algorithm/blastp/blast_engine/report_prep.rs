@@ -471,9 +471,10 @@ pub(super) fn prefetch_reported_subjects(
     // (`db_subject::unchanged_by_load_throws`, of psiblast's formats as of blastp's, as
     // `query_warning_lines` reads them, each as its writer reads the subjects: `read_outfmts`);
     // psiblast's PSSM reads no letters of such a subject (`ListedTitles::pssm_reads`).
+    let read_outfmts = prep.read_outfmts();
     let reports_unchanged_by_load_throws =
         crate::report::db_subject::unchanged_by_load_throws_outfmts(
-            &prep.read_outfmts(),
+            &read_outfmts,
             crate::blastinput::app::Program::Blastp,
             args.app.request_kind(),
         );
@@ -542,15 +543,14 @@ pub(super) fn prefetch_reported_subjects(
             .is_some_and(crate::report::record::ProgramType::is_iterative),
     );
     let xml2 = |outfmt: &[u8]| crate::report::db_subject::FormatThrow::is_xml2(outfmt);
-    let held = iterative && outputs.formats.iter().any(|format| xml2(format.outfmt));
+    let held = iterative && read_outfmts.iter().any(|outfmt| xml2(outfmt));
     // A call of the library whose formats or searches mix those documents with others: a held
     // report that throws ends NCBI's run at the next query's arrival (`CallReads::held`), the
     // other formats' runs that end there end at the throw, so the runs stop apart, which the
     // formats' answer (`FormatThrow::and`, `RunThrow::stops_apart`) does not see.
-    let (any_xml2, all_xml2) = outputs
-        .formats
+    let (any_xml2, all_xml2) = read_outfmts
         .iter()
-        .map(|format| xml2(format.outfmt))
+        .map(|outfmt| xml2(outfmt))
         .chain(
             outputs
                 .other_outfmts

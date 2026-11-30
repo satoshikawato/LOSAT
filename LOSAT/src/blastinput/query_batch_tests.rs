@@ -816,7 +816,7 @@ fn a_psiblast_batch_holds_one_query() {
             &input,
             QueryReading::Records,
             None,
-            false,
+            super::PsiblastPhi::None,
         )
     };
     let whole = records(&[4, 7, 3]);
@@ -885,7 +885,7 @@ fn a_phi_batch_holds_the_queries_without_letters_before_the_next() {
             &input,
             QueryReading::Records,
             None,
-            true,
+            super::PsiblastPhi::Local,
         )
     };
     let joined = records(&[4, 0, 0, 3]);

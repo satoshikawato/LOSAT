@@ -181,7 +181,7 @@ pub(super) fn report_karlin(
     gapped_params: &KarlinParams,
 ) -> PsiKarlin {
     let mut karlin = psi_karlin(psi, contexts, gapped_params);
-    if args.phi_report {
+    if args.phi_report.is_some() {
         karlin.ungapped = contexts[0].karlin_params;
     }
     karlin

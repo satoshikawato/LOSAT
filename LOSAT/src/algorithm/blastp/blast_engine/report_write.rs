@@ -720,7 +720,7 @@ fn write_xml_of<const PHI: bool>(
             version: &version,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
             reference: match formatter_app {
-                _ if args.phi.is_some() => crate::report::blast_xml::REFERENCE_PHI_BLAST,
+                _ if args.phi_report.is_some() => crate::report::blast_xml::REFERENCE_PHI_BLAST,
                 BlastpApp::Psiblast => crate::report::blast_xml::REFERENCE_COMP_BASED_STATS,
                 BlastpApp::Deltablast => crate::report::blast_xml::REFERENCE_DELTA_BLAST,
                 _ => crate::report::blast_xml::REFERENCE_GAPPED_BLAST,
@@ -733,11 +733,7 @@ fn write_xml_of<const PHI: bool>(
                 .map_or(args.scoring.gap_extend, |formatter| formatter.gap_extend),
             reward_penalty: None,
             filter,
-            pattern: args
-                .phi
-                .as_deref()
-                .and_then(|phi| phi.as_ref().ok())
-                .map(|phi| &phi.as_read[..]),
+            pattern: args.report_pattern(),
             db_num: xml_database.map_or(0, |shown| shown.num_sequences),
             db_len: xml_database.map_or(0, |shown| shown.total_letters),
             db_len_overflow: xml_database.is_some_and(|shown| shown.total_letters_overflow),
@@ -747,7 +743,9 @@ fn write_xml_of<const PHI: bool>(
         queries: &query_names,
         stats: xml_stats,
         messages: xml_messages,
-        message_records: None,
+        message_records: phi_results
+            .as_ref()
+            .map(|results| &results.message_records[..]),
         subjects: xml_subjects,
         taxdb_notes: xml_taxdb_notes,
         masks: xml_masks,
@@ -769,7 +767,7 @@ fn write_xml_of<const PHI: bool>(
         later_round: reports.psi_round.is_some_and(|io| io.state.number() > 1),
         results: phi_results.as_ref().map(|results| &results.results[..]),
     };
-    if PHI {
+    if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
             write_phi_xml(view, &xml, phi, &mut writer, warnings)?;
             writer.flush()?;
@@ -975,9 +973,7 @@ fn write_phi_xml(
             stats,
             messages: message_queries
                 .iter()
-                .map(|&q_idx| {
-                    q_idx.map_or_else(Vec::new, |q_idx| phi.messages[q_idx].clone())
-                })
+                .map(|&q_idx| q_idx.map_or_else(Vec::new, |q_idx| phi.messages[q_idx].clone()))
                 .collect(),
             message_records: Some(&message_records),
             taxdb_notes: Default::default(),
@@ -1053,6 +1049,9 @@ pub(super) fn blastp_xml2_run(
         },
         gapped: !args.ungapped,
         cbs: match args.comp_based_stats.mode {
+            // NCBI's formatter has the first options handle's mode: PHI-BLAST's round 1, without
+            // composition-based statistics, also in the rounds after it (`phi_report`).
+            _ if args.phi_report.is_some() => 0,
             BlastpCompositionMode::NoCompositionBasedStats => 0,
             BlastpCompositionMode::CompositionBasedStats => 1,
             BlastpCompositionMode::CompositionMatrixAdjust => 2,
@@ -1124,6 +1123,9 @@ struct PhiXmlResults {
     searched_queries: Vec<usize>,
     stats: Vec<XmlStats>,
     messages: Vec<Vec<String>>,
+    /// The record of the query whose messages the result carries, under whose id they are
+    /// (`PhiCall::message_queries`, `BlastpXml::message_records`, as `write_phi_xml`'s).
+    message_records: Vec<FastaRecord>,
     /// Whether the result has a Seq-align set (`BlastpXml::searched`).
     searched: Vec<bool>,
 }
@@ -1178,6 +1180,7 @@ fn phi_xml_results(
             out.results.push(blast_xml::XmlResult {
                 query,
                 warned: batch.queries.end,
+                searched: batch.searched,
             });
             out.records.push(query_records[query].clone());
             out.lengths.push(query_lengths[query]);
@@ -1191,6 +1194,8 @@ fn phi_xml_results(
                     .cloned()
                     .unwrap_or_default(),
             );
+            out.message_records
+                .push(query_records[message_queries[index].unwrap_or(first)].clone());
             out.searched.push(search.is_some());
         }
     }
@@ -1307,7 +1312,9 @@ pub(super) fn write_phi_report(
                 )),
             }
         }
-        BlastpReport::Archive => write_phi_archive_round(view, phi, format, warnings, probe, rows_of),
+        BlastpReport::Archive => {
+            write_phi_archive_round(view, phi, format, warnings, probe, rows_of)
+        }
     }
 }
 

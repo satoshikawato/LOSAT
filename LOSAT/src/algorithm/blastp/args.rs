@@ -759,8 +759,19 @@ pub struct ResolvedBlastpArgs {
     /// Whether NCBI's formatter is PHI-BLAST's (`phiblastp`) for the whole run: psiblast's
     /// `-phi_pattern` (item PS8a). NCBI's psiblast makes its formatter from the first options
     /// handle, so the rounds after a PHI-BLAST round 1, which search with the PSI-BLAST handle
-    /// (`phi_rounds`, `phi` then `None`), are reported under `phiblastp` too (item PS8b).
-    pub(crate) phi_report: bool,
+    /// (`phi_rounds`, `phi` then `None`), are reported under `phiblastp` too (item PS8b), with
+    /// round 1's pattern (`report_pattern`; `None` inside where the files are not read).
+    #[allow(clippy::type_complexity)]
+    pub(crate) phi_report: Option<
+        Option<
+            std::sync::Arc<
+                Result<
+                    std::sync::Arc<crate::algorithm::phi_search::pattern::PhiPattern>,
+                    crate::algorithm::phi_search::pattern::PhiError,
+                >,
+            >,
+        >,
+    >,
     /// psiblast `-phi_pattern` with `-num_iterations` other than 1 (item PS8b): NCBI's second
     /// `SetOptions` (`PhiRounds`), whose PSI-BLAST options search the rounds after round 1.
     pub(crate) phi_rounds: Option<std::sync::Arc<PhiRounds>>,
@@ -827,13 +838,26 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
     /// The program type of the search's XML2 and JSON documents (`blast_xml2::Xml2Run::program_type`):
     /// the formatter's (`formatter_app`, `BlastpApp::program_type`), but none for psiblast's
-    /// `-phi_pattern`, whose search is PHI-BLAST's (`phiblastp`), not an iterative one
+    /// `-phi_pattern` (`phi_report`, the rounds after round 1 too: NCBI's formatter takes the
+    /// first options handle's), whose search is PHI-BLAST's (`phiblastp`), not an iterative one
     /// (`IsIterativeSearch`): its reports are not held but for `-subject`, its results are a
     /// `search`, and its queries stay in the scope.
     pub(crate) fn xml2_program_type(&self) -> Option<crate::report::record::ProgramType> {
         self.formatter_app()
             .program_type()
-            .filter(|_| self.phi.is_none())
+            .filter(|_| self.phi_report.is_none())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
+    /// The pattern that the reports show (XML2's and JSON's `pattern`): the formatter's, round
+    /// 1's, also in the rounds after it (`phi_report`).
+    pub(crate) fn report_pattern(&self) -> Option<&[u8]> {
+        self.phi_report
+            .as_ref()?
+            .as_deref()?
+            .as_ref()
+            .ok()
+            .map(|phi| &phi.as_read[..])
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
@@ -844,7 +868,7 @@ impl ResolvedBlastpArgs {
     /// A domain section of deltablast's `-show_domain_hits` (`domain_formatter`) is deltablast's
     /// formatter's: `deltablast` (outfmt 7's `# DELTABLAST` line).
     pub(crate) fn report_program(&self) -> &'static str {
-        if self.phi_report {
+        if self.phi_report.is_some() {
             "phiblastp"
         } else {
             self.formatter_app().ncbi_name()
@@ -1326,6 +1350,8 @@ impl BlastpArgs {
             None => None,
         };
         let has_phi = phi_file.is_some();
+        // The formatter's PHI-BLAST (`phi_report`), kept in the rounds after round 1.
+        let phi_report = has_phi.then(|| phi.clone());
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:825-880
         // The composition-based statistics handler sets the mode of the programs it lists, and
         // PHI-BLAST is not one of them: round 1 runs without composition-based statistics and
@@ -1553,7 +1579,7 @@ impl BlastpArgs {
             inclusion_ethresh: self
                 .inclusion_ethresh
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
-            phi_report: has_phi,
+            phi_report,
             phi_rounds: None,
             whole_subject_set: None,
             domain_formatter: None,

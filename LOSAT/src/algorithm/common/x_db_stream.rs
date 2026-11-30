@@ -526,7 +526,7 @@ impl<'a> XDbStream<'a> {
     /// and the others with none. For a cut of the sequences that is scheduling only
     /// (`x_kept_cut`).
     #[cfg(any(feature = "parallel", test))]
-    pub(crate) fn x_approx_lengths(&self, mut visit: impl FnMut(u32)) {
+    pub(crate) fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) {
         let count = u32::try_from(self.count()).expect("a database ordinal id fits Uint4");
         let mut visited = 0u32;
         let _ = self.db.x_approx_lengths(|length| {
@@ -542,9 +542,9 @@ impl<'a> XDbStream<'a> {
     /// a block of the grid as its first sequence with the bases of a whole block and the others
     /// with none.
     #[cfg(any(feature = "parallel", test))]
-    fn x_grid_lengths(&self, from: u32, mut visit: impl FnMut(u32)) {
+    fn x_grid_lengths(&self, from: u32, mut visit: impl FnMut(u64)) {
         let count = u32::try_from(self.count()).expect("a database ordinal id fits Uint4");
-        let whole = u32::try_from(PLAN_BLOCK_BYTES * 4).unwrap_or(u32::MAX);
+        let whole = PLAN_BLOCK_BYTES * 4;
         let mut next = self.grid.partition_point(|&first| first < from);
         for ordinal in from..count {
             let starts = self.grid.get(next) == Some(&ordinal);

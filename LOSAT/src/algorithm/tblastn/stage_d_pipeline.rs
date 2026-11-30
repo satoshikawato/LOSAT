@@ -2602,7 +2602,7 @@ fn x_all_chunks(subjects: SubjectLetters<'_>, bases: u64) -> Vec<std::ops::Range
     let ends: std::sync::Arc<[u32]> = match subjects {
         SubjectLetters::Stream(stream) => stream.x_kept_cut(bases, || {
             let mut cut = XChunkCut::new(bases);
-            stream.x_approx_lengths(|length| cut.push(u64::from(length)));
+            stream.x_approx_lengths(|length| cut.push(length));
             cut.ends()
         }),
         _ => {

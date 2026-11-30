@@ -712,8 +712,9 @@ fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
 /// - `403` and `202`: 4 chunks, none split again, where `q1` and `q2` alone would make a chunk
 ///   that NCBI splits again: the error;
 /// - `453` and `227`: NCBI's chunk 0 would be split again (NCBI stops there, exit status 3), where
-///   `q1` and `q2` alone would make 2 chunks that are not: LOSAT's refusal of the repeated id,
-///   which stands for a stop of NCBI's chunks;
+///   `q1` and `q2` alone would make 2 chunks that are not: LOSAT's refusal of such a split (the
+///   repeated id is searched as NCBI searches it since line RG-KB item 7d, so the batch meets the
+///   split as NCBI's does);
 /// - unsplit: the error, as before.
 #[test]
 fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
@@ -725,7 +726,7 @@ fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
     let nsm1 = tests.join("dbcounts/nsm1");
     let short = "LOSAT engine error: The average subject length is too short";
     let hit_saving = "LOSAT engine error: Unknown error code 1";
-    let repeated = "two query records have the Seq-id lcl|q1";
+    let repeated = "an OVERLAP_CHUNK_SIZE so close to CHUNK_SIZE that NCBI BLAST+ would split a query chunk again";
     let subjects = ["-subject", subject.to_str().unwrap(), "-searchsp", "1000"];
     let database = ["-db", nsm1.to_str().unwrap(), "-searchsp", "1000000"];
     // (subjects, CHUNK_SIZE and OVERLAP_CHUNK_SIZE, NCBI's error (exit status 3) or the refusal)

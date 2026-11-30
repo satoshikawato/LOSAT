@@ -56,6 +56,39 @@ impl SamSpec {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+/// The reference key of a query record (`SamSequence::key`) in every program: NCBI lists a
+/// reference in `@SQ` once per `CSeq_id_Handle` of its Seq-align id in the whole run
+/// (`CSAM_Headers::AddSequence` drops a later line of the same handle), so a query whose Seq-id an
+/// earlier query has (a repeat of an earlier record's ids: `RepeatQuery`, in a later batch too) is
+/// not listed again. The key is that
+/// of the handle (`seqid::mask_handle::mask_handle_key`) of the record's Seq-id
+/// (`FastaRecord::seq_id`: the best of its ids, else its local id); a Seq-id whose handle depends
+/// on the tree's state (`TreeHandle::Giim`) or that gets a new handle on every call (a Textseq-id
+/// with neither accession nor name) is keyed by `query`, the run's query number, alone.
+pub(crate) fn query_reference_key(
+    record: &crate::blastinput::fasta_reader::FastaRecord,
+    query: usize,
+) -> u64 {
+    use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use std::hash::{Hash, Hasher};
+    let names = record.names();
+    let handle = match names.believed.or(names.bioseq_ids) {
+        Some(ids) => mask_handle_key(&ids.best),
+        None => mask_handle_key(&ParsedSeqId::Local(ObjectId::Str(
+            names.local_id.as_bytes().to_vec(),
+        ))),
+    };
+    let mut hasher = std::hash::DefaultHasher::new();
+    match handle {
+        Ok(Some(key)) => (b"handle".as_slice(), key).hash(&mut hasher),
+        Ok(None) | Err(TreeHandle::Giim { .. }) => (b"own".as_slice(), query).hash(&mut hasher),
+    }
+    hasher.finish()
+}
+
 /// The Seq-id that SAM names a FASTA record (a query, or a `-subject` record) by: the local id, or
 /// with `-parse_deflines` the id of the record's Bioseq that `AdjustSeqIdType` with
 /// `eGetId_ForceAcc` finds (`db_subject::forced_accession`).

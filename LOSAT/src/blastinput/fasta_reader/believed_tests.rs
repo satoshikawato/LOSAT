@@ -116,26 +116,30 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 }
 
 // Two queries of one scope (series Q of line RG, Q1c): the reader reads them, the batch that
-// holds both refuses them, two batches do not (NCBI empties its scope after a batch) but with
-// `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// holds both refuses them where NCBI's search does not go on past the second (PSIBLAST, whose
+// second reads past its earlier record's letters, `follows_repeats`), two batches do not (NCBI
+// empties its scope after a batch) but with `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
+// Where NCBI's search goes on (BLASTP, the second read within the earlier record's letters), the
+// batch is searched (`RepeatQuery`, line RG-KB item 7d).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
+    one_scope(b">dup1 a\nACGT\n>dup1 b\nACGT\n", "BLASTP").unwrap();
     for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGT\n",
+        &b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..],
+        b">abc a\nACGT\n>ABC b\nACGTACGT\n",
+        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
+        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
+        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
+        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
     ] {
         let records = read(fasta, false).unwrap();
-        let error = one_scope(fasta, "BLASTP").unwrap_err();
+        let error = one_scope(fasta, "PSIBLAST").unwrap_err();
         assert!(error.contains("two query records"), "{error}");
         use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        let mut batches = QueryScopes::new(QueryScopeSpan::Batch, "PSIBLAST");
         batches.add_batch(&records[..1], &[false], 0).unwrap();
         batches.add_batch(&records[1..], &[false], 1).unwrap();
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "PSIBLAST");
         run.add_batch(&records[..1], &[false], 0).unwrap();
         let error = run
             .add_batch(&records[1..], &[false], 1)

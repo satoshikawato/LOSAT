@@ -323,6 +323,40 @@ pub(crate) struct CompactLoc {
     length_unknown: bool,
     /// Whether `GetReverseComplement` throws for the location (`loc_throws`).
     revcomp_unsupported: bool,
+    /// What `GetOverlappingFeatures` reads of the location and of its reverse complement
+    /// (`query_reads`, `overlap_query`).
+    query: [QueryReads; 2],
+}
+
+/// What `GetOverlappingFeatures` reads of a location before it makes its feature iterator
+/// (`TseFeatureIndex::overlap_query`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum QueryReads {
+    /// A top level that gives the empty range: `equiv`, `bond`, `empty`, `null` or `feat`.
+    #[default]
+    Other,
+    /// A `whole` top level: the whole range on the unknown strand.
+    Whole,
+    /// An `int`, `pnt`, `packed-int`, `mix` or `packed-pnt` top level: its start and its stop
+    /// at their positional extremes (`seq_loc_extreme`) and its strand where set.
+    At { start: u32, stop: u32, strand: i32 },
+    /// Reading the start, the stop or the strand throws (`seq_loc_extreme`).
+    Throws(LocThrow),
+}
+
+/// What throws in a read of `QueryReads`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocThrow {
+    /// `CSeqLocException` `eUnsupported` of `CSeq_loc::GetStrand` on an `equiv`.
+    EquivStrand,
+    /// `CSeqLocException` `eUnsupported` of `CSeq_loc::GetStop` on an `equiv`.
+    EquivStop,
+    /// A read LOSAT does not model (`QUERY_THROWS`): a location with a `feat` part, which NCBI
+    /// does not search on one range, a `mix` of `null` parts only, `packed-pnt` without points,
+    /// or `GetStart` on an `equiv`.
+    Unmodeled,
 }
 
 /// One step of NCBI's `AddLocation` on a location (`CompactLoc::adds`).
@@ -584,6 +618,8 @@ pub(crate) struct TseFeatureIndex {
     ref_ids: HashMap<usize, IdRef>,
     /// Per repr `seg` Bioseq: its ext as `x_GetSegSeqInfoViaCDS` reads it.
     seg_ext: HashMap<usize, SegExt>,
+    /// The Bioseqs whose `inst` topology is circular (`record_bioseq`, `overlap_query`).
+    circular: Vec<usize>,
     /// The `pir` and `prf` Seq-ids whose name matches the titles made before decide
     /// (`DynamicName`), in `ties` order.
     dynamic: Vec<DynamicName>,
@@ -989,6 +1025,11 @@ impl TseFeatureIndex {
             self.bioseq_lengths.resize(bio_idx + 1, None);
         }
         self.bioseq_lengths[bio_idx] = length;
+        if let Some(&Value::Enum(topology::CIRCULAR)) =
+            inst.member(member::seq_inst::TOPOLOGY.index())
+        {
+            self.circular.push(bio_idx);
+        }
         let repr = match inst.member(member::seq_inst::REPR.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
@@ -2718,27 +2759,62 @@ impl TseFeatureIndex {
     }
 
     /// The map of ranges of the feature iterator `GetOverlappingFeatures` makes for `loc`: on
-    /// one Seq-id the scope finds (`CSeq_loc::GetId`), one range from its start to its stop on
-    /// the location's strand (the whole range on the unknown strand for `whole`), else the
-    /// location's own map (`handle_range_map`).
+    /// one Seq-id the scope finds (`CSeq_loc::GetId`), one range from the location's start to
+    /// its stop on its strand where set (`QueryReads`; the whole range on the unknown strand for
+    /// `whole`), a range whose stop comes before its start being empty; else the location's own
+    /// map (`handle_range_map`). A Bioseq of circular topology with the stop before the start,
+    /// and a top level that reads no range (`QueryReads::Other`), keep the span of the location
+    /// on its strand (`loc_strand`). Gives the throw of a read (`LocThrow`); refuses an empty
+    /// range on a Bioseq whose map has a reference, whose walk LOSAT does not model.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
-    fn overlap_query(&self, loc: &CompactLoc) -> Vec<(IdRef, HandleRange)> {
+    /// NCBI reference (598d8ae6): c++/include/util/range.hpp:140-156,255-300
+    fn overlap_query(&self, loc: &CompactLoc) -> Result<Vec<(IdRef, HandleRange)>, Thrown> {
         let one = loc
             .first_id
-            .filter(|&r| loc.exact && self.bio_of(r).is_some());
-        let Some(r) = one else {
-            return handle_range_map(loc);
+            .filter(|_| loc.exact)
+            .and_then(|r| Some((r, self.bio_of(r)?)));
+        let Some((r, bio)) = one else {
+            return Ok(handle_range_map(loc));
         };
         let mut hr = HandleRange::new();
-        match loc.pieces.as_slice() {
-            [p] if p.is_whole => hr.add(RANGE_WHOLE, 0),
-            _ => {
-                let span = ranges_span_on(&self.loc_ranges_by_rev(loc, true), 0);
-                hr.add(span.unwrap_or(RANGE_EMPTY), self.loc_strand(loc));
+        match loc.query[0] {
+            QueryReads::Whole => hr.add(RANGE_WHOLE, 0),
+            QueryReads::At {
+                start,
+                stop,
+                strand,
+            } if !(start > stop && self.circular.contains(&bio)) => {
+                // `CRange` positions: the invalid position (`u32::MAX`) is past every length, and
+                // the stop's end wraps over it.
+                let pos = |p: u32| {
+                    if p == u32::MAX {
+                        u64::MAX
+                    } else {
+                        u64::from(p)
+                    }
+                };
+                let range = (pos(start), pos(stop.wrapping_add(1)));
+                let has_ref = self
+                    .map_pieces
+                    .get(&bio)
+                    .is_some_and(|m| m.iter().any(MapPiece::is_ref));
+                if range.0 >= range.1 && has_ref {
+                    return Err(Thrown::Unmodeled(QUERY_EMPTY_WALK));
+                }
+                hr.add(range, strand);
             }
+            QueryReads::Throws(LocThrow::Unmodeled) => return Err(Thrown::Unmodeled(QUERY_THROWS)),
+            QueryReads::Throws(t) => return Err(Thrown::Loc(t)),
+            QueryReads::Other | QueryReads::At { .. } => match loc.pieces.as_slice() {
+                [p] if p.is_whole => hr.add(RANGE_WHOLE, 0),
+                _ => {
+                    let span = ranges_span_on(&self.loc_ranges_by_rev(loc, true), 0);
+                    hr.add(span.unwrap_or(RANGE_EMPTY), self.loc_strand(loc));
+                }
+            },
         }
-        vec![(r, hr)]
+        Ok(vec![(r, hr)])
     }
 
     /// `s_GetCdregionLabel` + `feature::GetLabel` (`fFGL_Content`) for a `Cdregion` feature: the
@@ -2878,70 +2954,45 @@ impl TseFeatureIndex {
         best.map(|(_, _, _, _, _, gi)| &self.genes[gi])
     }
 
-    /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` with reverse-strand fallback
-    /// (`GetBestOverlappingFeat`, `x_GetSourceFeatViaCDS`); none when the walk of the lookups
-    /// threw (`walked` false), which `GetBestOverlappingFeat` catches.
+    /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` (`GetBestOverlappingFeat`)
+    /// for `target`, the CDS's location or its reverse complement, among the features its
+    /// iterator on `query` (`overlap_query`) collects (`source_taxname_via_cds`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,964-974,1092,1158-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2700-2735
-    fn best_biosrc_for_cds(
+    fn biosrc_overlapping(
         &self,
         cds: &CdsFeature,
-        walked: bool,
-    ) -> Result<Option<&BiosrcFeature>, Thrown> {
-        if walked {
-            if let Some(found) = self.biosrc_overlapping(cds, false) {
-                return Ok(Some(found));
-            }
-        }
-        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2073-2077
-        if cds.loc.revcomp_unsupported {
-            return Err(Thrown::RevComp);
-        }
-        Ok(walked.then(|| self.biosrc_overlapping(cds, true)).flatten())
-    }
-
-    /// The `Biosrc` that `GetBestOverlappingFeat` finds for the CDS's location, or (`rev`) its
-    /// reverse complement (`best_biosrc_for_cds`).
-    fn biosrc_overlapping(&self, cds: &CdsFeature, rev: bool) -> Option<&BiosrcFeature> {
+        target: &CompactLoc,
+        query: &[(IdRef, HandleRange)],
+    ) -> Option<&BiosrcFeature> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
         let cds_bio = self.first_found_bio(&cds_ranges)?;
         let src_index = self.biosrcs_by_bioseq.get(&cds_bio)?;
         let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
 
-        let find_for = |target: &CompactLoc| -> Option<&BiosrcFeature> {
-            let query = self.overlap_query(target);
-            let mut best: Option<(u64, u64, std::cmp::Reverse<u64>, BiosrcAnnotTieKey, usize)> =
-                None;
-            src_index.for_each_covering(cds_from, cds_to, |si| {
-                let src = &self.biosrcs[si];
-                if !self.feat_ci_collects(&query, &src.loc, true) {
-                    return;
+        let mut best: Option<(u64, u64, std::cmp::Reverse<u64>, BiosrcAnnotTieKey, usize)> = None;
+        src_index.for_each_covering(cds_from, cds_to, |si| {
+            let src = &self.biosrcs[si];
+            if !self.feat_ci_collects(query, &src.loc, true) {
+                return;
+            }
+            let Some(diff) = self.test_for_overlap_subset(&src.loc, target) else {
+                return;
+            };
+            let (s_from, s_to) = self.loc_total_range_on(&src.loc, cds_bio).unwrap_or((0, 0));
+            let tie = biosrc_annot_tie_key(src, self.loc_strand(&src.loc));
+            let is_better = match &best {
+                None => true,
+                Some((bd, bfrom, bto, btie, _)) => {
+                    (diff, s_from, std::cmp::Reverse(s_to), &tie) < (*bd, *bfrom, *bto, btie)
                 }
-                let Some(diff) = self.test_for_overlap_subset(&src.loc, target) else {
-                    return;
-                };
-                let (s_from, s_to) = self.loc_total_range_on(&src.loc, cds_bio).unwrap_or((0, 0));
-                let tie = biosrc_annot_tie_key(src, self.loc_strand(&src.loc));
-                let is_better = match &best {
-                    None => true,
-                    Some((bd, bfrom, bto, btie, _)) => {
-                        (diff, s_from, std::cmp::Reverse(s_to), &tie) < (*bd, *bfrom, *bto, btie)
-                    }
-                };
-                if is_better {
-                    best = Some((diff, s_from, std::cmp::Reverse(s_to), tie, si));
-                }
-            });
-            best.map(|(_, _, _, _, si)| &self.biosrcs[si])
-        };
-
-        if rev {
-            find_for(&reverse_loc(&cds.loc))
-        } else {
-            find_for(&cds.loc)
-        }
+            };
+            if is_better {
+                best = Some((diff, s_from, std::cmp::Reverse(s_to), tie, si));
+            }
+        });
+        best.map(|(_, _, _, _, si)| &self.biosrcs[si])
     }
 
     /// Best overlapping `Gene` feature under `eOverlap_Contained` (`GetBestOverlappingFeat`,
@@ -2950,17 +3001,20 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2621-2638
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,958-962,1144-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
-    fn best_contained_gene(&self, cds: &CdsFeature) -> Option<&GeneFeature> {
+    fn best_contained_gene(
+        &self,
+        cds: &CdsFeature,
+        query: &[(IdRef, HandleRange)],
+    ) -> Option<&GeneFeature> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
         let cds_bio = self.first_found_bio(&cds_ranges)?;
         let gene_index = self.genes_by_bioseq.get(&cds_bio)?;
         let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
-        let query = self.overlap_query(&cds.loc);
 
         let mut cands: Vec<(u64, u64, std::cmp::Reverse<u64>, GeneAnnotTieKey, usize)> = Vec::new();
         gene_index.for_each_covering(cds_from, cds_to, |gi| {
             let g = &self.genes[gi];
-            if !self.feat_ci_collects(&query, &g.loc, false) {
+            if !self.feat_ci_collects(query, &g.loc, false) {
                 return;
             }
             let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc) else {
@@ -3134,6 +3188,7 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
         },
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
+        query: [loc.query[1], loc.query[0]],
     }
 }
 
@@ -3162,6 +3217,7 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
         deferred: Deferred::No,
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
+        query: loc.query,
     }
 }
 
@@ -3758,6 +3814,7 @@ impl StrandFold {
 fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     let mut out = CompactLoc::default();
     (out.length_unknown, out.revcomp_unsupported) = loc_throws(root);
+    out.query = [query_reads(root, false), query_reads(root, true)];
     let Some((choice, inner)) = as_choice(root) else {
         return out;
     };
@@ -3821,6 +3878,330 @@ fn loc_throws(loc: &Value) -> (bool, bool) {
         }
     }
     (length, revcomp)
+}
+
+/// What `GetOverlappingFeatures` reads of the `Seq-loc` `loc`, or (`rev`) of the reverse
+/// complement `GetReverseComplement` makes of it, before it makes its feature iterator
+/// (`QueryReads`): for `int`, `pnt`, `packed-int`, `mix` and `packed-pnt`, the start and the
+/// stop at their positional extremes (`seq_loc_extreme`) and the strand where set
+/// (`seq_loc_is_set_strand`, `seq_loc_strand`), or `Throws` when one of these reads throws.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:61-154
+fn query_reads(loc: &Value, rev: bool) -> QueryReads {
+    let Some((c, _)) = as_choice(loc) else {
+        return QueryReads::Other;
+    };
+    if c == member::seq_loc::WHOLE.index() {
+        return QueryReads::Whole;
+    }
+    let positional = [
+        member::seq_loc::INT.index(),
+        member::seq_loc::PNT.index(),
+        member::seq_loc::PACKED_INT.index(),
+        member::seq_loc::MIX.index(),
+        member::seq_loc::PACKED_PNT.index(),
+    ];
+    if !positional.contains(&c) {
+        return QueryReads::Other;
+    }
+    if loc_has_feat(loc) {
+        return QueryReads::Throws(LocThrow::Unmodeled);
+    }
+    let read = || {
+        let start = seq_loc_extreme(loc, rev, false)?;
+        let stop = seq_loc_extreme(loc, rev, true)?;
+        let strand = if seq_loc_is_set_strand(loc, rev)? {
+            seq_loc_strand(loc, rev)?
+        } else {
+            0
+        };
+        Ok(QueryReads::At {
+            start,
+            stop,
+            strand,
+        })
+    };
+    read().unwrap_or_else(QueryReads::Throws)
+}
+
+/// Whether `loc` has a `feat` part (through `mix` and `equiv`).
+fn loc_has_feat(loc: &Value) -> bool {
+    match as_choice(loc) {
+        Some((c, _)) if c == member::seq_loc::FEAT.index() => true,
+        Some((c, inner))
+            if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
+        {
+            as_list(inner).unwrap_or_default().iter().any(loc_has_feat)
+        }
+        _ => false,
+    }
+}
+
+/// The integer member `m` of `v` (a position) when set.
+fn int_member(v: &Value, m: usize) -> Option<i64> {
+    match v.member(m) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// The strand member `m` of `v` when set.
+fn strand_member(v: &Value, m: usize) -> Option<i32> {
+    match v.member(m) {
+        Some(Value::Enum(s)) => Some(*s),
+        _ => None,
+    }
+}
+
+/// The parts of a `mix` or `packed-int` in the order of the location, or (`rev`) of its reverse
+/// complement.
+fn loc_parts(inner: &Value, rev: bool) -> Vec<&Value> {
+    let parts = as_list(inner).unwrap_or_default();
+    if rev {
+        parts.iter().rev().collect()
+    } else {
+        parts.iter().collect()
+    }
+}
+
+/// `CSeq_bond::GetStrand` from the strands of its points (unknown for one not set).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:90-103
+fn bond_strand(mut a: i32, mut b: i32) -> i32 {
+    if a == 0 && b != 0 {
+        a = b;
+    } else if a != 0 && b == 0 {
+        b = a;
+    }
+    if a != b {
+        255
+    } else {
+        a
+    }
+}
+
+/// `CSeq_loc::GetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt` and
+/// `packed-pnt` strands are reversed (an unset one reads as unknown) and whose `packed-int` and
+/// `mix` parts come in reverse order: a `mix` skips `null` and `empty` parts and is `other` at
+/// a part without a Seq-id (`loc_has_id`). Throws for `equiv`; `feat` and a reversed `bond`
+/// (`GetReverseComplement` throws for it first) are not modeled.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-906
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:188-210
+/// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
+fn seq_loc_strand(loc: &Value, rev: bool) -> Result<i32, LocThrow> {
+    let leaf = |s: Option<i32>| {
+        let s = s.unwrap_or(0);
+        if rev {
+            reverse_strand(s)
+        } else {
+            s
+        }
+    };
+    let Some((c, inner)) = as_choice(loc) else {
+        return Ok(0);
+    };
+    if c == member::seq_loc::WHOLE.index() {
+        Ok(3)
+    } else if c == member::seq_loc::INT.index() {
+        Ok(leaf(strand_member(
+            inner,
+            member::seq_interval::STRAND.index(),
+        )))
+    } else if c == member::seq_loc::PNT.index() {
+        Ok(leaf(strand_member(
+            inner,
+            member::seq_point::STRAND.index(),
+        )))
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        Ok(leaf(strand_member(
+            inner,
+            member::packed_seqpnt::STRAND.index(),
+        )))
+    } else if c == member::seq_loc::PACKED_INT.index() {
+        let mut fold = StrandFold::default();
+        for iv in loc_parts(inner, rev) {
+            fold.add(leaf(strand_member(
+                iv,
+                member::seq_interval::STRAND.index(),
+            )));
+        }
+        Ok(fold.value())
+    } else if c == member::seq_loc::MIX.index() {
+        let mut fold = StrandFold::default();
+        for part in loc_parts(inner, rev) {
+            match as_choice(part) {
+                Some((pc, _))
+                    if pc == member::seq_loc::NULL.index()
+                        || pc == member::seq_loc::EMPTY.index() => {}
+                _ if !loc_has_id(part) => return Ok(255),
+                _ => fold.add(seq_loc_strand(part, rev)?),
+            }
+        }
+        Ok(fold.value())
+    } else if c == member::seq_loc::BOND.index() {
+        if rev {
+            return Err(LocThrow::Unmodeled);
+        }
+        let point = |m: usize| {
+            inner.member(m).map_or(0, |p| {
+                strand_member(p, member::seq_point::STRAND.index()).unwrap_or(0)
+            })
+        };
+        Ok(bond_strand(
+            point(member::seq_bond::A.index()),
+            point(member::seq_bond::B.index()),
+        ))
+    } else if c == member::seq_loc::EQUIV.index() {
+        Err(LocThrow::EquivStrand)
+    } else if c == member::seq_loc::FEAT.index() {
+        Err(LocThrow::Unmodeled)
+    } else {
+        Ok(0)
+    }
+}
+
+/// `CSeq_loc::IsSetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt`,
+/// `packed-pnt` and intervals all have their strands set: a `mix` asks its parts in order for a
+/// strand other than unknown (`seq_loc_strand`, which can throw).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:203-216
+fn seq_loc_is_set_strand(loc: &Value, rev: bool) -> Result<bool, LocThrow> {
+    let Some((c, inner)) = as_choice(loc) else {
+        return Ok(false);
+    };
+    let set = |v: &Value, m: usize| rev || strand_member(v, m).is_some();
+    if c == member::seq_loc::INT.index() {
+        Ok(set(inner, member::seq_interval::STRAND.index()))
+    } else if c == member::seq_loc::PNT.index() {
+        Ok(set(inner, member::seq_point::STRAND.index()))
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        Ok(set(inner, member::packed_seqpnt::STRAND.index()))
+    } else if c == member::seq_loc::PACKED_INT.index() {
+        Ok(loc_parts(inner, rev)
+            .into_iter()
+            .any(|iv| set(iv, member::seq_interval::STRAND.index())))
+    } else if c == member::seq_loc::MIX.index() {
+        for part in loc_parts(inner, rev) {
+            if seq_loc_strand(part, rev)? != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    } else {
+        Ok(false)
+    }
+}
+
+/// `CSeq_loc::GetStart` (`stop` false) or `GetStop` (`stop` true) of `loc` at its positional
+/// extreme, or (`rev`) of its reverse complement, whose `packed-int` and `mix` parts come in
+/// reverse order. `u32::MAX` (NCBI's invalid position) for `null`, `empty`, and an empty `mix`
+/// or `packed-int`; a `mix` or `packed-int` reads its last part for the start (its first for
+/// the stop) when its strand is a reverse one, a `mix` skipping `null` parts; a `packed-pnt`
+/// reads its last point for the start when its own strand is a reverse one. Throws for `GetStop`
+/// on an `equiv`; `GetStart` on one (which a `mix` never reaches: its strand throws first),
+/// `feat`, a reversed `bond`, and a read of no part (a `mix` of `null` parts only, a `packed-pnt`
+/// without points) are not modeled.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,258-273
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-90,220-236
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:55-62,172-189
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:56-76
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:230-241
+fn seq_loc_extreme(loc: &Value, rev: bool, stop: bool) -> Result<u32, LocThrow> {
+    const INVALID: u32 = u32::MAX;
+    let Some((c, inner)) = as_choice(loc) else {
+        return Ok(INVALID);
+    };
+    let pos = |v: &Value, m: usize| int_member(v, m).unwrap_or(0) as u32;
+    let interval = |iv: &Value| {
+        let from = pos(iv, member::seq_interval::FROM.index());
+        if stop {
+            int_member(iv, member::seq_interval::TO.index()).map_or(from, |n| n as u32)
+        } else {
+            from
+        }
+    };
+    if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
+        Ok(INVALID)
+    } else if c == member::seq_loc::WHOLE.index() {
+        Ok(if stop { INVALID - 1 } else { 0 })
+    } else if c == member::seq_loc::INT.index() {
+        Ok(interval(inner))
+    } else if c == member::seq_loc::PNT.index() {
+        Ok(pos(inner, member::seq_point::POINT.index()))
+    } else if c == member::seq_loc::PACKED_INT.index() {
+        let ints = as_list(inner).unwrap_or_default();
+        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
+        let iv = if last { ints.last() } else { ints.first() };
+        Ok(iv.map_or(INVALID, interval))
+    } else if c == member::seq_loc::MIX.index() {
+        let parts = as_list(inner).unwrap_or_default();
+        if parts.is_empty() {
+            return Ok(INVALID);
+        }
+        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
+        let null = member::seq_loc::NULL.index();
+        let not_null = |p: &&Value| as_choice(p).is_none_or(|(pc, _)| pc != null);
+        let part = if last {
+            parts.iter().rev().find(not_null)
+        } else {
+            parts.iter().find(not_null)
+        };
+        let part = part.ok_or(LocThrow::Unmodeled)?;
+        seq_loc_extreme(part, rev, stop)
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        let strand = strand_member(inner, member::packed_seqpnt::STRAND.index()).unwrap_or(0);
+        let strand = if rev { reverse_strand(strand) } else { strand };
+        let mut points = Vec::new();
+        if let Some(v) = inner.member(member::packed_seqpnt::POINTS.index()) {
+            for_each_packed_point(v, |pt| points.push(pt as u32));
+        }
+        let point = if is_reverse_strand(strand) ^ stop {
+            points.last()
+        } else {
+            points.first()
+        };
+        point.copied().ok_or(LocThrow::Unmodeled)
+    } else if c == member::seq_loc::BOND.index() {
+        if rev {
+            return Err(LocThrow::Unmodeled);
+        }
+        let point = |m: usize| {
+            inner
+                .member(m)
+                .map(|p| pos(p, member::seq_point::POINT.index()))
+        };
+        let a = point(member::seq_bond::A.index()).unwrap_or(0);
+        let b = point(member::seq_bond::B.index()).unwrap_or(a);
+        Ok(if stop { a.max(b) } else { a.min(b) })
+    } else if c == member::seq_loc::EQUIV.index() && stop {
+        Err(LocThrow::EquivStop)
+    } else {
+        Err(LocThrow::Unmodeled)
+    }
+}
+
+/// Whether `loc` names a Seq-id (`CSeq_loc::GetId` is not null for a location on one Seq-id):
+/// every `int`, `pnt`, `whole`, `empty`, `packed-pnt` and `bond`, a `packed-int` with an
+/// interval, a `mix` or `equiv` with a part that names one.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
+fn loc_has_id(loc: &Value) -> bool {
+    let Some((c, inner)) = as_choice(loc) else {
+        return false;
+    };
+    if c == member::seq_loc::PACKED_INT.index() {
+        !as_list(inner).unwrap_or_default().is_empty()
+    } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
+        as_list(inner).unwrap_or_default().iter().any(loc_has_id)
+    } else {
+        c != member::seq_loc::NULL.index() && c != member::seq_loc::FEAT.index()
+    }
 }
 
 /// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first
@@ -4247,18 +4628,13 @@ fn visit_flat(
         }
         NodeStrand::Direct(strand)
     } else if choice == member::seq_loc::BOND.index() {
-        let mut a_strand = inner
+        let a_strand = inner
             .member(member::seq_bond::A.index())
             .map_or(0, |a| push_seq_pnt(a, interner, pieces, ci));
-        let mut b_strand = inner
+        let b_strand = inner
             .member(member::seq_bond::B.index())
             .map_or(0, |b| push_seq_pnt(b, interner, pieces, ci));
-        if a_strand == 0 && b_strand != 0 {
-            a_strand = b_strand;
-        } else if a_strand != 0 && b_strand == 0 {
-            b_strand = a_strand;
-        }
-        NodeStrand::OneBioseq(if a_strand != b_strand { 255 } else { a_strand })
+        NodeStrand::OneBioseq(bond_strand(a_strand, b_strand))
     } else {
         NodeStrand::Direct(0)
     }
@@ -5305,10 +5681,10 @@ impl BioseqFeatureView<'_> {
         Err(Thrown::Unknown(msg))
     }
 
-    /// The walk of a feature iterator on a location (`CFeat_CI` with the scope, or on the one
-    /// Bioseq of the location over its range). The location makes the iterator's map of ranges
-    /// (`handle_range_map`; when `note`, each Seq-id is looked up with the scope in
-    /// `CSeq_loc_CI` order). Then the walk (`walk`) starts
+    /// The walk of a feature iterator on its map of ranges `handles`: the map of a location
+    /// (`CFeat_CI` with the scope, `handle_range_map`), or the one range on one Bioseq
+    /// `GetOverlappingFeatures` reads of it (`overlap_query`). Each Seq-id of `noted` is looked
+    /// up with the scope in `CSeq_loc_CI` order first. Then the walk (`walk`) starts
     /// from the Bioseq of each Seq-id whose map has a reference or cannot be built (`seq_map`),
     /// over its handle's range (`HandleRange::overlapping`); more than one such Bioseq is walked
     /// in the order of the Seq-id handles in memory, which LOSAT does not model. Gives `None`
@@ -5320,13 +5696,18 @@ impl BioseqFeatureView<'_> {
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2430,3432-3445
     /// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:142-146
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
-    fn loc_walk(&self, loc: &CompactLoc, note: bool, caught: bool) -> Option<bool> {
+    fn loc_walk(
+        &self,
+        handles: &[(IdRef, HandleRange)],
+        noted: Option<&CompactLoc>,
+        caught: bool,
+    ) -> Option<bool> {
         if self.thrown.borrow().is_some() {
             return None;
         }
         let index = self.index;
         let scope = index.scope();
-        if note {
+        if let Some(loc) = noted {
             for add in loc.adds() {
                 let id = match add {
                     LocAdd::Member => None,
@@ -5339,15 +5720,14 @@ impl BioseqFeatureView<'_> {
                 }
             }
         }
-        let handles = handle_range_map(loc);
         // Each Bioseq's map is asked for a reference, and one that cannot be built throws there
         // (`walk_levels` asks again), in the order of the handles.
         let starts: Vec<WalkStart> = handles
-            .into_iter()
+            .iter()
             .filter_map(|(r, h)| {
                 let range = h.overlapping();
                 Some(WalkStart {
-                    bio: scope.bio(r)?,
+                    bio: scope.bio(*r)?,
                     range: (range != RANGE_WHOLE).then_some(range),
                     parts: Some(h.ranges.iter().map(|&(range, _)| range).collect()),
                 })
@@ -5362,6 +5742,27 @@ impl BioseqFeatureView<'_> {
             Some(_) => Some(true),
             None => self.thrown.borrow().is_none().then_some(false),
         }
+    }
+
+    /// The feature iterator of `GetOverlappingFeatures` on `loc`: its map of ranges
+    /// (`overlap_query`, whose throw the title does not catch) and its walk (`loc_walk`), whose
+    /// throw `GetBestOverlappingFeat` catches. `None` once a throw ended the title, else the map
+    /// when the walk ended without a throw.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1060-1098,1198-1201
+    fn overlap_walk(&self, loc: &CompactLoc) -> Option<Option<Vec<(IdRef, HandleRange)>>> {
+        if self.thrown.borrow().is_some() {
+            return None;
+        }
+        let query = match self.index.overlap_query(loc) {
+            Ok(query) => query,
+            Err(t) => {
+                self.throw(t);
+                return None;
+            }
+        };
+        let walked = self.loc_walk(&query, Some(loc), true)?;
+        Some(walked.then_some(query))
     }
 
     /// Whether a walk that reached `reached` found features (`has`) on a Bioseq the title's
@@ -5647,20 +6048,34 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         })
     }
 
+    /// The taxname of the best overlapping `Biosrc` feature (`biosrc_overlapping`) of the CDS
+    /// whose product is the title's Bioseq (`x_GetSourceFeatViaCDS`): one for the CDS's
+    /// location, else (its reverse complement made, which can throw) one for that reverse
+    /// complement; none from a walk that threw (`overlap_walk`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
     fn source_taxname_via_cds(&self) -> Option<Vec<u8>> {
         if !self.by_product() {
             return None;
         }
-        let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
-        let cds = &self.index.cds[ci];
-        let walked = self.loc_walk(&cds.loc, true, true)?;
-        match self.index.best_biosrc_for_cds(cds, walked) {
-            Ok(src) => src?.taxname.clone(),
-            Err(t) => {
-                self.throw(t);
-                None
+        let index = self.index;
+        let &ci = index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let cds = &index.cds[ci];
+        let mut src = self
+            .overlap_walk(&cds.loc)?
+            .and_then(|query| index.biosrc_overlapping(cds, &cds.loc, &query));
+        if src.is_none() {
+            // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2073-2077
+            if cds.loc.revcomp_unsupported {
+                self.throw(Thrown::RevComp);
+                return None;
             }
+            let rev = reverse_loc(&cds.loc);
+            src = self
+                .overlap_walk(&rev)?
+                .and_then(|query| index.biosrc_overlapping(cds, &rev, &query));
         }
+        src?.taxname.clone()
     }
 
     fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {
@@ -5690,7 +6105,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             }
         }
         let seg_loc = self.index.bioseq_seg_locs.get(&self.bio_idx)?;
-        self.loc_walk(seg_loc, false, false)?;
+        self.loc_walk(&handle_range_map(seg_loc), None, false)?;
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
         for p in &seg_loc.pieces {
@@ -5722,8 +6137,11 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         } else {
             Vec::new()
         };
-        if locus.is_empty() && self.loc_walk(&cds.loc, true, true)? {
-            if let Some(gene) = self.index.best_contained_gene(cds) {
+        if locus.is_empty() {
+            let gene = self
+                .overlap_walk(&cds.loc)?
+                .and_then(|query| self.index.best_contained_gene(cds, &query));
+            if let Some(gene) = gene {
                 locus = gene.content_label();
             }
         }
@@ -5766,6 +6184,8 @@ enum Thrown {
     /// `CSeqMapException` `eNullPointer` of a length lookup without a scope for a Seq-id the TSE
     /// does not find, with its message (`TseFeatureIndex::unset_length_turn`).
     NullScope(Vec<u8>),
+    /// The throw of a read of the location `GetOverlappingFeatures` searches (`LocThrow`).
+    Loc(LocThrow),
     Unmodeled(&'static str),
 }
 
@@ -5781,6 +6201,10 @@ const WALK_HANDLE_ORDER: &str = "starts on more than one segmented Bioseq (NCBI 
 const WALK_UNMAPPED: &str = "reaches features below the first level of the sequence map, which \
      NCBI maps onto the Bioseq";
 const SEG_EXT_UNSET: &str = "reads the unset ext of a segmented Bioseq";
+const QUERY_EMPTY_WALK: &str =
+    "goes over the empty range of a location whose stop comes before its start";
+const QUERY_THROWS: &str = "starts from a location whose start, stop or strand LOSAT does not \
+     read (one with a feat part, a mix of null locations only, or packed points without points)";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \
      never ends)";
 
@@ -5901,6 +6325,30 @@ impl Thrown {
                 },
                 msg,
             ),
+            // The places BLAST+ 2.17.0's messages name (probes e26_s_mixequiv, e26_s_equivstop).
+            // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-908
+            Thrown::Loc(LocThrow::EquivStrand) => (
+                ThrowSite {
+                    file: "src/objects/seq/../seqloc/Seq_loc.cpp",
+                    line: 908,
+                    kind: "CSeqLocException::eUnsupported",
+                    function: None,
+                },
+                b"CSeq_loc::GetStrand(): unsupported location typeequiv".to_vec(),
+            ),
+            // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
+            Thrown::Loc(LocThrow::EquivStop) => (
+                ThrowSite {
+                    file: "src/objects/seq/../seqloc/Seq_loc.cpp",
+                    line: 1004,
+                    kind: "CSeqLocException::eUnsupported",
+                    function: None,
+                },
+                b"CSeq_loc::GetStop(): unsupported location type: equiv".to_vec(),
+            ),
+            Thrown::Loc(LocThrow::Unmodeled) => {
+                return Thrown::Unmodeled(QUERY_THROWS).into_error();
+            }
             Thrown::Unmodeled(what) => {
                 return WriteDbError::Unsupported(format!(
                     "a title whose feature lookups walk sequence maps in a way LOSAT does not \

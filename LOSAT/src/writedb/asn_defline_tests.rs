@@ -1005,3 +1005,359 @@ fn an_empty_part_of_a_cds_location_from_another_seq_id_walks_the_whole_map() {
     let titles = titles_of(&control).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(titles[4], "unnamed protein product [Homo sapiens]");
 }
+
+/// A raw `N` of length 10 (of circular topology when `circular`) with a `Homo sapiens` source
+/// feature at `src` and the CDS of `P` at `cds`, a raw `N2`, then `P` (`ftable` in place of both
+/// features when given, `prot` an ftable of `P`).
+fn query_entry(ftable: &str, circular: bool, prot: &str) -> String {
+    let topology = if circular { ", topology circular" } else { "" };
+    format!(
+        r#"Bioseq-set ::= {{
+  class genbank,
+  seq-set {{
+    seq {{ id {{ local str "N" }}, descr {{ title "n", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 10{topology}, seq-data iupacna "ACGTACGTAC" }},
+      annot {{ {{ data ftable {{ {ftable} }} }} }} }},
+    seq {{ id {{ local str "N2" }}, descr {{ title "n2", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }} }},
+    seq {{ id {{ local str "P" }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, mol aa, length 3, seq-data ncbieaa "MKL" }}{prot} }}
+  }}
+}}
+"#
+    )
+}
+
+/// `query_entry` with the source feature at `src` and `P`'s CDS at `cds`.
+fn source_query_entry(cds: &str, src: &str, circular: bool) -> String {
+    let ftable = format!(
+        r#"{{ data biosrc {{ org {{ taxname "Homo sapiens" }} }}, location {src} }}, {{ data cdregion {{ frame one }}, product whole local str "P", location {cds} }}"#
+    );
+    query_entry(&ftable, circular, "")
+}
+
+/// The title of `P` in `input`, or the error that ended the reading.
+fn p_title(input: &str) -> Result<String, WriteDbError> {
+    let titles = titles_of(input)?;
+    Ok(titles[2].clone())
+}
+
+/// `mix` of the locations `parts`.
+fn mix(parts: &[String]) -> String {
+    format!("mix {{ {} }}", parts.join(", "))
+}
+
+/// The source lookup through `P`'s CDS searches the one range from the CDS's start to its stop
+/// (each at its positional extreme: the last part's for the start on the minus strand, an
+/// `empty` part's past every length) on `N`; one whose stop comes before its start is empty and
+/// finds no source, unless `N` is circular (NCBI BLAST+ 2.17.0, probes e24_s_* and e25_s_*,
+/// e25_c_*, e25_u_src_mix, e25_q_equiv_far of 2026-11-30: rc 0, these titles).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,258-273
+#[test]
+fn the_source_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
+    let n = |from, to, strand| x_int(from, to, "N", strand);
+    let n09p = n(0, 9, "plus");
+    let empty = r#"empty local str "N""#.to_string();
+    let whole = r#"whole local str "N""#.to_string();
+    let unnamed = "unnamed protein product";
+    let human = "unnamed protein product [Homo sapiens]";
+    let rows: Vec<(&str, String, String, bool, &str)> = vec![
+        (
+            "e24_s_far",
+            n(1, 3, "plus"),
+            mix(&[n(0, 4, "both"), n(6, 9, "plus")]),
+            false,
+            unnamed,
+        ),
+        (
+            "e24_s_far_c",
+            n(1, 3, "plus"),
+            mix(&[n(0, 4, "plus"), n(6, 9, "plus")]),
+            false,
+            human,
+        ),
+        (
+            "e24_s_two",
+            mix(&[n(1, 3, "plus"), x_int(1, 3, "N2", "minus")]),
+            mix(&[n(0, 9, "both"), x_int(0, 9, "N2", "both-rev")]),
+            false,
+            unnamed,
+        ),
+        ("e24_s_whole", whole.clone(), n09p.clone(), false, human),
+        (
+            "e25_s_mixwhole",
+            mix(std::slice::from_ref(&whole)),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_s_mixwhole_u",
+            mix(std::slice::from_ref(&whole)),
+            n(0, 9, ""),
+            false,
+            human,
+        ),
+        (
+            "e25_s_bad",
+            mix(&[n(6, 8, "plus"), n(1, 3, "plus")]),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_s_bad_ok",
+            mix(&[n(1, 3, "plus"), n(6, 8, "plus")]),
+            n09p.clone(),
+            false,
+            human,
+        ),
+        (
+            "e25_s_minus_bad",
+            mix(&[n(1, 3, "minus"), n(6, 8, "minus")]),
+            n(0, 9, "minus"),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_s_empty1",
+            mix(&[empty.clone(), n(1, 3, "plus")]),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_s_empty2",
+            mix(&[n(1, 3, "plus"), empty.clone()]),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_s_pint",
+            format!(
+                "packed-int {{ {}, {} }}",
+                &n(1, 2, "")[4..],
+                &n(3, 4, "plus")[4..]
+            ),
+            n09p.clone(),
+            false,
+            human,
+        ),
+        (
+            "e25_s_unkplus",
+            mix(&[n(1, 2, ""), n(3, 4, "plus")]),
+            n09p.clone(),
+            false,
+            human,
+        ),
+        (
+            "e25_s_unk",
+            mix(&[n(1, 2, ""), n(3, 4, "")]),
+            n09p.clone(),
+            false,
+            human,
+        ),
+        (
+            "e25_s_wholein",
+            mix(&[whole, n(3, 4, "plus")]),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_c_cross",
+            mix(&[n(7, 9, "plus"), n(0, 1, "plus")]),
+            n09p.clone(),
+            true,
+            human,
+        ),
+        (
+            "e25_c_cross_lin",
+            mix(&[n(7, 9, "plus"), n(0, 1, "plus")]),
+            n09p.clone(),
+            false,
+            unnamed,
+        ),
+        (
+            "e25_c_multi_lin",
+            n(1, 3, "plus"),
+            mix(&[n09p.clone(), x_int(0, 9, "N2", "plus")]),
+            false,
+            human,
+        ),
+        ("e25_c_plain", n(1, 3, "plus"), n09p.clone(), true, human),
+        (
+            "e25_u_src_mix",
+            mix(&[n(1, 3, "plus"), x_int(0, 8, "U", "plus")]),
+            mix(&[n09p.clone(), x_int(0, 9, "U", "plus")]),
+            false,
+            human,
+        ),
+        (
+            "e25_q_equiv_far",
+            format!("equiv {{ {} }}", n(1, 3, "plus")),
+            n(5, 9, "plus"),
+            false,
+            unnamed,
+        ),
+    ];
+    for (probe, cds, src, circular, title) in rows {
+        let got = p_title(&source_query_entry(&cds, &src, circular));
+        assert_eq!(got.as_deref().ok(), Some(title), "{probe}: {got:?}");
+    }
+}
+
+/// The gene of `P`'s CDS (`xref` to the `LT1` gene at `gene`) names the protein when its
+/// lookup through the CDS finds it (NCBI BLAST+ 2.17.0, probes e24_x_* of 2026-11-30: rc 0,
+/// these titles).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+#[test]
+fn the_gene_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
+    let n = |from, to, strand| x_int(from, to, "N", strand);
+    let empty = r#"empty local str "N""#.to_string();
+    let prot = r#",
+      annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } }"#;
+    let plain = "hypothetical protein";
+    let named = "hypothetical protein LT1";
+    let rows: Vec<(&str, String, String, &str)> = vec![
+        (
+            "e24_x_circ",
+            mix(&[n(7, 9, "plus"), n(0, 1, "plus")]),
+            n(3, 5, "plus"),
+            plain,
+        ),
+        (
+            "e24_x_circ_c",
+            mix(&[n(7, 9, "plus"), n(0, 1, "plus")]),
+            n(8, 8, "plus"),
+            named,
+        ),
+        (
+            "e24_x_empty",
+            n(0, 9, "minus"),
+            mix(&[empty.clone(), n(0, 8, "plus")]),
+            named,
+        ),
+        (
+            "e24_x_empty_c",
+            n(0, 9, "minus"),
+            mix(&[n(0, 8, "plus"), empty]),
+            plain,
+        ),
+        (
+            "e24_x_gap",
+            n(4, 5, "plus"),
+            mix(&[n(0, 1, "plus"), n(8, 9, "plus")]),
+            plain,
+        ),
+        (
+            "e24_x_two",
+            n(0, 9, "minus"),
+            mix(&[n(0, 8, "plus"), x_int(0, 8, "N2", "minus")]),
+            plain,
+        ),
+        (
+            "e24_x_two_c",
+            n(0, 9, "plus"),
+            mix(&[n(0, 8, "plus"), x_int(0, 8, "N2", "minus")]),
+            named,
+        ),
+    ];
+    for (probe, gene, cds, title) in rows {
+        let ftable = format!(
+            r#"{{ id local id 1, data gene {{ locus-tag "LT1" }}, location {gene} }}, {{ data cdregion {{ frame one }}, product whole local str "P", location {cds}, xref {{ {{ id local id 1 }} }} }}"#
+        );
+        let got = p_title(&query_entry(&ftable, false, prot));
+        assert_eq!(got.as_deref().ok(), Some(title), "{probe}: {got:?}");
+    }
+}
+
+/// `P0`'s CDS on the delta `X` (`L1` 0..9, `prf PRF1119` 0..9, `L1` 0..9): the source lookup
+/// walks `X` over the one range from the CDS's start to its stop, which keeps the `prf` Seq-id's
+/// name for `BAA00119`'s title when the range reaches `X` 10..19, gaps between the CDS's parts
+/// included (NCBI BLAST+ 2.17.0, probes e25_k_* of 2026-11-30: rc 0). A range whose stop comes
+/// before its start, on a map with a reference, is refused (NCBI, e26_k_emp_out and
+/// e26_k_emp_in: rc 0, no organism).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2236-2285,3794-3829
+#[test]
+fn the_walk_of_a_source_lookup_through_a_cds_goes_over_one_range() {
+    let x = |from, to| x_int(from, to, "X", "");
+    let y = x_int(0, 2, "Y", "");
+    let input = |cds: &str| {
+        format!(
+            r#"Bioseq-set ::= {{
+  class genbank,
+  seq-set {{
+    seq {{ id {{ local str "L1" }}, descr {{ title "local one", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }} }},
+    seq {{ id {{ local str "Y" }}, descr {{ title "y", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }},
+      annot {{ {{ data ftable {{ {{ data cdregion {{ frame one }}, product whole local str "P0", location {cds} }} }} }} }} }},
+    seq {{ id {{ local str "P0" }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, mol aa, length 3, seq-data ncbieaa "MKL" }} }},
+    seq {{ id {{ genbank {{ accession "AB009101", version 1 }} }}, descr {{ molinfo {{ biomol genomic }} }}, inst {{ repr ref, mol dna, length 10, ext ref int {{ from 0, to 9, id prf {{ name "OTHERPRF", accession "PRF2000" }} }} }} }},
+    set {{ class nuc-prot, seq-set {{
+      seq {{ id {{ prf {{ name "PRF1119" }} }}, descr {{ title "nuc 119", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }},
+        annot {{ {{ data ftable {{
+          {{ data cdregion {{ frame one }}, product whole genbank {{ accession "BAA00119", version 1 }}, location int {{ from 2, to 20, id prf {{ accession "PRF1119" }} }} }},
+          {{ data biosrc {{ org {{ taxname "Escherichia coli" }} }}, location int {{ from 0, to 29, id prf {{ name "PRF1119" }} }} }} }} }} }} }},
+      seq {{ id {{ genbank {{ accession "BAA00119", version 1 }} }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, mol aa, length 10, seq-data ncbieaa "MKKKKKKKKK" }},
+        annot {{ {{ data ftable {{ {{ data prot {{ name {{ "probe protein 119" }} }}, location whole genbank {{ accession "BAA00119", version 1 }} }} }} }} }} }} }} }},
+    seq {{ id {{ local str "X" }}, descr {{ title "x", molinfo {{ biomol genomic }} }}, inst {{ repr delta, mol dna, length 30, ext delta {{ loc int {{ from 0, to 9, id local str "L1" }}, loc int {{ from 0, to 9, id prf {{ accession "PRF1119" }} }}, loc int {{ from 0, to 9, id local str "L1" }} }} }} }}
+  }}
+}}
+"#
+        )
+    };
+    let plain = "probe protein 119";
+    let coli = "probe protein 119 [Escherichia coli]";
+    let rows: Vec<(&str, String, &str)> = vec![
+        ("e25_k_none", x(0, 4), plain),
+        ("e25_k_in", x(0, 14), coli),
+        ("e25_k_wide", mix(&[x(0, 4), y.clone()]), plain),
+        ("e25_k_wide_in", mix(&[x(0, 14), y.clone()]), coli),
+        ("e25_k_gap1", mix(&[x(0, 4), x(25, 29)]), coli),
+        ("e25_k_gapm", mix(&[x(0, 4), x(25, 29), y]), plain),
+    ];
+    for (probe, cds, title) in rows {
+        let titles = titles_of(&input(&cds)).unwrap_or_else(|e| panic!("{probe}: {e:?}"));
+        assert_eq!(titles[5], title, "{probe}: {titles:?}");
+    }
+    for cds in [mix(&[x(15, 19), x(0, 4)]), mix(&[x(15, 19), x(0, 11)])] {
+        match titles_of(&input(&cds)) {
+            Err(WriteDbError::Unsupported(m)) => assert!(m.contains(QUERY_EMPTY_WALK), "{m}"),
+            other => panic!("{cds}: {:?}", other.map_err(|e| format!("{e:?}"))),
+        }
+    }
+}
+
+/// The strand and the stop of a CDS location with an `equiv` part throw where the source lookup
+/// reads them (NCBI BLAST+ 2.17.0, probes e26_s_mixequiv and e26_s_equivstop of 2026-11-30: rc
+/// 255, these messages); one with a `feat` part, which NCBI does not search on one range
+/// (e26_s_mixfeat: rc 255, the exception of `GetReverseComplement`), is refused.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-908,915-1009
+#[test]
+fn the_reads_of_a_cds_location_with_an_equiv_part_throw() {
+    let n = |from, to| x_int(from, to, "N", "plus");
+    let equiv = format!("equiv {{ {} }}", n(5, 6));
+    let src = n(0, 9);
+    assert_eq!(
+        exception_text(&source_query_entry(
+            &mix(&[n(1, 3), equiv.clone()]),
+            &src,
+            false
+        )),
+        "CSeq_loc::GetStrand(): unsupported location typeequiv"
+    );
+    let stop = mix(&["mix { }".to_string(), equiv]);
+    assert_eq!(
+        exception_text(&source_query_entry(&stop, &src, false)),
+        "CSeq_loc::GetStop(): unsupported location type: equiv"
+    );
+    let feat = mix(&[n(1, 3), "feat local id 1".to_string()]);
+    match p_title(&source_query_entry(&feat, &src, false)) {
+        Err(WriteDbError::Unsupported(m)) => assert!(m.contains(QUERY_THROWS), "{m}"),
+        other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
+    }
+}

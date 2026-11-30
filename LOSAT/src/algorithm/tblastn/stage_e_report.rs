@@ -1614,7 +1614,7 @@ fn pairwise_hits(
                         let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
                             crate::report::query_anchored::LocRow {
                                 letters: sbjct_letters,
-                                residue: move |column: usize| sbjct_letters[column] != b'-',
+                                residue: |_: usize, letter: u8| letter != b'-',
                                 seq_range: (
                                     (s_start.min(s_end) - 1) as u32 + s_shift,
                                     (s_start.max(s_end) - 1) as u32 + s_shift,
@@ -1960,7 +1960,7 @@ fn write_pairwise(
 /// `x_FillLocList` compares with the subject's row `subject` (in its record's nucleotides, given
 /// where the rows' Seq-ids match): a mask that misses the query's row and meets the subject's goes
 /// to the subject row's columns (line RG-KB item 12d).
-fn query_row_masks<R: Fn(usize) -> bool>(
+fn query_row_masks<R: Fn(usize, u8) -> bool>(
     row: String,
     report_masks: &[(usize, usize)],
     (q_start, q_end): (i32, i32),
@@ -1981,7 +1981,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         0,
         crate::report::query_anchored::LocRow {
             letters,
-            residue: |column: usize| letters[column] != b'-',
+            residue: |_: usize, letter: u8| letter != b'-',
             seq_range: range,
             plus: true,
             width: 1,

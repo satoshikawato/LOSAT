@@ -1556,7 +1556,7 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
         0,
         crate::report::query_anchored::LocRow {
             letters: query.as_bytes(),
-            residue: |_: usize| true,
+            residue: |_: usize, _: u8| true,
             seq_range: (0, 259),
             plus: true,
             width: 1,

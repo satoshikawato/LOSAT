@@ -118,7 +118,7 @@ fn row_loc_list_matches_fill_loc_list() {
             let letters = row_letters(&ds, row);
             let own = LocRow {
                 letters: &letters,
-                residue: |column: usize| letters[column] != b'-',
+                residue: |_: usize, letter: u8| letter != b'-',
                 seq_range: (lo, hi),
                 plus: map.is_positive_strand(row),
                 width: map.width(row),
@@ -154,7 +154,7 @@ fn pair_loc_list_matches_fill_loc_list() {
         let letters = &[row_letters(&ds, 0), row_letters(&ds, 1)];
         let rows = [0, 1].map(|row| LocRow {
             letters: &letters[row],
-            residue: move |column: usize| letters[row][column] != b'-',
+            residue: |_: usize, letter: u8| letter != b'-',
             seq_range: (map.seq_start(row), map.seq_stop(row)),
             plus: map.is_positive_strand(row),
             width: map.width(row),

@@ -1129,9 +1129,8 @@ pub(super) fn pairwise_hits(
                         crate::report::query_anchored::LocRow {
                             letters: sseq,
                             // A stored `-` is a residue of the subject (in order).
-                            residue: move |column: usize| {
-                                sseq[column] != b'-'
-                                    || stored.binary_search(&(column as u32)).is_ok()
+                            residue: move |column: usize, letter: u8| {
+                                letter != b'-' || stored.binary_search(&(column as u32)).is_ok()
                             },
                             seq_range: (hit.s_start as u32 - 1, hit.s_end as u32 - 1),
                             plus: true,
@@ -1250,7 +1249,7 @@ pub(super) fn pairwise_hits(
 /// `-window_size 0`) has no mask. `subject` is the subject's row where the rows' Seq-ids match: a
 /// mask that misses the query's row and meets the subject's range goes to its columns
 /// (`x_FillLocList` takes the first row whose id matches, line RG-KB item 12d).
-fn query_row_masks<R: Fn(usize) -> bool>(
+fn query_row_masks<R: Fn(usize, u8) -> bool>(
     row: String,
     ends: (i32, i32),
     frame: i8,
@@ -1277,7 +1276,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         frame,
         crate::report::query_anchored::LocRow {
             letters,
-            residue: |column: usize| letters[column] != b'-',
+            residue: |_: usize, letter: u8| letter != b'-',
             seq_range: range,
             plus: frame > 0,
             width: 3,

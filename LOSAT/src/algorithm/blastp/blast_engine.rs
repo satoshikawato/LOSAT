@@ -3016,32 +3016,34 @@ pub(crate) fn set_row_masks(
         // starts) has no mask.
         let query_row = hit.query_seq.as_deref().filter(|row| !row.is_empty());
         let subject_row = hit.subject_seq.as_deref().filter(|row| !row.is_empty());
-        let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
-        let query_loc = query_row.map(|row| LocRow {
-            letters: row.as_bytes(),
-            // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue).
-            residue: move |column: usize| {
-                row.as_bytes()[column] != b'-'
-                    || query_stored.binary_search(&(column as u32)).is_ok()
-            },
-            seq_range: (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
-            plus: true,
-            width: 1,
-        });
-        let subject_loc = subject_row.map(|row| LocRow {
-            letters: row.as_bytes(),
-            // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-            residue: move |column: usize| {
-                row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
-            },
-            seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
-            plus: true,
-            width: 1,
-        });
-        let pair = pairs.matches(key.0, key.1);
-        let set_query = match query_loc {
-            Some(own) if !query.is_empty() => {
+        // A hit without masks on its rows builds none (`LocRow`, `pairs`).
+        let set_query = query_row.is_some() && !query.is_empty();
+        let set_subject = subject_row.is_some() && runs.peek().is_some();
+        if set_query || set_subject {
+            let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
+            let query_loc = query_row.map(|row| LocRow {
+                letters: row.as_bytes(),
+                // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
+                // residue).
+                residue: move |column: usize, letter: u8| {
+                    letter != b'-' || query_stored.binary_search(&(column as u32)).is_ok()
+                },
+                seq_range: (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
+                plus: true,
+                width: 1,
+            });
+            let subject_loc = subject_row.map(|row| LocRow {
+                letters: row.as_bytes(),
+                // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
+                residue: move |column: usize, letter: u8| {
+                    letter != b'-' || subject_stored.contains(&(column as u32))
+                },
+                seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                plus: true,
+                width: 1,
+            });
+            let pair = pairs.matches(key.0, key.1);
+            if let Some(own) = query_loc.filter(|_| set_query) {
                 masks.set_row(
                     0,
                     0,
@@ -3049,12 +3051,8 @@ pub(crate) fn set_row_masks(
                     subject_loc.filter(|_| pair),
                     query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
                 );
-                true
             }
-            _ => false,
-        };
-        let set_subject = match subject_loc {
-            Some(own) if runs.peek().is_some() => {
+            if let Some(own) = subject_loc.filter(|_| set_subject) {
                 masks.set_row(
                     1,
                     0,
@@ -3062,19 +3060,17 @@ pub(crate) fn set_row_masks(
                     query_loc.filter(|_| pair),
                     runs.map(|&(from, to)| (from as u32, to as u32, 0)),
                 );
-                true
             }
-            _ => false,
-        };
-        let rows = [
-            (0, set_query, &mut hit.query_seq),
-            (1, set_subject, &mut hit.subject_seq),
-        ];
-        for (row, set, shown) in rows {
-            if let Some(shown) = shown.as_mut().filter(|_| set) {
-                let mut letters = std::mem::take(shown).into_bytes();
-                masks.lower_row(row, &mut letters);
-                *shown = String::from_utf8(letters).expect("ASCII alignment row");
+            let rows = [
+                (0, set_query, &mut hit.query_seq),
+                (1, set_subject, &mut hit.subject_seq),
+            ];
+            for (row, set, shown) in rows {
+                if let Some(shown) = shown.as_mut().filter(|_| set) {
+                    let mut letters = std::mem::take(shown).into_bytes();
+                    masks.lower_row(row, &mut letters);
+                    *shown = String::from_utf8(letters).expect("ASCII alignment row");
+                }
             }
         }
         if let Some(table) = html_masks.as_deref_mut() {

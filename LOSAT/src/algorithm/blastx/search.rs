@@ -6,7 +6,7 @@ use super::{
         effective_lengths, ka_once_on, score_block_for, subject_parameters, ContextParameters,
     },
     preliminary::{purge_endpoints, sort_by_score, ungapped, PreliminaryHsp},
-    query_setup::{unit_ranges, PreparedQueryBatch},
+    query_setup::{searches_batch_whole, unit_ranges, PreparedQueryBatch},
     reader_batch::{prepare_reader_batch, UnitPrep},
     seed::{BxLookup, Diagonals},
     split::{self, split_queries, split_sizes, QueryChunk},
@@ -201,7 +201,7 @@ fn x_search_core(
             .and_then(|prep| prep.prepared.reader_shape.as_deref())
             .map_or(records.len(), |shape| shape.query_count),
     )?;
-    let ranges = unit_ranges(records, options, subjects.seqdb());
+    let ranges = unit_ranges(records, searches_batch_whole(options, subjects.seqdb()));
     // Dispatch point (LOSAT_X_BXCAPFILL, LOSAT_X_BXBUILDPAR, in the strict set): a reader batch
     // searched whole is left the threads of its places (x_bx_mem::whole_batch_threads) for its
     // contexts' blocks, its lookup table's build and its subjects. `None` for every other unit.

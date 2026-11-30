@@ -35,7 +35,8 @@ pub(super) enum ReadEvent {
 
 /// Where the reader's events come from.
 enum Source<'r> {
-    /// The reader's thread, which reads one batch for each credit (the batch size) it is sent.
+    /// The reader's thread, which reads while its budget of units lasts; it is sent the units the
+    /// loop writes (`ReadAhead::written`).
     Thread(mpsc::Sender<usize>),
     /// Records in memory, read in place: no read waits.
     InPlace(&'r mut dyn NextBatch),
@@ -45,14 +46,21 @@ enum Source<'r> {
     Ended,
 }
 
-/// The reader of a pooled run's query batches: `ask` lets it read one batch at a time while fewer
-/// than the loop's bound of units are unwritten; its events come from `take` (read in place) and
-/// from the loop's channel (`received`, read by the thread).
+/// The units (`XUnit::split`) that the loop makes of a reader batch, counted by the function the
+/// split uses (`query_setup::unit_ranges` with the run's `searches_batch_whole`): what a batch
+/// read ahead takes of the reader's budget.
+pub(super) type Units = Box<dyn Fn(&[FastaRecord]) -> usize + Send>;
+
+/// The reader of a pooled run's query batches: it reads while fewer than the loop's `bound` units
+/// are read and not written, one batch at a time (a batch of m units read at `bound - 1` makes at
+/// most `bound + m - 1`, as when the loop read each batch itself). Its events come from `take`
+/// (read in place, at `ask`) and from the loop's channel (`received`, read ahead by the thread,
+/// which the loop gives back the units it writes, `written`).
 pub(super) struct ReadAhead<'r> {
     source: Source<'r>,
     batch_size: usize,
-    /// Whether the thread was asked for a batch it has not given (it ends with a batch or the end).
-    asked: bool,
+    /// The units read and not written at which the reader stops reading.
+    bound: usize,
     /// The events read in place and not yet taken.
     local: VecDeque<ReadEvent>,
     /// The answer of the run's wait before the first read (its prolog's flush), for a reader read
@@ -61,11 +69,12 @@ pub(super) struct ReadAhead<'r> {
 }
 
 impl<'r> ReadAhead<'r> {
-    /// The reading of `reader` in batches of `batch_size` letters, whose first read's wait (made by
-    /// the loop before) answered `first`. The command line's input is read by a thread of its own
+    /// The reading of `reader` in batches of `batch_size` letters while fewer than `bound` units
+    /// (`units` of each batch) are read and not written, whose first read's wait (made by the
+    /// loop before) answered `first`. The command line's input is read by a thread of its own
     /// that sends its events to `events` (as `wrap` makes them the loop's messages); it is never
-    /// joined: it ends at the end of the input, at a reader error, and at its next credit or event
-    /// once the loop has ended or dropped it (a read that waits on an open pipe when the run ends
+    /// joined: it ends at the end of the input, at a reader error, and before its next read once
+    /// the loop has ended or dropped it (a read that waits on an open pipe when the run ends
     /// ends with the process). Records in memory are read in place, on the loop's thread (no read
     /// waits; the library's records are borrowed, and LOSAT Web's wasm32 has no threads to
     /// spawn). A thread that cannot be started is the engine error a pool's is.
@@ -73,13 +82,15 @@ impl<'r> ReadAhead<'r> {
         reader: QueryReader<'r>,
         batch_size: usize,
         first: bool,
+        bound: usize,
+        units: Units,
         events: &mpsc::Sender<M>,
         wrap: fn(ReadEvent) -> M,
     ) -> Result<Self> {
         let source = match reader {
             QueryReader::Records(records) => Source::InPlace(records),
             QueryReader::Input(mut reader) => {
-                let (credits, asked) = mpsc::channel::<usize>();
+                let (credits, written) = mpsc::channel::<usize>();
                 let events = events.clone();
                 // The thread works for the run: it posts to the run's diagnostic stream, as the
                 // workers of its pool do (`utils::threading::with_search_pool`).
@@ -89,15 +100,45 @@ impl<'r> ReadAhead<'r> {
                     .spawn(move || {
                         crate::ncbi_exception::MainDiag::adopt(diag);
                         let mut first = Some(first);
+                        // The units of the batch just read (a batch without a query, which ends
+                        // the reading at the loop, takes one).
+                        let batch_units = std::cell::Cell::new(0);
                         // The loop is gone only when the run ended: nothing is read on.
                         let mut send = |event: ReadEvent| {
+                            if let ReadEvent::Batch(batch) = &event {
+                                batch_units.set(units(batch).max(1));
+                            }
                             let _ = events.send(wrap(event));
                         };
+                        // The units read, and the units that may be: the bound and every unit
+                        // the loop has written.
+                        let (mut units_read, mut allowed) = (0usize, bound);
                         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            while let Ok(batch_size) = asked.recv() {
+                            loop {
+                                // The units written, taken without a wait while the budget
+                                // lasts, waited for once it is spent; the loop's end (or a
+                                // reading it stopped or cut) ends the thread before its next
+                                // read.
+                                let credit = if units_read < allowed {
+                                    match written.try_recv() {
+                                        Ok(units) => Some(units),
+                                        Err(mpsc::TryRecvError::Empty) => None,
+                                        Err(mpsc::TryRecvError::Disconnected) => break,
+                                    }
+                                } else {
+                                    match written.recv() {
+                                        Ok(units) => Some(units),
+                                        Err(_) => break,
+                                    }
+                                };
+                                if let Some(units) = credit {
+                                    allowed += units;
+                                    continue;
+                                }
                                 if !read_one(&mut *reader, batch_size, &mut first, &mut send) {
                                     break;
                                 }
+                                units_read += batch_units.take();
                             }
                         }));
                         if let Err(panic) = read {
@@ -111,40 +152,39 @@ impl<'r> ReadAhead<'r> {
         Ok(Self {
             source,
             batch_size,
-            asked: false,
+            bound,
             local: VecDeque::new(),
             first: Some(first),
         })
     }
 
-    /// Lets the reader read its next batch while fewer than `bound` units (`unwritten`) are read
-    /// and not written, one batch at a time: the thread is sent a credit when it reads none, a
-    /// reader in place reads one if none of its events waits to be taken. A batch read adds its
-    /// units (`XUnit::split`, m of them) to `unwritten`, so at most `bound + m - 1` units are read
-    /// and unwritten, as when the loop read each batch itself.
-    pub(super) fn ask(&mut self, unwritten: usize, bound: usize) {
-        match &mut self.source {
-            Source::Thread(credits) => {
-                if !self.asked && unwritten < bound {
-                    // A thread that has ended sent its end first: no credit is read.
-                    let _ = credits.send(self.batch_size);
-                    self.asked = true;
-                }
+    /// A reader in place reads its next batch while fewer than the bound's units (`unwritten`)
+    /// are read and not written and none of its events waits to be taken. (The thread reads on
+    /// its own budget.)
+    pub(super) fn ask(&mut self, unwritten: usize) {
+        if unwritten >= self.bound || !self.local.is_empty() {
+            return;
+        }
+        let reader: &mut dyn NextBatch = match &mut self.source {
+            Source::InPlace(reader) => &mut **reader,
+            Source::Fork(reader) => &mut **reader,
+            Source::Thread(_) | Source::Ended => return,
+        };
+        let local = &mut self.local;
+        if !read_one(reader, self.batch_size, &mut self.first, &mut |e| {
+            local.push_back(e)
+        }) {
+            self.source = Source::Ended;
+        }
+    }
+
+    /// The loop wrote `units` units: the thread may read as many more.
+    pub(super) fn written(&mut self, units: usize) {
+        if let Source::Thread(credits) = &self.source {
+            if units > 0 {
+                // A thread that has ended sent its end first: no credit is read.
+                let _ = credits.send(units);
             }
-            Source::InPlace(_) | Source::Fork(_) if unwritten < bound && self.local.is_empty() => {
-                let reader: &mut dyn NextBatch = match &mut self.source {
-                    Source::InPlace(reader) => &mut **reader,
-                    Source::Fork(reader) => &mut **reader,
-                    _ => unreachable!("matched above"),
-                };
-                let local = &mut self.local;
-                if !read_one(reader, self.batch_size, &mut self.first, &mut |e| {
-                    local.push_back(e)
-                }) {
-                    self.source = Source::Ended;
-                }
-            }
-            _ => {}
         }
     }
 
@@ -158,20 +198,17 @@ impl<'r> ReadAhead<'r> {
         if !matches!(self.source, Source::Thread(_)) {
             return None;
         }
-        match &event {
-            ReadEvent::Batch(_) => self.asked = false,
-            ReadEvent::End(_) => {
-                self.asked = false;
-                self.source = Source::Ended;
-            }
-            ReadEvent::Message(_) | ReadEvent::Wait(_) | ReadEvent::Panicked(_) => {}
+        if matches!(event, ReadEvent::End(_)) {
+            self.source = Source::Ended;
         }
         Some(event)
     }
 
-    /// Whether the thread is reading a batch it was asked for: its next event is on its way.
-    pub(super) fn pending(&self) -> bool {
-        matches!(self.source, Source::Thread(_)) && self.asked
+    /// Whether the thread's next event is on its way while the loop holds `unwritten` units of
+    /// the batches it received and has not written: below the bound the thread reads (it may
+    /// wait on its input) or has sent what it read.
+    pub(super) fn pending(&self, unwritten: usize) -> bool {
+        matches!(self.source, Source::Thread(_)) && unwritten < self.bound
     }
 
     /// Whether the reader reads in place and has not ended: the loop reads on instead of waiting.
@@ -183,7 +220,6 @@ impl<'r> ReadAhead<'r> {
     /// taken there reads on in place; the thread is stopped (its later events are dropped).
     pub(super) fn cut(&mut self, fork: Box<dyn NextBatch + Send>) {
         self.source = Source::Fork(fork);
-        self.asked = false;
         self.first = None;
         self.local.clear();
     }
@@ -191,7 +227,6 @@ impl<'r> ReadAhead<'r> {
     /// The loop ended the reading (a batch without a query): nothing more is read.
     pub(super) fn stop(&mut self) {
         self.source = Source::Ended;
-        self.asked = false;
         self.local.clear();
     }
 }

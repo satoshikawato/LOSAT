@@ -155,17 +155,27 @@ fn a_reader_batch_is_one_unit_only_where_a_unit_cannot_give_its_rows() {
         let db = open(name);
         let options = masked(MaskKind::Hard);
         let want = if whole { vec![0..4] } else { vec![0..3, 3..4] };
-        assert_eq!(unit_ranges(&records, &options, Some(&db)), want, "{name}");
+        assert_eq!(
+            unit_ranges(&records, searches_batch_whole(&options, Some(&db))),
+            want,
+            "{name}"
+        );
         assert_eq!(searches_batch_whole(&options, Some(&db)), whole, "{name}");
     }
     // `-subject` (no database): the units.
     assert_eq!(
-        unit_ranges(&records, &masked(MaskKind::Hard), None),
+        unit_ranges(
+            &records,
+            searches_batch_whole(&masked(MaskKind::Hard), None)
+        ),
         vec![0..3, 3..4]
     );
     let mut sw = super::super::stage_c_tests::options();
     sw.use_sw_tback = true;
-    assert_eq!(unit_ranges(&records, &sw, None), vec![0..4]);
+    assert_eq!(
+        unit_ranges(&records, searches_batch_whole(&sw, None)),
+        vec![0..4]
+    );
     assert!(searches_batch_whole(&sw, None));
-    assert!(unit_ranges(&[], &sw, None).is_empty());
+    assert!(unit_ranges(&[], searches_batch_whole(&sw, None)).is_empty());
 }

@@ -83,17 +83,13 @@ pub const BATCH_SIZE: usize = 10002;
 /// case; DECISIONS 38 D10): its batches are read with it, never split (`rps_search::translated`).
 pub const RPSTBLASTN_BATCH_SIZE: usize = 10000;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:139-165
-/// The search units of a reader batch (`records`, NCBI's query batch, searched against the
-/// database `db`, `None` for `-subject`): parts that end at the first query that brings them to
-/// `BATCH_SIZE` letters (`batch_ranges`), or the whole batch where a part cannot give NCBI's
-/// result of the batch alone (`searches_batch_whole`). No NCBI counterpart of its own: LOSAT's
-/// units are its own scheduling (`native.rs`, `XUnit`).
-pub(crate) fn unit_ranges(
-    records: &[FastaRecord],
-    options: &ResolvedOptions,
-    db: Option<&crate::seqdb::SeqDb>,
-) -> Vec<std::ops::Range<usize>> {
-    if !records.is_empty() && searches_batch_whole(options, db) {
+/// The search units of a reader batch (`records`, NCBI's query batch): parts that end at the
+/// first query that brings them to `BATCH_SIZE` letters (`batch_ranges`), or, with `whole`, the
+/// whole batch, where a part cannot give NCBI's result of the batch alone (the run's
+/// `searches_batch_whole`). No NCBI counterpart of its own: LOSAT's units are its own scheduling
+/// (`native.rs`, `XUnit`; the read-ahead counts its budget in them, `read_ahead.rs`).
+pub(crate) fn unit_ranges(records: &[FastaRecord], whole: bool) -> Vec<std::ops::Range<usize>> {
+    if !records.is_empty() && whole {
         vec![0..records.len()]
     } else {
         batch_ranges(records, BATCH_SIZE)

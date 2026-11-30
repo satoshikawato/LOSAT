@@ -19,16 +19,18 @@ impl NextBatch for Endless {
     }
 }
 
-/// The thread is asked for one batch at a time, while fewer than the bound's units are unwritten:
-/// a batch of m units read at `bound - 1` unwritten makes `bound + m - 1` the most read and
-/// unwritten, and no batch is read beyond them.
+/// The thread reads ahead while its budget of units lasts, one batch at a time: at a bound of 4
+/// units and batches of 3, it reads two (6 read and unwritten, `bound + m - 1`) and waits; one
+/// unit written leaves 5 (no read), two more leave 3 (one batch read: 6 again).
 #[test]
-fn the_thread_reads_one_batch_at_a_time_below_the_bound() {
+fn the_thread_reads_ahead_while_its_unit_budget_lasts() {
     let (sender, receiver) = mpsc::channel();
     let mut reader = ReadAhead::new(
         QueryReader::Input(Box::new(Endless)),
         10_002,
         true,
+        4,
+        Box::new(|_| 3),
         &sender,
         |event| event,
     )
@@ -37,31 +39,29 @@ fn the_thread_reads_one_batch_at_a_time_below_the_bound() {
     drop(sender);
     let mut batches = 0;
     let mut receive = |reader: &mut ReadAhead<'_>| {
-        let event = receiver.recv().expect("the thread was asked for a batch");
+        let event = receiver.recv().expect("the thread reads on its budget");
         assert!(matches!(
             reader.received(event),
             Some(ReadEvent::Batch(batch)) if batch.is_empty()
         ));
         batches += 1;
     };
-    // Below the bound, asked however often: one batch.
-    reader.ask(0, 4);
-    reader.ask(0, 4);
-    reader.ask(3, 4);
-    assert!(reader.pending());
+    // Below the bound, the thread reads without being asked: two batches.
+    assert!(reader.pending(0));
     receive(&mut reader);
-    assert!(!reader.pending());
-    // That batch's units made 4 or more unwritten: no batch until fewer than 4 are.
-    reader.ask(4, 4);
-    reader.ask(3 + 100, 4);
-    assert!(!reader.pending());
-    reader.ask(3, 4);
-    reader.ask(3, 4);
-    assert!(reader.pending());
+    assert!(reader.pending(3));
     receive(&mut reader);
-    // Dropped, the reader stops its thread before its next read: the thread read the two
-    // batches it was asked for and no more.
+    assert!(!reader.pending(6));
+    // Units written give the thread its budget back: one batch once fewer than 4 are unwritten.
+    reader.written(1);
+    assert!(!reader.pending(5));
+    reader.written(2);
+    assert!(reader.pending(3));
+    receive(&mut reader);
+    assert!(!reader.pending(6));
+    // Dropped, the reader stops its thread before its next read: the thread read the three
+    // batches its budget allowed and no more.
     drop(reader);
     assert!(receiver.recv().is_err());
-    assert_eq!(batches, 2);
+    assert_eq!(batches, 3);
 }

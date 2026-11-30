@@ -295,17 +295,20 @@ fn a_clone_check_through_a_map_of_an_unstored_bioseq_is_not_refused() {
     assert_eq!(titles[0], "raw dna");
 }
 
-/// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
-/// handle the union of its ranges and its flags (before, after, single, first minus, circular),
-/// or `None` for a location under one handle that is not circular.
-fn handles_of(text: &str) -> Option<Vec<(u64, u64, [bool; 5])>> {
+/// The `CompactLoc` of a `Seq-loc` in ASN.1 text, its Seq-ids interned in `interner`.
+fn loc_of(text: &str, interner: &mut SeqIdInterner) -> CompactLoc {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     let (loc, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
-    let mut interner = SeqIdInterner::default();
-    let loc = extract_loc(&loc.unwrap(), &mut interner);
-    let more = loc.more?;
+    extract_loc(&loc.unwrap(), interner)
+}
+
+/// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
+/// handle the union of its ranges and its flags (before, after, single, first minus, circular),
+/// or `None` for a location under one handle that is not circular.
+fn handles_of(text: &str) -> Option<Vec<(u64, u64, [bool; 5])>> {
+    let more = loc_of(text, &mut SeqIdInterner::default()).more?;
     Some(
         more.handles
             .iter()
@@ -857,4 +860,152 @@ fn the_fast_check_and_the_strand_retry_follow_cfeattree() {
         let titles = titles_of(&tie_probe(&ftable)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(titles[2], want, "{name}");
     }
+}
+
+/// The ends `CFeatTree` reads of a location (`CSeq_loc::GetStrand`, then `GetStart` and `GetStop`
+/// with `eExtreme_Biological`) and the total ranges of its sub-locations (`CompareSubLoc`): a
+/// `mix` starts at its first sub-location that is not `null`, a minus `int` or `packed-int` at a
+/// `to`; `GetStrand` gives `other` for a sub-location with no Seq-id or with another strand and
+/// throws for an `equiv`; a nested sub-location with an inverted `int` or under another Seq-id
+/// has an empty total range, a flat inverted `int` its own.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:429-530,688-858,882-1008
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-117,219-273
+#[test]
+fn locations_give_biological_ends_and_sub_location_ranges() {
+    const M: u32 = u32::MAX;
+    const E: (u64, u64) = EMPTY_RANGE;
+    let iv = |from: u32, to: u32, strand: &str, id: &str| {
+        format!("{{ from {from}, to {to},{strand} id local str \"{id}\" }}")
+    };
+    let int = |from: u32, to: u32, strand: &str| format!("int {}", iv(from, to, strand, "N"));
+    let (p, m) = (" strand plus,", " strand minus,");
+    let ends = |start: u32, stop: u32, reverse: bool| BioEnds::Ends {
+        start,
+        stop,
+        reverse,
+    };
+    let of = |text: String| {
+        let loc = loc_of(
+            &format!("Seq-loc ::= {text}"),
+            &mut SeqIdInterner::default(),
+        );
+        let stored = loc.sub_ranges.is_some();
+        (
+            loc.bio_ends,
+            loc.sub_loc_ranges().collect::<Vec<_>>(),
+            stored,
+        )
+    };
+    assert_eq!(
+        of(format!(
+            "mix {{ null, {}, {} }}",
+            int(5, 9, p),
+            int(20, 29, "")
+        )),
+        (ends(5, 29, false), vec![E, (5, 10), (20, 30)], true)
+    );
+    assert_eq!(
+        of(format!("mix {{ {}, {} }}", int(0, 9, p), int(20, 29, p))),
+        (ends(0, 29, false), vec![(0, 10), (20, 30)], false)
+    );
+    assert_eq!(
+        of(format!(
+            "packed-int {{ {}, {} }}",
+            iv(20, 29, m, "N"),
+            iv(0, 9, m, "N")
+        )),
+        (ends(29, 0, true), vec![(20, 30), (0, 10)], false)
+    );
+    assert_eq!(of(int(3, 7, m)), (ends(7, 3, true), Vec::new(), false));
+    assert_eq!(
+        of("whole local str \"N\"".to_string()),
+        (ends(0, M - 1, false), Vec::new(), false)
+    );
+    assert_eq!(
+        of(format!("mix {{ empty local str \"N\", {} }}", int(5, 9, p))),
+        (ends(M, 9, false), vec![E, (5, 10)], true)
+    );
+    assert_eq!(
+        of(format!("mix {{ {}, mix {{ null }} }}", int(0, 9, p))),
+        (BioEnds::Other, vec![(0, 10), E], true)
+    );
+    assert_eq!(
+        of(format!("mix {{ {}, {} }}", int(0, 9, p), int(20, 29, m))),
+        (BioEnds::Other, vec![(0, 10), (20, 30)], false)
+    );
+    assert_eq!(
+        of(format!(
+            "mix {{ {}, equiv {{ {} }} }}",
+            int(0, 9, p),
+            int(20, 29, p)
+        )),
+        (BioEnds::Throws, vec![(0, 10), (20, 30)], false)
+    );
+    assert_eq!(
+        of(format!("equiv {{ {} }}", int(20, 29, p))).0,
+        BioEnds::Throws
+    );
+    assert_eq!(
+        of(format!(
+            "mix {{ {}, mix {{ {} }} }}",
+            int(15, 12, p),
+            int(15, 12, p)
+        )),
+        (ends(15, 12, false), vec![(15, 13), E], true)
+    );
+    assert_eq!(
+        of(format!(
+            "mix {{ {}, mix {{ {}, int {} }} }}",
+            int(0, 9, p),
+            int(20, 29, p),
+            iv(0, 4, p, "B")
+        ))
+        .1,
+        vec![(0, 10), E]
+    );
+}
+
+/// `CFeatTree` splits a location under one Seq-id that starts after it stops on its strand at the
+/// origin of a circular Bioseq (`G2` of impl/fix7/tie4/gen/c_split_circular.asn, and on the minus
+/// strand), and not on a linear one or when it starts before it stops. LOSAT refuses a location
+/// of a circular Bioseq whose `GetStrand` throws, and a split on a circular Bioseq of unset length.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1290-1305,1762-1806
+#[test]
+fn cfeat_tree_splits_locations_over_the_origin_of_circular_bioseqs() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let entries = |loc: &str, circular: bool, length: Option<u64>| {
+        let mut index = TseFeatureIndex::default();
+        let loc = loc_of(&format!("Seq-loc ::= {loc}"), &mut index.interner);
+        let key = index.interner.keys[loc.first_id.unwrap() as usize].clone();
+        index.id_to_bioseq.insert(key.unwrap(), 0);
+        let topology = if circular { ", topology circular" } else { "" };
+        let text = format!("Seq-inst ::= {{ repr raw, mol dna{topology} }}");
+        let (inst, posts) = read_document(text.as_bytes(), named::SEQ_INST, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        index.record_bioseq(0, length, &inst.unwrap());
+        let n = ParsedSeqId::Local(ObjectId::Str(b"N".to_vec()));
+        index.build_indices(&[std::slice::from_ref(&n)]);
+        index
+            .cfeat_tree_entries(&loc, 0)
+            .map(|e| e.ranges().to_vec())
+    };
+    let int = |from: u32, to: u32, strand: &str| {
+        format!("int {{ from {from}, to {to},{strand} id local str \"N\" }}")
+    };
+    let (p, m) = (" strand plus,", " strand minus,");
+    let g2 = format!("mix {{ {}, {} }}", int(20, 29, ""), int(0, 9, p));
+    assert_eq!(entries(&g2, true, Some(30)), Ok(vec![(0, 10), (20, 30)]));
+    assert_eq!(entries(&g2, false, Some(30)), Ok(vec![(0, 30)]));
+    let minus = format!("mix {{ {}, {} }}", int(0, 9, m), int(20, 29, m));
+    assert_eq!(entries(&minus, true, Some(30)), Ok(vec![(0, 10), (20, 30)]));
+    assert_eq!(entries(&int(5, 24, p), true, Some(30)), Ok(vec![(5, 25)]));
+    let refused = Err(Thrown::Unmodeled(FEAT_CIRCULAR));
+    assert_eq!(entries(&g2, true, None), refused);
+    assert_eq!(entries(&int(5, 24, p), true, None), Ok(vec![(5, 25)]));
+    let equiv = format!("equiv {{ {} }}", int(5, 24, p));
+    assert_eq!(entries(&equiv, true, Some(30)), refused);
+    assert_eq!(entries(&equiv, false, Some(30)), Ok(vec![(5, 25)]));
 }

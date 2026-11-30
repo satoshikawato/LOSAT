@@ -269,6 +269,100 @@ struct LocPiece {
     strand: i32,
 }
 
+impl LocPiece {
+    /// The piece's range, a `whole` one 0..2^32-1.
+    fn range(&self) -> (u64, u64) {
+        if self.is_whole {
+            (0, WHOLE_TO_OPEN)
+        } else {
+            (self.from, self.to_open)
+        }
+    }
+}
+
+/// `TRange::GetEmpty()` of `TSeqPos` ranges.
+const EMPTY_RANGE: (u64, u64) = (WHOLE_TO_OPEN, WHOLE_TO_OPEN);
+
+/// `CSeq_loc::GetStrand` of a location with one Seq-id, then its `GetStart` and `GetStop` with
+/// `eExtreme_Biological`, which `CFeatTree` reads in that order to split a range over the
+/// origin of a circular Bioseq. `GetStrand` gives `other` for a sub-location of a `mix` with no
+/// Seq-id and for a `feat` inside a `mix`; it throws for a top-level `equiv` or `feat` and for an
+/// `equiv` with a Seq-id that the fold of a `mix` reaches; when it gives neither, the ends throw
+/// for none. A `mix` starts at its first sub-location that is not `null` and stops
+/// at its last one; a minus `int` starts at `to`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:882-1008
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-117,219-273
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-89,190-235
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:56-59,230-241
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BioEnds {
+    /// `GetStrand` throws.
+    Throws,
+    /// `GetStrand` gives `other`: NCBI reads no ends.
+    #[default]
+    Other,
+    /// The start and stop (`kInvalidSeqPos` = u32::MAX for `null`, `empty` and empty lists),
+    /// and whether `GetStrand` is reverse (minus or both-rev).
+    Ends {
+        start: u32,
+        stop: u32,
+        reverse: bool,
+    },
+}
+
+impl BioEnds {
+    /// The ends of a location whose `GetStrand` is `strand` (`None`: it throws) and whose first
+    /// and last sub-locations that are not `null` start and stop at `ends`.
+    fn of(strand: Option<i32>, ends: (u32, u32)) -> BioEnds {
+        match strand {
+            None => BioEnds::Throws,
+            Some(255) => BioEnds::Other,
+            Some(s) => BioEnds::Ends {
+                start: ends.0,
+                stop: ends.1,
+                reverse: s == 2 || s == 4,
+            },
+        }
+    }
+}
+
+/// The `GetStart` and `GetStop` with `eExtreme_Biological` of a location of kind `choice` with
+/// no nested locations, from its pieces `leaf` (`BioEnds`).
+fn leaf_bio_ends(choice: usize, leaf: &[LocPiece]) -> (u32, u32) {
+    let pos = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    let reverse = |p: &LocPiece| p.strand == 2 || p.strand == 4;
+    let start = |p: &LocPiece| {
+        if reverse(p) {
+            p.to_open.saturating_sub(1)
+        } else {
+            p.from
+        }
+    };
+    let stop = |p: &LocPiece| {
+        if reverse(p) {
+            p.from
+        } else {
+            p.to_open.saturating_sub(1)
+        }
+    };
+    let (Some(first), Some(last)) = (leaf.first(), leaf.last()) else {
+        return (u32::MAX, u32::MAX);
+    };
+    if choice == member::seq_loc::WHOLE.index() {
+        (0, u32::MAX - 1)
+    } else if choice == member::seq_loc::INT.index()
+        || choice == member::seq_loc::PACKED_INT.index()
+    {
+        (pos(start(first)), pos(stop(last)))
+    } else if choice == member::seq_loc::BOND.index() {
+        let (a, b) = (first.from, last.from);
+        (pos(a.min(b)), pos(a.max(b)))
+    } else {
+        (pos(first.from), pos(last.from))
+    }
+}
+
 /// How `s_GetId` finds the Seq-ids of a location on one Bioseq.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-357
@@ -300,6 +394,12 @@ pub(crate) struct CompactLoc {
     strand: i32,
     /// Whether the top-level `Seq-loc` is `mix` or `packed-int` (`CAnnotObjectType_Less`).
     is_complex: bool,
+    /// What `CFeatTree` reads of the location to split a range over the origin of a circular
+    /// Bioseq (`TseFeatureIndex::cfeat_tree_entries`).
+    bio_ends: BioEnds,
+    /// The total range of each sub-location of a top-level `mix`, in order, when one of them is
+    /// not the range of one piece of its own (`CompactLoc::sub_loc_ranges`).
+    sub_ranges: Option<Box<[(u64, u64)]>>,
     /// Whether every Seq-id `Equals` the first (`CSeq_loc::GetId` is set).
     exact: bool,
     /// The first Seq-id in `CSeq_loc_CI` order, `empty` sub-locations included (`s_GetId`).
@@ -396,6 +496,33 @@ impl HandleRangeOn {
     }
 }
 
+/// The ranges `CFeatTree` gives a feature location on one Bioseq
+/// (`TseFeatureIndex::cfeat_tree_entries`): none, one, or two for a location split at the origin
+/// of a circular Bioseq.
+#[derive(Clone, Copy, Debug, Default)]
+struct TreeEntries {
+    ranges: [(u64, u64); 2],
+    len: u8,
+    /// What LOSAT does not model when this feature is one of several that NCBI orders by
+    /// their ranges.
+    odd: Option<&'static str>,
+}
+
+impl TreeEntries {
+    /// No range or one.
+    fn of(range: Option<(u64, u64)>, odd: Option<&'static str>) -> TreeEntries {
+        TreeEntries {
+            ranges: [range.unwrap_or_default(); 2],
+            len: u8::from(range.is_some()),
+            odd,
+        }
+    }
+
+    fn ranges(&self) -> &[(u64, u64)] {
+        &self.ranges[..usize::from(self.len)]
+    }
+}
+
 impl CompactLoc {
     /// `sequence::GetStrand` without a scope (`s_TestForOverlapEx`).
     ///
@@ -406,6 +533,24 @@ impl CompactLoc {
         } else {
             self.strand
         }
+    }
+
+    /// The total range of each sub-location of a top-level `mix` (`sub_ranges`, else the range
+    /// of each piece) or of each interval of a top-level `packed-int`, which `CompareSubLoc`
+    /// compares; none for any other location.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:688-858
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the CFeat_CI order"))]
+    fn sub_loc_ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let (stored, pieces): (&[(u64, u64)], &[LocPiece]) = match &self.sub_ranges {
+            Some(ranges) => (ranges, &[]),
+            None if self.is_complex => (&[], &self.pieces),
+            None => (&[], &[]),
+        };
+        stored
+            .iter()
+            .copied()
+            .chain(pieces.iter().map(LocPiece::range))
     }
 }
 
@@ -580,6 +725,8 @@ pub(crate) struct TseFeatureIndex {
     pub(crate) interner: SeqIdInterner,
     pub(crate) id_to_bioseq: HashMap<HandleKey, usize>,
     pub(crate) bioseq_lengths: Vec<Option<u64>>,
+    /// Per Bioseq: whether its inst topology is circular (`circular_len`).
+    bioseq_circular: Vec<bool>,
     pub(crate) bioseq_seg_locs: HashMap<usize, CompactLoc>,
     next_order: usize,
     prots: Vec<ProtFeature>,
@@ -990,8 +1137,13 @@ impl TseFeatureIndex {
     pub(crate) fn record_bioseq(&mut self, bio_idx: usize, length: Option<u64>, inst: &Value) {
         if self.bioseq_lengths.len() <= bio_idx {
             self.bioseq_lengths.resize(bio_idx + 1, None);
+            self.bioseq_circular.resize(bio_idx + 1, false);
         }
         self.bioseq_lengths[bio_idx] = length;
+        self.bioseq_circular[bio_idx] = matches!(
+            inst.member(member::seq_inst::TOPOLOGY.index()),
+            Some(Value::Enum(t)) if *t == topology::CIRCULAR
+        );
         let repr = match inst.member(member::seq_inst::REPR.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
@@ -2450,7 +2602,7 @@ impl TseFeatureIndex {
 
     /// `CHandleRange::GetOverlappingRange` of the handles of `loc` on Bioseq `bio_idx`, as the
     /// annotation index keys the feature (`collector`, which keeps the except-text mode) or as
-    /// `CFeatTree` ranges it (the plain total range for a location under one handle). A
+    /// `CFeatTree` ranges a location under more than one Seq-id (`cfeat_tree_entries`). A
     /// single-strand handle with `MoreBefore` reaches the start of the sequence and one with
     /// `MoreAfter` its end (the other way round when its first strand is minus); a circular one
     /// is whole; `whole` pieces are 0..2^32-1 and empty ranges add nothing. `None` when the union
@@ -2458,9 +2610,15 @@ impl TseFeatureIndex {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:331-374
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:752-763
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1716-1739,1810-1821
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1728-1739,1810-1821
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:446-451
     fn handle_range_on(&self, loc: &CompactLoc, bio_idx: usize, collector: bool) -> HandleRangeOn {
+        let Some(more) = loc.more.as_deref() else {
+            return HandleRangeOn {
+                range: self.pieces_union_on(loc, bio_idx),
+                ..HandleRangeOn::default()
+            };
+        };
         let on = |r: IdRef| self.attached(r).contains(&(bio_idx as u32));
         let mut out = HandleRangeOn::default();
         let mut add = |from: u64, to_open: u64| {
@@ -2471,18 +2629,6 @@ impl TseFeatureIndex {
                 );
             }
         };
-        let Some(more) = loc.more.as_deref() else {
-            for p in &loc.pieces {
-                if p.id.is_some_and(on) {
-                    if p.is_whole {
-                        add(0, WHOLE_TO_OPEN);
-                    } else {
-                        add(p.from, p.to_open);
-                    }
-                }
-            }
-            return out;
-        };
         let widen = !collector || more.except == ExceptMode::None;
         let circular_off = collector && more.except == ExceptMode::CircularRna;
         let (mut handles, mut circular) = (0, false);
@@ -2491,11 +2637,9 @@ impl TseFeatureIndex {
             let is_circular = h.circular && !circular_off;
             circular |= is_circular;
             let (mut from, mut to_open) = (h.from, h.to_open);
-            // `CFeatTree` takes the total range of a location under one handle.
-            let plain = !collector && more.handles.len() == 1;
-            if is_circular && !plain {
+            if is_circular {
                 (from, to_open) = (0, WHOLE_TO_OPEN);
-            } else if widen && h.single && !plain {
+            } else if widen && h.single {
                 let (start, end) = if h.first_minus {
                     (h.after, h.before)
                 } else {
@@ -2513,6 +2657,83 @@ impl TseFeatureIndex {
         out.circular = circular;
         out.multi = handles > 1;
         out
+    }
+
+    /// The union of the ranges that are not empty of the pieces of `loc` under the Seq-ids of
+    /// Bioseq `bio_idx` (`whole` ones 0..2^32-1).
+    fn pieces_union_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
+        loc.pieces
+            .iter()
+            .filter(|p| {
+                p.id.is_some_and(|r| self.attached(r).contains(&(bio_idx as u32)))
+            })
+            .map(LocPiece::range)
+            .filter(|&(from, to_open)| to_open > from)
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// `sx_GetCircularLength`: the length of Bioseq `bio_idx` when its inst topology is
+    /// circular, `Some(None)` when its inst has no length (NCBI then takes the length of its
+    /// sequence map).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1290-1305
+    fn circular_len(&self, bio_idx: usize) -> Option<Option<u64>> {
+        self.bioseq_circular
+            .get(bio_idx)
+            .copied()
+            .unwrap_or(false)
+            .then(|| self.bioseq_lengths.get(bio_idx).copied().flatten())
+    }
+
+    /// The ranges `CFeatTree` gives the location `loc` of a feature on Bioseq `bio_idx`. Under
+    /// one Seq-id: its total range, which a circular Bioseq splits in two when the location
+    /// starts after it stops on its strand (from the total range's start to the stop, and from
+    /// the start to the total range's end). Under more than one: the overlapping range of its
+    /// handles (`handle_range_on`). LOSAT refuses (`FEAT_CIRCULAR`) a location under one Seq-id
+    /// of a circular Bioseq whose `GetStrand` throws, and one that NCBI splits on a circular
+    /// Bioseq whose inst has no length.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1739,1762-1821
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1855-1875,2515-2529
+    fn cfeat_tree_entries(&self, loc: &CompactLoc, bio_idx: usize) -> Result<TreeEntries, Thrown> {
+        if !loc.exact {
+            let h = self.handle_range_on(loc, bio_idx, false);
+            return Ok(TreeEntries::of(
+                h.range,
+                h.multi.then_some(FEAT_MULTI_HANDLE),
+            ));
+        }
+        let circular = self.circular_len(bio_idx);
+        if circular.is_some() && loc.bio_ends == BioEnds::Throws {
+            return Err(Thrown::Unmodeled(FEAT_CIRCULAR));
+        }
+        let Some((from, to_open)) = self.pieces_union_on(loc, bio_idx) else {
+            return Ok(TreeEntries::default());
+        };
+        let split = match loc.bio_ends {
+            BioEnds::Ends {
+                start,
+                stop,
+                reverse,
+            } => {
+                let (start, stop) = if reverse {
+                    (stop, start)
+                } else {
+                    (start, stop)
+                };
+                (start > stop).then_some((u64::from(start), u64::from(stop)))
+            }
+            BioEnds::Throws | BioEnds::Other => None,
+        };
+        match (split, circular) {
+            (Some((start, stop)), Some(Some(_))) => Ok(TreeEntries {
+                ranges: [(from, stop + 1), (start, to_open)],
+                len: 2,
+                odd: None,
+            }),
+            (Some(_), Some(None)) => Err(Thrown::Unmodeled(FEAT_CIRCULAR)),
+            _ => Ok(TreeEntries::of(Some((from, to_open)), None)),
+        }
     }
 
     /// The Bioseqs of the segmented-set master's segments that the annotation index adds,
@@ -2910,25 +3131,40 @@ impl TseFeatureIndex {
                 return Ok(None);
             };
             // `CFeatTree` orders the candidates by their ranges (`PLessByEnd`).
-            let cds_range = self.handle_range_on(&cds.loc, bi, false);
-            let mut odd = cds_range.odd();
+            let cds_entries = self.cfeat_tree_entries(&cds.loc, bi)?;
+            let mut odd = cds_entries.odd;
             let mut passing = 0usize;
+            let mut refused = None;
 
             let mut best: Option<(i8, u64, u64, u64, GeneAnnotTieKey, usize)> = None;
             gene_index.for_each_covering(cds_from, cds_to, |gi| {
                 let g = &self.genes[gi];
-                if (cds_sflag & handle_range_strands_flag(&g.loc)) == 0 {
+                if refused.is_some() || (cds_sflag & handle_range_strands_flag(&g.loc)) == 0 {
                     return;
                 }
-                let range = self.handle_range_on(&g.loc, bi, false);
-                // The fast check of a gene parent: a CDS whose range on the Bioseq is no
-                // subrange of the gene's fails the first test without the full one.
-                let in_range = match (cds_range.range, range.range) {
-                    (Some((c_from, c_to)), Some((g_from, g_to))) => {
-                        g_from <= c_from && c_to <= g_to
+                let entries = match self.cfeat_tree_entries(&g.loc, bi) {
+                    Ok(entries) => entries,
+                    Err(t) => {
+                        refused = Some(t);
+                        return;
                     }
-                    _ => true,
                 };
+                // The fast check of a gene parent: a CDS none of whose ranges on the Bioseq is
+                // a subrange of one of the gene's fails the first test without the full one.
+                let by_end = |r: &&(u64, u64)| (r.1, r.0);
+                let held = entries
+                    .ranges()
+                    .iter()
+                    .filter(|e| {
+                        cds_entries
+                            .ranges()
+                            .iter()
+                            .any(|c| e.0 <= c.0 && c.1 <= e.1)
+                    })
+                    .min_by_key(by_end);
+                let in_range = held.is_some()
+                    || cds_entries.ranges().is_empty()
+                    || entries.ranges().is_empty();
                 let first = in_range
                     .then(|| self.test_for_overlap_subset(&g.loc, &cds.loc))
                     .flatten();
@@ -2951,9 +3187,12 @@ impl TseFeatureIndex {
                 } else {
                     return;
                 };
-                odd = odd.or(range.odd());
+                odd = odd.or(entries.odd);
                 passing += 1;
-                let (g_from, g_to) = range.range.unwrap_or((0, 0));
+                let (g_from, g_to) = held
+                    .or_else(|| entries.ranges().iter().min_by_key(by_end))
+                    .copied()
+                    .unwrap_or((0, 0));
                 let tie = gene_annot_tie_key(g, self.loc_strand(&g.loc));
                 let is_better = match &best {
                     None => true,
@@ -2965,6 +3204,9 @@ impl TseFeatureIndex {
                     best = Some((neg_quality, diff, g_to, g_from, tie, gi));
                 }
             });
+            if let Some(t) = refused {
+                return Err(t);
+            }
             refuse_odd_order(odd, passing)?;
             Ok(best.map(|(_, _, _, _, _, gi)| gi))
         })?;
@@ -3294,6 +3536,11 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
         more: None,
+        bio_ends: BioEnds::default(),
+        sub_ranges: loc
+            .sub_ranges
+            .as_ref()
+            .map(|r| r.iter().rev().copied().collect()),
     }
 }
 
@@ -3322,6 +3569,8 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
         more: None,
+        bio_ends: BioEnds::default(),
+        sub_ranges: loc.sub_ranges.clone(),
     }
 }
 
@@ -3906,6 +4155,41 @@ impl StrandFold {
     }
 }
 
+/// The `CSeq_loc::GetStrand` fold of a `mix` (`BioEnds`): `other` at the first sub-location
+/// with no Seq-id or with a strand that disagrees, a throw at the first one whose `GetStrand`
+/// throws; the sub-locations after either are not read.
+#[derive(Clone, Copy, Default)]
+struct OwnStrand {
+    strand: i32,
+    set: bool,
+    /// What the fold gave when it stopped (`None`: it threw).
+    end: Option<Option<i32>>,
+}
+
+impl OwnStrand {
+    /// Folds a sub-location that is neither `null` nor `empty`: whether it has a Seq-id
+    /// (`CSeq_loc::GetId`) and its `GetStrand` (`None`: it throws).
+    fn add(&mut self, has_id: bool, istrand: Option<i32>) {
+        if self.end.is_some() {
+            return;
+        }
+        match istrand {
+            _ if !has_id => self.end = Some(Some(255)),
+            None => self.end = Some(None),
+            Some(s) => {
+                if !advance_strand_state(&mut self.strand, &mut self.set, s) {
+                    self.end = Some(Some(255));
+                }
+            }
+        }
+    }
+
+    /// The `GetStrand` of the `mix` (`None`: it throws).
+    fn value(&self) -> Option<i32> {
+        self.end.unwrap_or(Some(self.strand))
+    }
+}
+
 /// Extracts a `CompactLoc` from a `Seq-loc` `Value`: its pieces, its Seq-ids in `CSeq_loc_CI`
 /// order (`empty` sub-locations included, `null` skipped; `CSeq_loc::GetId`, `s_GetId`) and
 /// `sequence::GetStrand`, whose `s_GetStrand` gives a nested `packed-int`, `mix` or `bond` its
@@ -3927,9 +4211,20 @@ fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     interner.ci_resets.clear();
     let node = if choice == member::seq_loc::MIX.index() || choice == member::seq_loc::EQUIV.index()
     {
-        NodeStrand::OneBioseq(extract_nested(root, interner, &mut out.pieces, &mut ci))
+        let nested = extract_nested(root, interner, &mut out.pieces, &mut ci);
+        out.bio_ends = nested.bio_ends;
+        out.sub_ranges = nested.sub_ranges;
+        NodeStrand::OneBioseq(nested.strand)
     } else {
-        visit_flat(choice, inner, interner, &mut out.pieces, &mut ci)
+        let node = visit_flat(choice, inner, interner, &mut out.pieces, &mut ci);
+        // `GetStrand` throws for a `feat`.
+        let own = match node {
+            _ if choice == member::seq_loc::FEAT.index() => None,
+            NodeStrand::Skip => Some(0),
+            NodeStrand::Direct(s) | NodeStrand::OneBioseq(s) => Some(s),
+        };
+        out.bio_ends = BioEnds::of(own, leaf_bio_ends(choice, &out.pieces));
+        node
     };
     let (first_id, exact, ids) = interner.loc_ids(&ci);
     out.more = handle_more(interner, &out.pieces, &ci);
@@ -4234,86 +4529,196 @@ fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
     ))
 }
 
+/// What `extract_nested` finds of a `mix` or `equiv` besides its pieces and Seq-ids.
+struct Nested {
+    /// `s_GetStrand` without a scope.
+    strand: i32,
+    bio_ends: BioEnds,
+    /// `CompactLoc::sub_ranges` of a `mix`.
+    sub_ranges: Option<Box<[(u64, u64)]>>,
+}
+
 /// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces and
-/// Seq-ids, and returns its `s_GetStrand`.
+/// Seq-ids, and returns its `s_GetStrand`, its `BioEnds` and, for a `mix`, the total range of
+/// each sub-location: `GetTotalRange` unites the ranges that are not empty and keeps an `int`'s
+/// own, and throws (`CompareSubLoc` then takes an empty range) for a sub-location with a `feat`
+/// or with Seq-ids that are not all `Equals`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:403-530,688-697,3541-3630
+/// NCBI reference (598d8ae6): c++/include/util/range.hpp:345-357
 fn extract_nested(
     root: &Value,
     interner: &mut SeqIdInterner,
     pieces: &mut Vec<LocPiece>,
     ci: &mut Vec<IdRef>,
-) -> i32 {
+) -> Nested {
     enum Frame<'a> {
         Visit(&'a Value),
-        /// The end of a `mix` or `equiv` whose Seq-ids start at `ci[start]`.
-        Close {
-            start: usize,
-        },
+        /// The end of the innermost open `mix` or `equiv`.
+        Close,
         /// The start of an `equiv`'s second or later location (`SeqIdInterner::ci_resets`).
         Reset,
     }
+    /// An open `mix` or `equiv`: its strand folds, and the numbers of pieces, Seq-ids, leaves
+    /// with a Seq-id and `feat` leaves before it.
+    struct Open {
+        fold: StrandFold,
+        own: OwnStrand,
+        pieces: usize,
+        ci: usize,
+        with_id: usize,
+        feats: usize,
+    }
+    let root_mix = matches!(as_choice(root), Some((c, _)) if c == member::seq_loc::MIX.index());
     let mut frames = vec![Frame::Visit(root)];
-    let mut folds: Vec<StrandFold> = Vec::new();
-    let mut top = 0;
+    let mut opens: Vec<Open> = Vec::new();
+    let (mut with_id, mut feats) = (0, 0);
+    // The start of the first leaf that is not `null`, and the stop of the last one.
+    let (mut start, mut stop) = (None, u32::MAX);
+    let mut sub_ranges: Option<Vec<(u64, u64)>> = None;
+    let mut out = Nested {
+        strand: 0,
+        bio_ends: BioEnds::default(),
+        sub_ranges: None,
+    };
     while let Some(frame) = frames.pop() {
-        let value = match frame {
-            Frame::Visit(loc) => match as_choice(loc) {
-                Some((c, inner))
-                    if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
-                {
-                    frames.push(Frame::Close { start: ci.len() });
-                    folds.push(StrandFold {
-                        sink: c == member::seq_loc::EQUIV.index(),
-                        ..StrandFold::default()
-                    });
-                    if let Some(items) = as_list(inner) {
+        // The finished sub-location: its `s_GetStrand` and `GetStrand` (`None` for `null` and
+        // `empty`, which both folds skip), whether it has a Seq-id (`CSeq_loc::GetId`), where
+        // its pieces and Seq-ids start, and whether it has a `feat` or is an `int`.
+        let (strands, has_id, at, from_ci, feat, int) = match frame {
+            Frame::Visit(loc) => {
+                let (at, from_ci) = (pieces.len(), ci.len());
+                let (c, node) = match as_choice(loc) {
+                    Some((c, inner))
+                        if c == member::seq_loc::MIX.index()
+                            || c == member::seq_loc::EQUIV.index() =>
+                    {
                         let equiv = c == member::seq_loc::EQUIV.index();
-                        for (k, item) in items.iter().enumerate().rev() {
-                            frames.push(Frame::Visit(item));
-                            if equiv && k > 0 {
-                                frames.push(Frame::Reset);
+                        frames.push(Frame::Close);
+                        opens.push(Open {
+                            fold: StrandFold {
+                                sink: equiv,
+                                ..StrandFold::default()
+                            },
+                            own: OwnStrand {
+                                end: equiv.then_some(None),
+                                ..OwnStrand::default()
+                            },
+                            pieces: at,
+                            ci: from_ci,
+                            with_id,
+                            feats,
+                        });
+                        if let Some(items) = as_list(inner) {
+                            for (k, item) in items.iter().enumerate().rev() {
+                                frames.push(Frame::Visit(item));
+                                if equiv && k > 0 {
+                                    frames.push(Frame::Reset);
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
+                    Some((c, inner)) => (Some(c), visit_flat(c, inner, interner, pieces, ci)),
+                    // A location of no kind: no Seq-id, no range, strand unknown.
+                    None => (None, NodeStrand::Direct(0)),
+                };
+                let is = |m: usize| c == Some(m);
+                if !is(member::seq_loc::NULL.index()) {
+                    let (s, t) =
+                        c.map_or((u32::MAX, u32::MAX), |c| leaf_bio_ends(c, &pieces[at..]));
+                    start.get_or_insert(s);
+                    stop = t;
                 }
-                Some((c, inner)) => {
-                    let start = ci.len();
-                    match visit_flat(c, inner, interner, pieces, ci) {
-                        NodeStrand::Skip => continue,
-                        NodeStrand::Direct(strand) => strand,
-                        NodeStrand::OneBioseq(strand) => {
-                            if interner.one_free(&ci[start..]) {
-                                strand
-                            } else {
-                                0
-                            }
-                        }
+                let feat = is(member::seq_loc::FEAT.index());
+                // A `packed-pnt` has its Seq-id without any point.
+                let has_id = is(member::seq_loc::PACKED_PNT.index())
+                    || (c.is_some() && !feat && ci.len() > from_ci);
+                with_id += usize::from(has_id);
+                feats += usize::from(feat);
+                let strands = match node {
+                    NodeStrand::Skip => None,
+                    NodeStrand::Direct(s) => Some((s, Some(s))),
+                    NodeStrand::OneBioseq(s) => {
+                        let free = if interner.one_free(&ci[from_ci..]) {
+                            s
+                        } else {
+                            0
+                        };
+                        Some((free, Some(s)))
                     }
-                }
-                None => 0,
-            },
+                };
+                (
+                    strands,
+                    has_id,
+                    at,
+                    from_ci,
+                    feat,
+                    is(member::seq_loc::INT.index()),
+                )
+            }
             Frame::Reset => {
                 interner.ci_resets.push(ci.len());
                 continue;
             }
-            Frame::Close { start } => {
-                let fold = folds.pop().expect("an open mix or equiv");
-                if folds.is_empty() {
-                    top = fold.value();
+            Frame::Close => {
+                let open = opens.pop().expect("an open mix or equiv");
+                if opens.is_empty() {
+                    out.strand = open.fold.value();
+                    out.bio_ends = BioEnds::of(open.own.value(), (start.unwrap_or(u32::MAX), stop));
                     continue;
                 }
-                if fold.sink || !interner.one_free(&ci[start..]) {
+                let free = if open.fold.sink || !interner.one_free(&ci[open.ci..]) {
                     0
                 } else {
-                    fold.value()
-                }
+                    open.fold.value()
+                };
+                let feat = feats > open.feats;
+                (
+                    Some((free, open.own.value())),
+                    !feat && with_id > open.with_id,
+                    open.pieces,
+                    open.ci,
+                    feat,
+                    false,
+                )
             }
         };
-        if let Some(parent) = folds.last_mut() {
-            parent.add(value);
+        let parent = opens.last_mut().expect("an open mix or equiv");
+        if let Some((free, own)) = strands {
+            parent.fold.add(free);
+            parent.own.add(has_id, own);
+        }
+        if root_mix && opens.len() == 1 {
+            let item = &pieces[at..];
+            let one_id = ci[from_ci..]
+                .split_first()
+                .is_none_or(|(&first, rest)| rest.iter().all(|&r| interner.equals(first, r)));
+            let range = if feat || !one_id {
+                EMPTY_RANGE
+            } else if int {
+                item[0].range()
+            } else {
+                item.iter()
+                    .map(LocPiece::range)
+                    .filter(|&(from, to_open)| to_open > from)
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                    .unwrap_or(EMPTY_RANGE)
+            };
+            match &mut sub_ranges {
+                Some(ranges) => ranges.push(range),
+                None if item.len() == 1 && item[0].range() == range => {}
+                None => {
+                    let mut ranges: Vec<(u64, u64)> =
+                        pieces[..at].iter().map(LocPiece::range).collect();
+                    ranges.push(range);
+                    sub_ranges = Some(ranges);
+                }
+            }
         }
     }
-    top
+    out.sub_ranges = sub_ranges.map(Vec::into_boxed_slice);
+    out
 }
 
 /// Adds the pieces and Seq-ids of a location with no nested locations and returns what

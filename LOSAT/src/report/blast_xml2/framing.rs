@@ -33,9 +33,10 @@ use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
 /// What a report's writer hands the framing with the report's bytes (`Xml2Document::report`):
 /// what NCBI posts while it writes the report (`DocumentPost`, at offsets of the report), and the
-/// exception of a 13 or 14 side file, which ends the run when the report is written
-/// (blastxml2_format.cpp:768-778,864-874 have no `catch`; outfmt 15 and 16 catch their exception
-/// and post it, `report::blast_xml2::writer`). Dropping it loses them, so it is `must_use`.
+/// exception of a 14 or 13 side file, which ends the run when the report is written
+/// (blastxml2_format.cpp:768-778 and 859-869 have no `catch`; outfmt 16's and 15's reports catch
+/// their exceptions and post them, `report::blast_xml2::writer`). Dropping it loses them, so it is
+/// `must_use`.
 #[derive(Clone, Debug, Default)]
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {

@@ -293,6 +293,9 @@ struct ScopedIds {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CompactLoc {
     pieces: Vec<LocPiece>,
+    /// The Seq-ids of the `empty` sub-locations, which make no piece: each adds the empty range
+    /// to the feature iterator's map of ranges (`loc_walk`).
+    empty_ids: Vec<IdRef>,
     /// `sequence::GetStrand` with the TSE scope (`s_GetCdregionLabel` ORF strand); set in
     /// `build_indices` for `LocIds::Scoped`.
     strand: i32,
@@ -1100,19 +1103,15 @@ impl TseFeatureIndex {
             });
         }
         if is_seg {
-            let pieces: Vec<LocPiece> = items
-                .iter()
-                .filter_map(|(loc, _, _)| *loc)
-                .flat_map(|loc| extract_loc(loc, &mut self.interner).pieces)
-                .collect();
-            if !pieces.is_empty() {
-                self.bioseq_seg_locs.insert(
-                    bio_idx,
-                    CompactLoc {
-                        pieces,
-                        ..CompactLoc::default()
-                    },
-                );
+            // The `mix` of the ext's locations, `empty` ones included (`segseq_info_via_cds`).
+            let mut seg_loc = CompactLoc::default();
+            for loc in items.iter().filter_map(|(loc, _, _)| *loc) {
+                let one = extract_loc(loc, &mut self.interner);
+                seg_loc.pieces.extend(one.pieces);
+                seg_loc.empty_ids.extend(one.empty_ids);
+            }
+            if !seg_loc.pieces.is_empty() || !seg_loc.empty_ids.is_empty() {
+                self.bioseq_seg_locs.insert(bio_idx, seg_loc);
             }
             if repr == seq_repr::SEG {
                 self.seg_ext
@@ -3085,6 +3084,7 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
     };
     CompactLoc {
         pieces,
+        empty_ids: loc.empty_ids.clone(),
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
@@ -3117,6 +3117,7 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
         .collect();
     CompactLoc {
         pieces,
+        empty_ids: loc.empty_ids.clone(),
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
@@ -3709,11 +3710,12 @@ impl StrandFold {
     }
 }
 
-/// Extracts a `CompactLoc` from a `Seq-loc` `Value`: its pieces, its Seq-ids in `CSeq_loc_CI`
-/// order (`empty` sub-locations included, `null` skipped; `CSeq_loc::GetId`, `s_GetId`) and
-/// `sequence::GetStrand`, whose `s_GetStrand` gives a nested `packed-int`, `mix` or `bond` its
-/// strand only when it is on one Bioseq without a scope (`GetStrand` with no scope); the top
-/// level asks the scope in `build_indices` when only the scope can tell.
+/// Extracts a `CompactLoc` from a `Seq-loc` `Value`: its pieces, the Seq-ids of its `empty`
+/// sub-locations, its Seq-ids in `CSeq_loc_CI` order (`empty` sub-locations included, `null`
+/// skipped; `CSeq_loc::GetId`, `s_GetId`) and `sequence::GetStrand`, whose `s_GetStrand` gives a
+/// nested `packed-int`, `mix` or `bond` its strand only when it is on one Bioseq without a scope
+/// (`GetStrand` with no scope); the top level asks the scope in `build_indices` when only the
+/// scope can tell.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-513
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3630
@@ -3729,9 +3731,9 @@ fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     ci.clear();
     let node = if choice == member::seq_loc::MIX.index() || choice == member::seq_loc::EQUIV.index()
     {
-        NodeStrand::OneBioseq(extract_nested(root, interner, &mut out.pieces, &mut ci))
+        NodeStrand::OneBioseq(extract_nested(root, interner, &mut out, &mut ci))
     } else {
-        visit_flat(choice, inner, interner, &mut out.pieces, &mut ci)
+        visit_flat(choice, inner, interner, &mut out, &mut ci)
     };
     let (first_id, exact, ids) = interner.loc_ids(&ci);
     interner.ci = ci;
@@ -4051,12 +4053,13 @@ fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
     ))
 }
 
-/// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces and
-/// Seq-ids, and returns its `s_GetStrand`.
+/// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces, the
+/// Seq-ids of its `empty` sub-locations and its Seq-ids to `out` and `ci`, and returns its
+/// `s_GetStrand`.
 fn extract_nested(
     root: &Value,
     interner: &mut SeqIdInterner,
-    pieces: &mut Vec<LocPiece>,
+    out: &mut CompactLoc,
     ci: &mut Vec<IdRef>,
 ) -> i32 {
     enum Frame<'a> {
@@ -4087,7 +4090,7 @@ fn extract_nested(
                 }
                 Some((c, inner)) => {
                     let start = ci.len();
-                    match visit_flat(c, inner, interner, pieces, ci) {
+                    match visit_flat(c, inner, interner, out, ci) {
                         NodeStrand::Skip => continue,
                         NodeStrand::Direct(strand) => strand,
                         NodeStrand::OneBioseq(strand) => {
@@ -4121,18 +4124,21 @@ fn extract_nested(
     top
 }
 
-/// Adds the pieces and Seq-ids of a location with no nested locations and returns what
-/// `GetStrand` gives it.
+/// Adds the pieces (or the `empty` Seq-id) and Seq-ids of a location with no nested locations to
+/// `out` and `ci`, and returns what `GetStrand` gives it.
 fn visit_flat(
     choice: usize,
     inner: &Value,
     interner: &mut SeqIdInterner,
-    pieces: &mut Vec<LocPiece>,
+    out: &mut CompactLoc,
     ci: &mut Vec<IdRef>,
 ) -> NodeStrand {
+    let pieces = &mut out.pieces;
     if choice == member::seq_loc::EMPTY.index() {
         if let Value::SeqId(sid) = inner {
-            ci.push(interner.intern(sid));
+            let r = interner.intern(sid);
+            ci.push(r);
+            out.empty_ids.push(r);
         }
         NodeStrand::Skip
     } else if choice == member::seq_loc::NULL.index() {
@@ -4929,41 +4935,45 @@ impl BioseqFeatureView<'_> {
 
     /// The walk of a feature iterator on a location (`CFeat_CI` with the scope, or on the one
     /// Bioseq of the location over its range): each Seq-id is looked up with the scope (when
-    /// `note`), then the walk (`walk`) starts from the Bioseq of each Seq-id whose map has a
-    /// reference or cannot be built (`seq_map`), over the range of its pieces. More than one
-    /// such Bioseq is walked in the order of the Seq-id handles in memory, which LOSAT does not
-    /// model. Gives `None` once a throw the title does not catch ended it, else whether the walk
-    /// ended without a throw: `GetBestOverlappingFeat` catches its iterator's throw (`caught`)
-    /// and finds nothing then.
+    /// `note`, an `empty` sub-location's too), then the walk (`walk`) starts from the Bioseq of
+    /// each Seq-id whose map has a reference or cannot be built (`seq_map`), over the range of
+    /// its pieces (the empty range for `empty` alone). More than one such Bioseq is walked in
+    /// the order of the Seq-id handles in memory, which LOSAT does not model. Gives `None` once
+    /// a throw the title does not catch ended it, else whether the walk ended without a throw:
+    /// `GetBestOverlappingFeat` catches its iterator's throw (`caught`) and finds nothing then.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2400
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2400,3432-3445
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105
+    /// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:142-146
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
-    fn loc_walk(&self, pieces: &[LocPiece], note: bool, caught: bool) -> Option<bool> {
+    fn loc_walk(&self, loc: &CompactLoc, note: bool, caught: bool) -> Option<bool> {
         if self.thrown.borrow().is_some() {
             return None;
         }
         let index = self.index;
         let scope = index.scope();
         // Each Seq-id's range combines its pieces' ranges (`None`: `whole`) as `CRange` does: an
-        // empty one (an interval that ends before it starts) adds nothing, and only empty ones
-        // give the empty range, which starts past every length (`walk_map`).
+        // empty one (an interval that ends before it starts, or an `empty` sub-location) adds
+        // nothing, and only empty ones give the empty range, which starts past every length
+        // (`walk_map`).
         // NCBI reference (598d8ae6): c++/include/util/range.hpp:147-150,288-297,344-357
         // NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:329-347
         const EMPTY: (u64, u64) = (u64::MAX, u64::MAX);
-        let mut groups: Vec<(IdRef, Option<(u64, u64)>)> = Vec::new();
-        for p in pieces {
-            let Some(r) = p.id else {
-                continue;
-            };
-            if note {
-                index.note_made(r);
-                scope.keep(r);
-            }
+        let ranges = loc.pieces.iter().filter_map(|p| {
             let range = match (p.is_whole, p.to_open <= p.from) {
                 (true, _) => None,
                 (false, true) => Some(EMPTY),
                 (false, false) => Some((p.from, p.to_open)),
             };
+            Some((p.id?, range))
+        });
+        let empties = loc.empty_ids.iter().map(|&r| (r, Some(EMPTY)));
+        let mut groups: Vec<(IdRef, Option<(u64, u64)>)> = Vec::new();
+        for (r, range) in ranges.chain(empties) {
+            if note {
+                index.note_made(r);
+                scope.keep(r);
+            }
             match groups.iter_mut().find(|g| g.0 == r) {
                 Some(g) => {
                     g.1 = match (g.1, range) {
@@ -5287,7 +5297,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         }
         let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
         let cds = &self.index.cds[ci];
-        let walked = self.loc_walk(&cds.loc.pieces, true, true)?;
+        let walked = self.loc_walk(&cds.loc, true, true)?;
         match self.index.best_biosrc_for_cds(cds, walked) {
             Ok(src) => src?.taxname.clone(),
             Err(t) => {
@@ -5324,7 +5334,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             }
         }
         let seg_loc = self.index.bioseq_seg_locs.get(&self.bio_idx)?;
-        self.loc_walk(&seg_loc.pieces, false, false)?;
+        self.loc_walk(seg_loc, false, false)?;
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
         for p in &seg_loc.pieces {
@@ -5356,7 +5366,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         } else {
             Vec::new()
         };
-        if locus.is_empty() && self.loc_walk(&cds.loc.pieces, true, true)? {
+        if locus.is_empty() && self.loc_walk(&cds.loc, true, true)? {
             if let Some(gene) = self.index.best_contained_gene(cds) {
                 locus = gene.content_label();
             }

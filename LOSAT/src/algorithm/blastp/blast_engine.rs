@@ -11713,7 +11713,7 @@ fn prefetch_call<'a>(
         ranges.subject_placements,
         database.is_none(),
     );
-    let unreportable = report_prep::refuse_unreportable(&prep, &rows_of);
+    let unreportable = report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records);
     // It was the first of `refuse_unreportable`'s refusals and its error still comes first; it is
     // made after them because they read `prep`, which holds the outputs (line WQA's sweep, D7,
     // 2026-11-19).

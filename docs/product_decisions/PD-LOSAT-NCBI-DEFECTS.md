@@ -1386,10 +1386,10 @@ Explicit rejections (rule 3):
   1 to 3; BLASTP, PSIBLAST, TBLASTN and BLASTX; decision D12): a hit list whose HSPs all drop keeps the best e-value DBL_MAX, which passes
   `best_evalue <= expect_value` (`blast_kappa.c:409,3687`), and the empty list is read
   (`blast_hits.c:3266`): NCBI crashes on some inputs, and LOSAT cannot tell in advance
-  which. `1.7976931348623156e308` and below run and match NCBI. Without the redo NCBI never
-  puts an empty list into the hit list (nor does PSIBLAST's Smith-Waterman redo at
-  `-comp_based_stats 0`, whose first alignment of a match always passes, 1.142), and LOSAT runs
-  these values: DBL_MAX since line O4c's
+  which. `1.7976931348623156e308` and below run and match NCBI. Without the redo NCBI puts an
+  empty list into the hit list only in PSIBLAST's Smith-Waterman redo at `-comp_based_stats 0`, for
+  a match whose redo keeps no alignment, where LOSAT refuses the round at the redo's end if the
+  heap still holds the list (1.142); otherwise LOSAT runs these values: DBL_MAX since line O4c's
   review D1 (2026-11-21), an infinite value since line RG item X-evalue-nan (version 1.140; it was
   refused in every mode, BLASTX's and RPSTBLASTN's too, though NCBI's cutoff of it is the cutoff of
   any e-value that no score reaches: `BLAST_Cutoffs` keeps 1, Spouge's search gives 0). TBLASTX
@@ -3858,12 +3858,32 @@ file would differ, and NCBI's programs still could not open the database).
   `db.sw.rej.hdr.endless.*`). The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1`
   at every thread count. Unlike TBLASTN's redo of a PSSM (1.73), PSIBLAST's takes the PSSM's rows
   by the query's own positions, so `-in_pssm -use_sw_tback` gives NCBI's results (rows
-  `db.sw.inpssm.*`). An `-evalue` of NaN keeps no match (the redo's test of an alignment,
-  `newSwEvalue < cutoff_e`, `redo_alignment.c:1459-1466`, is false for it); an infinite one or
-  DBL_MAX at `-comp_based_stats 0` passes every alignment, so NCBI's redo ends, fails or never ends
-  as above, and as the first alignment of a match always passes, no list without HSPs reaches the
-  hit list and the crash of decision D12 is not reached there (rows `db.sw.evnan.*`, at the merge
-  of dev 1d39098381 that brought 1.140; with `-comp_based_stats` 1 to 3 D12 refuses both values).
+  `db.sw.inpssm.*`). Without `-sum_stats` an `-evalue` of NaN keeps no match (the redo's test of
+  an alignment, `newSwEvalue < cutoff_e`, `redo_alignment.c:1459-1466`, is false for it); with
+  `-sum_stats true` the test is `aSwScore >= cutoff_s` (`redo_alignment.c:1456-1457`), NaN's
+  cutoff score is 0, and the redo ends, fails or never ends as under an infinite `-evalue`, though
+  the best e-value's test keeps no list (rows `db.sw.evnan.ps.sum.*` and `db.sw.evnan.s.sum.*`). An
+  infinite `-evalue` or DBL_MAX at `-comp_based_stats 0` passes every alignment whose e-value is
+  finite, so NCBI's redo ends, fails or never ends as above (rows `db.sw.evnan.*`, at the merge of
+  dev 1d39098381 that brought 1.140; with `-comp_based_stats` 1 to 3 D12 refuses both values). A
+  match whose redo keeps no alignment (its first alignment's e-value is NaN or infinite, as with an
+  `-in_pssm` PSSM whose Lambda is NaN or -inf, or every alignment is reaped) keeps the best e-value
+  DBL_MAX (`blast_kappa.c:409-410`), which passes both values, and NCBI puts the empty list into
+  the heap as any list (`blast_kappa.c:3687-3717`); when the round's status is 0 and a heap still
+  holds it at the redo's end (a better list can push it out of a full heap), NCBI's clean-up
+  crashes reading its first HSP (`blast_kappa.c:3775-3790`, `blast_hits.c:3266`; SIGSEGV of NCBI
+  BLAST+ 2.17.0's psiblast on rows `db.sw.evnan.r.lambda_*.c0.sw.6`), the crash of decision D12.
+  LOSAT keeps the empty list in its heap as NCBI does and refuses that round at the redo's end
+  (exit 1, "an infinite -evalue (inf) with a match whose Smith-Waterman redo (-use_sw_tback) keeps
+  no alignment, with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's
+  PSIBLAST", after the reports of the queries and rounds before, as the refusals above; with a
+  failed status the rules above apply first), and runs where no list without HSPs is left (the
+  same PSSMs under `-evalue 1000`, or with subjects that no match reaches). A PSSM whose Lambda is
+  +inf passes each first alignment (a positive score's e-value is 0) and NCBI's redo ends (each
+  round forbids its start cell), but the lists' Spouge e-values are NaN, so no list is kept; NCBI
+  tests every forbidden range at each cell where LOSAT marks the cells once per row, so NCBI took
+  576 seconds on the 4,023 letters of subject BDT63579.1 of `paja` where LOSAT takes 7, with the
+  same empty output (rows `db.sw.evnan.p.lpinf.*`).
   The refusal of a sequence found by a generated id (line RG items X7-1 and X7-1r, 1.141) reads the
   HSPs that the redo gives, so it also comes where the redo's further alignments of a match reach
   letters in which the found query is not the sequence (rows `db.sw.x7.*`, at the merge of dev

@@ -1172,12 +1172,37 @@ impl<'a> FetchNotes<'a> {
     /// match failed its Smith-Waterman redo, with `heaps` as the redo left them, the fetches
     /// before it taken in the redo's order (`sw_oid_order`).
     pub(super) fn pssm_batch_failed(&self, heaps: &[BlastCompoHeap]) -> anyhow::Error {
+        self.pssm_batch_end(heaps, |utf8| {
+            super::redo_run::sw_batch_failed(self.sw_text(), 0, &heaps[0], utf8)
+        })
+    }
+
+    /// The refusal of a PSSM round whose Smith-Waterman redo, at status 0, left a list without
+    /// HSPs in its heap under the `-evalue` `evalue` (`redo_run::sw_list_without_hsps`), in the
+    /// order of `pssm_batch_failed`.
+    pub(super) fn pssm_list_without_hsps(
+        &self,
+        heaps: &[BlastCompoHeap],
+        evalue: f64,
+    ) -> anyhow::Error {
+        self.pssm_batch_end(heaps, |utf8| {
+            super::redo_run::sw_list_without_hsps(self.sw_text(), 0, evalue, utf8)
+        })
+    }
+
+    /// The error `error` at the end of a PSSM round's redo (one query), the fetches before it
+    /// taken in the redo's order (`sw_oid_order`).
+    fn pssm_batch_end(
+        &self,
+        heaps: &[BlastCompoHeap],
+        error: impl FnOnce(Option<Utf8Read>) -> anyhow::Error,
+    ) -> anyhow::Error {
         let batch = 0..heaps.len();
         if self.sw_oid_order {
-            super::redo_run::sw_batch_failed_after_oid(self, batch, heaps)
+            super::redo_run::sw_batch_end_after_oid(self, batch, heaps, error)
         } else {
             let last = heaps.len().saturating_sub(1);
-            super::redo_run::sw_batch_failed_after(self, batch, heaps, last)
+            super::redo_run::sw_batch_end_after(self, batch, heaps, last, error)
         }
     }
 

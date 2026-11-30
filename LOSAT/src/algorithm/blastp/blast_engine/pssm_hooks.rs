@@ -751,6 +751,9 @@ fn pssm_redo(
         |heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap], position: usize, oid: u32| {
             fetch_notes.pssm_endless(heaps, position, oid)
         };
+    let on_list_without_hsps = |heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap]| {
+        fetch_notes.pssm_list_without_hsps(heaps, args.evalue)
+    };
     redo1::PssmRedo1 {
         pssm: &psi.pssm,
         info: &info,
@@ -773,6 +776,7 @@ fn pssm_redo(
             on_query_done: &on_query_done,
             on_batch_failed: &on_batch_failed,
             on_endless: &on_endless,
+            on_list_without_hsps: &on_list_without_hsps,
         }),
     }
     .run(preliminary_hit_lists, compact_hit_lists)

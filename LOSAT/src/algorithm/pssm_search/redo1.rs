@@ -129,6 +129,9 @@ pub(crate) struct PssmSwOptions<'a> {
     /// The refusal of a match whose redo NCBI never ends, at its position in the query's list,
     /// of the subject `oid` (the list's).
     pub(crate) on_endless: &'a dyn Fn(&[BlastCompoHeap], usize, u32) -> anyhow::Error,
+    /// The refusal of a batch whose status is 0 at its end while a heap still holds a list
+    /// without HSPs (`RedoMatch::list_without_hsps`), on which NCBI's clean-up crashes.
+    pub(crate) on_list_without_hsps: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Error,
 }
 
 /// The scale of a redo and whether it adjusts the matrix to each subject's composition: NCBI's
@@ -1039,6 +1042,34 @@ impl RedoMatch<'_> {
         }
     }
 
+    /// The list of a match whose redo keeps no HSP (it made no alignment, or `-evalue` reaped
+    /// them all), as NCBI hands it to the heap: `s_HitlistEvaluateAndPurge` leaves its best
+    /// e-value DBL_MAX and its best score 0, which pass an `-evalue` of DBL_MAX or an infinite one,
+    /// and the empty list then goes to `BlastCompo_HeapWouldInsert` and `BlastCompo_HeapInsert`
+    /// as any list (the redo's loop, `PssmRedo1::redo_loop`). `None` under any other `-evalue`,
+    /// and for RPS-BLAST's traceback, which gives the redo no sequence source and leaves before the
+    /// heap. A heap that holds such a list at the end of the redo is refused
+    /// (`PssmSwOptions::on_list_without_hsps`): NCBI's clean-up crashes on it. Only psiblast's
+    /// Smith-Waterman redo (`-use_sw_tback`) at `-comp_based_stats 0` reaches it: with
+    /// composition-based statistics those `-evalue` values are refused before the search
+    /// (decision D12, `blastinput::protein_options_check::check_evalue_limit`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:409-410
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3717
+    fn list_without_hsps(&self, oid: u32, query_index: u32) -> Option<(BlastpHspList, i32, f64)> {
+        let passes = f64::MAX <= self.expect_value;
+        if self.rps_roles || !passes {
+            return None;
+        }
+        let list = BlastpHspList {
+            oid,
+            query_index,
+            hsps: Vec::new(),
+            best_evalue: f64::MAX,
+        };
+        Some((list, 0, f64::MAX))
+    }
+
     /// The redo of one match (the HSPs of the query and one subject): `Blast_RedoOneMatch`, then
     /// `s_HSPListFromDistinctAlignments`, `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge`,
     /// and for a list whose best e-value passes `-evalue`, `s_HSPListNormalizeScores` and
@@ -1106,7 +1137,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = kept.score(align.score, SCALING_FACTOR);
+            let score = kept.score(align.score, run.scale.factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -1132,7 +1163,7 @@ impl RedoMatch<'_> {
             kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, SCALING_FACTOR);
+            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, run.scale.factor);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:332-342
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
@@ -1350,7 +1381,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = kept.score(align.score, SCALING_FACTOR);
+            let score = kept.score(align.score, run.scale.factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -1389,7 +1420,7 @@ impl RedoMatch<'_> {
             });
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, SCALING_FACTOR);
+            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, run.scale.factor);
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
                 EMatrixAdjustRule::CompoScaleOldMatrix => 1,

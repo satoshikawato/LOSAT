@@ -2829,8 +2829,7 @@ fn write_blastp_tabular_hit_lists(
         let mut rows = crate::report::tabular::TabularRows::default();
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
             // The query Bioseq that the scope of the rows' query finds for the subject, looked
-            // up once for its rows; its ids neither throw nor fail
-            // (`tabular::SubjectValues::of_query_bioseq`).
+            // up once for its rows (`SubjectIdFields::shown`).
             let found = match (finding, hsp_list.hsps.first()) {
                 (Some(titles), Some(first)) => {
                     titles.found_at(first.q_idx as usize, first.s_idx as usize)
@@ -2839,20 +2838,18 @@ fn write_blastp_tabular_hit_lists(
             };
             // The subject's load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
-            let thrown = found.is_none()
-                && hsp_list
-                    .hsps
-                    .first()
-                    .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
+            let thrown = hsp_list
+                .hsps
+                .first()
+                .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
-            let failure = match (found, hsp_list.hsps.first()) {
-                (None, Some(first)) => crate::algorithm::common::tabular::default_failure(
+            let failure = hsp_list.hsps.first().and_then(|first| {
+                crate::algorithm::common::tabular::default_failure(
                     subject_ids,
                     thrown,
                     first.s_idx as usize,
-                ),
-                _ => None,
-            };
+                )
+            });
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
             // The subject's first row (the default fields read it) loads it where the query's
             // batch did not prefetch it (`QueryWarnings::subject_read`).

@@ -90,6 +90,9 @@ Databases (the `.pjs`/`.njs` metadata, with the build's paths and dates, are dro
   first: its reader messages before or after the alias files' id-list lines (rows db.aff.*.bad).
   `dtq.fna` (the same item) is a nucleotide query with digits among its bases that hits `delta/deltatest`
   (rpstblastn rows db.aff.rpstbn.*); `dte.faa` one query without letters (rows db.aff.rps.*.e.*).
+  `xbq.faa` and `xbq.fna` (the same item) start with two queries of one residue letter (X, N) that NCBI warns about
+  and does not search, then one or two valid queries; `xbo.faa` and `xbo.fna` hold only the two invalid ones (rows
+  db.aff.*.xb.* and db.aff.*.x1.*: the alias line comes with the first batch NCBI searches, none if no batch is).
 
 The list files and alias files are written below (`LISTS`, `ALIASES`). The rows of the -db manifests
 that use them are db.il.*; the blastdbcmd cases A272 on (D/fixtures/make_d1c_blastdbcmd.py).
@@ -107,7 +110,7 @@ SOURCES = {"g.faa", "g.map", "n.fna", "n.map", "q.faa", "nq.fna", "tz.faa", "pz.
            "cv1.faa", "ln.faa", "ln.map", "lnq.faa", "lx.faa", "lx.map", "lx2.map", "lxq.faa", "lt.faa", "lt.map",
            "ltq.faa", "lnn.fna", "lnn.map", "lnnq.fna", "lnnq.faa", "lr.faa", "ls.faa", "lrq.faa", "lrqw.faa",
            "pw.faa", "nw.fna", "pwq.faa", "pwq.fna", "pwk.faa", "lnq2.faa", "x1.faa", "x1.map",
-           "xw.faa", "qbad.faa", "dtq.fna", "dte.faa"}
+           "xw.faa", "qbad.faa", "dtq.fna", "dte.faa", "xbq.faa", "xbo.faa", "xbq.fna", "xbo.fna"}
 
 # An absolute path that is not a file: printed as it is, the same on every machine.
 MISSING = "/losat-idlist-fixture-missing/none.txt"

@@ -128,15 +128,12 @@ impl<'a> Subjects<'a> {
     /// (`common::database::sequence_file_read_error`): NCBI's engine error, or LOSAT's refusal of
     /// an error that is not NCBI's; `None` for `-subject`.
     pub(crate) fn sequence_file_read_error(&self) -> Option<anyhow::Error> {
-        use crate::algorithm::common::database::{sequence_file_read_error, PreliminaryReadError};
+        use crate::algorithm::common::database::{batch_read_error, sequence_file_read_error};
         let Subjects::Stream(stream) = self else {
             return None;
         };
         let error = sequence_file_read_error(stream.db.seqdb(), stream.db.app())?;
-        Some(match error.downcast::<PreliminaryReadError>() {
-            Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
-            Err(refusal) => refusal,
-        })
+        Some(batch_read_error(error))
     }
 
     /// `error`, raised by a search after the point where `Unreadable` subjects fail it

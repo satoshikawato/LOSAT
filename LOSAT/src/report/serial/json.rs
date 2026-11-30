@@ -23,6 +23,160 @@ pub struct JsonEncoder<'b> {
     /// one level in (`array_element`).
     array_element: bool,
     error: Option<SerialError>,
+    /// The length of `out` before the document (`JsonThrow::at` and `JsonThrow::line` count from
+    /// there).
+    start: usize,
+    /// The document's type (`begin_document`), the root of NCBI's object stack, which its throw
+    /// names (`JsonThrow`, `written_stack`).
+    root: String,
+    /// NCBI's throw at a NaN or an infinity (`real`), after which the stream writes nothing.
+    thrown: Option<Box<JsonThrow>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-384
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-555
+/// NCBI's throw of its JSON stream at a NaN or an infinity (`WriteDouble2`'s `ThrowError` of
+/// `fInvalidData`): the stream posts its failure (`SetFailFlags`: error 802.5, `Serial_OStream`)
+/// and throws `CSerialException::eInvalidData`, which each frame it leaves names
+/// (`CSerialException::AddFrameInfo`). The bytes written before it stay (`at`): the member's key
+/// and its separator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonThrow {
+    pub error: super::real::JsonDoubleError,
+    /// The bytes of the document before the value (from the encoder's start).
+    pub at: usize,
+    /// `GetPosition()`: the stream's line (1 at its start and one more for each end of line).
+    pub line: u64,
+    /// `GetStackTrace()` (`encoder::object_stack_trace`).
+    pub trace: String,
+    /// `GetFrameName()` of each frame the exception leaves, from the root to the value.
+    frames: Vec<String>,
+}
+
+impl JsonThrow {
+    /// The error code of the post (`Serial_OStream`, include/serial/error_codes.hpp:46).
+    pub const ERR_CODE: &'static str = "802.5";
+
+    /// The post of the stream's failure: `Error: (802.5) [<prefix>] CObjectOStream: error at
+    /// line <n>: <stack trace>: <message>` and an end of line.
+    pub fn post(&self, prefix: Option<&str>) -> Vec<u8> {
+        crate::ncbi_exception::error_post_line(
+            Some(Self::ERR_CODE),
+            prefix,
+            format!(
+                "CObjectOStream: error at line {}: {}: {}",
+                self.line,
+                self.trace,
+                self.error.message()
+            )
+            .as_bytes(),
+        )
+    }
+
+    /// The exception as it leaves the stream: thrown by `WriteDouble2` (its NaN or its infinity
+    /// branch) with the position and the message, the frames' names added.
+    pub fn exception(&self) -> crate::ncbi_exception::NcbiException {
+        let line = match self.error {
+            super::real::JsonDoubleError::NotANumber => 213,
+            super::real::JsonDoubleError::Infinite => 216,
+        };
+        let mut exception = crate::ncbi_exception::NcbiException::new(
+            crate::ncbi_exception::ThrowSite {
+                file: "src/serial/objostrjson.cpp",
+                line,
+                kind: "CSerialException::eInvalidData",
+                function: Some("ncbi::CObjectOStreamJson::WriteDouble2"),
+            },
+            format!("line {}: {}", self.line, self.error.message()),
+        );
+        let names: Vec<&str> = self.frames.iter().rev().map(String::as_str).collect();
+        exception.add_frame_infos(&names);
+        exception
+    }
+}
+
+/// NCBI's object stack where its JSON stream stands (`JsonThrow`), rebuilt from the bytes
+/// `written` of the document of type `root`: the encoder keeps no stack while it writes (the
+/// documents without a throw pay nothing for it), and its bytes name every frame of NCBI's stack.
+/// An object `{` is a SEQUENCE or a CHOICE, whose last key is its member or variant frame (a
+/// member's frame closes before the next member's key); the keys are written with `_` for each `-`
+/// (`write_key`), and an ASN.1 identifier has no `_`, so a key maps back to its name exactly. An
+/// array `[` is a container frame, whose element frame opens at the end of line that starts each
+/// element (`next_element`) and closes with the array. A string's bytes never hold an end of line,
+/// a quote or a bracket unescaped (`write_encoded`). `wrapped`: the document's own object around
+/// the root (`begin_document` outside a 15 document), whose one key is the root's type, no frame.
+#[cold]
+#[inline(never)]
+fn written_stack(root: &str, written: &[u8], wrapped: bool) -> super::encoder::ObjectStack {
+    enum Open {
+        Object { named: bool },
+        Array,
+    }
+    let mut stack = super::encoder::ObjectStack::default();
+    stack.set_root(root);
+    let mut open = Vec::new();
+    let mut wrapper_key = wrapped;
+    let mut at = 0;
+    while let Some(&byte) = written.get(at) {
+        at += 1;
+        match byte {
+            b'"' => {
+                let from = at;
+                while let Some(&byte) = written.get(at) {
+                    at += 1;
+                    match byte {
+                        b'\\' => at += 1,
+                        b'"' => break,
+                        _ => {}
+                    }
+                }
+                // A key is followed by the name separator `: `, a string value by `,`, an end of
+                // line, `}` or `]`.
+                if written.get(at) != Some(&b':') {
+                    continue;
+                }
+                let Some(Open::Object { named }) = open.last_mut() else {
+                    continue;
+                };
+                if std::mem::take(&mut wrapper_key) {
+                    continue;
+                }
+                if *named {
+                    stack.pop();
+                }
+                let key = &written[from..at - 1];
+                let name: String = key
+                    .iter()
+                    .map(|&byte| if byte == b'_' { '-' } else { char::from(byte) })
+                    .collect();
+                stack.push_named(&name);
+                *named = true;
+            }
+            b'{' => open.push(Open::Object { named: false }),
+            b'}' => {
+                if let Some(Open::Object { named: true }) = open.pop() {
+                    stack.pop();
+                }
+            }
+            b'[' => {
+                open.push(Open::Array);
+                stack.push_list();
+            }
+            b']' => {
+                open.pop();
+                stack.end_element();
+                stack.pop();
+            }
+            b'\n' => {
+                if matches!(open.last(), Some(Open::Array)) {
+                    stack.element();
+                }
+            }
+            _ => {}
+        }
+    }
+    stack
 }
 
 impl<'b> JsonEncoder<'b> {
@@ -37,11 +191,14 @@ impl<'b> JsonEncoder<'b> {
     /// An encoder that appends a document to `out`.
     pub fn new(out: &'b mut Vec<u8>) -> Self {
         Self {
-            out,
             indent: 0,
             block_start: false,
             array_element: false,
             error: None,
+            start: out.len(),
+            root: String::new(),
+            thrown: None,
+            out,
         }
     }
 
@@ -54,6 +211,28 @@ impl<'b> JsonEncoder<'b> {
         encoder.indent = 2;
         encoder.array_element = true;
         encoder
+    }
+
+    /// The throw of NCBI's stream at a NaN or an infinity, if any (`JsonThrow`; the error is then
+    /// `SerialError::JsonDouble`).
+    pub fn take_thrown(&mut self) -> Option<Box<JsonThrow>> {
+        self.thrown.take()
+    }
+
+    /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands: NCBI's object
+    /// stack there rebuilt from the document's bytes (`written_stack`).
+    #[cold]
+    #[inline(never)]
+    fn throw(&mut self, error: super::real::JsonDoubleError) {
+        let held = &self.out[self.start..];
+        let stack = written_stack(&self.root, held, !self.array_element);
+        self.thrown = Some(Box::new(JsonThrow {
+            error,
+            at: held.len(),
+            line: 1 + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
+            trace: stack.stack_trace(),
+            frames: stack.frame_names(false),
+        }));
     }
 
     /// The length of the output written so far (`XmlEncoder::written`).
@@ -141,6 +320,13 @@ impl<'b> JsonEncoder<'b> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:780-788
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:858-865
     fn write_key(&mut self, key: &str) {
+        // `written_stack` maps the keys back to the names: an ASN.1 identifier (letters, digits
+        // and hyphens) has no `_`.
+        debug_assert!(
+            key.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+            "a JSON key that is not an ASN.1 identifier: {key:?}"
+        );
         self.out.push(b'"');
         for (i, part) in key.as_bytes().split(|&byte| byte == b'-').enumerate() {
             if i > 0 {
@@ -175,6 +361,8 @@ impl Encoder for JsonEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:137-150
     fn begin_document(&mut self, type_name: &str) {
+        self.root.clear();
+        self.root.push_str(type_name);
         if self.array_element {
             return;
         }
@@ -312,11 +500,12 @@ impl Encoder for JsonEncoder<'_> {
     }
 
     /// `WriteDouble2` of `data` with `DBL_DIG` (`real::write_json_double`), which raises an error
-    /// for a NaN or an infinity.
+    /// for a NaN or an infinity: NCBI's throw there (`JsonThrow`), the first error of the document.
     fn real(&mut self, value: f64) {
         if let Err(error) = write_json_double(value, self.out) {
             if self.error.is_none() {
                 self.error = Some(SerialError::JsonDouble(error));
+                self.throw(error);
             }
         }
     }

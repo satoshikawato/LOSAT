@@ -1,0 +1,7 @@
+# BLASTX 2.17.0+
+# Query: b1 sp1 plus
+# Database: tests/db_search/arch_sprot
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 2 hits found
+b1	sp1	97.368	38	1	0	1	114	1	38	1.15e-25	78.2
+b1	sp2	78.378	37	8	0	4	114	2	38	6.21e-18	58.5

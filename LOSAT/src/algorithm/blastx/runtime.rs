@@ -14,7 +14,8 @@ use super::{
     search::{search_core, PreliminarySink},
     split::QueryChunk,
     statistics::{
-        evaluate_gapped, identity_and_positive, normalize_scores, reap_final, reap_preliminary,
+        evaluate_gapped, identity_and_positive, normalize_scores, prelim_evalue, reap_final,
+        reap_preliminary,
     },
     subjects::Subjects,
 };
@@ -24,6 +25,8 @@ use anyhow::Result;
 // The redo of a batch's matches with composition-based statistics (a child module, so that it uses
 // the private types of this file).
 mod kappa_batch;
+#[cfg(feature = "parallel")]
+pub(crate) mod x_redo_board;
 use kappa_batch::KappaBatch;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
 /// The query offset, query end and context length of an HSP (`Blast_HSPQueryCoverageTest`):
@@ -233,7 +236,7 @@ pub(crate) fn x_bx_par_rule(rule: impl FnOnce() -> bool) -> bool {
 // before returning; the state is only reached through its mutex, or (`LOSAT_X_BXREDOFLOW`,
 // `kappa_batch.rs`) owned by the one thread that runs the flow's loop or one of its helpers.
 #[cfg(feature = "parallel")]
-struct XKappaWorker(KappaState);
+pub(super) struct XKappaWorker(pub(super) Box<KappaState>);
 #[cfg(feature = "parallel")]
 unsafe impl Send for XKappaWorker {}
 
@@ -432,6 +435,8 @@ pub(crate) fn x_search_unit_in_pool<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: super::search::x_bx_mem::redo_board(pool).cloned(),
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -466,6 +471,8 @@ pub(crate) fn search_internal_observed<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: None,
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -489,6 +496,9 @@ struct Runtime<'a> {
     /// The residues that the `-ungapped` sink reads of a database
     /// read in blocks.
     x_residues: Option<super::x_db_stream::XPass<'a>>,
+    /// Run-scoped board of active composition-redo flows (`x_redo_board.rs`).
+    #[cfg(feature = "parallel")]
+    x_redo_board: Option<std::sync::Arc<x_redo_board::XRedoBoard>>,
     db_length: i64,
     ordinal: usize,
     stream: Option<HspStream>,
@@ -593,14 +603,9 @@ impl Runtime<'_> {
                 self.ungapped_link_state,
             )?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            let reap_cutoff = self.options.evalue
-                * if self.options.composition > 1 && !self.options.old_fsc {
-                    5.0
-                } else {
-                    1.0
-                };
+            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
             self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, self.options);
+            reap_preliminary(&mut linked, reap_cutoff);
             self.observer
                 .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2736
@@ -673,14 +678,9 @@ impl Runtime<'_> {
                 self.ungapped_link_state,
             )?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-            let reap_cutoff = self.options.evalue
-                * if self.options.composition > 1 {
-                    5.0
-                } else {
-                    1.0
-                };
+            let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
             self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-            reap_preliminary(&mut linked, self.options);
+            reap_preliminary(&mut linked, reap_cutoff);
             self.observer
                 .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1521-1538
@@ -732,14 +732,9 @@ impl Runtime<'_> {
             1.0,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676
-        let reap_cutoff = self.options.evalue
-            * if self.options.composition > 1 {
-                5.0
-            } else {
-                1.0
-            };
+        let reap_cutoff = prelim_evalue(self.options, batch.subject_option_spaces.is_some());
         self.observer.reap("PRE_REAP_IN", oid, &linked, reap_cutoff);
-        reap_preliminary(&mut linked, self.options);
+        reap_preliminary(&mut linked, reap_cutoff);
         self.observer
             .reap("PRE_REAP_OUT", oid, &linked, reap_cutoff);
         let hsps = linked
@@ -1028,7 +1023,7 @@ impl PreliminarySink for Runtime<'_> {
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3120-3132
 
-        let mut kappa = if redo {
+        let kappa = if redo {
             Some(KappaState::new(batch, &full, self.options)?)
         } else {
             None
@@ -1060,7 +1055,7 @@ impl PreliminarySink for Runtime<'_> {
                     queries[list.query_index].update_observed(list, self.observer);
                 }
             }
-        } else if let Some(state) = &mut kappa {
+        } else if let Some(state) = kappa {
             let mut redo_fetched = None;
             let kappa_batch = KappaBatch {
                 batch,

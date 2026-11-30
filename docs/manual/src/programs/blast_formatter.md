@@ -57,7 +57,7 @@ None that change the output of a normal run. The options, NCBI's help and usage 
 - `PRE_FETCH_SEQS_LIMIT=2147483647` with `-outfmt` `0` to `4`, `8`, `9` or `12`: NCBI BLAST+ then loads every subject sequence ahead, from NCBI's servers where the database lacks one.
 - Archives that NCBI's own programs do not write and on which NCBI BLAST+ has no defined result, a stored message of severity Fatal, and archives of the mapper.
 - `-outfmt 11` of an archive whose queries are a list of sequence locations (`seq-loc-list`) when the id of a location is not in the local database or the subjects (NCBI BLAST+ then asks NCBI's servers for its sequence), and in the archive output formats a location of a local or general id that names a database sequence (NCBI BLAST+ writes the database's own record of it; no BLAST program writes such an archive) or whose database sequence has a definition line that NCBI BLAST+ repairs; each with the case named.
-- A value in an archive's results that LOSAT does not yet write in the output format, such as a NaN or an infinite real number in `-outfmt` `12`.
+- A value in an archive's results that LOSAT does not yet write in the output format, such as an OCTET STRING in `-outfmt` `12`.
 - `-rid`: the results of a search that NCBI's servers ran. The search programs refuse `-remote` in the same way.
 
 An empty `-rid`, the archive's other errors and the errors of `-outfmt` come as in NCBI. See [What LOSAT refuses](../refusals.md).

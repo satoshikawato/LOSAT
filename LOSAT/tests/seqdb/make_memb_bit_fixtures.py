@@ -452,6 +452,16 @@ CASES = [
 ]
 
 
+SEARCH_PROGRAMS = {"blastp", "blastn", "blastx", "tblastn", "tblastx", "psiblast"}
+
+
+def write_result(directory: Path, name: str, result: tuple[int, bytes, bytes]) -> None:
+    rc, stdout, stderr = result
+    (directory / f"{name}.rc").write_text(f"{rc}\n")
+    (directory / f"{name}.stdout").write_bytes(stdout)
+    (directory / f"{name}.stderr").write_bytes(stderr)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ncbi-bin", required=True, type=Path)
@@ -478,12 +488,30 @@ def main() -> int:
 
     root_bytes = str(work).encode("utf-8")
     case_lines = []
+    n4_dir = exp_dir / "n4"
     for name, cwd_rel, words in CASES:
         rc, stdout, stderr = run_ncbi(args.ncbi_bin.resolve(), args.lock, words, work / cwd_rel)
-        (exp_dir / f"{name}.rc").write_text(f"{rc}\n")
-        (exp_dir / f"{name}.stdout").write_bytes(stdout.replace(root_bytes, b"<R>"))
-        (exp_dir / f"{name}.stderr").write_bytes(stderr.replace(root_bytes, b"<R>"))
+        one = (rc, stdout.replace(root_bytes, b"<R>"), stderr.replace(root_bytes, b"<R>"))
+        write_result(exp_dir, name, one)
         case_lines.append("\t".join([name, cwd_rel] + words))
+        if words[0] in SEARCH_PROGRAMS:
+            # The test also runs the search programs at -num_threads 4: where NCBI's result there is
+            # not the 1-thread one (a database read that fails at more than one thread posts the
+            # multithreaded scan's error), it is frozen in expected/n4/ (two equal runs; a host of 4
+            # CPUs or more, which NCBI's cap at the online CPUs needs).
+            if (os.cpu_count() or 1) < 4:
+                raise SystemExit("the 4-thread freeze needs 4 online CPUs or more")
+            runs = []
+            for _ in range(2):
+                rc4, out4, err4 = run_ncbi(
+                    args.ncbi_bin.resolve(), args.lock, words + ["-num_threads", "4"], work / cwd_rel
+                )
+                runs.append((rc4, out4.replace(root_bytes, b"<R>"), err4.replace(root_bytes, b"<R>")))
+            if runs[0] != runs[1]:
+                raise SystemExit(f"{name}: NCBI's two runs at 4 threads differ")
+            if runs[0] != one:
+                n4_dir.mkdir(exist_ok=True)
+                write_result(n4_dir, name, runs[0])
 
     (out / "cases.tsv").write_text("\n".join(case_lines) + "\n")
     print(f"Froze {len(CASES)} cases into {out}")

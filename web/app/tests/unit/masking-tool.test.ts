@@ -21,6 +21,7 @@ import {
   buildMaskingArgv,
   buildWindowMaskerArgv,
   changedMaskingOptionsCount,
+  checkArgvWithoutInput,
   isCountsOutputFile,
   isStandardOutputName,
   maskDataName,
@@ -242,6 +243,37 @@ describe('Masking domain helpers', () => {
       expect(maskDataName(toStdout, stdout), out).toBe('dustmasker-run4.asnb');
       expect(maskDataName(toStdout, wrote(out)), out).toBeUndefined();
     }
+  });
+
+  it("gives the check of a form without an input the tool's default -in, read as FASTA (line NP WW4f R2, D-WW4f-R2-1)", () => {
+    // No -in: the one -infmt blastdb that would make the default `-` (the check's empty standard input) a database goes,
+    // in either spelling, wherever it stands; the other words stay in their order.
+    for (const tool of ['dustmasker', 'segmasker', 'windowmasker'] as const) {
+      expect(checkArgvWithoutInput([tool, '-infmt', 'blastdb', '-out', 'm.out'])).toEqual([tool, '-out', 'm.out']);
+      expect(checkArgvWithoutInput([tool, '-out', 'm.out', '-infmt=blastdb'])).toEqual([tool, '-out', 'm.out']);
+      // Any other -infmt (one that reads `-` as FASTA, or one that the engine refuses: it compares the value exactly, so
+      // ` blastdb` is no database) stays: the argv is the run's, and the check shows the run's own error (review R2 of
+      // WW4f, F3).
+      for (const infmt of ['fasta', 'BLASTDB', 'seqids', ' blastdb', 'blastdb ']) {
+        expect(checkArgvWithoutInput([tool, '-infmt', infmt])).toEqual([tool, '-infmt', infmt]);
+        expect(checkArgvWithoutInput([tool, `-infmt=${infmt}`])).toEqual([tool, `-infmt=${infmt}`]);
+      }
+      // -infmt given twice stays: the argument reader refuses it, in the check as in the run.
+      const twice = [tool, '-infmt', 'blastdb', '-infmt=blastdb'];
+      expect(checkArgvWithoutInput(twice)).toEqual(twice);
+      // An -in, from the form or the words (`-in x` or `-in=x`), keeps the argv as the run's, its -infmt included.
+      for (const named of [
+        [tool, '-infmt', 'blastdb', '-in', 'extra'],
+        [tool, '-in=extra', '-infmt', 'blastdb'],
+        [tool, '-in', '', '-infmt', 'blastdb'],
+      ]) {
+        expect(checkArgvWithoutInput(named)).toEqual(named);
+      }
+    }
+    // A tool whose -in is no SeqDB name list under -infmt keeps its argv; -infmt with no value too.
+    expect(checkArgvWithoutInput(['convert2blastmask', '-infmt', 'blastdb'])).toEqual(['convert2blastmask', '-infmt', 'blastdb']);
+    expect(checkArgvWithoutInput(['dustmasker', '-infmt'])).toEqual(['dustmasker', '-infmt']);
+    expect(checkArgvWithoutInput(['dustmasker'])).toEqual(['dustmasker']);
   });
 });
 
@@ -899,6 +931,95 @@ describe('MaskingDraft', () => {
     draft.setStage('convert');
     draft.setConvertFile(new File(['counts'], 'u.ascii'));
     await vi.waitFor(() => expect(names()).toEqual(['u.ascii']));
+  });
+
+  it("checks an empty form with the tool's default -in, its standard input, and no file of the check's directory standing in for an input (line NP WW4f R2, D-WW4f-R2-1; review R1 of WW4f, F1 a-c)", async () => {
+    type Validate = ReturnType<typeof vi.fn<ToolEngine['validateTool']>>;
+    const lastOf = (validate: Validate) => {
+      const [argv, options] = validate.mock.calls.at(-1)!;
+      return { argv, names: (options?.directory ?? []).map((entry) => entry.name) };
+    };
+    // One step: `change`, then a new check of `argv` in a directory of `names`: the form's inputs and the files of the
+    // run, each name once (`runDirectory`; review R1, item 7).
+    const step = async (
+      tab: { readonly state: { get(): { readonly validation: { readonly state: string } } } },
+      validate: Validate,
+      change: () => void,
+      argv: readonly string[],
+      names: readonly string[] = [],
+    ) => {
+      const before = validate.mock.calls.length;
+      change();
+      await vi.waitFor(() => expect(validate.mock.calls.length).toBeGreaterThan(before));
+      await vi.waitFor(() => expect(lastOf(validate).argv).toEqual(argv));
+      await vi.waitFor(() => expect(tab.state.get().validation.state).toBe('ok'));
+      expect(lastOf(validate).names).toEqual(names);
+      expect(new Set(lastOf(validate).names).size).toBe(names.length);
+    };
+    const { draft, validateTool } = setup({ validate: 'ok' });
+    const dust = (change: () => void, argv: readonly string[], names?: readonly string[]) => step(draft, validateTool, change, argv, names);
+    await dust(() => draft.ensureLoaded(), ['dustmasker']);
+    await described(draft, 'dustmasker');
+
+    // -infmt blastdb with no database named yet: the check does not read `-` as a database (F1 a), from the form or the
+    // words, in either spelling; given twice, it stays for the argument reader to refuse, as the run's.
+    await dust(() => draft.setField('-infmt', 'blastdb'), ['dustmasker']);
+    await dust(() => (draft.setField('-infmt', 'fasta'), draft.setExtra('-infmt blastdb')), ['dustmasker']);
+    await dust(() => draft.setExtra('-infmt=blastdb'), ['dustmasker']);
+    await dust(() => (draft.setField('-infmt', 'blastdb'), draft.setExtra('-infmt fasta')), ['dustmasker', '-infmt', 'blastdb', '-infmt', 'fasta']);
+    // An -in of Additional options is the run's input: the argv is the run's, -infmt blastdb included.
+    await dust(() => draft.setExtra('-in extra.fa'), ['dustmasker', '-infmt', 'blastdb', '-in', 'extra.fa']);
+
+    // The run's files hold a file or a folder under a name that a stand-in took (F1 c): no -in, the files of the run
+    // alone; an -out of that name is no file of the check's directory either.
+    await dust(() => (draft.setExtra(''), draft.setField('-infmt', 'fasta')), ['dustmasker']);
+    await dust(() => draft.addRunFiles([new File(['>r\nACGT\n'], 'input.fa')], ['input.fa']), ['dustmasker'], ['input.fa']);
+    const { draft: folder, validateTool: folderValidate } = setup({ validate: 'ok' });
+    await step(folder, folderValidate, () => folder.ensureLoaded(), ['dustmasker']);
+    await described(folder, 'dustmasker');
+    await step(folder, folderValidate, () => folder.addRunFiles([new File(['x\n'], 'x')], ['input.fa/x']), ['dustmasker'], ['input.fa/x']);
+    await step(folder, folderValidate, () => folder.setOutName('input.fa'), ['dustmasker', '-out', 'input.fa'], ['input.fa/x']);
+
+    // With an input: the run's input and the files of the run, each name once, one file picked as the input and as a file
+    // of the run included.
+    const picked = new File(['>a\nACGT\n'], 'a.fa');
+    await dust(() => draft.addFastaFiles([picked]), ['dustmasker', '-in', 'a.fa'], ['a.fa', 'input.fa']);
+    await dust(() => draft.addRunFiles([picked], ['a.fa']), ['dustmasker', '-in', 'a.fa'], ['a.fa', 'input.fa']);
+
+    // WindowMasker: no FASTA -in either, and counts not chosen yet by the empty name, no file (F1 b): Mask's -ustat '',
+    // Convert's -in '', also where the words name them: the run names its counts too, so the check shows the argument
+    // reader's refusal of the duplicate, as the run's (review R2 of WW4f, N4).
+    const fake = new FakeEngine();
+    const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
+    const wm = new ToolDraft({
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate },
+      data: makeData(),
+      enqueueToolAll: async () => ({ ok: true, runIds: [] }),
+      debounceMs: 0,
+    });
+    const mask = (change: () => void, argv: readonly string[], names?: readonly string[]) => step(wm, wmValidate, change, argv, names);
+    await mask(() => wm.ensureLoaded(), ['windowmasker', '-mk_counts', '-out', 'wmasker.ascii']);
+    await vi.waitFor(() => expect(wm.state.get().description).toBeDefined());
+    await mask(() => wm.setStage('mask'), ['windowmasker', '-ustat', '']);
+    await mask(() => wm.setField('-infmt', 'blastdb'), ['windowmasker', '-ustat', '']);
+    await mask(() => wm.setOutName('counts.ascii'), ['windowmasker', '-ustat', '', '-out', 'counts.ascii']);
+    await mask(() => wm.setStage('convert'), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii']);
+    await mask(() => wm.setExtra('-in x'), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii', '-in', 'x']);
+    await mask(() => (wm.setStage('mask'), wm.setExtra('-ustat x')), ['windowmasker', '-ustat', '', '-out', 'counts.ascii', '-ustat', 'x']);
+    await mask(() => (wm.setExtra(''), wm.setStage('convert'), wm.setExtra('')), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii']);
+    // Chosen counts and inputs: under their names, each once.
+    await mask(() => (wm.setExtra(''), wm.setConvertFile(new File(['counts'], 'u.ascii'))), ['windowmasker', '-convert', '-in', 'u.ascii', '-out', 'wmasker.ascii'], ['u.ascii']);
+    await mask(
+      () => {
+        wm.setStage('mask');
+        wm.setField('-infmt', 'fasta');
+        wm.setFastaPaste('>q\nACGT\n');
+        wm.setUstatFile(new File(['counts'], 'c.ascii'));
+        wm.addRunFiles([new File(['x\n'], 'notes.txt')], ['notes.txt']);
+      },
+      ['windowmasker', '-ustat', 'c.ascii', '-in', 'input.fa', '-out', 'counts.ascii'],
+      ['input.fa', 'c.ascii', 'notes.txt'],
+    );
   });
 
   it('runs -help-full as a help run of every tool: no input, no -outfmt default, no mask data (review of WW4c, F4)', async () => {

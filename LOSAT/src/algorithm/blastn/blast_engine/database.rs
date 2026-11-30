@@ -825,15 +825,17 @@ impl BlastnDatabase {
     /// loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports' loads,
     /// where it is off or fails), whose `m_Ids` (`walk`, dropped here: no report reads it) tells
     /// which of the batch's sequences registered a handle last (`WalkIds::order`; line DBID
-    /// ord-hold): one note for a batch whose prefetch is on and one whose reports load one by
-    /// one. Nothing where no batch is set (the loop's single call without the stream, the
+    /// ord-hold), with the loads that NCBI's places answered with another sequence than the
+    /// lookup's (`loads`' held loads, line DBID hr2w2 review, F6: as psiblast's and BLASTX's
+    /// notes take them): one note for a batch whose prefetch is on and one whose reports load one
+    /// by one. Nothing where no batch is set (the loop's single call without the stream, the
     /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
     /// cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        walk: Option<crate::report::db_subject::WalkIds>,
+        (loads, walk): (&HitLoads, Option<crate::report::db_subject::WalkIds>),
         (gapped, format): (bool, shared::PrefetchFormat),
     ) {
         let note = self
@@ -863,7 +865,7 @@ impl BlastnDatabase {
                 .map(|(_, subject)| subject)
             },
             (
-                &[],
+                &loads.held_loads(0..hit_lists.len()),
                 walk.as_ref().map(crate::report::db_subject::WalkIds::order),
             ),
         );
@@ -2541,7 +2543,7 @@ pub(super) fn reported_subjects(
     );
     // The stream's batch is noted after this walk of its loads, which tells their order; the
     // walk's `m_Ids` goes with the note.
-    database.note_written(titles, hit_lists, walk, (gapped, format));
+    database.note_written(titles, hit_lists, (&loads, walk), (gapped, format));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `SeenFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

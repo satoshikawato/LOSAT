@@ -5648,6 +5648,82 @@ fn a_load_that_a_display_lookup_answered_is_the_records_answer_too() {
     assert_eq!(second.load(&s2), answer);
 }
 
+// Line DBID hr2w2, F3 (psiblast probe `R/ad52/hr2w2s4/f3p`, `-db "vb vz"`): S1's display id d is
+// no round-1 subject's Seq-align id, and Z, loaded after S1's description in the same round, holds
+// d on its loaded line too. Round 1's description of S1 by d answered S1 in the scope's cache; no
+// load of the note read that entry, so the record held d only as Z's line registers it, and round
+// 2's description of S1 (NCBI: the cache gives S1 again) refused with two holders of d.
+#[test]
+fn a_display_lookups_answer_that_no_load_read_is_the_records_answer_too() {
+    let s1 = sequence(vec![ParsedSeqId::Gi(9101), gb("NPX00001", 1)], 1);
+    let z = sequence(
+        vec![ParsedSeqId::Gi(9102), gb("ZZZ00001", 1), gb("NPX00001", 1)],
+        2,
+    );
+    assert!(s1.display_keys().is_some());
+    assert_ne!(
+        z.display_keys().map(|keys| keys.handle),
+        s1.display_keys().map(|keys| keys.handle)
+    );
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    let mut first = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(false));
+    first.enter(Some(0));
+    assert_eq!(first.load(&s1), HitLoad::Loaded);
+    assert_eq!(first.display(&s1), None);
+    assert_eq!(first.load(&z), HitLoad::Loaded);
+    assert_eq!(first.display(&z), None);
+    let held = first.take_held();
+    assert!(held.is_empty());
+    record
+        .write()
+        .unwrap()
+        .note_with(0, [&s1, &z], &[], first.order());
+    // Round 2 describes S1 again: the scope's cache gives d to S1.
+    let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(false));
+    second.enter(Some(0));
+    assert_eq!(second.load(&z), HitLoad::Loaded);
+    assert_eq!(second.load(&s1), HitLoad::Loaded);
+    assert_eq!(second.display(&s1), None);
+}
+
+// The same state in a run that keeps one scope (outfmt 5 of a library call): a later batch's
+// description of S1 reads the run's scope, which keeps round 1's answer for d.
+#[test]
+fn a_display_lookups_answer_is_the_run_scopes_too() {
+    let s1 = sequence(vec![ParsedSeqId::Gi(9101), gb("NPX00001", 1)], 1);
+    let z = sequence(
+        vec![ParsedSeqId::Gi(9102), gb("ZZZ00001", 1), gb("NPX00001", 1)],
+        2,
+    );
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(true));
+    let mut first = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(true));
+    first.enter(Some(0));
+    assert_eq!(first.load(&s1), HitLoad::Loaded);
+    assert_eq!(first.display(&s1), None);
+    assert_eq!(first.load(&z), HitLoad::Loaded);
+    record
+        .write()
+        .unwrap()
+        .note_with(0, [&s1, &z], &[], first.order());
+    let mut later = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(true));
+    later.enter(Some(1));
+    assert_eq!(later.display(&s1), None);
+}
+
+// Line DBID hr2w2, F5: the recorded scope's `by_id` entry stays at 12 bytes (a load's index and
+// its sequence; the line is the load's own): `all_scope` keeps one `Vec` of them per handle of an
+// outfmt 5 run. The answers whose line is not the load's go apart (`answered`).
+#[test]
+fn a_recorded_scopes_entry_by_id_is_as_small_as_a_load_and_a_sequence() {
+    fn entry_size<K, V>(_: &rustc_hash::FxHashMap<K, Vec<V>>) -> usize {
+        std::mem::size_of::<V>()
+    }
+    let scope = RecordedBatchScope::default();
+    assert!(entry_size(&scope.by_id) <= 12);
+}
+
 // Line DBID hr2w2 (side note of session 1): a load that the scope answered without a new blob
 // (`HeldLoad` without one) gives the line of the walk's answer, not that of the batch's last load
 // (here P's holder H by its second line, a load of another sequence after S1's).

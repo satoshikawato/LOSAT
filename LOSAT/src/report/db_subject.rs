@@ -1422,9 +1422,14 @@ const BLOBS_KEPT: usize = 10;
 struct RecordedBatchScope {
     batch: usize,
     places: ScopePlaces,
-    /// By Seq-align id handle: `(load_index, sequence, line)` of each load in this scope, `line`
-    /// the B-line of the Bioseq that it gave.
-    by_id: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence, u32)>>,
+    /// By Seq-align id handle: `(load_index, sequence)` of each load in this scope; the B-line of
+    /// the Bioseq that it gave is the load's own ([`ScopePlaces::line`]).
+    by_id: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence)>>,
+    /// By Seq-align id handle: `(load_index, sequence, line)` of the answers whose line is not that
+    /// of the load at `load_index` ([`RecordedBatchScope::add_answer`]): a scope's answer that
+    /// made no load of its own, or by another line than the blob's (rare, so apart from
+    /// `by_id`, which holds one entry per handle of the run's outfmt 5 scope).
+    answered: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence, u32)>>,
     /// Handles that resolved to no Bioseq in this scope, with the notes that recorded them.
     unresolved: rustc_hash::FxHashMap<HandleKey, Vec<u32>>,
     /// Handles whose load in this scope LOSAT does not know the answer of ([`ScopeRecord::note_with`]),
@@ -1442,11 +1447,32 @@ impl RecordedBatchScope {
             blob.add_to_places(&mut self.places, subject);
             if let Some(id) = subject.id_handle() {
                 let line = self.places.line(at);
-                self.by_id
-                    .entry(id)
-                    .or_default()
-                    .push((at, blob.sequence(), line));
+                self.add_answer(id, at, blob.sequence(), line);
             }
+        }
+    }
+
+    /// Records that the handle `handle` resolved to `sequence` by the line `line`, as the load
+    /// `at` (an earlier load where the answer made none of its own): in `by_id` where `line` is
+    /// that load's, else in `answered`.
+    fn add_answer(&mut self, handle: HandleKey, at: u32, sequence: DbSequence, line: u32) {
+        if (at as usize) < self.places.loads.len() && self.places.line(at) == line {
+            self.by_id.entry(handle).or_default().push((at, sequence));
+        } else {
+            self.answered
+                .entry(handle)
+                .or_default()
+                .push((at, sequence, line));
+        }
+    }
+
+    /// Records the answers `given` of the walk's cache that no load of the note made (the
+    /// description table's second lookup by a display id, [`ScopeWalk::display`]): the scope keeps
+    /// them as it does the loads' (`m_Seq_idMap`), as the load that came last.
+    fn add_given(&mut self, given: &[(HandleKey, DbSequence, u32)]) {
+        let at = u32::try_from(self.places.loads.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        for &(handle, sequence, line) in given {
+            self.add_answer(handle, at, sequence, line);
         }
     }
 
@@ -1466,10 +1492,7 @@ impl RecordedBatchScope {
                     u32::try_from(self.places.loads.len().saturating_sub(1)).unwrap_or(u32::MAX)
                 }
             };
-            self.by_id
-                .entry(load.requested)
-                .or_default()
-                .push((at, load.sequence, load.line));
+            self.add_answer(load.requested, at, load.sequence, load.line);
         }
     }
 
@@ -1496,18 +1519,27 @@ impl RecordedBatchScope {
             .unresolved
             .get(&handle)
             .is_some_and(|at| at.iter().any(|&note| note < notes));
-        let found = self
+        let by_load = self
             .by_id
             .get(&handle)
             .into_iter()
             .flatten()
-            .filter(|&&(at, ..)| at < loads);
-        let Some(&(_, first, _)) = found.clone().next() else {
+            .filter(|&&(at, _)| at < loads)
+            .map(|&(at, sequence)| (sequence, self.places.line(at)));
+        let apart = self
+            .answered
+            .get(&handle)
+            .into_iter()
+            .flatten()
+            .filter(|&&(at, ..)| at < loads)
+            .map(|&(_, sequence, line)| (sequence, line));
+        let found = by_load.chain(apart);
+        let Some((first, _)) = found.clone().next() else {
             return unresolved.then_some(Resolved::Nothing);
         };
         Some(
-            if !unresolved && found.clone().all(|&(_, sequence, _)| sequence == first) {
-                let line = one_line(found.map(|&(.., line)| line));
+            if !unresolved && found.clone().all(|(sequence, _)| sequence == first) {
+                let line = one_line(found.map(|(_, line)| line));
                 Resolved::Blob(first, ShownBy::Holder, line)
             } else {
                 Resolved::Unknown(None, ShownBy::Order, None)
@@ -1796,8 +1828,14 @@ impl ScopeRecord {
         let unknown_of = |(handle, other): (HandleKey, DbSequence)| {
             (handle, Resolved::Unknown(Some(other), ShownBy::Order, None))
         };
+        // The handles that the note's subjects load by, the walk's answers for the others being
+        // those that no load of the note made (`given`).
+        let mut asked: rustc_hash::FxHashSet<HandleKey> = Default::default();
         for subject in subjects.into_iter().filter(|subject| {
             subject.id_handle().is_none_or(|handle| {
+                if order.is_some() {
+                    asked.insert(handle);
+                }
                 !held_handles.contains(&handle) && self.scope_resolved(batch, handle) != Some(true)
             })
         }) {
@@ -1849,6 +1887,24 @@ impl ScopeRecord {
                 },
             }
         }
+        // The walk's cache is `m_Seq_idMap`: it keeps the answer of a lookup that no load of the
+        // note made too (the description table's second lookup by a display id,
+        // [`ScopeWalk::display`], whose answer a later load of that id in the scope gets: line
+        // DBID hr2w2, F3). A later read of the recorded scope finds it there, not by working
+        // it out again from the batch's places and `m_Ids` after all its loads.
+        let mut given: Vec<(HandleKey, DbSequence, u32)> = Vec::new();
+        if let Some(order) = order {
+            for (handle, answer) in order.unasked(batch, &asked) {
+                if self.scope_resolved(batch, handle) == Some(true) {
+                    continue;
+                }
+                match answer {
+                    Resolved::Blob(sequence, _, line) => given.push((handle, sequence, line)),
+                    Resolved::Unknown(..) => unknown.push((handle, answer)),
+                    Resolved::Throws | Resolved::Nothing => {}
+                }
+            }
+        }
         // Neither before the note nor after it may `m_Ids` hold the handle.
         unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
         if loads.is_empty()
@@ -1856,6 +1912,7 @@ impl ScopeRecord {
             && throwing.is_empty()
             && held.is_empty()
             && unknown.is_empty()
+            && given.is_empty()
         {
             return;
         }
@@ -1941,7 +1998,12 @@ impl ScopeRecord {
             self.many_blobs = Some(note);
         }
         unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
-        if loads.is_empty() && unresolved.is_empty() && held.is_empty() && unknown.is_empty() {
+        if loads.is_empty()
+            && unresolved.is_empty()
+            && held.is_empty()
+            && unknown.is_empty()
+            && given.is_empty()
+        {
             return;
         }
         let held_loads = held.iter().filter(|load| load.blob.is_some()).count();
@@ -1969,6 +2031,7 @@ impl ScopeRecord {
             }
             current.add_loads(&loads);
             current.add_held(held);
+            current.add_given(&given);
             current.add_unknown(note, &unknown);
         }
         // Update `all_scope` only when the run may keep one scope across batches (outfmt 5 or
@@ -1980,6 +2043,7 @@ impl ScopeRecord {
             }
             all.add_loads(&loads);
             all.add_held(held);
+            all.add_given(&given);
             all.add_unknown(note, &unknown);
         }
     }
@@ -1995,7 +2059,10 @@ impl ScopeRecord {
     /// sequence's Bioseq or threw; line DBID hr2w2 review, F4).
     fn scope_resolved(&self, batch: usize, handle: HandleKey) -> Option<bool> {
         let resolved = |scope: &RecordedBatchScope| {
-            if scope.by_id.contains_key(&handle) || scope.unresolved.contains_key(&handle) {
+            if scope.by_id.contains_key(&handle)
+                || scope.answered.contains_key(&handle)
+                || scope.unresolved.contains_key(&handle)
+            {
                 Some(true)
             } else {
                 (!scope.unknown.contains_key(&handle)).then_some(false)
@@ -2401,6 +2468,20 @@ impl WalkOrder<'_> {
         let entry = self.ids.entries.get(&handle)?;
         (self.batch == Some(batch) && entry.registrant.sure && entry.lo > self.start)
             .then_some(entry.registrant.sequence)
+    }
+
+    /// The walk's answers in the query batch `batch` for the handles that `asked` does not hold (no
+    /// load of the note's subjects asked for them: the second lookups by a display id,
+    /// [`ScopeWalk::display`]); none for a walk of another batch.
+    fn unasked<'a>(
+        &'a self,
+        batch: usize,
+        asked: &'a rustc_hash::FxHashSet<HandleKey>,
+    ) -> impl Iterator<Item = (HandleKey, Resolved)> + 'a {
+        self.answers
+            .iter()
+            .filter(move |&(handle, _)| self.batch == Some(batch) && !asked.contains(handle))
+            .map(|(&handle, &answer)| (handle, answer))
     }
 
     /// What the walk's load by `handle` gave in the query batch `batch` (its scope's cache: the

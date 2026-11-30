@@ -690,78 +690,68 @@ pub(crate) fn batch_prefetch(
 }
 
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
-/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded`; [`loaded_subjects`]
-/// of the batch alone, `format` and `rows`: the first format's), for a later batch's stop and the
-/// walks of the later batches' reports: where each batch's reports are a call of their own
-/// (`batch_loads_before`; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
-/// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
-/// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
-/// hits number them (`q_idx`, from 0 in the batch), `start` its first query in the call (the
-/// record's name of the batch). Without the walk's order and held loads (as BLASTX's and
-/// psiblast's notes take them, `TaxdbRun::note_loaded_with`): the note comes before the walk of
-/// the call's reports, and only where the run writes one pairwise or tabular format
-/// (`report_stream::check`), whose record keeps no scope across batches
-/// (`FormatThrow::record_keeps_scope` `Some(false)`), so a handle that the note keeps unknown for
-/// want of an order (`ScopeRecord::note_with`) is in the batch's own recorded scope alone, which
-/// no later batch reads (line DBID hr2w2 review, F2).
+/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
+/// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's), for a later
+/// batch's stop and the walks of the later batches' reports: where each batch's reports are a
+/// call of their own (`batch_loads_before`; the stream drops the batch's hits, so that
+/// `batch_prefetch`'s `before` no longer holds them). Those calls never write outfmt 5
+/// (`report_stream::Off::Format`), so no report of the batch is cut (`shared::XmlCuts::NONE`);
+/// `queries` are the batch's queries as its hits number them (`q_idx`, from 0 in the batch),
+/// `start` its first query in the call (the record's name of the batch). With the walk's held
+/// loads and the order of its loads (`held`, `order`: [`reported_subjects`] notes the batch after
+/// the walk of its reports, as BLASTN's and BLASTX's notes do, line DBID hr2w2 review, F6).
 pub(crate) fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
     titles: &DatabaseTitles,
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    walked: (
+        &[&crate::report::db_subject::HeldLoad],
+        Option<crate::report::db_subject::WalkOrder<'_>>,
+    ),
 ) {
     if database.parsed_seqids() {
         let batch = [queries];
-        database.taxdb.note_loaded(start, || {
-            loaded_subjects(
-                LoadedBefore {
-                    hits: ordered,
-                    spans: &batch,
-                    format,
-                    rows,
-                    cuts: shared::XmlCuts::NONE,
-                },
-                titles,
-            )
-            .map(|(_, subject)| subject)
-        });
+        database.taxdb.note_loaded_with(
+            start,
+            || {
+                loaded_subjects(
+                    LoadedBefore {
+                        hits: ordered,
+                        spans: &batch,
+                        format,
+                        rows,
+                        cuts: shared::XmlCuts::NONE,
+                    },
+                    titles,
+                )
+                .map(|(_, subject)| subject)
+            },
+            walked,
+        );
     }
 }
 
-/// The loads of NCBI's data loader before the reports of one call of the batch loop, whose hits are
-/// `ordered` (in report order, by query from 0: the call's queries `start..start + queries` of the
-/// run): where each batch's reports are a call of their own (`per_batch`: the report stream, or the
-/// held writes after the loop, `report_stream::Writes`), the run's record of the batches before
-/// (`shared::TaxdbRun::loads_before` of the batch, taken before [`note_loaded`] records this one
-/// for the next call and the later batches' stops), as BLASTN's and BLASTX's reports of a batch
-/// start from it; the run's first call, a database without parsed Seq-ids (which loads nothing that
-/// a later load finds) and the one call of every batch start from the calls before
-/// (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads of all its batches).
+/// The loads of NCBI's data loader before the reports of one call of the batch loop, whose first
+/// query is `start` in the run: where each batch's reports are a call of their own (`per_batch`:
+/// the report stream, or the held writes after the loop, `report_stream::Writes`), the run's
+/// record of the batches before (`shared::TaxdbRun::loads_before` of the batch; this call's batch
+/// is recorded after the walk of its reports, [`reported_subjects`]'s `note`), as BLASTN's and
+/// BLASTX's reports of a batch start from it; the run's first call, a database without parsed
+/// Seq-ids (which loads nothing that a later load finds) and the one call of every batch start
+/// from the calls before (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads
+/// of all its batches).
 pub(crate) fn batch_loads_before(
     database: &TblastxDatabase,
-    ordered: &[TblastxHsp],
-    (start, queries): (usize, usize),
-    titles: &DatabaseTitles,
-    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    start: usize,
     per_batch: bool,
 ) -> crate::report::db_subject::LoadsBefore {
-    if !per_batch {
-        return database.taxdb.calls_before();
-    }
-    let before = if start == 0 || !database.parsed_seqids() {
+    if !per_batch || start == 0 || !database.parsed_seqids() {
         database.taxdb.calls_before()
     } else {
         database.taxdb.loads_before(Some(start))
-    };
-    note_loaded(
-        database,
-        ordered,
-        (start, 0..queries),
-        titles,
-        (format, rows),
-    );
-    before
+    }
 }
 
 /// The query batches of the run before a batch's prefetch that the loop holds
@@ -879,11 +869,11 @@ fn hit_loads(
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
-) -> HitLoads {
+) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let reports: Vec<&[TblastxHsp]> = ordered
         .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
         .collect();
-    HitLoads::of(
+    HitLoads::of_noted(
         before,
         after,
         reports.iter().map(|hits| {
@@ -903,6 +893,7 @@ fn hit_loads(
         }),
         |ordinal| titled_parsed(titles, ordinal),
         |report, hit| identities(&reports[report][hit]),
+        &crate::report::db_subject::CallReads::default(),
     )
 }
 
@@ -1217,7 +1208,7 @@ pub(crate) fn reported_subjects(
     (queries, base): (usize, usize),
     spans: &[std::ops::Range<usize>],
     seen: crate::report::query_bioseq::SeenFrom<'_>,
-    before: crate::report::db_subject::LoadsBefore,
+    (before, note): (crate::report::db_subject::LoadsBefore, Option<SubjectFetch>),
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
@@ -1234,7 +1225,26 @@ pub(crate) fn reported_subjects(
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     let after = (after, pairwise, before, base);
-    let loads = hit_loads(ordered, &prefetch, after, titles, identities);
+    let (loads, walk) = hit_loads(ordered, &prefetch, after, titles, identities);
+    // The call's batch is noted after this walk of its loads, which tells their order and the
+    // loads that NCBI's places answered with another sequence than the lookup's (`note`: the rows
+    // of the first format that read the subjects, where each batch's reports are a call of their
+    // own; line DBID hr2w2 review, F6).
+    if let Some(rows) = note {
+        let reports = ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx).count();
+        note_loaded(
+            database,
+            ordered,
+            (base, 0..queries),
+            titles,
+            (format, rows),
+            (
+                &loads.held_loads(0..reports),
+                walk.as_ref().map(crate::report::db_subject::WalkIds::order),
+            ),
+        );
+    }
+    drop(walk);
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `SeenFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

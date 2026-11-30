@@ -228,7 +228,11 @@ fn run_inner(
     let list = match args.database_name() {
         Some(_) => args
             .db_filter
-            .resolve(&settings, args.app_name(), &mut stderr)
+            .resolve(
+                &settings,
+                args.app_name(),
+                &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
+            )
             .map_err(early_archive_error)?,
         None => None,
     };
@@ -2384,6 +2388,7 @@ pub(super) fn run_query_batches(
                     x_lookahead,
                     x_max_live,
                     x_max_places,
+                    super::search::x_bx_mem::redo_board(pool),
                     &mut *read,
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
@@ -3099,6 +3104,7 @@ fn x_flow(
     lookahead: usize,
     max_live: usize,
     max_places: usize,
+    redo_board: Option<&std::sync::Arc<super::runtime::x_redo_board::XRedoBoard>>,
     read: &mut QueryBatchReader<'_>,
     split: &dyn Fn(&[FastaRecord]) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
@@ -3144,6 +3150,7 @@ fn x_flow(
         lookahead: usize,
         max_live: usize,
         max_places: usize,
+        redo_board: Option<&'f std::sync::Arc<super::runtime::x_redo_board::XRedoBoard>>,
         search: &'f (dyn Fn(&XUnit, bool, &dyn Fn()) -> Result<Vec<BatchResults>> + Sync),
     }
     impl XLaunch<'_> {
@@ -3230,7 +3237,11 @@ fn x_flow(
                 }
             }
             let sender = sender.clone();
+            // Mark this batch as waiting to start so active redo helpers yield the pool to it
+            // (`x_redo_board::XStartingBatch`); dropped as soon as a worker begins the task.
+            let starting = self.redo_board.map(|board| board.begin_starting_batch());
             scope.spawn(move |scope| {
+                drop(starting);
                 // The places are given back once: at the end of the scan, or with the search
                 // (a batch without a valid context, or an error before its batch end).
                 let given = std::cell::Cell::new(false);
@@ -3269,6 +3280,7 @@ fn x_flow(
         lookahead,
         max_live,
         max_places,
+        redo_board,
         search,
     };
     // Marks the writing ended when the scope's body returns or unwinds, before the scope waits

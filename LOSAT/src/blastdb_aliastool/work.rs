@@ -204,22 +204,31 @@ fn split_names(text: &[u8]) -> Vec<&[u8]> {
     text.split(|&byte| byte == b' ').collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
-/// `x_GetDbsToAggregate`: the names of `dbs` split at spaces, else the names of the list file
-/// `file` ([`list_file_names`]), as bytes.
+/// `x_GetDbsToAggregate` of the arguments `dbs` and `file` ([`aggregate_names`]).
 fn names_to_aggregate(
     args: &Args,
     dbs: &str,
     file: &str,
     stdin: &mut Cin<'_>,
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    if let Some(names) = args.bytes(dbs) {
-        return Ok(split_names(&names)
+    aggregate_names(args.bytes(dbs).as_deref(), || input_file(args, file, stdin))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
+/// `x_GetDbsToAggregate`: the names of the value `dbs` (`None`: not given) split at spaces, else
+/// the names of the list file whose bytes `list` reads ([`list_file_names`]), as bytes. Also the
+/// databases of the new alias file that the `-logfile` check reads (`report::log_inputs`).
+pub(crate) fn aggregate_names<E>(
+    dbs: Option<&[u8]>,
+    list: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Result<Vec<Vec<u8>>, E> {
+    if let Some(names) = dbs {
+        return Ok(split_names(names)
             .into_iter()
             .map(<[u8]>::to_vec)
             .collect());
     }
-    let bytes = input_file(args, file, stdin)?;
+    let bytes = list()?;
     Ok(list_file_names(&bytes)
         .into_iter()
         .map(<[u8]>::to_vec)
@@ -230,9 +239,8 @@ fn names_to_aggregate(
 // The lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`); a line
 // that is then empty is skipped, and every other line is a name (no comment lines).
 /// The names in the bytes `bytes` of a `-dblist_file` or `-vdblist_file`: its lines that are not
-/// empty once their white space is cut. Also the names that the `-logfile` check counts as the
-/// run's databases (`report::log_inputs`).
-pub(crate) fn list_file_names(bytes: &[u8]) -> Vec<&[u8]> {
+/// empty once their white space is cut.
+fn list_file_names(bytes: &[u8]) -> Vec<&[u8]> {
     bytes
         .split(|&byte| byte == b'\n')
         .map(truncate_spaces)
@@ -311,7 +319,7 @@ fn create_alias_file(
             id_list::is_binary_gi_list(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
         if !binary {
             let mol_type = args.as_string("dbtype")?.bytes().next().unwrap_or(b'p');
-            let gil = [&*out, b".", &[mol_type], b".gil"].concat();
+            let gil = converted_gi_list(&out, mol_type);
             let ifname = std::mem::replace(&mut gilist, gil);
             // An input that does not open reads as empty (`ifstream`).
             let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
@@ -373,6 +381,13 @@ fn create_alias_file(
         add_vdbs(args, &filename, append, &title, stdin)?;
     }
     Ok(())
+}
+
+/// The binary GI list `<out>.<mol_type>.gil` that a text `-gilist` is converted to (`mol_type`:
+/// the first letter of `-dbtype`), which the alias file names. Also the list of the new alias
+/// file that the `-logfile` check reads (`report::log_inputs`).
+pub(crate) fn converted_gi_list(out: &[u8], mol_type: u8) -> Vec<u8> {
+    [out, b".", &[mol_type], b".gil"].concat()
 }
 
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).

@@ -11,7 +11,7 @@
 
 mod work;
 
-pub(crate) use work::list_file_names;
+pub(crate) use work::{aggregate_names, converted_gi_list};
 
 use std::ffi::OsString;
 

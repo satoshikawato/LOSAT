@@ -600,6 +600,12 @@ pub(super) fn write_xml(
                 parsed: listed_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
+                found: crate::report::blast_xml::FoundHits {
+                    queries: listed_titles
+                        .as_ref()
+                        .map_or_else(Default::default, database::ListedTitles::seen),
+                    protein: true,
+                },
             }
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {

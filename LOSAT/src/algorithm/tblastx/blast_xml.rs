@@ -279,6 +279,10 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
+            found: crate::report::blast_xml::FoundHits {
+                queries: database.seen,
+                protein: false,
+            },
         },
         None => XmlSubjects::Records {
             records: run.subjects,
@@ -388,8 +392,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
-                let subject = cache.get(s_idx as usize, program)?.names()?;
-                let subject_record_length = subjects.length(s_idx as usize);
+                let (subject, subject_record_length) = cache.hit(q_idx, s_idx as usize, program)?;
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time

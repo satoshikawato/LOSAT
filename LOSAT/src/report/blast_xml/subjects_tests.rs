@@ -51,6 +51,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         parsed: &parsed,
         parsed_taxonomy: &[],
         loads: &loads,
+        found: Default::default(),
     };
     // The names themselves do not decide the throw.
     assert!(subjects.names(0, "BLASTP").is_ok());

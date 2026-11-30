@@ -192,8 +192,8 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let subject = subjects.get(s_idx, program)?.names()?;
-                let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
+                let (subject, length) = subjects.hit(q_idx, s_idx, program)?;
+                let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
                 posts.hit(sink.position(), &hit, lists[range.start].oid, |texts| {

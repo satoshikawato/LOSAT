@@ -89,7 +89,11 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
         if let Some(masks) = self.query_masks.get(q_idx) {
-            out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
+            out.extend(
+                masks
+                    .iter()
+                    .map(|&(from, to)| (u64::from(from), u64::from(to), 0)),
+            );
         }
     }
 

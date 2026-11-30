@@ -177,10 +177,11 @@ pub(super) fn x_set_subject_row_masks(
             0,
             &letters,
             |column| letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok(),
-            (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+            (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
             true,
             1,
-            runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
+            runs.iter()
+                .map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
         );
         masks.lower_row(1, &mut letters);
         *row = String::from_utf8(letters).expect("ASCII alignment row");

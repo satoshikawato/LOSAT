@@ -17,8 +17,8 @@ impl Rng {
 }
 
 /// A random Dense-seg of two rows (no segment of two gaps, each row with a residue), its rows'
-/// strands, widths and first positions random.
-fn random_denseg(rng: &mut Rng) -> Denseg {
+/// strands, widths and first positions random, `base` positions in.
+fn random_denseg(rng: &mut Rng, base: i64) -> Denseg {
     loop {
         let num_segs = 1 + rng.below(6) as usize;
         let mut lens = Vec::new();
@@ -55,7 +55,7 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
                 } else {
                     first + total - done - size
                 };
-                starts[s * 2 + row] = i64::from(start);
+                starts[s * 2 + row] = base + i64::from(start);
                 done += size;
             }
         }
@@ -73,28 +73,32 @@ fn random_denseg(rng: &mut Rng) -> Denseg {
     }
 }
 
-#[test]
-fn row_loc_list_matches_fill_loc_list() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+/// `fill_row_loc_list` of the rows of `cases` random HSPs (`random_denseg`, `base` positions in)
+/// with random masks that meet them, each against `fill_loc_list` over the HSP's map; the lists.
+fn row_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
+    let mut rng = Rng(seed);
     let mut buffers = MapBuffers::default();
     // One buffer of gap runs and one list for every row, as a reused `HspMasks` keeps them.
     let (mut gaps, mut list) = (Vec::new(), Vec::new());
-    for case in 0..20_000 {
-        let ds = random_denseg(&mut rng);
+    let mut lists = Vec::new();
+    for case in 0..cases {
+        let ds = random_denseg(&mut rng, i64::try_from(base).unwrap());
         let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
         for row in 0..2 {
-            // The rows are short: their positions fit the masks' `u32`.
-            let (lo, hi) = (map.seq_start(row) as u32, map.seq_stop(row) as u32);
+            // The rows are short: their lengths fit the generator's `u32`.
+            let (lo, hi) = (map.seq_start(row), map.seq_stop(row));
+            let mut below = |n: u64| u64::from(rng.below(u32::try_from(n).unwrap()));
             // Masks inside, outside and across the row's ends, adjacent, of one position, at
-            // its first position (column 0 or the row's first residue), with frames.
+            // its first position (column 0 or the row's first residue), with frames; from
+            // `base`, as they are from 0.
             let mut masks: Vec<Mask> = Vec::new();
-            for _ in 0..1 + rng.below(4) {
-                let from = (lo + rng.below(hi - lo + 12)).saturating_sub(6);
-                let to = from + rng.below(8);
-                masks.push((from, to, rng.below(3) as i8 - 1));
+            for _ in 0..1 + below(4) {
+                let from = base + (lo - base + below(hi - lo + 12)).saturating_sub(6);
+                let to = from + below(8);
+                masks.push((from, to, below(3) as i8 - 1));
             }
             if let Some(&(_, to, frame)) = masks.last() {
-                masks.push((to + 1, to + 1 + rng.below(3), frame));
+                masks.push((to + 1, to + 1 + below(3), frame));
             }
             masks.push((lo, lo, 0));
             let letters: Vec<u8> = (0..ds.lens.len())
@@ -119,8 +123,55 @@ fn row_loc_list_matches_fill_loc_list() {
                 &mut list,
             );
             let expected = fill_loc_list(&map, map.seq_key(row), None, &masks);
-            assert_eq!(list, expected, "case {case} row {row} {masks:?}");
+            assert_eq!(
+                list, expected,
+                "base {base} case {case} row {row} {masks:?}"
+            );
+            lists.push(list.clone());
         }
+    }
+    lists
+}
+
+#[test]
+fn row_loc_list_matches_fill_loc_list() {
+    row_loc_lists(0x9e37_79b9_7f4a_7c15, 0, 20_000);
+}
+
+// No NCBI counterpart: in a subject of 2^31 letters or more (line RG-D2 item ls, Owner
+// Q-LS-OUT=A, 2026-11-30) the masks of rows that lie 2^31-1, 2^31, 2^32-1, 2^32 or 2^33+5
+// positions in go to the columns they go to from 0 (`Mask` holds `u64` positions), on either
+// strand and width.
+#[test]
+fn row_loc_lists_past_int4_are_those_from_zero() {
+    let from_zero = row_loc_lists(0x2545_f491_4f6c_dd1d, 0, 2_000);
+    assert!(from_zero.iter().any(|list| !list.is_empty()));
+    for base in [
+        (1u64 << 31) - 1,
+        1 << 31,
+        (1 << 32) - 1,
+        1 << 32,
+        (1 << 33) + 5,
+    ] {
+        assert_eq!(row_loc_lists(0x2545_f491_4f6c_dd1d, base, 2_000), from_zero);
+    }
+    // By hand: a row of 30 letters from 2^33+5 and its mask 2^33+10..=2^33+12, at columns 5 to 7
+    // on the plus strand, at 22 to 24 on the minus strand (its first column the last position).
+    let start = (1u64 << 33) + 5;
+    let letters = [b'A'; 30];
+    for (plus, columns) in [(true, (5, 7)), (false, (22, 24))] {
+        let (mut gaps, mut list) = (Vec::new(), Vec::new());
+        fill_row_loc_list(
+            &letters,
+            |_| true,
+            (start, start + 29),
+            plus,
+            1,
+            [(start + 5, start + 7, 0)],
+            &mut gaps,
+            &mut list,
+        );
+        assert_eq!(list, [(columns.0, columns.1, 0)]);
     }
 }
 

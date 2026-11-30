@@ -3025,10 +3025,12 @@ pub(crate) fn set_row_masks(
                             .binary_search(&(column as u32))
                             .is_ok()
                 },
-                (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
+                (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
                 true,
                 1,
-                query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
+                query
+                    .iter()
+                    .map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
             );
             masks.lower_row(0, &mut letters);
             *shown = String::from_utf8(letters).expect("ASCII alignment row");
@@ -3053,10 +3055,10 @@ pub(crate) fn set_row_masks(
                 0,
                 row,
                 |column| row[column] != b'-' || stored.contains(&(column as u32)),
-                (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
                 true,
                 1,
-                runs.map(|&(from, to)| (from as u32, to as u32, 0)),
+                runs.map(|&(from, to)| (u64::from(from as u32), u64::from(to as u32), 0)),
             );
             masks.lower_row(1, &mut letters);
             *shown = String::from_utf8(letters).expect("ASCII alignment row");

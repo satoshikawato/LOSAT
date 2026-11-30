@@ -622,7 +622,7 @@ pub(crate) trait Sequences {
 /// `Blast_GetSeqLocInfoVector`, blast_aux.cpp:930-959); every other mask has none
 /// (`CSeqLocInfo::eFrameNotSet`, 0: BLASTN's query masks, blast_aux.cpp:892; a protein query's
 /// context frame 0; the subjects' masks, seqinfosrc_seqvec.cpp:142, seqinfosrc_seqdb.cpp:118).
-pub(crate) type Mask = (u32, u32, i8);
+pub(crate) type Mask = (u64, u64, i8);
 
 /// What a program's report gives the sections of its queries: [`Sequences`] by the query's and
 /// the subjects' indices in the report (a subject's masks are those of its HSP list with the
@@ -1262,7 +1262,6 @@ fn fill_loc_list(
     let mut list = Vec::new();
     for &(from, to, frame) in masks {
         for row in 0..map.num_rows() {
-            let (from, to) = (u64::from(from), u64::from(to));
             if own(map.seq_key(row)) && map.seq_start(row) <= to && from <= map.seq_stop(row) {
                 let (first, last) = if map.is_positive_strand(row) {
                     (from, to)
@@ -1347,7 +1346,7 @@ impl HspMasks {
         frame: i8,
         letters: &[u8],
         residue: impl Fn(usize) -> bool,
-        seq_range: (u32, u32),
+        seq_range: (u64, u64),
         plus: bool,
         width: u32,
         masks: impl IntoIterator<Item = Mask>,
@@ -1391,7 +1390,7 @@ impl HspMasks {
         frame: i8,
         letters: &[u8],
         residue: impl Fn(usize) -> bool,
-        seq_range: (u32, u32),
+        seq_range: (u64, u64),
         plus: bool,
         width: u32,
     ) {
@@ -1495,7 +1494,7 @@ impl<P: Copy + Ord> MaskSeek<P> {
 pub(crate) fn fill_row_loc_list(
     letters: &[u8],
     residue: impl Fn(usize) -> bool,
-    seq_range: (u32, u32),
+    seq_range: (u64, u64),
     plus: bool,
     width: u32,
     masks: impl IntoIterator<Item = Mask>,
@@ -1519,19 +1518,16 @@ pub(crate) fn fill_row_loc_list(
                 last
             }
         };
-        let column = |pos: u32| -> i64 {
-            let index = if plus {
-                if pos < lo {
-                    0
-                } else {
-                    (pos - lo) / width
-                }
-            } else if pos > hi {
-                0
+        let column = |pos: u64| -> i64 {
+            // The residues before the position's in the row's direction: none before the row,
+            // the row's last residue past it.
+            let span = if plus {
+                pos.saturating_sub(lo)
             } else {
-                (hi - pos) / width
+                hi.saturating_sub(pos)
             };
-            let index = index.min(last);
+            let index =
+                u32::try_from(span / u64::from(width)).map_or(last, |index| index.min(last));
             // The gap columns before the residue: those of the runs after `index` residues or
             // fewer.
             let runs = gaps.partition_point(|&(residues, _)| residues <= index);

@@ -57,7 +57,7 @@ pub(crate) fn shown_masks(
     masks
         .iter()
         .filter(|mask| mask.start < mask.end)
-        .map(|mask| (mask.start as u32, mask.end as u32 - 1, 0))
+        .map(|mask| (mask.start as u64, mask.end as u64 - 1, 0))
 }
 
 impl ReportSequences for AnchoredSequences<'_> {

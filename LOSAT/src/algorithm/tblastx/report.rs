@@ -752,7 +752,7 @@ pub(crate) fn query_frame_masks(
         .flat_map(|(frame, ranges)| {
             ranges
                 .into_iter()
-                .map(move |(from, to)| (from as u32, to as u32, frame))
+                .map(move |(from, to)| (u64::from(from as u32), u64::from(to as u32), frame))
         })
         .collect()
 }
@@ -812,7 +812,7 @@ fn query_row_masks(
 ) -> bool {
     for frame_masks in masks.iter().filter(|masks| masks.frame == frame) {
         row_masks.add_meeting(&frame_masks.seek, low, high, |from, to| {
-            (from.max(0) as u32, to.max(0) as u32, frame)
+            (from.max(0) as u64, to.max(0) as u64, frame)
         });
     }
     row_masks.set_row_met(
@@ -820,7 +820,7 @@ fn query_row_masks(
         frame,
         row,
         |_| true,
-        (low.max(0) as u32, high.max(0) as u32),
+        (low.max(0) as u64, high.max(0) as u64),
         frame > 0,
         3,
     );

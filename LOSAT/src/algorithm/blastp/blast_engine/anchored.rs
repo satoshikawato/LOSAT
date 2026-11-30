@@ -51,7 +51,7 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
     out.extend(
         masks
             .iter()
-            .map(|&(from, to)| (from.max(0) as u32, to.max(0) as u32, 0)),
+            .map(|&(from, to)| (from.max(0) as u64, to.max(0) as u64, 0)),
     );
 }
 

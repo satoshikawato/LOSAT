@@ -741,7 +741,7 @@ fn set_query_row_masks(
         0,
         letters,
         |column| letters[column] != b'-',
-        (low as u32, high as u32),
+        (low as u64, high as u64),
         true,
         1,
         super::anchored::shown_masks(candidates),
@@ -769,13 +769,13 @@ fn set_subject_row_masks(
     let Some((low, high)) = row_range(letters, first, step) else {
         return;
     };
-    masks.add_meeting(shown, low, high, |from, to| (from as u32, to as u32, 0));
+    masks.add_meeting(shown, low, high, |from, to| (from as u64, to as u64, 0));
     masks.set_row_met(
         1,
         0,
         letters,
         |column| letters[column] != b'-',
-        (low as u32, high as u32),
+        (low as u64, high as u64),
         step > 0,
         1,
     );

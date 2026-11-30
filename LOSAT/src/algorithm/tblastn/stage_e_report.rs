@@ -1929,8 +1929,8 @@ fn query_row_masks(
         return Ok(row);
     }
     let range = (
-        u32::try_from(q_start)?,
-        u32::try_from(q_end)?.saturating_sub(1),
+        u64::try_from(q_start)?,
+        u64::try_from(q_end)?.saturating_sub(1),
     );
     let letters = row.as_bytes();
     masks.set_row(
@@ -1944,7 +1944,7 @@ fn query_row_masks(
         report_masks
             .iter()
             .filter(|&&(left, right)| left < right)
-            .map(|&(left, right)| (left as u32, right as u32 - 1, 0)),
+            .map(|&(left, right)| (left as u64, right as u64 - 1, 0)),
     );
     if masks.row(0).is_none() {
         return Ok(row);

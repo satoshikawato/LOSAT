@@ -345,6 +345,46 @@ fn the_rounds_of_an_iterative_report_are_its_iterations() {
     }
 }
 
+// Line PS, PS15b-4: psiblast's round driver starts the documents of a PSSM query's run before its
+// search strategy request; the start is written once, and the rounds' calls write none of their own.
+#[test]
+fn a_document_started_before_the_first_call_is_not_started_again() {
+    let message = invalid_message();
+    let run = run(None, "");
+    let iterative = Xml2Run {
+        program_type: Some(crate::report::record::ProgramType::PsiBlast),
+        ..params(Xml2Target::Database)
+    };
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        let carries = Xml2Carries::default();
+        let mut out = Vec::new();
+        carries.start(1, kind, &mut out);
+        carries.start(1, kind, &mut out);
+        assert_eq!(out, framing::prolog_bytes(kind), "{kind:?}");
+        let start = out.len();
+        let mut writer = Xml2Writer::new(kind, iterative.clone());
+        writer.document_mut().resume(carries.take(1));
+        writer
+            .query(&run, &invalid_query(&message), &mut out, |_| {
+                panic!("a query of an unsearched batch has no hits")
+            })
+            .unwrap();
+        writer.finish(&mut out).unwrap();
+        let prolog = String::from_utf8(framing::prolog_bytes(kind)).unwrap();
+        let text = String::from_utf8(out[start..].to_vec()).unwrap();
+        assert!(!text.contains(prolog.as_str()), "{kind:?}: {text}");
+        // The format at another place of the run's outputs has a document of its own, not
+        // started: its epilog writes the start.
+        let mut other = Xml2Writer::new(kind, iterative.clone());
+        other.document_mut().resume(carries.take(0));
+        let (mut empty, mut expected) = (Vec::new(), Vec::new());
+        other.finish(&mut empty).unwrap();
+        Xml2Document::new(kind, true).epilog(&mut expected).unwrap();
+        assert_eq!(empty, expected, "{kind:?}");
+        assert!(empty.starts_with(&framing::prolog_bytes(kind)), "{kind:?}");
+    }
+}
+
 // Line PS, PS15b-4: the reports whose queries NCBI's formatter dropped from its scope are
 // psiblast's FASTA queries against a database alone.
 #[test]

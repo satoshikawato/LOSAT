@@ -766,8 +766,6 @@ impl<'a> GeneratedQueries<'a> {
     /// These queries with `records(item)`, the record of each number `item` of `make`'s scope (a
     /// protein where `protein`): the found query's Bioseq is then noted with each sequence that
     /// the scope finds (`report::query_bioseq::note_generated_find`), whose reports write it.
-    // BLASTP's checks give the records from the next commit of X7-2b on.
-    #[allow(dead_code)]
     pub(crate) fn with_records(
         self,
         records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,

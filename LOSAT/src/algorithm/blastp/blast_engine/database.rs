@@ -2115,6 +2115,17 @@ impl ListedTitles<'_> {
         self.seen.numbered_from(self.seen_first)
     }
 
+    /// The query Bioseq that the scope of the call's query `query` finds for the subject of rank
+    /// `rank` (`seen`), whose letters and record its reports read in the subject's place (line RG
+    /// item X7-2b, `report_prep::HeldLetters`).
+    pub(super) fn found_at(
+        &self,
+        query: usize,
+        rank: usize,
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
+        self.seen().of(query, *self.listed.ordinals.get(rank)?)
+    }
+
     /// The subjects that the call's one walk leaves out of its loads
     /// (`report::db_subject::CallReads::found`), by report and rank: those of the final hit lists
     /// `hit_lists` (in the order of the reports) and of each report's further prefetched subjects

@@ -3694,7 +3694,7 @@ fn recount_shown_identities<const PHI: bool>(
             })
         {
             let subject = match held {
-                Some(held) => held.letters(hsp.s_idx as usize),
+                Some(held) => held.letters(q_idx, hsp.s_idx as usize),
                 None => subjects.letters(hsp.s_idx as usize),
             };
             let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
@@ -3852,7 +3852,7 @@ fn build_pairwise_hits(
         let q_idx = hit.q_idx as usize;
         let s_idx = hit.s_idx as usize;
         let query = query_nomask_sequence(&query_contexts[q_idx]);
-        let encoded = held.subject(s_idx).unwrap_or(&subjects[s_idx]);
+        let encoded = held.subject(q_idx, s_idx).unwrap_or(&subjects[s_idx]);
         let subject = &encoded.aa_seq[1..encoded.aa_seq.len() - 1];
 
         let (query_seq, subject_seq) = if render_alignment {
@@ -3889,7 +3889,7 @@ fn build_pairwise_hits(
         let query_seq = restore_displayed_o(query_seq, query_letters, &hit, RowSide::Query);
         let subject_seq = restore_displayed_o(
             subject_seq,
-            held.letters(s_idx)
+            held.letters(q_idx, s_idx)
                 .or_else(|| shown_subjects.letters(s_idx))
                 .unwrap_or(ShownLetters::Ascii(&[])),
             &hit,
@@ -11771,8 +11771,13 @@ fn prefetch_call<'a>(
     // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
     // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount);
     // the rows made before (`pairwise_hits`) again where they show such a subject.
+    // And the found queries' letters, which the reports read where the scope of a query finds
+    // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
+    let finding = listed_titles.as_ref().filter(|titles| titles.seen().any());
+    let found_at = |query: usize, rank: usize| finding?.found_at(query, rank);
+    let found = finding.map(|_| &found_at);
     let held = report_prep::HeldLetters::recounted(
-        &prefetched.shown_records,
+        (&prefetched.shown_records, found),
         database,
         (&mut hit_lists, &mut engine_counts),
         (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),

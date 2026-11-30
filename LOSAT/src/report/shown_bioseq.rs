@@ -67,8 +67,6 @@ pub struct FoundQuery {
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
     /// shows the gap character, `row_letters::shown_subject_letter`).
-    // The programs' rows read them from the next commits of X7-2b (BLASTP) and X7-2c on.
-    #[allow(dead_code)]
     letters: Arc<[u8]>,
 }
 
@@ -178,7 +176,6 @@ impl FoundBioseq {
 
     /// The letters of the whole record as the rows read them in the sequence's place (upper
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
-    #[allow(dead_code)]
     pub fn letters(&self) -> &Arc<[u8]> {
         &self.source.letters
     }

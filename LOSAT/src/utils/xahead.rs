@@ -216,32 +216,55 @@ impl<R> Ahead<R> {
     // composition redo's matches redone ahead, `blastx/runtime/kappa_batch.rs`, which stops where
     // only its matches still on offer would end the redo early). The loop's length stays `len`, so
     // helpers that leave wait while the offers are stopped. `announce` and `x_announce_until` are
-    // this loop with a guess that says "not yet" never or from `until` on.
+    // this loop with a guess that says "not yet" never or from `until` on. Returns whether at least
+    // one new index was opened.
     pub(crate) fn x_announce_while(
         &self,
         at: usize,
         len: usize,
         mut guess: impl FnMut(usize) -> Option<bool>,
-    ) {
+    ) -> bool {
         self.total.0.store(len, Ordering::Release);
         let end = at.saturating_add(self.cells.len()).min(len);
         let mut next = self.announced.0.load(Ordering::Relaxed);
+        let mut opened = false;
         while next < end {
             let state = match guess(next) {
-                Some(true) => State::Open,
+                Some(true) => {
+                    opened = true;
+                    State::Open
+                }
                 Some(false) => State::Closed,
-                None => return,
+                None => return opened,
             };
             // The cell's previous index is below `at`: the owner is done with it.
             *lock(self.cell(next)) = Cell { index: next, state };
             next += 1;
             self.announced.0.store(next, Ordering::Release);
         }
+        opened
+    }
+
+    // No NCBI counterpart (scheduling only): number of announced indexes not yet claimed.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn open_count(&self) -> usize {
+        let cursor = self.cursor.0.load(Ordering::SeqCst);
+        let announced = self.announced.0.load(Ordering::SeqCst);
+        announced.saturating_sub(cursor)
+    }
+
+    // No NCBI counterpart (scheduling only): indexes of the loop not yet claimed.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn remaining(&self) -> usize {
+        self.total
+            .0
+            .load(Ordering::Acquire)
+            .saturating_sub(self.cursor.0.load(Ordering::Acquire))
     }
 
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
     // index does not change its value.
-    fn claim(&self) -> Option<usize> {
+    pub(crate) fn claim(&self) -> Option<usize> {
         let mut next = self.cursor.0.load(Ordering::Relaxed);
         loop {
             if next >= self.announced.0.load(Ordering::Acquire) {
@@ -262,7 +285,12 @@ impl<R> Ahead<R> {
     /// No NCBI counterpart: runs the alignment call of the NCBI loop for an index ahead of the
     /// owner. The call depends on the index alone, so the value is the one the owner would get.
     /// Evaluates `index` if it is still on offer.
-    fn evaluate<S>(&self, index: usize, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
+    pub(crate) fn evaluate<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+    ) {
         let cell = self.cell(index);
         {
             let mut cell = lock(cell);
@@ -344,6 +372,19 @@ impl<R> Ahead<R> {
         scratch: &mut S,
         compute: &impl Fn(usize, &mut S) -> R,
     ) -> Option<R> {
+        self.take_or(index, scratch, compute, || false)
+    }
+
+    /// No NCBI counterpart (scheduling only): `take`, except that while a helper is producing
+    /// `index` and no index of this loop is left to claim, the owner calls `help_other` to run one
+    /// unit of another active loop instead of idling.
+    pub(crate) fn take_or<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        mut help_other: impl FnMut() -> bool,
+    ) -> Option<R> {
         let cell = self.cell(index);
         let mut idle = 0u32;
         loop {
@@ -366,6 +407,9 @@ impl<R> Ahead<R> {
                 Some(other) => {
                     idle = 0;
                     self.evaluate(other, scratch, compute);
+                }
+                None if help_other() => {
+                    idle = 0;
                 }
                 None => self.x_idle(&mut idle),
             }

@@ -2205,9 +2205,9 @@ impl<'a> BatchTake<'a> {
         else {
             return Ok(());
         };
-        let searched = results
-            .as_ref()
-            .map_or(true, |results| results.iter().any(|results| !results.search_skipped));
+        let searched = results.as_ref().map_or(true, |results| {
+            results.iter().any(|results| !results.search_skipped)
+        });
         let search_start = crate::algorithm::common::database::batch_search_start(db, searched);
         if search_start.is_empty()
             || self
@@ -2546,18 +2546,17 @@ pub(super) fn run_query_batches(
                                 take(&mut **diagnostics.borrow_mut(), &unit.batch, processed)?;
                                 let results = searched.next().expect("one search per queued batch");
                                 started(&mut **diagnostics.borrow_mut(), &results)?;
-                                let results =
-                                    match results {
-                                        Ok(results) => results,
-                                        Err(error) => {
-                                            return Err(search_error(failed_batch_reads(
-                                                error,
-                                                options,
-                                                search_subjects,
-                                                &mut **diagnostics.borrow_mut(),
-                                            )?))
-                                        }
-                                    };
+                                let results = match results {
+                                    Ok(results) => results,
+                                    Err(error) => {
+                                        return Err(search_error(failed_batch_reads(
+                                            error,
+                                            options,
+                                            search_subjects,
+                                            &mut **diagnostics.borrow_mut(),
+                                        )?))
+                                    }
+                                };
                                 if let Some(mut results) =
                                     pending.add(unit.range.start, unit.last, results)
                                 {

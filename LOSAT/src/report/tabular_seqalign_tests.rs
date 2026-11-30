@@ -69,18 +69,14 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
     let scores = row_scores(&read[0], &spec).unwrap();
     let plan = row_plan(&read[0], scores, &ctx).unwrap();
     assert_eq!(plan.subject_range(&ctx), Some((10, 19)));
-    // The rows' strands as `CAlnVec` reads them (the Dense-seg reversed: the query plus).
-    let [query_plus, subject_plus] = plan.rows_plus().expect("a Dense-seg");
     let letters = RowLetters {
         query: RowSequence {
             letters: RowSource::Held(b"ACGTACGTAC", 0),
             size: 10,
-            minus: !query_plus,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"AAAAAAAAAA", 10),
             size: 20,
-            minus: !subject_plus,
         },
         codes: &BLASTN_CODES,
     };
@@ -177,12 +173,10 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"ATGGCCTTTAAA", 0),
             size: 12,
-            minus: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
         },
         codes: &codes,
     };
@@ -214,12 +208,10 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
         query: RowSequence {
             letters: RowSource::Held(b"CCCAAAGGCCAT", 0),
             size: 12,
-            minus: true,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
-            minus: false,
         },
         codes: &codes,
     };
@@ -351,12 +343,10 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
             query: RowSequence {
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
                 size: query_len as u32,
-                minus: true,
             },
             subject: RowSequence {
                 letters: RowSource::Held(b"MAF", 0),
                 size: 3,
-                minus: false,
             },
             codes: &codes,
         };

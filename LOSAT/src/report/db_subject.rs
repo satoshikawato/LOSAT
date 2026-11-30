@@ -5273,7 +5273,12 @@ impl ParsedSubject {
     pub fn masks_id(&self) -> Option<&ParsedSeqId> {
         match &self.masks_id {
             Some(id) => Some(id),
-            None => self.set.deflines.iter().flat_map(|line| line.ids.iter()).next(),
+            None => self
+                .set
+                .deflines
+                .iter()
+                .flat_map(|line| line.ids.iter())
+                .next(),
         }
     }
 

@@ -4599,8 +4599,11 @@ fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
 #[test]
 fn a_holders_record_keeps_the_subjects_masks_id() {
     let holder = DbSequence::of_unrestricted(10);
-    let record = lines(vec![vec![ParsedSeqId::Gi(9101)], vec![ParsedSeqId::Gi(9001)]])
-        .in_database(holder);
+    let record = lines(vec![
+        vec![ParsedSeqId::Gi(9101)],
+        vec![ParsedSeqId::Gi(9001)],
+    ])
+    .in_database(holder);
     let subject = lines(vec![vec![ParsedSeqId::Gi(9001), gb("XX000001", 1)]]);
     assert_eq!(record.masks_id(), Some(&ParsedSeqId::Gi(9101)));
     assert_eq!(subject.masks_id(), Some(&ParsedSeqId::Gi(9001)));

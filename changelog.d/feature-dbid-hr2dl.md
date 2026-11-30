@@ -19,3 +19,13 @@
   whose id is only the subject's own id, which that description line does not show, is no longer
   refused by BLASTP and psiblast: LOSAT writes NCBI's report. The row of such ids in the database
   search product decision (PD-LOSAT-DATABASE-SEARCH) now names the id of that other sequence's line.
+- BLASTP and BLASTX reports of a `-db_soft_mask` or `-db_hard_mask` search now show a subject's
+  stored masks in lower case where NCBI's lookup of its Seq-align id gives another database
+  sequence that holds the same id (outfmt 0, 1 and 3, `-html`), as NCBI BLAST+ 2.17.0 does: NCBI
+  keeps the masks under the subject's own first Seq-id. LOSAT read them under the first id of the
+  other sequence's record and wrote those rows in upper case without an error, including where
+  that other sequence is itself a hit of the report (which LOSAT answered before line DBID hr2dl).
+- BLASTN query-anchored reports (outfmt 1 to 4) of a minus-strand alignment with such a subject,
+  whose other sequence is shorter than the alignment's range, now write gaps for each segment of
+  the subject's row that reaches past that sequence's end, as NCBI BLAST+ 2.17.0 and LOSAT's
+  outfmt 0 do. LOSAT wrote letters there without an error.

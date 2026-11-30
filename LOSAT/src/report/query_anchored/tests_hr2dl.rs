@@ -1,0 +1,78 @@
+//! The query-anchored rows of a database subject that shows a shorter holder's letters (line DBID
+//! hr-2): each segment reads what NCBI's `GetSeqString` reads of the holder's vector
+//! (`Sequences::size`, `AlnMap::seq_string`), as outfmt 0's rows do
+//! (`row_letters::shown_subject_row`).
+
+use super::aln_vec::{AlnMap, MapBuffers};
+use super::{Denseg, Mask, SeqKey, Sequences};
+
+/// A query and a subject's holder, whose vector has `size` letters where the subject is held.
+struct Held {
+    query: &'static [u8],
+    holder: &'static [u8],
+    size: Option<u32>,
+}
+
+impl Sequences for Held {
+    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+        let letters = match seq {
+            SeqKey::Query => self.query,
+            SeqKey::Subject(_) => self.holder,
+        };
+        let end = (to as usize + 1).min(letters.len());
+        out.extend_from_slice(letters.get(from as usize..end).unwrap_or_default());
+    }
+
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        match seq {
+            SeqKey::Query => None,
+            SeqKey::Subject(_) => self.size,
+        }
+    }
+
+    fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+}
+
+/// Query 0..=8 against subject 0..=7 on the strand `plus` of the subject: 4 aligned columns, one
+/// query letter against a gap, 4 aligned columns (on the minus strand the first segment reads
+/// the subject's 4..=7, the last its 0..=3).
+fn denseg(plus: bool) -> Denseg {
+    let subject = if plus { [0, -1, 4] } else { [4, -1, 0] };
+    Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![4, 1, 4],
+        starts: vec![0, subject[0], 4, subject[1], 5, subject[2]],
+        plus: vec![true, plus],
+        widths: Vec::new(),
+    }
+}
+
+fn subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
+    let ds = denseg(plus);
+    let mut buffers = MapBuffers::default();
+    let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
+    let held = Held {
+        query: b"ACGTACGTA",
+        holder: b"AACCGG",
+        size,
+    };
+    map.whole_aln_seq_string(1, 0, &held).unwrap().buffer
+}
+
+#[test]
+fn a_minus_row_of_a_held_subject_reads_nothing_of_a_segment_past_the_holders_end() {
+    // The holder's 6 letters: the first segment (4..=7) ends past them, so `GetSeqData(size -
+    // to - 1, size - from)` wraps and reads nothing; the last (0..=3) reads AACC, reverse
+    // complemented.
+    assert_eq!(subject_row(false, Some(6)), b"-----GGTT");
+    // A subject's own letters (no size) would read the holder's 4..=5 of the first segment.
+    assert_eq!(subject_row(false, None), b"CC---GGTT");
+}
+
+#[test]
+fn a_plus_row_of_a_held_subject_reads_up_to_the_holders_end() {
+    assert_eq!(subject_row(true, Some(6)), b"AACC-GG--");
+    assert_eq!(subject_row(true, None), b"AACC-GG--");
+}

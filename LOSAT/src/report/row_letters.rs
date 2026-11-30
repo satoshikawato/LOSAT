@@ -224,8 +224,10 @@ pub(crate) fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Op
 /// the rest of the segment with the gap character. On the minus strand (`minus`) a segment whose
 /// last position is at or past the holder's end shows `gap` in every column: NCBI reads it from
 /// the holder's length less its positions in unsigned arithmetic, whose start then wraps, so the
-/// segment reads nothing. The counts that the reports make from the rows follow
-/// (`display_positives`, the recounts of the programs).
+/// segment reads nothing: each segment reads what NCBI's `GetSeqString` reads of it
+/// ([`seq_string_range`], which the query-anchored rows of `query_anchored::aln_vec` read too).
+/// The counts that the reports make from the rows follow (`display_positives`, the recounts of
+/// the programs).
 pub(crate) fn shown_subject_row(
     holder: &[u8],
     start: usize,
@@ -233,33 +235,36 @@ pub(crate) fn shown_subject_row(
     minus: bool,
     gap: u8,
 ) -> Vec<u8> {
-    let span: usize = ops
-        .iter()
-        .filter(|op| RowSide::Subject.reads(op))
-        .map(|op| op.num() as usize)
-        .sum();
-    let mut row: Vec<u8> = (start..start + span)
-        .map(|position| shown_subject_letter(holder, position, gap))
-        .collect();
-    if minus && start + span > holder.len() {
-        // The subject's segments upward: `first` the row offset of the current one's first
-        // column, `at` past its last; a run of one operation is one segment.
-        let (mut first, mut at) = (0, 0);
-        let mut previous = None;
-        for op in ops {
-            let kind = std::mem::discriminant(op);
-            if RowSide::Subject.reads(op) {
-                if previous != Some(kind) {
-                    first = at;
-                }
-                at += op.num() as usize;
-                if start + at > holder.len() {
-                    row[first..at].fill(gap);
-                }
-            }
-            previous = Some(kind);
+    let size = u32::try_from(holder.len()).unwrap_or(u32::MAX);
+    let mut row = Vec::new();
+    // One segment, the subject's positions `first..at` (plus strand), onto the row.
+    let mut push = |first: usize, at: usize| {
+        if at <= first {
+            return;
         }
+        let to = u32::try_from(at - 1).unwrap_or(u32::MAX);
+        let from = u32::try_from(first).unwrap_or(u32::MAX);
+        let read = row.len();
+        if let Some((from, end)) = seq_string_range(size, minus, from, to) {
+            row.extend_from_slice(&holder[from as usize..end as usize]);
+        }
+        row.resize(read + (at - first), gap);
+    };
+    // The subject's segments upward: a run of one operation is one segment.
+    let (mut first, mut at) = (start, start);
+    let mut previous = None;
+    for op in ops {
+        let kind = std::mem::discriminant(op);
+        if previous != Some(kind) {
+            push(first, at);
+            first = at;
+        }
+        if RowSide::Subject.reads(op) {
+            at += op.num() as usize;
+        }
+        previous = Some(kind);
     }
+    push(first, at);
     row
 }
 

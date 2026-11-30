@@ -4713,7 +4713,7 @@ impl<'d> ShownHolders<'d> {
         };
         let record = self.holder_record(holder)?;
         let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
-        .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
+            .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
         if self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",

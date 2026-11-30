@@ -814,7 +814,9 @@ impl<'d> AlnMap<'d> {
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's
-    /// sequence (`Sequences::letters`, its plus strand), reverse-complemented on a minus-strand row
+    /// sequence (`Sequences::letters`, its plus strand; where the sequence's vector has a size,
+    /// `Sequences::size`, those that `GetSeqData` reads of it, `row_letters::seq_string_range`:
+    /// none on a minus-strand row whose `seq_to` is at or past its end), reverse-complemented on a minus-strand row
     /// (the `eStrand_Minus` sequence vector, `x_GetSeqVector`), translated on a row of width 3
     /// with the row's genetic code (`Sequences::genetic_code`; `SetGenCode`, showalign.cpp:
     /// 2100-2101).
@@ -839,11 +841,17 @@ impl<'d> AlnMap<'d> {
     ) -> io::Result<()> {
         let key = self.ds.ids[row];
         let plus = self.is_positive_strand(row);
-        let empty = seq_to.wrapping_add(1) == seq_from;
+        let read = match sequences.size(key) {
+            Some(size) => {
+                crate::report::row_letters::seq_string_range(size, !plus, seq_from, seq_to)
+                    .map(|(from, end)| (from, end - 1))
+            }
+            None => (seq_to.wrapping_add(1) != seq_from).then_some((seq_from, seq_to)),
+        };
         if self.width(row) == 3 {
             let mut nucleotides = Vec::new();
-            if !empty {
-                sequences.letters(key, seq_from, seq_to, &mut nucleotides);
+            if let Some((from, to)) = read {
+                sequences.letters(key, from, to, &mut nucleotides);
             }
             if nucleotides.len() % 3 != 0 {
                 return Err(io::Error::other(TranslateNaToAa));
@@ -856,9 +864,9 @@ impl<'d> AlnMap<'d> {
                 });
             };
             code.translate(&nucleotides, !plus, out);
-        } else if !empty {
+        } else if let Some((from, to)) = read {
             let first = out.len();
-            sequences.letters(key, seq_from, seq_to, out);
+            sequences.letters(key, from, to, out);
             if !plus {
                 crate::algorithm::blastn::lookup::reverse_complement_in_place(&mut out[first..]);
             }

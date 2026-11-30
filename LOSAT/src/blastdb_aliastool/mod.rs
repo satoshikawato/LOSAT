@@ -11,6 +11,8 @@
 
 mod work;
 
+pub(crate) use work::{aggregate_names, converted_gi_list};
+
 use std::ffi::OsString;
 
 use crate::ncbi_app::Tool;

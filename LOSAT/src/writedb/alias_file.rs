@@ -11,9 +11,9 @@ use std::io::Write;
 
 use super::dir_entry;
 use super::time::LocalTime;
-use crate::seqdb::alias::path_base_name;
+use crate::seqdb::alias::{path_base_name, WrittenAlias};
 use crate::seqdb::oid_mask;
-use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
+use crate::seqdb::{DbReadPaths, DbUse, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 
 /// The key of the list that an alias file names (`EAliasFileFilterType`): its text is also the
@@ -114,6 +114,56 @@ fn totals(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:378-393
+// Each name of `DBLIST` is in double quotes and followed by a space: the reader splits the value
+// as it splits a database name (`SeqDB_SplitQuoted`), so a name with a space stays one name.
+/// The lines of the alias file of `databases` after its header ([`create_alias_file`]): `title`
+/// (none when empty), the names quoted, and the list `list_file` under the key of `filter` (none
+/// when empty).
+fn alias_body(databases: &[&[u8]], title: &[u8], list_file: &[u8], filter: FilterType) -> Vec<u8> {
+    let mut text = Vec::new();
+    if !title.is_empty() {
+        text.extend_from_slice(&[b"TITLE ".as_slice(), title, b"\n"].concat());
+    }
+    text.extend_from_slice(b"DBLIST ");
+    for name in databases {
+        text.extend_from_slice(&[b"\"".as_slice(), name, b"\" "].concat());
+    }
+    text.push(b'\n');
+    if !list_file.is_empty() {
+        text.extend_from_slice(&[filter.key().as_bytes(), b" ", list_file, b"\n"].concat());
+    }
+    text
+}
+
+/// The alias file `<file_name>.pal` (or `.nal`) of `seqtype`, as its bytes.
+fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
+    [file_name, alias_extension(seqtype).as_bytes()].concat()
+}
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// of the run's reading of the new alias file before the run writes it. The header is left out:
+// its lines are comments, which the reader skips.
+/// The files that [`create_alias_file`] of `databases` with the GI list `gilist` and `title`
+/// (`-dblist` and `-dblist_file` of blastdb_aliastool) reads for a run of `db_use` when it opens
+/// the alias file `file_name` that it has written ([`SeqDb::read_paths_written`]): the reader on
+/// the search path `path` finds the new file, and its databases from its folder, as it finds them
+/// once the file is there.
+pub(crate) fn read_paths(
+    file_name: &[u8],
+    databases: &[&[u8]],
+    seqtype: SeqType,
+    gilist: &[u8],
+    title: &[u8],
+    path: &SearchPath,
+    db_use: DbUse,
+) -> DbReadPaths {
+    let body = alias_body(databases, title, gilist, FilterType::GiList);
+    let alias = alias_file_name(file_name, seqtype);
+    let written = WrittenAlias::new(&alias, &body, path);
+    SeqDb::read_paths_written(file_name, seqtype, path, db_use, written.as_ref())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:358-414
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:284-328
 // The file is written before the reader opens it by `file_name` (a name with a space is several
@@ -134,19 +184,9 @@ pub(crate) fn create_alias_file(
     path: &SearchPath,
 ) -> Result<Vec<u8>, AliasError> {
     let now = LocalTime::now().ok_or(AliasError::Clock)?;
-    let fname = path_from_bytes([file_name, alias_extension(seqtype).as_bytes()].concat());
+    let fname = path_from_bytes(alias_file_name(file_name, seqtype));
     let mut text = header(&now).into_bytes();
-    if !title.is_empty() {
-        text.extend_from_slice(&[b"TITLE ".as_slice(), title, b"\n"].concat());
-    }
-    text.extend_from_slice(b"DBLIST ");
-    for name in databases {
-        text.extend_from_slice(&[b"\"".as_slice(), name, b"\" "].concat());
-    }
-    text.push(b'\n');
-    if !list_file.is_empty() {
-        text.extend_from_slice(&[filter.key().as_bytes(), b" ", list_file, b"\n"].concat());
-    }
+    text.extend_from_slice(&alias_body(databases, title, list_file, filter));
     let _ = std::fs::write(&fname, text);
     let counts = totals(file_name, seqtype, path).inspect_err(|_| {
         dir_entry::remove(&fname);

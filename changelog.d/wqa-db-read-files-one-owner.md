@@ -20,8 +20,11 @@
   database's alias files' id lists read, its metadata files, and the mask files except for
   `makeblastdb` and `makembindex -db_mask`, which read them. Now refused: the LMDB file that a
   version 5 volume's index file names (`big.ndb` for `-db big.00` of a database split by
-  `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names, and the
-  RPS and CDD delta files with `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
+  `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names, the
+  alias file that `blastdb_aliastool -dblist` or `-dblist_file` writes and opens and the files of
+  the databases that it names, found from its folder as the run finds them (a list or an archive
+  read from the standard input or a pipe is not checked), and the RPS and CDD delta files with
+  `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
   `blastdbcmd`, `blastdb_aliastool`, `blastdbcheck` and `blast_formatter` refuse the files of a
   database that their options read: `blastdbcmd` by its mode, `-outfmt` and
   `-mask_sequence_with`, `blastdb_aliastool` the lookups of its id lists, `blastdbcheck` the
@@ -29,3 +32,8 @@
   formats that show them and the masks and taxonomy files that the archive's options ask for. LOSAT Web
   now refuses the same files as the command line, from the same function, and a volume's component
   files.
+- `blast_formatter -archive`: an archive is read with about 23 % fewer instructions (a 10 MB
+  archive, text or binary, `-outfmt 6`; 25-27 % fewer in the release build) and 13-15 % less
+  peak memory (46-47 MB to 40 MB); the output does not change. With `-logfile`, the archive is read
+  twice, once to find the databases whose files `-logfile` must not name, which takes 20-30 % more
+  instructions than before this change.

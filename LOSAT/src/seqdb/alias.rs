@@ -479,22 +479,25 @@ impl SearchPath {
     // ("exact"). A file exists when it is a regular file (`exists`).
     /// The first directory of the path that holds `dbname`, joined with it.
     fn find(&self, dbname: &[u8], seqtype: Option<SeqType>) -> Option<Vec<u8>> {
-        self.find_recording(dbname, seqtype, None)
+        self.find_recording(dbname, seqtype, None, None)
     }
 
-    /// [`Self::find`], optionally recording every candidate file path tested (`record`).
-    /// When `record` is `None` (the default engine path), nothing is recorded or allocated.
+    /// [`Self::find`], optionally recording every candidate file path tested (`record`), with
+    /// the alias file `written` there before it is written ([`WrittenAlias`]). When `record` and
+    /// `written` are `None` (the default engine path), nothing is recorded or allocated.
     fn find_recording(
         &self,
         dbname: &[u8],
         seqtype: Option<SeqType>,
         mut record: Option<&mut Vec<Vec<u8>>>,
+        written: Option<&WrittenAlias<'_>>,
     ) -> Option<Vec<u8>> {
         let mut record_path = |path: &Path| {
             if let Some(log) = record.as_deref_mut() {
                 push_unique(log, path_bytes(path).into_owned());
             }
         };
+        let present = |path: &Path| written.is_some_and(|file| file.is(path, self)) || exists(path);
         for road in split_search_dirs(&self.path) {
             let attempt = combine_path(&fix_delimiters(road), dbname);
             let base = path_of_bytes(&attempt);
@@ -502,11 +505,11 @@ impl SearchPath {
                 Some(seqtype) => DB_LOOKUP_EXTNS.iter().any(|ext| {
                     let candidate = with_extension(&base, seqtype, ext);
                     record_path(&candidate);
-                    exists(&candidate)
+                    present(&candidate)
                 }),
                 None => {
                     record_path(&base);
-                    exists(&base)
+                    present(&base)
                 }
             };
             if found {
@@ -667,6 +670,54 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
     )
 }
 
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// that `blastdb_aliastool` reads when it opens the alias file that it has just written
+// (`writedb::alias_file::create_alias_file`), before the file is there. The run writes the file
+// into the folder of its name and then opens its name on the search path, whose first folder is
+// the current one: the resolution then finds and reads the new file.
+/// An alias file that a run writes before it opens its database: the resolution finds it, and
+/// reads `bytes` from it, wherever it looks for that file (`resolve_in_recording`).
+pub(crate) struct WrittenAlias<'a> {
+    /// The file's path with its folder normalised (`written_identity`).
+    identity: Vec<u8>,
+    /// What the run writes into the file.
+    bytes: &'a [u8],
+}
+
+impl<'a> WrittenAlias<'a> {
+    /// The alias file `path` (relative to the current folder of `search`, as the run names it)
+    /// holding `bytes`: `None` when the run's write fails there (its folder is not a folder, or
+    /// the name is one), and its reading finds what is on the disk.
+    pub(crate) fn new(path: &[u8], bytes: &'a [u8], search: &SearchPath) -> Option<Self> {
+        let joined = combine_path(&search.cwd, &fix_delimiters(path));
+        let at = path_of_bytes(&joined);
+        if !at.parent().is_some_and(Path::is_dir) || at.is_dir() {
+            return None;
+        }
+        Some(Self {
+            identity: written_identity(path, search),
+            bytes,
+        })
+    }
+
+    /// Whether `path` names this file.
+    fn is(&self, path: &Path, search: &SearchPath) -> bool {
+        let path = path_bytes(path);
+        base_name(&path) == base_name(&self.identity)
+            && written_identity(&path, search) == self.identity
+    }
+}
+
+/// `path` (relative to the current folder of `search`) with its folder normalised
+/// (`normalize_path`, links followed): one text for the names of a file in a folder that exists.
+fn written_identity(path: &[u8], search: &SearchPath) -> Vec<u8> {
+    let path = combine_path(&search.cwd, &fix_delimiters(path));
+    let mut identity = normalize_path(dir_name(&path));
+    identity.push(SEPARATOR);
+    identity.extend_from_slice(base_name(&path));
+    identity
+}
+
 struct Resolver<'a, 'r> {
     seqtype: SeqType,
     /// Alias files being expanded, outermost first.
@@ -687,6 +738,9 @@ struct Resolver<'a, 'r> {
     /// (with trailing separator) to NCBI's database folder prefix for every diagnostic emitted
     /// while walking the alias tree.
     display_dir: Option<(Vec<u8>, Vec<u8>)>,
+    /// The alias file that the run writes before it opens the database, which the resolution
+    /// finds and reads as its bytes (`resolve_in_recording`); `None` on the engine's path.
+    written: Option<&'a WrittenAlias<'a>>,
 }
 
 /// Where the volumes that an alias file names are looked for.
@@ -748,7 +802,15 @@ impl Resolver<'_, '_> {
     #[inline]
     fn exists_recorded(&mut self, path: &Path) -> bool {
         self.record_path(path);
-        exists(path)
+        self.is_written(path) || exists(path)
+    }
+
+    /// Whether `path` names the alias file that the run writes first ([`WrittenAlias`]).
+    fn is_written(&self, path: &Path) -> bool {
+        match (self.written, self.search) {
+            (Some(file), Some(search)) => file.is(path, search),
+            _ => false,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:851-862
@@ -784,7 +846,9 @@ impl Resolver<'_, '_> {
     fn reject_group_alias(&mut self, base: &[u8]) -> Result<(), SeqDbError> {
         let aset_path = combine_path(dir_name(base), GROUP_ALIAS_FILE);
         let found = match self.search {
-            Some(search) => search.find_recording(&aset_path, None, self.record.as_deref_mut()),
+            Some(search) => {
+                search.find_recording(&aset_path, None, self.record.as_deref_mut(), self.written)
+            }
             None => self
                 .exists_recorded(&path_of_bytes(&aset_path))
                 .then_some(aset_path),
@@ -808,9 +872,12 @@ impl Resolver<'_, '_> {
         // NCBI maps the alias file (`CSeqDBFileMemMap` made from `m_Atlas` and `path.GetPathS()`,
         // seqdbalias.cpp:662-667); a file that cannot be opened gives the
         // errors of `DbFile::open`.
-        let bytes = DbFile::open(&path)
-            .and_then(|file| file.read_all())
-            .map_err(|error| self.display_error(error))?;
+        let bytes = match self.written.filter(|_| self.is_written(&path)) {
+            Some(file) => file.bytes.to_vec(),
+            None => DbFile::open(&path)
+                .and_then(|file| file.read_all())
+                .map_err(|error| self.display_error(error))?,
+        };
         let values = read_values(&bytes);
         let dblist = values
             .iter()
@@ -925,8 +992,14 @@ impl Resolver<'_, '_> {
                 continue;
             }
 
+            let written = self.written;
             if let Some(result) = self.search.and_then(|s| {
-                s.find_recording(entry, Some(self.seqtype), self.record.as_deref_mut())
+                s.find_recording(
+                    entry,
+                    Some(self.seqtype),
+                    self.record.as_deref_mut(),
+                    written,
+                )
             }) {
                 let new_alias = self.alias_path(&result);
                 if self.exists_recorded(&new_alias) {
@@ -1130,17 +1203,19 @@ pub(super) fn resolve_in(
     seqtype: SeqType,
     search: &SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    resolve_in_recording(dbname, seqtype, search, None)
+    resolve_in_recording(dbname, seqtype, search, None, None)
 }
 
 /// [`resolve_in`], optionally recording every file path checked or opened (`record`) for
-/// [`super::SeqDb::read_paths`], on `Ok` and on `Err` (the files checked up to the error). When
-/// `record` is `None`, behavior and cost are unchanged.
+/// [`super::SeqDb::read_paths`], on `Ok` and on `Err` (the files checked up to the error), with
+/// the alias file `written` there as its bytes ([`WrittenAlias`]). When `record` and `written`
+/// are `None`, behavior and cost are unchanged.
 pub(super) fn resolve_in_recording(
     dbname: &[u8],
     seqtype: SeqType,
     search: &SearchPath,
     record: Option<&mut Vec<Vec<u8>>>,
+    written: Option<&WrittenAlias<'_>>,
 ) -> Result<AliasTree, SeqDbError> {
     if dbname.is_empty() {
         return Err(SeqDbError::NotFound(
@@ -1163,6 +1238,7 @@ pub(super) fn resolve_in_recording(
         search: Some(search),
         record,
         display_dir: None,
+        written,
     };
 
     // Every name is resolved before any is expanded; the first one not found
@@ -1182,6 +1258,7 @@ pub(super) fn resolve_in_recording(
             remove_extn(&db_path),
             Some(seqtype),
             resolver.record.as_deref_mut(),
+            written,
         ) else {
             return Err(not_found(seqtype, &name, search));
         };
@@ -1308,6 +1385,7 @@ pub(super) fn resolve_one_name_as(
         search: None,
         record: None,
         display_dir: host_display_dir(&db_base, &shown),
+        written: None,
     };
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
         return Err(not_found(seqtype, &shown, search));

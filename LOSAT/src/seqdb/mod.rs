@@ -1834,11 +1834,26 @@ impl SeqDb {
         path: &SearchPath,
         db_use: DbUse,
     ) -> DbReadPaths {
+        Self::read_paths_written(name, seqtype, path, db_use, None)
+    }
+
+    /// [`SeqDb::read_paths`] of a run that writes the alias file `written` before it opens
+    /// `name` (`blastdb_aliastool`'s new alias file, `writedb::alias_file::read_paths`): the
+    /// resolution finds that file and reads it as what the run writes ([`alias::WrittenAlias`]).
+    pub(crate) fn read_paths_written(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        db_use: DbUse,
+        written: Option<&alias::WrittenAlias<'_>>,
+    ) -> DbReadPaths {
         if !db_use.opens_database() {
             return DbReadPaths::default();
         }
         let mut recorded = Vec::new();
-        let mut tree = match alias::resolve_in_recording(name, seqtype, path, Some(&mut recorded)) {
+        let resolved =
+            alias::resolve_in_recording(name, seqtype, path, Some(&mut recorded), written);
+        let mut tree = match resolved {
             Ok(tree) => tree,
             Err(error) => {
                 return DbReadPaths {

@@ -204,29 +204,45 @@ fn split_names(text: &[u8]) -> Vec<&[u8]> {
     text.split(|&byte| byte == b' ').collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
-// The file's lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`).
-/// `x_GetDbsToAggregate`: the names of `dbs` split at spaces, else the non-empty lines of the
-/// file `file`, as bytes.
+/// `x_GetDbsToAggregate` of the arguments `dbs` and `file` ([`aggregate_names`]).
 fn names_to_aggregate(
     args: &Args,
     dbs: &str,
     file: &str,
     stdin: &mut Cin<'_>,
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    if let Some(names) = args.bytes(dbs) {
-        return Ok(split_names(&names)
-            .into_iter()
-            .map(<[u8]>::to_vec)
-            .collect());
+    aggregate_names(args.bytes(dbs).as_deref(), || input_file(args, file, stdin))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
+/// `x_GetDbsToAggregate`: the names of the value `dbs` (`None`: not given) split at spaces, else
+/// the names of the list file whose bytes `list` reads ([`list_file_names`]), as bytes. Also the
+/// databases of the new alias file that the `-logfile` check reads (`report::log_inputs`).
+pub(crate) fn aggregate_names<E>(
+    dbs: Option<&[u8]>,
+    list: impl FnOnce() -> Result<Vec<u8>, E>,
+) -> Result<Vec<Vec<u8>>, E> {
+    if let Some(names) = dbs {
+        return Ok(split_names(names).into_iter().map(<[u8]>::to_vec).collect());
     }
-    let bytes = input_file(args, file, stdin)?;
-    Ok(bytes
+    let bytes = list()?;
+    Ok(list_file_names(&bytes)
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:556-564
+// The lines are read by `getline` and their white space is cut (`NStr::TruncateSpaces`); a line
+// that is then empty is skipped, and every other line is a name (no comment lines).
+/// The names in the bytes `bytes` of a `-dblist_file` or `-vdblist_file`: its lines that are not
+/// empty once their white space is cut.
+fn list_file_names(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes
         .split(|&byte| byte == b'\n')
         .map(truncate_spaces)
         .filter(|line| !line.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect())
+        .collect()
 }
 
 /// Whether the argument `name` has a value (`HasValue`, also the `bool` of `args[name]`).
@@ -237,7 +253,9 @@ fn has(args: &Args, name: &str) -> bool {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:386-517
 // The text GI list given to `-gilist` is converted first to `<out>.<p|n>.gil`, which the alias
 // file names (`ConvertGiFile` with the names: its log line names both files). A `-dblist` is
-// opened by the reader before the alias file is made (`CSeqDBExpert`), a `-dblist_file` is not.
+// opened by the reader before the alias file is made (`CSeqDBExpert`); the databases of a
+// `-dblist_file` are opened only after it is made, when the reader opens the new alias file for
+// its counts (`alias_file::create_alias_file`).
 // `-seqidlist`, `-taxidlist` and `-oid_masks` are ignored with `-dblist` or `-dblist_file`.
 /// `CreateAliasFile`: the alias file that the arguments name, then the VDB names.
 fn create_alias_file(
@@ -297,8 +315,7 @@ fn create_alias_file(
         let binary =
             id_list::is_binary_gi_list(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
         if !binary {
-            let mol_type = args.as_string("dbtype")?.bytes().next().unwrap_or(b'p');
-            let gil = [&*out, b".", &[mol_type], b".gil"].concat();
+            let gil = converted_gi_list(&out, seqtype);
             let ifname = std::mem::replace(&mut gilist, gil);
             // An input that does not open reads as empty (`ifstream`).
             let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
@@ -360,6 +377,19 @@ fn create_alias_file(
         add_vdbs(args, &filename, append, &title, stdin)?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:440-445
+// The letter is the first of `-dbtype`, whose only values are `prot` and `nucl`.
+/// The binary GI list `<out>.p.gil` (`<out>.n.gil` for a nucleotide database, `seqtype`) that a
+/// text `-gilist` is converted to, which the alias file names. Also the list of the new alias
+/// file that the `-logfile` check reads (`report::log_inputs`).
+pub(crate) fn converted_gi_list(out: &[u8], seqtype: SeqType) -> Vec<u8> {
+    let letter = match seqtype {
+        SeqType::Protein => b'p',
+        SeqType::Nucleotide => b'n',
+    };
+    [out, b".", &[letter], b".gil"].concat()
 }
 
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).

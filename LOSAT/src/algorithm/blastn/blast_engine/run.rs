@@ -4909,6 +4909,10 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_RPTSTREAM): the report values of a subject set's subjects, made once
     /// for the reports of all batches (`x_rpt_stream::SubjectCache`); `None`: made here.
     subject_cache: Option<&'a x_rpt_stream::SubjectCache>,
+    /// With LOSAT_X_RPTSTREAM, what NCBI's scope holds of the calls before for the description
+    /// lines of `-subject` records (`common::database::DescribedBefore`); `None`: one call.
+    described_before:
+        Option<&'a std::cell::RefCell<crate::algorithm::common::database::DescribedBefore>>,
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
@@ -10390,6 +10394,7 @@ fn write_reports_untimed(
         is_html: args.html,
         queries_before: written.queries,
         subject_cache: written.subjects,
+        described_before: written.described,
         x_pairwise_pool: x_pool.and_then(crate::report::x_pairwise_par::pool),
         x_tab_pool: x_pool.and_then(crate::algorithm::blastn::x_tab_par::pool),
         out: args.out.as_deref(),

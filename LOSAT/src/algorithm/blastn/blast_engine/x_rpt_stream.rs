@@ -220,6 +220,10 @@ pub(super) struct Written<'a> {
     pub(super) queries: usize,
     pub(super) subjects: Option<&'a SubjectCache>,
     pub(super) sam: Option<&'a mut SamDocument>,
+    /// What NCBI's scope holds of the calls before for the description lines of `-subject`
+    /// records (`common::database::DescribedBefore`).
+    pub(super) described:
+        Option<&'a std::cell::RefCell<crate::algorithm::common::database::DescribedBefore>>,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -237,6 +241,9 @@ pub(super) struct Stream {
     /// The SAM document of the run (outfmt 17 joins the streaming: its records are held as
     /// rendered bytes until the last call, or an NCBI error, writes it).
     sam: Option<SamDocument>,
+    /// What NCBI's scope holds of the calls before for the description lines of `-subject`
+    /// records, which each call reads and adds to (`common::database::DescribedBefore`).
+    described: std::cell::RefCell<crate::algorithm::common::database::DescribedBefore>,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -286,6 +293,7 @@ impl Stream {
             off,
             cache,
             sam,
+            described: Default::default(),
             batches: 0,
             queries: 0,
             one_batch,
@@ -315,6 +323,7 @@ impl Stream {
             queries: self.queries,
             subjects: self.cache.as_ref(),
             sam: self.sam.as_mut(),
+            described: Some(&self.described),
         };
         let result = write(outputs, written);
         if !epilog {

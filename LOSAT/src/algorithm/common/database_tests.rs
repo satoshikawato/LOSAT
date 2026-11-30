@@ -1460,3 +1460,110 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
 }
+
+/// The records of `fasta` read with `-parse_deflines` by BLASTP's reader, as queries (`query`)
+/// or as `-subject` records.
+fn parsed_fasta(fasta: &[u8], query: bool) -> Vec<crate::blastinput::fasta_reader::FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = if query {
+        ReaderConfig::query("BLASTP", true, false)
+    } else {
+        ReaderConfig::subject("BLASTP", true, false)
+    };
+    let mut source = FastaInputSource::from_bytes(fasta, config.with_parse_deflines(true));
+    read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+// NCBI BLAST+ 2.17.0 (probe of line RG-X item X7-db1, `cells_batch.tsv`, BLASTP with
+// `BATCH_SIZE=100`): the subject `gi|123|gb|AB000017| subject1` shows the query's title in its
+// description line where a query `gb|AB000017.1|` was read in the batch that first shows the line
+// or before (B1), and its own title in every batch where it was read later (B2).
+#[test]
+fn a_subject_s_description_line_is_decided_by_its_first_batch_over_the_calls() {
+    let subjects = parsed_fasta(b">gi|123|gb|AB000017| subject1\nMAKRLEDFGH\n", false);
+    let records = crate::report::db_subject::parsed_records(
+        subjects
+            .iter()
+            .map(|record| (record.believed(), record.title.as_slice())),
+        false,
+    );
+    // The queries of two batches of one query each, and the batches whose reports show the
+    // subject's description line (it hits both queries, or the second only).
+    let cases: [(&[u8], &[usize], bool); 4] = [
+        // B2: shown first in the batch of the other query, then its own title in both.
+        (
+            b">ref|NP_000009.1| query0\nMAKRLEDFGH\n>gb|AB000017.1| query1\nMAKRLEDFGH\n",
+            &[0, 1],
+            false,
+        ),
+        // Shown first in the batch of the query that its display id finds.
+        (
+            b">ref|NP_000009.1| query0\nMAKRLEDFGH\n>gb|AB000017.1| query1\nMAKRLEDFGH\n",
+            &[1],
+            true,
+        ),
+        // B1: the query that its display id finds came in the batch before.
+        (
+            b">gb|AB000017.1| query0\nMAKRLEDFGH\n>ref|NP_000009.1| query1\nMAKRLEDFGH\n",
+            &[1],
+            true,
+        ),
+        (
+            b">gb|AB000017.1| query0\nMAKRLEDFGH\n>ref|NP_000009.1| query1\nMAKRLEDFGH\n",
+            &[0, 1],
+            true,
+        ),
+    ];
+    for (fasta, shown, refused) in cases {
+        let queries = parsed_fasta(fasta, true);
+        let reported = |first: usize| {
+            move |query: usize| -> Vec<u32> {
+                if shown.contains(&(first + query)) {
+                    vec![0]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        let described = |first: usize| {
+            move |query: usize| -> anyhow::Result<Vec<u32>> { Ok(reported(first)(query)) }
+        };
+        // One call that reports both batches.
+        let both =
+            crate::blastinput::query_batch::AnchoredBatchScopes::new(&queries, vec![0..1, 1..2])
+                .run_long();
+        let one_call = refuse_described_records(
+            2,
+            reported(0),
+            described(0),
+            &records,
+            Some(RecordScopes::new(&both, None)),
+            true,
+            "BLASTP",
+        );
+        assert_eq!(one_call.is_err(), refused, "{shown:?}: {one_call:?}");
+        if let Err(error) = one_call {
+            let error = error.to_string();
+            assert!(error.contains("display id gb|AB000017|"), "{error}");
+        }
+        // A call per batch (BLASTN's and TBLASTX's streams), each after the calls before.
+        let before = std::cell::RefCell::new(DescribedBefore::default());
+        let per_batch = (0..2).try_for_each(|batch| {
+            let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::new(
+                &queries[batch..batch + 1],
+                vec![0..1],
+            )
+            .run_long();
+            refuse_described_records(
+                1,
+                reported(batch),
+                described(batch),
+                &records,
+                Some(RecordScopes::new(&scopes, Some(&before))),
+                true,
+                "BLASTP",
+            )
+        });
+        assert_eq!(per_batch.is_err(), refused, "{shown:?}: {per_batch:?}");
+    }
+}

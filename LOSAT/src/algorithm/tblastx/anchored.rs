@@ -226,7 +226,10 @@ pub(crate) fn refuse_pairwise_reports(
             reported_ranks,
             described,
             records,
-            Some(&queries),
+            Some(crate::algorithm::common::database::RecordScopes::new(
+                &queries,
+                run.described_before,
+            )),
             false,
             program,
         );

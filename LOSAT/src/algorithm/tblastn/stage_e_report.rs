@@ -646,7 +646,9 @@ pub(super) fn render(
                             ))
                         },
                         parsed,
-                        Some(&queries),
+                        Some(crate::algorithm::common::database::RecordScopes::new(
+                            &queries, None,
+                        )),
                         false,
                         program,
                     ),

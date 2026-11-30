@@ -6060,7 +6060,9 @@ fn check_pairwise_shown_titles(
                 },
                 described,
                 view.listed_parsed,
-                Some(&queries),
+                Some(crate::algorithm::common::database::RecordScopes::new(
+                    &queries, None,
+                )),
                 true,
                 view.args.app.name(),
             )

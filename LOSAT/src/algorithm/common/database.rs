@@ -4394,16 +4394,16 @@ pub(crate) fn refuse_described_lines(
 /// refusal names the record (`ParsedSubject::record_refusal`); `reported` and `described` give
 /// subject indexes. One owner with the database's sequences: a record whose description line no
 /// report prints is not refused (review 2 of line RG-KB item 12, N2). Then
-/// `refuse_display_ids_of_records` with the scopes of the queries `queries`
-/// (`AnchoredBatchScopes::run_long`; `None` for blast_formatter's archive, whose description
-/// lines NCBI BLAST+ shows with the records' own titles: probe of line RG-X item X7-db1, `bf`).
-/// `protein` and `program` as `refuse_described_lines` reads them.
+/// `refuse_display_ids_of_records` with the scopes of the queries `queries` (`RecordScopes`;
+/// `None` for blast_formatter's archive, whose description lines NCBI BLAST+ shows with the
+/// records' own titles: probe of line RG-X item X7-db1, `bf`). `protein` and `program` as
+/// `refuse_described_lines` reads them.
 pub(crate) fn refuse_described_records(
     num_queries: usize,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    queries: Option<&crate::blastinput::query_batch::AnchoredBatchScopes<'_>>,
+    queries: Option<RecordScopes<'_, '_>>,
     protein: bool,
     program: &str,
 ) -> Result<()> {
@@ -4441,6 +4441,45 @@ pub(crate) fn refuse_described_records(
     }
 }
 
+/// The scopes of the queries that NCBI's scope holds where a report call of `-subject` records
+/// shows their description lines (`refuse_display_ids_of_records`).
+pub(crate) struct RecordScopes<'s, 'r> {
+    /// The scopes of the call's query batches, each with the batches before it
+    /// (`AnchoredBatchScopes::run_long`).
+    batches: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'r>,
+    /// The report calls before of a run whose batches several calls report
+    /// (`DescribedBefore`); `None` for a call that reports every batch of its run.
+    before: Option<&'s std::cell::RefCell<DescribedBefore>>,
+}
+
+impl<'s, 'r> RecordScopes<'s, 'r> {
+    /// The scopes of a call that reports the batches `batches` (with `run_long`), after the calls
+    /// `before` of its run (`None`: the call reports every batch of the run).
+    pub(crate) fn new(
+        batches: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'r>,
+        before: Option<&'s std::cell::RefCell<DescribedBefore>>,
+    ) -> Self {
+        Self { batches, before }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2300 (with
+// `-subject` the scope keeps the queries of every batch)
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1000-1061 (`x_ClearCacheOnNewData`:
+// an id that the scope resolved stays resolved)
+/// What NCBI's scope holds from the earlier report calls of a run of `-subject` records under
+/// `-parse_deflines` whose query batches several calls report, each call one batch in one format
+/// (BLASTN's `x_rpt_stream`, TBLASTX's `report_stream`): the queries of those calls, which the
+/// scope keeps with `-subject`, and the records whose description line one of them printed,
+/// whose display id the scope resolved there for the run (`refuse_display_ids_of_records`). The
+/// caller that iterates the batches owns it and passes it to each call (`RecordScopes::new`), so
+/// that the calls refuse what one call of every batch refuses.
+#[derive(Debug, Default)]
+pub(crate) struct DescribedBefore {
+    queries: crate::blastinput::query_batch::QueryScope,
+    records: std::collections::HashSet<u32>,
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1589, 432-433, 497-498
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2300 (with
 // `-subject` the scope keeps the queries of every batch)
@@ -4454,75 +4493,102 @@ pub(crate) fn refuse_described_records(
 /// by its Seq-align id, its best-ranked id (`seqid::id_scope::IdScope::add_record`), and show its
 /// own (probe of line RG-X item X7-db1, `gi|123|gb|AB000017|` beside the query `gb|AB000017.1|`;
 /// as `refuse_display_id_of_a_query` for a database's sequences). With `-subject` the scope keeps
-/// the queries of every batch (`queries`, `AnchoredBatchScopes::run_long`), and it resolves an id
-/// once: the first batch whose report shows the record's description line decides it for the
-/// run, with the queries of that batch and the batches before it (BLASTP with `BATCH_SIZE=100`:
-/// a query read in a later batch leaves the record's own title, one read before shows its title
-/// in every later batch). A record whose Seq-align id the scope finds is a query's own copy
-/// (`IdScope::add_record` refuses any other) and is not refused.
+/// the queries of every batch (`scopes`, `RecordScopes`: the call's batches with
+/// `AnchoredBatchScopes::run_long`, and the calls before of a run that several calls report,
+/// `DescribedBefore`), and it resolves an id once: the first batch whose report shows the
+/// record's description line decides it for the run, with the queries of that batch and the
+/// batches before it (BLASTP with `BATCH_SIZE=100`: a query read in a later batch leaves the
+/// record's own title, one read before shows its title in every later batch). A record whose
+/// Seq-align id the scope finds is a query's own copy (`IdScope::add_record` refuses any other)
+/// and is not refused, and so is one whose display id adds no key to its Seq-align id's.
 fn refuse_display_ids_of_records(
     num_queries: usize,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    queries: &crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    scopes: RecordScopes<'_, '_>,
     program: &str,
 ) -> Result<()> {
+    let queries = scopes.batches;
     let generated = queries.generated();
-    // The records whose display id a query of the run may be (the scope of the last batch holds
-    // them all): only these are asked about, at the first batch that describes each.
     let Some(last) = num_queries.checked_sub(1) else {
         return Ok(());
     };
-    let candidate = |record: &crate::report::db_subject::ParsedSubject| {
-        (!generated || record.display_id_is_local())
-            && queries
-                .of_query(last)
-                .has_key(&record.query_scope_keys().display)
-    };
-    let mut open: std::collections::BTreeSet<u32> = records
-        .iter()
-        .enumerate()
-        .filter(|(_, record)| record.as_deref().is_some_and(candidate))
-        .filter_map(|(index, _)| u32::try_from(index).ok())
-        .collect();
-    for query in 0..num_queries {
-        if open.is_empty() {
-            break;
-        }
-        if !reported(query).iter().any(|index| open.contains(index)) {
-            continue;
-        }
-        let scope = queries.of_query(query);
-        for index in described(query)? {
-            if !open.remove(&index) {
-                continue;
-            }
-            let record = records[index as usize]
-                .as_deref()
-                .expect("an open record has parsed ids");
+    let mut decided = Vec::new();
+    {
+        let before = scopes.before.map(std::cell::RefCell::borrow);
+        let finds = |scope: &crate::blastinput::query_batch::QueryScope, keys: &[u64]| {
+            scope.has_key(keys) || before.as_ref().is_some_and(|b| b.queries.has_key(keys))
+        };
+        // The records that the description lines may show as a query: a display id with a key
+        // that the Seq-align id's lookup does not make, of a record that no call before decided.
+        // Where this call reports every batch, only a record whose display id a query of the run
+        // finds (the scope of the last batch holds them all); where later calls report later
+        // batches, every such record that the call describes is decided here.
+        let open_record = |(index, record): (usize, &Option<_>)| {
+            let record: &crate::report::db_subject::ParsedSubject = record.as_deref()?;
             let keys = record.query_scope_keys();
-            if scope.has_key(&keys.own) || scope.has_key(&keys.weak) {
+            let index = u32::try_from(index).ok()?;
+            let adds = keys
+                .display
+                .iter()
+                .any(|key| !keys.own.contains(key) && !keys.weak.contains(key));
+            ((!generated || record.display_id_is_local())
+                && adds
+                && before.as_ref().map_or_else(
+                    || finds(queries.of_query(last), &keys.display),
+                    |b| !b.records.contains(&index),
+                ))
+            .then_some(index)
+        };
+        let mut open: std::collections::BTreeSet<u32> =
+            records.iter().enumerate().filter_map(open_record).collect();
+        for query in 0..num_queries {
+            if open.is_empty() {
+                break;
+            }
+            if !reported(query).iter().any(|index| open.contains(index)) {
                 continue;
             }
-            if scope.has_key(&keys.display) {
-                let mut display = Vec::new();
-                if let Some(id) = record.display_id() {
-                    crate::seqid::label::fasta(id, &mut display);
+            let scope = queries.of_query(query);
+            for index in described(query)? {
+                if !open.remove(&index) {
+                    continue;
                 }
-                return Err(record.record_refusal(
-                    &format!(
-                        "has the display id {} (the id of its description line), the id of {} in \
-                         the first query batch whose report shows that line or in an earlier \
-                         one, or an id that NCBI BLAST+'s scope matches weakly to it: NCBI \
-                         BLAST+ shows that query's title in its description line (outfmt 0 to 4)",
-                        String::from_utf8_lossy(&display),
-                        query_with_shown_ids(program)
-                    ),
-                    program,
-                ));
+                decided.push(index);
+                let record = records[index as usize]
+                    .as_deref()
+                    .expect("an open record has parsed ids");
+                let keys = record.query_scope_keys();
+                if finds(scope, &keys.own) || finds(scope, &keys.weak) {
+                    continue;
+                }
+                if finds(scope, &keys.display) {
+                    let mut display = Vec::new();
+                    if let Some(id) = record.display_id() {
+                        crate::seqid::label::fasta(id, &mut display);
+                    }
+                    return Err(record.record_refusal(
+                        &format!(
+                            "has the display id {} (the id of its description line), the id of \
+                             {} in the first query batch whose report shows that line or in an \
+                             earlier one, or an id that NCBI BLAST+'s scope matches weakly to \
+                             it: NCBI BLAST+ shows that query's title in its description line \
+                             (outfmt 0 to 4)",
+                            String::from_utf8_lossy(&display),
+                            query_with_shown_ids(program)
+                        ),
+                        program,
+                    ));
+                }
             }
         }
+    }
+    // The next call of the run finds this call's queries and the records it decided.
+    if let Some(before) = scopes.before {
+        let mut before = before.borrow_mut();
+        before.queries.extend(queries.of_query(last));
+        before.records.extend(decided);
     }
     Ok(())
 }

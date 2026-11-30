@@ -1254,3 +1254,66 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
         "round-1 CDD PSSM should have been written before the batch's reports"
     );
 }
+
+// NCBI BLAST+ 2.17.0 (probe of line RG-X item X7-db1, `cells_batch.tsv`, BLASTP; the scope is
+// the formatter's, as in every program): the description line of the subject
+// `gi|123|gb|AB000017| subject1` (its Seq-align id the gi, its display id the gb id) looks its title
+// up again by the gb id, which finds the query `gb|AB000017.1|`; where that query comes in a later
+// batch than the first that shows the line (`BATCH_SIZE`), that first batch decided the subject's
+// own title for the run, and the line shows it in both batches; in one batch it shows the query's
+// title, which LOSAT refuses. BLASTN's and TBLASTX's streams write each batch's reports in a call
+// of their own, which carries the first batch's decision (`common::database::DescribedBefore`).
+#[test]
+fn a_subject_s_description_line_is_decided_by_the_first_batch_that_shows_it() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let dir = temp_dir("first-batch");
+        let write = |name: &str, deflines: &[&str], letters: &str| {
+            let path = dir.join(format!("{program}.{name}"));
+            let text: String = deflines
+                .iter()
+                .map(|defline| format!(">{defline}\n{letters}\n"))
+                .collect();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let query = write(
+            "q",
+            &["ref|NP_000009.1| query0", "gb|AB000017.1| query1"],
+            query_letters,
+        );
+        let subject = write("s", &["gi|123|gb|AB000017| subject1"], subject_letters);
+        for batch_size in [None, Some("1")] {
+            let mut command = losat();
+            command
+                .arg(program)
+                .arg("-query")
+                .arg(&query)
+                .arg("-subject")
+                .arg(&subject)
+                .args(["-parse_deflines", "-outfmt", "0", "-num_threads", "1"]);
+            match batch_size {
+                Some(size) => command.env("BATCH_SIZE", size),
+                None => command.env_remove("BATCH_SIZE"),
+            };
+            let output = command.output().unwrap();
+            let status = output.status.code().unwrap_or(-1);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if batch_size.is_some() {
+                assert_eq!(status, 0, "{program} batches: {stderr}");
+                assert_eq!(
+                    stdout.matches("subject1").count(),
+                    4,
+                    "{program} batches: {stdout}"
+                );
+            } else {
+                assert_eq!(status, 1, "{program} one batch: {stderr}");
+                assert!(
+                    stderr.contains("has the display id gb|AB000017|")
+                        && stderr.contains("not supported by LOSAT"),
+                    "{program} one batch: {stderr}"
+                );
+            }
+        }
+    }
+}

@@ -2043,6 +2043,11 @@ pub(crate) struct TblastxReportRun<'a> {
     /// Under `-parse_deflines`, the run's scopes of the reported queries: how NCBI's XML family
     /// formats show each query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// Where each call reports one batch (`report_stream::Writes::Each`, `Held`), what NCBI's
+    /// scope holds of the calls before for the description lines of `-subject` records
+    /// (`common::database::DescribedBefore`); `None`: one call reports every batch.
+    pub described_before:
+        Option<&'a std::cell::RefCell<crate::algorithm::common::database::DescribedBefore>>,
 }
 
 /// The database of a `-db` search as its reports show it.
@@ -3288,6 +3293,7 @@ fn run_in_pool(
         reads: std::cell::RefCell::default(),
         seen: std::cell::RefCell::default(),
         query_scopes: std::cell::RefCell::default(),
+        described: std::cell::RefCell::default(),
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
@@ -4955,6 +4961,9 @@ struct BatchReports<'a> {
     /// Under `-parse_deflines`, the scopes of the batches' queries, which the loop adds to as it
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
+    /// What NCBI's scope holds of the calls before for the description lines of `-subject`
+    /// records, where each call reports one batch (`TblastxReportRun::described_before`).
+    described: std::cell::RefCell<crate::algorithm::common::database::DescribedBefore>,
 }
 
 impl BatchReports<'_> {
@@ -5194,6 +5203,8 @@ impl BatchReports<'_> {
                 query_scopes: query_scopes
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(first)),
+                described_before: (self.writes.get() != report_stream::Writes::Whole)
+                    .then_some(&self.described),
             },
         );
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);

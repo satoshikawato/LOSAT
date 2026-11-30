@@ -880,7 +880,9 @@ fn write_pairwise(
                 ))
             },
             records_parsed,
-            Some(&scopes),
+            Some(crate::algorithm::common::database::RecordScopes::new(
+                &scopes, None,
+            )),
             PROTEIN_SUBJECTS,
             options.program().refusal,
         )?;

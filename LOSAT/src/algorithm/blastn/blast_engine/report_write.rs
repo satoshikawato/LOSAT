@@ -231,7 +231,10 @@ pub(super) fn refuse_described_records(
                     ))
                 },
                 report.database_parsed,
-                Some(&queries),
+                Some(crate::algorithm::common::database::RecordScopes::new(
+                    &queries,
+                    report.described_before,
+                )),
                 false,
                 report.app.name(),
             ),

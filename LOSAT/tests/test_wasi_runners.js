@@ -861,7 +861,7 @@ test("LOSAT_WASI_PRESPAWN keeps output and status with auto, fewer and more work
   const argv = ["-num_threads", "4"];
   const reference = runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: "0" });
   assert.deepEqual(outcome(reference), { status: 7, signal: null, stdout: "3g\n", stderr: "" });
-  for (const [prespawn, standby] of [["auto", 3], ["1", 1], ["5", 5], ["0", 0]]) {
+  for (const [prespawn, standby] of [["auto", 4], ["1", 1], ["5", 5], ["0", 0]]) {
     assert.deepEqual(outcome(runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: prespawn })), outcome(reference), prespawn);
     const debugged = runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: prespawn, LOSAT_WASI_THREADS_DEBUG: "1" });
     assert.equal(debugged.status, 7, debugged.stderr);
@@ -872,7 +872,7 @@ test("LOSAT_WASI_PRESPAWN keeps output and status with auto, fewer and more work
 
 test("LOSAT_WASI_PRESPAWN=auto reads -num_threads, and unused standby workers are reaped", () => {
   const bytes = spawner(0);
-  for (const [argv, standby] of [[["-num_threads", "3"], 2], [["-num_threads=5"], 4], [["--num_threads", "2"], 1],
+  for (const [argv, standby] of [[["-num_threads", "3"], 3], [["-num_threads=5"], 5], [["--num_threads", "2"], 2],
     [[], 0], [["-num_threads", "1"], 0], [["-num_threads", "2147483647"], 0], [["-num_threads", "x"], 0]]) {
     const result = runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: "auto", LOSAT_WASI_THREADS_DEBUG: "1" });
     assert.equal(result.signal, null, result.stderr);
@@ -886,7 +886,7 @@ test("LOSAT_WASI_PRESPAWN=auto reads -num_threads, and unused standby workers ar
 // with `auto`, and takes its first; a number of workers still boots one new worker per spawn after them.
 test("LOSAT_WASI_PRESPAWN=auto boots the next set together when its standby workers run out", () => {
   const argv = ["-num_threads", "3"];
-  for (const [spawns, prespawn, standby, refills] of [[5, "auto", 5, [3]], [4, "auto", 5, [3]], [6, "auto", 8, [3, 6]],
+  for (const [spawns, prespawn, standby, refills] of [[5, "auto", 6, [4]], [4, "auto", 6, [4]], [7, "auto", 9, [4, 7]],
     [5, "2", 2, []]]) {
     const label = `${spawns} spawns PRESPAWN=${prespawn}`;
     const reference = runThreaded(spawner(spawns), argv, { LOSAT_WASI_PRESPAWN: "0" });
@@ -948,7 +948,7 @@ test("a spawn returns at once when its standby worker waits, with the same threa
     assert.equal(result.status, reference.status, result.stderr);
     assert.equal(result.stdout, reference.stdout);
     const events = hostEvents(result.stderr);
-    checkLifecycle(events, 3, 3, `delay ${startDelayMs}`);
+    checkLifecycle(events, 3, 4, `delay ${startDelayMs}`);
     // After 3 s all three standby workers wait; without the delay a spawn may still wait for one.
     if (startDelayMs) assert.deepEqual(events.filter((e) => e.event === "ready" && e.waiting).map((e) => e.tid), [1, 2, 3]);
   }
@@ -974,7 +974,7 @@ test("a rejected spawn has the same result with LOSAT_WASI_PRESPAWN", () => {
   const argv = ["-num_threads", "4"];
   const reference = runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: "0" }, { rejectAt: 2 });
   assert.deepEqual(outcome(reference), { status: 90, signal: null, stdout: "", stderr: "" });
-  for (const [prespawn, standby] of [["auto", 3], ["1", 1]]) {
+  for (const [prespawn, standby] of [["auto", 4], ["1", 1]]) {
     assert.deepEqual(outcome(runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: prespawn }, { rejectAt: 2 })),
       outcome(reference), prespawn);
     const result = runThreaded(bytes, argv, { LOSAT_WASI_PRESPAWN: prespawn, LOSAT_WASI_THREADS_DEBUG: "1" },
@@ -1179,7 +1179,7 @@ test("a reactor's thread workers outlive their threads (LOSAT_WASI_RECYCLE)", as
 test("LOSAT_WASI_PRESPAWN is auto when unset and 0 boots no worker", () => {
   const bytes = spawner(3);
   const argv = ["-num_threads", "4"];
-  for (const [env, standby] of [[{}, 3], [{ LOSAT_WASI_PRESPAWN: "0" }, 0]]) {
+  for (const [env, standby] of [[{}, 4], [{ LOSAT_WASI_PRESPAWN: "0" }, 0]]) {
     const result = runThreaded(bytes, argv, { ...env, LOSAT_WASI_THREADS_DEBUG: "1" });
     assert.equal(result.status, 7, result.stderr);
     assert.equal(result.stdout, "3g\n");

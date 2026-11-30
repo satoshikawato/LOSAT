@@ -66,12 +66,14 @@ function parsePositiveIntEnv(name, fallback) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3207-3222
 // Host-only (LOSAT_WASI_PRESPAWN; `auto` when unset since 2026-10-18, `0` boots none): the
 // number of thread workers to boot ahead of `_start`. `auto` reads the requested
-// -num_threads from argv (the caller is one of the N threads, so N-1 workers); a value the
-// guest will reject gives 0. The limit is the
-// guest's: rayon-core 1.13.0 sleep/counters.rs:57-77 (THREADS_BITS = 8 on 32-bit targets,
-// THREADS_MAX = 255) bounds the pool that LOSAT/src/utils/threading.rs validate_threads
-// accepts, so at most 254 workers. Booting ahead changes when a worker boots, not which
-// workers the guest gets or what they run.
+// -num_threads from argv and boots N: the pool's N-1 (the caller is one of its N threads,
+// LOSAT/src/utils/threading.rs) and the thread that reads blastx's queries ahead of its pool
+// (LOSAT/src/algorithm/blastx/read_ahead.rs), the N-th spawn, which would otherwise wait for a
+// next set of N workers to boot (refillCount) and leave N-1 of them idle. A value the guest will
+// reject gives 0. The limit is the guest's: rayon-core 1.13.0 sleep/counters.rs:57-77
+// (THREADS_BITS = 8 on 32-bit targets, THREADS_MAX = 255) bounds the pool that
+// LOSAT/src/utils/threading.rs validate_threads accepts, so at most 254 pool workers. Booting
+// ahead changes when a worker boots, not which workers the guest gets or what they run.
 const PRESPAWN_MAX = 254;
 // The -num_threads that argv requests (its last value), or 0 when none or not a number.
 function requestedThreads(argv) {
@@ -87,7 +89,7 @@ function prespawnCount(argv) {
   const raw = process.env.LOSAT_WASI_PRESPAWN ?? "auto";
   if (raw === "auto") {
     const requested = requestedThreads(argv);
-    return requested >= 2 && requested - 1 <= PRESPAWN_MAX ? requested - 1 : 0;
+    return requested >= 2 && requested - 1 <= PRESPAWN_MAX ? requested : 0;
   }
   const count = /^\d+$/.test(raw) ? Number(raw) : NaN;
   if (!(count <= PRESPAWN_MAX)) {

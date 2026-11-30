@@ -140,6 +140,13 @@ fn packed_points_make_one_reference_each() {
 /// The titles of every Bioseq of ASN.1 text `input` in the order makeblastdb's reader gives them
 /// (stored or not), or the error that ended the reading.
 fn titles_of(input: &str) -> Result<Vec<String>, WriteDbError> {
+    let (titles, end) = titles_and_end(input);
+    end.map(|()| titles)
+}
+
+/// The titles of the Bioseqs of ASN.1 text `input` up to the error that ended the reading, and
+/// that error.
+fn titles_and_end(input: &str) -> (Vec<String>, Result<(), WriteDbError>) {
     use crate::report::serial::asn_input::Utf8TagOnce;
     use crate::writedb::asn_source::{AsnFormat, AsnStream};
     let mut cursor = std::io::Cursor::new(input.as_bytes());
@@ -147,12 +154,16 @@ fn titles_of(input: &str) -> Result<Vec<String>, WriteDbError> {
     let mut utf8_once = Utf8TagOnce::default();
     let mut warn = |_: &[u8]| {};
     let mut titles = Vec::new();
-    while let Some(mut src) = stream.next_source(false, &mut warn, &mut utf8_once)? {
-        while let Some(bio) = src.next_bioseq(&mut warn)? {
-            titles.push(String::from_utf8_lossy(&bio.title).into_owned());
+    let mut read = || -> Result<(), WriteDbError> {
+        while let Some(mut src) = stream.next_source(false, &mut warn, &mut utf8_once)? {
+            while let Some(bio) = src.next_bioseq(&mut warn)? {
+                titles.push(String::from_utf8_lossy(&bio.title).into_owned());
+            }
         }
-    }
-    Ok(titles)
+        Ok(())
+    };
+    let end = read();
+    (titles, end)
 }
 
 /// A protein whose CDS lies on a seg Bioseq with a `whole` piece no Bioseq resolves: the source
@@ -294,14 +305,15 @@ fn a_clone_check_through_a_map_of_an_unstored_bioseq_is_not_refused() {
 }
 
 /// An untitled delta Bioseq `M` has a reference of length zero (an interval that ends before it
-/// starts) strictly inside its range, to a Bioseq of the TSE: NCBI's iterator walks into it, which
-/// LOSAT does not model, so the walk of `M`'s title refuses (NCBI BLAST+ 2.17.0: rc 0, four
-/// titles; LOSAT: a listed refusal, no title written).
+/// starts) strictly inside its range, to the delta `AB009400` of the TSE: the second level of
+/// `M`'s walk pushes it, resolving the length of `AB009400`'s `whole` piece, after which the NM
+/// title's CDS label resolves it as NCBI does (NCBI BLAST+ 2.17.0: rc 0, four titles, NM's
+/// `ref|NM_000500.1||Homo sapiens CDS (GENE500), mRNA`).
 ///
 /// NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
-/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:482-533
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:482-539
 #[test]
-fn a_walk_to_a_reference_of_length_zero_is_refused() {
+fn a_walk_into_a_reference_of_length_zero_resolves_the_piece_there() {
     let input = r#"Bioseq-set ::= {
   class genbank,
   seq-set {
@@ -315,15 +327,89 @@ fn a_walk_to_a_reference_of_length_zero_is_refused() {
   }
 }
 "#;
-    match titles_of(input) {
-        Err(WriteDbError::Unsupported(msg)) => {
-            assert!(
-                msg.contains("(the walk reaches a reference of length zero)"),
-                "{msg}"
-            );
-        }
-        other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
-    }
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 7, "{titles:?}");
+    assert_eq!(titles[5], "Homo sapiens CDS (GENE500), mRNA");
+}
+
+/// The entry of `a_walk_ends_its_map_after_a_reference_of_length_zero` with the inst `inst` of
+/// `AB009400`: `L1`, `AB009400` {L1 0..9, a reference of length zero to `prf` accession `PRF1119`
+/// at 5}, the `ref` Bioseq `AB009101` on `prf` name `OTHERPRF` accession `PRF2000`, and the
+/// nuc-prot set of `PRF1119` (by name) with its CDS (on the accession) for `BAA00119`.
+fn int54_entry(inst: &str) -> String {
+    r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "local one", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { genbank { accession "AB009400", version 1 } }, descr { molinfo { biomol genomic } }, @INST },
+    seq { id { genbank { accession "AB009101", version 1 } }, descr { molinfo { biomol genomic } }, inst { repr ref, mol dna, length 10, ext ref int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } } },
+    set { class nuc-prot, seq-set {
+      seq { id { prf { name "PRF1119" } }, descr { title "nuc 119", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }, annot { { data ftable { { data cdregion { frame one }, product whole genbank { accession "BAA00119", version 1 }, location int { from 2, to 20, id prf { accession "PRF1119" } } }, { data biosrc { org { taxname "Escherichia coli" } }, location int { from 0, to 29, id prf { name "PRF1119" } } } } } } },
+      seq { id { genbank { accession "BAA00119", version 1 } }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 10, seq-data ncbieaa "MKKKKKKKKK" }, annot { { data ftable { { data prot { name { "probe protein 119" } }, location whole genbank { accession "BAA00119", version 1 } } } } } }
+    } }
+  }
+}
+"#
+    .replace("@INST", inst)
+}
+
+/// An untitled seg Bioseq `AB009400` of `inst` length 20 ends its pieces with a reference of
+/// length zero at 10 to a raw Bioseq of length 30 at 5: the second level of its walk pushes it,
+/// NCBI's position then lags 25 behind, and the walk ends at the map's end at 10 without a throw
+/// (NCBI BLAST+ 2.17.0: rc 0, `gb|BAA00119.1||probe protein 119 [Escherichia coli]`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,482-539,557-569
+#[test]
+fn a_walk_ends_its_map_after_a_reference_of_length_zero() {
+    let input = int54_entry(
+        r#"inst { repr seg, mol dna, length 20, ext seg { int { from 0, to 9, id local str "L1" }, int { from 5, to 4, id prf { accession "PRF1119" } } } }"#,
+    );
+    let titles = titles_of(&input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[4], "probe protein 119 [Escherichia coli]");
+}
+
+/// The delta form of `a_walk_ends_its_map_after_a_reference_of_length_zero`: no seg-CDS lookup
+/// reads `prf` accession `PRF1119`, and the walk of `AB009400` meets it only in the TSE (the
+/// feature search of its empty range looks nothing up with the scope), so no title before the
+/// reference of `AB009101`, whose handle stops the name match, has the scope keep `PRF1119` for
+/// it, and `BAA00119` finds no CDS (NCBI BLAST+ 2.17.0: rc 0,
+/// `gb|BAA00119.1||probe protein 119`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3794-3829
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1829-1854
+#[test]
+fn a_reference_of_length_zero_found_by_a_walk_is_not_kept_by_the_scope() {
+    let input = int54_entry(
+        r#"inst { repr delta, mol dna, length 20, ext delta { loc int { from 0, to 9, id local str "L1" }, loc int { from 5, to 4, id prf { accession "PRF1119" } } } }"#,
+    );
+    let titles = titles_of(&input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[4], "probe protein 119");
+}
+
+/// A protein seg `M` {A 0..4, a reference of length zero to the seg `S` {A 0..29} at 5, A 0..18,
+/// W 0..4}: the push into `S` stands on `S`'s end, so NCBI's position lags 25 behind and wraps
+/// at `W` (true position 24), which ends the walk before it pushes `W`, whose `whole lcl|U`
+/// piece cannot be resolved (NCBI BLAST+ 2.17.0: rc 0).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:592-603,683-689,724-730
+#[test]
+fn a_walk_ends_where_its_lagging_position_wraps() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "A" }, descr { title "a prot" }, inst { repr raw, mol aa, length 30, seq-data ncbieaa "MKLVAGHTREMKLVAGHTREMKLVAGHTRE" } },
+    seq { id { local str "S" }, descr { title "s" }, inst { repr seg, mol aa, length 30, ext seg { int { from 0, to 29, id local str "A" } } } },
+    seq { id { local str "W" }, descr { title "w" }, inst { repr seg, mol aa, length 10, ext seg { whole local str "U" } } },
+    seq { id { local str "M" }, inst { repr seg, mol aa, length 29, ext seg { int { from 0, to 4, id local str "A" }, int { from 5, to 4, id local str "S" }, int { from 0, to 18, id local str "A" }, int { from 0, to 4, id local str "W" } } } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[4], "after prot");
 }
 
 /// A titled seg Bioseq `M` of `inst` length 5 has a `whole` piece past that length, on a Bioseq
@@ -647,4 +733,79 @@ fn an_interval_that_ends_before_it_starts_adds_no_range_to_the_walk() {
     assert_eq!(titles.len(), 4, "{titles:?}");
     assert_eq!(titles[0], "a");
     assert_eq!(titles[3], "after dna");
+}
+
+/// The untitled seg `X` is `empty lcl|N` and `L1` 0..9; `N` (length 15) is `L1` 0..9 and `whole
+/// lcl|U`, which no Bioseq resolves, and has a CDS. The walk of `X`'s title on its pieces'
+/// locations gives `N` the empty range: it starts past `N`'s length, resolves the lengths of
+/// `N`'s pieces up to there and throws at `U`, which the title does not catch (NCBI BLAST+
+/// 2.17.0: rc 255 with this message, only `lcl|L1` stored). With `L1` 0..4 in place of `U` the
+/// walk ends at `N`'s length and finds no CDS (NCBI: rc 0, `lcl|L1` and `lcl|D` stored).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2378-2400
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2578-2593
+#[test]
+fn an_empty_location_of_a_seg_walks_its_bioseq_from_past_its_length() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 15, ext seg { int { from 0, to 9, id local str "L1" }, whole local str "U" } }, annot { { data ftable { { data cdregion { frame one }, product whole local str "P", location int { from 0, to 9, id local str "N" } } } } } },
+    seq { id { local str "P" }, descr { title "p" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "X" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 10, ext seg { empty local str "N", int { from 0, to 9, id local str "L1" } } } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    let (titles, end) = titles_and_end(input);
+    assert_eq!(titles, ["l1", "n", "p"]);
+    match end {
+        Err(WriteDbError::Exception(e)) => assert_eq!(
+            String::from_utf8_lossy(&e.text()),
+            "Cannot resolve lcl|U: unknown"
+        ),
+        other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
+    }
+    let control = input.replace(
+        r#"whole local str "U""#,
+        r#"int { from 0, to 4, id local str "L1" }"#,
+    );
+    let titles = titles_of(&control).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[4], "after dna");
+}
+
+/// `P`'s CDS on the raw `N` is `N` 0..9 and `empty lcl|Z`, a seg of `L1` 0..9 and `whole
+/// lcl|U`, which no Bioseq resolves. The source lookup through the CDS walks `Z` too, which
+/// throws at `U`; the lookup catches it and finds no source feature (NCBI BLAST+ 2.17.0: rc 0,
+/// `lcl|P|unnamed protein product`). With `L1` 0..4 in place of `U` it finds the source on `N`
+/// (NCBI: `unnamed protein product [Homo sapiens]`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+#[test]
+fn an_empty_part_of_a_cds_location_is_walked_by_the_source_lookup() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "Z" }, descr { title "z", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 15, ext seg { int { from 0, to 9, id local str "L1" }, whole local str "U" } } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" },
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from 0, to 9, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 0, to 9, id local str "N" }, empty local str "Z" } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[3], "unnamed protein product");
+    assert_eq!(titles[4], "after prot");
+    let control = input.replace(
+        r#"whole local str "U""#,
+        r#"int { from 0, to 4, id local str "L1" }"#,
+    );
+    let titles = titles_of(&control).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles[3], "unnamed protein product [Homo sapiens]");
 }

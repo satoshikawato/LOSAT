@@ -207,6 +207,7 @@ fn search_reads(
                 Ok(())
             },
             &mut |_| Ok(()),
+            &mut crate::algorithm::blastx::input_source::no_wait,
         )
         .unwrap();
     read

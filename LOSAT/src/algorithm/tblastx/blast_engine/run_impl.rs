@@ -3588,6 +3588,18 @@ fn x_pipe_plan(
     plan
 }
 
+/// The reports `formats` as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`):
+/// its check (`check_found_queries`) and the holders (`database::reported_subjects`).
+fn found_writers(
+    formats: &[report::TblastxOutputFormat],
+) -> crate::report::query_bioseq::FoundWriters<'_> {
+    crate::report::query_bioseq::FoundWriters {
+        program: crate::blastinput::app::Program::Tblastx,
+        writers: formats.iter().map(|format| format.found_writer()).collect(),
+        search_reads: crate::report::query_bioseq::SearchReads::None,
+    }
+}
+
 /// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
 /// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
 /// run's searched query records; `input_records`, its input records, whole; `ranged`: a
@@ -3626,11 +3638,7 @@ fn check_found_queries(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    let writers = crate::report::query_bioseq::FoundWriters {
-        program: crate::blastinput::app::Program::Tblastx,
-        writers: formats.iter().map(|format| format.found_writer()).collect(),
-        search_reads: crate::report::query_bioseq::SearchReads::None,
-    };
+    let writers = found_writers(&formats);
     // The batch's searched queries (`start..end`), the scope's span.
     let record = |query: usize| {
         crate::report::query_bioseq::QueryRecordRef::of(
@@ -4227,7 +4235,32 @@ fn run_batch_loop(
                 return Err(error);
             }
         }
-        warnings[start].append(&batch_warnings);
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:178-194
+        // The batch's search follows (or its search ahead is taken, in the batch order): where
+        // what NCBI wrote before the batch's messages is written (for the first batch the prologs,
+        // unless an XML2 or JSON document's comes with the first report; for a later batch the
+        // reports of the batches before, written as the loop takes each batch,
+        // `report_stream::Writes::Each`), what NCBI wrote before the search is made now, the
+        // batch's messages and its search strategy request with them (`ostream::before_wait`).
+        // Else they come before the batch's first report, after what comes before them.
+        let written_before = match input_start {
+            0 => !outputs.formats.iter().any(|format| {
+                matches!(
+                    report::output_format(format.outfmt),
+                    report::TblastxOutputFormat::Xml2(_)
+                )
+            }),
+            _ => reports.writes.get() == report_stream::Writes::Each,
+        };
+        if written_before {
+            crate::report::ostream::before_wait(
+                &std::mem::take(&mut batch_warnings),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
+            )?;
+        } else {
+            warnings[start].append(&batch_warnings);
+        }
         let searched = match past_first {
             Some(_) => search_records(batch_queries, false),
             None => take(start..end),
@@ -5078,7 +5111,7 @@ impl BatchReports<'_> {
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format),
+                    (shown, prefetch_format, &found_writers(&formats)),
                     (
                         super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),

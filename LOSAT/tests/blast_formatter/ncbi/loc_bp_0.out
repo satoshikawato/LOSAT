@@ -1,0 +1,77 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: in/bpgb.faa
+           2 sequences; 80 total letters
+
+
+
+Query= P0E1A2.1 one
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P0E1A2.1 one                                                          83.2    3e-29
+P0E1A1.1 subject two                                                  53.9    1e-17
+
+
+>P0E1A2.1 one
+Length=40
+
+ Score = 83.2 bits (204),  Expect = 3e-29, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV
+Sbjct  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+
+
+>P0E1A1.1 subject two
+Length=40
+
+ Score = 53.9 bits (128),  Expect = 1e-17, Method: Compositional matrix adjust.
+ Identities = 34/40 (85%), Positives = 34/40 (85%), Gaps = 0/40 (0%)
+
+Query  1   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  40
+           DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V
+Sbjct  1   DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV  40
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2738
+
+
+  Database: in/bpgb.faa
+    Posted date:  Nov 27, 2026  12:47 PM
+  Number of letters in database: 80
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

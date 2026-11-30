@@ -1159,3 +1159,332 @@ of3_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 3
 of6_bsq_ll_all	-archive in/bsq_ll.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
 of6_bsq_ll_all_p	-archive in/bsq_ll.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
 of7_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 7
+# Rows of item 6e (line RG item F3 PR 6e, agent 6E6 of ad-RG-F3-23, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows above, by remaining-gaps-20261112/F/f3/tmp/6e/tools/probe6e.py, probe6e2.py and probe6e3.py (and the rows subjl_ids* of tmp/6d11/tools/probe6d11.py): archives whose queries are a list of sequence locations (loc_*, e6_minus*, e6_bp_ql*, e6_oth*, e6_rl9*) and archives whose Seq-aligns name several sequences as their query (e6_mix*, e6_one*, and loc_db_rowtax_*, where NCBI's merge of the alignments throws), at -outfmt 0 to 4 and in the tabular formats. e6_unr_a_*, e6_unr_c_*: a Seq-id of the archive's alignments that the database lacks (NCBI asks its servers; LOSAT's refusal names the Seq-id and the database).
+e6_bp_ql_0	-archive in/e6_bp_ql.asn -outfmt 0
+e6_bp_ql_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_bp_ql.asn -outfmt 0
+e6_bp_ql_1	-archive in/e6_bp_ql.asn -outfmt 1
+e6_bp_ql_3	-archive in/e6_bp_ql.asn -outfmt 3
+e6_minus_0	-archive in/e6_minus.asn -outfmt 0
+e6_minus_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_minus.asn -outfmt 0
+e6_minus_1	-archive in/e6_minus.asn -outfmt 1
+e6_minus_3	-archive in/e6_minus.asn -outfmt 3
+e6_minus_ql_0	-archive in/e6_minus_ql.asn -outfmt 0
+e6_minus_ql_0g	-archive in/e6_minus_ql.asn -show_gis -outfmt 0
+e6_minus_ql_0h	-archive in/e6_minus_ql.asn -html -outfmt 0
+e6_minus_ql_0l	-archive in/e6_minus_ql.asn -line_length 50 -outfmt 0
+e6_minus_ql_0n	-archive in/e6_minus_ql.asn -num_alignments 0 -outfmt 0
+e6_minus_ql_0p	-archive in/e6_minus_ql.asn -parse_deflines -outfmt 0
+e6_minus_ql_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_minus_ql.asn -outfmt 0
+e6_minus_ql_1	-archive in/e6_minus_ql.asn -outfmt 1
+e6_minus_ql_2	-archive in/e6_minus_ql.asn -outfmt 2
+e6_minus_ql_3	-archive in/e6_minus_ql.asn -outfmt 3
+e6_minus_ql_4	-archive in/e6_minus_ql.asn -outfmt 4
+loc_bn2_0	-archive in/loc_bn2.asn -outfmt 0
+loc_bn2_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_bn2.asn -outfmt 0
+loc_bn2_1	-archive in/loc_bn2.asn -outfmt 1
+loc_bn2_3	-archive in/loc_bn2.asn -outfmt 3
+loc_bn_0	-archive in/loc_bn.asn -outfmt 0
+loc_bn_0g	-archive in/loc_bn.asn -show_gis -outfmt 0
+loc_bn_0h	-archive in/loc_bn.asn -html -outfmt 0
+loc_bn_0l	-archive in/loc_bn.asn -line_length 50 -outfmt 0
+loc_bn_0n	-archive in/loc_bn.asn -num_alignments 0 -outfmt 0
+loc_bn_0p	-archive in/loc_bn.asn -parse_deflines -outfmt 0
+loc_bn_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_bn.asn -outfmt 0
+loc_bn_1	-archive in/loc_bn.asn -outfmt 1
+loc_bn_2	-archive in/loc_bn.asn -outfmt 2
+loc_bn_3	-archive in/loc_bn.asn -outfmt 3
+loc_bn_4	-archive in/loc_bn.asn -outfmt 4
+loc_bp_0	-archive in/loc_bp.asn -outfmt 0
+loc_bp_0g	-archive in/loc_bp.asn -show_gis -outfmt 0
+loc_bp_0h	-archive in/loc_bp.asn -html -outfmt 0
+loc_bp_0l	-archive in/loc_bp.asn -line_length 50 -outfmt 0
+loc_bp_0n	-archive in/loc_bp.asn -num_alignments 0 -outfmt 0
+loc_bp_0p	-archive in/loc_bp.asn -parse_deflines -outfmt 0
+loc_bp_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_bp.asn -outfmt 0
+loc_bp_1	-archive in/loc_bp.asn -outfmt 1
+loc_bp_2	-archive in/loc_bp.asn -outfmt 2
+loc_bp_3	-archive in/loc_bp.asn -outfmt 3
+loc_bp_4	-archive in/loc_bp.asn -outfmt 4
+loc_db_dup_gb_0	-archive in/loc_db_dup_gb.asn -outfmt 0
+loc_db_dup_gb_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_dup_gb.asn -outfmt 0
+loc_db_dup_gb_1	-archive in/loc_db_dup_gb.asn -outfmt 1
+loc_db_dup_gb_3	-archive in/loc_db_dup_gb.asn -outfmt 3
+loc_db_dup_tax_0	-archive in/loc_db_dup_tax.asn -outfmt 0
+loc_db_dup_tax_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_dup_tax.asn -outfmt 0
+loc_db_dup_tax_1	-archive in/loc_db_dup_tax.asn -outfmt 1
+loc_db_dup_tax_3	-archive in/loc_db_dup_tax.asn -outfmt 3
+loc_db_gnl_0	-archive in/loc_db_gnl.asn -outfmt 0
+loc_db_gnl_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_gnl.asn -outfmt 0
+loc_db_gnl_1	-archive in/loc_db_gnl.asn -outfmt 1
+loc_db_gnl_3	-archive in/loc_db_gnl.asn -outfmt 3
+loc_db_l9_0	-archive in/loc_db_l9.asn -outfmt 0
+loc_db_l9_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_l9.asn -outfmt 0
+loc_db_l9_1	-archive in/loc_db_l9.asn -outfmt 1
+loc_db_l9_3	-archive in/loc_db_l9.asn -outfmt 3
+loc_db_lcl_0	-archive in/loc_db_lcl.asn -outfmt 0
+loc_db_lcl_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_lcl.asn -outfmt 0
+loc_db_lcl_1	-archive in/loc_db_lcl.asn -outfmt 1
+loc_db_lcl_3	-archive in/loc_db_lcl.asn -outfmt 3
+loc_db_mix_0	-archive in/loc_db_mix.asn -outfmt 0
+loc_db_mix_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_mix.asn -outfmt 0
+loc_db_mix_1	-archive in/loc_db_mix.asn -outfmt 1
+loc_db_mix_3	-archive in/loc_db_mix.asn -outfmt 3
+loc_db_p_0	-archive in/loc_db_p.asn -outfmt 0
+loc_db_p_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_p.asn -outfmt 0
+loc_db_p_1	-archive in/loc_db_p.asn -outfmt 1
+loc_db_p_3	-archive in/loc_db_p.asn -outfmt 3
+loc_db_rowtax_0	-archive in/loc_db_rowtax.asn -outfmt 0
+loc_db_rowtax_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt 0
+loc_db_rowtax_1	-archive in/loc_db_rowtax.asn -outfmt 1
+loc_db_rowtax_3	-archive in/loc_db_rowtax.asn -outfmt 3
+loc_db_two_0	-archive in/loc_db_two.asn -outfmt 0
+loc_db_two_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_two.asn -outfmt 0
+loc_db_two_1	-archive in/loc_db_two.asn -outfmt 1
+loc_db_two_3	-archive in/loc_db_two.asn -outfmt 3
+loc_db_tx_0	-archive in/loc_db_tx.asn -outfmt 0
+loc_db_tx_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_tx.asn -outfmt 0
+loc_db_tx_1	-archive in/loc_db_tx.asn -outfmt 1
+loc_db_tx_3	-archive in/loc_db_tx.asn -outfmt 3
+loc_db_unv_0	-archive in/loc_db_unv.asn -outfmt 0
+loc_db_unv_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_unv.asn -outfmt 0
+loc_db_unv_1	-archive in/loc_db_unv.asn -outfmt 1
+loc_db_unv_3	-archive in/loc_db_unv.asn -outfmt 3
+loc_db_v2u_0	-archive in/loc_db_v2u.asn -outfmt 0
+loc_db_v2u_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_v2u.asn -outfmt 0
+loc_db_v2u_1	-archive in/loc_db_v2u.asn -outfmt 1
+loc_db_v2u_3	-archive in/loc_db_v2u.asn -outfmt 3
+loc_db_ver_0	-archive in/loc_db_ver.asn -outfmt 0
+loc_db_ver_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_ver.asn -outfmt 0
+loc_db_ver_1	-archive in/loc_db_ver.asn -outfmt 1
+loc_db_ver_3	-archive in/loc_db_ver.asn -outfmt 3
+loc_lcl_c_0	-archive in/loc_lcl_c.asn -outfmt 0
+loc_lcl_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_lcl_c.asn -outfmt 0
+loc_lcl_c_1	-archive in/loc_lcl_c.asn -outfmt 1
+loc_lcl_c_3	-archive in/loc_lcl_c.asn -outfmt 3
+loc_md_0	-archive in/loc_md.asn -outfmt 0
+loc_md_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_md.asn -outfmt 0
+loc_md_1	-archive in/loc_md.asn -outfmt 1
+loc_md_3	-archive in/loc_md.asn -outfmt 3
+loc_ps1_0	-archive in/loc_ps1.asn -outfmt 0
+loc_ps1_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_ps1.asn -outfmt 0
+loc_ps1_1	-archive in/loc_ps1.asn -outfmt 1
+loc_ps1_3	-archive in/loc_ps1.asn -outfmt 3
+loc_qloc_0	-archive in/loc_qloc.asn -outfmt 0
+loc_qloc_0g	-archive in/loc_qloc.asn -show_gis -outfmt 0
+loc_qloc_0h	-archive in/loc_qloc.asn -html -outfmt 0
+loc_qloc_0l	-archive in/loc_qloc.asn -line_length 50 -outfmt 0
+loc_qloc_0n	-archive in/loc_qloc.asn -num_alignments 0 -outfmt 0
+loc_qloc_0p	-archive in/loc_qloc.asn -parse_deflines -outfmt 0
+loc_qloc_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_qloc.asn -outfmt 0
+loc_qloc_1	-archive in/loc_qloc.asn -outfmt 1
+loc_qloc_2	-archive in/loc_qloc.asn -outfmt 2
+loc_qloc_3	-archive in/loc_qloc.asn -outfmt 3
+loc_qloc_4	-archive in/loc_qloc.asn -outfmt 4
+loc_qloc_subj_0	-archive in/loc_qloc_subj.asn -outfmt 0
+loc_qloc_subj_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_qloc_subj.asn -outfmt 0
+loc_qloc_subj_1	-archive in/loc_qloc_subj.asn -outfmt 1
+loc_qloc_subj_3	-archive in/loc_qloc_subj.asn -outfmt 3
+loc_subj_0	-archive in/loc_subj.asn -outfmt 0
+loc_subj_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_subj.asn -outfmt 0
+loc_subj_1	-archive in/loc_subj.asn -outfmt 1
+loc_subj_3	-archive in/loc_subj.asn -outfmt 3
+loc_subjl_lcl_c_0	-archive in/loc_subjl_lcl_c.asn -outfmt 0
+loc_subjl_lcl_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_subjl_lcl_c.asn -outfmt 0
+loc_subjl_lcl_c_1	-archive in/loc_subjl_lcl_c.asn -outfmt 1
+loc_subjl_lcl_c_3	-archive in/loc_subjl_lcl_c.asn -outfmt 3
+e6_oth_a_0	-archive in/e6_oth_a.asn -outfmt 0
+e6_oth_a_0h	-archive in/e6_oth_a.asn -html -outfmt 0
+e6_oth_a_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_a.asn -outfmt 0
+e6_oth_a_1	-archive in/e6_oth_a.asn -outfmt 1
+e6_oth_a_2	-archive in/e6_oth_a.asn -outfmt 2
+e6_oth_a_3	-archive in/e6_oth_a.asn -outfmt 3
+e6_oth_a_4	-archive in/e6_oth_a.asn -outfmt 4
+e6_oth_a_6	-archive in/e6_oth_a.asn -outfmt 6
+e6_oth_b_0	-archive in/e6_oth_b.asn -outfmt 0
+e6_oth_b_0h	-archive in/e6_oth_b.asn -html -outfmt 0
+e6_oth_b_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_b.asn -outfmt 0
+e6_oth_b_1	-archive in/e6_oth_b.asn -outfmt 1
+e6_oth_b_2	-archive in/e6_oth_b.asn -outfmt 2
+e6_oth_b_3	-archive in/e6_oth_b.asn -outfmt 3
+e6_oth_b_4	-archive in/e6_oth_b.asn -outfmt 4
+e6_oth_b_6	-archive in/e6_oth_b.asn -outfmt 6
+e6_oth_c_0	-archive in/e6_oth_c.asn -outfmt 0
+e6_oth_c_0h	-archive in/e6_oth_c.asn -html -outfmt 0
+e6_oth_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_c.asn -outfmt 0
+e6_oth_c_1	-archive in/e6_oth_c.asn -outfmt 1
+e6_oth_c_2	-archive in/e6_oth_c.asn -outfmt 2
+e6_oth_c_3	-archive in/e6_oth_c.asn -outfmt 3
+e6_oth_c_4	-archive in/e6_oth_c.asn -outfmt 4
+e6_oth_c_6	-archive in/e6_oth_c.asn -outfmt 6
+e6_oth_d_0	-archive in/e6_oth_d.asn -outfmt 0
+e6_oth_d_0h	-archive in/e6_oth_d.asn -html -outfmt 0
+e6_oth_d_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_d.asn -outfmt 0
+e6_oth_d_1	-archive in/e6_oth_d.asn -outfmt 1
+e6_oth_d_2	-archive in/e6_oth_d.asn -outfmt 2
+e6_oth_d_3	-archive in/e6_oth_d.asn -outfmt 3
+e6_oth_d_4	-archive in/e6_oth_d.asn -outfmt 4
+e6_oth_d_6	-archive in/e6_oth_d.asn -outfmt 6
+e6_oth_e_0	-archive in/e6_oth_e.asn -outfmt 0
+e6_oth_e_0h	-archive in/e6_oth_e.asn -html -outfmt 0
+e6_oth_e_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_e.asn -outfmt 0
+e6_oth_e_1	-archive in/e6_oth_e.asn -outfmt 1
+e6_oth_e_2	-archive in/e6_oth_e.asn -outfmt 2
+e6_oth_e_3	-archive in/e6_oth_e.asn -outfmt 3
+e6_oth_e_4	-archive in/e6_oth_e.asn -outfmt 4
+e6_oth_e_6	-archive in/e6_oth_e.asn -outfmt 6
+e6_oth_s_0	-archive in/e6_oth_s.asn -outfmt 0
+e6_oth_s_0h	-archive in/e6_oth_s.asn -html -outfmt 0
+e6_oth_s_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_oth_s.asn -outfmt 0
+e6_oth_s_1	-archive in/e6_oth_s.asn -outfmt 1
+e6_oth_s_2	-archive in/e6_oth_s.asn -outfmt 2
+e6_oth_s_3	-archive in/e6_oth_s.asn -outfmt 3
+e6_oth_s_4	-archive in/e6_oth_s.asn -outfmt 4
+e6_oth_s_6	-archive in/e6_oth_s.asn -outfmt 6
+e6_rl9_a_0	-archive in/e6_rl9_a.asn -outfmt 0
+e6_rl9_a_0h	-archive in/e6_rl9_a.asn -html -outfmt 0
+e6_rl9_a_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_rl9_a.asn -outfmt 0
+e6_rl9_a_1	-archive in/e6_rl9_a.asn -outfmt 1
+e6_rl9_a_2	-archive in/e6_rl9_a.asn -outfmt 2
+e6_rl9_a_3	-archive in/e6_rl9_a.asn -outfmt 3
+e6_rl9_a_4	-archive in/e6_rl9_a.asn -outfmt 4
+e6_rl9_a_6	-archive in/e6_rl9_a.asn -outfmt 6
+e6_rl9_b_0	-archive in/e6_rl9_b.asn -outfmt 0
+e6_rl9_b_0h	-archive in/e6_rl9_b.asn -html -outfmt 0
+e6_rl9_b_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_rl9_b.asn -outfmt 0
+e6_rl9_b_1	-archive in/e6_rl9_b.asn -outfmt 1
+e6_rl9_b_2	-archive in/e6_rl9_b.asn -outfmt 2
+e6_rl9_b_3	-archive in/e6_rl9_b.asn -outfmt 3
+e6_rl9_b_4	-archive in/e6_rl9_b.asn -outfmt 4
+e6_rl9_b_6	-archive in/e6_rl9_b.asn -outfmt 6
+e6_rl9_s_0	-archive in/e6_rl9_s.asn -outfmt 0
+e6_rl9_s_0h	-archive in/e6_rl9_s.asn -html -outfmt 0
+e6_rl9_s_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_rl9_s.asn -outfmt 0
+e6_rl9_s_1	-archive in/e6_rl9_s.asn -outfmt 1
+e6_rl9_s_2	-archive in/e6_rl9_s.asn -outfmt 2
+e6_rl9_s_3	-archive in/e6_rl9_s.asn -outfmt 3
+e6_rl9_s_4	-archive in/e6_rl9_s.asn -outfmt 4
+e6_rl9_s_6	-archive in/e6_rl9_s.asn -outfmt 6
+e6_rl9_t_0	-archive in/e6_rl9_t.asn -outfmt 0
+e6_rl9_t_0h	-archive in/e6_rl9_t.asn -html -outfmt 0
+e6_rl9_t_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_rl9_t.asn -outfmt 0
+e6_rl9_t_1	-archive in/e6_rl9_t.asn -outfmt 1
+e6_rl9_t_2	-archive in/e6_rl9_t.asn -outfmt 2
+e6_rl9_t_3	-archive in/e6_rl9_t.asn -outfmt 3
+e6_rl9_t_4	-archive in/e6_rl9_t.asn -outfmt 4
+e6_rl9_t_6	-archive in/e6_rl9_t.asn -outfmt 6
+e6_mix_a_0	-archive in/e6_mix_a.asn -outfmt 0
+e6_mix_a_0h	-archive in/e6_mix_a.asn -html -outfmt 0
+e6_mix_a_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_mix_a.asn -outfmt 0
+e6_mix_a_1	-archive in/e6_mix_a.asn -outfmt 1
+e6_mix_a_2	-archive in/e6_mix_a.asn -outfmt 2
+e6_mix_a_3	-archive in/e6_mix_a.asn -outfmt 3
+e6_mix_a_4	-archive in/e6_mix_a.asn -outfmt 4
+e6_mix_a_6	-archive in/e6_mix_a.asn -outfmt 6
+e6_mix_b_0	-archive in/e6_mix_b.asn -outfmt 0
+e6_mix_b_0h	-archive in/e6_mix_b.asn -html -outfmt 0
+e6_mix_b_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_mix_b.asn -outfmt 0
+e6_mix_b_1	-archive in/e6_mix_b.asn -outfmt 1
+e6_mix_b_2	-archive in/e6_mix_b.asn -outfmt 2
+e6_mix_b_3	-archive in/e6_mix_b.asn -outfmt 3
+e6_mix_b_4	-archive in/e6_mix_b.asn -outfmt 4
+e6_mix_b_6	-archive in/e6_mix_b.asn -outfmt 6
+e6_mix_c_0	-archive in/e6_mix_c.asn -outfmt 0
+e6_mix_c_0h	-archive in/e6_mix_c.asn -html -outfmt 0
+e6_mix_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_mix_c.asn -outfmt 0
+e6_mix_c_1	-archive in/e6_mix_c.asn -outfmt 1
+e6_mix_c_2	-archive in/e6_mix_c.asn -outfmt 2
+e6_mix_c_3	-archive in/e6_mix_c.asn -outfmt 3
+e6_mix_c_4	-archive in/e6_mix_c.asn -outfmt 4
+e6_mix_c_6	-archive in/e6_mix_c.asn -outfmt 6
+e6_mix_d_0	-archive in/e6_mix_d.asn -outfmt 0
+e6_mix_d_0h	-archive in/e6_mix_d.asn -html -outfmt 0
+e6_mix_d_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_mix_d.asn -outfmt 0
+e6_mix_d_1	-archive in/e6_mix_d.asn -outfmt 1
+e6_mix_d_2	-archive in/e6_mix_d.asn -outfmt 2
+e6_mix_d_3	-archive in/e6_mix_d.asn -outfmt 3
+e6_mix_d_4	-archive in/e6_mix_d.asn -outfmt 4
+e6_mix_d_6	-archive in/e6_mix_d.asn -outfmt 6
+e6_mix_e_0	-archive in/e6_mix_e.asn -outfmt 0
+e6_mix_e_0h	-archive in/e6_mix_e.asn -html -outfmt 0
+e6_mix_e_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_mix_e.asn -outfmt 0
+e6_mix_e_1	-archive in/e6_mix_e.asn -outfmt 1
+e6_mix_e_2	-archive in/e6_mix_e.asn -outfmt 2
+e6_mix_e_3	-archive in/e6_mix_e.asn -outfmt 3
+e6_mix_e_4	-archive in/e6_mix_e.asn -outfmt 4
+e6_mix_e_6	-archive in/e6_mix_e.asn -outfmt 6
+e6_one_a_0	-archive in/e6_one_a.asn -outfmt 0
+e6_one_a_0h	-archive in/e6_one_a.asn -html -outfmt 0
+e6_one_a_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_one_a.asn -outfmt 0
+e6_one_a_1	-archive in/e6_one_a.asn -outfmt 1
+e6_one_a_2	-archive in/e6_one_a.asn -outfmt 2
+e6_one_a_3	-archive in/e6_one_a.asn -outfmt 3
+e6_one_a_4	-archive in/e6_one_a.asn -outfmt 4
+e6_one_a_6	-archive in/e6_one_a.asn -outfmt 6
+e6_one_b_0	-archive in/e6_one_b.asn -outfmt 0
+e6_one_b_0h	-archive in/e6_one_b.asn -html -outfmt 0
+e6_one_b_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_one_b.asn -outfmt 0
+e6_one_b_1	-archive in/e6_one_b.asn -outfmt 1
+e6_one_b_2	-archive in/e6_one_b.asn -outfmt 2
+e6_one_b_3	-archive in/e6_one_b.asn -outfmt 3
+e6_one_b_4	-archive in/e6_one_b.asn -outfmt 4
+e6_one_b_6	-archive in/e6_one_b.asn -outfmt 6
+e6_one_c_0	-archive in/e6_one_c.asn -outfmt 0
+e6_one_c_0h	-archive in/e6_one_c.asn -html -outfmt 0
+e6_one_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_one_c.asn -outfmt 0
+e6_one_c_1	-archive in/e6_one_c.asn -outfmt 1
+e6_one_c_2	-archive in/e6_one_c.asn -outfmt 2
+e6_one_c_3	-archive in/e6_one_c.asn -outfmt 3
+e6_one_c_4	-archive in/e6_one_c.asn -outfmt 4
+e6_one_c_6	-archive in/e6_one_c.asn -outfmt 6
+e6_one_d_0	-archive in/e6_one_d.asn -outfmt 0
+e6_one_d_0h	-archive in/e6_one_d.asn -html -outfmt 0
+e6_one_d_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_one_d.asn -outfmt 0
+e6_one_d_1	-archive in/e6_one_d.asn -outfmt 1
+e6_one_d_2	-archive in/e6_one_d.asn -outfmt 2
+e6_one_d_3	-archive in/e6_one_d.asn -outfmt 3
+e6_one_d_4	-archive in/e6_one_d.asn -outfmt 4
+e6_one_d_6	-archive in/e6_one_d.asn -outfmt 6
+e6_unr_a_0	-archive in/e6_unr_a.asn -outfmt 0
+e6_unr_a_0h	-archive in/e6_unr_a.asn -html -outfmt 0
+e6_unr_a_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_unr_a.asn -outfmt 0
+e6_unr_a_1	-archive in/e6_unr_a.asn -outfmt 1
+e6_unr_a_2	-archive in/e6_unr_a.asn -outfmt 2
+e6_unr_a_3	-archive in/e6_unr_a.asn -outfmt 3
+e6_unr_a_4	-archive in/e6_unr_a.asn -outfmt 4
+e6_unr_a_6	-archive in/e6_unr_a.asn -outfmt 6
+e6_unr_b_0	-archive in/e6_unr_b.asn -outfmt 0
+e6_unr_b_0h	-archive in/e6_unr_b.asn -html -outfmt 0
+e6_unr_b_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_unr_b.asn -outfmt 0
+e6_unr_b_1	-archive in/e6_unr_b.asn -outfmt 1
+e6_unr_b_2	-archive in/e6_unr_b.asn -outfmt 2
+e6_unr_b_3	-archive in/e6_unr_b.asn -outfmt 3
+e6_unr_b_4	-archive in/e6_unr_b.asn -outfmt 4
+e6_unr_b_6	-archive in/e6_unr_b.asn -outfmt 6
+e6_unr_c_0	-archive in/e6_unr_c.asn -outfmt 0
+e6_unr_c_0h	-archive in/e6_unr_c.asn -html -outfmt 0
+e6_unr_c_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_unr_c.asn -outfmt 0
+e6_unr_c_1	-archive in/e6_unr_c.asn -outfmt 1
+e6_unr_c_2	-archive in/e6_unr_c.asn -outfmt 2
+e6_unr_c_3	-archive in/e6_unr_c.asn -outfmt 3
+e6_unr_c_4	-archive in/e6_unr_c.asn -outfmt 4
+e6_unr_c_6	-archive in/e6_unr_c.asn -outfmt 6
+e6_unr_d_0	-archive in/e6_unr_d.asn -outfmt 0
+e6_unr_d_0h	-archive in/e6_unr_d.asn -html -outfmt 0
+e6_unr_d_0p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/e6_unr_d.asn -outfmt 0
+e6_unr_d_1	-archive in/e6_unr_d.asn -outfmt 1
+e6_unr_d_2	-archive in/e6_unr_d.asn -outfmt 2
+e6_unr_d_3	-archive in/e6_unr_d.asn -outfmt 3
+e6_unr_d_4	-archive in/e6_unr_d.asn -outfmt 4
+e6_unr_d_6	-archive in/e6_unr_d.asn -outfmt 6
+subjl_ids_0	-archive in/loc_subjl_ids.asn -outfmt 0
+subjl_ids_0_p	-archive in/loc_subjl_ids.asn -parse_deflines -outfmt 0
+subjl_ids_1	-archive in/loc_subjl_ids.asn -outfmt 1
+subjl_ids_2	-archive in/loc_subjl_ids.asn -outfmt 2
+subjl_ids_3	-archive in/loc_subjl_ids.asn -outfmt 3
+subjl_ids_4	-archive in/loc_subjl_ids.asn -outfmt 4
+subjl_ids_b_0	-archive in/loc_subjl_ids_b.asn -outfmt 0
+subjl_ids_b_0_p	-archive in/loc_subjl_ids_b.asn -parse_deflines -outfmt 0
+subjl_ids_b_1	-archive in/loc_subjl_ids_b.asn -outfmt 1
+subjl_ids_b_2	-archive in/loc_subjl_ids_b.asn -outfmt 2
+subjl_ids_b_3	-archive in/loc_subjl_ids_b.asn -outfmt 3
+subjl_ids_b_4	-archive in/loc_subjl_ids_b.asn -outfmt 4

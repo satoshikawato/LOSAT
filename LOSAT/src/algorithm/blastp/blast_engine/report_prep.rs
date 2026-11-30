@@ -48,7 +48,8 @@ use crate::report::query_warnings::SubjectReads;
 /// What the three functions of this module that run after the rows of the reports read of
 /// `run_call`: each field is `run_call`'s value of the same name, by reference where it is not `Copy` (`outputs` for its formats only;
 /// `subject_records` and `subject_titles` are those that the reports show, a database's listed
-/// subjects' or the subject set's; `format_plans` is the requested formats). The values that
+/// subjects' or the subject set's; `format_plans` is the requested formats as their writers read
+/// the subjects, `BlastpReport::read_plans`). The values that
 /// `run_call` makes for the prefetch (`batches_prefetch` to `batch_prefetch`) and for the PSSMs
 /// (`pssm_reads` to `gapped_params`, the search's) come last.
 ///
@@ -701,10 +702,17 @@ pub(super) fn prefetch_reported_subjects(
     let mut subject_reads = crate::report::query_warnings::SubjectReads::default();
     // The posts of each batch's prefetch, by the batch's first query.
     let mut prefetch_posts: Vec<(usize, crate::report::diag_log::Posts)> = Vec::new();
-    let first_report = outputs
-        .formats
-        .first()
-        .and_then(crate::api::local_blast::FormatOutput::report_format);
+    // The first format as its writer reads the subjects (`format_plans`, `BlastpReport::read_as`:
+    // PHI-BLAST's archive is outfmt 0's report).
+    let first_report = match format_plans.first() {
+        Some(BlastpReport::Pairwise(view)) => {
+            crate::blastinput::app::ReportFormat::from_number(view.outfmt())
+        }
+        _ => outputs
+            .formats
+            .first()
+            .and_then(crate::api::local_blast::FormatOutput::report_format),
+    };
     let places_reads =
         first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
     // Outfmt 0 to 4 (`blastp_pairwise_view_of`): NCBI's `PrintOneResultSet` sorts the hits by
@@ -1874,7 +1882,7 @@ pub(super) fn read_shown_residues(
     // the records; where every report is tabular rows of the default fields or Seq-aligns, which
     // read the letters only to recount the HSPs whose query or subject has an O, those of the
     // subjects with an O and of the HSPs whose query has one; every final subject's otherwise.
-    // PHI-BLAST's archive is its round's outfmt 0 report (`write_phi_archive_round`), which renders
+    // PHI-BLAST's archive is its round's outfmt 0 report (`BlastpReport::read_as`), which renders
     // the alignments.
     if let (Some(listed), Some(database)) = (listed_subjects.as_mut(), database) {
         let residues = if !x_listed_lean {
@@ -1883,15 +1891,15 @@ pub(super) fn read_shown_residues(
             && args.psi_pssm.is_none()
             && args.rps_search.is_none()
             && reports.psi_round.is_none()
-            && requested_formats.iter().all(|outfmt| match outfmt {
-                BlastpReport::Archive => phi.is_none(),
-                _ => matches!(
-                    outfmt,
+            && requested_formats.iter().all(|outfmt| {
+                matches!(
+                    outfmt.read_as(phi.is_some()),
                     BlastpReport::Seqalign(_)
+                        | BlastpReport::Archive
                         | BlastpReport::Text(
                             OutputFormat::Tabular | OutputFormat::TabularWithComments
                         )
-                ),
+                )
             })
         {
             database::XShownResidues::WithO
@@ -2125,22 +2133,24 @@ pub(super) fn report_values<'a>(
     };
     let archive_after_prefetch = args.archive_after_prefetch();
     let prefetch_format = prefetch_format(archive_after_prefetch, requested_formats);
+    // The first format as its writer reads the subjects (`BlastpReport::read_as`): PHI-BLAST's
+    // archive reads as outfmt 0, whose batches prefetch where `prefetch_format` (the archive's)
+    // runs and load the subjects one by one elsewhere.
+    let first_read = requested_formats
+        .first()
+        .map(|outfmt| outfmt.read_as(args.phi.is_some()));
     // Whether the batches prefetch the subjects of a database, and whether that looks their
     // taxids up (`prefetch_reported_subjects`'s `prefetch_messages`).
     let batches_prefetch = listed_titles.is_some()
-        && requested_formats
-            .first()
-            .is_some_and(|outfmt| outfmt.prefetches_subjects(archive_after_prefetch));
+        && first_read.is_some_and(|outfmt| outfmt.prefetches_subjects(archive_after_prefetch));
     let prefetch_taxids =
         batches_prefetch && database.is_some_and(|database| database.taxdb_found());
     // Whether that prefetch reads the subjects though the first format reads nothing of them
     // (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields that read nothing
     // of the subject): a subject with parsed Seq-ids that it cannot read as NCBI does is refused
     // also without `taxdb.bti` (`ListedTitles::check_prefetched`).
-    let prefetch_only = batches_prefetch
-        && requested_formats
-            .first()
-            .is_some_and(|outfmt| !outfmt.reads_subjects());
+    let prefetch_only =
+        batches_prefetch && first_read.is_some_and(|outfmt| !outfmt.reads_subjects());
     // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read every subject of the
     // traceback hit lists before `PruneSeqalign` cuts them to `-max_target_seqs`: note the first
     // subject rank with a replaced title byte per query before the cut (empty when no reader met

@@ -2344,6 +2344,30 @@ impl BlastpReport {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-258
+    /// The report as its writer reads the subjects, the one owner of what psiblast
+    /// `-phi_pattern`'s archive reads (`phi`: the call is PHI-BLAST's round): that archive is the
+    /// round's outfmt 0 report (`report_write::write_phi_archive_round`, NCBI's `PrintPhiResult`
+    /// after the round's prefetch, which the archive asks: `report_prep::prefetch_format`), so it
+    /// loads the subjects as outfmt 0's report does, one by one where that prefetch is off. Every
+    /// other report reads as itself.
+    fn read_as(self, phi: bool) -> Self {
+        match self {
+            BlastpReport::Archive if phi => {
+                BlastpReport::Pairwise(crate::report::pairwise::PairwiseView::Pairwise)
+            }
+            report => report,
+        }
+    }
+
+    /// The call's reports `formats` as their writers read the subjects (`read_as`), in their order.
+    fn read_plans(formats: &[BlastpReport], args: &ResolvedBlastpArgs) -> Vec<BlastpReport> {
+        formats
+            .iter()
+            .map(|report| report.read_as(args.phi.is_some()))
+            .collect()
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-445
@@ -10408,19 +10432,17 @@ fn resolve_seen_queries(
     can_show: bool,
 ) -> Result<()> {
     let psi_reads = BlastpReport::psi_reads(args, reports.psi_round);
-    // PHI-BLAST's archive is its round's outfmt 0 report (`write_phi_archive_round`), which reads
-    // the subjects' Bioseqs.
-    let phi_archive = args.phi.is_some() && requested_formats.contains(&BlastpReport::Archive);
+    // The formats as their writers read the subjects' Bioseqs (`BlastpReport::read_plans`:
+    // PHI-BLAST's archive is its round's outfmt 0 report).
     let (Some(titles), Some(scopes), true) = (
         listed_titles,
         reports.query_scopes,
-        phi_archive
-            || BlastpReport::resolve_subjects(
-                requested_formats,
-                args.app,
-                args.archive_after_prefetch(),
-                psi_reads,
-            ),
+        BlastpReport::resolve_subjects(
+            &BlastpReport::read_plans(requested_formats, args),
+            args.app,
+            args.archive_after_prefetch(),
+            psi_reads,
+        ),
     ) else {
         return Ok(());
     };
@@ -11737,7 +11759,9 @@ fn prefetch_call<'a>(
     let filtered_empty = database.is_some_and(|database| database.filtered_empty());
     // The warning lines of each query, the checks of the reported subjects and each batch's
     // prefetch of them, and the refusals of what LOSAT does not report as NCBI does, before any
-    // format is written (`report_prep`).
+    // format is written (`report_prep`), of the formats as their writers read the subjects
+    // (`BlastpReport::read_plans`).
+    let read_plans = BlastpReport::read_plans(format_plans, &args);
     let prep = report_prep::ReportPrep {
         args: &args,
         outputs,
@@ -11751,7 +11775,7 @@ fn prefetch_call<'a>(
         listed_titles: &listed_titles,
         subject_records,
         subject_titles,
-        format_plans,
+        format_plans: &read_plans,
         hit_lists: &hit_lists,
         pairwise_hits: &pairwise_hits,
         engine_counts: &engine_counts,

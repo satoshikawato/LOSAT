@@ -4550,9 +4550,10 @@ impl BioseqFeatureView<'_> {
     /// the end of its range, where the length of the piece after the last one in range is
     /// resolved. A walk into a map whose pieces all end at or before the frame's first position
     /// (its last one on a frame walked backward) pushes nothing (`find_piece`). A reference of
-    /// length zero strictly inside a map's range that the TSE resolves is looked up with the
-    /// scope, found at `max_depth` and pushed above it (`zero_frame`), after which NCBI's
-    /// position may lag behind the walk's, which ends where it wraps (`lagged_end`). A walk
+    /// length zero strictly inside a map's range that the TSE resolves is looked up in the TSE
+    /// only (its empty range is not searched, so the scope keeps nothing), found at `max_depth`
+    /// and pushed above it (`zero_frame`), after which NCBI's position may lag behind the
+    /// walk's, which ends where it wraps (`lagged_end`). A walk
     /// backward through a map with more than one reference or a `whole` one and a walk of more
     /// than `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its push
     /// (`seq_map`).
@@ -4639,11 +4640,13 @@ impl BioseqFeatureView<'_> {
             }
             if len == 0 {
                 // A reference of length zero that the TSE resolves is found at `max_depth`,
-                // where the feature search of its empty range finds nothing, and pushed above
-                // it (`zero_frame`).
+                // where the feature search of its empty range stops before any lookup with the
+                // scope (the scope keeps nothing), and pushed above it (`zero_frame`).
                 // NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2263-2285
+                // NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3794-3829
+                // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1829-1854
                 if p.is_ref() && scope.tse_found(p.id) {
-                    if let Some(sub) = scope.bio(p.id) {
+                    if let Some(sub) = scope.tse_bio(p.id) {
                         index.note_made(p.id);
                         if stack.len() > max_depth {
                             *found = true;

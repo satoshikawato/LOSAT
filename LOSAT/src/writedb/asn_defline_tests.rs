@@ -332,6 +332,27 @@ fn a_walk_into_a_reference_of_length_zero_resolves_the_piece_there() {
     assert_eq!(titles[5], "Homo sapiens CDS (GENE500), mRNA");
 }
 
+/// The entry of `a_walk_ends_its_map_after_a_reference_of_length_zero` with the inst `inst` of
+/// `AB009400`: `L1`, `AB009400` {L1 0..9, a reference of length zero to `prf` accession `PRF1119`
+/// at 5}, the `ref` Bioseq `AB009101` on `prf` name `OTHERPRF` accession `PRF2000`, and the
+/// nuc-prot set of `PRF1119` (by name) with its CDS (on the accession) for `BAA00119`.
+fn int54_entry(inst: &str) -> String {
+    r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "local one", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { genbank { accession "AB009400", version 1 } }, descr { molinfo { biomol genomic } }, @INST },
+    seq { id { genbank { accession "AB009101", version 1 } }, descr { molinfo { biomol genomic } }, inst { repr ref, mol dna, length 10, ext ref int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } } },
+    set { class nuc-prot, seq-set {
+      seq { id { prf { name "PRF1119" } }, descr { title "nuc 119", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }, annot { { data ftable { { data cdregion { frame one }, product whole genbank { accession "BAA00119", version 1 }, location int { from 2, to 20, id prf { accession "PRF1119" } } }, { data biosrc { org { taxname "Escherichia coli" } }, location int { from 0, to 29, id prf { name "PRF1119" } } } } } } },
+      seq { id { genbank { accession "BAA00119", version 1 } }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 10, seq-data ncbieaa "MKKKKKKKKK" }, annot { { data ftable { { data prot { name { "probe protein 119" } }, location whole genbank { accession "BAA00119", version 1 } } } } } }
+    } }
+  }
+}
+"#
+    .replace("@INST", inst)
+}
+
 /// An untitled seg Bioseq `AB009400` of `inst` length 20 ends its pieces with a reference of
 /// length zero at 10 to a raw Bioseq of length 30 at 5: the second level of its walk pushes it,
 /// NCBI's position then lags 25 behind, and the walk ends at the map's end at 10 without a throw
@@ -340,22 +361,31 @@ fn a_walk_into_a_reference_of_length_zero_resolves_the_piece_there() {
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,482-539,557-569
 #[test]
 fn a_walk_ends_its_map_after_a_reference_of_length_zero() {
-    let input = r#"Bioseq-set ::= {
-  class genbank,
-  seq-set {
-    seq { id { local str "L1" }, descr { title "local one", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
-    seq { id { genbank { accession "AB009400", version 1 } }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 20, ext seg { int { from 0, to 9, id local str "L1" }, int { from 5, to 4, id prf { accession "PRF1119" } } } } },
-    seq { id { genbank { accession "AB009101", version 1 } }, descr { molinfo { biomol genomic } }, inst { repr ref, mol dna, length 10, ext ref int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } } },
-    set { class nuc-prot, seq-set {
-      seq { id { prf { name "PRF1119" } }, descr { title "nuc 119", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }, annot { { data ftable { { data cdregion { frame one }, product whole genbank { accession "BAA00119", version 1 }, location int { from 2, to 20, id prf { accession "PRF1119" } } }, { data biosrc { org { taxname "Escherichia coli" } }, location int { from 0, to 29, id prf { name "PRF1119" } } } } } } },
-      seq { id { genbank { accession "BAA00119", version 1 } }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 10, seq-data ncbieaa "MKKKKKKKKK" }, annot { { data ftable { { data prot { name { "probe protein 119" } }, location whole genbank { accession "BAA00119", version 1 } } } } } }
-    } }
-  }
-}
-"#;
-    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    let input = int54_entry(
+        r#"inst { repr seg, mol dna, length 20, ext seg { int { from 0, to 9, id local str "L1" }, int { from 5, to 4, id prf { accession "PRF1119" } } } }"#,
+    );
+    let titles = titles_of(&input).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(titles.len(), 5, "{titles:?}");
     assert_eq!(titles[4], "probe protein 119 [Escherichia coli]");
+}
+
+/// The delta form of `a_walk_ends_its_map_after_a_reference_of_length_zero`: no seg-CDS lookup
+/// reads `prf` accession `PRF1119`, and the walk of `AB009400` meets it only in the TSE (the
+/// feature search of its empty range looks nothing up with the scope), so no title before the
+/// reference of `AB009101`, whose handle stops the name match, has the scope keep `PRF1119` for
+/// it, and `BAA00119` finds no CDS (NCBI BLAST+ 2.17.0: rc 0,
+/// `gb|BAA00119.1||probe protein 119`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3794-3829
+/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1829-1854
+#[test]
+fn a_reference_of_length_zero_found_by_a_walk_is_not_kept_by_the_scope() {
+    let input = int54_entry(
+        r#"inst { repr delta, mol dna, length 20, ext delta { loc int { from 0, to 9, id local str "L1" }, loc int { from 5, to 4, id prf { accession "PRF1119" } } } }"#,
+    );
+    let titles = titles_of(&input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[4], "probe protein 119");
 }
 
 /// A protein seg `M` {A 0..4, a reference of length zero to the seg `S` {A 0..29} at 5, A 0..18,

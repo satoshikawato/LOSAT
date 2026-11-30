@@ -339,9 +339,10 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
 const HAND_ON_BYTES: usize = 4096;
 
 /// The most lines that one step of `ValueWriter::write` writes here: a step is one call of the
-/// encoder (at most one line), or a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose XML of a
-/// `local` id has 7 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
-const STEP_LINES: usize = 7;
+/// encoder (at most one line), or the start of a member or an element (one line) and what its value
+/// starts with: at most a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose XML of a `local` id
+/// has 7 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
+const STEP_LINES: usize = 8;
 
 /// The document of `value` (of the named type `ty`) written through `enc` by `ValueWriter::write`,
 /// whose hook hands the encoder's final bytes on to `out` once it holds `HAND_ON_BYTES` (as the
@@ -349,11 +350,9 @@ const STEP_LINES: usize = 7;
 fn written_handing_on<E: Encoder>(mut enc: E, ty: u16, value: &Value, out: &mut Vec<u8>) -> usize {
     let mut most = 0;
     enc.begin_document(type_info(ty).name());
-    ValueWriter::new().write(&mut enc, ty, value, |enc| {
+    ValueWriter::new().write(&mut enc, ty, value, HAND_ON_BYTES, |enc| {
         most = most.max(enc.buffered());
-        if enc.buffered() >= HAND_ON_BYTES {
-            enc.flush_to(out, false).expect("a Vec takes the bytes");
-        }
+        enc.flush_to(out, false).expect("a Vec takes the bytes");
     });
     enc.end_document();
     assert_eq!(enc.error(), None);

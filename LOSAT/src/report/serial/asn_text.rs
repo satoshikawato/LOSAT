@@ -15,6 +15,7 @@
 
 use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
 use super::real::write_asn_text_double;
+use crate::utils::byte_search::find_last_byte;
 
 /// The column after which a VisibleString is wrapped (`WrapAt` at 78 with `true`).
 const STRING_WRAP: usize = 78;
@@ -421,10 +422,7 @@ impl Encoder for AsnTextEncoder<'_> {
             self.out.truncate(self.start);
             return Ok(());
         }
-        let Some(last_eol) = self.out[self.start..]
-            .iter()
-            .rposition(|&byte| byte == b'\n')
-        else {
+        let Some(last_eol) = find_last_byte(&self.out[self.start..], b'\n') else {
             return Ok(());
         };
         let keep_from = self.start + last_eol;

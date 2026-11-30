@@ -1534,6 +1534,22 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     row.update(side_sha256=source.get("side_sha256", ""))
 
 
+# NCBI 2.17.0's release build tree, the prefix of the source paths in its exception lines (`T0 "<prefix>src/...cpp", line N`)
+# that every frozen file carries; the same text as LOSAT's `NCBI_BUILD_ROOT` (src/ncbi_exception.rs) plus `/`. The Bioconda
+# build of the same release (ws's NCBI) names its own tree, `/opt/conda/conda-bld/blast_<n>/work/c++/`, which `release_tree`
+# rewrites to this, so that a freeze made with either build writes the same bytes.
+RELEASE_TREE = ("/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__"
+                "PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../").encode()
+BIOCONDA_TREE = re.compile(rb"/opt/conda/conda-bld/blast_\d+/work/c\+\+/(?=src/)")
+
+
+def release_tree(data: bytes) -> bytes:
+    """`data` (NCBI's stdout or stderr) with a Bioconda build's source-tree prefix (`BIOCONDA_TREE`) written as the
+    release tree's (`RELEASE_TREE`); the one place where a freeze takes it, for `freeze` and `freeze --threads N`
+    (`ncbi_row_run`) alike. Text without the prefix is returned as it is."""
+    return BIOCONDA_TREE.sub(lambda _: RELEASE_TREE, data)
+
+
 @dataclass
 class NcbiRun:
     """NCBI's run of an own `ncbi` row as `freeze` keeps it (`ncbi_row_run`): the process, its stdout and stderr as
@@ -1577,7 +1593,7 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         out, err = run.stdout, run.stderr
         if rps_dir_token(row):
             out, err = out.replace(str(db_dir).encode(), b"{db_dir}"), err.replace(str(db_dir).encode(), b"{db_dir}")
-        return NcbiRun(run, out, err, written)
+        return NcbiRun(run, release_tree(out), release_tree(err), written)
     run_env, stack = row_env(row, env), ncbi_stack(row)
     if files:
         written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
@@ -1602,7 +1618,7 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
     err = run.stderr
     if cwd_dir_token(row):
         err = err.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
-    return NcbiRun(run, out, err, written, pssms)
+    return NcbiRun(run, release_tree(out), release_tree(err), written, pssms)
 
 
 def side_cells(row: dict[str, str], got: NcbiRun) -> dict[str, str]:

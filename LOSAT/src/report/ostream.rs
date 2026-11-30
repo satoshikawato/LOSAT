@@ -1315,13 +1315,18 @@ impl Core {
         tied
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
     /// `~CBlastFormat` and the application's `CATCH_ALL`: the stream no longer throws and
     /// writes what it holds (a failure unreported); the run's end is NCBI's for the failure, or
     /// `result`.
     fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
-        // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives (the
-        // destructor of each query's, and of the epilog's, flushes): what is held fails there.
-        if self.site == Site::Tabular {
+        // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives: the
+        // destructor of each query's, and of the epilog's, flushes (the writers' `ncbi_flush`),
+        // so a report that ended holds nothing here and `~CBlastFormat`'s flush is NCBI's next.
+        // Bytes still held are those of the one that the run's error unwinds through: its
+        // destructor's flush, while the stream throws, is where they fail.
+        if self.site == Site::Tabular && !self.held.is_empty() {
             let _ = self.flush();
         }
         self.throws = false;

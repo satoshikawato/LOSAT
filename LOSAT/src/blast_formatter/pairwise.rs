@@ -1746,8 +1746,7 @@ fn hsp_core<'s>(
             "a Seq-align whose strands BLAST does not write",
         ));
     }
-    let raw_score = i32::try_from(scores.score)
-        .map_err(|_| ReadStop::Unsupported("a score past the int range"))?;
+    let raw_score = scores.int_score()?;
     let sum_n = match scores.sum_n {
         n if n > 0 => Some(
             i32::try_from(n).map_err(|_| ReadStop::Unsupported("a sum_n past the int range"))?,

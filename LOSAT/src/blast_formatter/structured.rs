@@ -65,7 +65,6 @@ use crate::report::query_anchored::{Denseg, SeqKey};
 use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{SeqDb, SeqType};
@@ -109,6 +108,20 @@ fn read_stop(stop: ReadStop) -> anyhow::Error {
     match stop {
         ReadStop::Stop(stop) => stop_error(stop),
         ReadStop::Unsupported(what) => refused(what),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 745-764
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 749-765
+/// A Seq-align read made inside a query's report (`CreateDensegFromStdseg` of an HSP): NCBI's
+/// exception is the report's, which BLAST XML and the XML2 and JSON streams catch and 13 and 14
+/// do not (`CaughtException`); other ends as `read_stop`.
+fn caught_read_stop(stop: ReadStop) -> anyhow::Error {
+    match stop {
+        ReadStop::Stop(crate::report::archive::read::Stop::Exception(exception)) => {
+            CaughtException(exception).into()
+        }
+        other => read_stop(other),
     }
 }
 
@@ -244,6 +257,9 @@ struct DocHead {
     /// Current `GetMatrixName()` string (for `XmlRun::matrix` and `positives`).
     matrix_name: Option<String>,
     positives: Option<FormattingMatrix>,
+    /// A protein program's matrix name that NCBI's XML report data does not find
+    /// (`report_data`).
+    matrix_unknown: bool,
 }
 
 impl DocHead {
@@ -268,18 +284,40 @@ impl DocHead {
         }
     }
 
-    fn update_matrix(&mut self, matrix: &[u8]) -> Result<()> {
+    fn update_matrix(&mut self, matrix: &[u8]) {
         let name = String::from_utf8_lossy(matrix).into_owned();
         if self.matrix_name.as_deref() == Some(name.as_str()) {
-            return Ok(());
+            return;
         }
-        self.positives = if self.nucleotide {
-            None
-        } else {
-            Some(FormattingMatrix::new(&name).ok_or_else(unsupported_score_matrix)?)
-        };
+        (self.positives, self.matrix_unknown) = formatting_matrix(Some(&name), self.nucleotide);
         self.matrix_name = Some(name);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:185-218
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392
+    /// NCBI makes a query's report data where it writes the query's report (BLAST XML, and the
+    /// XML2 and JSON documents that are not held), or where it writes the held reports
+    /// (`flush_held_iters`): a matrix name that the data does not find by `strcmp` stops the run
+    /// there (`unsupported_score_matrix`), after what the run wrote before it (the XML2 and JSON
+    /// headers of `PrintProlog`); `blast_xml::matrix::XmlMatrixFailure` of the search programs.
+    fn report_data(&self) -> Result<()> {
+        if self.matrix_unknown {
+            return Err(unsupported_score_matrix());
+        }
         Ok(())
+    }
+}
+
+/// The formatting matrix of a protein program's matrix `name` (`FormattingMatrix`), and whether
+/// NCBI's XML report data does not find it (`DocHead::report_data`).
+fn formatting_matrix(name: Option<&str>, nucleotide: bool) -> (Option<FormattingMatrix>, bool) {
+    match name {
+        Some(name) if !nucleotide => {
+            let matrix = FormattingMatrix::new(name);
+            let unknown = matrix.is_none();
+            (matrix, unknown)
+        }
+        _ => (None, false),
     }
 }
 
@@ -457,12 +495,7 @@ impl Document {
             .matrix_name
             .as_deref()
             .map(|m| String::from_utf8_lossy(m).into_owned());
-        let positives = match (&matrix_name, nucleotide) {
-            (Some(name), false) => {
-                Some(FormattingMatrix::new(name).ok_or_else(unsupported_score_matrix)?)
-            }
-            _ => None,
-        };
+        let (positives, matrix_unknown) = formatting_matrix(matrix_name.as_deref(), nucleotide);
 
         let mut writer = match xml2_kind {
             None => DocWriter::Xml5(Box::new(BlastXmlWriter::new(0))),
@@ -519,6 +552,7 @@ impl Document {
             formatter: args.formatter.clone(),
             matrix_name,
             positives,
+            matrix_unknown,
         };
 
         let mut buf = Vec::new();
@@ -580,7 +614,7 @@ impl Document {
         }
         // RPS-BLAST search statistics can set `matrix_name` for this and later objects.
         if let Some(matrix) = results.search_stats(&request.service).matrix {
-            self.head.update_matrix(&matrix)?;
+            self.head.update_matrix(&matrix);
         }
 
         // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`).
@@ -872,7 +906,7 @@ impl Document {
                     )?;
                     let threw = thrown.is_some();
                     held_hits.push(HeldHit {
-                        names: clone_subject_names(names),
+                        names: names.clone(),
                         slen,
                         hsps,
                         thrown,
@@ -917,6 +951,7 @@ impl Document {
                 joins_held: false,
             };
 
+            self.head.report_data()?;
             let mut hit_posts = HitPosts::default();
             self.buf.clear();
             let run = self.head.xml_run();
@@ -1046,6 +1081,7 @@ impl Document {
                 masks: &[],
                 joins_held: false,
             };
+            self.head.report_data()?;
             self.buf.clear();
             let run = self.head.xml_run();
             let written = self
@@ -1180,11 +1216,6 @@ impl HitSubject {
     }
 }
 
-/// Clones `SubjectNames` for a buffered held hit.
-fn clone_subject_names(names: &SubjectNames) -> SubjectNames {
-    names.clone()
-}
-
 /// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
 #[allow(clippy::too_many_arguments)]
@@ -1202,6 +1233,7 @@ fn flush_held_iters(
     if iters.is_empty() {
         return Ok(());
     }
+    head.report_data()?;
     let conflicted = is_query_conflicted(obj1_bioseqs, added_counts, iters[0].seq_id.as_ref());
     let run = head.xml_run();
     for (idx, iter) in iters.into_iter().enumerate() {
@@ -1462,8 +1494,7 @@ fn collect_group_hsps<'r>(
     let Some(source) = source else {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
-            let raw_score =
-                i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
+            let raw_score = scores.int_score().map_err(read_stop)?;
             out.push((
                 OwnedHsp {
                     score: raw_score,
@@ -1480,7 +1511,7 @@ fn collect_group_hsps<'r>(
                     has_ops: false,
                     query_first: 0,
                     blastn: false,
-                    alignment_identities: scores.num_ident as i32,
+                    alignment_identities: scores.int_num_ident().map_err(read_stop)?,
                 },
                 Vec::new(),
             ));
@@ -1525,13 +1556,12 @@ fn write_group_hsps<'r>(
     let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
-            let raw_score =
-                i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
+            let raw_score = scores.int_score().map_err(read_stop)?;
             let hsp = XmlHsp::unaligned(
                 raw_score,
                 scores.bit_score,
                 scores.evalue,
-                scores.num_ident as i32,
+                scores.int_num_ident().map_err(read_stop)?,
             );
             hsp_sink.hsp(&hsp)?;
         }
@@ -1567,9 +1597,8 @@ fn group_hsp<'r>(
     ops: &mut Vec<GapEditOp>,
 ) -> Result<OwnedHsp> {
     let scores = align.scores().map_err(read_stop)?;
-    let raw_score =
-        i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
-    let ds = align.dense_seg(false).map_err(read_stop)?;
+    let raw_score = scores.int_score().map_err(read_stop)?;
+    let ds = align.dense_seg(false).map_err(caught_read_stop)?;
     let denseg = Denseg::pair(
         [SeqKey::Query, SeqKey::Subject(0)],
         &ds.starts,
@@ -1594,7 +1623,7 @@ fn group_hsp<'r>(
         raw_score,
         scores.bit_score,
         scores.evalue,
-        scores.num_ident as i32,
+        scores.int_num_ident().map_err(read_stop)?,
         blastn,
         &row_letters,
         ops,
@@ -1671,10 +1700,14 @@ fn build_xml_hsp(
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:216-247
-    let query_from = dense_seg_start(ds, 0) + 1;
-    let query_to = dense_seg_stop(ds, 0) + 1;
-    let mut hit_from = dense_seg_start(ds, 1) + 1;
-    let mut hit_to = dense_seg_stop(ds, 1) + 1;
+    // `GetSeqStart` / `GetSeqStop` of the Dense-seg (`AlnMap::seq_start` / `seq_stop`: a row's
+    // positions do not change with the order of its segments) plus one, as NCBI's unsigned
+    // `TSeqPos` stored in an `int`: wrapping, where a row ends at 2^31 or past (AGENTS.md).
+    let one_based = |pos: u32| pos.wrapping_add(1) as i32;
+    let query_from = one_based(aln.seq_start(0));
+    let query_to = one_based(aln.seq_stop(0));
+    let mut hit_from = one_based(aln.seq_start(1));
+    let mut hit_to = one_based(aln.seq_stop(1));
     // Frames 1 and the minus subject's range reversed for a `kIsBlastn` HSP (`blastn`), else 0.
     let (query_frame, hit_frame) = if blastn {
         if ds.first_minus {
@@ -1732,50 +1765,6 @@ fn row_string_end(error: std::io::Error) -> anyhow::Error {
         Some(exception) => CaughtException(exception.clone()).into(),
         None => refused("a translated alignment row"),
     }
-}
-
-/// First aligned coordinate of `row` on the unreversed Dense-seg (`CDense_seg::GetSeqStart`).
-// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-200
-fn dense_seg_start(ds: &PairDenseg, row: usize) -> i32 {
-    let numseg = ds.lens.len();
-    if ds.strands[row] == Strand::Minus {
-        for seg in (0..numseg).rev() {
-            let start = ds.starts[seg * 2 + row];
-            if start >= 0 {
-                return start;
-            }
-        }
-    } else {
-        for seg in 0..numseg {
-            let start = ds.starts[seg * 2 + row];
-            if start >= 0 {
-                return start;
-            }
-        }
-    }
-    0
-}
-
-/// Last aligned coordinate of `row` on the unreversed Dense-seg (`CDense_seg::GetSeqStop`).
-// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:203-238
-fn dense_seg_stop(ds: &PairDenseg, row: usize) -> i32 {
-    let numseg = ds.lens.len();
-    if ds.strands[row] == Strand::Minus {
-        for seg in 0..numseg {
-            let start = ds.starts[seg * 2 + row];
-            if start >= 0 {
-                return start + ds.lens[seg] as i32 - 1;
-            }
-        }
-    } else {
-        for seg in (0..numseg).rev() {
-            let start = ds.starts[seg * 2 + row];
-            if start >= 0 {
-                return start + ds.lens[seg] as i32 - 1;
-            }
-        }
-    }
-    0
 }
 
 /// Writes the document's prolog `bytes` (`PrintProlog`) into the stream, as the search programs

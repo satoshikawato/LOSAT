@@ -130,8 +130,7 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     };
     if spec.has_any(&SCORE_FIELDS) {
         let scores = align.scores()?;
-        out.score = i32::try_from(scores.score)
-            .map_err(|_| ReadStop::Unsupported("a score past the int range"))?;
+        out.score = scores.int_score()?;
         out.bit_score = scores.bit_score;
         out.evalue = scores.evalue;
         out.num_ident = scores.num_ident;

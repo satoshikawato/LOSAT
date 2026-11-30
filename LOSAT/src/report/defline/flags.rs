@@ -160,8 +160,11 @@ pub(crate) trait DeflineFeatures {
     }
 
     /// `x_SetSuffix`'s walk of the sequence map of a `delta` sequence (HTGS-1/2 or `UNORDERED`),
-    /// which looks up the length of each `whole` segment and may throw.
-    fn suffix_length_walk(&self) {}
+    /// which looks up the length of each `whole` segment it passes and may throw: the number of
+    /// gaps it finds, or `None` when it walks no pieces (`delta_gap_count` holds the count then).
+    fn suffix_map_walk(&self) -> Option<u32> {
+        None
+    }
 
     /// For `x_SetTitleFromProtein`: `x_GetGeneRefViaCDS` of the CDS that `cds_for_product`
     /// finds, read only where the title needs it, as NCBI does.
@@ -295,7 +298,8 @@ pub(crate) struct DeflineInput<'a> {
     // Map extension restriction enzyme
     pub(crate) r_enzyme: &'a [u8],
 
-    // Number of gaps reported by CSeqMap_CI with fFindGap for delta sequences
+    // Number of gaps reported by CSeqMap_CI with fFindGap for delta sequences whose map the
+    // suffix's walk does not give (`DeflineFeatures::suffix_map_walk`)
     pub(crate) delta_gap_count: u32,
 }
 

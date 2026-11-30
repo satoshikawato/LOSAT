@@ -554,15 +554,18 @@ pub(crate) struct TseFeatureIndex {
 /// A segment of a Bioseq's sequence map as NCBI's `CSeqMap` builds it (`record_bioseq`): a
 /// reference to the Seq-id `id` from `start`, on the minus strand or not, whose length `len` is
 /// known except for a `whole` reference (the walks resolve it, `Progress::kept`); or a segment
-/// with no range (`empty`): an `empty` location, a literal (whose `id` is `NO_ID`), or a
-/// reference of length zero (`zero_ref`, an interval that ends before it starts), which is still
-/// a reference for `HasSegmentOfType` and the walks (`is_ref`).
+/// with no range (`empty`): an `empty`, `null` or unset location, a literal (whose `id` is
+/// `NO_ID`, as for `null`), or a reference of length zero (`zero_ref`, an interval that ends
+/// before it starts), which is still a reference for `HasSegmentOfType` and the walks
+/// (`is_ref`). A `gap` is a segment of no range that is not data: a literal without data or
+/// with gap data, or an `empty`, `null` or unset location (a gap of length zero).
 #[derive(Clone, Copy)]
 struct MapPiece {
     id: IdRef,
     whole: bool,
     empty: bool,
     zero_ref: bool,
+    gap: bool,
     minus: bool,
     start: u64,
     len: Option<u64>,
@@ -583,13 +586,13 @@ enum SegExt {
     Other(&'static str),
 }
 
-/// A Seq-id of a location (`for_each_loc_seq_id`): whether it is `whole`; whether its range is
-/// empty (`empty` location, an interval that ends before it starts, points without any point);
-/// whether it is an interval that ends before it starts (`zero_ref`: a sequence map reference of
-/// length zero); whether it is points without any point (no entry in `CHandleRangeMap`); its
-/// strand and its start and length (`None` for `whole`); for points with at least one point, the
-/// `points` of the `Packed-seqpnt` (its start and length are then those of the first point), of
-/// which `CSeqMap` makes one reference each.
+/// A Seq-id of a location, or a `null` or unset location (`for_each_loc_seq_id`): whether it is
+/// `whole`; whether its range is empty (`empty`, `null` or unset location, an interval that ends
+/// before it starts, points without any point); whether it is an interval that ends before it
+/// starts (`zero_ref`: a sequence map reference of length zero); whether it is points without
+/// any point (no entry in `CHandleRangeMap`); its strand and its start and length (`None` for
+/// `whole`); for points with at least one point, the `points` of the `Packed-seqpnt` (its start
+/// and length are then those of the first point), of which `CSeqMap` makes one reference each.
 #[derive(Clone, Copy)]
 struct LocSeg<'a> {
     whole: bool,
@@ -676,8 +679,8 @@ struct DynamicName {
 ///   length no walk kept (`kept`) that the TSE does not find, before the throw.
 /// - `x_GetSegSeqInfoViaCDS`: every Seq-id of the ext's locations, found or not
 ///   (`segseq_info_via_cds`), then its location walk.
-/// - The suffix's length walk: only a `whole` piece the TSE does not find, before the throw; the
-///   TSE's own lookups keep nothing (`length_walk`).
+/// - The suffix's gap walk: only a `whole` piece the TSE does not find, before the throw; the
+///   TSE's own lookups keep nothing (`gap_walk`).
 /// - The handles a title's own walks may make before it resolves a name: `Maybe` for that title
 ///   (`title_reach`).
 ///
@@ -974,15 +977,15 @@ impl TseFeatureIndex {
         let is_seg = ext_c == member::seq_ext::SEG.index();
         let is_ref = ext_c == member::seq_ext::REF.index();
         // The ext's locations, and for `delta` the literals between them (`None`, with their
-        // length).
-        let items: Vec<(Option<&Value>, u64)> = if is_seg {
+        // length and whether they are gaps).
+        let items: Vec<(Option<&Value>, u64, bool)> = if is_seg {
             as_list(ext_v)
                 .unwrap_or_default()
                 .iter()
-                .map(|l| (Some(l), 0))
+                .map(|l| (Some(l), 0, false))
                 .collect()
         } else if is_ref {
-            vec![(Some(ext_v), 0)]
+            vec![(Some(ext_v), 0, false)]
         } else if ext_c == member::seq_ext::DELTA.index() {
             as_list(ext_v)
                 .unwrap_or_default()
@@ -990,13 +993,13 @@ impl TseFeatureIndex {
                 .filter_map(as_choice)
                 .map(|(c, v)| {
                     if c == member::delta_seq::LOC.index() {
-                        (Some(v), 0)
+                        (Some(v), 0, false)
                     } else {
                         let len = match v.member(member::seq_literal::LENGTH.index()) {
                             Some(Value::Int(n)) => (*n).max(0) as u64,
                             _ => 0,
                         };
-                        (None, len)
+                        (None, len, literal_is_gap(v))
                     }
                 })
                 .collect()
@@ -1005,34 +1008,39 @@ impl TseFeatureIndex {
         };
         let mut map = Vec::new();
         let mut ids = Vec::new();
+        // Every Seq-id of the ext's locations, points without any point included.
+        let mut loc_ids = Vec::new();
         let mut texts = Vec::new();
         let interner = &mut self.interner;
-        for (loc, literal_len) in &items {
+        for &(loc, literal_len, literal_gap) in &items {
             let Some(loc) = loc else {
                 map.push(MapPiece {
                     id: NO_ID,
                     whole: false,
                     empty: true,
                     zero_ref: false,
+                    gap: literal_gap,
                     minus: false,
                     start: 0,
-                    len: Some(*literal_len),
+                    len: Some(literal_len),
                 });
                 continue;
             };
             for_each_loc_seq_id(loc, &mut |id, seg| {
-                let r = interner.intern(id);
+                let r = id.map_or(NO_ID, |id| interner.intern(id));
                 let piece = MapPiece {
                     id: r,
                     whole: seg.whole,
                     empty: seg.empty,
                     zero_ref: seg.zero_ref,
+                    gap: seg.empty && !seg.zero_ref,
                     minus: seg.minus,
                     start: seg.start,
                     len: seg.len,
                 };
                 match seg.points {
-                    // `CSeqMap` makes a reference of length 1 for each point of points.
+                    // `CSeqMap` makes a reference of length 1 for each point of points, and no
+                    // segment of points without any point.
                     // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1328-1336
                     Some(points) => {
                         for_each_packed_point(points, |pt| {
@@ -1042,8 +1050,13 @@ impl TseFeatureIndex {
                             });
                         });
                     }
+                    None if seg.no_points => {}
                     None => map.push(piece),
                 }
+                let Some(id) = id else {
+                    return;
+                };
+                loc_ids.push(r);
                 if !seg.no_points {
                     ids.push(r);
                     if let Some(text) = unpacked_accession(id) {
@@ -1052,10 +1065,11 @@ impl TseFeatureIndex {
                 }
             });
         }
-        // `CSeq_loc::GetId`: one Seq-id for the whole reference, `empty` pieces too.
-        // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3550-3553
+        // `CSeq_loc::GetId`: one Seq-id for the whole reference, of `empty` parts and points
+        // without any point too; `null` and unset parts have none.
+        // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3590
         if is_ref && repr == seq_repr::REF {
-            let mut refs = map.iter().map(|p| p.id);
+            let mut refs = loc_ids.iter().copied();
             if let Some(first) = refs.next() {
                 if refs.all(|r| r == first) {
                     self.ref_ids.insert(bio_idx, first);
@@ -1083,7 +1097,7 @@ impl TseFeatureIndex {
         if is_seg {
             let pieces: Vec<LocPiece> = items
                 .iter()
-                .filter_map(|(loc, _)| *loc)
+                .filter_map(|(loc, _, _)| *loc)
                 .flat_map(|loc| extract_loc(loc, &mut self.interner).pieces)
                 .collect();
             if !pieces.is_empty() {
@@ -1258,7 +1272,7 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:820-830
     fn note_indexed_ids(&mut self, loc: &Value) {
         for_each_loc_seq_id(loc, &mut |id, seg| {
-            if !seg.empty {
+            if let Some(id) = id.filter(|_| !seg.empty) {
                 self.feature_text_ids.extend(unpacked_accession(id));
             }
         });
@@ -3854,15 +3868,21 @@ fn loc_map_throw(loc: &Value) -> Option<MapThrow> {
     None
 }
 
-/// Calls `f` with every Seq-id of the `Seq-loc` `loc`, in order (`LocSeg`). The annotation
-/// index and `CHandleRangeMap::AddLocation` give an empty range to an `empty` location and an
-/// interval that ends before it starts, and no entry to points without any point; `CSeqMap`
-/// makes the first a zero gap and the second a reference of length zero, which its iterator
-/// does not step over (`walk_map` refuses a walk that comes to one).
+/// Calls `f` with every Seq-id of the `Seq-loc` `loc`, in order (`LocSeg`), and with `None` for
+/// a `null` or unset location (inside `mix` and `equiv` too), which has no Seq-id. The
+/// annotation index and `CHandleRangeMap::AddLocation` give an empty range to an `empty`
+/// location and an interval that ends before it starts, and no entry to points without any
+/// point; `CSeqMap` makes an `empty`, `null` or unset location a gap of length zero, an
+/// interval that ends before it starts a reference of length zero, which its iterator does not
+/// step over (`walk_map` refuses a walk that comes to one), and no segment of points without
+/// any point.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-170
-/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1286-1306,1383-1387
-fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, LocSeg<'a>)) {
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1286-1306,1328-1336,1380-1387
+fn for_each_loc_seq_id<'a>(
+    loc: &'a Value,
+    f: &mut impl FnMut(Option<&'a ParsedSeqId>, LocSeg<'a>),
+) {
     let int_of = |v: &Value, idx: usize| match v.member(idx) {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
@@ -3870,14 +3890,28 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
     let minus_of = |v: &Value, idx: usize| matches!(v.member(idx), Some(Value::Enum(2 | 4)));
     let mut stack = vec![loc];
     while let Some(loc) = stack.pop() {
-        let Some((c, inner)) = as_choice(loc) else {
+        let Some((c, inner)) = as_choice(loc).filter(|(c, _)| *c != member::seq_loc::NULL.index())
+        else {
+            f(
+                None,
+                LocSeg {
+                    whole: false,
+                    empty: true,
+                    zero_ref: false,
+                    no_points: false,
+                    minus: false,
+                    start: 0,
+                    len: Some(0),
+                    points: None,
+                },
+            );
             continue;
         };
         if c == member::seq_loc::WHOLE.index() || c == member::seq_loc::EMPTY.index() {
             if let Value::SeqId(sid) = inner {
                 let empty = c == member::seq_loc::EMPTY.index();
                 f(
-                    sid,
+                    Some(sid),
                     LocSeg {
                         whole: !empty,
                         empty,
@@ -3897,7 +3931,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                 let from = int_of(iv, member::seq_interval::FROM.index()).unwrap_or(0);
                 let to = int_of(iv, member::seq_interval::TO.index()).unwrap_or(0);
                 f(
-                    sid,
+                    Some(sid),
                     LocSeg {
                         whole: false,
                         empty: to < from,
@@ -3929,7 +3963,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
             for pt in points {
                 if let Some(Value::SeqId(sid)) = pt.member(member::seq_point::ID.index()) {
                     f(
-                        sid,
+                        Some(sid),
                         LocSeg {
                             whole: false,
                             empty: false,
@@ -3955,7 +3989,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     })
                 });
                 f(
-                    sid,
+                    Some(sid),
                     LocSeg {
                         whole: false,
                         empty: count == 0,
@@ -4247,51 +4281,25 @@ fn advance_strand_state(strand: &mut i32, strand_set: &mut bool, istrand: i32) -
     true
 }
 
-/// Counts `CSeqMap::eSeqGap` segments in `Seq-inst` (`CSeqMap_CI` with `fFindGap`).
+/// Counts `CSeqMap::eSeqGap` segments (`CSeqMap_CI` with `fFindGap`) in the map of a `Seq-inst`
+/// that LOSAT keeps no pieces of (`record_bioseq`): one from its data, a `map` ext, or its repr
+/// and length. A `seg`, `ref` or `delta` ext gives its pieces, which the suffix's walk counts
+/// (`gap_walk`), so one without any piece has no gap.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:219-292,1359-1435
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:219-292
 fn count_seq_map_gaps(inst: &Value, repr: i32, length: u64) -> u32 {
     if let Some(sd) = inst.member(member::seq_inst::SEQ_DATA.index()) {
-        return u32::from(
-            matches!(as_choice(sd), Some((c, _)) if c == member::seq_data::GAP.index()),
-        );
+        return u32::from(is_gap_data(sd));
     }
-    if let Some((ec, ev)) = inst
+    if let Some((ec, _)) = inst
         .member(member::seq_inst::EXT.index())
         .and_then(as_choice)
     {
-        if ec == member::seq_ext::DELTA.index() {
-            let mut gaps = 0u32;
-            if let Some(items) = as_list(ev) {
-                for item in items {
-                    let Some((dc, dv)) = as_choice(item) else {
-                        continue;
-                    };
-                    if dc == member::delta_seq::LITERAL.index() {
-                        let is_gap = match dv.member(member::seq_literal::SEQ_DATA.index()) {
-                            None => true,
-                            Some(sd) => {
-                                matches!(as_choice(sd), Some((c, _)) if c == member::seq_data::GAP.index())
-                            }
-                        };
-                        if is_gap {
-                            gaps = gaps.saturating_add(1);
-                        }
-                    } else if dc == member::delta_seq::LOC.index() {
-                        gaps = gaps.saturating_add(count_loc_gaps(dv));
-                    }
-                }
-            }
-            return gaps;
-        }
-        if ec == member::seq_ext::SEG.index() {
-            let mut gaps = 0u32;
-            if let Some(items) = as_list(ev) {
-                for loc in items {
-                    gaps = gaps.saturating_add(count_loc_gaps(loc));
-                }
-            }
-            return gaps;
+        if ec == member::seq_ext::DELTA.index()
+            || ec == member::seq_ext::SEG.index()
+            || ec == member::seq_ext::REF.index()
+        {
+            return 0;
         }
         if ec == member::seq_ext::MAP.index() {
             return 1;
@@ -4303,25 +4311,17 @@ fn count_seq_map_gaps(inst: &Value, repr: i32, length: u64) -> u32 {
     0
 }
 
-fn count_loc_gaps(loc: &Value) -> u32 {
-    let mut gaps = 0u32;
-    let mut stack = vec![loc];
-    while let Some(cur) = stack.pop() {
-        let Some((c, v)) = as_choice(cur) else {
-            gaps = gaps.saturating_add(1);
-            continue;
-        };
-        if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
-            gaps = gaps.saturating_add(1);
-        } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
-            if let Some(items) = as_list(v) {
-                for item in items {
-                    stack.push(item);
-                }
-            }
-        }
-    }
-    gaps
+/// Whether the `Seq-data` `sd` is a gap (`CSeqMap` makes a gap of it).
+fn is_gap_data(sd: &Value) -> bool {
+    matches!(as_choice(sd), Some((c, _)) if c == member::seq_data::GAP.index())
+}
+
+/// Whether `CSeqMap` makes the `Seq-literal` `lit` a gap: it has no data or gap data.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1359-1377
+fn literal_is_gap(lit: &Value) -> bool {
+    lit.member(member::seq_literal::SEQ_DATA.index())
+        .is_none_or(is_gap_data)
 }
 
 /// Extracts the last restriction enzyme string from `Seq-inst.ext.map` (`x_SetFlags` lines 1152-1168).
@@ -4800,6 +4800,12 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
+        // Each Seq-id's range combines its pieces' ranges (`None`: `whole`) as `CRange` does: an
+        // empty one (an interval that ends before it starts) adds nothing, and only empty ones
+        // give the empty range, which starts past every length (`walk_map`).
+        // NCBI reference (598d8ae6): c++/include/util/range.hpp:147-150,288-297,344-357
+        // NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:329-347
+        const EMPTY: (u64, u64) = (u64::MAX, u64::MAX);
         let mut groups: Vec<(IdRef, Option<(u64, u64)>)> = Vec::new();
         for p in pieces {
             let Some(r) = p.id else {
@@ -4809,10 +4815,16 @@ impl BioseqFeatureView<'_> {
                 index.note_made(r);
                 scope.keep(r);
             }
-            let range = (!p.is_whole).then_some((p.from, p.to_open));
+            let range = match (p.is_whole, p.to_open <= p.from) {
+                (true, _) => None,
+                (false, true) => Some(EMPTY),
+                (false, false) => Some((p.from, p.to_open)),
+            };
             match groups.iter_mut().find(|g| g.0 == r) {
                 Some(g) => {
                     g.1 = match (g.1, range) {
+                        (Some(a), Some(EMPTY)) => Some(a),
+                        (Some(EMPTY), b) => b,
                         (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
                         _ => None,
                     }
@@ -4866,30 +4878,50 @@ impl BioseqFeatureView<'_> {
         unmapped
     }
 
-    /// The walk of `x_SetSuffix` (`CSeqMap_CI` with `fFindGap`, no deeper level): the length of
-    /// each `whole` piece in order (`segment_length`), whose throw nothing catches.
+    /// The walk of `x_SetSuffix` (`CSeqMap_CI` with `fFindGap`, no deeper level) on the title's
+    /// Bioseq: the number of its map's gaps before the map's length (`map_length`), or `None`
+    /// for a map without pieces (`seq_map`) or after a throw, which nothing catches. It resolves
+    /// the pieces' lengths in order (`segment_length`) up to the first piece at or past the
+    /// length, onto which it steps (`step_onto`), and counts each gap it passes but those of
+    /// length zero at the map's start. On a map of length zero it stands on the piece there
+    /// (`walk_past_length`) and counts none.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2903-2911,3029-3039
-    fn length_walk(&self) {
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,724-730
+    /// NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:403-438
+    fn gap_walk(&self) -> Option<u32> {
         if self.thrown.borrow().is_some() {
-            return;
+            return None;
         }
-        let pieces = match self.seq_map(self.bio_idx as u32) {
-            Ok(Some(pieces)) => pieces,
-            Ok(None) => return,
-            Err(t) => {
-                self.throw(t);
-                return;
+        let bio = self.bio_idx as u32;
+        let counted = self.seq_map(bio).and_then(|pieces| {
+            let Some(pieces) = pieces else {
+                return Ok(None);
+            };
+            let len = self.map_length(bio, pieces)?;
+            if len == 0 {
+                self.walk_past_length(bio, pieces, len, |p| p.gap)?;
+                return Ok(Some(0));
             }
-        };
-        for (i, &p) in pieces.iter().enumerate() {
-            if p.len.is_none() {
-                if let Err(t) = self.segment_length(self.bio_idx as u32, i, p) {
-                    self.throw(t);
-                    return;
+            let (mut at, mut gaps) = (0u64, 0u32);
+            for (i, &p) in pieces.iter().enumerate() {
+                if at >= len {
+                    self.step_onto(bio, i, p)?;
+                    break;
                 }
+                let plen = self.segment_length(bio, i, p)?;
+                if p.gap && (at > 0 || plen > 0) {
+                    gaps = gaps.saturating_add(1);
+                }
+                at = at.saturating_add(plen);
             }
-        }
+            Ok(Some(gaps))
+        });
+        counted.unwrap_or_else(|t| {
+            self.throw(t);
+            None
+        })
     }
 
     /// `CSeqdesc_CI` on a `ref` Bioseq resolves its reference with the scope when the title
@@ -4928,8 +4960,8 @@ impl BioseqFeatureView<'_> {
 }
 
 impl DeflineFeatures for BioseqFeatureView<'_> {
-    fn suffix_length_walk(&self) {
-        self.length_walk();
+    fn suffix_map_walk(&self) -> Option<u32> {
+        self.gap_walk()
     }
 
     fn has_biosrc_clone_feature(&self) -> bool {

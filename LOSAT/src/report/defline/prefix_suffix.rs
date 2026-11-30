@@ -130,7 +130,8 @@ pub(super) fn set_prefix(
     b""
 }
 
-/// `CDeflineGenerator::x_SetSuffix`.
+/// `CDeflineGenerator::x_SetSuffix`, with the number of gaps its walk of the sequence map finds
+/// (`gaps`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2869-3047
 pub(super) fn set_suffix(
@@ -138,6 +139,7 @@ pub(super) fn set_suffix(
     main_title: &[u8],
     organelle: &[u8],
     append_complete: bool,
+    gaps: u32,
 ) -> Vec<u8> {
     let mut kind = Vec::new();
     let mut study: &[u8] = b"";
@@ -163,7 +165,7 @@ pub(super) fn set_suffix(
                 ""
             };
             if inp.is_delta {
-                let pieces = inp.delta_gap_count.saturating_add(1);
+                let pieces = gaps.saturating_add(1);
                 if pieces != 1 {
                     kind.extend_from_slice(format!(", {pieces} {un}ordered pieces").as_bytes());
                 }
@@ -273,8 +275,8 @@ pub(super) fn set_suffix(
         }
     }
 
-    if inp.unordered && inp.is_delta && inp.delta_gap_count > 0 {
-        let pieces = inp.delta_gap_count.saturating_add(1);
+    if inp.unordered && inp.is_delta && gaps > 0 {
+        let pieces = gaps.saturating_add(1);
         kind.extend_from_slice(format!(", {pieces} unordered pieces").as_bytes());
     }
 

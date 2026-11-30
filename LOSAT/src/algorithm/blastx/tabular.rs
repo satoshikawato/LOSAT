@@ -643,6 +643,13 @@ pub(super) fn write_blastx_tabular(
                         .as_ref()
                         .zip(table_rows.last_found())
                         .map(|(values, kept)| values.subject(names, -1, kept));
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
+                    // Whether each row's read of the subject's definition line posts
+                    // (`TabularWriter::title_posts`): the gate is the subject's, taken once for
+                    // its rows.
+                    let row_title_posts = title_decodes.filter(|&titles| {
+                        table.title_posts(&tabular_subject, Some(titles), list.oid as u32)
+                    });
                     for hsp in shown_hsps() {
                         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
                         // A row that reads the subject (`TabularSpec::subject_fetch`, by the
@@ -672,13 +679,10 @@ pub(super) fn write_blastx_tabular(
                                 }
                             }));
                         }
-                        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
                         // The row's read of the subject's definition line posts for the bytes of
                         // its title that NCBI replaces (`TitleDecodes::write_read`), before the
                         // texts of the row's lookups.
-                        if let Some(titles) = title_decodes.filter(|&titles| {
-                            table.title_posts(&tabular_subject, Some(titles), list.oid as u32)
-                        }) {
+                        if let Some(titles) = row_title_posts {
                             titles.write_read(list.oid as u32, &mut *writer, &mut *stderr)?;
                         }
                         // The texts of the row's lookups of the taxonomy database

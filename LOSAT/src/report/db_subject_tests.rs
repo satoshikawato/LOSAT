@@ -3237,9 +3237,9 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
 // The description line of a sequence whose Bioseq the scope does not get prints, with
-// `-show_gis`, a GI that NCBI never sets; a description id longer than 65 bytes pads the line
-// without end. Both are refused only for a sequence whose line a report prints (the first
-// `-num_descriptions`; review 1 of line RG-KB item 12, R1).
+// `-show_gis`, a GI that NCBI reads from memory it never initialises; a description id longer
+// than 65 bytes pads the line without end. Both are refused only for a sequence whose line a
+// report prints (the first `-num_descriptions`; review 1 of line RG-KB item 12, R1).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{
@@ -3251,8 +3251,8 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
         None
     );
     let unserved = unserved.showing_gis(true);
-    assert!(description_line_refusal(&unserved, HitLoad::Loaded, true)
-        .unwrap()
+    let unset_gi = description_line_refusal(&unserved, HitLoad::Loaded, true).unwrap();
+    assert!(unset_gi
         .contains("prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises"));
     let long = lines(vec![vec![ParsedSeqId::Local(ObjectId::Str(
         "x".repeat(70).into_bytes(),
@@ -3281,7 +3281,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
     assert!(refuse(vec![0]).is_ok());
     assert!(refuse(vec![]).is_ok());
     let error = refuse(vec![0, 1]).unwrap_err().to_string();
-    assert!(error.contains("never sets"), "{error}");
+    assert!(error.contains(&unset_gi), "{error}");
     // The `-subject` records whose ids `-parse_deflines` read, by subject index: the same rule
     // (review 2 of line RG-KB item 12, N2; `-num_descriptions 0` prints no line).
     let records = vec![None, Some(std::sync::Arc::new(long))];

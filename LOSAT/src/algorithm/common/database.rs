@@ -4224,11 +4224,11 @@ pub(crate) fn check_shown_parsed_subject(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1580-1588
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:394-402
-/// The refusal of a description line whose `-show_gis` GI NCBI never sets
-/// (`ParsedSubject::description_gi_unset`, `description_line_refusal`): the allocation of the
-/// description info (`CShowBlastDefline::x_GetDeflineInfo`) leaves the GI uninitialised, and an
-/// empty Bioseq handle returns before it is set (valgrind memcheck of NCBI BLAST+ 2.17.0: a
-/// conditional jump on that heap value, line RG-F3 5A2-6).
+/// The refusal of a description line whose `-show_gis` GI NCBI reads from memory it never
+/// initialises (`ParsedSubject::description_gi_unset`, `description_line_refusal`): the
+/// allocation of the description info (`CShowBlastDefline::x_GetDeflineInfo`) leaves the GI
+/// uninitialised, and an empty Bioseq handle returns before it is set (valgrind memcheck of NCBI
+/// BLAST+ 2.17.0: a conditional jump on that heap value, line RG-F3 5A2-6).
 const UNSET_DESCRIPTION_GI: &str = "has a Seq-align id by which NCBI BLAST+'s scope gets no Bioseq, whose outfmt 0 to 4 description line with -show_gis prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises (a different number, or none, from run to run)";
 
 /// [`check_shown_parsed_subject`] of a subject whose load in the pairwise reports is `load`
@@ -4259,9 +4259,10 @@ pub(crate) fn check_pairwise_parsed(
 /// load throws or whose Bioseq the scope does not get, `thrown_description`: NCBI's unsigned
 /// length wraps and NCBI BLAST+ 2.17.0 pads the line with spaces without end; probe of the ID2a
 /// review, `tests/db_search/ids/refuse.faa`), and the `-show_gis` GI of a subject whose Bioseq the
-/// scope does not get, which NCBI never sets (`ParsedSubject::description_gi_unset`). The title of
-/// a Bioseq that NCBI's data loader makes of another definition line than the Seq-align id's is
-/// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2).
+/// scope does not get, which NCBI reads from memory it never initialises
+/// (`ParsedSubject::description_gi_unset`). The title of a Bioseq that NCBI's data loader makes of
+/// another definition line than the Seq-align id's is that line's, as LOSAT writes it
+/// (`ParsedSubject::target`, line RG-KB item 12 review 2).
 pub(crate) fn description_line_refusal(
     subject: &crate::report::db_subject::ParsedSubject,
     load: crate::report::db_subject::HitLoad,

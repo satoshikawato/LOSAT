@@ -307,10 +307,7 @@ impl ArchiveBatch<'_> {
                         )?;
                     }
                     (
-                        seqalign::SeqalignSubjects::Database {
-                            reported: &reported,
-                            title: &pairwise.definition,
-                        },
+                        seqalign::SeqalignSubjects::database(&reported, &pairwise.definition),
                         reported.records(),
                     )
                 }

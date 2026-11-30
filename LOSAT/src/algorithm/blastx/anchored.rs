@@ -107,9 +107,9 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
         match self.names {
-            SeqalignSubjects::Database { reported, .. } => database_label(
-                reported.parsed_subject(s_idx as usize),
-                reported.oid(s_idx as usize),
+            SeqalignSubjects::Database { oids, .. } => database_label(
+                self.names.parsed_subject(s_idx as usize),
+                oids[s_idx as usize],
                 out,
             ),
             SeqalignSubjects::Records => {

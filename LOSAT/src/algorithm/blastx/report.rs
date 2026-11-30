@@ -334,10 +334,7 @@ impl<'a> ShownSubjects<'a> {
             ShownSubjects::Fasta { .. } => super::seqalign::SeqalignSubjects::Records,
             ShownSubjects::Database {
                 pairwise, reported, ..
-            } => super::seqalign::SeqalignSubjects::Database {
-                reported,
-                title: &pairwise.definition,
-            },
+            } => super::seqalign::SeqalignSubjects::database(reported, &pairwise.definition),
         }
     }
 

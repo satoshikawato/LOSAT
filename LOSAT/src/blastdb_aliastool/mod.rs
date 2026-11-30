@@ -11,7 +11,7 @@
 
 mod work;
 
-pub(crate) use work::{aggregate_names, converted_gi_list};
+pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
 
 use std::ffi::OsString;
 

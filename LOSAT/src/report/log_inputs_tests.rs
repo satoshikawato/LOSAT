@@ -749,12 +749,18 @@ fn tools_refuse_the_database_files_that_they_read() {
     };
     let assert_refused = |program: &str, argv: &[OsString], names: &[&str]| {
         for name in names {
-            assert!(refused(program, argv, &dir.join(name)), "{program} {name}");
+            assert!(
+                refused(program, argv, &dir.join(name)),
+                "{program} {name} {argv:?}"
+            );
         }
     };
     let assert_allowed = |program: &str, argv: &[OsString], names: &[&str]| {
         for name in names {
-            assert!(!refused(program, argv, &dir.join(name)), "{program} {name}");
+            assert!(
+                !refused(program, argv, &dir.join(name)),
+                "{program} {name} {argv:?}"
+            );
         }
     };
     let sequences = ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"];
@@ -912,20 +918,128 @@ fn tools_refuse_the_database_files_that_they_read() {
     std::fs::write(&ids, "x\n").unwrap();
     for option in ["-seqidlist", "-taxidlist"] {
         let id_list = [option, ids.to_str().unwrap()];
-        for argv in [
-            aliastool("-dblist_file", &list, &[&made_out[..], &id_list].concat()),
-            aliastool("-dblist", &nucl, &[&made_out[..], &id_list].concat()),
-        ] {
+        let listed_ids = aliastool("-dblist_file", &list, &[&made_out[..], &id_list].concat());
+        let named_ids = aliastool("-dblist", &nucl, &[&made_out[..], &id_list].concat());
+        for argv in [&listed_ids, &named_ids] {
             assert_allowed(
                 "blastdb_aliastool",
-                &argv,
+                argv,
                 &["ids.txt", "v.nsi", "v.nsd", "v.nsq"],
             );
-            assert_refused("blastdb_aliastool", &argv, &["made.nal", "v.nin"]);
+            assert_refused("blastdb_aliastool", argv, &["v.nin"]);
         }
+        assert_refused("blastdb_aliastool", &listed_ids, &["made.nal"]);
+        // `-dblist` is opened first, and `m` does not open here: the run stops before it writes
+        // the alias file.
+        assert_allowed("blastdb_aliastool", &named_ids, &["made.nal"]);
         let restricted = aliastool("-db", &nucl, &[&made_out[..], &id_list].concat());
         assert_refused("blastdb_aliastool", &restricted, &["ids.txt"]);
     }
+    // Review r5 M2: the other modes of the run make an alias file too. (a) `-db` with a list: the
+    // new alias file names `-db` and the list, the text GI list converted first.
+    let gis = dir.join("g.txt");
+    std::fs::write(&gis, "1001\n").unwrap();
+    let limited = aliastool(
+        "-db",
+        &dir.join("v"),
+        &[&made_out[..], &["-gilist", gis.to_str().unwrap()]].concat(),
+    );
+    assert_refused(
+        "blastdb_aliastool",
+        &limited,
+        &["made.nal", "made.n.gil", "v.nin", "g.txt"],
+    );
+    // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then
+    // read as one database; the alias file is written after.
+    write_volume_files(&dir, "x.00", &["nin", "nhr", "nsq"]);
+    let x_out = dir.join("x");
+    let volumes = |count: &str| -> Vec<OsString> {
+        let x = x_out.to_str().unwrap();
+        let words = [
+            "-num_volumes",
+            count,
+            "-out",
+            x,
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+        ];
+        words.iter().map(OsString::from).collect()
+    };
+    assert_refused("blastdb_aliastool", &volumes("1"), &["x.00.nin"]);
+    assert_allowed("blastdb_aliastool", &volumes("1"), &["x.nal"]);
+    // A volume that opens (a protein one here) is read as a database.
+    for ext in ["pin", "phr", "psq"] {
+        let from = idlist_fixtures().join(format!("g4.{ext}"));
+        std::fs::copy(from, dir.join(format!("y.00.{ext}"))).unwrap();
+    }
+    let y_out = dir.join("y");
+    let y = y_out.to_str().unwrap();
+    let protein_volume: Vec<OsString> = [
+        "-num_volumes",
+        "1",
+        "-out",
+        y,
+        "-dbtype",
+        "prot",
+        "-title",
+        "t",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    assert_refused(
+        "blastdb_aliastool",
+        &protein_volume,
+        &["y.00.pin", "y.00.phr", "y.00.psq"],
+    );
+    assert_allowed("blastdb_aliastool", &protein_volume, &["y.pal"]);
+    assert_refused(
+        "blastdb_aliastool",
+        &volumes("2"),
+        &["x.00.nin", "x.01.nin"],
+    );
+    assert_allowed("blastdb_aliastool", &volumes("2"), &["x.00.nsq", "x.nal"]);
+    // (c) `-oid_masks`: the input database is opened, then the new alias file that names it.
+    let masked = aliastool(
+        "-db",
+        &dir.join("v"),
+        &[&made_out[..], &["-oid_masks", "0"]].concat(),
+    );
+    assert_refused("blastdb_aliastool", &masked, &["made.nal", "v.nin"]);
+    // `-dblist` or `-num_volumes` comes first: `-db` is not read then; nor without a list.
+    let unread = dir.join("u");
+    let unread_db = [&made_out[..], &["-db", unread.to_str().unwrap()]].concat();
+    write_volume_files(&dir, "u", &["nin", "nhr", "nsq"]);
+    let gilist = ["-gilist", gis.to_str().unwrap()];
+    for argv in [
+        aliastool("-dblist_file", &list, &[&unread_db[..], &gilist].concat()),
+        [
+            &volumes("1")[..],
+            &aliastool("-db", &dir.join("u"), &gilist),
+        ]
+        .concat(),
+        aliastool("-dblist_file", &list, &unread_db),
+    ] {
+        assert_allowed("blastdb_aliastool", &argv, &["u.nin"]);
+    }
+    // Review r5 L3: the GI list that the new alias file of `-dblist` names, converted from text.
+    let g4_list = aliastool(
+        "-dblist",
+        &idlist_fixtures().join("g4"),
+        &[
+            "-out",
+            made_here.to_str().unwrap(),
+            "-title",
+            "t",
+            "-dbtype",
+            "prot",
+            "-gilist",
+            gis.to_str().unwrap(),
+        ],
+    );
+    assert_refused("blastdb_aliastool", &g4_list, &["made.p.gil", "made.pal"]);
     write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
     let spaced = dir.join("s p");
     std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();

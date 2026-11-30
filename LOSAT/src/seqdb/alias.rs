@@ -538,6 +538,16 @@ impl SearchPath {
     pub(crate) fn resolve_db(&self, dbname: &[u8], seqtype: SeqType) -> Option<Vec<u8>> {
         self.find(dbname, Some(seqtype))
     }
+
+    /// [`Self::resolve_db`], recording each path that it checks into `record` (once each).
+    pub(crate) fn resolve_db_recording(
+        &self,
+        dbname: &[u8],
+        seqtype: SeqType,
+        record: &mut Vec<Vec<u8>>,
+    ) -> Option<Vec<u8>> {
+        self.find_recording(dbname, Some(seqtype), Some(record), None)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
@@ -675,36 +685,51 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
 // (`writedb::alias_file::create_alias_file`), before the file is there. The run writes the file
 // into the folder of its name and then opens its name on the search path, whose first folder is
 // the current one: the resolution then finds and reads the new file.
-/// An alias file that a run writes before it opens its database: the resolution finds it, and
-/// reads `bytes` from it, wherever it looks for that file (`resolve_in_recording`).
+/// The alias files that a run writes before it opens its database: the resolution finds each,
+/// and reads its bytes from it, wherever it looks for that file (`resolve_in_recording`).
 pub(crate) struct WrittenAlias<'a> {
-    /// The file's path with its folder normalised (`written_identity`).
-    identity: Vec<u8>,
-    /// What the run writes into the file.
-    bytes: &'a [u8],
+    /// Each file's path with its folder normalised (`written_identity`), and what the run writes
+    /// into it.
+    files: Vec<(Vec<u8>, &'a [u8])>,
 }
 
 impl<'a> WrittenAlias<'a> {
     /// The alias file `path` (relative to the current folder of `search`, as the run names it)
-    /// holding `bytes`: `None` when the run's write fails there (its folder is not a folder, or
-    /// the name is one), and its reading finds what is on the disk.
+    /// holding `bytes` ([`Self::of_files`]).
     pub(crate) fn new(path: &[u8], bytes: &'a [u8], search: &SearchPath) -> Option<Self> {
-        let joined = combine_path(&search.cwd, &fix_delimiters(path));
-        let at = path_of_bytes(&joined);
-        if !at.parent().is_some_and(Path::is_dir) || at.is_dir() {
-            return None;
-        }
-        Some(Self {
-            identity: written_identity(path, search),
-            bytes,
-        })
+        Self::of_files(&[(path, bytes)], search)
     }
 
-    /// Whether `path` names this file.
-    fn is(&self, path: &Path, search: &SearchPath) -> bool {
+    /// The alias files `files` (paths relative to the current folder of `search`, as the run
+    /// names them, and their bytes): one whose write fails there (its folder is not a folder, or
+    /// the name is one) is left out, and its reading finds what is on the disk. `None`: none.
+    pub(crate) fn of_files(files: &[(&[u8], &'a [u8])], search: &SearchPath) -> Option<Self> {
+        let files: Vec<(Vec<u8>, &'a [u8])> = files
+            .iter()
+            .filter(|(path, _)| {
+                let at = path_of_bytes(&combine_path(&search.cwd, &fix_delimiters(path)));
+                at.parent().is_some_and(Path::is_dir) && !at.is_dir()
+            })
+            .map(|&(path, bytes)| (written_identity(path, search), bytes))
+            .collect();
+        (!files.is_empty()).then_some(Self { files })
+    }
+
+    /// What the run writes into the file `path`: `None` when it is none of these files.
+    fn bytes_of(&self, path: &Path, search: &SearchPath) -> Option<&'a [u8]> {
         let path = path_bytes(path);
-        base_name(&path) == base_name(&self.identity)
-            && written_identity(&path, search) == self.identity
+        self.files
+            .iter()
+            .find(|(identity, _)| {
+                base_name(&path) == base_name(identity)
+                    && written_identity(&path, search) == *identity
+            })
+            .map(|&(_, bytes)| bytes)
+    }
+
+    /// Whether `path` names one of these files.
+    fn is(&self, path: &Path, search: &SearchPath) -> bool {
+        self.bytes_of(path, search).is_some()
     }
 }
 
@@ -872,8 +897,9 @@ impl Resolver<'_, '_> {
         // NCBI maps the alias file (`CSeqDBFileMemMap` made from `m_Atlas` and `path.GetPathS()`,
         // seqdbalias.cpp:662-667); a file that cannot be opened gives the
         // errors of `DbFile::open`.
-        let bytes = match self.written.filter(|_| self.is_written(&path)) {
-            Some(file) => file.bytes.to_vec(),
+        let written = self.written.zip(self.search);
+        let bytes = match written.and_then(|(file, search)| file.bytes_of(&path, search)) {
+            Some(bytes) => bytes.to_vec(),
             None => DbFile::open(&path)
                 .and_then(|file| file.read_all())
                 .map_err(|error| self.display_error(error))?,

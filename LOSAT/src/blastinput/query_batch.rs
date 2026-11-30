@@ -739,7 +739,16 @@ pub(crate) struct GeneratedQueries<'a> {
     /// that `BatchQueries`, which holds this or a reference, stays small.
     scope: std::cell::OnceCell<Box<crate::seqid::relation::QueryIndex>>,
     later: Option<std::ops::Range<usize>>,
+    /// The records of `make`'s scope by its numbers, and whether they are proteins, where the
+    /// caller writes a found query's Bioseq (`with_records`, line RG item X7-2b).
+    records: Option<FoundRecords<'a>>,
 }
+
+/// `GeneratedQueries::with_records`: the record of each number of the batch's scope.
+type FoundRecords<'a> = (
+    &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+    bool,
+);
 
 impl<'a> GeneratedQueries<'a> {
     pub(crate) fn new(
@@ -750,6 +759,36 @@ impl<'a> GeneratedQueries<'a> {
             make,
             scope: std::cell::OnceCell::new(),
             later,
+            records: None,
+        }
+    }
+
+    /// These queries with `records(item)`, the record of each number `item` of `make`'s scope (a
+    /// protein where `protein`): the found query's Bioseq is then noted with each sequence that
+    /// the scope finds (`report::query_bioseq::note_generated_find`), whose reports write it.
+    // BLASTP's checks give the records from the next commit of X7-2b on.
+    #[allow(dead_code)]
+    pub(crate) fn with_records(
+        self,
+        records: &'a dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>>,
+        protein: bool,
+    ) -> Self {
+        Self {
+            records: Some((records, protein)),
+            ..self
+        }
+    }
+
+    /// The record of the query that the scope finds for `subject` (`finds`) and whether it is a
+    /// protein, where the caller gave the records (`with_records`).
+    pub(crate) fn found_record(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<(crate::report::query_bioseq::QueryRecordRef<'a>, bool)> {
+        let (records, protein) = self.records?;
+        match self.scope().found(subject.reported_keys())? {
+            crate::seqid::relation::Found::Query { item, .. } => Some((records(item)?, protein)),
+            _ => None,
         }
     }
 

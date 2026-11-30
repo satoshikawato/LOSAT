@@ -32,9 +32,11 @@ fn records<'a>(
         records
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
-                believed,
+                believed: Some(believed),
+                local_id: "",
                 title,
                 length: *length,
+                letters: &[],
             })
     }
 }
@@ -1066,4 +1068,126 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         search_reads: SearchReads::Deltablast,
     };
     assert!(delta_rounds.needs_found_letters(1));
+}
+
+/// Line RG item X7-2b (decision XT-X7-2c): a sequence that a batch's scope finds by a generated
+/// id, where the caller gives the batch's records (`GeneratedQueries::with_records`), is noted
+/// with the found query's Bioseq: its local id as `sseqid`, `sacc` and `saccver`, the title's first
+/// word as its one line (`sallseqid`, NCBI's `s_ReplaceLocalId`; probe `bp.qid.f6c`: `Query_1`,
+/// `pq`), the record's length and its letters as the Bioseq holds them (upper case), one Bioseq
+/// per found query shared by its pairs; a record without a title shows its local id there.
+#[test]
+fn a_generated_id_find_carries_the_found_querys_bioseq() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    let make = || index_of_generated_ids(["Query_1", "Query_2"]);
+    let titled = [("Query_1", &b"pq some protein"[..]), ("Query_2", &b""[..])];
+    let records = |item: usize| {
+        titled.get(item).map(|&(local_id, title)| QueryRecordRef {
+            believed: None,
+            local_id,
+            title,
+            length: 5,
+            letters: b"mkLvA",
+        })
+    };
+    let batch = GeneratedQueries::new(&make, None).with_records(&records, true);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|query_1"),
+        (0, 7),
+        &batch
+    ));
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (1, 8),
+        &batch
+    ));
+    let found = seen.of(0, 7).expect("noted with its Bioseq");
+    assert_eq!(
+        found.tabular_ids(),
+        &[
+            b"Query_1".to_vec(),
+            b"Query_1".to_vec(),
+            b"Query_1".to_vec()
+        ]
+    );
+    assert_eq!(found.gi(), 0);
+    assert_eq!(found.all_ids()[0].id, b"pq");
+    assert_eq!(found.length(), 5);
+    assert_eq!(&**found.letters(), b"MKLVA");
+    assert!(std::ptr::eq(found, seen.of(1, 8).unwrap()));
+    assert!(seen.scope_finds([0], 7).every && seen.scope_finds([0], 7).generated);
+    // A record without a title: no line of its own (the writer shows the local id).
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_2"),
+        (0, 9),
+        &batch
+    ));
+    assert!(seen.of(0, 9).unwrap().all_ids().is_empty());
+    // Without the records (another program's caller) the find is noted without a Bioseq.
+    let bare = GeneratedQueries::new(&make, None);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (0, 7),
+        &bare
+    ));
+    assert!(seen.of(0, 7).is_none());
+}
+
+/// Line RG item X7-2b (decision XT-X7-2g): a sequence whose id the one query of the span holds
+/// weakly is noted with that query's Bioseq, as one found by its own id; several stay refused.
+#[test]
+fn a_query_found_weakly_is_noted() {
+    let held = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
+    let weak = crate::seqid::relation::ReportedKeys {
+        weak: keys("gb|AAQ00001.1|").own,
+        ..Default::default()
+    };
+    let mut seen = FoundShown::default();
+    assert_eq!(
+        seen.note(
+            0,
+            1,
+            &weak,
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&held),
+            true
+        ),
+        Ok(())
+    );
+    assert_eq!(seen.of(0, 1).unwrap().length(), 10);
+}
+
+/// The writers of line RG item X7-2b: BLASTP's tables, organism report and Seq-annots write a
+/// found query's Bioseq; a pairwise or structured report, or another program, does not yet.
+#[test]
+fn the_writers_of_a_found_bioseq() {
+    use crate::blastinput::app::Program;
+    let writers = |program, writers| FoundWriters {
+        program,
+        writers,
+        search_reads: SearchReads::None,
+    };
+    assert!(writers(
+        Program::Blastp,
+        vec![
+            FoundWriter::Table(None),
+            FoundWriter::TaxReport,
+            FoundWriter::Annots
+        ]
+    )
+    .writes_found());
+    assert!(!writers(
+        Program::Blastp,
+        vec![FoundWriter::Table(None), FoundWriter::Structured]
+    )
+    .writes_found());
+    assert!(!writers(Program::Blastp, vec![FoundWriter::Pairwise]).writes_found());
+    assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).writes_found());
 }

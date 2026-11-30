@@ -36,23 +36,29 @@ use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
 
-/// A query record as the programs give it to [`FoundShown::note`]: its ids (`-parse_deflines`),
-/// title and the letters of the whole record.
+/// A query record as the programs give it to [`FoundShown::note`] and
+/// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
+/// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
+/// and the letters of the whole record (empty where the caller has none).
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
-    pub believed: &'r BelievedIds,
+    pub believed: Option<&'r BelievedIds>,
+    pub local_id: &'r str,
     pub title: &'r [u8],
     pub length: usize,
+    pub letters: &'r [u8],
 }
 
 impl<'r> QueryRecordRef<'r> {
-    /// The query record `record` as the FASTA reader read it; `None` without `-parse_deflines`.
-    pub fn of(record: &'r crate::record::FastaRecord) -> Option<Self> {
-        Some(QueryRecordRef {
-            believed: record.believed()?,
+    /// The query record `record` as the FASTA reader read it.
+    pub fn of(record: &'r crate::record::FastaRecord) -> Self {
+        QueryRecordRef {
+            believed: record.believed(),
+            local_id: &record.local_id,
             title: &record.title,
             length: record.seq().len(),
-        })
+            letters: record.seq(),
+        }
     }
 }
 
@@ -70,9 +76,13 @@ pub struct FoundShown {
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: HashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
-    /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`): no Bioseq is kept
-    /// for them (`check` compares the found query's record with the sequence's own).
+    /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`); those whose
+    /// caller gives the found query's record also have its Bioseq in `pairs`
+    /// ([`FoundShown::note_generated`]).
     generated: HashSet<(usize, u32)>,
+    /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
+    /// in the run; or the PSSM query's): one per found query, shared by its pairs.
+    made_generated: HashMap<Box<str>, Arc<FoundBioseq>>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence first:
     /// (ordinal id, searched query), which answers which queries find a sequence without a walk
     /// of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
@@ -163,10 +173,30 @@ impl FoundShown {
     }
 
     /// Notes that the scope of the run's searched query `query` finds a query for the database
-    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`).
-    pub fn note_generated(&mut self, query: usize, ordinal: u32) {
+    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`),
+    /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
+    /// (`GeneratedQueries::found_record`), a protein query where `protein`.
+    pub fn note_generated(
+        &mut self,
+        (query, ordinal): (usize, u32),
+        found: Option<QueryRecordRef<'_>>,
+        protein: bool,
+    ) {
         self.generated.insert((query, ordinal));
         self.by_ordinal.insert((ordinal, query));
+        let Some(found) = found else {
+            return;
+        };
+        let made = match self.made_generated.get(found.local_id) {
+            Some(made) => made.clone(),
+            None => {
+                let made = Arc::new(FoundBioseq::of_generated(found, protein));
+                self.made_generated
+                    .insert(found.local_id.into(), made.clone());
+                made
+            }
+        };
+        self.pairs.insert((query, ordinal), made);
     }
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
@@ -196,11 +226,9 @@ impl FoundShown {
             .entry(span.start)
             .or_insert_with(|| holders_of(span, &record));
         // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
-        // determined, LOSAT keeps its refusal; as it keeps that of a query found weakly.
-        let Some(crate::seqid::relation::Found::Query {
-            item: holder,
-            weak: false,
-        }) = holders.found(keys)
+        // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
+        // written as one found by its own id.
+        let Some(crate::seqid::relation::Found::Query { item: holder, .. }) = holders.found(keys)
         else {
             return Err(NotNoted::NoHolder);
         };
@@ -231,7 +259,7 @@ fn holders_of<'r>(
         let Some(found) = record(h) else {
             break;
         };
-        for id in &found.believed.ids {
+        for id in found.believed.iter().flat_map(|believed| &believed.ids) {
             holders.add(h, id);
         }
     }
@@ -410,6 +438,14 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
     !matches!(program, Program::Blastn | Program::Blastx)
 }
 
+/// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
+/// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
+/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
+/// write the query's Bioseq ([`FoundWriters::writes_found`]).
+fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
+    matches!(program, crate::blastinput::app::Program::Blastp)
+}
+
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
 /// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
 /// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
@@ -492,10 +528,29 @@ impl FoundWriters<'_> {
     /// the archive. The callers add their programs' conditions.
     pub(crate) fn shows_shown(&self) -> bool {
         !self.search_reads.reads()
-            && self.writers.iter().all(|writer| match *writer {
-                FoundWriter::Annots | FoundWriter::TaxReport => true,
-                FoundWriter::Table(spec) => tabular_shows(spec, self.program),
-                _ => false,
+            && (self.writes_found()
+                || self.writers.iter().all(|writer| match *writer {
+                    FoundWriter::Annots | FoundWriter::TaxReport => true,
+                    FoundWriter::Table(spec) => tabular_shows(spec, self.program),
+                    _ => false,
+                }))
+    }
+
+    /// Whether every report of the run writes NCBI's bytes for a reported sequence from the
+    /// Bioseq of the query that the scope finds for it (line RG item X7-2b, decision XT-X7-2c:
+    /// [`FoundShown`] holds it, by the query's own, weak or generated id): the tables (outfmt 6,
+    /// 7, 10 and 20) and the organism report (outfmt 18) write the query's record, length and the
+    /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
+    /// archive the Seq-align id, in a program whose rows read the found query's letters
+    /// ([`rows_read_found`]). The pairwise, query-anchored and structured reports (X7-2c, X7-3)
+    /// and SAM keep LOSAT's refusal.
+    pub(crate) fn writes_found(&self) -> bool {
+        rows_read_found(self.program)
+            && self.writers.iter().all(|writer| {
+                matches!(
+                    writer,
+                    FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::Table(_)
+                )
             })
     }
 
@@ -1095,6 +1150,30 @@ pub(crate) fn check(
                     "takes that query for it",
                 ));
             };
+            let load_effect = (run.loads_found
+                && run.load_texts
+                && subject.first_source_taxid().is_some())
+            .then_some(LOAD_EFFECT)
+            .or_else(|| {
+                (run.loads_found && subject.scope_utf8_read().is_some())
+                    .then_some("loads nothing of it where LOSAT posts the warning of its header")
+            });
+            // The reports write the found query's Bioseq (line RG item X7-2b): its round's
+            // reports are NCBI's bytes; psiblast's and deltablast's next or saved PSSM, made
+            // after them, reads its letters (X7-2d).
+            if writers.writes_found() && seen.of(query, ordinal).is_some() {
+                if let Some(effect) = load_effect {
+                    return Err(generated_refusal(subject, oid(), program, effect));
+                }
+                let Some(effect) = writers.search_reads.effect() else {
+                    return Ok(());
+                };
+                return if (run.found)(subject, ordinal, &(hsps.ranges)(), true).aligned {
+                    Ok(())
+                } else {
+                    Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
+                };
+            }
             let need_letters = writers.needs_found_letters(hsps.num_ident);
             let found = std::cell::OnceCell::new();
             let effect = writers.generated_effect(
@@ -1110,15 +1189,7 @@ pub(crate) fn check(
             let search_effect = writers.search_reads.effect();
             let report_effect = effect
                 .filter(|&effect| Some(effect) != search_effect)
-                .or_else(|| {
-                    (run.loads_found && run.load_texts && subject.first_source_taxid().is_some())
-                        .then_some(LOAD_EFFECT)
-                })
-                .or_else(|| {
-                    (run.loads_found && subject.scope_utf8_read().is_some()).then_some(
-                        "loads nothing of it where LOSAT posts the warning of its header",
-                    )
-                });
+                .or(load_effect);
             return match (report_effect, effect) {
                 (Some(effect), _) => Err(generated_refusal(subject, oid(), program, effect)),
                 // psiblast's / deltablast's next PSSM, or the one it saves, made after the
@@ -1133,7 +1204,7 @@ pub(crate) fn check(
     let scope = scopes.of_query(query);
     let keys = subject.reported_keys();
     if run.shows
-        && scope.found(keys).is_some_and(|found| !found.weak())
+        && scope.found(keys).is_some()
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
             .note(
@@ -1167,7 +1238,12 @@ pub(crate) fn note_generated_find(
 ) -> bool {
     let found = generated.finds(subject);
     if found {
-        seen.note_generated(query, ordinal);
+        let record = generated.found_record(subject);
+        seen.note_generated(
+            (query, ordinal),
+            record.map(|(record, _)| record),
+            record.is_some_and(|(_, protein)| protein),
+        );
     }
     found
 }

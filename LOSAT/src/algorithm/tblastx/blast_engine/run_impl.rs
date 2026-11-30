@@ -3618,9 +3618,9 @@ fn check_found_queries(
     let writers = found_writers(&formats);
     // The batch's searched queries (`start..end`), the scope's span.
     let record = |query: usize| {
-        crate::report::query_bioseq::QueryRecordRef::of(
+        Some(crate::report::query_bioseq::QueryRecordRef::of(
             query_records.get(query).filter(|_| query < end)?,
-        )
+        ))
     };
     // How the found query's record compares with the sequence (`compare_found`): the run's input
     // record, whole under `-query_loc` too (the searched records are cut), as NCBI's reader adds

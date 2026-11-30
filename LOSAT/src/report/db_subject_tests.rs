@@ -3282,9 +3282,11 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
     assert!(refuse(vec![]).is_ok());
     let error = refuse(vec![0, 1]).unwrap_err().to_string();
     assert!(error.contains(&unset_gi), "{error}");
-    // The `-subject` records whose ids `-parse_deflines` read, by subject index: the same rule
-    // (review 2 of line RG-KB item 12, N2; `-num_descriptions 0` prints no line).
-    let records = vec![None, Some(std::sync::Arc::new(long))];
+    // The `-subject` records whose ids `-parse_deflines` read (`ParsedSubject::of_record`), by
+    // subject index: the same rule (review 2 of line RG-KB item 12, N2; `-num_descriptions 0`
+    // prints no line).
+    let long_record = record_subject(&format!(">lcl|{}", "x".repeat(70)), true);
+    let records = vec![None, Some(std::sync::Arc::new(long_record))];
     let refuse_records = |described: Vec<u32>| {
         refuse_described_records(
             1,

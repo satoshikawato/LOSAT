@@ -439,6 +439,50 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     assert_eq!(plain, b"c\np\n");
 }
 
+/// The writes kept by `RunDiagnostics::keeping` (psiblast's database handler, which NCBI's second
+/// `SetOptions` of a PHI-BLAST search with rounds runs again) are written again in their order,
+/// each as its kind: the post is saved again, the standard error line never (PS8b, probe
+/// `t.silff2.it2.11`: NCBI 2.17.0's round-2 archive has no seqid list line).
+#[test]
+fn kept_diagnostics_are_written_again_each_as_its_kind() {
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "psiblast",
+            service: "psi",
+            algorithm: Vec::new(),
+            database: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let cerr: &[u8] = b"WARNING:  \x0c\x0c is not a valid seqid string.\n";
+    let post: &[u8] = b"Warning: [psiblast] a post\n";
+    let mut seen: Vec<u8> = Vec::new();
+    let mut kept = DiagnosticWrites::default();
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::keeping(&mut tee, Some(&handle), &mut kept);
+        diagnostics.cerr(cerr).unwrap();
+        diagnostics.post(WARNING, post).unwrap();
+    }
+    assert_eq!(
+        handle.take_messages(),
+        vec![(WARNING, b"Warning: [psiblast] a post".to_vec())]
+    );
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        kept.write_again(&mut RunDiagnostics::new(&mut tee, Some(&handle)))
+            .unwrap();
+    }
+    assert_eq!(seen, [cerr, post, cerr, post].concat());
+    assert_eq!(
+        handle.take_messages(),
+        vec![(WARNING, b"Warning: [psiblast] a post".to_vec())]
+    );
+}
+
 /// NCBI 2.17.0 (`PrintErrorArchive`): each text below was run with a missing `-query` and
 /// wrote the error archive (`true`) or nothing (`false`).
 #[test]

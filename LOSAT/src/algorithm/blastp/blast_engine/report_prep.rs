@@ -90,6 +90,20 @@ pub(super) struct ReportPrep<'a, 'o> {
 }
 
 impl ReportPrep<'_, '_> {
+    /// The call's `-outfmt` values as their writers read the subjects (`format_plans`,
+    /// `BlastpReport::read_outfmt`: PHI-BLAST's archive as outfmt 0, every other format as
+    /// itself), which the rules of what a format does where a subject's load throws
+    /// (`db_subject::unchanged_by_load_throws_outfmts`, `db_subject::FormatThrow::of_outfmts`) and
+    /// of the titles it reads (`database::TitleReads::of_outfmts`) take.
+    fn read_outfmts(&self) -> Vec<std::borrow::Cow<'_, [u8]>> {
+        self.outputs
+            .formats
+            .iter()
+            .zip(self.format_plans)
+            .map(|(format, plan)| plan.read_outfmt(format.outfmt))
+            .collect()
+    }
+
     /// What the scopes of the call's batches are made of (`BatchScopes`).
     pub(super) fn batch_scopes(&self) -> BatchScopes<'_> {
         BatchScopes {
@@ -454,11 +468,11 @@ pub(super) fn prefetch_reported_subjects(
     let pssm_made = prep.pssm_making.made;
     // Whether the reports write the same where every load of a subject with a positive taxid throws
     // (`db_subject::unchanged_by_load_throws`, of psiblast's formats as of blastp's, as
-    // `query_warning_lines` reads them); psiblast's PSSM reads no letters of such a subject
-    // (`ListedTitles::pssm_reads`).
+    // `query_warning_lines` reads them, each as its writer reads the subjects: `read_outfmts`);
+    // psiblast's PSSM reads no letters of such a subject (`ListedTitles::pssm_reads`).
     let reports_unchanged_by_load_throws =
         crate::report::db_subject::unchanged_by_load_throws_outfmts(
-            outputs.formats.iter().map(|format| format.outfmt),
+            &prep.read_outfmts(),
             crate::blastinput::app::Program::Blastp,
             args.app.request_kind(),
         );
@@ -525,9 +539,10 @@ pub(super) fn prefetch_reported_subjects(
     // refusals, the stop's record of the loads before it, the names and the taxonomy reads take
     // (review 1 of line DBID pfoff-1, H1 and M1; psiblast writes none of these formats,
     // `psiblast::args::PsiblastArgs::check_outfmt`).
-    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`).
+    // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
+    // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
     let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
-        outputs.formats.iter().map(|format| format.outfmt),
+        &prep.read_outfmts(),
         crate::blastinput::app::Program::Blastp,
         args.app.request_kind(),
         args.html.is_some(),
@@ -602,10 +617,14 @@ pub(super) fn prefetch_reported_subjects(
         let db = database.expect("listed titles are a database's");
         let title_reads = crate::algorithm::common::database::TitleReads::of_outfmts(
             args.app.request_kind(),
-            outputs
-                .formats
-                .iter()
-                .map(|format| format.report_format().map_or(-1, |format| format as i32)),
+            prep.read_outfmts().iter().map(|outfmt| {
+                crate::blastinput::app::parse_formatting_string(outfmt)
+                    .ok()
+                    .and_then(|choice| {
+                        crate::blastinput::app::ReportFormat::from_number(choice.number)
+                    })
+                    .map_or(-1, |format| format as i32)
+            }),
         );
         titles.check_reported_titles(db, reported_lists, title_reads)?;
         // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond

@@ -1138,12 +1138,31 @@ impl Write for DiagTee<'_> {
 pub struct RunDiagnostics<'a> {
     stream: &'a mut dyn Write,
     archive: Option<&'a ArchiveHandle>,
+    kept: Option<&'a mut DiagnosticWrites>,
 }
 
 impl<'a> RunDiagnostics<'a> {
     /// `stream` of a run whose archive (`-outfmt 11`) is `archive` (`None`: no archive).
     pub fn new(stream: &'a mut dyn Write, archive: Option<&'a ArchiveHandle>) -> Self {
-        Self { stream, archive }
+        Self {
+            stream,
+            archive,
+            kept: None,
+        }
+    }
+
+    /// `new`, which also keeps each write with its kind in `kept`, for a handler that NCBI runs
+    /// again and whose writes come again as this run wrote them (`DiagnosticWrites::write_again`).
+    pub fn keeping(
+        stream: &'a mut dyn Write,
+        archive: Option<&'a ArchiveHandle>,
+        kept: &'a mut DiagnosticWrites,
+    ) -> Self {
+        Self {
+            stream,
+            archive,
+            kept: Some(kept),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1167
@@ -1152,6 +1171,9 @@ impl<'a> RunDiagnostics<'a> {
     /// archive whatever its number of lines, as the handler saves one `CBlast4_error` per post
     /// (`ArchiveHandle::write_post`).
     pub fn post(&mut self, severity: i32, text: &[u8]) -> std::io::Result<()> {
+        if let Some(kept) = self.kept.as_deref_mut() {
+            kept.0.push(DiagnosticWrite::Post(severity, text.to_vec()));
+        }
         match self.archive {
             Some(handle) => handle.write_post(self.stream, severity, text),
             None => self.stream.write_all(text),
@@ -1161,10 +1183,40 @@ impl<'a> RunDiagnostics<'a> {
     /// A text that NCBI writes to standard error itself, not through its diagnostics handler: on
     /// the stream, not among the archive's messages (`ArchiveHandle::write_cerr`).
     pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
+        if let Some(kept) = self.kept.as_deref_mut() {
+            kept.0.push(DiagnosticWrite::Cerr(text.to_vec()));
+        }
         match self.archive {
             Some(handle) => handle.write_cerr(self.stream, text),
             None => self.stream.write_all(text),
         }
+    }
+}
+
+/// The writes of a `RunDiagnostics` (`RunDiagnostics::keeping`) in their order, each with its
+/// kind: a post, which the archive saves, or a text written to standard error, which it never
+/// has. Written again through a `RunDiagnostics` (`write_again`), each keeps its kind, so a
+/// handler that NCBI runs a second time (psiblast's second `SetOptions` of a PHI-BLAST search with
+/// rounds) saves its posts again and never its standard error texts.
+#[derive(Debug, Clone, Default)]
+pub struct DiagnosticWrites(Vec<DiagnosticWrite>);
+
+#[derive(Debug, Clone)]
+enum DiagnosticWrite {
+    Post(i32, Vec<u8>),
+    Cerr(Vec<u8>),
+}
+
+impl DiagnosticWrites {
+    /// Writes the kept writes to `diagnostics` in their order, each as its kind.
+    pub fn write_again(&self, diagnostics: &mut RunDiagnostics<'_>) -> std::io::Result<()> {
+        for write in &self.0 {
+            match write {
+                DiagnosticWrite::Post(severity, text) => diagnostics.post(*severity, text)?,
+                DiagnosticWrite::Cerr(text) => diagnostics.cerr(text)?,
+            }
+        }
+        Ok(())
     }
 }
 

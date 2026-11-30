@@ -233,7 +233,7 @@ impl RpsblastArgs {
             app: BlastpApp::Rpsblast,
             taxdb_setting: None,
             matrix_search: None,
-            db_handler_posts: Vec::new(),
+            db_handler_writes: Default::default(),
             inclusion_ethresh: None,
             gap_trigger: None,
             sum_stats: false,

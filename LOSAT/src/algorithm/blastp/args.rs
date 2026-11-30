@@ -381,12 +381,13 @@ pub struct BlastpArgs {
     /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
     /// has no file system. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
-    /// The posts of the database handler's reading of the taxid or seqid list of `-db`
-    /// (`DbFilterArgs::resolve`: a missing taxonomy file, a dropped token of a seqid list), set
-    /// where the run reads the list (`blast_engine::resolve_db_list`): psiblast's second
-    /// `SetOptions` of a PHI-BLAST search with rounds runs that handler again and posts them again
-    /// (`PhiRounds::posts`). Empty elsewhere. Not a public option.
-    pub(crate) db_handler_posts: Vec<u8>,
+    /// The writes of the database handler's reading of the taxid or seqid list of `-db`
+    /// (`DbFilterArgs::resolve`: the posts of a missing taxonomy file, the standard error line of
+    /// a dropped token of a seqid list), with their kinds, set where the run reads the list
+    /// (`blast_engine::resolve_db_list`): psiblast's second `SetOptions` of a PHI-BLAST search
+    /// with rounds runs that handler again and writes them again (`PhiRounds::db_handler`). Empty
+    /// elsewhere. Not a public option.
+    pub(crate) db_handler_writes: crate::report::archive::DiagnosticWrites,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
@@ -503,7 +504,7 @@ impl BlastpArgs {
             app: Default::default(),
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
-            db_handler_posts: Default::default(),
+            db_handler_writes: Default::default(),
             inclusion_ethresh: Default::default(),
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
@@ -1567,9 +1568,9 @@ impl BlastpArgs {
     /// the pattern from the arguments and makes the PSI-BLAST options handle of the rounds after
     /// round 1 with every argument handler again, which posts the handlers' warnings again and
     /// validates the options as PSI-BLAST's (the lookup table's checks that PHI-BLAST skips): the
-    /// database handler's reading of the taxid or seqid list first (its posts as the first reading
-    /// made them, `db_handler_posts`), then the others (`check_options_with` of the arguments
-    /// without `-phi_pattern`). The options differ from PHI-BLAST's in what the PHI-BLAST handle
+    /// database handler's reading of the taxid or seqid list first (its writes as the first
+    /// reading made them, `db_handler_writes`), then the others (`check_options_with` of the
+    /// arguments without `-phi_pattern`). The options differ from PHI-BLAST's in what the PHI-BLAST handle
     /// leaves out (`PhiLaterOptions`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2464-2512
@@ -1580,7 +1581,7 @@ impl BlastpArgs {
         if let Some(pssm) = psi.psiblast_pssm.as_mut() {
             pssm.phi_pattern = None;
         }
-        let mut posts = self.db_handler_posts.clone();
+        let mut posts = Vec::new();
         let later = psi
             .check_options_with(read_files, &mut posts)
             .map(|resolved| PhiLaterOptions {
@@ -1593,7 +1594,11 @@ impl BlastpArgs {
                 Ok(native) => PhiRoundsError::Native(native),
                 Err(other) => PhiRoundsError::Other(format!("{other:#}")),
             });
-        PhiRounds { posts, later }
+        PhiRounds {
+            db_handler: self.db_handler_writes.clone(),
+            posts,
+            later,
+        }
     }
 }
 
@@ -1602,14 +1607,17 @@ impl BlastpArgs {
 /// psiblast `-phi_pattern` with rounds (item PS8b): NCBI calls `SetOptions` a second time for
 /// each query, before its round 1, with the pattern removed from the arguments, for the
 /// PSI-BLAST options handle of the rounds after round 1. Every argument handler runs again: their
-/// posts come again (`posts`), and the handle's `Validate` can fail where PHI-BLAST's passed
+/// writes come again (`db_handler`, `posts`), and the handle's `Validate` can fail where PHI-BLAST's passed
 /// (`later`'s error; `-word_size` above 4: `Word-size must be less than 5 for psiblast`). The
 /// database handler reads `-subject` again from its stream, which round 1's reading left at its
 /// end, and fails first (`psi_round::run_queries`).
 #[derive(Debug, Clone)]
 pub(crate) struct PhiRounds {
-    /// The second `SetOptions`' posts: the database handler's (`BlastpArgs::db_handler_posts`),
-    /// then the formatting handler's warnings.
+    /// The second `SetOptions`' writes of the database handler (`BlastpArgs::db_handler_writes`),
+    /// written first, each as its kind (a post saved in the archive, a standard error line not).
+    pub(crate) db_handler: crate::report::archive::DiagnosticWrites,
+    /// The second `SetOptions`' posts of the other handlers (the formatting handler's warnings),
+    /// written after the database handler's.
     pub(crate) posts: Vec<u8>,
     /// The PSI-BLAST options of the later rounds, or the second `SetOptions`' error.
     pub(crate) later: std::result::Result<PhiLaterOptions, PhiRoundsError>,

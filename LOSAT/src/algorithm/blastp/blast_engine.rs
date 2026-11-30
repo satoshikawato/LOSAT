@@ -2368,6 +2368,19 @@ impl BlastpReport {
             .collect()
     }
 
+    /// The `-outfmt` value `outfmt` of a requested format whose writer reads the subjects as
+    /// `self` (its read plan, `read_as`): a pairwise report's own number (PHI-BLAST's archive
+    /// reads as outfmt 0's report), else `outfmt`. The rules of a format's subject loads that
+    /// take `-outfmt` values take this (`report_prep::ReportPrep::read_outfmts`).
+    fn read_outfmt(self, outfmt: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+        match self {
+            BlastpReport::Pairwise(view) => {
+                std::borrow::Cow::Owned(view.outfmt().to_string().into_bytes())
+            }
+            _ => std::borrow::Cow::Borrowed(outfmt),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-445
@@ -5838,44 +5851,27 @@ pub fn run_local_database(
 }
 
 /// The taxid or seqid list of `-db` as the handler of the database arguments reads it
-/// (`DbFilterArgs::resolve`), its posts written to `diagnostics` as the run's diagnostics handler
-/// writes them (`RunDiagnostics` of the run's archive) and kept in `args` for psiblast's second
-/// `SetOptions`, which runs that handler again (`BlastpArgs::db_handler_posts`).
+/// (`DbFilterArgs::resolve`), its writes written to `diagnostics` as the run's diagnostics handler
+/// writes them (`RunDiagnostics` of the run's archive) and kept with their kinds in `args` for
+/// psiblast's second `SetOptions`, which runs that handler again (`BlastpArgs::db_handler_writes`).
 fn resolve_db_list(
     args: &mut BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     diagnostics: &mut dyn Write,
 ) -> Result<Option<crate::seqdb::DbList>> {
     let archive = args.archive.clone();
-    let mut kept = KeptWrites {
-        stream: diagnostics,
-        kept: Vec::new(),
-    };
+    let mut kept = crate::report::archive::DiagnosticWrites::default();
     let list = args.db_filter.resolve(
         settings,
         args.app.ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut kept, archive.as_ref()),
+        &mut crate::report::archive::RunDiagnostics::keeping(
+            diagnostics,
+            archive.as_ref(),
+            &mut kept,
+        ),
     );
-    args.db_handler_posts = kept.kept;
+    args.db_handler_writes = kept;
     list
-}
-
-/// A stream that keeps a copy of what is written to it.
-struct KeptWrites<'a> {
-    stream: &'a mut dyn Write,
-    kept: Vec<u8>,
-}
-
-impl Write for KeptWrites<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.stream.write(buf)?;
-        self.kept.extend_from_slice(&buf[..written]);
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.stream.flush()
-    }
 }
 
 /// `run_local_database` from the taxid or seqid list on.

@@ -351,7 +351,7 @@ impl PsiblastArgs {
             app: BlastpApp::Psiblast,
             taxdb_setting: None,
             matrix_search: None,
-            db_handler_posts: Vec::new(),
+            db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal.clone(),

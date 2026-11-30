@@ -246,7 +246,8 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
 /// (written before): the reader's messages and the posts of the bytes replaced in the request
 /// come first (round 1's call writes neither then); a `-subject` set fails first, read again from
 /// the stream that round 1 read to its end (`Empty CBlastQueryVector`, exit status 3); then the
-/// handlers' posts again, and the options' error. Both errors come after the prolog. NCBI crashes
+/// handlers' writes again (the database handler's each as its kind: its standard error lines stay
+/// out of the archive, `DiagnosticWrites::write_again`), and the options' error. Both errors come after the prolog. NCBI crashes
 /// at the second query's (probes `q.tk_tk.it3.*`, `fi.export.tktk.it3`: SIGSEGV after the second
 /// request is written, before its posts): LOSAT refuses it there (DESIGN_ps8 §3.2).
 #[cold]
@@ -270,6 +271,12 @@ fn phi_second_set_options(
     let error = if subject_source.database().is_none() {
         crate::blastinput::app::engine_error("Empty CBlastQueryVector")
     } else {
+        rounds
+            .db_handler
+            .write_again(&mut crate::report::archive::RunDiagnostics::new(
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
+            ))?;
         outputs.diagnostics.write_all(&rounds.posts)?;
         match &rounds.later {
             Ok(_) => return Ok(()),

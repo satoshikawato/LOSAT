@@ -132,7 +132,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_mapped::{x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -2169,7 +2169,7 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // `tblastn/x_subject_translate.rs` `x_frame_capacity`). Other allocators return large blocks on their
 // own, and a wasm memory would keep the capacity. BLASTX's `u16` fill keeps no record; the chunks of
 // its appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
-// capacity for the same reason.
+// capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
 /// EXPERIMENT (LOSAT_X_BXCLUTPOOL): the capacity, in entries, of the record of a pooled bucket fill.
 const fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
@@ -2799,8 +2799,23 @@ struct XBucketChunks {
     total: usize,
 }
 
+// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
+/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
+/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
+/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
+/// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
+/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
+/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
+/// faults and stops them (sys 2.73 s against 1.89).
+static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
+
 impl XBucketChunks {
-    fn new(buckets: usize, arena: Vec<u32>) -> Self {
+    /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
+    /// whichever thread fills it (`x_mapped_record_entries`).
+    fn new(buckets: usize) -> Self {
+        let arena = X_BX_ARENAS
+            .take(x_mapped_record_entries())
+            .unwrap_or_else(|| Vec::with_capacity(x_mapped_record_entries()));
         Self {
             arena,
             next_entry: vec![0; buckets],
@@ -2851,6 +2866,14 @@ impl XBucketChunks {
             left -= n;
             chunk = self.link[chunk as usize];
         }
+    }
+}
+
+// No NCBI counterpart: the arena goes back to its pool.
+impl Drop for XBucketChunks {
+    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
+    fn drop(&mut self) {
+        X_BX_ARENAS.give(&mut self.arena);
     }
 }
 
@@ -3065,8 +3088,8 @@ fn x_bucket_pieces(parts: usize) -> usize {
 // NCBI builds a query chunk's table on one thread before the search threads start
 // (c++/src/algo/blast/api/prelim_stage.cpp:145-188 starts them for the search).
 /// BLASTX's bucket fill: `x_buckets_with`'s table with offsets of type `H`, the words of `scores`,
-/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from a mapped
-/// arena (`x_mapped_record_entries`). An offset above a cell's
+/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from mapped
+/// arenas kept between builds (`X_BX_ARENAS`). An offset above a cell's
 /// index in its bucket no longer fits 32 bits of a `u16` table's hits, so there is no packed copy of
 /// the appends in `hits`: each append goes as it is made to its bucket's chunks (`XBucketChunks`),
 /// in place of the record of the appends and its partition, and each bucket's cells are filled from
@@ -3133,9 +3156,7 @@ where
             None,
             || (),
             |(), part| {
-                // The arena mapped whichever thread fills it (`x_mapped_record_entries`).
-                let mut appends =
-                    XBucketChunks::new(buckets, Vec::with_capacity(x_mapped_record_entries()));
+                let mut appends = XBucketChunks::new(buckets);
                 let mut stop = false;
                 // The appends not yet added to `appended`.
                 let mut reported = 0usize;
@@ -3275,6 +3296,7 @@ where
     );
     drop(slices);
     starts[backbone_size] = total as u32;
+    // The runs' arenas go back to `X_BX_ARENAS`.
     drop(runs);
     let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();
     let longest_chain = statistics

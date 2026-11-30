@@ -272,6 +272,11 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-valgrind"}))
         self.assertTrue(db_fixtures.ncbi_stderr({"covers": "a | expect: b | ncbi-stderr"}))
         self.assertFalse(db_fixtures.ncbi_stderr({"covers": "ncbi-stderr"}))
+        # NCBI's stderr before its report of the exception at which it stops: a C++ exception's, or the
+        # application's report of an engine exception (line RG item X7-1r), whichever comes first.
+        self.assertEqual(db_fixtures.exception_report_at(b"t\nError: NCBI C++ Exception:\n"), 2)
+        self.assertEqual(db_fixtures.exception_report_at(b"t\nBLAST engine error: Warning: x\n"), 2)
+        self.assertEqual(db_fixtures.exception_report_at(b"t\n"), -1)
         self.assertFalse(db_fixtures.under_valgrind({"covers": "frozen under ncbi-valgrind, see | the row"}))
         self.assertFalse(db_fixtures.under_valgrind({"covers": "ncbi-near: db.x | expect: valgrind"}))
         self.assertTrue(db_fixtures.valgrind_messages(b"Warning\n==1234== Invalid read of size 1\n"))

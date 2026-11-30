@@ -313,7 +313,8 @@ fn alias_8kib_chunk_decoding_processes_earlier_chunks_before_invalid_utf8() {
 
 #[test]
 fn stdout_buffering_matches_python_block_and_line_failure_modes() {
-    // Block-buffered (< 8 KiB): removes all files, then fails at exit flush with exit 120.
+    // Block-buffered (< 8 KiB): removes all files; the end's first flush fails and keeps the
+    // bytes, the last fails again (exit 120), and the two closes try once more: four writes.
     let dir = TempDir::unique("cleanup-buf-small");
     fs::write(dir.join("db.pal"), b"DBLIST db.01\n").unwrap();
     touch_all(
@@ -339,12 +340,14 @@ fn stdout_buffering_matches_python_block_and_line_failure_modes() {
     let mut err = Vec::new();
     let rc = run_with_buffering(&args, &Env::default(), &mut out, false, &mut err);
     assert_eq!(rc, 120);
-    assert_eq!(out.writes, 1);
+    assert_eq!(out.writes, 4);
     let err_text = String::from_utf8(err).unwrap();
     assert!(err_text.starts_with("Exception ignored on flushing sys.stdout:\nBrokenPipeError:"));
     assert_removed(&dir, &["db.02.pin", "db.02.psq", "db.03.pin", "db.03.psq"]);
 
-    // Line-buffered (terminal): fails on the very first line (after unlinking 1 file), exit 1.
+    // Line-buffered (terminal): fails on the very first line (after unlinking 1 file); the
+    // buffer keeps the line, so both flushes of the end and both closes fail too (exit 120,
+    // five writes).
     let dir_tty = TempDir::unique("cleanup-buf-tty");
     fs::write(dir_tty.join("db.pal"), b"DBLIST db.01\n").unwrap();
     touch_all(&dir_tty, &["db.01.pin", "db.02.pin", "db.03.pin"]);
@@ -360,8 +363,8 @@ fn stdout_buffering_matches_python_block_and_line_failure_modes() {
     };
     let mut err_tty = Vec::new();
     let rc_tty = run_with_buffering(&args_tty, &Env::default(), &mut out_tty, true, &mut err_tty);
-    assert_eq!(rc_tty, 1);
-    assert_eq!(out_tty.writes, 1);
+    assert_eq!(rc_tty, 120);
+    assert_eq!(out_tty.writes, 5);
     assert!(!dir_tty.join("db.02.pin").exists());
     assert!(dir_tty.join("db.03.pin").exists());
 }

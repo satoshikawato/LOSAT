@@ -79,7 +79,7 @@ pub(super) fn phi_lookup(
     for context in &mut contexts {
         context.is_valid = true;
     }
-    let table = build_pssm_lookup_in(&QueryPssm { rows: Vec::new() }, 3, 0, &[]);
+    let table = build_pssm_lookup_in(&QueryPssm::new(Vec::new()), 3, 0, &[]);
     (BlastpRuntimeLookup::Aa(table), contexts)
 }
 

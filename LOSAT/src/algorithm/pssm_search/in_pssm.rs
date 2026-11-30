@@ -520,7 +520,7 @@ fn stopped_as_query_joins_scope(
         .unwrap_or(&empty);
     let title = query.titles().first().copied().unwrap_or(&[]).to_vec();
     let search = PsiSearch {
-        pssm: QueryPssm { rows: Vec::new() },
+        pssm: QueryPssm::new(Vec::new()),
         freq_ratios: Vec::new(),
         stats: PssmStats::default(),
         query: query_record_of(
@@ -1092,7 +1092,7 @@ pub(crate) fn psi_search_and_object_of(
             .to_string()
         });
     let search = PsiSearch {
-        pssm: QueryPssm { rows },
+        pssm: QueryPssm::new(rows),
         freq_ratios,
         stats,
         query: query_record_of(ids, title, &letters),

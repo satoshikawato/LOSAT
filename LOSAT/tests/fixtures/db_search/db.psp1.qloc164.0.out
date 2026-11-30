@@ -1,0 +1,1910 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           2 sequences; 193 total letters
+
+Results from round 1
+
+
+Query= q1
+
+Length=133
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2                                                                    55.5    2e-16
+s1                                                                    34.3    5e-09
+
+
+> s2
+Length=142
+
+ Score = 55.5 bits (132),  Expect = 2e-16
+ Identities = 24/31 (77%), Positives = 26/31 (84%), Gaps = 0/31 (0%)
+
+Query  35  LQRGTLMKGGEPFFKKSHAWQCRQQEQFCSA  65
+           LQRGT+M G + FFK SH WQCRQQEQFCSA
+Sbjct  65  LQRGTMMHGYKAFFKISHKWQCRQQEQFCSA  95
+
+
+ Score = 35.8 bits (81),  Expect = 5e-09
+ Identities = 19/32 (59%), Positives = 21/32 (66%), Gaps = 0/32 (0%)
+
+Query  49  KKSHAWQCRQQEQFCSACSTVIGQYSSAEISY  80
+           K S A Q RQ+EQF   CST IGQ+   EISY
+Sbjct  21  KVSVANQPRQKEQFLLVCSTFIGQHLGKEISY  52
+
+
+ Score = 33.9 bits (76),  Expect = 3e-08
+ Identities = 16/29 (55%), Positives = 17/29 (59%), Gaps = 0/29 (0%)
+
+Query  35   LQRGTLMKGGEPFFKKSHAWQCRQQEQFC  63
+            + RGT MKGGE FFK  HA Q  Q    C
+Sbjct  107  VSRGTCMKGGENFFKAQHACQVWQLYVIC  135
+
+
+ Score = 11.5 bits (18),  Expect = 3.5
+ Identities = 2/7 (29%), Positives = 5/7 (71%), Gaps = 0/7 (0%)
+
+Query  34   CLQRGTL  40
+            C+ +G +
+Sbjct  135  CVYQGNI  141
+
+
+ Score = 10.4 bits (15),  Expect = 8.9
+ Identities = 2/3 (67%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+
+Query  21   VLC  23
+            V+C
+Sbjct  133  VIC  135
+
+
+ Score =  9.6 bits (13),  Expect = 16
+ Identities = 2/3 (67%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+
+Query  31   VYE  33
+            VY+
+Sbjct  136  VYQ  138
+
+
+ Score =  8.8 bits (11),  Expect = 31
+ Identities = 2/2 (100%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  61  QF  62
+           QF
+Sbjct  58  QF  59
+
+
+ Score =  8.5 bits (10),  Expect = 41
+ Identities = 1/3 (33%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  32   YEC  34
+            + C
+Sbjct  124  HAC  126
+
+
+ Score =  8.1 bits (9),  Expect = 56
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  23   C  23
+            C
+Sbjct  126  C  126
+
+
+ Score =  8.1 bits (9),  Expect = 56
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  26   C  26
+            C
+Sbjct  135  C  135
+
+
+ Score =  7.7 bits (8),  Expect = 76
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  70  IG  71
+           +G
+Sbjct  2   LG  3
+
+
+ Score =  7.7 bits (8),  Expect = 76
+ Identities = 2/3 (67%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  57  RQQ  59
+           R Q
+Sbjct  56  RGQ  58
+
+
+ Score =  7.7 bits (8),  Expect = 76
+ Identities = 2/7 (29%), Positives = 2/7 (29%), Gaps = 0/7 (0%)
+
+Query  30   KVYECLQ  36
+            K     Q
+Sbjct  121  KAQHACQ  127
+
+
+ Score =  7.3 bits (7),  Expect = 103
+ Identities = 0/5 (0%), Positives = 4/5 (80%), Gaps = 0/5 (0%)
+
+Query  77  EISYK  81
+           ++ ++
+Sbjct  1   DLGWQ  5
+
+
+ Score =  7.3 bits (7),  Expect = 103
+ Identities = 2/3 (67%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  58  QQE  60
+           Q E
+Sbjct  58  QFE  60
+
+
+ Score =  7.3 bits (7),  Expect = 103
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  24   Y  24
+            Y
+Sbjct  132  Y  132
+
+
+ Score =  7.3 bits (7),  Expect = 103
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  42   KG  43
+            +G
+Sbjct  138  QG  139
+
+
+ Score =  6.9 bits (6),  Expect = 140
+ Identities = 1/8 (13%), Positives = 4/8 (50%), Gaps = 0/8 (0%)
+
+Query  73  YSSAEISY  80
+           +  A  ++
+Sbjct  4   WQMANRNF  11
+
+
+ Score =  6.9 bits (6),  Expect = 140
+ Identities = 1/4 (25%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+
+Query  72  QYSS  75
+           Q ++
+Sbjct  5   QMAN  8
+
+
+ Score =  6.9 bits (6),  Expect = 140
+ Identities = 3/8 (38%), Positives = 4/8 (50%), Gaps = 0/8 (0%)
+
+Query  69  VIGQYSSA  76
+           V  + S A
+Sbjct  18  VHDKVSVA  25
+
+
+ Score =  6.9 bits (6),  Expect = 140
+ Identities = 0/7 (0%), Positives = 3/7 (43%), Gaps = 0/7 (0%)
+
+Query  73  YSSAEIS  79
+           +    ++
+Sbjct  19  HDKVSVA  25
+
+
+ Score =  6.9 bits (6),  Expect = 140
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  44   G  44
+            G
+Sbjct  139  G  139
+
+
+ Score =  6.5 bits (5),  Expect = 189
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  20   RV  21
+            +V
+Sbjct  127  QV  128
+
+
+ Score =  6.1 bits (4),  Expect = 256
+ Identities = 1/4 (25%), Positives = 2/4 (50%), Gaps = 0/4 (0%)
+
+Query  78  ISYK  81
+           +  K
+Sbjct  18  VHDK  21
+
+
+ Score =  6.1 bits (4),  Expect = 256
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  32   YE  33
+            ++
+Sbjct  120  FK  121
+
+
+ Score =  5.8 bits (3),  Expect = 346
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  73  Y  73
+           +
+Sbjct  14  F  14
+
+
+ Score =  5.8 bits (3),  Expect = 346
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  80  Y  80
+           +
+Sbjct  14  F  14
+
+
+ Score =  5.8 bits (3),  Expect = 346
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  73  YS  74
+           ++
+Sbjct  16  WN  17
+
+
+ Score =  5.8 bits (3),  Expect = 346
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21   V  21
+            +
+Sbjct  141  I  141
+
+
+ Score =  5.8 bits (3),  Expect = 346
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  31   V  31
+            +
+Sbjct  141  I  141
+
+
+ Score =  5.4 bits (2),  Expect = 467
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  80  Y  80
+           +
+Sbjct  16  W  16
+
+
+ Score =  5.4 bits (2),  Expect = 467
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  20   RV  21
+            ++
+Sbjct  130  QL  131
+
+
+ Score =  5.0 bits (1),  Expect = 631
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  70  I  70
+           +
+Sbjct  6   M  6
+
+
+ Score =  5.0 bits (1),  Expect = 631
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  75  S  75
+           +
+Sbjct  17  N  17
+
+
+> s1
+Length=51
+
+ Score = 34.3 bits (77),  Expect = 5e-09
+ Identities = 17/25 (68%), Positives = 18/25 (72%), Gaps = 0/25 (0%)
+
+Query  57  RQQEQFCSACSTVIGQYSSAEISYK  81
+           RQ EQ+ SACS VI QY S  ISYK
+Sbjct  15  RQHEQWKSACSQVISQYISIYISYK  39
+
+
+ Score = 10.8 bits (16),  Expect = 6.7
+ Identities = 3/4 (75%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+
+Query  26  CSPV  29
+           CS V
+Sbjct  24  CSQV  27
+
+
+ Score = 10.0 bits (14),  Expect = 13
+ Identities = 3/6 (50%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+
+Query  50  KSHAWQ  55
+           K  A+Q
+Sbjct  46  KMDAYQ  51
+
+
+ Score =  9.6 bits (13),  Expect = 18
+ Identities = 1/4 (25%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+
+Query  29  VKVY  32
+           + +Y
+Sbjct  32  ISIY  35
+
+
+ Score =  9.6 bits (13),  Expect = 18
+ Identities = 2/7 (29%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+
+Query  60  EQFCSAC  66
+           +Q  + C
+Sbjct  39  KQTTAVC  45
+
+
+ Score =  9.2 bits (12),  Expect = 25
+ Identities = 2/3 (67%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  34  CLQ  36
+           C Q
+Sbjct  24  CSQ  26
+
+
+ Score =  9.2 bits (12),  Expect = 25
+ Identities = 2/6 (33%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+
+Query  48  FKKSHA  53
+           +K++ A
+Sbjct  38  YKQTTA  43
+
+
+ Score =  9.2 bits (12),  Expect = 25
+ Identities = 2/7 (29%), Positives = 3/7 (43%), Gaps = 0/7 (0%)
+
+Query  57  RQQEQFC  63
+           +Q    C
+Sbjct  39  KQTTAVC  45
+
+
+ Score =  8.8 bits (11),  Expect = 34
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  56  CR  57
+           C+
+Sbjct  45  CK  46
+
+
+ Score =  8.5 bits (10),  Expect = 47
+ Identities = 1/3 (33%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+
+Query  72  QYS  74
+           +Y+
+Sbjct  4   EYN  6
+
+
+ Score =  8.5 bits (10),  Expect = 47
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  22  LC  23
+           +C
+Sbjct  44  VC  45
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 2/4 (50%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+
+Query  78  ISYK  81
+           I+ K
+Sbjct  7   ITVK  10
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  23  C  23
+           C
+Sbjct  24  C  24
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/4 (25%), Positives = 3/4 (75%), Gaps = 0/4 (0%)
+
+Query  22  LCYE  25
+           + Y+
+Sbjct  36  ISYK  39
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  26  C  26
+           C
+Sbjct  45  C  45
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  34  C  34
+           C
+Sbjct  45  C  45
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  24  YE  25
+           Y+
+Sbjct  50  YQ  51
+
+
+ Score =  8.1 bits (9),  Expect = 65
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  32  YE  33
+           Y+
+Sbjct  50  YQ  51
+
+
+ Score =  7.7 bits (8),  Expect = 90
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  73  YS  74
+           Y+
+Sbjct  1   YN  2
+
+
+ Score =  7.7 bits (8),  Expect = 90
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  32  YE  33
+           Y+
+Sbjct  38  YK  39
+
+
+ Score =  7.3 bits (7),  Expect = 124
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  80  Y  80
+           Y
+Sbjct  5   Y  5
+
+
+ Score =  7.3 bits (7),  Expect = 124
+ Identities = 1/3 (33%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+
+Query  20  RVL  22
+           +V+
+Sbjct  26  QVI  28
+
+
+ Score =  7.3 bits (7),  Expect = 124
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  24  Y  24
+           Y
+Sbjct  31  Y  31
+
+
+ Score =  7.3 bits (7),  Expect = 124
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  24  Y  24
+           Y
+Sbjct  35  Y  35
+
+
+ Score =  7.3 bits (7),  Expect = 124
+ Identities = 2/7 (29%), Positives = 3/7 (43%), Gaps = 0/7 (0%)
+
+Query  36  QRGTLMK  42
+           Q   + K
+Sbjct  40  QTTAVCK  46
+
+
+ Score =  6.9 bits (6),  Expect = 170
+ Identities = 0/3 (0%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  78  ISY  80
+           + +
+Sbjct  9   VKF  11
+
+
+ Score =  6.9 bits (6),  Expect = 170
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  51  SH  52
+           S+
+Sbjct  37  SY  38
+
+
+ Score =  6.9 bits (6),  Expect = 170
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  30  KV  31
+           K+
+Sbjct  46  KM  47
+
+
+ Score =  6.9 bits (6),  Expect = 170
+ Identities = 1/4 (25%), Positives = 2/4 (50%), Gaps = 0/4 (0%)
+
+Query  33  ECLQ  36
+           +  Q
+Sbjct  48  DAYQ  51
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  77  E  77
+           E
+Sbjct  4   E  4
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  77  E  77
+           E
+Sbjct  13  E  13
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  77  E  77
+           E
+Sbjct  14  E  14
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/2 (50%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  30  KV  31
+           +V
+Sbjct  26  QV  27
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  36  Q  36
+           Q
+Sbjct  30  Q  30
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  55  Q  55
+           Q
+Sbjct  30  Q  30
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  30  K  30
+           K
+Sbjct  39  K  39
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  42  K  42
+           K
+Sbjct  39  K  39
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/5 (20%), Positives = 3/5 (60%), Gaps = 0/5 (0%)
+
+Query  25  ECSPV  29
+           + + V
+Sbjct  40  QTTAV  44
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  55  Q  55
+           Q
+Sbjct  40  Q  40
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 0/5 (0%), Positives = 3/5 (60%), Gaps = 0/5 (0%)
+
+Query  58  QQEQF  62
+           + + +
+Sbjct  46  KMDAY  50
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  49  K  49
+           K
+Sbjct  46  K  46
+
+
+ Score =  6.5 bits (5),  Expect = 233
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  41  M  41
+           M
+Sbjct  47  M  47
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  72  QY  73
+           ++
+Sbjct  10  KF  11
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 0/5 (0%), Positives = 3/5 (60%), Gaps = 0/5 (0%)
+
+Query  33  ECLQR  37
+           + + +
+Sbjct  26  QVISQ  30
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  27  S  27
+           S
+Sbjct  29  S  29
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  51  S  51
+           S
+Sbjct  29  S  29
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 0/3 (0%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  29  VKV  31
+           + +
+Sbjct  34  IYI  36
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 0/3 (0%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+
+Query  53  AWQ  55
+           +++
+Sbjct  37  SYK  39
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  27  S  27
+           S
+Sbjct  37  S  37
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21  V  21
+           V
+Sbjct  44  V  44
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  31  V  31
+           V
+Sbjct  44  V  44
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  65  A  65
+           A
+Sbjct  49  A  49
+
+
+ Score =  6.1 bits (4),  Expect = 320
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  48  FK  49
+           ++
+Sbjct  50  YQ  51
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  47  F  47
+           +
+Sbjct  31  Y  31
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  39  TL  40
+           ++
+Sbjct  33  SI  34
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21  V  21
+           +
+Sbjct  34  I  34
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  47  F  47
+           +
+Sbjct  35  Y  35
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  48  F  48
+           +
+Sbjct  35  Y  35
+
+
+ Score =  5.8 bits (3),  Expect = 438
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  47  F  47
+           +
+Sbjct  38  Y  38
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/3 (0%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  75  SAE  77
+           + +
+Sbjct  8   TVK  10
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  72  Q  72
+           +
+Sbjct  14  E  14
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/2 (0%), Positives = 2/2 (100%), Gaps = 0/2 (0%)
+
+Query  40  LM  41
+           ++
+Sbjct  27  VI  28
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  52  H  52
+           +
+Sbjct  31  Y  31
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  22  L  22
+           +
+Sbjct  32  I  32
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  35  L  35
+           +
+Sbjct  47  M  47
+
+
+ Score =  5.4 bits (2),  Expect = 599
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  25  E  25
+           +
+Sbjct  48  D  48
+
+
+ Score =  5.0 bits (1),  Expect = 819
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  50  K  50
+           +
+Sbjct  30  Q  30
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.133    0.440    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8721
+Results from round 2
+
+
+Query= q1
+
+Length=133
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+s2                                                                    66.2    1e-20
+s1                                                                    19.2    0.004
+
+Sequences not found previously or not previously below threshold:
+
+
+
+> s2
+Length=142
+
+ Score = 66.2 bits (160),  Expect = 1e-20
+ Identities = 2/28 (7%), Positives = 6/28 (21%), Gaps = 0/28 (0%)
+
+Query  54  WQCRQQEQFCSACSTVIGQYSSAEISYK  81
+            Q         A   +  ++   +    
+Sbjct  65  LQRGTMMHGYKAFFKISHKWQCRQQEQF  92
+
+
+ Score = 32.3 bits (72),  Expect = 1e-07
+ Identities = 0/24 (0%), Positives = 2/24 (8%), Gaps = 0/24 (0%)
+
+Query  54   WQCRQQEQFCSACSTVIGQYSSAE  77
+                   +               +
+Sbjct  107  VSRGTCMKGGENFFKAQHACQVWQ  130
+
+
+ Score = 19.6 bits (39),  Expect = 0.004
+ Identities = 1/14 (7%), Positives = 2/14 (14%), Gaps = 0/14 (0%)
+
+Query  68  TVIGQYSSAEISYK  81
+            V       +    
+Sbjct  21  KVSVANQPRQKEQF  34
+
+
+ Score = 11.9 bits (19),  Expect = 2.6
+ Identities = 0/8 (0%), Positives = 0/8 (0%), Gaps = 0/8 (0%)
+
+Query  30   KVYECLQR  37
+                    
+Sbjct  119  FFKAQHAC  126
+
+
+ Score = 11.5 bits (18),  Expect = 3.5
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  73  YS  74
+           + 
+Sbjct  4   WQ  5
+
+
+ Score = 10.7 bits (16),  Expect = 6.6
+ Identities = 0/7 (0%), Positives = 0/7 (0%), Gaps = 0/7 (0%)
+
+Query  53   AWQCRQQ  59
+                   
+Sbjct  135  CVYQGNI  141
+
+
+ Score =  9.6 bits (13),  Expect = 17
+ Identities = 0/5 (0%), Positives = 2/5 (40%), Gaps = 0/5 (0%)
+
+Query  73  YSSAE  77
+           ++   
+Sbjct  63  WNLQR  67
+
+
+ Score =  9.2 bits (12),  Expect = 23
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  77  EI  78
+           + 
+Sbjct  44  QH  45
+
+
+ Score =  9.2 bits (12),  Expect = 23
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  80  YK  81
+             
+Sbjct  58  QF  59
+
+
+ Score =  8.8 bits (11),  Expect = 31
+ Identities = 0/4 (0%), Positives = 1/4 (25%), Gaps = 0/4 (0%)
+
+Query  78  ISYK  81
+             + 
+Sbjct  13  HFHW  16
+
+
+ Score =  8.8 bits (11),  Expect = 31
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  29   V  29
+             
+Sbjct  129  W  129
+
+
+ Score =  8.8 bits (11),  Expect = 31
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  30   K  30
+             
+Sbjct  129  W  129
+
+
+ Score =  8.4 bits (10),  Expect = 42
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+
+Query  51   SHA  53
+               
+Sbjct  124  HAC  126
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  81  K  81
+            
+Sbjct  4   W  4
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+
+Query  78  ISY  80
+              
+Sbjct  19  HDK  21
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  75  S  75
+            
+Sbjct  38  C  38
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+
+Query  76  AEI  78
+              
+Sbjct  56  RGQ  58
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  81  K  81
+            
+Sbjct  63  W  63
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 4/7 (57%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+
+Query  49   KKSHAWQ  55
+            K  HA Q
+Sbjct  121  KAQHACQ  127
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  42   K  42
+             
+Sbjct  126  C  126
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/12 (0%), Positives = 1/12 (8%), Gaps = 0/12 (0%)
+
+Query  25   ECSPVKVYECLQ  36
+                      + 
+Sbjct  131  LYVICVYQGNIA  142
+
+
+ Score =  8.1 bits (9),  Expect = 57
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  37   R  37
+             
+Sbjct  135  C  135
+
+
+ Score =  7.7 bits (8),  Expect = 77
+ Identities = 0/3 (0%), Positives = 1/3 (33%), Gaps = 0/3 (0%)
+
+Query  77  EIS  79
+           +  
+Sbjct  58  QFE  60
+
+
+ Score =  7.7 bits (8),  Expect = 77
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  26   C  26
+             
+Sbjct  124  H  124
+
+
+ Score =  7.7 bits (8),  Expect = 77
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  47   FF  48
+              
+Sbjct  127  QV  128
+
+
+ Score =  7.3 bits (7),  Expect = 105
+ Identities = 1/2 (50%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  61   QF  62
+            Q 
+Sbjct  138  QG  139
+
+
+ Score =  7.3 bits (7),  Expect = 105
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  22   LC  23
+              
+Sbjct  139  GN  140
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  77  E  77
+           +
+Sbjct  5   Q  5
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  80  Y  80
+            
+Sbjct  5   Q  5
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  74  S  74
+            
+Sbjct  44  Q  44
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  78  IS  79
+             
+Sbjct  48  KE  49
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  22   L  22
+             
+Sbjct  115  G  115
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  34   C  34
+             
+Sbjct  118  N  118
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  38   G  38
+             
+Sbjct  118  N  118
+
+
+ Score =  6.9 bits (6),  Expect = 142
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  38   G  38
+             
+Sbjct  140  N  140
+
+
+ Score =  6.5 bits (5),  Expect = 192
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  78  I  78
+            
+Sbjct  5   Q  5
+
+
+ Score =  6.5 bits (5),  Expect = 192
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  35   L  35
+             
+Sbjct  117  E  117
+
+
+ Score =  6.5 bits (5),  Expect = 192
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  46   PF  47
+              
+Sbjct  122  AQ  123
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 1/2 (50%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  76  AE  77
+            E
+Sbjct  48  KE  49
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  43   GG  44
+              
+Sbjct  120  FK  121
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  51   SH  52
+              
+Sbjct  120  FK  121
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21   V  21
+            V
+Sbjct  128  V  128
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  25   E  25
+             
+Sbjct  128  V  128
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  27   S  27
+             
+Sbjct  128  V  128
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21   V  21
+            V
+Sbjct  136  V  136
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  63   C  63
+             
+Sbjct  139  G  139
+
+
+ Score =  6.1 bits (4),  Expect = 260
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  24   YE  25
+              
+Sbjct  140  NI  141
+
+
+ Score =  5.7 bits (3),  Expect = 351
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  21   V  21
+            +
+Sbjct  141  I  141
+
+
+ Score =  5.7 bits (3),  Expect = 351
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  40   L  40
+            +
+Sbjct  141  I  141
+
+
+ Score =  5.4 bits (2),  Expect = 475
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  29   VK  30
+              
+Sbjct  119  FF  120
+
+
+ Score =  5.4 bits (2),  Expect = 475
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  60   E  60
+             
+Sbjct  131  L  131
+
+
+> s1
+Length=51
+
+ Score = 19.2 bits (38),  Expect = 0.004
+ Identities = 0/6 (0%), Positives = 1/6 (17%), Gaps = 0/6 (0%)
+
+Query  76  AEISYK  81
+            +    
+Sbjct  15  RQHEQW  20
+
+
+ Score = 13.4 bits (23),  Expect = 0.63
+ Identities = 0/16 (0%), Positives = 2/16 (13%), Gaps = 4/16 (25%)
+
+Query  26  CSPVKVYECLQRGTLM  41
+                         ++
+Sbjct  17  HEQW----KSACSQVI  28
+
+
+ Score = 12.7 bits (21),  Expect = 1.3
+ Identities = 0/4 (0%), Positives = 0/4 (0%), Gaps = 0/4 (0%)
+
+Query  45  EPFF  48
+               
+Sbjct  24  CSQV  27
+
+
+ Score = 10.4 bits (15),  Expect = 9.4
+ Identities = 1/12 (8%), Positives = 4/12 (33%), Gaps = 2/12 (17%)
+
+Query  68  TVIGQYS--SAE  77
+               Q+    ++
+Sbjct  15  RQHEQWKSACSQ  26
+
+
+ Score = 10.4 bits (15),  Expect = 9.4
+ Identities = 0/6 (0%), Positives = 0/6 (0%), Gaps = 0/6 (0%)
+
+Query  24  YECSPV  29
+                 
+Sbjct  33  SIYISY  38
+
+
+ Score =  9.2 bits (12),  Expect = 25
+ Identities = 1/3 (33%), Positives = 1/3 (33%), Gaps = 0/3 (0%)
+
+Query  53  AWQ  55
+             Q
+Sbjct  24  CSQ  26
+
+
+ Score =  9.2 bits (12),  Expect = 25
+ Identities = 0/4 (0%), Positives = 2/4 (50%), Gaps = 0/4 (0%)
+
+Query  69  VIGQ  72
+           +  +
+Sbjct  36  ISYK  39
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 0/5 (0%), Positives = 1/5 (20%), Gaps = 0/5 (0%)
+
+Query  34  CLQRG  38
+             +  
+Sbjct  2   NDEYN  6
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 0/9 (0%), Positives = 3/9 (33%), Gaps = 0/9 (0%)
+
+Query  24  YECSPVKVY  32
+            +   + + 
+Sbjct  29  SQYISIYIS  37
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 0/6 (0%), Positives = 0/6 (0%), Gaps = 0/6 (0%)
+
+Query  67  STVIGQ  72
+                 
+Sbjct  38  YKQTTA  43
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  41  MK  42
+           + 
+Sbjct  44  VC  45
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  75  SA  76
+             
+Sbjct  45  CK  46
+
+
+ Score =  8.8 bits (11),  Expect = 35
+ Identities = 1/3 (33%), Positives = 1/3 (33%), Gaps = 0/3 (0%)
+
+Query  72  QYS  74
+            Y 
+Sbjct  49  AYQ  51
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 1/4 (25%), Positives = 1/4 (25%), Gaps = 0/4 (0%)
+
+Query  77  EISY  80
+           E   
+Sbjct  13  EERQ  16
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  42  K  42
+            
+Sbjct  24  C  24
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  37  R  37
+            
+Sbjct  45  C  45
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  45  E  45
+            
+Sbjct  45  C  45
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  43  GG  44
+             
+Sbjct  50  YQ  51
+
+
+ Score =  8.1 bits (9),  Expect = 66
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  51  SH  52
+             
+Sbjct  50  YQ  51
+
+
+ Score =  7.7 bits (8),  Expect = 91
+ Identities = 0/6 (0%), Positives = 1/6 (17%), Gaps = 0/6 (0%)
+
+Query  27  SPVKVY  32
+               + 
+Sbjct  28  ISQYIS  33
+
+
+ Score =  7.7 bits (8),  Expect = 91
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  76  AE  77
+            +
+Sbjct  39  KQ  40
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  43  G  43
+            
+Sbjct      Y  
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+
+Query  79  SYK  81
+              
+Sbjct  3   DEY  5
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  80  YK  81
+             
+Sbjct  10  KF  11
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  51  SH  52
+             
+Sbjct  17  HE  18
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/5 (0%), Positives = 0/5 (0%), Gaps = 0/5 (0%)
+
+Query  74  SSAEI  78
+                
+Sbjct  26  QVISQ  30
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  69  VI  70
+           + 
+Sbjct  28  IS  29
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  69  VI  70
+           + 
+Sbjct  32  IS  33
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  79  SY  80
+             
+Sbjct  39  KQ  40
+
+
+ Score =  7.3 bits (7),  Expect = 126
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  23  CY  24
+             
+Sbjct  48  DA  49
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  39  T  39
+            
+Sbjct  15  R  15
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  61  Q  61
+            
+Sbjct  17  H  17
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 1/3 (33%), Positives = 2/3 (67%), Gaps = 0/3 (0%)
+
+Query  47  FFK  49
+            +K
+Sbjct  19  QWK  21
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  55  Q  55
+           Q
+Sbjct  19  Q  19
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  67  ST  68
+             
+Sbjct  20  WK  21
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/4 (0%), Positives = 2/4 (50%), Gaps = 0/4 (0%)
+
+Query  66  CSTV  69
+             ++
+Sbjct  31  YISI  34
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  77  EI  78
+           + 
+Sbjct  39  KQ  40
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  74  S  74
+            
+Sbjct  40  Q  40
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 1/2 (50%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  49  KK  50
+           K 
+Sbjct  46  KM  47
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  77  E  77
+           +
+Sbjct  51  Q  51
+
+
+ Score =  6.9 bits (6),  Expect = 173
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  80  Y  80
+            
+Sbjct  51  Q  51
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  44  G  44
+            
+Sbjct  4   E  4
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  44  G  44
+            
+Sbjct  13  E  13
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  63  CS  64
+             
+Sbjct  20  WK  21
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  63  C  63
+            
+Sbjct  31  Y  31
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  63  C  63
+            
+Sbjct  35  Y  35
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  20  R  20
+            
+Sbjct  41  T  41
+
+
+ Score =  6.5 bits (5),  Expect = 237
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  20  R  20
+            
+Sbjct  42  T  42
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  31  VY  32
+             
+Sbjct  1   YN  2
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  31  VY  32
+             
+Sbjct  5   YN  6
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  47  F  47
+            
+Sbjct  16  Q  16
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  64  S  64
+            
+Sbjct  18  E  18
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  24  Y  24
+            
+Sbjct  22  S  22
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  46  P  46
+            
+Sbjct  22  S  22
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  25  E  25
+            
+Sbjct  27  V  27
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/2 (0%), Positives = 1/2 (50%), Gaps = 0/2 (0%)
+
+Query  20  RV  21
+            +
+Sbjct  33  SI  34
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 1/3 (33%), Positives = 1/3 (33%), Gaps = 0/3 (0%)
+
+Query  72  QYS  74
+            Y 
+Sbjct  37  SYK  39
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+
+Query  79  SYK  81
+              
+Sbjct  48  DAY  50
+
+
+ Score =  6.1 bits (4),  Expect = 325
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  47  F  47
+            
+Sbjct  51  Q  51
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  40  L  40
+           +
+Sbjct  7   I  7
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  41  M  41
+           +
+Sbjct  7   I  7
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  50  K  50
+            
+Sbjct  7   I  7
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 1/3 (33%), Positives = 1/3 (33%), Gaps = 0/3 (0%)
+
+Query  39  TLM  41
+             M
+Sbjct  10  KFM  12
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  51  SH  52
+             
+Sbjct  20  WK  21
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/1 (0%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  61  Q  61
+           +
+Sbjct  21  K  21
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  65  A  65
+           A
+Sbjct  23  A  23
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  66  C  66
+            
+Sbjct  35  Y  35
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  78  IS  79
+             
+Sbjct  39  KQ  40
+
+
+ Score =  5.7 bits (3),  Expect = 445
+ Identities = 0/2 (0%), Positives = 0/2 (0%), Gaps = 0/2 (0%)
+
+Query  70  IG  71
+             
+Sbjct  49  AY  50
+
+
+ Score =  5.4 bits (2),  Expect = 608
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  56  C  56
+            
+Sbjct  21  K  21
+
+
+ Score =  5.4 bits (2),  Expect = 608
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  58  Q  58
+            
+Sbjct  25  S  25
+
+
+ Score =  5.4 bits (2),  Expect = 608
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  64  S  64
+            
+Sbjct  26  Q  26
+
+
+ Score =  5.4 bits (2),  Expect = 608
+ Identities = 0/1 (0%), Positives = 0/1 (0%), Gaps = 0/1 (0%)
+
+Query  71  G  71
+            
+Sbjct  31  Y  31
+
+
+ Score =  5.4 bits (2),  Expect = 608
+ Identities = 1/1 (100%), Positives = 1/1 (100%), Gaps = 0/1 (0%)
+
+Query  73  Y  73
+           Y
+Sbjct  31  Y  31
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.136    0.486    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0416    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8721
+
+Search has CONVERGED!
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 193
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 1

@@ -2,7 +2,7 @@ use super::*;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 
 fn pssm(rows: Vec<[i32; BLASTAA_SIZE]>) -> QueryPssm {
-    QueryPssm { rows }
+    QueryPssm::new(rows)
 }
 
 /// The hits of a word (NCBIstdaa letters) in a finalized table, through its presence bit.

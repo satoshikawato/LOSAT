@@ -54,7 +54,7 @@ fn x2d_pssm(dash: i32) -> crate::algorithm::pssm_search::rows::QueryPssm {
             row
         })
         .collect();
-    crate::algorithm::pssm_search::rows::QueryPssm { rows }
+    crate::algorithm::pssm_search::rows::QueryPssm::new(rows)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4250-4258,4295,
@@ -5116,7 +5116,7 @@ fn short_alignment_starting_before_chunk_uses_middle_and_refuses_ncbi_crashes() 
     for row in &mut pssm_rows[10..21] {
         row[usize::from(W)] = 11;
     }
-    let pssm = crate::algorithm::pssm_search::rows::QueryPssm { rows: pssm_rows };
+    let pssm = crate::algorithm::pssm_search::rows::QueryPssm::new(pssm_rows);
 
     struct BeforeChunkCase<'a> {
         query: &'a [u8],

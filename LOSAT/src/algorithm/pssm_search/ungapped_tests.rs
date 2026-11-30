@@ -7,9 +7,7 @@ use crate::core::blast_util::BLASTAA_SIZE;
 fn rows(len: usize) -> QueryPssm {
     let mut row = [-4i32; BLASTAA_SIZE];
     row[1] = 5;
-    QueryPssm {
-        rows: vec![row; len],
-    }
+    QueryPssm::new(vec![row; len])
 }
 
 // Hand-checked against `s_BlastAaExtendTwoHit` (aa_ungapped.c:1104-1157): the subject has

@@ -1178,7 +1178,8 @@
   then 1.140 at the merge of dev 9d5b0bacdd that brought line RG-D2 item i64's 1.139);
   1.141 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
   gapped start whose window passes the PSSM's last row, also in PSIBLAST's and DELTABLAST's PSSM
-  searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes; one check,
+  searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes (with
+  `-query_loc` in rounds 2 and later, past the record's rows, not the range's); one check,
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
   Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.139 (line RG-D2) at the merge of dev 9d5b0bacdd; first 1.138, then 1.139, then 1.141 at the merge of dev 47f88b8337 that brought line RG item X-evalue-nan's 1.140)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -1328,7 +1329,8 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    buffers. Not covered, and still refused: with TBLASTN `-in_pssm` (and in PSIBLAST's and
    DELTABLAST's PSSM searches, version 1.141), a window past the PSSM's last
    position (`pssm->data` holds one row per position and no sentinel row: the read is past a
-   matrix, not past a sequence), and a gapped start that a PSSM whose '-' column scores above
+   matrix, not past a sequence; with PSIBLAST's `-query_loc` the positions are the record's, not
+   the range's), and a gapped start that a PSSM whose '-' column scores above
    `BLAST_SCORE_MIN` puts past the NULLB after frame -3, the last byte the translation buffer sets,
    where NCBI's preliminary gapped alignment then reads the byte after it, which the buffer
    allocates and never sets, or past it (the TBLASTN item of version 1.18 below; fixture
@@ -3448,13 +3450,20 @@ file would differ, and NCBI's programs still could not open the database).
   with `-subject` and `-db`) and DELTABLAST (every round) refuse the first of these starts too, with
   the same check and words (version 1.141, line PS item PSP1, Owner-delegated): their one-hit HSP
   of negative length reaches the same `BlastGetStartForGappedAlignment` with the query's PSSM,
-  whose matrix holds one row per query position (`blast_stat.c:805-814`,
-  `blast_psi_priv.c:65-85`). In the item's corpus of 1,800 random searches NCBI crashed in 425 of
+  whose matrix holds one row per column of the PSSM (`blast_stat.c:805-814`,
+  `blast_psi_priv.c:65-85`). With PSIBLAST's `-query_loc`, rounds 2 and later search round 1's
+  range with the whole record's PSSM, one row per letter of the record
+  (`psiblast_aux_priv.cpp:130-144`), whose row q the range's offset q reads: a window past the
+  range's last offset and inside the record reads those rows, and NCBI finishes there (review B1
+  of the item: `-query_loc 2-95` of a 114-letter query, NCBI rc 0 and valgrind clean); LOSAT keeps
+  the record's rows and refuses only a window past the record's last row. In the item's corpus of 1,800 random searches NCBI crashed in 425 of
   the 426 that reach it (160 of 160 under valgrind; its probes show an invalid read of size 8 there);
   the one native finish read a stale slot. LOSAT refuses after the reports before it (the queries
-  and rounds before; fixtures `db.psp1.*`, `db.dl.psp1.6.reject`). RPS-BLAST's profiles
-  (`rpsblast`, `rpstblastn`, DELTABLAST's domain search) lie in one matrix of every profile, whose
-  rows go on past each profile's last row, and keep finishing.
+  and rounds before; fixtures `db.psp1.*`, `db.dl.psp1.6.reject`; the `-query_loc` searches that
+  finish: `db.psp1.qloc.*`). RPS-BLAST's searches (`rpsblast`, `rpstblastn`, DELTABLAST's domain
+  search) do not run this check: their preliminary stage calls the gapped start without it, and
+  their profiles lie in one matrix of every profile, whose rows go on past each profile's last
+  row, so they keep finishing.
 
   It also refuses a result of such a gapped start that NCBI does not finish: two gapped starts
   past the end of their chunk of the frame (the window of a chunk that is not the frame's last),

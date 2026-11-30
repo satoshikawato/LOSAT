@@ -166,7 +166,7 @@ pub(crate) fn pssm_get_start_for_gapped_alignment<R: PssmRows>(
 
 /// A gapped start that NCBI's search does not finish: a one-hit HSP of negative length (only
 /// `-window_size 0` makes one) whose first window, the rows from `q_start` (from 0) on, passes the
-/// last row of a PSSM whose matrix ends there (`PssmRows::ENDS_AT_LAST_ROW`).
+/// last row of a PSSM's matrix that ends there (`PssmRows::matrix_rows`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WindowPastPssm {
     pub(crate) q_start: i32,
@@ -221,11 +221,14 @@ impl FirstWindowPast {
 }
 
 /// `pssm_get_start_for_gapped_alignment` of a PSSM search's HSP, or `WindowPastPssm` where the
-/// PSSM's matrix ends at its last row (`PssmRows::ENDS_AT_LAST_ROW`: a query's PSSM, in psiblast's
+/// PSSM's matrix ends after its last row (`PssmRows::matrix_rows`: a query's PSSM, in psiblast's
 /// and deltablast's PSSM rounds and TBLASTN's `-in_pssm`) and the first window of a one-hit HSP of
 /// negative `length` passes that row: NCBI reads `data[q_start + i]` there for every row of the
-/// window, past its matrix's rows, and its search crashes or reads undefined memory. RPS-BLAST's
-/// profiles read on past their rows and keep the start.
+/// window, past its matrix's rows, and its search crashes or reads undefined memory. The matrix's
+/// rows are the PSSM's columns, which with psiblast's `-query_loc` in rounds 2 and later go on past
+/// the query (the range) to the record's last letter (`QueryPssm::of_range`): a window past the
+/// range and inside the record reads those rows and keeps its start, as NCBI's does. RPS-BLAST's
+/// searches do not run this check (`PssmRows::matrix_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
 #[inline(always)]
@@ -236,9 +239,10 @@ pub(crate) fn pssm_gapped_start<R: PssmRows>(
     length: i32,
     s_start: i32,
 ) -> Result<i32, WindowPastPssm> {
-    if R::ENDS_AT_LAST_ROW
-        && length < 0
-        && i64::from(q_start) + i64::from(HSP_MAX_WINDOW) > rows.len() as i64
+    if length < 0
+        && rows.matrix_rows().is_some_and(|matrix_rows| {
+            i64::from(q_start) + i64::from(HSP_MAX_WINDOW) > matrix_rows as i64
+        })
     {
         return Err(WindowPastPssm { q_start });
     }

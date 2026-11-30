@@ -5,8 +5,8 @@ use crate::core::blast_util::BLASTAA_SIZE;
 /// A PSSM built from BLOSUM62's rows of `query` (NCBIstdaa): the PSSM kernels must then give
 /// the alignments of blastp's matrix kernels.
 fn blosum62_pssm(query: &[u8]) -> QueryPssm {
-    QueryPssm {
-        rows: query
+    QueryPssm::new(
+        query
             .iter()
             .map(|&q| {
                 let mut row = [0i32; BLASTAA_SIZE];
@@ -16,7 +16,7 @@ fn blosum62_pssm(query: &[u8]) -> QueryPssm {
                 row
             })
             .collect(),
-    }
+    )
 }
 
 fn encode(text: &str) -> Vec<u8> {
@@ -191,7 +191,7 @@ fn gapped_start_is_the_middle_of_the_best_window() {
 }
 
 /// Rows read on past their `len()`, as RPS-BLAST's profiles are in its matrix of every profile
-/// (`PssmRows::ENDS_AT_LAST_ROW` false).
+/// (`PssmRows::matrix_rows` `None`).
 struct RowsReadOnPast {
     pssm: QueryPssm,
     len: usize,
@@ -237,6 +237,21 @@ fn gapped_start_window_past_a_query_pssm_is_refused() {
         Ok(pssm_get_start_for_gapped_alignment(
             &read_on, &query, 9, -1, 9
         ))
+    );
+    // With `-query_loc` (rounds 2 and later) the matrix has the record's rows: a window past the
+    // range's 12 rows and inside the record's 20 reads them and keeps its start (B1 of the PSP1
+    // review: `-query_loc 2-95` of a 114-letter query, the window at rows 89..99); past the
+    // record's last row it is refused.
+    let ranged = QueryPssm::of_range(rows.rows.clone(), 12);
+    assert_eq!(ranged.len(), 12);
+    assert_eq!(ranged.matrix_rows(), Some(20));
+    assert_eq!(
+        pssm_gapped_start(&ranged, &query, 9, -1, 9),
+        Ok(pssm_get_start_for_gapped_alignment(&rows, &query, 9, -1, 9))
+    );
+    assert_eq!(
+        pssm_gapped_start(&ranged, &query, 10, -1, 10),
+        Err(WindowPastPssm { q_start: 10 })
     );
     let refusal = WindowPastPssm { q_start: 375 }.refusal("TBLASTN -in_pssm");
     assert!(refusal.is::<crate::blastinput::app::ErrorAfterBatchReports>());
@@ -386,8 +401,8 @@ fn the_score_only_dp_equals_its_reference() {
     let mut scratch = PssmGapScratch::new();
     for case in 0..3000 {
         let length = 1 + next(120) as usize;
-        let rows = QueryPssm {
-            rows: (0..length)
+        let rows = QueryPssm::new(
+            (0..length)
                 .map(|_| {
                     let mut row = [0i32; BLASTAA_SIZE];
                     for cell in row.iter_mut() {
@@ -398,7 +413,7 @@ fn the_score_only_dp_equals_its_reference() {
                     row
                 })
                 .collect(),
-        };
+        );
         let subject_length = next(150) as usize;
         let mut subject: Vec<u8> = (0..subject_length).map(|_| 1 + next(24) as u8).collect();
         if next(4) != 0 {
@@ -682,8 +697,8 @@ fn align_ex_with_the_window_equals_its_reference() {
     let mut scratch = PssmGapScratch::new();
     for case in 0..4000 {
         let length = 1 + next(120) as usize;
-        let pssm = QueryPssm {
-            rows: (0..length)
+        let pssm = QueryPssm::new(
+            (0..length)
                 .map(|_| {
                     let mut row = [0i32; BLASTAA_SIZE];
                     for cell in row.iter_mut() {
@@ -693,7 +708,7 @@ fn align_ex_with_the_window_equals_its_reference() {
                     row
                 })
                 .collect(),
-        };
+        );
         // Long subjects now and then, so that bands pass the window's first 1,000 cells.
         let subject_length = if next(8) == 0 {
             next(3000) as usize

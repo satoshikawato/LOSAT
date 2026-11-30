@@ -549,7 +549,10 @@ pub(crate) fn adjust_subject_range(
     }
 
     let max_extension_left = query_offset + MAX_TOTAL_GAPS;
-    let max_extension_right = query_length - query_offset + MAX_TOTAL_GAPS;
+    // NCBI's `Int4` sum: `query_offset` can pass `query_length` (a PSSM's gapped start past a
+    // `-query_loc` range, inside the record's rows: `pssm_search::rows::QueryPssm::of_range`),
+    // and the sum stays positive.
+    let max_extension_right = query_length + MAX_TOTAL_GAPS - query_offset;
 
     let (adjusted_offset, start_shift) = if subject_offset <= max_extension_left {
         (subject_offset, 0)

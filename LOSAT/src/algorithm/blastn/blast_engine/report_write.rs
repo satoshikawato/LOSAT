@@ -401,16 +401,6 @@ pub(super) fn write_structured_xml(
         .collect();
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let version = VERSION.get_or_init(|| format!("BLASTN {}", crate::wording::REPORT_VERSION));
-    let repeat_filter = report
-        .repeat_filter
-        .map(crate::utils::os_bytes::os_str_bytes);
-    let filter = crate::report::blast_xml::filter::filter_string(
-        report.dust,
-        None,
-        repeat_filter.as_deref(),
-        report.window_masker,
-        report.soft_masking,
-    );
     let subject_records = report.subjects.records();
     let database_length = |rank: usize| report.subjects.len(rank);
     let record_length = |s_idx: usize| {
@@ -483,6 +473,27 @@ pub(super) fn write_structured_xml(
             protein: false,
         },
     };
+    // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on
+    // (`x_rpt_stream::XmlCarry`: an XML2 or JSON document's state, the sizes of the writer's
+    // buffers, a subject set's names made so far, the run's values made once: `XmlRunValues`)
+    // and hands it on when it returns (an error ends the run). The off path's one call starts
+    // from nothing.
+    let mut carried = report
+        .xml_carry
+        .map(|carry| std::mem::take(&mut *carry.lock().expect("the carry")))
+        .unwrap_or_default();
+    let filter: &[u8] = carried.run.filter.get_or_insert_with(|| {
+        let repeat_filter = report
+            .repeat_filter
+            .map(crate::utils::os_bytes::os_str_bytes);
+        crate::report::blast_xml::filter::filter_string(
+            report.dust,
+            None,
+            repeat_filter.as_deref(),
+            report.window_masker,
+            report.soft_masking,
+        )
+    });
     let xml = crate::algorithm::blastn::blast_xml::BlastnXml {
         run: crate::report::blast_xml::XmlRun {
             program: "blastn",
@@ -499,7 +510,7 @@ pub(super) fn write_structured_xml(
             gap_open: report.gap_open,
             gap_extend: report.gap_extend,
             reward_penalty: Some((report.reward, report.penalty)),
-            filter: &filter,
+            filter,
             db_num: report.database.map_or(0, |database| database.num_sequences),
             db_len: report.database.map_or(0, |database| database.total_letters),
             db_len_overflow: report
@@ -525,14 +536,6 @@ pub(super) fn write_structured_xml(
         query_scopes: report.query_scopes,
         app: report.app,
     };
-    // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's call takes up what the calls before it handed on
-    // (`x_rpt_stream::XmlCarry`: an XML2 or JSON document's state, the sizes of the writer's
-    // buffers, a subject set's names made so far) and hands it on when it returns (an error ends
-    // the run). The off path's one call starts from nothing.
-    let mut carried = report
-        .xml_carry
-        .map(|carry| std::mem::take(&mut *carry.lock().expect("the carry")))
-        .unwrap_or_default();
     let mut names = crate::report::blast_xml::SubjectNameCache::resume(
         &xml.subjects,
         std::mem::take(&mut carried.names),
@@ -564,9 +567,15 @@ pub(super) fn write_structured_xml(
                 subject_names: if is_database {
                     None
                 } else {
-                    crate::report::blast_xml2::subject_names(
-                        subject_records.iter().map(FastaRecord::believed),
-                    )
+                    carried
+                        .run
+                        .subject_names
+                        .get_or_insert_with(|| {
+                            crate::report::blast_xml2::subject_names(
+                                subject_records.iter().map(FastaRecord::believed),
+                            )
+                        })
+                        .clone()
                 },
                 gapped: !report.ungapped,
                 cbs: 0,
@@ -597,6 +606,19 @@ pub(super) fn write_structured_xml(
         *carry.lock().expect("the carry") = carried;
     }
     Ok(())
+}
+
+/// The values of a run's structured document (outfmt 5, 13 to 16) that depend on the run's options
+/// and subject set alone, which every report call of the run would make again
+/// (`write_structured_xml`): the filter string and a subject set's XML2 / JSON `subjects` strings
+/// (`blast_xml2::subject_names`). The run's first call that needs each makes it, and the calls
+/// hand them on (`x_rpt_stream::XmlCarry`).
+///
+/// No NCBI counterpart: LOSAT's own values of its report calls; no value or byte changes.
+#[derive(Default)]
+pub(super) struct XmlRunValues {
+    filter: Option<Vec<u8>>,
+    subject_names: Option<Option<std::sync::Arc<[String]>>>,
 }
 
 /// The names of the reported subjects as the Seq-align, archive and SAM writers take them: a

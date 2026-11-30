@@ -292,40 +292,80 @@ pub fn query_texts_with_warning_title(
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
-    records
-        .iter()
-        .enumerate()
-        .map(|(q_idx, record)| {
-            let msg_title = warning_title.unwrap_or(&record.title);
-            if labelled(q_idx) {
-                return Ok(labelled_query_text(
-                    record.warning_id(),
-                    msg_title,
-                    &warnings[q_idx],
-                    has_hits(q_idx),
-                ));
-            }
-            let mut text = query_text(
+    (0..records.len())
+        .map(|q_idx| {
+            record_text(
                 program,
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                &record.title,
+                records,
                 protein,
-                &warnings[q_idx],
-                has_hits(q_idx),
-            )?;
-            if warning_title.is_some() {
-                text.message = own_message(
-                    record.warning_id(),
-                    msg_title,
-                    &warnings[q_idx],
-                    has_hits(q_idx),
-                );
-            }
-            Ok(text)
+                warnings,
+                warning_title,
+                q_idx,
+                &has_hits,
+                &labelled,
+            )
         })
         .collect()
+}
+
+/// The `QueryText` of query `q_idx` of `records` alone ([`query_texts`]): for a document that
+/// makes each report's texts where it makes the report (BLASTN's XML2 and JSON reports,
+/// `blast_xml::write_blastn_xml`).
+pub fn query_text_at(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    q_idx: usize,
+    has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
+) -> anyhow::Result<QueryText> {
+    record_text(
+        program, records, protein, warnings, None, q_idx, &has_hits, &labelled,
+    )
+}
+
+/// The `QueryText` of query `q_idx` of `records` ([`query_texts_with_warning_title`]).
+#[allow(clippy::too_many_arguments)]
+fn record_text(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    warning_title: Option<&[u8]>,
+    q_idx: usize,
+    has_hits: &impl Fn(usize) -> bool,
+    labelled: &impl Fn(usize) -> bool,
+) -> anyhow::Result<QueryText> {
+    let record = &records[q_idx];
+    let msg_title = warning_title.unwrap_or(&record.title);
+    if labelled(q_idx) {
+        return Ok(labelled_query_text(
+            record.warning_id(),
+            msg_title,
+            &warnings[q_idx],
+            has_hits(q_idx),
+        ));
+    }
+    let mut text = query_text(
+        program,
+        record.local_id.as_bytes(),
+        record.warning_id(),
+        record.believed(),
+        &record.title,
+        protein,
+        &warnings[q_idx],
+        has_hits(q_idx),
+    )?;
+    if warning_title.is_some() {
+        text.message = own_message(
+            record.warning_id(),
+            msg_title,
+            &warnings[q_idx],
+            has_hits(q_idx),
+        );
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

@@ -238,15 +238,18 @@ pub(super) struct SubjectCache {
 /// What the report calls of a run's BLAST XML, XML2 or JSON document (outfmt 5, 13 to 16) hand
 /// from call to call (`Written::xml`): the framing state of an XML2 or JSON document (`Xml2Carry`;
 /// outfmt 5's calls number their `Iteration`s from `Written::queries` alone), the sizes that the
-/// writer's buffers grew to (`BufferSizes`) and the names of a subject set's subjects made so far
-/// (`MadeNames`, `SubjectNameCache::resume`). The sizes and the names are LOSAT's own: the calls
-/// grow the buffers once and make each name once, as the one call of the off path does, and hold
-/// no more than it (the buffers' sizes, not the buffers, between the calls).
+/// writer's buffers grew to (`BufferSizes`), the names of a subject set's subjects made so far
+/// (`MadeNames`, `SubjectNameCache::resume`) and the run's values that depend on its options and
+/// subjects alone (`XmlRunValues`: the filter string, a subject set's XML2 `subjects`). The sizes,
+/// the names and the values are LOSAT's own: the calls grow the buffers once and make each name
+/// and value once, as the one call of the off path does, and hold no more than it (the buffers'
+/// sizes, not the buffers, between the calls).
 #[derive(Default)]
 pub(super) struct XmlCarry {
     pub(super) document: Xml2Carry,
     pub(super) sizes: BufferSizes,
     pub(super) names: MadeNames,
+    pub(super) run: super::report_write::XmlRunValues,
 }
 
 /// What the report calls of a search wrote before a call (`write_reports`): the number of

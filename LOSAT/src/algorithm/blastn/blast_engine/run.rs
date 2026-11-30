@@ -5397,7 +5397,7 @@ fn post_process_hits_and_write(
     subject_title: &[u8],
     timing: Option<&BlastnTiming>,
     report: &BlastnReportInputs<'_>,
-    unsearched: Vec<bool>,
+    unsearched: &[bool],
     query_warnings: &[Posts],
     mut sam: Vec<Option<SamTarget<'_>>>,
 ) -> Result<()> {
@@ -5607,7 +5607,7 @@ fn post_process_hits_and_write(
     let pairwise_data = if output_formats.iter().any(|format| format.is_pairwise()) {
         Some(blastn_pairwise_report(
             report,
-            unsearched.clone(),
+            unsearched.to_vec(),
             query_titles,
             report.pairwise_subject_title,
         )?)
@@ -5872,7 +5872,7 @@ fn post_process_hits_and_write(
                 let subjects = report_write::subject_names_of(report);
                 let call = archive::ArchiveCall {
                     handle,
-                    batches: call_batches(report, query_lengths, &unsearched),
+                    batches: call_batches(report, query_lengths, unsearched),
                     subjects,
                     subject_placements: report.ranges.subjects.placements,
                     hit_lists: &hit_lists,
@@ -5904,7 +5904,7 @@ fn post_process_hits_and_write(
                     report,
                     &hit_lists,
                     query_lengths,
-                    &unsearched,
+                    unsearched,
                     subject_title,
                     &mut writer,
                     format_warnings.as_mut(),
@@ -5930,7 +5930,7 @@ fn post_process_hits_and_write(
                     query_lengths,
                     subject_title,
                     &subject_ids,
-                    &unsearched,
+                    unsearched,
                     &mut writer,
                     format_warnings.as_mut(),
                     probe.as_mut(),
@@ -5953,7 +5953,7 @@ fn post_process_hits_and_write(
                     output_format,
                     query_titles,
                     subject_title,
-                    &unsearched,
+                    unsearched,
                     report
                         .epilog
                         .then_some(report.queries_before + hit_lists.len()),
@@ -8567,7 +8567,7 @@ fn run_in_pool(
                 warnings: &[],
                 reads: &[],
                 lengths: &[],
-                unsearched: Vec::new(),
+                unsearched: &[],
                 query_masks: &[],
                 repeat_hits: &[],
                 context_karlin: &[],
@@ -8639,6 +8639,12 @@ fn run_in_pool(
     // first format places them (`BlastnReportInputs::query_reads`), held across batches only when
     // the reports are written after the loop.
     let mut query_reads: Vec<QueryReads> = vec![Vec::new(); hold_cap];
+    // Where the report stream acts, the batch's warnings, reads and unsearched marks by the
+    // batch's query (`BatchResults`): buffers of the loop, emptied after each batch's reports,
+    // that keep their allocations (for the most queries of a batch) for the next batch.
+    let mut streamed_warnings: Vec<Posts> = Vec::new();
+    let mut streamed_reads: Vec<QueryReads> = Vec::new();
+    let mut streamed_unsearched: Vec<bool> = Vec::new();
     // The handle of the BLAST archive, which saves each whole post of `warnings` as one message
     // (`Posts::write`).
     let archive = args.archive.clone();
@@ -8794,7 +8800,7 @@ fn run_in_pool(
                             warnings: &warnings[..start],
                             reads: &query_reads[..start],
                             lengths: &lengths[..start],
-                            unsearched,
+                            unsearched: &unsearched,
                             query_masks: &query_masks,
                             repeat_hits: &repeat_hits,
                             context_karlin: &context_karlin,
@@ -8981,16 +8987,10 @@ fn run_in_pool(
             .into());
         }
         let count = end - start;
-        let mut streamed_warnings: Vec<Posts> = if stream.acting() {
-            vec![Posts::new(); count]
-        } else {
-            Vec::new()
-        };
-        let mut streamed_reads: Vec<QueryReads> = if stream.acting() {
-            vec![Vec::new(); count]
-        } else {
-            Vec::new()
-        };
+        if stream.acting() {
+            streamed_warnings.resize(count, Posts::new());
+            streamed_reads.resize(count, Vec::new());
+        }
         macro_rules! batch_warnings_slice {
             () => {
                 if stream.acting() {
@@ -9758,10 +9758,11 @@ fn run_in_pool(
         // batch's lists and per-query values stay numbered from 0 and are handed directly to
         // `write_reports` without shifting or appending into run-wide buffers.
         if stream.acting() {
-            let batch_input = match &live_placements {
+            // A live batch's placements and ordinals are its own: they move into its input.
+            let batch_input = match live_placements {
                 Some(placements) => QueryInput {
-                    placements: placements.clone(),
-                    ordinals: batch_ordinals.to_vec(),
+                    placements,
+                    ordinals: batch_ordinals.into_owned(),
                     input_lengths: Vec::new(),
                     skipped: Vec::new(),
                     range_length: query_input.range_length,
@@ -9775,6 +9776,8 @@ fn run_in_pool(
             // EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool formats the batch's outfmt 0 report while
             // it is idle (between the loop's searches).
             let x_pool = Some(parallel_pool);
+            streamed_unsearched.clear();
+            streamed_unsearched.resize(count, !batch.searched);
             stream.write(outputs, count, false, |outputs, written| {
                 write_reports(
                     &args,
@@ -9793,7 +9796,7 @@ fn run_in_pool(
                         warnings: &streamed_warnings,
                         reads: &streamed_reads,
                         lengths: &batch_lengths,
-                        unsearched: vec![!batch.searched; count],
+                        unsearched: &streamed_unsearched,
                         query_masks: &batch.query_masks,
                         repeat_hits: &batch_repeat_hits,
                         context_karlin: &batch.context_karlin,
@@ -9829,6 +9832,9 @@ fn run_in_pool(
             context_karlin.extend(batch.context_karlin);
             query_eff_searchsp.extend(batch.query_eff_searchsp);
         }
+        // The batch's per-query buffers of the stream are emptied (their allocations stay).
+        streamed_warnings.clear();
+        streamed_reads.clear();
         // EXPERIMENT (LOSAT_X_QSTREAM, LOSAT_X_BNQPACK): the batch's records are kept for a later
         // writer (moved when the loop took them out of their store), or dropped.
         if keep {
@@ -9862,7 +9868,7 @@ fn run_in_pool(
                 warnings: &warnings,
                 reads: &query_reads,
                 lengths: &lengths,
-                unsearched,
+                unsearched: &unsearched,
                 query_masks: &query_masks,
                 repeat_hits: &repeat_hits,
                 context_karlin: &context_karlin,
@@ -9898,7 +9904,7 @@ fn run_in_pool(
                 warnings: &[],
                 reads: &[],
                 lengths: &[],
-                unsearched: Vec::new(),
+                unsearched: &[],
                 query_masks: &[],
                 repeat_hits: &[],
                 context_karlin: &[],
@@ -10072,7 +10078,7 @@ struct BatchResults<'a> {
     /// (`BlastnReportInputs::query_reads`).
     reads: &'a [crate::report::query_warnings::QueryReads],
     lengths: &'a [usize],
-    unsearched: Vec<bool>,
+    unsearched: &'a [bool],
     query_masks: &'a [Vec<MaskedInterval>],
     /// With `-filtering_db` and the BLAST archive, each query's repeat hits that its batch's
     /// set-up found (`repeat_batch_masks`; 0-based, inclusive, in the searched letters), which

@@ -122,15 +122,15 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     };
     // The texts of query `q_idx` (its refusal: `names::Refusal`).
     let text_of = |q_idx: usize| {
-        names::query_texts(
+        names::query_text_at(
             program,
-            &xml.queries[q_idx..=q_idx],
+            xml.queries,
             false,
-            &xml.messages[q_idx..=q_idx],
-            |_| has_hits(q_idx),
-            |_| unshown(q_idx),
+            &xml.messages,
+            q_idx,
+            has_hits,
+            unshown,
         )
-        .map(|mut text| text.pop().expect("the text of one query"))
     };
     let texts: Vec<Result<names::QueryText>> = if per_report {
         // Each report's refusal waits for the place where NCBI makes the report (the loop below).
@@ -168,9 +168,13 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     // document's start waits for the output's first write or flush (`StartFirst`), as NCBI's start
     // waits in its stream's buffer, so that a refused first report leaves nothing.
     document.start((reports > 0).then_some(&xml.run), &mut buf)?;
+    // The start is copied out (`split_off(0)` would give `buf`'s allocation away and allocate
+    // another of its capacity), so that `buf` keeps its allocation for the reports.
+    let start = buf.to_vec();
+    buf.clear();
     let mut writer = StartFirst {
         inner: writer,
-        start: buf.split_off(0),
+        start,
     };
     if !per_report {
         writer.emit()?;

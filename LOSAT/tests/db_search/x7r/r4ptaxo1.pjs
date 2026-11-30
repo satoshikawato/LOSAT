@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r4ptaxo1",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "r4ptaxo1.fa",
+  "number-of-letters": 450,
+  "number-of-sequences": 3,
+  "last-updated": "2026-11-30T00:03:00",
+  "number-of-volumes": 1,
+  "bytes-total": 922,
+  "bytes-to-cache": 558,
+  "files": [
+    "r4ptaxo1.phr",
+    "r4ptaxo1.pin",
+    "r4ptaxo1.pog",
+    "r4ptaxo1.psd",
+    "r4ptaxo1.psi",
+    "r4ptaxo1.psq"
+  ]
+}

@@ -251,6 +251,7 @@ impl Runtime<'_> {
                 path,
             }),
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
         .into()
     }

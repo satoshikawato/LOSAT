@@ -624,3 +624,133 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
         }
     }
 }
+
+// Line RG item X7-1r (NCBI 2.17.0, probe 2 of x71r, cells `*.o.one.bad.*`): a database sequence
+// with a taxid that NCBI's scope finds as the batch's query by its generated id (`x7r/r4ptaxo1`
+// and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
+// none). NCBI loads nothing of it, so with the damaged `bad_magic` it writes no text of the
+// taxonomy database; LOSAT's batch prefetch leaves the sequence out
+// (`common::database::batch_prefetch_reading`) and writes its refusal alone (BLASTX, TBLASTX and
+// BLASTN wrote the database's text before it).
+#[test]
+fn a_found_sequence_with_a_taxid_writes_no_text_before_the_refusal() {
+    for (program, db, query) in [
+        ("blastp", "r4ptaxo1", "r4qa.fa"),
+        ("blastx", "r4ptaxo1", "r4nq.fa"),
+        ("tblastn", "r4ntaxo1", "r4qa.fa"),
+        ("tblastx", "r4ntaxo1", "r4nq.fa"),
+        ("blastn", "r4ntaxo1", "r4nq.fa"),
+    ] {
+        let home = std::env::temp_dir().join(format!(
+            "losat-taxonomy-read-order-{}-found-{program}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests")
+                    .join("db_search"),
+            )
+            .arg(program)
+            .args(["-db", &format!("x7r/{db}")])
+            .args(["-query", &format!("x7r/{query}")])
+            .args(["-outfmt", "6 qseqid sseqid evalue", "-num_threads", "1"]);
+        for (variable, _) in std::env::vars() {
+            if variable.starts_with("LOSAT_X_")
+                || variable.starts_with("NCBI")
+                || matches!(
+                    variable.as_str(),
+                    "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
+                )
+            {
+                command.env_remove(variable);
+            }
+        }
+        let output = command
+            .env("BLASTDB", "../seqdb/taxdb/bad_magic")
+            .env("BATCH_SIZE", "1")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .output()
+            .expect("run LOSAT CLI");
+        std::fs::remove_dir_all(&home).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
+        assert!(output.stdout.is_empty(), "{program}");
+        assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
+        assert!(
+            stderr.contains("has the Seq-id lcl|Query_1"),
+            "{program}: {stderr}"
+        );
+    }
+}
+
+// Line RG item X7-1r (NCBI 2.17.0, probe x71r cells `{bp,tn}.nsecond.b1.bad.f6t`; rows
+// `db.x7.bp.tax.n2.f5.reject` and `db.x7.tn.tax.n2.f6.reject`): with `BATCH_SIZE=1` the found
+// query is the second batch's (`x7r/r4qna.fa`: qn without hits, then qa, whose database copy
+// lcl|Query_2 NCBI's scope finds as that query), whose prefetch loads lcl|other3 (taxid 9606).
+// NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats
+// the batch; LOSAT writes the same, then its refusal (BLASTP: the posts of the batch's prefetch
+// before the failure, `ErrorAfterBatchReports::after_prefetch`; TBLASTN: the batch prefetched on
+// the run cut after it, `tblastn::database::HeldBatch`).
+#[test]
+fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
+    for (program, db) in [("blastp", "r4ptax"), ("tblastn", "r4ntax")] {
+        let home = std::env::temp_dir().join(format!(
+            "losat-taxonomy-read-order-{}-second-{program}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests")
+                    .join("db_search"),
+            )
+            .arg(program)
+            .args(["-db", &format!("x7r/{db}")])
+            .args(["-query", "x7r/r4qna.fa"])
+            .args(["-outfmt", "6 qseqid sseqid stitle", "-num_threads", "1"]);
+        for (variable, _) in std::env::vars() {
+            if variable.starts_with("LOSAT_X_")
+                || variable.starts_with("NCBI")
+                || matches!(
+                    variable.as_str(),
+                    "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
+                )
+            {
+                command.env_remove(variable);
+            }
+        }
+        let output = command
+            .env("BLASTDB", "../seqdb/taxdb/bad_magic")
+            .env("BATCH_SIZE", "1")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .output()
+            .expect("run LOSAT CLI");
+        std::fs::remove_dir_all(&home).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
+        assert!(output.stdout.is_empty(), "{program}");
+        // The prefetch's text once, last before the refusal.
+        let text = format!("Error: [{program}] Error: Tax database file has wrong magic number.");
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(
+            lines.iter().filter(|line| **line == text).count(),
+            1,
+            "{program}: {stderr}"
+        );
+        assert!(
+            lines.len() >= 2 && lines[lines.len() - 2] == text,
+            "{program}: {stderr}"
+        );
+        assert!(
+            lines[lines.len() - 1].contains("has the Seq-id lcl|Query_2"),
+            "{program}: {stderr}"
+        );
+    }
+}

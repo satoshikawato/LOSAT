@@ -1040,6 +1040,33 @@ fn tools_refuse_the_database_files_that_they_read() {
         ],
     );
     assert_refused("blastdb_aliastool", &g4_list, &["made.p.gil", "made.pal"]);
+    // Review r5 L4: an alias file that the run cannot write is read as it is on the disk.
+    let old = dir.join("made3.nal");
+    std::fs::write(&old, "TITLE old\nDBLIST u\n").unwrap();
+    let mut permissions = std::fs::metadata(&old).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&old, permissions.clone()).unwrap();
+    // As root the write succeeds.
+    if std::fs::OpenOptions::new().write(true).open(&old).is_err() {
+        let made3 = dir.join("made3");
+        let kept = aliastool(
+            "-dblist_file",
+            &list,
+            &[
+                "-out",
+                made3.to_str().unwrap(),
+                "-dbtype",
+                "nucl",
+                "-title",
+                "t",
+            ],
+        );
+        assert_refused("blastdb_aliastool", &kept, &["made3.nal", "u.nin"]);
+        assert_allowed("blastdb_aliastool", &kept, &["v.nin"]);
+    }
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&old, permissions).unwrap();
     write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
     let spaced = dir.join("s p");
     std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();

@@ -701,14 +701,16 @@ impl<'a> WrittenAlias<'a> {
     }
 
     /// The alias files `files` (paths relative to the current folder of `search`, as the run
-    /// names them, and their bytes): one whose write fails there (its folder is not a folder, or
-    /// the name is one) is left out, and its reading finds what is on the disk. `None`: none.
+    /// names them, and their bytes) that the run's write makes ([`run_creates`]): one that it
+    /// cannot write is left out, and its reading finds what is on the disk. `None`: none.
     pub(crate) fn of_files(files: &[(&[u8], &'a [u8])], search: &SearchPath) -> Option<Self> {
         let files: Vec<(Vec<u8>, &'a [u8])> = files
             .iter()
             .filter(|(path, _)| {
-                let at = path_of_bytes(&combine_path(&search.cwd, &fix_delimiters(path)));
-                at.parent().is_some_and(Path::is_dir) && !at.is_dir()
+                run_creates(&path_of_bytes(&combine_path(
+                    &search.cwd,
+                    &fix_delimiters(path),
+                )))
             })
             .map(|&(path, bytes)| (written_identity(path, search), bytes))
             .collect();
@@ -731,6 +733,57 @@ impl<'a> WrittenAlias<'a> {
     fn is(&self, path: &Path, search: &SearchPath) -> bool {
         self.bytes_of(path, search).is_some()
     }
+}
+
+// No NCBI counterpart: NCBI writes the alias files with an `ofstream` whose failure it does not
+// check (writedb.cpp:374, :612-616); LOSAT's run ignores the failure likewise
+// (`writedb::alias_file`). `File::create` opens an existing file to write it, through its links,
+// and makes a missing one in its folder, also at the target of a link that names no file.
+/// Whether the run's `File::create` of `at` succeeds, without writing anything: an existing file
+/// that is not a folder and that the process may write, or a new file in a folder that the
+/// process may write.
+fn run_creates(at: &Path) -> bool {
+    let mut at = at.to_path_buf();
+    // The kernel follows at most 40 links (`ELOOP`).
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(&at).is_err() => {
+                let Ok(target) = std::fs::read_link(&at) else {
+                    return false;
+                };
+                at = match at.parent() {
+                    Some(folder) => folder.join(target),
+                    None => target,
+                };
+            }
+            Ok(_) => return !at.is_dir() && may_write(&at, false),
+            Err(_) => {
+                return at
+                    .parent()
+                    .is_some_and(|folder| folder.is_dir() && may_write(folder, true))
+            }
+        }
+    }
+    false
+}
+
+/// Whether the process may write the file `path` (a `folder`: make a file in it), as the
+/// operating system decides it (`access`).
+#[cfg(unix)]
+fn may_write(path: &Path, folder: bool) -> bool {
+    use rustix::fs::Access;
+    let mode = match folder {
+        true => Access::WRITE_OK | Access::EXEC_OK,
+        false => Access::WRITE_OK,
+    };
+    rustix::fs::access(path, mode).is_ok()
+}
+
+/// Whether the process may write the file `path` (a `folder`: make a file in it): outside Unix,
+/// a file not marked read-only, and any folder.
+#[cfg(not(unix))]
+fn may_write(path: &Path, folder: bool) -> bool {
+    folder || std::fs::metadata(path).is_ok_and(|meta| !meta.permissions().readonly())
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised

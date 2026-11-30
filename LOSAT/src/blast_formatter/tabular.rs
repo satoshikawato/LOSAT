@@ -201,7 +201,7 @@ fn refuse_mixed_alternatives<'i>(
                 && first_alternative(&key) != Some(id.alternative())
             {
                 return Err(refused(
-                    "a qseqid or sseqid, or the sallseqid of a subject that is no database \
+                    "a qseqid or sseqid, or the sallseqid of a subject that is not a database \
                      sequence, that shows a GenBank, EMBL or DDBJ id whose accession prefix, \
                      digit count (leading zeros past six digits count to the prefix) and version \
                      the run also meets under another of these three types, where LOSAT cannot \

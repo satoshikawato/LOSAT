@@ -337,16 +337,24 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
         (b">gb||NAMEA t\nACGT\n", true),
         (b">gb|AAA00009.1|NAMEB t\nACGT\n", true),
     ] {
-        let scope = std::sync::Arc::new(IdScope::default());
-        read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
-        let read = read_in(&scope, "subject", "BLASTN", false, subject);
-        let text = String::from_utf8_lossy(subject).into_owned();
-        assert_eq!(read.is_err(), refused, "{text}");
-        if refused {
-            assert!(
-                read.unwrap_err().contains("a query and a subject"),
-                "{text}"
-            );
+        // The order of the readers does not change it (`pssm_search` reads the subjects first).
+        for subjects_first in [false, true] {
+            let scope = std::sync::Arc::new(IdScope::default());
+            let read = if subjects_first {
+                read_in(&scope, "subject", "BLASTN", false, subject).unwrap();
+                read_in(&scope, "query", "BLASTN", false, QUERY)
+            } else {
+                read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
+                read_in(&scope, "subject", "BLASTN", false, subject)
+            };
+            let text = format!("{} {subjects_first}", String::from_utf8_lossy(subject));
+            assert_eq!(read.is_err(), refused, "{text}");
+            if refused {
+                assert!(
+                    read.unwrap_err().contains("a query and a subject"),
+                    "{text}"
+                );
+            }
         }
     }
 }

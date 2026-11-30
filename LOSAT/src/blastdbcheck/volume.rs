@@ -668,19 +668,17 @@ impl<'a> Volume<'a, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1841
-    /// `GetSequence` of the sequence at `at` (`x_GetSequence`): its signed 32-bit length, `None`
-    /// for NCBI's null pointer (`SeqDb::nucleotide_sequence_or_null_i32_at`; a protein's pointer
-    /// is never null in the 2.17.0 binary, `Volume::protein_sequence_len_i32`).
+    /// `GetSequence` of the sequence at `at` (`x_GetSequence`): its length (a protein's signed
+    /// 32-bit one; a nucleotide's without the overflow of NCBI's 32-bit product, approved
+    /// exception 40), `None` for NCBI's null pointer (`SeqDb::nucleotide_sequence_or_null_i64_at`;
+    /// a protein's pointer is never null in the 2.17.0 binary, `Volume::protein_sequence_len_i32`).
     fn sequence_len(&self, at: SeqLocation) -> Result<Option<i64>, SeqDbError> {
         match self.db.seqtype() {
             SeqType::Protein => self
                 .db
                 .protein_sequence_len_at(at)
                 .map(|length| Some(i64::from(length))),
-            SeqType::Nucleotide => self
-                .db
-                .nucleotide_sequence_or_null_i32_at(at)
-                .map(|length| length.map(i64::from)),
+            SeqType::Nucleotide => self.db.nucleotide_sequence_or_null_i64_at(at),
         }
     }
 
@@ -698,7 +696,7 @@ impl<'a> Volume<'a, '_> {
         // `x_GetSequence`'s length, as `GetSequence` read it (the null pointer's -1).
         let len = match self.db.seqtype() {
             SeqType::Protein => self.db.protein_sequence_len_at(at).map(i64::from),
-            SeqType::Nucleotide => self.db.nucleotide_sequence_len_i32_at(at).map(i64::from),
+            SeqType::Nucleotide => self.db.nucleotide_letters_len_at(at),
         };
         match len {
             Ok(n) if n < 1 => return Ok(Some(Failure::own("bioseq", "no bioseq"))),

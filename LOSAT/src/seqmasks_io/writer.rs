@@ -198,24 +198,64 @@ impl MaskWriter {
     /// (`x_ConsolidateListOfMasks`, :108-136, moves the Seq-loc of each list into one list and
     /// sets its `more` to false.)
     /// (`m_OutputFormat` `eSerial_None`, the format `interval`, writes nothing either.)
+    /// The object written, `None` for a writer that writes none.
     pub(crate) fn finish(
         self,
         out: &mut dyn ReportWrite,
         diag: &mut Diag,
-    ) -> Result<(), WriteError> {
+    ) -> Result<Option<WrittenObject>, WriteError> {
         let MaskWriter::MaskInfo(writer) = self else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(serial) = writer.serial else {
-            return Ok(());
+            return Ok(None);
         };
         let mut bytes = Vec::new();
         write_document(serial, &Document::MaskInfo(&writer), &mut bytes, out, diag)?;
         // The object stream's buffer, then its `Close`'s flush of the stream.
         out.write_all(&bytes)?;
         out.ncbi_flush()?;
-        Ok(())
+        Ok(Some(WrittenObject {
+            length: bytes.len(),
+            serial,
+            writer,
+        }))
     }
+}
+
+/// The object that a `maskinfo_*` writer wrote (`MaskWriter::finish`): its length and what
+/// writes it again in NCBI's pieces where its output failed (`pieces`).
+pub(crate) struct WrittenObject {
+    pub(crate) length: usize,
+    serial: Serial,
+    writer: MaskInfoWriter,
+}
+
+impl WrittenObject {
+    /// NCBI's insertions of the object into its output stream (the writes of NCBI's serial
+    /// buffer, `COStreamBuffer`: `Traced::piece_sizes`), from the object written again.
+    pub(crate) fn pieces(&self) -> Vec<usize> {
+        let document = Document::MaskInfo(&self.writer);
+        let mut out = Vec::new();
+        match self.serial {
+            Serial::AsnText => {
+                traced_pieces(Traced::new(AsnTextEncoder::new(&mut out), 0), &document)
+            }
+            Serial::AsnBinary => {
+                traced_pieces(Traced::new(AsnBinaryEncoder::new(&mut out), 0), &document)
+            }
+            Serial::Xml => traced_pieces(
+                Traced::xml(XmlEncoder::ncbi_object(&mut out, module(&document)), 0),
+                &document,
+            ),
+        }
+    }
+}
+
+/// `encode` through `enc` and the pieces of NCBI's serial buffer.
+fn traced_pieces<E: Encoder>(mut enc: Traced<E>, document: &Document<'_>) -> Vec<usize> {
+    encode(&mut enc, document);
+    enc.piece_sizes()
 }
 
 impl MaskInfoWriter {

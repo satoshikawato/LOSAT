@@ -131,7 +131,8 @@ fn hit_list_of<H: HitListHsp>(
             best_evalue: 0.0,
         };
         update_best_evalue(&mut list);
-        worst_evalue = worst_evalue.max(list.best_evalue);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_culling.c:583
+        worst_evalue = crate::common::ncbi_max_evalue(worst_evalue, list.best_evalue);
         if let Some(hsp) = list.hsps.first() {
             low_score = low_score.min(hsp.raw_score());
         }

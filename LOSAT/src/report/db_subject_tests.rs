@@ -5526,6 +5526,7 @@ fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
 #[test]
 fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
     let seq = DbSequence::of_unrestricted;
+    let answers = rustc_hash::FxHashMap::default();
     for (others, told) in [(998u128, true), (999, false)] {
         let mut ids = LoaderIds::default();
         ids.register([7], seq(4));
@@ -5535,6 +5536,7 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
         ids.register(100..100 + others, seq(5));
         let order = WalkOrder {
             ids: &ids,
+            answers: &answers,
             batch: Some(0),
             start,
         };

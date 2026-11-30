@@ -397,6 +397,18 @@ fn report_pool(program: &str, requested: usize, pool: usize) {
     }
 }
 
+// A thread that a run starts beside its search pool to read its queries ahead (blastx's,
+// `algorithm/blastx/read_ahead.rs`), one line each: a threaded Wasm command's host spawns the
+// pool's workers and these, which the threading gates count from the lines
+// (`LOSAT/tests/wasm_performance.py` `validate_thread_evidence`). No NCBI counterpart: NCBI reads
+// its queries on the thread that searches them.
+#[cfg(feature = "parallel")]
+pub(crate) fn report_reader_thread(program: &str) {
+    if diagnostics_enabled() {
+        write_diagnostic_line(format!("[losat-thread-reader] program={program}\n"));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1668
 // Diagnostics state is kept thread-local rather than shared across worker threads.
 // Record stage selection separately from the already verified pool size.

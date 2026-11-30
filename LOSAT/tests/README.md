@@ -320,7 +320,11 @@ query file before the search, on the open file itself.
 
 Every supported explicit N > 1 uses N total compute threads: the caller plus
 N-1 child workers. Diagnostics report pool_threads=N and caller_participates=true;
-host spawn/ready/exit counts are N-1. n1 creates no child workers; serial targets reject n2/n4. Invalid or excessive requests and
+host spawn/ready/exit counts are N-1, plus one for each thread a run starts beside
+its pool to read its queries ahead (blastx's, `LOSAT/src/algorithm/blastx/read_ahead.rs`;
+its `[losat-thread-reader]` line, from which `wasm_performance.py`
+`validate_thread_evidence` takes the count). n1 creates no child workers and no reader;
+serial targets reject n2/n4. Invalid or excessive requests and
 invalid `LOSAT_WASI_THREAD_CAP` settings fail before spawning workers. Repeated
 reactor calls join all guest workers and await the host's record of each guest
 thread's end (`exited`: the Node worker's exit, or with `LOSAT_WASI_RECYCLE` the
@@ -328,8 +332,9 @@ worker's report that the thread returned). Recoverable
 spawn rejection returns the underlying cause and clears old result bytes;
 traps and worker failures terminate the host process and require a fresh one.
 
-`LOSAT_WASI_THREADS_DEBUG=1` writes actual pool size and per-stage job/path
-records to stderr, plus host spawn-attempt, spawned, ready and exit events.
+`LOSAT_WASI_THREADS_DEBUG=1` writes actual pool size, per-stage job/path
+records and each query reader thread to stderr, plus host spawn-attempt, spawned,
+ready and exit events.
 Pool size is distinct from measured worker activity (null when unmeasured).
 The detailed performance parser rejects absent or inconsistent evidence.
 `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` describes sequential diagnostic chunking;
@@ -345,7 +350,8 @@ give the runner of before).
 - `LOSAT_WASI_PRESPAWN=auto|N` (`auto` when unset) boots thread workers before
   `_start`, all at once, instead of one per `thread-spawn` call while the guest
   waits. `auto`
-  takes N-1 from `-num_threads N` in the command line (0 when it is absent, not
+  takes N from `-num_threads N` in the command line: the pool's N-1 workers and
+  blastx's query reader thread (0 when it is absent, not
   a number, below 2, or above the guest's limit of 255 threads); an integer from
   0 to 254 sets the count, and any other value is an error before the command
   starts. Each worker instantiates the module with the shared memory and waits.

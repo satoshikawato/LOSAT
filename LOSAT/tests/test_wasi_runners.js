@@ -884,10 +884,11 @@ test("LOSAT_WASI_PRESPAWN=auto reads -num_threads, and unused standby workers ar
 
 // A spawn that finds no standby worker left boots the next set of -num_threads workers together
 // with `auto`, and takes its first; a number of workers still boots one new worker per spawn after them.
+// N spawns at -num_threads N (the pool's N-1 and blastx's query reader) take the N booted ahead: no refill.
 test("LOSAT_WASI_PRESPAWN=auto boots the next set together when its standby workers run out", () => {
   const argv = ["-num_threads", "3"];
-  for (const [spawns, prespawn, standby, refills] of [[5, "auto", 6, [4]], [4, "auto", 6, [4]], [7, "auto", 9, [4, 7]],
-    [5, "2", 2, []]]) {
+  for (const [spawns, prespawn, standby, refills] of [[3, "auto", 3, []], [5, "auto", 6, [4]], [4, "auto", 6, [4]],
+    [7, "auto", 9, [4, 7]], [5, "2", 2, []]]) {
     const label = `${spawns} spawns PRESPAWN=${prespawn}`;
     const reference = runThreaded(spawner(spawns), argv, { LOSAT_WASI_PRESPAWN: "0" });
     const result = runThreaded(spawner(spawns), argv, { LOSAT_WASI_PRESPAWN: prespawn, LOSAT_WASI_THREADS_DEBUG: "1" });
@@ -949,7 +950,8 @@ test("a spawn returns at once when its standby worker waits, with the same threa
     assert.equal(result.stdout, reference.stdout);
     const events = hostEvents(result.stderr);
     checkLifecycle(events, 3, 4, `delay ${startDelayMs}`);
-    // After 3 s all three standby workers wait; without the delay a spawn may still wait for one.
+    // After 3 s the four standby workers wait, and the three spawns take three of them without a wait;
+    // without the delay a spawn may still wait for one.
     if (startDelayMs) assert.deepEqual(events.filter((e) => e.event === "ready" && e.waiting).map((e) => e.tid), [1, 2, 3]);
   }
 });

@@ -202,7 +202,9 @@ def main():
     if args.native_serial: prefixes["native-serial"] = [args.native_serial.resolve()]
     cases = [("blastn", "blastn", "nuc1", "nuc1", 10), ("megablast", "blastn", "nuc1", "nuc3", 10),
              ("blastp", "blastp", "aa3", "aa3", 10)]
-    # BLASTX joins the parity and thread contract (its pool line names the program BLASTX).
+    # BLASTX joins the parity and thread contract (its pool line names the program BLASTX). At 2+
+    # threads it reads its queries ahead on a thread of its own, the host's N-th spawn, which its
+    # `[losat-thread-reader]` line announces (validate_thread_evidence).
     cases += [("blastx", "blastx", "blastx-query", "aa3", 10)]
     # TBLASTN joins it too; its -subject records are packed while they are read (LOSAT_X_TBNSTORE),
     # which must start no thread beyond the pool.

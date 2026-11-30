@@ -105,6 +105,14 @@ def validate_thread_evidence(logtext, requested, kind):
     # BLASTX names its pool BLASTX (the with_search_pool label) but its stage lines say blastx.
     if any(stage["program"].lower() != program.lower() or (stage["parallel_selected"] and (pool <= 1 or stage["work_items"] <= 1)) for stage in stages):
         raise GateFailure("stage/pool diagnostic mismatch")
+    # The threads a run starts beside its pool to read its queries ahead (blastx's, at 2+ threads;
+    # LOSAT/src/algorithm/blastx/read_ahead.rs), one line each where the run starts one: the host
+    # spawns the pool's N-1 workers and these. The count comes from the run, not from a list of
+    # programs here. No NCBI counterpart: NCBI reads its queries on the thread that searches them.
+    readers = re.findall(r"\[losat-thread-reader\] program=(\w+)", logtext)
+    if any(reader.lower() != program.lower() for reader in readers) or (readers and pool == 0):
+        raise GateFailure("reader/pool diagnostic mismatch")
+    spawns = requested - 1 + len(readers)
     counts = None
     if kind == "threaded":
         events = [json.loads(line) for line in re.findall(r"\[losat-wasi-event\] ([^\n]+)", logtext)]
@@ -112,8 +120,8 @@ def validate_thread_evidence(logtext, requested, kind):
         for event in ("spawn_attempt", "spawned", "ready", "exited"):
             records = [e for e in events if e["event"] == event]
             tids[event] = {e["tid"] for e in records}
-            if len(records) != requested - 1 or len(tids[event]) != requested - 1:
-                raise GateFailure(f"host {event} count disagrees with pool")
+            if len(records) != spawns or len(tids[event]) != spawns:
+                raise GateFailure(f"host {event} count disagrees with pool and readers")
             if event == "exited" and any(e["code"] != 0 for e in records):
                 raise GateFailure("worker did not exit successfully")
         if any(value != tids["spawn_attempt"] for value in tids.values()) or any(e["event"] == "spawn_rejected" for e in events):

@@ -21,7 +21,8 @@ impl NextBatch for Endless {
 
 /// The thread reads ahead while its budget of units lasts, one batch at a time: at a bound of 4
 /// units and batches of 3, it reads two (6 read and unwritten, `bound + m - 1`) and waits; one
-/// unit written leaves 5 (no read), two more leave 3 (one batch read: 6 again).
+/// unit written leaves 5 (no read), two more leave 3 (one batch read: 6 again). Each batch carries
+/// the 3 units it charged, which the split asserts.
 #[test]
 fn the_thread_reads_ahead_while_its_unit_budget_lasts() {
     let (sender, receiver) = mpsc::channel();
@@ -42,7 +43,7 @@ fn the_thread_reads_ahead_while_its_unit_budget_lasts() {
         let event = receiver.recv().expect("the thread reads on its budget");
         assert!(matches!(
             reader.received(event),
-            Some(ReadEvent::Batch(batch)) if batch.is_empty()
+            Some(ReadEvent::Batch(batch, Some(3))) if batch.is_empty()
         ));
         batches += 1;
     };

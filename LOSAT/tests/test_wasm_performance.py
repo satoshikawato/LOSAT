@@ -303,13 +303,14 @@ if __name__ == "__main__":
 
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 class ThreadEvidenceTests(unittest.TestCase):
-    def record(self):
+    def record(self, tids=(1,), readers=()):
         import json
         lines = ["[losat-thread-pool] program=blastn requested_threads=2 pool_threads=2 caller_participates=true",
                  "[losat-thread-stage] program=blastn stage=subjects work_items=1 parallel_selected=false",
                  "[losat-thread-stage] program=blastn stage=dp_traceback work_items=8 parallel_selected=true"]
+        lines += [f"[losat-thread-reader] program={reader}" for reader in readers]
         for event in ["spawn_attempt", "spawned", "ready", "exited"]:
-            for tid in [1]:
+            for tid in tids:
                 lines.append("[losat-wasi-event] " + json.dumps(dict(event=event, tid=tid, code=0)))
         return "\n".join(lines)
 
@@ -337,3 +338,25 @@ class ThreadEvidenceTests(unittest.TestCase):
                     'effective_threads=2 parallel=false']:
             with self.assertRaises(perf.GateFailure):
                 perf.validate_thread_evidence(bad, 2, "threaded")
+
+    # A run that reads its queries ahead on a thread of its own (blastx at 2+ threads) spawns N:
+    # the pool's N-1 and the reader its line announces.
+    def test_reader_thread_is_the_nth_host_spawn(self):
+        # BLASTX's pool line names BLASTX; its stage and reader lines say blastx.
+        text = self.record(tids=(1, 2), readers=("blastx",)).replace("program=blastn", "program=blastx")
+        text = text.replace("[losat-thread-pool] program=blastx", "[losat-thread-pool] program=BLASTX")
+        value = perf.validate_thread_evidence(text, 2, "threaded")
+        self.assertEqual(value["host_worker_counts"], dict(spawn_attempt=2, spawned=2, ready=2, exited=2))
+        self.assertEqual(perf.validate_thread_evidence(self.record(readers=("blastn",)), 2, "native")["pool_threads"], 2)
+
+    def test_reader_and_spawn_counts_must_agree(self):
+        for bad in [self.record(readers=("blastn",)),  # a reader announced, N-1 spawned
+                    self.record(tids=(1, 2)),  # N spawned, no reader announced
+                    self.record(tids=(1, 2), readers=("blastp",))]:  # another program's reader
+            with self.assertRaises(perf.GateFailure):
+                perf.validate_thread_evidence(bad, 2, "threaded")
+        # One thread: no pool, so no reader beside it.
+        single = ("[losat-thread-pool] program=blastn requested_threads=1 pool_threads=0 caller_participates=false\n"
+                  "[losat-thread-reader] program=blastn")
+        with self.assertRaises(perf.GateFailure):
+            perf.validate_thread_evidence(single, 1, "native")

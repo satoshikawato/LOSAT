@@ -19,8 +19,12 @@ use super::native::QueryReader;
 pub(super) enum ReadEvent {
     /// The bytes of a message of a record read (its warnings).
     Message(Vec<u8>),
-    /// A reader batch, its records moved out of the reader.
-    Batch(Vec<FastaRecord>),
+    /// A reader batch, its records moved out of the reader, and the units the reader's thread
+    /// charged to its budget for it (`None` when read in place, which has no budget). The split
+    /// (`XUnit::split`) asserts in a debug build that it makes as many: with more charged than
+    /// split, a release build's thread would run out of budget while the loop, below the bound,
+    /// waits for its next batch (the run would hang); with fewer, it reads further ahead.
+    Batch(Vec<FastaRecord>, Option<usize>),
     /// The run waits here for its input before the next read (`ostream::before_read`, made by the
     /// loop where it takes this event). Where the wait finds the input unreadable (`cin`'s tie
     /// failed), the input ends there: this copy of the reader, taken before its next read, reads
@@ -104,9 +108,11 @@ impl<'r> ReadAhead<'r> {
                         // the reading at the loop, takes one).
                         let batch_units = std::cell::Cell::new(0);
                         // The loop is gone only when the run ended: nothing is read on.
-                        let mut send = |event: ReadEvent| {
-                            if let ReadEvent::Batch(batch) = &event {
-                                batch_units.set(units(batch).max(1));
+                        let mut send = |mut event: ReadEvent| {
+                            if let ReadEvent::Batch(batch, charged) = &mut event {
+                                let charge = units(batch).max(1);
+                                *charged = Some(charge);
+                                batch_units.set(charge);
                             }
                             let _ = events.send(wrap(event));
                         };
@@ -146,6 +152,9 @@ impl<'r> ReadAhead<'r> {
                         }
                     })
                     .map_err(super::native::engine)?;
+                // A thread beside the run's pool: a threaded Wasm command's host spawns the
+                // pool's workers and this one (`LOSAT_WASI_THREADS_DEBUG`).
+                crate::utils::threading::report_reader_thread("blastx");
                 Source::Thread(credits)
             }
         };
@@ -257,7 +266,7 @@ fn read_one(
         .map(|batch| batch.is_some());
     match read {
         Ok(true) => {
-            send(ReadEvent::Batch(reader.take_batch()));
+            send(ReadEvent::Batch(reader.take_batch(), None));
             true
         }
         Ok(false) => {

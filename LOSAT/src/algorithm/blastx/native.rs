@@ -2248,8 +2248,8 @@ pub(super) fn run_query_batches(
                 };
                 // A reader batch becomes its units; a batch of several is prepared first (phase
                 // 1, `reader_batch.rs`): by the waves at once, on the pool, by the flow as tasks.
-                let x_split = |queries: Vec<super::input::FastaRecord>| {
-                    let units = XUnit::split(queries, options, search_subjects, false);
+                let x_split = |queries: Vec<super::input::FastaRecord>, charged: Option<usize>| {
+                    let units = XUnit::split(queries, options, search_subjects, false, charged);
                     XUnit::prepare_now(&units, &|batch, ranges| {
                         prepare_reader_batch(batch, ranges, options, search_subjects, pool)
                     });
@@ -2310,8 +2310,8 @@ pub(super) fn run_query_batches(
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
                     // its search, outside the K searched at a time (blastx/x_bx_mem.rs).
-                    &|queries: Vec<super::input::FastaRecord>| {
-                        XUnit::split(queries, options, search_subjects, x_ahead)
+                    &|queries: Vec<super::input::FastaRecord>, charged: Option<usize>| {
+                        XUnit::split(queries, options, search_subjects, x_ahead, charged)
                     },
                     &|queries: &[super::input::FastaRecord],
                       layout: Option<&std::sync::Arc<ReaderBatchShape>>| match layout {
@@ -2574,15 +2574,15 @@ pub(super) fn run_query_batches(
                                 Some(ReadEvent::Panicked(panic)) => {
                                     std::panic::resume_unwind(panic)
                                 }
-                                Some(ReadEvent::Batch(queries)) if queries.is_empty() => {
+                                Some(ReadEvent::Batch(queries, _)) if queries.is_empty() => {
                                     x_reader.stop();
                                     x_staged.push_back(XEvent::End(Err(engine(
                                         "Empty CBlastQueryVector",
                                     ))));
                                 }
-                                Some(ReadEvent::Batch(queries)) => {
-                                    x_staged.extend(x_split(queries).into_iter().map(XEvent::Batch))
-                                }
+                                Some(ReadEvent::Batch(queries, charged)) => x_staged.extend(
+                                    x_split(queries, charged).into_iter().map(XEvent::Batch),
+                                ),
                                 // Nothing came while the reader reads on: what is queued is
                                 // searched and written (or the event came from a reading that
                                 // was cut, and is dropped).
@@ -2894,18 +2894,24 @@ impl XUnit {
     /// `LOSAT_X_BXCAPFILL`) a batch of one unit of at most two search units' letters gets one too
     /// (the flow's task, without a shape). A longer batch (one long query, or a reader batch
     /// searched whole) prepares itself when it is searched, as before: preparations held ahead are
-    /// bounded by letters, not only by the flow's count of unwritten batches.
+    /// bounded by letters, not only by the flow's count of unwritten batches. `charged`: the units
+    /// the reader's thread charged to its budget for the batch (`ReadEvent::Batch`), which must be
+    /// the units made here (checked in a debug build; see `ReadEvent::Batch` for a release build).
     fn split(
         queries: Vec<FastaRecord>,
         options: &super::args::ResolvedOptions,
         subjects: Subjects<'_>,
         ahead: bool,
+        charged: Option<usize>,
     ) -> Vec<XUnit> {
         let batch = std::sync::Arc::new(queries);
         let db = subjects.seqdb();
         let whole = super::query_setup::searches_batch_whole(options, db);
         let ranges = super::query_setup::unit_ranges(&batch, whole);
         let count = ranges.len();
+        if let Some(charged) = charged {
+            debug_assert_eq!(count, charged, "the reader's charge differs from the split");
+        }
         let places = super::query_setup::unit_places(&batch, options, db);
         let ahead = ahead
             && count == 1
@@ -3103,7 +3109,7 @@ fn x_flow(
     batch_size: usize,
     units: super::read_ahead::Units,
     wait: Wait<'_>,
-    split: &dyn Fn(Vec<FastaRecord>) -> Vec<XUnit>,
+    split: &dyn Fn(Vec<FastaRecord>, Option<usize>) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
           + Sync),
     search: &(dyn Fn(&XUnit, bool, &dyn Fn()) -> Result<Vec<BatchResults>> + Sync),
@@ -3315,7 +3321,7 @@ fn x_flow(
         // Queues a reader event; returns whether the reading stops there (a batch without a
         // query: NCBI's query factory refuses it).
         let queue = |state: &mut XState, event: ReadEvent| -> bool {
-            let queries = match event {
+            let (queries, charged) = match event {
                 ReadEvent::Message(bytes) => {
                     state.events.push_back(XEvent::Warn(bytes));
                     return false;
@@ -3333,7 +3339,7 @@ fn x_flow(
                     release();
                     return false;
                 }
-                ReadEvent::Batch(queries) if queries.is_empty() => {
+                ReadEvent::Batch(queries, _) if queries.is_empty() => {
                     state
                         .events
                         .push_back(XEvent::End(Err(engine("Empty CBlastQueryVector"))));
@@ -3341,7 +3347,7 @@ fn x_flow(
                     release();
                     return true;
                 }
-                ReadEvent::Batch(queries) => queries,
+                ReadEvent::Batch(queries, charged) => (queries, charged),
             };
             // The reader batch enters the flow as its units (`XUnit::split`), each as a
             // batch of a run without `BATCH_SIZE` does; the bound counts units. A
@@ -3350,7 +3356,7 @@ fn x_flow(
             // beside the searches of the batches before it, while this thread reads on: the
             // last task ends phase 1 and starts the searches that were due before it ended
             // (no thread waits for phase 1).
-            let units = split(queries);
+            let units = split(queries, charged);
             if units.first().is_some_and(|unit| unit.prep.is_some()) {
                 for unit in &units {
                     let (unit, sender, launch) = (unit.clone(), sender.clone(), &launch);

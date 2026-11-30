@@ -473,12 +473,27 @@ fn tie_probe_in(n_first: bool, ftable: &str) -> String {
          {raw}, annot {{ {{ data ftable {ftable} }} }} }},\n"
     );
     let (first, second) = if n_first { (n, b) } else { (b, n) };
+    format!("Bioseq-set ::= {{ class genbank, seq-set {{\n{first}{second}{PD_SEQS} }} }}\n")
+}
+
+/// The CDS product `P` and the protein `D` after it, which close the seq-set of every probe.
+const PD_SEQS: &str =
+    "seq { id { local str \"P\" }, descr { molinfo { biomol peptide } }, inst { repr \
+     raw, mol aa, length 5, seq-data ncbieaa \"MKLVA\" } },\n\
+     seq { id { local str \"D\" }, descr { title \"after prot\" }, inst { repr raw, mol aa, \
+     length 5, seq-data ncbieaa \"MKLVA\" } }";
+
+/// A nucleotide `N` (circular when `circular`) with the feature table `ftable`, then the CDS
+/// product `P` and a protein `D` (the probes of impl/fix7/tie4/gen of PR #1675's records with no
+/// `B`).
+fn npd_probe(circular: bool, ftable: &str) -> String {
+    let topology = if circular { ", topology circular" } else { "" };
     format!(
-        "Bioseq-set ::= {{ class genbank, seq-set {{\n{first}{second}\
-         seq {{ id {{ local str \"P\" }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, \
-         mol aa, length 5, seq-data ncbieaa \"MKLVA\" }} }},\n\
-         seq {{ id {{ local str \"D\" }}, descr {{ title \"after prot\" }}, inst {{ repr raw, mol aa, \
-         length 5, seq-data ncbieaa \"MKLVA\" }} }} }} }}\n"
+        "Bioseq-set ::= {{ class genbank, seq-set {{\n\
+         seq {{ id {{ local str \"N\" }}, descr {{ title \"n\", molinfo {{ biomol genomic }} }}, \
+         inst {{ repr raw, mol dna, length 30{topology}, seq-data iupacna \
+         \"ACGTACGTACGTACGTACGTACGTACGTAC\" }}, annot {{ {{ data ftable {ftable} }} }} }},\n\
+         {PD_SEQS} }} }}\n"
     )
 }
 
@@ -968,8 +983,9 @@ fn locations_give_biological_ends_and_sub_location_ranges() {
 
 /// `CFeatTree` splits a location under one Seq-id that starts after it stops on its strand at the
 /// origin of a circular Bioseq (`G2` of impl/fix7/tie4/gen/c_split_circular.asn, and on the minus
-/// strand), and not on a linear one or when it starts before it stops. LOSAT refuses a location
-/// of a circular Bioseq whose `GetStrand` throws, and a split on a circular Bioseq of unset length.
+/// strand), and not on a linear one or when it starts before it stops. A location whose
+/// `GetStrand` throws is not split (`best_gene_for_cds` names no gene for it). LOSAT refuses a
+/// split on a circular Bioseq of unset length.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1290-1305,1762-1806
 #[test]
@@ -1006,8 +1022,314 @@ fn cfeat_tree_splits_locations_over_the_origin_of_circular_bioseqs() {
     assert_eq!(entries(&g2, true, None), refused);
     assert_eq!(entries(&int(5, 24, p), true, None), Ok(vec![(5, 25)]));
     let equiv = format!("equiv {{ {} }}", int(5, 24, p));
-    assert_eq!(entries(&equiv, true, Some(30)), refused);
+    assert_eq!(entries(&equiv, true, Some(30)), Ok(vec![(5, 25)]));
     assert_eq!(entries(&equiv, false, Some(30)), Ok(vec![(5, 25)]));
+}
+
+/// The gene of a CDS follows `CFeatTree`'s scan on the CDS's first Bioseq (NCBI BLAST+ 2.17.0,
+/// P's title of each probe of impl/fix7/tie4/gen of PR #1675's records): every gene takes its
+/// best pair of a CDS range and a gene range, a gene over the origin of a circular `N` has a
+/// range on each side of it, the best pair of all wins and equal pairs follow the `CFeat_CI`
+/// order (16 equal genes in `t5a_sort16`). No gene is named when the CDS, or a gene that the
+/// CDS collects, has a location under one Seq-id whose `GetStrand` throws (an `equiv`, also
+/// inside a `mix`); a gene apart from the CDS is not collected (`t6d_eqg_apart`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1647-1663,1741-1759,1762-1806
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1850-1877,2488-2491,2531-2700
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:3171-3209,3250-3256
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2025-2033
+#[test]
+fn the_gene_of_a_cds_follows_the_cfeattree_scan() {
+    let probes: [(&str, bool, &str, &str); 29] = [
+        (
+            "c_split_circular",
+            true,
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G2 gene product",
+        ),
+        (
+            "c_split_circular_g2first",
+            true,
+            r#"{ { data gene { locus "G2" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G2 gene product",
+        ),
+        (
+            "c_split_circular_plus",
+            true,
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G2 gene product",
+        ),
+        (
+            "c_split_circular_minus",
+            true,
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand minus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 0, to 9, strand minus, id local str "N" }, int { from 20, to 29, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand minus, id local str "N" } } }"#,
+            "G1 gene product",
+        ),
+        (
+            "c_split_circular_one",
+            true,
+            r#"{ { data gene { locus "G2" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G2 gene product",
+        ),
+        (
+            "c_split_linear",
+            false,
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G1 gene product",
+        ),
+        (
+            "c_split_linear_g2first",
+            false,
+            r#"{ { data gene { locus "G2" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G1 gene product",
+        ),
+        (
+            "c_split_linear_plus",
+            false,
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" } } }"#,
+            "G1 gene product",
+        ),
+        (
+            "c_cdsx_circular",
+            true,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "c_cdsx_linear",
+            false,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "t5a_key_circular",
+            true,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location mix { int { from 24, to 28, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 2, to 6, strand plus, id local str "N" } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "t5a_key_linear",
+            false,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location mix { int { from 24, to 28, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 2, to 6, strand plus, id local str "N" } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "t5a_hz_circular",
+            true,
+            r#"{ { data gene { locus "G" }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 5, to 9, strand plus, id local str "N" }, int { from 22, to 27, strand plus, id local str "N" } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t5a_hz_circular_unset",
+            true,
+            r#"{ { data gene { locus "G" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 5, to 9, strand plus, id local str "N" }, int { from 22, to 27, strand plus, id local str "N" } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t5a_hz_linear",
+            false,
+            r#"{ { data gene { locus "G" }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 5, to 9, strand plus, id local str "N" }, int { from 22, to 27, strand plus, id local str "N" } } } }"#,
+            "G gene product",
+        ),
+        (
+            "t5a_hz_linear_unset",
+            false,
+            r#"{ { data gene { locus "G" }, location mix { int { from 20, to 29, id local str "N" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 5, to 9, strand plus, id local str "N" }, int { from 22, to 27, strand plus, id local str "N" } } } }"#,
+            "G gene product",
+        ),
+        (
+            "t5a_ord_circular",
+            true,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 22, to 29, id local str "N" }, int { from 0, to 3, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location int { from 18, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 22, to 27, strand plus, id local str "N" } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "t5a_ord_circular_plus",
+            true,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 22, to 29, strand plus, id local str "N" }, int { from 0, to 3, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location int { from 18, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 22, to 27, strand plus, id local str "N" } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "t5a_ord_linear",
+            false,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 22, to 29, id local str "N" }, int { from 0, to 3, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location int { from 18, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 22, to 27, strand plus, id local str "N" } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "t5a_ord_linear_plus",
+            false,
+            r#"{ { data gene { locus "Ga" }, location mix { int { from 22, to 29, strand plus, id local str "N" }, int { from 0, to 3, strand plus, id local str "N" } } },
+            { data gene { locus "Gb" }, location int { from 18, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 22, to 27, strand plus, id local str "N" } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "t5a_one_cdsx_circular",
+            true,
+            r#"{ { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 25, to 29, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } }"#,
+            "G gene product",
+        ),
+        (
+            "t5a_one_cdsxu_circular",
+            true,
+            r#"{ { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location mix { int { from 25, to 29, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } }"#,
+            "G gene product",
+        ),
+        (
+            "t5a_sort16",
+            false,
+            r#"{ { data gene { locus "G01" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G02" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G03" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G04" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G05" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G06" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G07" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G08" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G09" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G10" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G11" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G12" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G13" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G14" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G15" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G16" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "G01 gene product",
+        ),
+        (
+            "t6d_eqg_linear",
+            false,
+            r#"{ { data gene { locus "G1" }, location equiv { int { from 5, to 24, strand plus, id local str "N" } } },
+            { data gene { locus "G2" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t6d_eqg_circular",
+            true,
+            r#"{ { data gene { locus "G1" }, location equiv { int { from 5, to 24, strand plus, id local str "N" } } },
+            { data gene { locus "G2" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t6d_eqg_far",
+            false,
+            r#"{ { data gene { locus "Gx" }, location equiv { int { from 15, to 29, strand plus, id local str "N" } } },
+            { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t6d_eqg_apart",
+            false,
+            r#"{ { data gene { locus "Gx" }, location equiv { int { from 25, to 29, strand plus, id local str "N" } } },
+            { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "G gene product",
+        ),
+        (
+            "t6d_eqm_linear",
+            false,
+            r#"{ { data gene { locus "G1" }, location mix { int { from 0, to 4, strand plus, id local str "N" }, equiv { int { from 5, to 24, strand plus, id local str "N" } } } },
+            { data gene { locus "G2" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "t6d_eqc_linear",
+            false,
+            r#"{ { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location equiv { int { from 10, to 19, strand plus, id local str "N" } } } }"#,
+            "unnamed protein product",
+        ),
+    ];
+    for (name, circular, ftable, want) in probes {
+        let titles =
+            titles_of(&npd_probe(circular, ftable)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles, ["n", want, "after prot"], "{name}");
+    }
+}
+
+/// Genes that hold a CDS alike out of more than 16 gene ranges are refused (`FEAT_SORT_ORDER`:
+/// NCBI BLAST+ 2.17.0 names `G09` of the 17 equal genes of impl/fix7/tie4/gen/t5a_sort17.asn,
+/// as its sort orders them), and so are genes that hold a CDS alike when one of them has a
+/// circular handle on the CDS's Bioseq (`FEAT_CIRCULAR`, a split gene twice on a circular `N`;
+/// LOSAT's refusal only, with no NCBI probe).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1762-1806,2531-2700
+#[test]
+fn equal_gene_pairs_of_unmodeled_orders_are_refused() {
+    let gene =
+        |locus: &str, loc: &str| format!("{{ data gene {{ locus \"{locus}\" }}, location {loc} }}");
+    let cds = |loc: &str| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {loc} }}"
+        )
+    };
+    let genes: Vec<String> = (1..=17)
+        .map(|i| gene(&format!("G{i:02}"), &plus_int(0, 29, "N")))
+        .collect();
+    let sort17 = format!(
+        "{{ {}, {} }}",
+        genes.join(", "),
+        cds(&plus_int(10, 19, "N"))
+    );
+    match titles_of(&npd_probe(false, &sort17)) {
+        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_SORT_ORDER), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    let over = format!(
+        "mix {{ {}, {} }}",
+        plus_int(20, 29, "N"),
+        plus_int(0, 9, "N")
+    );
+    let split = format!(
+        "{{ {}, {}, {} }}",
+        gene("Ga", &over),
+        gene("Gb", &over),
+        cds(&plus_int(5, 9, "N"))
+    );
+    match titles_of(&npd_probe(true, &split)) {
+        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_CIRCULAR), "{msg}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Features with equal ranges follow the order of `CFeat_CI` (`AnnotView::cfeat_ci_cmp`): of two

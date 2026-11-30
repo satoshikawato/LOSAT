@@ -962,6 +962,20 @@ impl SpanIndex {
             }
         }
     }
+
+    /// Calls `f(feat_idx)` for every indexed feature whose total span on this Bioseq
+    /// intersects `[from, to_open)`.
+    fn for_each_overlapping(&self, from: u64, to_open: u64, mut f: impl FnMut(usize)) {
+        let end = self.entries.partition_point(|e| e.min_from < to_open);
+        for e in self.entries[..end].iter().rev() {
+            if e.prefix_max_to <= from {
+                break;
+            }
+            if e.max_to > from {
+                f(e.idx);
+            }
+        }
+    }
 }
 
 /// Compact per-TSE index of Bioseqs and defline-relevant features (`Prot`, `Cdregion`, `Gene`,
@@ -981,6 +995,8 @@ pub(crate) struct TseFeatureIndex {
     biosrcs: Vec<BiosrcFeature>,
     prots_by_bioseq: HashMap<usize, Vec<usize>>,
     genes_by_bioseq: HashMap<usize, SpanIndex>,
+    /// Whether `GetStrand` throws for a gene location under one Seq-id (`best_gene_for_cds`).
+    gene_loc_throws: bool,
     cds_by_bioseq: HashMap<usize, Vec<usize>>,
     cds_by_product: HashMap<usize, Vec<usize>>,
     biosrcs_by_bioseq: HashMap<usize, SpanIndex>,
@@ -2700,6 +2716,10 @@ impl TseFeatureIndex {
                 idx,
             );
         }
+        self.gene_loc_throws = self
+            .genes
+            .iter()
+            .any(|g| g.loc.exact && g.loc.bio_ends == BioEnds::Throws);
         for (bi, ids) in raw_genes {
             // The annotation index keys each feature by its handle ranges, and has no key
             // for an empty one.
@@ -2938,9 +2958,9 @@ impl TseFeatureIndex {
     /// one Seq-id: its total range, which a circular Bioseq splits in two when the location
     /// starts after it stops on its strand (from the total range's start to the stop, and from
     /// the start to the total range's end). Under more than one: the overlapping range of its
-    /// handles (`handle_range_on`). LOSAT refuses (`FEAT_CIRCULAR`) a location under one Seq-id
-    /// of a circular Bioseq whose `GetStrand` throws, and one that NCBI splits on a circular
-    /// Bioseq whose inst has no length.
+    /// handles (`handle_range_on`). A location under one Seq-id whose `GetStrand` throws is not
+    /// split here (`best_gene_for_cds` names no gene for it). LOSAT refuses (`FEAT_CIRCULAR`)
+    /// one that NCBI splits on a circular Bioseq whose inst has no length.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1739,1762-1821
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1855-1875,2515-2529
@@ -2953,9 +2973,6 @@ impl TseFeatureIndex {
             ));
         }
         let circular = self.circular_len(bio_idx);
-        if circular.is_some() && loc.bio_ends == BioEnds::Throws {
-            return Err(Thrown::Unmodeled(FEAT_CIRCULAR));
-        }
         let Some((from, to_open)) = self.pieces_union_on(loc, bio_idx) else {
             return Ok(TreeEntries::default());
         };
@@ -3084,12 +3101,7 @@ impl TseFeatureIndex {
         ranges: &[(usize, bool, u64, u64)],
         mut pick: impl FnMut(usize) -> Result<Option<usize>, Thrown>,
     ) -> Result<Option<usize>, Thrown> {
-        let mut bios: Vec<usize> = Vec::new();
-        for key in ranges.iter().map(|r| r.0) {
-            if key < self.n_bioseqs && !bios.contains(&key) {
-                bios.push(key);
-            }
-        }
+        let bios = self.range_bios(ranges);
         let Some((&first, rest)) = bios.split_first() else {
             return Ok(None);
         };
@@ -3100,6 +3112,17 @@ impl TseFeatureIndex {
             }
         }
         Ok(found)
+    }
+
+    /// The Bioseqs of the ranges `ranges` (`loc_ranges_by_rev`), each once, in order.
+    fn range_bios(&self, ranges: &[(usize, bool, u64, u64)]) -> Vec<usize> {
+        let mut bios: Vec<usize> = Vec::new();
+        for key in ranges.iter().map(|r| r.0) {
+            if key < self.n_bioseqs && !bios.contains(&key) {
+                bios.push(key);
+            }
+        }
+        bios
     }
 
     /// `s_SeqLocToTotalRangesInfoMapByStrand`: collapses consecutive same-Bioseq, same-orientation,
@@ -3354,11 +3377,17 @@ impl TseFeatureIndex {
     }
 
     /// `CFeatTree::GetBestGene` for a `Cdregion` feature (`AddGenesForCds` + `x_LookupParentByRef`
-    /// + `s_CollectBestOverlaps` with `PLessByEnd` and `CAnnotObject_Less` tie-breaking), with
-    /// the fast check of the ranges on the first Bioseq (`pick_on_each_first_bio`).
+    /// + `s_CollectBestOverlaps`) on the first Bioseq (`pick_on_each_first_bio`): the scan of
+    /// the CDS's ranges against the gene ranges with the fast check and strict `CheckBest`;
+    /// genes whose best pairs are equal go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
+    /// LOSAT refuses such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`)
+    /// or with a gene that has a circular handle (`FEAT_CIRCULAR`). No gene when `GetStrand`
+    /// of a location under one Seq-id in the tree throws (create_defline catches it).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1749-1759,2106-2142,2234-2250,2601-2700,3127-3143,3250-3256,3321-3337
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1728-1738,1810-1821,2488-2491
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1647-1663,1741-1759,1762-1806,1850-1877
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2106-2142,2234-2250,2488-2491,2531-2700
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:3127-3143,3250-3256,3321-3337
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2025-2033
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
     fn best_gene_for_cds(&self, cds: &CdsFeature) -> Result<Option<&GeneFeature>, Thrown> {
         // Explicit Feat-id xref only matches a gene that `AddGenesForCds` collected into `m_InfoMap`.
@@ -3373,23 +3402,43 @@ impl TseFeatureIndex {
             }
         }
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
+        // `CFeatTree` reads `GetStrand` of each location under one Seq-id in the tree: the CDS's
+        // and that of every gene `AddGenesForCds` collected. When one throws, so does the lookup,
+        // which the title catches: it names no gene.
+        let throws = |loc: &CompactLoc| loc.exact && loc.bio_ends == BioEnds::Throws;
+        if throws(&cds.loc) {
+            return Ok(None);
+        }
+        let bios = self.range_bios(&cds_ranges);
+        for &bi in &bios {
+            self.master_gap_on(bi)?;
+        }
+        if self.gene_loc_throws
+            && self
+                .cds_tree_genes(cds, &bios)
+                .iter()
+                .any(|&gi| throws(&self.genes[gi].loc))
+        {
+            return Ok(None);
+        }
         let cds_sflag = handle_range_strands_flag(&cds.loc);
         let best = self.pick_on_each_first_bio(&cds_ranges, |bi| {
-            self.master_gap_on(bi)?;
             let (Some(gene_index), Some((cds_from, cds_to))) = (
                 self.genes_by_bioseq.get(&bi),
                 ranges_span_on(&cds_ranges, bi),
             ) else {
                 return Ok(None);
             };
-            // `CFeatTree` orders the candidates by their ranges (`PLessByEnd`).
+            // The scan goes through the CDS's ranges by start (`PLessByStart`), and for each
+            // through the gene ranges that intersect it by end (`PLessByEnd`). `CheckBest` keeps
+            // the first of equal scores, so the best pair of a gene is its least (quality,
+            // overlap, child rank, range end, range start), and the gene of the least pair wins.
             let cds_entries = self.cfeat_tree_entries(&cds.loc, bi)?;
+            let mut children = cds_entries.ranges().to_vec();
+            children.sort_unstable();
             let mut odd = cds_entries.odd;
-            let mut passing = 0usize;
             let mut refused = None;
-
-            // Equal scores and ranges go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
-            let mut best: Option<(i8, u64, u64, u64, (u64, u64), usize)> = None;
+            let mut passed: Vec<((i8, u64, usize, u64, u64), usize)> = Vec::new();
             gene_index.for_each_covering(cds_from, cds_to, |gi| {
                 let g = &self.genes[gi];
                 if refused.is_some() || (cds_sflag & handle_range_strands_flag(&g.loc)) == 0 {
@@ -3402,75 +3451,147 @@ impl TseFeatureIndex {
                         return;
                     }
                 };
-                // The fast check of a gene parent: a CDS none of whose ranges on the Bioseq is
-                // a subrange of one of the gene's fails the first test without the full one.
-                let by_end = |r: &&(u64, u64)| (r.1, r.0);
-                let held = entries
-                    .ranges()
-                    .iter()
-                    .filter(|e| {
-                        cds_entries
-                            .ranges()
-                            .iter()
-                            .any(|c| e.0 <= c.0 && c.1 <= e.1)
-                    })
-                    .min_by_key(by_end);
-                let in_range = held.is_some()
-                    || cds_entries.ranges().is_empty()
-                    || entries.ranges().is_empty();
-                let first = in_range
-                    .then(|| self.test_for_overlap_subset(&g.loc, &cds.loc))
-                    .flatten();
-                let (neg_quality, diff) = if let Some(d) = first {
-                    (0i8, d)
-                } else if cds.trans_splicing
-                    // No strand retry when either location is under more than one Seq-id.
-                    && cds.loc.exact
-                    && g.loc.exact
-                    && cds.loc.strand_free() == 255
-                    && self.loc_strand(&g.loc) != 255
-                {
-                    let g_strand = self.loc_strand(&g.loc);
-                    let pstrand = if g_strand == 0 { 1 } else { g_strand };
-                    let forced = force_loc_strand(&cds.loc, pstrand);
-                    let Some(d) = self.test_for_overlap_subset(&g.loc, &forced) else {
-                        return;
-                    };
-                    (1i8, d)
-                } else {
-                    return;
-                };
-                odd = odd.or(entries.odd);
-                passing += 1;
-                let (g_from, g_to) = held
-                    .or_else(|| entries.ranges().iter().min_by_key(by_end))
-                    .copied()
-                    .unwrap_or((0, 0));
-                let key = self
-                    .handle_range_on(&g.loc, bi, true)
-                    .range
-                    .unwrap_or((0, 0));
-                let is_better = match &best {
-                    None => true,
-                    Some((bq, bd, bto, bfrom, bkey, bgi)) => (neg_quality, diff, g_to, g_from)
-                        .cmp(&(*bq, *bd, *bto, *bfrom))
-                        .then_with(|| {
-                            g.annot_view(key)
-                                .cfeat_ci_cmp(&self.genes[*bgi].annot_view(*bkey))
-                        })
-                        .is_lt(),
-                };
-                if is_better {
-                    best = Some((neg_quality, diff, g_to, g_from, key, gi));
+                // Both tests give the same answer for every pair of the gene.
+                let (mut subset, mut forced) = (None, None);
+                let mut best = None;
+                for (rank, c) in children.iter().enumerate() {
+                    for p in entries.ranges() {
+                        if c.0.max(p.0) >= c.1.min(p.1) {
+                            continue;
+                        }
+                        // The fast check: a CDS range that is not a subrange of the gene's
+                        // fails the subset test without the full one.
+                        let full = (p.0 <= c.0 && c.1 <= p.1)
+                            .then(|| {
+                                *subset.get_or_insert_with(|| {
+                                    self.test_for_overlap_subset(&g.loc, &cds.loc)
+                                })
+                            })
+                            .flatten();
+                        let (neg_quality, diff) = match full {
+                            Some(d) => (0i8, d),
+                            None => match *forced
+                                .get_or_insert_with(|| self.trans_splicing_subset(cds, g))
+                            {
+                                Some(d) => (1i8, d),
+                                None => continue,
+                            },
+                        };
+                        let pair = (neg_quality, diff, rank, p.1, p.0);
+                        if best.is_none_or(|b| pair < b) {
+                            best = Some(pair);
+                        }
+                    }
+                }
+                if let Some(pair) = best {
+                    odd = odd.or(entries.odd);
+                    passed.push((pair, gi));
                 }
             });
             if let Some(t) = refused {
                 return Err(t);
             }
-            refuse_odd_order(odd, passing)?;
-            Ok(best.map(|(_, _, _, _, _, gi)| gi))
+            refuse_odd_order(odd, passed.len())?;
+            let Some(least) = passed.iter().map(|p| p.0).min() else {
+                return Ok(None);
+            };
+            let tied: Vec<usize> = passed
+                .iter()
+                .filter(|p| p.0 == least)
+                .map(|p| p.1)
+                .collect();
+            if let [only] = tied[..] {
+                return Ok(Some(only));
+            }
+            // Gene ranges with equal ends keep the order the tree got them in (`CFeat_CI`'s)
+            // while the sort of all of them is an insertion sort: NCBI BLAST+ 2.17.0 keeps it
+            // for 16 ranges and not for 17 (impl/fix7/tie4/gen t5a_sort16 and t5a_sort17 of
+            // PR #1675's records).
+            if self.tree_range_count(&self.cds_tree_genes(cds, &bios)) > 16 {
+                return Err(Thrown::Unmodeled(FEAT_SORT_ORDER));
+            }
+            let mut views = Vec::with_capacity(tied.len());
+            for gi in tied {
+                let key = self.handle_range_on(&self.genes[gi].loc, bi, true);
+                if key.circular {
+                    return Err(Thrown::Unmodeled(FEAT_CIRCULAR));
+                }
+                views.push((gi, self.genes[gi].annot_view(key.range.unwrap_or((0, 0)))));
+            }
+            Ok(views
+                .iter()
+                .min_by(|a, b| a.1.cfeat_ci_cmp(&b.1))
+                .map(|v| v.0))
         })?;
         Ok(best.map(|gi| &self.genes[gi]))
+    }
+
+    /// The overlap `CFeatTree` gives a gene and a trans-spliced CDS whose own test failed: with
+    /// the CDS on the gene's strand (`plus` for an unset one), when both are under one Seq-id,
+    /// the gene's strand is not mixed and the CDS's is.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2234-2250,2654-2700
+    fn trans_splicing_subset(&self, cds: &CdsFeature, g: &GeneFeature) -> Option<u64> {
+        if !(cds.trans_splicing && cds.loc.exact && g.loc.exact && cds.loc.strand_free() == 255) {
+            return None;
+        }
+        let g_strand = self.loc_strand(&g.loc);
+        if g_strand == 255 {
+            return None;
+        }
+        let pstrand = if g_strand == 0 { 1 } else { g_strand };
+        self.test_for_overlap_subset(&g.loc, &force_loc_strand(&cds.loc, pstrand))
+    }
+
+    /// The genes `AddGenesForCds` puts in the tree of a CDS on the Bioseqs `bios`: those the
+    /// annotation index finds with the CDS's range and strands on one of them
+    /// (`SetOverlapTotalRange`), each once.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:3171-3209,3250-3256
+    fn cds_tree_genes(&self, cds: &CdsFeature, bios: &[usize]) -> Vec<usize> {
+        let sflag = handle_range_strands_flag(&cds.loc);
+        let mut out = Vec::new();
+        for &bi in bios {
+            let (Some(index), Some((from, to_open))) = (
+                self.genes_by_bioseq.get(&bi),
+                self.handle_range_on(&cds.loc, bi, true).range,
+            ) else {
+                continue;
+            };
+            index.for_each_overlapping(from, to_open, |gi| {
+                if (sflag & handle_range_strands_flag(&self.genes[gi].loc)) != 0 {
+                    out.push(gi);
+                }
+            });
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The number of gene ranges `CFeatTree` sorts at once for the genes `tree`: one per handle
+    /// of a location under more than one Seq-id, and for one under a single Seq-id its ranges
+    /// (`cfeat_tree_entries`; two when the location is split, and at least one). LOSAT counts
+    /// two for a location it refuses to split.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1739,1762-1823,1850-1877
+    fn tree_range_count(&self, tree: &[usize]) -> usize {
+        tree.iter()
+            .map(|&gi| {
+                let loc = &self.genes[gi].loc;
+                if !loc.exact {
+                    let mut ids: Vec<IdRef> = loc.pieces.iter().filter_map(|p| p.id).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let handles = loc.more.as_deref().map_or(0, |m| m.handles.len());
+                    return handles.max(ids.len()).max(1);
+                }
+                loc.first_id.and_then(|r| self.bio_of(r)).map_or(1, |bi| {
+                    self.cfeat_tree_entries(loc, bi)
+                        .map_or(2, |e| usize::from(e.len.max(1)))
+                })
+            })
+            .sum()
     }
 
     /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` with reverse-strand fallback
@@ -6008,6 +6129,8 @@ const WALK_UNMAPPED: &str = "reaches features below the first level of the seque
 const SEG_EXT_UNSET: &str = "reads the unset ext of a segmented Bioseq";
 const FEAT_CIRCULAR: &str = "orders features one of which has a circular location (a piece that \
      goes back on the strand of its Seq-id), which NCBI orders by a range of its own";
+const FEAT_SORT_ORDER: &str = "picks among genes that hold a CDS alike out of more than 16 \
+     gene ranges, which NCBI's sort puts in an order of its own";
 const FEAT_MULTI_HANDLE: &str = "orders features one of which has pieces under two Seq-ids of \
      the same Bioseq, which NCBI orders by the range of the Seq-id it searches first";
 const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one Bioseq, and \

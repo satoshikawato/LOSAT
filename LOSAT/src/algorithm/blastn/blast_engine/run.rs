@@ -4918,6 +4918,9 @@ struct BlastnReportInputs<'a> {
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master
     /// file lists.
     out: Option<&'a std::path::Path>,
+    /// The record of GenBank, EMBL and DDBJ families that the tabular rows read (item 6g;
+    /// `blastn_family_plan`); `None` where every id prints as its own.
+    family: Option<&'a crate::seqid::family::FamilyPlan>,
     /// The e-value threshold of the search (BLAST XML's `Parameters_expect`).
     expect: f64,
     /// The DUST options as NCBI's filter string prints them (BLAST XML's `Parameters_filter`);
@@ -5918,7 +5921,6 @@ fn post_process_hits_and_write(
                     subject_title,
                     &subject_ids,
                     &unsearched,
-                    output_format.prefetch_format(),
                     &mut writer,
                     format_warnings.as_mut(),
                     probe.as_mut(),
@@ -6008,64 +6010,95 @@ fn post_process_hits_and_write(
     Ok(())
 }
 
-/// The record of GenBank, EMBL and DDBJ families that the run's handles hold, for the tabular
-/// report of `hit_lists` (`seqid::family`, item 6g): `None` where the run met two types of no
-/// family, which builds nothing.
+/// The record of GenBank, EMBL and DDBJ families that the run's handles hold for the tabular rows
+/// of this call's query batches `batches` of `hit_lists` (`seqid::family`, item 6g), filled in the
+/// run's `state` (the report stream's, which outlives the calls of its batches): the queries'
+/// ids (`queries`), the subjects of the hits (`parsed`, by the hit lists' `s_idx`), and against a
+/// database the prefetch of each batch (`format`, `gapped`) and, at each batch after the run's
+/// first, what the loader's `m_Ids` holds after the batches before (`BlastnDatabase::
+/// loads_after`). `None` where no id prints another type than its own.
 fn blastn_family_plan(
-    report: &BlastnReportInputs<'_>,
+    state: &mut crate::seqid::family::FamilyState,
+    source: SubjectSource<'_>,
+    (parsed, queries): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[FastaRecord],
+    ),
     hit_lists: &[Option<BlastnHitList>],
-    prefetch: crate::algorithm::common::database::PrefetchFormat,
-) -> Result<Option<crate::seqid::family::FamilyPlan>> {
-    use crate::seqid::family::{BatchFill, FamilyPlan};
-    let parsed = || report.database_parsed.iter().flatten().map(|subject| &**subject);
+    batches: &[std::ops::Range<usize>],
+    (format, gapped): (crate::algorithm::common::database::PrefetchFormat, bool),
+) -> Option<crate::seqid::family::FamilyPlan> {
+    use crate::seqid::family::BatchFill;
+    let one = [0..hit_lists.len()];
+    let batches = if batches.is_empty() { &one[..] } else { batches };
     let query_ids = |q_idx: usize| {
-        report
-            .queries
+        queries
             .get(q_idx)
             .and_then(FastaRecord::believed)
             .map(|believed| believed.ids.as_slice())
     };
-    let queries = hit_lists.len();
-    if !FamilyPlan::mixed(queries, &query_ids, parsed()) {
-        return Ok(None);
-    }
-    let refused = |problem: &str| {
-        anyhow::anyhow!(
-            "{problem}, which is not supported by LOSAT's {}",
-            report.app.name()
-        )
-    };
-    if report.database_reader.is_none() {
-        let records: Vec<&crate::report::db_subject::ParsedSubject> = parsed().collect();
-        return FamilyPlan::build(queries, &query_ids, Some(&records), &[]).map_err(refused);
-    }
     let subject = |hsp_list: &BlastnHspList| {
         let first = hsp_list.hsps.first()?;
-        report
-            .database_parsed
-            .get(first.s_idx as usize)?
-            .as_deref()
+        parsed.get(first.s_idx as usize)?.as_deref()
     };
-    let batches: Vec<BatchFill<'_>> = report
-        .batch_spans
-        .iter()
-        .map(|span| {
-            let lists = &hit_lists[span.clone()];
-            let seq_aligns = database::seq_aligns_of(lists, !report.ungapped);
-            BatchFill {
-                queries: span.clone(),
-                hits: lists
-                    .iter()
-                    .flatten()
-                    .flat_map(|list| &list.hsplist_array)
-                    .filter_map(subject)
-                    .collect(),
-                prefetch: seq_aligns != 0
-                    && !crate::algorithm::common::database::prefetch_off(prefetch, seq_aligns),
-            }
-        })
-        .collect();
-    FamilyPlan::build(queries, &query_ids, None, &batches).map_err(refused)
+    match source {
+        // `-subject`: the records are the scope's from the start, never reset.
+        SubjectSource::Prepared(_) => {
+            let records: Vec<&crate::report::db_subject::ParsedSubject> =
+                parsed.iter().flatten().map(|subject| &**subject).collect();
+            let fills: Vec<BatchFill<'_>> = batches
+                .iter()
+                .map(|span| BatchFill {
+                    queries: span.clone(),
+                    hits: Vec::new(),
+                    prefetch: false,
+                })
+                .collect();
+            state.plan(&query_ids, Some(&records), &fills, &mut |_, _| true)
+        }
+        SubjectSource::Database(database) => {
+            let fills: Vec<BatchFill<'_>> = batches
+                .iter()
+                .map(|span| {
+                    let lists = &hit_lists[span.clone()];
+                    let seq_aligns = database::seq_aligns_of(lists, gapped);
+                    BatchFill {
+                        queries: span.clone(),
+                        hits: lists
+                            .iter()
+                            .flatten()
+                            .flat_map(|list| {
+                                let count = list.hsplist_count.min(list.hsplist_array.len());
+                                &list.hsplist_array[..count]
+                            })
+                            .filter_map(subject)
+                            .collect(),
+                        prefetch: seq_aligns != 0
+                            && !crate::algorithm::common::database::prefetch_off(
+                                format, seq_aligns,
+                            ),
+                    }
+                })
+                .collect();
+            // The loader's `m_Ids` before each batch, made once for the batch that asks.
+            let mut before: Option<(usize, crate::report::db_subject::LoadsBefore)> = None;
+            let mut held = |at: usize, ids: &[crate::seqid::model::ParsedSeqId]| {
+                if before.as_ref().is_none_or(|(made, _)| *made != at) {
+                    let loads = database.loads_after(
+                        fills[..at]
+                            .iter()
+                            .enumerate()
+                            .flat_map(|(batch, fill)| fill.hits.iter().map(move |hit| (batch, *hit))),
+                    );
+                    before = Some((at, loads));
+                }
+                before
+                    .as_ref()
+                    .is_some_and(|(_, loads)| loads.holds_any(ids))
+            };
+            state.plan(&query_ids, None, &fills, &mut held)
+        }
+    }
 }
 
 /// The custom tabular report of the queries of `hit_lists` (`algorithm::blastn::tabular`): the
@@ -6088,7 +6121,6 @@ fn write_custom_tabular(
     subject_title: &[u8],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     unsearched: &[bool],
-    prefetch: crate::algorithm::common::database::PrefetchFormat,
     writer: &mut crate::cli::NcbiOstream<'_>,
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
@@ -6130,8 +6162,7 @@ fn write_custom_tabular(
             .subject_taxdb
             .map(|taxdb| taxdb.report_names(report.app.ncbi_name())),
     };
-    let family = blastn_family_plan(report, hit_lists, prefetch)?;
-    let family = family.as_ref();
+    let family = report.family;
     let subjects = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(reader)) => TabularSubjects::Database {
             ids: subject_ids,
@@ -10382,6 +10413,30 @@ fn write_reports_untimed(
         results.repeat_hits.len(),
         query_records.len()
     );
+    // The run's record of GenBank, EMBL and DDBJ families, for the custom tabular rows (item 6g):
+    // the report stream's, kept across its calls, or this call's own.
+    let mut call_family = crate::seqid::family::FamilyState::default();
+    let family = output_formats
+        .iter()
+        .any(|format| matches!(format, BlastnOutputFormat::CustomTabular(_)))
+        .then(|| {
+            blastn_family_plan(
+                written.family.take().unwrap_or(&mut call_family),
+                subjects.source,
+                (
+                    reported
+                        .as_ref()
+                        .map_or(records_parsed.as_slice(), |reported| {
+                            reported.parsed.as_slice()
+                        }),
+                    query_records,
+                ),
+                &hit_lists,
+                results.batches,
+                (database::prefetch_format(output_formats), !args.ungapped),
+            )
+        })
+        .flatten();
     // A subject set's subjects are all loaded (`database_loads`).
     let every_loaded = crate::report::db_subject::HitLoads::default();
     let report_inputs = BlastnReportInputs {
@@ -10456,6 +10511,7 @@ fn write_reports_untimed(
         x_pairwise_pool: x_pool.and_then(crate::report::x_pairwise_par::pool),
         x_tab_pool: x_pool.and_then(crate::algorithm::blastn::x_tab_par::pool),
         out: args.out.as_deref(),
+        family: family.as_ref(),
         expect: super::super::coordination::determine_evalue(args),
         dust: args.dust.params().map(|(level, window, linker)| {
             (level as i32, window as u32 as i32, linker as u32 as i32)

@@ -220,6 +220,9 @@ pub(super) struct Written<'a> {
     pub(super) queries: usize,
     pub(super) subjects: Option<&'a SubjectCache>,
     pub(super) sam: Option<&'a mut SamDocument>,
+    /// The run's record of GenBank, EMBL and DDBJ families (item 6g), which every call fills with
+    /// its batches (`None`: the call's own, the off path's single call).
+    pub(super) family: Option<&'a mut crate::seqid::family::FamilyState>,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -237,6 +240,8 @@ pub(super) struct Stream {
     /// The SAM document of the run (outfmt 17 joins the streaming: its records are held as
     /// rendered bytes until the last call, or an NCBI error, writes it).
     sam: Option<SamDocument>,
+    /// The run's record of GenBank, EMBL and DDBJ families, kept across the batches' calls.
+    family: crate::seqid::family::FamilyState,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -286,6 +291,7 @@ impl Stream {
             off,
             cache,
             sam,
+            family: Default::default(),
             batches: 0,
             queries: 0,
             one_batch,
@@ -315,6 +321,7 @@ impl Stream {
             queries: self.queries,
             subjects: self.cache.as_ref(),
             sam: self.sam.as_mut(),
+            family: Some(&mut self.family),
         };
         let result = write(outputs, written);
         if !epilog {

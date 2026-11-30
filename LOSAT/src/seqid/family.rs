@@ -15,8 +15,10 @@
 //! [`FamilyRun`] is the one owner of the record: its callers fill it in NCBI's order of handle
 //! creation ([`FamilyRun::make_handle`]), drop what a scope reset drops (
 //! [`FamilyRun::keep`]) and read it where a handle's id is printed ([`FamilyRun::handle_id`]).
-//! A run that never met two of the three types ([`Kinds`]) has no work: the callers skip the
-//! record, and the printing is the id's own.
+//! A batch that meets none of the three types while the record is empty has no work
+//! ([`Kinds`]), and a row reads the record only where a family met two of them
+//! ([`FamilyRun::retypes`]); otherwise the printing is the id's own. [`FamilyState`] carries the
+//! record across a run's query batches and the calls that write them.
 //!
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:825-880, 1161-1185
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
@@ -29,8 +31,8 @@ use super::mask_handle::{handle_seq_id, mask_info_key};
 use super::model::ParsedSeqId;
 use crate::report::db_subject::ParsedSubject;
 
-/// Which of GenBank, EMBL and DDBJ a set of ids holds: a bit each. The run needs the record only
-/// where two bits are set ([`Kinds::mixed`]); every other run prints each id's own type.
+/// Which of GenBank, EMBL and DDBJ a set of ids holds: a bit each. A query batch that meets none
+/// while the run's record is empty builds nothing ([`FamilyState::plan`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Kinds(u8);
 
@@ -52,12 +54,6 @@ impl Kinds {
         Kinds(self.0 | other.0)
     }
 
-    /// Whether two of the three kinds are present.
-    #[inline]
-    pub(crate) fn mixed(self) -> bool {
-        self.0.count_ones() >= 2
-    }
-
     /// The kinds of `ids`.
     pub(crate) fn of_all<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> Self {
         ids.into_iter()
@@ -65,11 +61,15 @@ impl Kinds {
     }
 }
 
-/// The families that handles hold now, each with the Seq-id that made its record.
+/// The families that handles hold now, each with the Seq-id that made its record, and the Seq-ids
+/// of each family that the run's loads registered in the BLAST database data loader's `m_Ids`,
+/// whose handles may hold the family past a scope's reset ([`FamilyRun::keep`]).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FamilyRun {
     /// By `mask_info_key`: the Seq-id that first made a handle of the family.
     first: FxHashMap<Vec<u8>, ParsedSeqId>,
+    /// By `mask_info_key`: the family's Seq-ids that loads registered (`RegisterIds`), each once.
+    loaded: FxHashMap<Vec<u8>, Vec<ParsedSeqId>>,
     /// Whether a family has met an id of another of the three types than its first.
     retyped: bool,
 }
@@ -77,13 +77,13 @@ pub(crate) struct FamilyRun {
 impl FamilyRun {
     /// `CSeq_id_Handle::GetHandle(id)`: the family of `id` gets its record with `id` where it has
     /// none. An id of another alternative than GenBank, EMBL and DDBJ makes none (its info is its
-    /// own).
-    pub(crate) fn make_handle(&mut self, id: &ParsedSeqId) {
+    /// own). The family's key where `id` has one.
+    fn handle_key(&mut self, id: &ParsedSeqId) -> Option<Vec<u8>> {
         if Kinds::of(id) == Kinds::default() {
-            return;
+            return None;
         }
         let Ok(Some(key)) = mask_info_key(id) else {
-            return;
+            return None;
         };
         match self.first.get(&key) {
             Some(first) => {
@@ -92,9 +92,15 @@ impl FamilyRun {
                 }
             }
             None => {
-                self.first.insert(key, id.clone());
+                self.first.insert(key.clone(), id.clone());
             }
         }
+        Some(key)
+    }
+
+    /// `CSeq_id_Handle::GetHandle(id)` ([`FamilyRun::handle_key`]).
+    pub(crate) fn make_handle(&mut self, id: &ParsedSeqId) {
+        self.handle_key(id);
     }
 
     /// `make_handle` of each id, in order.
@@ -104,11 +110,29 @@ impl FamilyRun {
         }
     }
 
+    /// A load by the BLAST database data loader of a sequence with the Seq-ids `ids` (every id
+    /// of every definition line, `RegisterIds`): a handle of each, which `m_Ids` keeps.
+    pub(crate) fn load<'a>(&mut self, ids: impl IntoIterator<Item = &'a ParsedSeqId>) {
+        for id in ids {
+            if let Some(key) = self.handle_key(id) {
+                let loaded = self.loaded.entry(key).or_default();
+                if !loaded.contains(id) {
+                    loaded.push(id.clone());
+                }
+            }
+        }
+    }
+
     /// Whether some handle of the record has met an id of another type than its family's: only
     /// then does a printed id differ from its own ([`FamilyRun::handle_id`]).
     #[inline]
     pub(crate) fn retypes(&self) -> bool {
         self.retyped
+    }
+
+    /// Whether no family has a record.
+    fn is_empty(&self) -> bool {
+        self.first.is_empty()
     }
 
     /// The Seq-id of the handle that `GetHandle(id)` gives (`GetSeqId`): `id` where it is not of
@@ -142,19 +166,25 @@ impl FamilyRun {
         Some(ids.iter().map(|id| self.handle_id(id).into_owned()).collect())
     }
 
-    /// The scope's reset where handles of the loader's `m_Ids` still hold some families: the
-    /// records whose family `held` says (by its `mask_info_key`) stay, the others are gone.
-    pub(crate) fn keep(&mut self, held: impl Fn(&[u8]) -> bool) {
-        self.first.retain(|key, _| held(key));
+    /// The scope's reset (`ResetScopeHistory`): a family stays where `held` says that the loader's
+    /// `m_Ids` still holds a handle of one of its loaded Seq-ids; every other family is gone (the
+    /// handles of the scope, the queries' and the loaded Bioseqs', are released).
+    pub(crate) fn keep(&mut self, mut held: impl FnMut(&[ParsedSeqId]) -> bool) {
+        let loaded = &self.loaded;
+        self.first
+            .retain(|key, _| loaded.get(key).is_some_and(|ids| held(ids)));
+        let first = &self.first;
+        self.loaded.retain(|key, _| first.contains_key(key));
     }
 }
 
 /// What one query batch gives the record: the batch's queries (file order) and the subjects of
 /// its hits, in the order of the rows that print them.
 pub(crate) struct BatchFill<'a> {
-    /// The batch's query indexes.
+    /// The batch's query indexes (in the call).
     pub queries: std::ops::Range<usize>,
-    /// The subjects of the batch's Seq-aligns in row order (a subject once per row).
+    /// The subjects of the batch's Seq-aligns in row order (a subject once per row; none for a
+    /// `-subject` run, whose records are in the scope already).
     pub hits: Vec<&'a ParsedSubject>,
     /// Whether the batch's prefetch ran ([`crate::algorithm::common::database::prefetch_off`]
     /// not): its Seq-align ids are loaded in `CompareOrdered` order, else each row loads its
@@ -162,153 +192,146 @@ pub(crate) struct BatchFill<'a> {
     pub prefetch: bool,
 }
 
-/// The loader's `m_Ids` holds this many handles (bdbloader.cpp:186): a run that loaded no more
-/// keeps every handle of its loads.
-const LOADER_HANDLES: usize = 1000;
-
-/// The record of the run, by query: one [`FamilyRun`] for a run whose scope is never reset
-/// (`-subject`), one for each query batch against a database, and the qseqid that the queries
-/// print where it differs from their own ids' (item 6g).
+/// The run's record across its query batches and the calls that write them (blastn's report
+/// stream writes each batch in a call of its own): the one owner of the record of item 6g for a
+/// run. [`FamilyState::plan`] fills it batch by batch, in NCBI's order of handle creation, and
+/// gives what the batches' rows read.
 #[derive(Debug, Default)]
-pub(crate) struct FamilyPlan {
-    /// The first query of each run, with the run.
-    runs: Vec<(usize, FamilyRun)>,
-    /// The `qseqid` of each query whose id the record retypes (`None`: its own).
-    query_ids: Vec<Option<Vec<u8>>>,
+pub(crate) struct FamilyState {
+    /// The record after the last batch filled.
+    record: FamilyRun,
+    /// Whether a batch was filled: the next one begins after its scope's reset.
+    begun: bool,
 }
 
-impl FamilyPlan {
-    /// The record that the reports of query `q_idx` read (`None` where no handle of its batch met
-    /// two types of a family: every id prints as its own).
-    pub(crate) fn run_for(&self, q_idx: usize) -> Option<&FamilyRun> {
-        let at = self.runs.partition_point(|(first, _)| *first <= q_idx);
-        self.runs
-            .get(at.checked_sub(1)?)
-            .map(|(_, run)| run)
-            .filter(|run| run.retypes())
-    }
-
-    /// The `qseqid` of query `q_idx` where the record retypes it.
-    pub(crate) fn query_id(&self, q_idx: usize) -> Option<&[u8]> {
-        self.query_ids.get(q_idx)?.as_deref()
-    }
-
-    /// Whether any record retypes an id.
-    fn is_empty(&self) -> bool {
-        self.runs.iter().all(|(_, run)| !run.retypes())
-    }
-
-    /// Whether the handles of a run with `queries` queries (their ids by index: `None` for one
-    /// whose ids `-parse_deflines` did not read) and the subjects `subjects` meet two types of
-    /// GenBank, EMBL and DDBJ: the one test of the common path, which builds nothing.
-    pub(crate) fn mixed<'a>(
-        queries: usize,
-        query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
-        subjects: impl Iterator<Item = &'a ParsedSubject>,
-    ) -> bool {
-        let mut met = Kinds::default();
-        for ids in (0..queries).filter_map(query_ids) {
-            met = met.with(Kinds::of_all(ids));
-        }
-        for subject in subjects {
-            met = met.with(Kinds::of_all(
-                subject.load_ids().chain([subject.alignment_id()]),
-            ));
-        }
-        met.mixed()
-    }
-
-    /// The plan of a run (`FamilyPlan::mixed`) whose `-subject` records are `records` (`Some`: the
-    /// scope is never reset, the records' ids come first) or whose database batches are
-    /// `batches`. `Err` names the case that LOSAT does not follow: a run that loaded more than
-    /// 1,000 handles, of which the loader's record of an earlier batch may hold some.
-    pub(crate) fn build<'a>(
-        queries: usize,
+impl FamilyState {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-316
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:177-200
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-778
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The record of the batches `batches` of a call, filled in NCBI's order: under `-subject`
+    /// (`records`: the scope is never reset, `CBlastFormat::m_IsBl2Seq`) the subject Bioseqs
+    /// first, at the run's first batch, then each batch's queries as it reads them; against a
+    /// database, at each batch after the run's first the scope's reset ([`FamilyRun::keep`] with
+    /// `held`: whether the loader's `m_Ids` holds a handle of one of the Seq-ids after the
+    /// batches before batch `i` of `batches`), the batch's queries, then the prefetch's handles
+    /// of the Seq-align ids in `CompareOrdered` order and its loads in that order, or, where the
+    /// prefetch is off, each row's Seq-align id and load. `None` where no record retypes an id
+    /// (every id prints as its own); a batch that meets no GenBank, EMBL or DDBJ id while the
+    /// record is empty builds nothing.
+    pub(crate) fn plan<'a>(
+        &mut self,
         query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
         records: Option<&[&'a ParsedSubject]>,
         batches: &[BatchFill<'a>],
-    ) -> Result<Option<FamilyPlan>, &'static str> {
+        held: &mut dyn FnMut(usize, &[ParsedSeqId]) -> bool,
+    ) -> Option<FamilyPlan> {
         let mut plan = FamilyPlan::default();
-        let queries_of = |range: &std::ops::Range<usize>, run: &mut FamilyRun| {
-            for ids in range.clone().filter_map(query_ids) {
-                run.make_handles(ids);
+        for (at, batch) in batches.iter().enumerate() {
+            let first_batch = !self.begun;
+            self.begun = true;
+            let mut met = Kinds::default();
+            for ids in batch.queries.clone().filter_map(query_ids) {
+                met = met.with(Kinds::of_all(ids));
             }
-        };
-        if let Some(records) = records {
-            // The scope is never reset (`CBlastFormat::m_IsBl2Seq`): the subject Bioseqs, then the
-            // queries as each batch reads them.
-            let mut run = FamilyRun::default();
-            for subject in records {
-                run.make_handles(subject.load_ids());
+            for hit in &batch.hits {
+                met = met.with(Kinds::of_all(hit.load_ids()));
             }
-            queries_of(&(0..queries), &mut run);
-            plan.runs.push((0, run));
-        } else {
-            let mut kept: Option<FamilyRun> = None;
-            let mut loaded = 0usize;
-            let mut loaded_families: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
-            for batch in batches {
-                let mut run = kept.take().unwrap_or_default();
-                queries_of(&batch.queries, &mut run);
-                if batch.prefetch {
-                    let mut ordered: Vec<&ParsedSubject> = Vec::new();
-                    for hit in &batch.hits {
-                        if !ordered.iter().any(|seen| std::ptr::eq(*seen, *hit)) {
-                            ordered.push(hit);
-                        }
-                    }
-                    ordered.sort_by(|a, b| {
-                        crate::seqid::defline_set::compare_ordered(a.alignment_id(), b.alignment_id())
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    for hit in &ordered {
-                        run.make_handle(hit.alignment_id());
-                    }
-                    for hit in &ordered {
-                        run.make_handles(hit.load_ids());
-                    }
-                } else {
-                    for hit in &batch.hits {
-                        run.make_handle(hit.alignment_id());
-                        run.make_handles(hit.load_ids());
+            if let (Some(records), true) = (records, first_batch) {
+                for subject in records {
+                    met = met.with(Kinds::of_all(subject.load_ids()));
+                }
+            }
+            if self.record.is_empty() && met == Kinds::default() {
+                plan.runs.push((batch.queries.start, None));
+                continue;
+            }
+            match records {
+                Some(records) if first_batch => {
+                    for subject in records {
+                        self.record.make_handles(subject.load_ids());
                     }
                 }
+                Some(_) => {}
+                None if !first_batch => self.record.keep(|ids| held(at, ids)),
+                None => {}
+            }
+            for ids in batch.queries.clone().filter_map(query_ids) {
+                self.record.make_handles(ids);
+            }
+            if batch.prefetch {
+                let mut seen: rustc_hash::FxHashSet<*const ParsedSubject> = Default::default();
+                let mut ordered: Vec<&ParsedSubject> = batch
+                    .hits
+                    .iter()
+                    .copied()
+                    .filter(|hit| seen.insert(*hit as *const ParsedSubject))
+                    .collect();
+                ordered.sort_by(|a, b| {
+                    crate::seqid::defline_set::compare_ordered(a.alignment_id(), b.alignment_id())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                for hit in &ordered {
+                    self.record.make_handle(hit.alignment_id());
+                }
+                for hit in &ordered {
+                    self.record.load(hit.load_ids());
+                }
+            } else {
                 for hit in &batch.hits {
-                    for id in hit.load_ids() {
-                        loaded += 1;
-                        if let Ok(Some(key)) = mask_info_key(id) {
-                            loaded_families.insert(key);
-                        }
-                    }
+                    self.record.make_handle(hit.alignment_id());
+                    self.record.load(hit.load_ids());
                 }
-                // The scope's reset (`ResetScopeHistory`): only a family that a loaded sequence's
-                // handle in the loader's `m_Ids` holds stays.
-                if loaded > LOADER_HANDLES && run.retypes() && batch.queries.end < queries {
-                    return Err(
-                        "more than 1,000 loaded Seq-ids in a run that holds GenBank, EMBL and DDBJ ids of one family under different types, whose records NCBI's loader may keep for the next query batch",
-                    );
-                }
-                plan.runs.push((batch.queries.start, run.clone()));
-                run.keep(|key| loaded_families.contains(key));
-                kept = Some(run);
             }
-        }
-        // The queries print the handles' ids.
-        plan.query_ids = (0..queries)
-            .map(|q| {
-                let ids = query_ids(q)?;
-                let run = plan.run_for(q)?;
-                let retyped = run.retyped_list(ids)?;
+            if !self.record.retypes() {
+                plan.runs.push((batch.queries.start, None));
+                continue;
+            }
+            // The queries print the handles' ids.
+            for q in batch.queries.clone() {
+                let Some(retyped) = query_ids(q).and_then(|ids| self.record.retyped_list(ids))
+                else {
+                    continue;
+                };
                 let mut out = Vec::new();
                 crate::seqid::defline_set::tabular_id(
                     &retyped,
                     crate::seqid::defline_set::TabularId::Full,
                     &mut out,
                 );
-                Some(out)
-            })
-            .collect();
-        Ok((!plan.is_empty()).then_some(plan))
+                if plan.query_ids.len() <= q {
+                    plan.query_ids.resize(q + 1, None);
+                }
+                plan.query_ids[q] = Some(out);
+            }
+            plan.runs
+                .push((batch.queries.start, Some(self.record.clone())));
+        }
+        plan.runs.iter().any(|(_, run)| run.is_some()).then_some(plan)
+    }
+}
+
+/// What the rows of one call read of the run's record ([`FamilyState::plan`]): the record of
+/// each batch where it retypes an id, and the `qseqid` of each query that it retypes.
+#[derive(Debug, Default)]
+pub(crate) struct FamilyPlan {
+    /// The first query of each batch, with its record (`None`: no id of the batch's rows changes).
+    runs: Vec<(usize, Option<FamilyRun>)>,
+    /// The `qseqid` of each query whose id the record retypes (`None`: its own).
+    query_ids: Vec<Option<Vec<u8>>>,
+}
+
+impl FamilyPlan {
+    /// The record that the rows of query `q_idx` read (`None` where no handle of its batch met
+    /// two types of a family: every id prints as its own).
+    pub(crate) fn run_for(&self, q_idx: usize) -> Option<&FamilyRun> {
+        let at = self.runs.partition_point(|(first, _)| *first <= q_idx);
+        self.runs.get(at.checked_sub(1)?)?.1.as_ref()
+    }
+
+    /// The `qseqid` of query `q_idx` where the record retypes it.
+    pub(crate) fn query_id(&self, q_idx: usize) -> Option<&[u8]> {
+        self.query_ids.get(q_idx)?.as_deref()
     }
 }
 
@@ -372,23 +395,46 @@ mod tests {
     }
 
     #[test]
-    fn keep_holds_the_named_families() {
+    fn keep_holds_the_families_of_held_loads() {
         let mut family = FamilyRun::default();
-        family.make_handles([&id(b'g', "AB000011", 1), &id(b'e', "AB000014", 1)]);
-        let held = mask_info_key(&id(b'e', "AB000014", 1)).unwrap().unwrap();
-        family.keep(|key| key == held.as_slice());
-        family.make_handle(&id(b'e', "AB000011", 1));
-        // the family of AB000011 is gone: its next handle is the first of a new record
+        // A query's handle of one family, a load of another, each first of its family.
+        family.make_handle(&id(b'g', "AB000011", 1));
+        family.load([&id(b'g', "XY000014", 1)]);
+        family.make_handle(&id(b'e', "XY000015", 1));
+        assert!(family.retypes());
+        let loaded = id(b'g', "XY000014", 1);
+        family.keep(|ids| ids.contains(&loaded));
+        family.make_handle(&id(b'e', "AB000012", 1));
+        // the family of AB000011 is gone with the query: its next handle makes a new record
         assert_eq!(shown(&family, &id(b'g', "AB000011", 1)), "emb|AB000011.1|");
-        // the family of AB000014 stays
-        assert_eq!(shown(&family, &id(b'g', "AB000014", 1)), "emb|AB000014.1|");
+        // the family of XY000014 stays with the loader's handle
+        assert_eq!(shown(&family, &id(b'd', "XY000016", 1)), "gb|XY000016.1|");
     }
 
     #[test]
-    fn kinds_tell_a_mixed_set() {
-        let one = Kinds::of_all([&id(b'g', "AB000011", 1), &id(b'g', "AB000012", 1)]);
-        assert!(!one.mixed());
-        let two = one.with(Kinds::of(&id(b'd', "AB000013", 1)));
-        assert!(two.mixed());
+    fn a_state_carries_held_families_to_the_next_batch() {
+        let q = [vec![id(b'g', "AB000011", 1)], vec![id(b'e', "AB000012", 1)]];
+        let query_ids = |i: usize| q.get(i).map(Vec::as_slice);
+        let batches = [
+            BatchFill { queries: 0..1, hits: Vec::new(), prefetch: true },
+            BatchFill { queries: 1..2, hits: Vec::new(), prefetch: true },
+        ];
+        // Nothing loaded: the record of batch 1 dies at the reset, q2 prints its own type.
+        let mut state = FamilyState::default();
+        assert!(state.plan(&query_ids, None, &batches, &mut |_, _| true).is_none());
+        // One call: under `-subject` the scope is never reset, q2 prints gb.
+        let mut state = FamilyState::default();
+        let plan = state.plan(&query_ids, Some(&[]), &batches, &mut |_, _| false).unwrap();
+        assert_eq!(plan.query_id(1), Some(&b"gb|AB000012.1|"[..]));
+        assert_eq!(plan.query_id(0), None);
+        assert!(plan.run_for(0).is_none() && plan.run_for(1).is_some());
+    }
+
+    #[test]
+    fn kinds_tell_the_three_types() {
+        let none = Kinds::of_all([&ParsedSeqId::Gi(5)]);
+        assert_eq!(none, Kinds::default());
+        let two = Kinds::of_all([&id(b'g', "AB000011", 1), &id(b'd', "AB000013", 1)]);
+        assert_eq!(two, Kinds(5));
     }
 }

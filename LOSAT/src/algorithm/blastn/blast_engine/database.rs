@@ -819,6 +819,26 @@ impl BlastnDatabase {
         }
     }
 
+    /// The loads after the call's batches `before` (`shared::TaxdbRun::loads_after`), or, without
+    /// them, those before the batch that `before_batch` set (the report stream's call of one
+    /// batch; nothing loaded for a database without parsed Seq-ids): what the loader's `m_Ids`
+    /// holds at the scope's reset before a batch (`seqid::family`, item 6g).
+    pub(super) fn loads_after<'p>(
+        &self,
+        before: impl IntoIterator<Item = (usize, &'p crate::report::db_subject::ParsedSubject)>,
+    ) -> crate::report::db_subject::LoadsBefore {
+        let mut before = before.into_iter().peekable();
+        if before.peek().is_none() {
+            return self
+                .written_batch
+                .lock()
+                .expect("the written batch")
+                .before
+                .clone();
+        }
+        self.taxdb.loads_after(before)
+    }
+
     /// The run's record of the sequences that NCBI's BLAST database data loader loaded for the
     /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
     /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's

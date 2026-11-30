@@ -7176,6 +7176,23 @@ impl TaxdbRun {
         &self,
         before: impl IntoIterator<Item = (usize, PrefetchSubject<'s>)>,
     ) -> crate::report::db_subject::LoadsBefore {
+        self.loads_after(
+            before
+                .into_iter()
+                .filter_map(|(batch, subject)| Some((batch, subject.parsed?))),
+        )
+    }
+
+    /// The loads after the batches `before` (each loaded sequence with parsed Seq-ids with its
+    /// batch's number, the batches in order), each batch a note of its own as
+    /// [`TaxdbRun::note_loaded`] makes it, in a copy of the record (the record itself is left as
+    /// it was): the one producer of the record after batches that a call holds
+    /// ([`TaxdbRun::loads_at_stop`], and the loader's `m_Ids` between the batches of a call that
+    /// writes their reports at once, `seqid::family`, item 6g). Without such batches, the record.
+    pub(crate) fn loads_after<'p>(
+        &self,
+        before: impl IntoIterator<Item = (usize, &'p crate::report::db_subject::ParsedSubject)>,
+    ) -> crate::report::db_subject::LoadsBefore {
         let mut before = before.into_iter().peekable();
         if before.peek().is_none() {
             return self.loads_before(None);
@@ -7186,7 +7203,7 @@ impl TaxdbRun {
             while let Some((_, subject)) = before.next_if(|(next, _)| *next == batch) {
                 subjects.push(subject);
             }
-            note_batch(&mut copy, batch, subjects, (&[], None));
+            copy.note_with(batch, subjects, &[], None);
         }
         self.loads_of(&std::sync::Arc::new(std::sync::RwLock::new(copy)), None)
     }

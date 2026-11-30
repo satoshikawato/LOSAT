@@ -2064,6 +2064,15 @@ impl LoadsBefore {
         LoadsBefore::default()
     }
 
+    /// Whether the loader's `m_Ids` holds a handle of one of `ids` ([`LoaderIds::held`]; a handle
+    /// that LOSAT does not know to be gone, `Held::Maybe`, counts): the handles that keep the
+    /// record of a GenBank, EMBL or DDBJ family past the scope's reset (`seqid::family`, item 6g).
+    pub fn holds_any(&self, ids: &[ParsedSeqId]) -> bool {
+        ids.iter()
+            .filter_map(handle_key)
+            .any(|key| self.ids.held(key) != Held::Absent)
+    }
+
     /// The loads that `record` holds now, before reports of the query batch `batch`, after calls
     /// whose loads no record holds where `unrecorded`.
     pub fn new(record: &SharedRecord, batch: Option<usize>, unrecorded: bool) -> Self {

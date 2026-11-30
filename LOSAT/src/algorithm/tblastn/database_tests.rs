@@ -311,7 +311,7 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
     read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
     let batches = [0..1, 1..2, 2..3];
     let letters = (SubjectLetters::Stream(&stream), reading());
-    let cut = (&hitlists[..], &batches[..], 1..2, false);
+    let cut = (&hitlists[..], &batches[..], Some(1..2), false);
     let held = held_batch(&database, &titles, cut, letters).expect("the cut run is read");
     assert_eq!(held.span, 1..2);
     assert_eq!(held.hitlists.len(), 2);
@@ -328,12 +328,15 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         (&(1..2), 2, false, false)
     );
     assert!(std::ptr::eq(reported, &held.reported));
+    // No held batch, no model.
+    let none = (&hitlists[..], &batches[..], None, false);
+    assert!(held_batch(&database, &titles, none, letters).is_none());
     // A batch past the run's hit lists has no model.
-    let past = (&hitlists[..], &batches[..], 3..4, false);
+    let past = (&hitlists[..], &batches[..], Some(3..4), false);
     assert!(held_batch(&database, &titles, past, letters).is_none());
     // Nor a batch whose model fails to read a sequence (`reported_subjects`; here no title of
     // it is read).
-    let untitled = (&hitlists[..], &batches[..], 1..2, false);
+    let untitled = (&hitlists[..], &batches[..], Some(1..2), false);
     assert!(held_batch(&database, &DatabaseTitles::new(), untitled, letters).is_none());
     let refusal = || {
         shared::taxdb_error_for_tests(SeqDbError::Unsupported {

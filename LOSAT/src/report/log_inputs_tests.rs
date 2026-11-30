@@ -829,19 +829,21 @@ fn tools_refuse_the_database_files_that_they_read() {
         let argv = words(&nucl, &["-db"], discovery);
         assert_allowed("blastdbcmd", &argv, &sequences);
     }
-    // blastdb_aliastool opens `-db` and `-dblist` as `-dbtype` says, a protein database without
-    // it, and `-seqid_db` as `-seqid_dbtype` says, a protein then a nucleotide one without it.
+    // blastdb_aliastool opens `-dblist` as `-dbtype` says (`-dblist` and `-dblist_file` require
+    // `-dbtype` and `-title`), and `-seqid_db` as `-seqid_dbtype` says, a protein then a
+    // nucleotide one without it.
     let aliastool = |db_option: &str, db: &std::path::Path, after: &[&str]| -> Vec<OsString> {
         let mut argv: Vec<OsString> = vec![db_option.into(), db.as_os_str().to_os_string()];
         argv.extend(after.iter().map(OsString::from));
         argv
     };
     let out = ["-out", "made", "-title", "t"];
-    let untyped = aliastool("-dblist", &nucl, &out);
-    assert_allowed("blastdb_aliastool", &untyped, &["m.nal", "v.nin"]);
+    let prot_out = [&out[..], &["-dbtype", "prot"]].concat();
+    let as_prot = aliastool("-dblist", &nucl, &prot_out);
+    assert_allowed("blastdb_aliastool", &as_prot, &["m.nal", "v.nin"]);
     assert_refused(
         "blastdb_aliastool",
-        &aliastool("-dblist", &prot, &out),
+        &aliastool("-dblist", &prot, &prot_out),
         &["w.pin"],
     );
     let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
@@ -870,7 +872,7 @@ fn tools_refuse_the_database_files_that_they_read() {
     }
     assert_allowed(
         "blastdb_aliastool",
-        &listed(&list, &[]),
+        &listed(&list, &["-dbtype", "prot"]),
         &["m.nal", "v.nin"],
     );
     let stdin = listed(std::path::Path::new("-"), &["-dbtype", "nucl"]);
@@ -929,7 +931,7 @@ fn tools_refuse_the_database_files_that_they_read() {
     std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();
     assert_refused(
         "blastdb_aliastool",
-        &listed(&list, &[]),
+        &listed(&list, &["-dbtype", "prot"]),
         &["w.pin", "s p.pin"],
     );
     // The new alias file names its databases from its own folder, where the run finds `v2` (none
@@ -939,16 +941,27 @@ fn tools_refuse_the_database_files_that_they_read() {
     write_volume_files(&sub, "v2", &["nin", "nhr", "nsq"]);
     std::fs::write(&list, "v2\n").unwrap();
     let made = sub.join("made");
-    let sub_out = ["-out", made.to_str().unwrap(), "-dbtype", "nucl"];
+    let sub_out = [
+        "-out",
+        made.to_str().unwrap(),
+        "-title",
+        "t",
+        "-dbtype",
+        "nucl",
+    ];
     let sub_list = aliastool("-dblist_file", &list, &sub_out);
     assert_refused(
         "blastdb_aliastool",
         &sub_list,
         &["sub/v2.nin", "sub/made.nal"],
     );
-    // `-dblist` is opened first, so it names a database that opens (protein, without `-dbtype`).
+    // `-dblist` is opened first, so it names a database that opens (protein).
     let cv0 = idlist_fixtures().join("cv0");
-    let sub_dblist = aliastool("-dblist", &cv0, &sub_out[..2]);
+    let sub_dblist = aliastool(
+        "-dblist",
+        &cv0,
+        &[&sub_out[..4], &["-dbtype", "prot"]].concat(),
+    );
     assert_refused("blastdb_aliastool", &sub_dblist, &["sub/made.pal"]);
     let cv0_index = idlist_fixtures().join("cv0.pin");
     assert!(refused("blastdb_aliastool", &sub_dblist, &cv0_index));

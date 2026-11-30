@@ -166,14 +166,14 @@ fn karlin_blocks<const UNGAPPED: bool>(
                 BatchStage::Search { repeats, .. } => repeats,
                 BatchStage::ChunkPrelim { .. } => &[],
             };
-            let past_first_of = |query: usize| repeats.get(query).copied().flatten();
+            let repeat_of = |query: usize| repeats.get(query).copied().flatten();
             if query_contexts
                 .iter()
                 .zip(context_ungapped)
                 .any(|(context, block)| {
                     context.len != 0
                         && block.is_none()
-                        && past_first_of(context.query_idx as usize)
+                        && repeat_of(context.query_idx as usize)
                             .and_then(crate::blastinput::query_batch::RepeatQuery::message)
                             .is_none()
                 })
@@ -198,7 +198,7 @@ fn karlin_blocks<const UNGAPPED: bool>(
             let setup_messages = query_lengths
                 .iter()
                 .enumerate()
-                .map(|(query, &length)| setup_message(past_first_of(query), length == 0));
+                .map(|(query, &length)| setup_message(repeat_of(query), length == 0));
             // A batch after the first: every batch before it had only invalid queries (one
             // with a valid query would have raised the error), and NCBI has written their
             // reports (`run_in_pool`).

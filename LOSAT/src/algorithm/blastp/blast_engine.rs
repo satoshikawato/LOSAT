@@ -6845,14 +6845,14 @@ fn search(
     // A query whose set-up NCBI reads past its earlier record in a batch that it searches is an
     // invalid query of the earlier record's title: the run searches and reports NCBI's view of the
     // records (`query_batch::repeat_views`; line RG-KB item 7d).
-    let past_first_records = crate::blastinput::query_batch::repeat_views(
+    let repeat_records = crate::blastinput::query_batch::repeat_views(
         batches.query_scopes.as_ref(),
         query_records,
         |query| query_input.ordinal(query),
         false,
     );
-    let query_records: &[FastaRecord] = past_first_records.as_deref().unwrap_or(query_records);
-    let searched_queries = match (&past_first_records, args.query_range.as_ref()) {
+    let query_records: &[FastaRecord] = repeat_records.as_deref().unwrap_or(query_records);
+    let searched_queries = match (&repeat_records, args.query_range.as_ref()) {
         (None, _) => searched_queries,
         (Some(_), Some(range)) => {
             std::borrow::Cow::Owned(seq_range::cut_queries(query_records, range).records)

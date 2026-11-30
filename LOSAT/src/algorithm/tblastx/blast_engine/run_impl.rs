@@ -2058,7 +2058,7 @@ impl TblastxReportRun<'_> {
             .and_then(|scopes| scopes.repeat(q_idx))
             .map_or_else(
                 || self.ranges.input.placements.length(q_idx, searched),
-                |past_first| past_first.first_length,
+                |repeat| repeat.first_length,
             )
     }
 }
@@ -3292,7 +3292,7 @@ fn run_in_pool(
         reads: std::cell::RefCell::default(),
         seen: std::cell::RefCell::default(),
         query_scopes: std::cell::RefCell::default(),
-        past_first: std::cell::RefCell::default(),
+        repeat_views: std::cell::RefCell::default(),
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
@@ -3410,7 +3410,7 @@ fn run_in_pool(
     // The search of `records` on the loop, without the pipe and the board: with `setup_only`, the
     // set-up alone of the records of a refused batch that are first in their scope (line WQA D10
     // round 5, 2026-11-20); else a batch of NCBI's view of the run's queries, from the first batch
-    // with a query that NCBI reads past its earlier record (`BatchReports::note_past_first`).
+    // with a query that NCBI reads past its earlier record (`BatchReports::note_repeats`).
     let search_records = |records: &[FastaRecord], setup_only: bool| match &matrix_scores {
         None => search_query_batch(
             Blosum62Score,
@@ -3545,7 +3545,7 @@ fn batch_count(
 // batch only, which the loop starts itself after it. The plan ends before the first batch with a
 // record that meets an earlier record of its scope (`BatchCount::met_earlier`): only the loop's
 // scopes find there a query that NCBI reads past its earlier record, whose batch and the batches
-// after it the loop searches as NCBI's view of them (`BatchReports::note_past_first`). No NCBI
+// after it the loop searches as NCBI's view of them (`BatchReports::note_repeats`). No NCBI
 // counterpart (scheduling only; the statements are the loop's, see there).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 fn x_pipe_plan(
@@ -3886,7 +3886,7 @@ fn batch_error_before_setup(
 
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
-/// view of a batch, `BatchReports::note_past_first`), and writes the reports: each batch's when
+/// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
 /// the loop takes it with `stream` (`report_stream`), else all of them after the loop.
 #[allow(clippy::too_many_arguments)]
 fn run_batch_loop(
@@ -4116,9 +4116,9 @@ fn run_batch_loop(
             args.strategy.is_some(),
         );
         // NCBI's view of the run's queries, from the batch that holds the first query that NCBI
-        // reads past its earlier record (`BatchReports::note_past_first`).
-        let past_first = reports.note_past_first(start..end);
-        let query_records = past_first.as_deref().unwrap_or(query_records);
+        // reads past its earlier record (`BatchReports::note_repeats`).
+        let repeat_views = reports.note_repeats(start..end);
+        let query_records = repeat_views.as_deref().unwrap_or(query_records);
         if let Some(refusal) = scope_refusal.take_if(|_| args.strategy.is_some() && !viewed) {
             reports.write_before_failed_batch(outputs, done, &warnings)?;
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
@@ -4277,7 +4277,7 @@ fn run_batch_loop(
         } else {
             warnings[start].append(&batch_warnings);
         }
-        let searched = match past_first {
+        let searched = match repeat_views {
             Some(_) => search_records(batch_queries, false),
             None => take(start..end),
         };
@@ -4985,10 +4985,10 @@ struct BatchReports<'a> {
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
     /// The run's searched queries as NCBI's set-up of the batches added holds them, made where a
-    /// batch holds a query that NCBI reads past its earlier record (`note_past_first`), which the
+    /// batch holds a query that NCBI reads past its earlier record (`note_repeats`), which the
     /// reports show in place of the records read (`query_runs.records`); `None` in a run without
     /// such a query.
-    past_first: std::cell::RefCell<Option<Vec<FastaRecord>>>,
+    repeat_views: std::cell::RefCell<Option<Vec<FastaRecord>>>,
 }
 
 impl BatchReports<'_> {
@@ -4996,26 +4996,26 @@ impl BatchReports<'_> {
     /// NCBI's view of the run's searched queries after the add of the batch of the searched queries
     /// `batch` to the scopes, where a batch added holds a query whose set-up NCBI reads past its
     /// earlier record (`query_batch::RepeatQuery`; `None` in a run without one: nothing is
-    /// copied). Where `batch` holds one, its views are set up in `past_first`
+    /// copied). Where `batch` holds one, its views are set up in `repeat_views`
     /// (`query_batch::add_repeat_views`: the query takes the title of its earlier record, which
     /// may be a record of an earlier batch where the scope spans the run, and every input record
     /// of the run stays in `query_runs`), cut again as the searched queries are (`query_range`). The loop searches the batches from the first such batch in
     /// the views, all invalid contexts of the query kept in the batch's lengths (the average query
     /// length of the linking cutoffs and the total length read them), and the reports show them.
-    fn note_past_first(
+    fn note_repeats(
         &self,
         batch: std::ops::Range<usize>,
     ) -> Option<std::cell::Ref<'_, [FastaRecord]>> {
         let runs = self.query_runs;
         crate::blastinput::query_batch::add_repeat_views(
-            &mut self.past_first.borrow_mut(),
+            &mut self.repeat_views.borrow_mut(),
             self.query_scopes.borrow().as_ref(),
             (runs.input_records, runs.records),
             |query| runs.input.ordinal(query),
             runs.query_range.as_ref(),
             (batch, true),
         );
-        std::cell::Ref::filter_map(self.past_first.borrow(), |views| views.as_deref()).ok()
+        std::cell::Ref::filter_map(self.repeat_views.borrow(), |views| views.as_deref()).ok()
     }
 
     /// Writes the reports of the queries of the batches searched (`done`), with NCBI's
@@ -5044,8 +5044,8 @@ impl BatchReports<'_> {
                 .collect()
         };
         // NCBI's view of the queries where a batch holds a query read past its earlier record.
-        let past_first = self.past_first.borrow();
-        let queries = &past_first.as_deref().unwrap_or(self.query_runs.records)[reported.clone()];
+        let repeat_views = self.repeat_views.borrow();
+        let queries = &repeat_views.as_deref().unwrap_or(self.query_runs.records)[reported.clone()];
         // The queries' input and ranges, numbered from `first` as `done` (`report_stream`).
         let batch_input;
         let batch_runs;

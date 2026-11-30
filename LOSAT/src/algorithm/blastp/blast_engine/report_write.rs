@@ -1013,7 +1013,7 @@ pub(super) fn write_pairwise(
                 .and_then(|scopes| scopes.repeat(q_idx))
                 .map_or_else(
                     || ranges.query_input.placements.length(q_idx, query_length),
-                    |past_first| past_first.first_length,
+                    |repeat| repeat.first_length,
                 ),
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:87,100
             ungapped_karlin: psi_report_karlin

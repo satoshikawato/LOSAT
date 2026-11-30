@@ -962,7 +962,7 @@ fn write_blastx_tax_report(
                 .and_then(|scopes| scopes.repeat(ordinal))
                 .map_or_else(
                     || queries[ordinal].placement().length,
-                    |past_first| past_first.first_length,
+                    |repeat| repeat.first_length,
                 ),
             // A query without an alignment set (`BatchResults::has_alignment_set`: of a batch
             // that NCBI did not search, but for the merge of several volumes) has no

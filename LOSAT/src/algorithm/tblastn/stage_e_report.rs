@@ -1831,7 +1831,7 @@ fn write_pairwise(
             )
             .map_or_else(
                 || ranges.queries.length(q_idx, query.seq().len()),
-                |past_first| past_first.first_length,
+                |repeat| repeat.first_length,
             ),
             ungapped_karlin: karlin,
             effective_search_space: length.eff_searchsp,

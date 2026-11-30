@@ -775,10 +775,8 @@ fn write_pairwise(
                 query_name: query.query_line().into_owned(),
                 // The query record's length, also with `-query_loc`; of the earlier record whose
                 // Bioseq the scope finds for a query read past it.
-                query_length: past_first.map_or_else(
-                    || query.placement().length,
-                    |past_first| past_first.first_length,
-                ),
+                query_length: past_first
+                    .map_or_else(|| query.placement().length, |repeat| repeat.first_length),
                 ungapped_karlin: stat.map_or(batch.parameters[qidx * 6].ungapped, |p| p.ungapped),
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });

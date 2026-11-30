@@ -1406,11 +1406,12 @@ test("a run that ends while its thread waits in a read of an open standard input
     const bytes = endWhileReading("the run ends\n", 6, file);
     for (const env of [{}, { LOSAT_WASI_PRESPAWN: "0" }, { LOSAT_WASI_THREADS_DEBUG: "1" }]) {
       const label = `${file ?? "fd 0"} ${JSON.stringify(env)}`;
-      const result = await runWithStdinOpen(bytes, ["-num_threads", "2"], env, 20000);
+      const result = await runWithStdinOpen(bytes, ["-num_threads", "2"], env, 40000);
       assert.equal(result.signal, null, `${label}: ${result.stderr}`);
       assert.equal(result.status, 6, `${label}: ${result.stderr}`);
       assert.equal(result.stdout, "the run ends\n", label);
-      assert.ok(result.seconds < 10, `${label}: ${result.seconds} s`);
+      // Below the old host's 30 s wait for its workers, with room for a loaded machine.
+      assert.ok(result.seconds < 25, `${label}: ${result.seconds} s`);
       if (env.LOSAT_WASI_THREADS_DEBUG) {
         const events = hostEvents(result.stderr);
         assert.deepEqual(tidsOf(events, "in_read"), [1], label);

@@ -375,16 +375,6 @@ give the runner of before).
   this variable an injected startup error ends the command as soon as a
   prebooted worker boots, which can be before the first `thread-spawn`. A
   reactor has no `-num_threads` when it is created, so `auto` boots none there.
-- End of a command run (all settings): when the guest calls `proc_exit` or its
-  main thread returns, the host terminates the idle workers (standby and
-  recycled ones), waits for the guest's other threads to exit, and ends the
-  process with the run's status, as a native run does. A thread blocked in a
-  read that can wait forever (a claimed read: standard input, a FIFO) does not
-  hold the run: the host takes such a thread, so it runs nothing more, and does
-  not wait for the read to return; with `LOSAT_WASI_THREADS_DEBUG=1` it writes
-  an `in_read` event for it. This is why blastx's query reader thread, which
-  waits in a read of an open standard input, does not keep `-num_threads N`
-  (N > 1) from ending when the run fails early.
 - `LOSAT_WASI_RECYCLE=0|1` (`1` when unset; any other value is an error when
   the host is created) keeps a reactor's thread workers between calls, as the
   browser's thread host does. When a guest thread returns, its worker
@@ -426,6 +416,20 @@ give the runner of before).
   the guard takes 150-220 ms and a hit 9-13 ms; TBLASTX p03 at 8 threads took
   0.83-1.05 s instead of 0.95-1.18 s (8 pairs). `test_wasi_runners.js` keeps
   its own cache directory.
+
+At the end of a command run (with any of these settings), when the guest calls
+`proc_exit` or its main thread returns, the host terminates its standby
+workers, waits for the guest's other threads to exit, and ends the process with
+the run's status, as a native run does. A thread blocked in a read that can wait
+without end does not hold the run: a read of standard input (descriptor 0) or of
+a descriptor of the shared file table that is not a regular file (a FIFO, a
+terminal, `/dev/stdin`, a character device; `wasi_files.js`
+`sharedFileImports`). The host takes such a read, so its thread runs nothing
+more, and does not wait for the read to return; with
+`LOSAT_WASI_THREADS_DEBUG=1` it writes an `in_read` event for that thread in
+place of its `exited` one. This is why blastx's query reader thread, which waits
+in a read of an open standard input, does not keep `-num_threads N` (N > 1) from
+ending when the run fails early.
 
 The nightly workflow (`nightly.yml`, also `workflow_dispatch` and release
 readiness; its schedule tests `main` and starts a run of `dev`) runs `check_wasm_threading_regressions.py --jobs 3` against all frozen

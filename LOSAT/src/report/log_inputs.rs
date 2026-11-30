@@ -14,6 +14,7 @@
 //! that its argv does not name (`Supplied`).
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::algorithm::blastn::blast_engine::{
@@ -25,6 +26,7 @@ use crate::blastinput::ncbi_environment::{
     Preparsed,
 };
 use crate::ncbi_app::args::{scan_argv_kinds, Kind};
+use crate::ncbi_app::files;
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
@@ -922,8 +924,10 @@ fn strategy_names(program: &str, path: &OsStr, override_subject: bool) -> Option
 struct NewAlias {
     /// `-out`: the name of the alias file without its extension, which the run opens.
     out: Vec<u8>,
-    /// The databases that its `DBLIST` names (`blastdb_aliastool::aggregate_names`).
-    databases: Vec<Vec<u8>>,
+    /// The databases that its `DBLIST` names (`blastdb_aliastool::aggregate_names`); `None`
+    /// for a list file that the run reads once ([`ListFile::ReadOnce`]), whose names the check
+    /// does not know.
+    databases: Option<Vec<Vec<u8>>>,
     /// The GI list that its `GILIST` names (empty: none).
     gilist: Vec<u8>,
     /// `-title` (empty: none).
@@ -942,8 +946,8 @@ impl NewAlias {
     /// The alias file that `blastdb_aliastool` with `words` (`-dbtype` read as `dbtype`) writes:
     /// `None` without `-dblist` and `-dblist_file`, and where the run fails before it writes the
     /// file (a `-gilist` that is not a regular file or not a GI list, a list file that does not
-    /// open). Only a regular list file is read, which a second reading finds as the run does: the
-    /// standard input (`-`), a pipe or a device is read once, by the run, and adds nothing here.
+    /// open). The run writes and opens the file whatever its list names; the names of a list
+    /// file that the run reads once are not known here ([`list_file_bytes`]).
     fn of<S: AsRef<OsStr>>(words: &[S], dbtype: Option<SeqType>) -> Option<Self> {
         let mut values: [Option<Vec<u8>>; 5] = Default::default();
         scan_argv_kinds("blastdb_aliastool", words, |name, _, value| {
@@ -978,15 +982,12 @@ impl NewAlias {
                 }
             }
         };
-        let list = || {
-            let path = dblist_file.as_deref().filter(|path| *path != b"-");
-            let path = path.map(path_of_bytes).ok_or(())?;
-            if !std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-                return Err(());
-            }
-            std::fs::read(&path).map_err(drop)
+        let list = || list_file_bytes(dblist_file.as_deref());
+        let databases = match aggregate_names(dblist.as_deref(), list) {
+            Ok(names) => Some(names),
+            Err(ListFile::ReadOnce) => None,
+            Err(ListFile::Fails) => return None,
         };
-        let databases = aggregate_names(dblist.as_deref(), list).ok()?;
         Some(Self {
             out,
             databases,
@@ -1003,18 +1004,72 @@ impl NewAlias {
     // open; it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`).
     /// The files that the run reads when it opens the new alias file for its counts, its reader
     /// looking on `search_path` for the use `db_use` (`alias_file::read_paths`: the run's own
-    /// resolution, which finds the new file and its databases as the run finds them).
+    /// resolution, which finds the new file and its databases as the run finds them). Where the
+    /// names of the list are not known, the file names none here: the reader then stops at it,
+    /// once it has looked `-out` up to it and read it (`No database names were found`).
     fn read_paths(&self, search_path: &SearchPath, db_use: DbUse) -> Vec<Vec<u8>> {
         if let Some(dblist) = &self.dblist {
             if SeqDb::open_in(dblist, self.seqtype, search_path).is_err() {
                 return Vec::new();
             }
         }
-        let databases: Vec<&[u8]> = self.databases.iter().map(Vec::as_slice).collect();
+        let databases: Vec<&[u8]> = self.databases.iter().flatten().map(Vec::as_slice).collect();
         let (gilist, title) = (&self.gilist, &self.title);
         let (seqtype, out) = (self.seqtype, &self.out);
         alias_file::read_paths(out, &databases, seqtype, gilist, title, search_path, db_use).files
     }
+}
+
+/// Why the `-logfile` check does not read the names of a `-dblist_file` ([`list_file_bytes`]).
+enum ListFile {
+    /// The run does not open it: it stops before it writes the alias file.
+    Fails,
+    /// The run reads it once (the standard input `-`, a pipe, a device): a second reading would
+    /// not find what the run reads, or would take it from the run.
+    ReadOnce,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:556-564
+// `AsInputFile` opens the list when the names are read, after the alias file's GI list is
+// checked; `getline` ends at the stream's first failure (on Linux a folder opens and reads
+// nothing; elsewhere it does not open).
+/// The bytes of the list file `value` of `-dblist_file` as the run reads them
+/// (`ncbi_app::files::open_input_file`, the bytes before a read fails): those of a regular file
+/// or of a folder, which a second reading finds as the run does.
+fn list_file_bytes(value: Option<&[u8]>) -> Result<Vec<u8>, ListFile> {
+    let value = value.unwrap_or_default();
+    if value == b"-" {
+        return Err(ListFile::ReadOnce);
+    }
+    let path = path_of_bytes(value);
+    let metadata = std::fs::metadata(&path).map_err(|_| ListFile::Fails)?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err(match opens_to_read(&path, &metadata) {
+            true => ListFile::ReadOnce,
+            false => ListFile::Fails,
+        });
+    }
+    let mut file = files::open_text_file(path.as_os_str()).map_err(|_| ListFile::Fails)?;
+    let mut bytes = Vec::new();
+    let _ = file.read_to_end(&mut bytes);
+    Ok(bytes)
+}
+
+/// Whether the run opens `path` (`metadata`), a file that is neither a regular file nor a
+/// folder, to read it, without opening it here (a pipe would wait for its writer): on Unix a
+/// socket does not open, and another file opens where the process may read it (`access`).
+#[cfg(unix)]
+fn opens_to_read(path: &Path, metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    !metadata.file_type().is_socket()
+        && rustix::fs::access(path, rustix::fs::Access::READ_OK).is_ok()
+}
+
+/// Whether the run opens `path`, a file that is neither a regular file nor a folder, to read it:
+/// it does outside Unix.
+#[cfg(not(unix))]
+fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
+    true
 }
 
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in

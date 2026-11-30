@@ -875,6 +875,35 @@ fn tools_refuse_the_database_files_that_they_read() {
     );
     let stdin = listed(std::path::Path::new("-"), &["-dbtype", "nucl"]);
     assert_allowed("blastdb_aliastool", &stdin, &["m.nal", "v.nin"]);
+    // Review r5 M1: the run writes and opens the alias file whatever its list names. A list that
+    // it reads once (the standard input, a pipe) names databases that are not checked, and a
+    // folder names none (on Linux it opens and reads nothing); a list file that does not open
+    // stops the run before it writes the alias file.
+    let made_here = dir.join("made");
+    let made_out = [
+        "-out",
+        made_here.to_str().unwrap(),
+        "-dbtype",
+        "nucl",
+        "-title",
+        "t",
+    ];
+    let piped = |list: &std::path::Path| aliastool("-dblist_file", list, &made_out);
+    let from_stdin = piped(std::path::Path::new("-"));
+    assert_refused("blastdb_aliastool", &from_stdin, &["made.nal"]);
+    assert_allowed("blastdb_aliastool", &from_stdin, &["v.nin"]);
+    let unopened = piped(&dir.join("none.txt"));
+    assert_allowed("blastdb_aliastool", &unopened, &["made.nal"]);
+    #[cfg(unix)]
+    assert_refused("blastdb_aliastool", &piped(&dir), &["made.nal"]);
+    #[cfg(target_os = "linux")]
+    {
+        let fifo = dir.join("list.fifo");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR).unwrap();
+        let from_fifo = piped(&fifo);
+        assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
+        assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);
+    }
     write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
     let spaced = dir.join("s p");
     std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();

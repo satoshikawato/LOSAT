@@ -1448,6 +1448,7 @@ pub(super) fn xml2_writer(
         query_gencode: Some(i32::from(options.query_gencode)),
         db_gencode: None,
         program_type: options.program_type(),
+        query_dropped: false,
     };
     let delayed = params.holds_back();
     Xml2Writer::with_document(Xml2Document::with_files(kind, delayed, files), params)
@@ -1556,12 +1557,12 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         gap_extend: options.gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
         positives: Some(&positives),
         mask_char: b'X',
-        pattern: None,
     };
     // The definition line and message of every query, and the names of the subjects with hits,
     // made (and refused) before the first byte, for the written reports.

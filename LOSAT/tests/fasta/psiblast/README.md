@@ -140,3 +140,17 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
 - `tests/fixtures/phi/cpp.pat` (`C-P-P-G-G-G-E-P`) and `wlnaw.pat` (`W-L-N-A-W-S-K`) (line PS, PS8b fix round 3e): one place each
   in `tests/db_search/ids/pdup_q.faa` and `tests/db_search/pdbchain/q_dualx.faa`, the PHI queries of rows `db.phi.b.pdb.*`
   against `tests/db_search/pdbchain/pdbdual` and `pdbdualx`, whose subject's load throws (a duplicated pdb Seq-id).
+- `ps15b4_*.faa` (line PS, PS15b-4, rows `db.ps15b4.*` of psiblast's outfmt 13 to 16): `ps15b4_q3nh.faa`
+  (`tk.faa`, a query without hits, `rnd.faa`), `ps15b4_esc.faa` (`tk.faa`'s letters with the title
+  `a "quoted" \back & <lt> title`, the escapes of XML2 and JSON), `ps15b4_phi_two.faa` (`tk.faa` and BDT63550.1 of
+  `tests/fasta/PajaWSV.faa`, two queries with the pattern of `tests/fixtures/phi/ploop.pat`), `ps15b4_phi_gap.faa`
+  (a record without letters, then `tk.faa`: PHI-BLAST reports the batch under the first), `ps15b4_phi_lc.faa`
+  (`tk.faa` with its first 9 letters in lower case: with `-lcase_masking` PHI-BLAST's results carry that mask) and
+  `ps15b4_nzp_self.faa`
+  (`sM_nz_p` of `tests/db_search/nz_p.faa`: with `-parse_deflines` the database holds the query's Seq-id, which
+  LOSAT refuses in psiblast's outfmt 13 to 16), `ps15b4_nohit.faa` (a query without hits in the databases of
+  `tests/db_search/multidb`), `ps15b4_mix_held.faa` (`multidb/pq_1.faa`'s letters under
+  `ref|NP_100001.1|`, which `multidb/hpP` and `pP` hold: with `-parse_deflines` LOSAT refuses it in psiblast's
+  outfmt 13 to 16 against a list with `multidb/pU`, a database without the accession table) and
+  `ps15b4_q1u.faa` (`qp1` and `qpU` of `multidb/pq_U12.faa`, in that order: with `PRE_FETCH_SEQS_LIMIT=4`
+  against `multidb/pP pU` the first reads one by one and the second is prefetched).

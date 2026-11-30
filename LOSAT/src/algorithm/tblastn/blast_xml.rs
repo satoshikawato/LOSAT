@@ -355,6 +355,8 @@ pub(super) fn prepare(
         db_gencode: Some(values.db_gencode),
         // PSI-TBLASTN is an iterative search (`ProgramType::is_iterative`): one round.
         program_type: super::in_pssm::program_type(values.pssm),
+        // The PSSM's query of `-in_pssm` stays in NCBI's scope (`queries_dropped`).
+        query_dropped: false,
     };
     Ok(PreparedXml {
         values,
@@ -482,12 +484,12 @@ impl PreparedXml {
             gap_extend: self.gap_extend,
             reward_penalty: None,
             filter: &self.filter,
+            pattern: None,
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
             positives: Some(positives),
             mask_char: b'X',
-            pattern: None,
         });
         // The document's start (`StructuredXml::start`), before the first query's warnings, after
         // the refusal of the database counts that the written reports would print, also for a run

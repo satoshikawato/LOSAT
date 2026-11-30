@@ -275,7 +275,6 @@ impl PsiblastArgs {
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
             BlastpApp::Psiblast,
-            self.phi_pattern.is_some(),
         )?;
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
         // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
@@ -470,15 +469,12 @@ impl PsiblastArgs {
     /// (psiblast_app.cpp:482-505, `report::tabular::TabularSpec::of_app`). `strategy`: the run
     /// writes a search strategy file (`-export_search_strategy`), before which NCBI reads no
     /// `-outfmt`. `app`: psiblast or deltablast (`deltablast::args`), both of which write
-    /// `writes_outfmt` (0..=12, 18, 20; the refusal names `BlastpApp::name`). `phi`: the run has
-    /// `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's engine error
-    /// (`report_write::write_phi_report`).
+    /// `writes_outfmt` (the refusal names `BlastpApp::name`), psiblast's `-phi_pattern` too.
     pub fn check_outfmt(
         outfmt: impl AsRef<[u8]>,
         out: Option<&std::path::Path>,
         strategy: bool,
         app: BlastpApp,
-        phi: bool,
     ) -> Result<()> {
         use crate::blastinput::app::{Program, ReportFormat};
         // A value not read yet (`EarlyFormat::Deferred`) is the formatting handler's.
@@ -492,15 +488,10 @@ impl PsiblastArgs {
             return Ok(());
         }
         if ReportFormat::from_number(choice.number).is_some() {
-            // With a pattern: PHI-BLAST's reports (`report_write::write_phi_report`; formats
-            // 8, 9 and 12 reach NCBI's engine error). Without a pattern: psiblast and deltablast
-            // write `writes_outfmt` (0..=12, 18, 20).
-            let allowed = if phi {
-                matches!(choice.number, 0..=12 | 18 | 20)
-            } else {
-                writes_outfmt(choice.number)
-            };
-            if !allowed {
+            // psiblast and deltablast write `writes_outfmt` (psiblast 0..=16, 18, 20; deltablast
+            // 0..=12, 18, 20), with or without a pattern: PHI-BLAST's reports are
+            // `report_write::write_phi_report`'s (formats 8, 9 and 12 reach NCBI's engine error).
+            if !writes_outfmt(app, choice.number) {
                 bail!(
                     "output format {} is not supported by LOSAT's {} yet",
                     choice.number,
@@ -516,10 +507,15 @@ impl PsiblastArgs {
 /// Whether LOSAT's psiblast writes the output format `number` for its queries (FASTA, `-in_pssm`
 /// and `-in_msa`, at any `-num_iterations`, `-db` and `-subject`): the one rule of the command
 /// line's refusal (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of
-/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes all
-/// but the XML2 and JSON documents of outfmt 13 to 16 (item PS15b-2 of line PS, its second part).
-pub(crate) fn writes_outfmt(number: i32) -> bool {
-    matches!(number, 0..=12 | 18 | 20)
+/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
+/// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
+/// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
+/// but those four (item PS15b-6 of line PS).
+pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
+    match number {
+        13..=16 => app == BlastpApp::Psiblast,
+        _ => matches!(number, 0..=12 | 18 | 20),
+    }
 }
 
 #[cfg(test)]

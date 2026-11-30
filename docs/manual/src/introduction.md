@@ -50,7 +50,7 @@ These are on the list for a later release:
 
 - `makeprofiledb -dbtype cobalt`;
 - `blast_formatter` output formats other than `0` to `4`, `6` to `12` and `20`;
-- the `psiblast` and `deltablast` output formats `13` to `16`.
+- the `deltablast` output formats `13` to `16`.
 
 Not yet supported in `deltablast`: output formats `13` to `16` (see [deltablast](programs/deltablast.md)).
 

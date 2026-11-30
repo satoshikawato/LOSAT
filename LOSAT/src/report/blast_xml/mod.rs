@@ -41,6 +41,10 @@ impl std::error::Error for CaughtException {}
 /// again when written.
 pub const REFERENCE_GAPPED_BLAST: &str = super::reference::Publication::GappedBlast.string();
 
+/// `BlastOutput_reference` of PHI-BLAST, psiblast's `-phi_pattern` (`CReference::GetString` of
+/// `ePhiBlast`).
+pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.string();
+
 /// `BlastOutput_reference` of megablast (`CReference::GetString` of `eMegaBlast`).
 pub const REFERENCE_MEGABLAST: &str = super::reference::Publication::MegaBlast.string();
 
@@ -48,10 +52,6 @@ pub const REFERENCE_MEGABLAST: &str = super::reference::Publication::MegaBlast.s
 /// `BlastOutput_reference` of psiblast, whose task is `ePSIBlast` in every round
 /// (`CReference::GetString` of `eCompBasedStats`).
 pub const REFERENCE_COMP_BASED_STATS: &str = super::reference::Publication::CompBasedStats.string();
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:652-671
-/// `BlastOutput_reference` of psiblast's `-phi_pattern` (`CReference::GetString` of `ePhiBlast`).
-pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.string();
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:665-666
 /// `BlastOutput_reference` of deltablast, whose task is `eDeltaBlast` in every round

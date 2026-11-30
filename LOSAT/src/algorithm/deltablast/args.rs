@@ -244,7 +244,6 @@ impl DeltablastArgs {
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
             BlastpApp::Deltablast,
-            false,
         )?;
         let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
         let mut domain =

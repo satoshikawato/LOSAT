@@ -221,9 +221,15 @@ struct MixSeq {
     /// `m_DsIdx`: the Dense-seg whose subject row this row is (`fQuerySeqMergeOnly`).
     ds_idx: u32,
     extra_row: Option<SeqIx>,
+    /// `m_AnotherRow`: the sequence's row of another Dense-seg row (`fPreserveRows`, `Mix::add`).
+    another_row: Option<SeqIx>,
     ref_by: Option<SeqIx>,
-    /// `m_MatchList`: the matches of other refseqs that hold this sequence.
-    match_list: Vec<usize>,
+    /// `m_MatchList`: the matches of other refseqs that hold this sequence, in the order they
+    /// were added; an erased match leaves `None` in its place, so that the place each match
+    /// keeps (`MixMatch::slots`, NCBI's `m_MatchIter1` and `m_MatchIter2`) stays valid.
+    match_list: Vec<Option<usize>>,
+    /// The matches of `match_list` that are not erased (`m_MatchList.empty()` is `live == 0`).
+    live: usize,
     /// `m_Starts`: the sequence's positions, each the start of a segment.
     starts: BTreeMap<u32, SegIx>,
     /// `m_Starts.current` (`Build`).
@@ -247,8 +253,10 @@ impl MixSeq {
             row_idx: -1,
             ds_idx: 0,
             extra_row: None,
+            another_row: None,
             ref_by: None,
             match_list: Vec::new(),
+            live: 0,
             starts: BTreeMap::new(),
             current: None,
         }
@@ -268,6 +276,9 @@ struct MixMatch {
     score: i32,
     /// `m_StrandsDiffer`: the HSP's rows are on different strands (a match of two rows).
     strands_differ: bool,
+    /// The places of the match in the `match_list` of `seq1` and of `seq2` (`m_MatchIter1`,
+    /// `m_MatchIter2`), set where a pass that it does not belong to adds it there.
+    slots: [usize; 2],
 }
 
 /// `CAlnMixSegment`: `m_StartIts` keyed as `SSeqComp` orders it, by the row's
@@ -303,8 +314,10 @@ struct Mix {
     add_flags: AddFlags,
     /// The subject that is the query's own Bioseq (`super::Hsps::set_query_bioseq`).
     query_bioseq: Option<u32>,
-    /// `m_SingleRefseq` (`Mix::merge`; `m_IndependentDSs` is false for every section, there).
+    /// `m_SingleRefseq` (`Mix::merge`).
     single_refseq: bool,
+    /// `m_IndependentDSs` (`Mix::merge`): more than one Dense-seg and no sequence in two of them.
+    independent_dss: bool,
     /// `x_Merge`'s `seg`, a `CRef` of `CAlnMixSegment` (alnmerger.cpp:161): the segment that the merge
     /// created last (`Mix::merge_segment`), which that `CRef` holds until `x_CreateDenseg` has
     /// returned (alnmerger.cpp:822-830, cited at `Mix::held`).
@@ -396,18 +409,74 @@ impl Mix {
         self.segs[seg].start_its.insert(key, (seq, at));
     }
 
-    /// `x_IdentifyAlnMixSeq`: the sequence of `key`, added to `m_Seqs` when new.
+    /// `x_IdentifyAlnMixSeq`: the sequence of `key`'s Bioseq, added to `m_Seqs` when new. A
+    /// subject that is the query's own Bioseq (`query_bioseq`) is the query's sequence; every
+    /// other key is a Bioseq of its own (the caller gives one key per Bioseq, `super::SeqKey`).
+    /// A new sequence shows the key that found it first (its `m_SeqId`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:230-262
     fn identify(&mut self, key: SeqKey) -> SeqIx {
-        if let Some(&seq) = self.by_key.get(&key) {
+        let bioseq = match (key, self.query_bioseq) {
+            (SeqKey::Subject(subject), Some(own)) if subject == own => SeqKey::Query,
+            _ => key,
+        };
+        if let Some(&seq) = self.by_key.get(&bioseq) {
             return seq;
         }
         self.seqs.push(MixSeq::new(key));
         let seq = self.seqs.len() - 1;
-        self.by_key.insert(key, seq);
+        self.by_key.insert(bioseq, seq);
         self.order.push(seq);
         seq
+    }
+
+    /// The `fPreserveRows` part of `CAlnMixSequences::Add`: the row of `seq`'s chain
+    /// (`m_AnotherRow`) that is row `row` of the Dense-seg added now, a new one at the chain's end
+    /// (in `m_Seqs`, of the Dense-seg added now) where none is; `key` is the key of the Dense-seg's
+    /// row, which the new row shows.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:176-202
+    fn preserved_row(&mut self, mut seq: SeqIx, row: i32, key: SeqKey) -> SeqIx {
+        if self.seqs[seq].row_idx == -1 {
+            self.seqs[seq].row_idx = row;
+            return seq;
+        }
+        while self.seqs[seq].row_idx != row {
+            match self.seqs[seq].another_row {
+                Some(another) => seq = another,
+                None => {
+                    let mut another = MixSeq::new(key);
+                    another.width = self.seqs[seq].width;
+                    another.seq_idx = self.seqs[seq].seq_idx;
+                    another.child_idx = self.seqs[seq].child_idx + 1;
+                    another.ds_idx = self.ds_cnt;
+                    another.row_idx = row;
+                    self.seqs.push(another);
+                    let another = self.seqs.len() - 1;
+                    self.order.push(another);
+                    self.seqs[seq].another_row = Some(another);
+                    return another;
+                }
+            }
+        }
+        seq
+    }
+
+    /// Adds match `index` to the `match_list` of `seq` (`m_MatchList.insert(end, match)`) and
+    /// returns its place there.
+    fn push_match(&mut self, seq: SeqIx, index: usize) -> usize {
+        let list = &mut self.seqs[seq];
+        list.match_list.push(Some(index));
+        list.live += 1;
+        list.match_list.len() - 1
+    }
+
+    /// `m_MatchList.erase` of the match at `slot` of `seq`'s list, where the list is not empty.
+    fn erase_match(&mut self, seq: SeqIx, slot: usize) {
+        let list = &mut self.seqs[seq];
+        if list.live > 0 && list.match_list.get_mut(slot).is_some_and(|at| at.take().is_some()) {
+            list.live -= 1;
+        }
     }
 
     /// `CAlnMix::Add` of `ds` with `fPreserveRows`: `CAlnMixSequences::Add` and `CAlnMixMatches::Add` of
@@ -454,25 +523,27 @@ impl Mix {
     /// rows, and the strand check reads its one strand score for both rows before either is added
     /// to it.
     fn add(&mut self, hsp: super::Hsp<'_>, flags: AddFlags) -> Result<bool, MixError> {
-        let (subject, segments) = (hsp.subject, hsp.segments);
+        let segments = hsp.segments;
         let preserve_rows = flags == AddFlags::PreserveRows;
-        let query_bioseq = self.query_bioseq;
-        let subject_key = if !preserve_rows && query_bioseq == Some(subject) {
-            SeqKey::Query
-        } else {
-            SeqKey::Subject(subject)
-        };
         self.ds_cnt += 1;
         self.add_flags = flags;
         let mut ds_seq = [0; 2];
-        for (row, key) in [SeqKey::Query, subject_key].into_iter().enumerate() {
-            let seq = self.identify(key);
+        for (row, key) in [hsp.query, SeqKey::Subject(hsp.subject)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut seq = self.identify(key);
+            if preserve_rows {
+                seq = self.preserved_row(seq, row as i32, key);
+            }
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:168-170
             // (The widths of `CreateDensegFromStdseg`'s Dense-seg of a TBLASTN or BLASTX HSP: 1 for
             // the protein row, 3 for the nucleotide row; of a TBLASTX HSP none, which
             // `x_ExtendDSWithWidths` sets to 3 for `fForceTranslation`, its lengths in residues;
             // `x_Merge` sets the same, alnmerger.cpp:138-145: 1 where `m_IsAA` is set, else 3. A Dense-seg of
-            // two untranslated rows has none: 1.)
+            // two untranslated rows has none: 1. The width goes to the row that holds the
+            // Dense-seg's row: a row of the query's own Bioseq of the other Dense-seg row is a
+            // BLASTN or BLASTP subject's, of the width 1 as the query's.)
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:132-143
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:198-220
             self.seqs[seq].width = if row == 0 {
@@ -480,14 +551,6 @@ impl Mix {
             } else {
                 self.subject_width
             };
-            if preserve_rows && self.seqs[seq].row_idx == -1 {
-                self.seqs[seq].row_idx = row as i32;
-                if row == 1 && query_bioseq == Some(subject) {
-                    // The query's `m_AnotherRow`.
-                    self.seqs[seq].child_idx = 1;
-                    self.seqs[seq].ds_idx = self.ds_cnt;
-                }
-            }
             self.seqs[seq].ds_cnt += 1;
             ds_seq[row] = seq;
         }
@@ -523,6 +586,7 @@ impl Mix {
                         ds_idx: self.ds_cnt,
                         score: len as i32,
                         strands_differ: hsp.strands.differ(),
+                        slots: [0; 2],
                     })
                 }
                 (Some(start1), None) => self.matches.push(MixMatch {
@@ -534,6 +598,7 @@ impl Mix {
                     ds_idx: self.ds_cnt,
                     score: 0,
                     strands_differ: false,
+                    slots: [0; 2],
                 }),
                 (None, Some(start1)) => self.matches.push(MixMatch {
                     seq1: ds_seq[1],
@@ -544,6 +609,7 @@ impl Mix {
                     ds_idx: self.ds_cnt,
                     score: 0,
                     strands_differ: false,
+                    slots: [0; 2],
                 }),
                 (None, None) => {}
             }
@@ -1420,6 +1486,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
         single_refseq: true,
+        independent_dss: false,
         merge_seg: None,
     };
     let mut has_aln = false;

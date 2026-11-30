@@ -125,7 +125,7 @@ pub(super) fn query_records_of<'a>(
             },
             searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
             // A database's sequences have no subject remap (`RunRecord::remaps_subjects`).
-            offset: i32::try_from(ranges.subjects.offset(s_idx))?,
+            offset: SubjectPos::try_from(ranges.subjects.offset(s_idx))?,
             use_this_seqid: crate::report::db_subject::use_this_seqid(shown.parsed_subject(s_idx)),
         });
         for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {

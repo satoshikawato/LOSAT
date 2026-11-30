@@ -294,7 +294,9 @@ impl Encoder for AsnTextEncoder<'_> {
 
     /// `WriteInt8`: the decimal digits, as `WriteInt4`.
     fn big_int(&mut self, value: i64) {
-        self.put(value.to_string().as_bytes());
+        let mut digits = itoa_i64(value);
+        let text = digits.text();
+        self.put(text);
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:113-127
@@ -560,4 +562,36 @@ pub(crate) fn itoa_i32(value: i32) -> DecimalI32 {
         buffer[pos] = b'-';
     }
     DecimalI32 { buffer, start: pos }
+}
+
+/// The decimal digits of an `Int8`.
+pub(crate) struct DecimalI64 {
+    buffer: [u8; 20],
+    start: usize,
+}
+
+impl DecimalI64 {
+    pub(crate) fn text(&mut self) -> &[u8] {
+        &self.buffer[self.start..]
+    }
+}
+
+/// `COStreamBuffer::PutInt8`, NStr's `Int8ToString`.
+pub(crate) fn itoa_i64(value: i64) -> DecimalI64 {
+    let mut buffer = [0u8; 20];
+    let mut pos = buffer.len();
+    let mut n = value.unsigned_abs();
+    loop {
+        pos -= 1;
+        buffer[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        pos -= 1;
+        buffer[pos] = b'-';
+    }
+    DecimalI64 { buffer, start: pos }
 }

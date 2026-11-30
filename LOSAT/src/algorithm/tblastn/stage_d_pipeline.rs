@@ -4235,7 +4235,7 @@ fn direct_local_evalues(
                     &gapped_params[context],
                     gumbel,
                     query_lengths[context],
-                    subject_stat_length,
+                    i64::from(subject_stat_length),
                 )
             } else {
                 evalue_from_raw_score(

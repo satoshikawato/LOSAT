@@ -34,6 +34,7 @@ use super::stage_e_report::{
     aligned_sequences_into, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
+use crate::core::subject_pos::SubjectPos;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ProteinScoringSpec;
 use crate::report::blast_xml::hsp::translation_frame;
@@ -622,7 +623,7 @@ impl PreparedXml {
                         .as_ref()
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, self.subject_lengths[first]);
+                    let hit = XmlHit::of(names, i64::from(self.subject_lengths[first]));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
@@ -757,7 +758,10 @@ impl PreparedXml {
                                 )?;
                                 // The Seq-align's endpoints, lower first: the minus frame's
                                 // outfmt 6 order is not the XML's.
-                                let (hit_from, hit_to) = (s_start.min(s_end), s_start.max(s_end));
+                                let (hit_from, hit_to) = (
+                                    SubjectPos::from(s_start.min(s_end)),
+                                    SubjectPos::from(s_start.max(s_end)),
+                                );
                                 let invalidated =
                                     payload.nullb.is_some_and(|n| n.scores_invalidated);
                                 hsps.hsp(&XmlHsp {
@@ -777,7 +781,7 @@ impl PreparedXml {
                                         frame > 0,
                                         hit_from,
                                         hit_to,
-                                        record_length,
+                                        i64::from(record_length),
                                     ),
                                     qrow: qrow.as_bytes(),
                                     srow: srow.as_bytes(),

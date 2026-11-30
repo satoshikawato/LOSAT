@@ -13,6 +13,7 @@
 //! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
 //! [`Stop::Exception`]s with NCBI's texts.
 
+use crate::core::subject_pos::SubjectPos;
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -76,7 +77,7 @@ pub(crate) struct AlnScores {
 /// first-segment strands are the flipped `strands`) and the rows' widths.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PairDenseg {
-    pub(crate) starts: Vec<i32>,
+    pub(crate) starts: Vec<SubjectPos>,
     pub(crate) lens: Vec<u32>,
     pub(crate) strands: [Strand; 2],
     /// The rows' widths (`CDense_seg::GetWidths`): 3 on a translated row of a Std-seg's Dense-seg
@@ -646,9 +647,14 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ))?;
-    let starts: Vec<i32> = starts
+    let starts: Vec<SubjectPos> = starts
         .into_iter()
-        .map(|start| i32::try_from(start).ok().filter(|&start| start >= -1))
+        .map(|start| {
+            i32::try_from(start)
+                .ok()
+                .filter(|&start| start >= -1)
+                .map(SubjectPos::from)
+        })
         .collect::<Option<_>>()
         .ok_or(ReadStop::Unsupported(
             "a segment start outside -1 to 2^31 - 1",

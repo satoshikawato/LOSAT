@@ -1380,7 +1380,7 @@ fn get_evalues(
                     eval_params,
                     gumbel_params,
                     query_workspace.query_length,
-                    subject_length,
+                    i64::from(subject_length),
                 );
             }
         }

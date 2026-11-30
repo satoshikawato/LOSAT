@@ -285,7 +285,7 @@ impl OrdinaryTraceback<'_> {
                         self.karlin,
                         gumbel,
                         ctx.aa_len as i32,
-                        subject_length as i32,
+                        subject_length as i64,
                     );
                 }
             }

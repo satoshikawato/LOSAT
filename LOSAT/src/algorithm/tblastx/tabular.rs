@@ -26,6 +26,7 @@ use anyhow::Result;
 
 use super::args::TblastxMatrix;
 use super::blast_engine::{TblastxHsp, TblastxReportRun};
+use crate::core::subject_pos::SubjectPos;
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::config::ScoringMatrix;
@@ -429,9 +430,9 @@ pub(super) fn write_tblastx_tabular(
                 // `Hsp_hit-frame` (`translation_frame`).
                 let q_frame = translation_frame(
                     hit.query_frame > 0,
-                    i32::try_from(q_low)?,
-                    i32::try_from(q_high)?,
-                    i32::try_from(query_record_length)?,
+                    q_low as SubjectPos,
+                    q_high as SubjectPos,
+                    query_record_length as SubjectPos,
                 );
                 let s_frame = match subjects.seen_at(q_idx, hit.s_idx as usize) {
                     Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
@@ -441,9 +442,9 @@ pub(super) fn write_tblastx_tabular(
                     ),
                     None => translation_frame(
                         hsp.subject_frame > 0,
-                        i32::try_from(s_low)?,
-                        i32::try_from(s_high)?,
-                        subject_record_length,
+                        s_low as SubjectPos,
+                        s_high as SubjectPos,
+                        subject_record_length as SubjectPos,
                     ),
                 };
                 let row = TabularHsp {

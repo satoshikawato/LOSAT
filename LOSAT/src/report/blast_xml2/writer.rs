@@ -11,7 +11,8 @@ use anyhow::Result;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, real_member, replaced_posts, string_member, DocumentPost, HitSink,
+    count_hsp, int_member, real_member, replaced_posts, string_member, subject_pos_member,
+    DocumentPost, HitSink,
     HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::record::ProgramType;
@@ -372,7 +373,7 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
         }
         enc.end_list();
         enc.end_member();
-        int_member(enc, "len", 2, hit.len);
+        subject_pos_member(enc, "len", 2, hit.len);
         enc.member("hsps", 3);
         enc.begin_list(false);
         {
@@ -467,8 +468,8 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         if query_translated {
             int_member(enc, "query-frame", 12, hsp.query_frame);
         }
-        int_member(enc, "hit-from", 13, hsp.hit_from);
-        int_member(enc, "hit-to", 14, hsp.hit_to);
+        subject_pos_member(enc, "hit-from", 13, hsp.hit_from);
+        subject_pos_member(enc, "hit-to", 14, hsp.hit_to);
         if blastn {
             let strand: &[u8] = if hsp.hit_from > hsp.hit_to {
                 b"Minus"

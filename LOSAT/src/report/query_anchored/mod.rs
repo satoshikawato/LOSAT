@@ -31,6 +31,8 @@ use std::io::{self, Write};
 
 use aln_vec::AlnMap;
 
+use crate::core::subject_pos::SubjectPos;
+
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
 /// one key per Bioseq: HSPs whose subjects NCBI's scope resolves to one Bioseq share a key.
@@ -180,13 +182,14 @@ impl Hsps {
     pub(crate) fn push_dense_seg(
         &mut self,
         subject: u32,
-        starts: &[i32],
+        starts: &[SubjectPos],
         lens: &[i32],
         query_offset: u32,
         subject_offset: u32,
         strands: HspStrands,
     ) {
-        let position = |start: i32, offset: u32| (start >= 0).then(|| start as u32 + offset);
+        let position =
+            |start: SubjectPos, offset: u32| (start >= 0).then(|| start as u32 + offset);
         self.segments.extend(
             starts
                 .chunks_exact(2)
@@ -395,7 +398,7 @@ impl HspAlnVec {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1272
     pub(crate) fn set(
         &mut self,
-        starts: &[i32],
+        starts: &[SubjectPos],
         lens: &[i32],
         strands: &[crate::report::serial::seqalign::Strand],
         widths: [u32; 2],
@@ -511,7 +514,7 @@ impl Denseg {
     /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:643-680
     pub(crate) fn set_pair(
         &mut self,
-        starts: &[i32],
+        starts: &[SubjectPos],
         lens: impl IntoIterator<Item = u32>,
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],
@@ -520,7 +523,10 @@ impl Denseg {
         self.lens.clear();
         self.lens.extend(lens);
         self.starts.clear();
-        self.starts.extend_from_slice(starts);
+        // RG-D2 ls P1: the `CAlnMap` of this Dense-seg still holds NCBI's `int` starts; every
+        // start is below 2^31 while D4 refuses longer subjects. Its widening to `SubjectPos`
+        // (aln_vec.rs, aln_mix.rs) is the next step of P1.
+        self.starts.extend(starts.iter().map(|&start| start as i32));
         self.widths.clear();
         if widths != [1, 1] {
             self.widths.extend(widths);
@@ -536,7 +542,7 @@ impl Denseg {
     /// (`set_pair`): the archive path's (`report::tabular_seqalign`).
     pub(crate) fn pair(
         keys: [SeqKey; 2],
-        starts: &[i32],
+        starts: &[SubjectPos],
         lens: &[u32],
         strands: [crate::report::serial::seqalign::Strand; 2],
         widths: [u32; 2],

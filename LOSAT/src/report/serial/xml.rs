@@ -38,6 +38,7 @@
 //! own line only when the last thing written was a closing tag (`m_EndTag`): a primitive
 //! member is one line, `<T_m>value</T_m>`.
 
+use super::asn_text::itoa_i64;
 use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPosition};
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
@@ -1153,35 +1154,4 @@ impl<const OBJECT: bool> Encoder for XmlEncoder<'_, OBJECT> {
     fn take_replaced(&mut self) -> Vec<Replaced> {
         std::mem::take(&mut self.replaced)
     }
-}
-
-/// The decimal digits of an `Int8`.
-struct DecimalI64 {
-    buffer: [u8; 20],
-    start: usize,
-}
-
-impl DecimalI64 {
-    fn text(&mut self) -> &[u8] {
-        &self.buffer[self.start..]
-    }
-}
-
-fn itoa_i64(value: i64) -> DecimalI64 {
-    let mut buffer = [0u8; 20];
-    let mut pos = buffer.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        pos -= 1;
-        buffer[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    if value < 0 {
-        pos -= 1;
-        buffer[pos] = b'-';
-    }
-    DecimalI64 { buffer, start: pos }
 }

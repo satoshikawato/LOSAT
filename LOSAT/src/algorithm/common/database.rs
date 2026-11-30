@@ -754,19 +754,19 @@ pub(crate) fn read_nucleotide_stores(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct XChecked {
     pub(crate) count: usize,
-    pub(crate) first: u32,
-    pub(crate) longest: u32,
+    pub(crate) first: u64,
+    pub(crate) longest: u64,
     pub(crate) total: u64,
 }
 
 impl XChecked {
-    fn add(&mut self, length: u32) {
+    fn add(&mut self, length: u64) {
         if self.count == 0 {
             self.first = length;
         }
         self.count += 1;
         self.longest = self.longest.max(length);
-        self.total += u64::from(length);
+        self.total += length;
     }
 }
 
@@ -800,7 +800,7 @@ pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XCh
             else {
                 break;
             };
-            checked.add(length as u32);
+            checked.add(length as u64);
             next_ordinal = range.end_ordinal();
             continue;
         }
@@ -811,7 +811,7 @@ pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XCh
             let length = block
                 .nucleotide_len(i)
                 .map_err(|error| search_read_error(error, program))?;
-            checked.add(length as u32);
+            checked.add(length as u64);
         }
         if block.stopped_at_negative() {
             break;

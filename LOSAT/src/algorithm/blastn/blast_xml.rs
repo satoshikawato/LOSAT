@@ -16,6 +16,7 @@
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
+use crate::core::subject_pos::SubjectPos;
 use super::pairwise::xml_rows_into;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -240,8 +241,8 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             evalue: seqalign_evalue(hsp.e_value),
                             query_from: hsp.q_start as i32,
                             query_to: hsp.q_end as i32,
-                            hit_from: hsp.s_start as i32,
-                            hit_to: hsp.s_end as i32,
+                            hit_from: hsp.s_start as SubjectPos,
+                            hit_to: hsp.s_end as SubjectPos,
                             query_frame: 1,
                             hit_frame: if minus { -1 } else { 1 },
                             qrow: &query_row,

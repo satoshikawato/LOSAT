@@ -23,6 +23,7 @@ use super::seqalign::{query_records_of, SeqalignSubjects};
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
+use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
@@ -195,7 +196,7 @@ pub(crate) fn write_tblastx_sam(
                 } => (
                     fasta_sam_id(&records[s_idx]),
                     s_idx as u64,
-                    placements.length(s_idx, record.searched_length as usize) as i32,
+                    placements.length(s_idx, record.searched_length as usize) as SubjectPos,
                 ),
                 SeqalignSubjects::Database {
                     ordinals,
@@ -228,7 +229,7 @@ pub(crate) fn write_tblastx_sam(
             record: SamId::Query(query_record),
             key: (queries_before + q_idx) as u64,
             index: q_idx,
-            length: query_placements.length(q_idx, query.seq().len()) as i32,
+            length: query_placements.length(q_idx, query.seq().len()) as SubjectPos,
         };
         let failed = document.query(
             &run,

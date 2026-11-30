@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::db_subject::{HitDescription, ParsedSubject};
 
 use super::names::{self, Refusal};
@@ -452,10 +453,10 @@ impl XmlSubjects<'_> {
     }
 
     /// `Hit_len` of subject `s_idx`.
-    pub fn length(&self, s_idx: usize) -> i32 {
+    pub fn length(&self, s_idx: usize) -> SubjectPos {
         match self {
             XmlSubjects::Records { length, .. } | XmlSubjects::Database { length, .. } => {
-                length(s_idx) as i32
+                length(s_idx) as SubjectPos
             }
         }
     }

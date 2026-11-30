@@ -1989,7 +1989,7 @@ fn link_hsp_group_ncbi(
                     num,
                     xsum,
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -2014,7 +2014,7 @@ fn link_hsp_group_ncbi(
                     num,
                     xsum,
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );
@@ -2043,7 +2043,7 @@ fn link_hsp_group_ncbi(
                     num,
                     xsum,
                     eff_query_len as i32,
-                    eff_subject_len as i32,
+                    eff_subject_len as i64,
                     eff_search_space,
                     divisor,
                 );

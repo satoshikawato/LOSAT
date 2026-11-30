@@ -591,9 +591,9 @@ pub(super) fn write_tblastn_tabular(
                     }
                     None => translation_frame(
                         frame > 0,
-                        s_start.min(s_end),
-                        s_start.max(s_end),
-                        whole_length,
+                        i64::from(s_start.min(s_end)),
+                        i64::from(s_start.max(s_end)),
+                        whole_length as i64,
                     ),
                 };
                 let row = TabularHsp {

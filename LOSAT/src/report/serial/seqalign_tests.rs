@@ -22,6 +22,7 @@ use super::encoder::{Encoder, ReplacedChar, SerialError, StreamPosition, Traced}
 use super::{write_query, SerialFormat};
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp::{self, Del, Ins, Sub};
+use crate::core::subject_pos::SubjectPos;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
 
@@ -39,7 +40,7 @@ macro_rules! fixture {
 #[allow(clippy::too_many_arguments)]
 fn hsp<'a>(
     subject: u32,
-    (q_offset, s_offset): (i32, i32),
+    (q_offset, s_offset): (i32, SubjectPos),
     frames: (i8, i8),
     score: i32,
     evalue: f64,
@@ -67,7 +68,7 @@ fn hsp<'a>(
         q_end: q_offset + q_len as i32,
         q_left_out: 0,
         s_offset,
-        s_end: s_offset + s_len as i32,
+        s_end: s_offset + SubjectPos::from(s_len),
         q_frame: frames.0,
         s_frame: frames.1,
         score,
@@ -90,7 +91,7 @@ fn query(id: &str, searched_length: i32) -> QueryRecord<'_> {
     }
 }
 
-fn subject(id: SeqId<'_>, searched_length: i32) -> SubjectRecord<'_> {
+fn subject(id: SeqId<'_>, searched_length: SubjectPos) -> SubjectRecord<'_> {
     SubjectRecord {
         id,
         searched_length,
@@ -1761,4 +1762,107 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
     assert!(row0_right
         .to_string()
         .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
+}
+
+/// `COStreamBuffer::PutInt8` (the `big_int` of the ASN.1 text and JSON writers).
+#[test]
+fn big_integers_are_decimal() {
+    for (value, text) in [
+        (0, "0"),
+        (-1, "-1"),
+        (1 << 31, "2147483648"),
+        ((1 << 32) - 1, "4294967295"),
+        (1 << 32, "4294967296"),
+        ((1 << 33) + 5, "8589934597"),
+        (i64::MAX, "9223372036854775807"),
+        (i64::MIN, "-9223372036854775808"),
+    ] {
+        let mut digits = super::asn_text::itoa_i64(value);
+        assert_eq!(digits.text(), text.as_bytes());
+    }
+}
+
+/// The BER bytes of an INTEGER (universal tag 2, the fewest two's complement bytes).
+fn ber_integer(value: i64) -> Vec<u8> {
+    let bytes = value.to_be_bytes();
+    let mut skip = 0;
+    while skip < 7
+        && ((bytes[skip] == 0 && bytes[skip + 1] < 0x80)
+            || (bytes[skip] == 0xff && bytes[skip + 1] >= 0x80))
+    {
+        skip += 1;
+    }
+    let mut out = vec![2, (8 - skip) as u8];
+    out.extend_from_slice(&bytes[skip..]);
+    out
+}
+
+/// Owner 2026-11-30 Q-LS-OUT=A: a subject start of 2^31 or more (a subject of that many letters)
+/// is written as its value in the Dense-seg (gapped) and the Dense-diag (ungapped) of every
+/// Seq-align format: the document of a start past `Int4` is the document of a short start with
+/// that start's digits (ASN.1 text, JSON) or INTEGER (BER) replaced.
+#[test]
+fn subject_starts_past_int4_are_written_as_their_values() {
+    const OPS: [GapEditOp; 1] = [Sub(12)];
+    const SHORT: SubjectPos = 7_654_321;
+    let document = |format, gapped, start: SubjectPos| {
+        let run = RunRecord {
+            program: Program::Blastn,
+            db_title: None,
+            gapped,
+            program_type: None,
+        };
+        let subjects = [subject(SeqId::Local("Subject_1"), start + 100)];
+        let hsps = [hsp(
+            0,
+            (30, start),
+            (1, 1),
+            24,
+            1e-5,
+            22.3,
+            (12, 0, 0),
+            &OPS,
+        )];
+        let mut buf = Vec::new();
+        assert_eq!(
+            write_query(
+                format,
+                &run,
+                &query("Query_1", 480),
+                &subjects,
+                &hsps,
+                &mut buf
+            ),
+            Ok(true)
+        );
+        buf
+    };
+    let replace = |document: &[u8], from: &[u8], to: &[u8]| {
+        let at: Vec<usize> = document
+            .windows(from.len())
+            .enumerate()
+            .filter(|(_, window)| *window == from)
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(at.len(), 1, "the short start is written once");
+        [&document[..at[0]], to, &document[at[0] + from.len()..]].concat()
+    };
+    for gapped in [true, false] {
+        for format in [SerialFormat::AsnText, SerialFormat::Json, SerialFormat::AsnBinary] {
+            let short = document(format, gapped, SHORT);
+            for start in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+                let expected = match format {
+                    SerialFormat::AsnBinary => {
+                        replace(&short, &ber_integer(SHORT), &ber_integer(start))
+                    }
+                    _ => replace(
+                        &short,
+                        SHORT.to_string().as_bytes(),
+                        start.to_string().as_bytes(),
+                    ),
+                };
+                assert_same_bytes(&document(format, gapped, start), &expected);
+            }
+        }
+    }
 }

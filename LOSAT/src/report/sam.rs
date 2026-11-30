@@ -689,16 +689,17 @@ impl SamDocument {
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
 /// Returns `None` when every segment of row 0 has a start < 0 after applying `offset`, in which
 /// case `CDense_seg::GetSeqStop` and `GetSeqStart` throw `Row is empty`.
-fn query_row_start(segments: &Segments, offset: i32, gapped: bool) -> Option<i32> {
+fn query_row_start(segments: &Segments, offset: SubjectPos, gapped: bool) -> Option<i32> {
     let starts = segments.starts();
     let lens = segments.lens();
+    // A query's start, below 2^31: the truncation is NCBI's `int` sum.
     let start_of = |seg: usize| -> i32 {
         let start = starts[2 * seg];
-        if !gapped || start >= 0 {
-            start.wrapping_add(offset)
+        (if !gapped || start >= 0 {
+            start + offset
         } else {
             start
-        }
+        }) as i32
     };
     let mut rows = (0..lens.len()).filter(|&seg| start_of(seg) >= 0);
     let first = rows.next()?;
@@ -719,7 +720,7 @@ fn query_row_start(segments: &Segments, offset: i32, gapped: bool) -> Option<i32
 /// intervals; the lesser of them is the lowest start. A `TSeqPos` (unsigned).
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:152-300
-fn translated_row_start(segments: &Segments, offset: i32) -> i32 {
+fn translated_row_start(segments: &Segments, offset: SubjectPos) -> i32 {
     let starts = segments.starts();
     (0..segments.lens().len())
         .map(|seg| (starts[2 * seg] + offset) as u32)

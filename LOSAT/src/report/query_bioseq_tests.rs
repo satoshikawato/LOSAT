@@ -747,13 +747,16 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         vec![FoundWriter::Table(Some(&ids)), FoundWriter::Annots]
     )
     .shows_shown());
-    assert!(!writers(
+    // BLASTN's SAM writes the found query (line RG item X7-2b, `writes_found`); its pairwise
+    // report keeps the refusal.
+    assert!(writers(
         Program::Blastn,
         vec![FoundWriter::Sam {
             target_letters: false
         }]
     )
     .shows_shown());
+    assert!(!writers(Program::Blastn, vec![FoundWriter::Pairwise]).shows_shown());
 }
 
 #[test]

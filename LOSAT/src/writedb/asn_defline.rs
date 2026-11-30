@@ -2490,10 +2490,19 @@ impl TseFeatureIndex {
 
     /// What `choose` gives for the `odd.len()` candidates of a lookup (`key`) in the order NCBI
     /// puts them in, where `choose` takes an order (indices into the candidates, which come in
-    /// LOSAT's order) and gives the first of the best in it. When some candidates have a place
-    /// LOSAT does not model (`odd`, with `code`), NCBI may put each of them anywhere: the picks
-    /// are the choice with those candidates after the others (the others keep their order) and
-    /// the choice with each of them first, and the title is made at each (`order_pick`).
+    /// LOSAT's order) and gives the first of the least in it (of those it can pick at all) under
+    /// a strict weak order of values that each candidate has alone. When LOSAT does not model the
+    /// place of some candidates (`odd`, with `code`), NCBI may put each of them anywhere, and
+    /// LOSAT's value of such a candidate may be other than NCBI's too: the picks are the choice
+    /// among the other candidates (among all when every one is odd) and each odd candidate alone,
+    /// and the title is made at each (`order_pick`).
+    /// That set holds NCBI's pick in every such order: when it is an odd candidate it is one of
+    /// the picks, and when it is another candidate, its value is the least of all and so of the
+    /// others, and every other before it in NCBI's order (which keeps the others' order) has a
+    /// greater value, so it is the choice among the others. An odd candidate never changes which
+    /// of the others wins, since the order of values does not depend on the candidates beside
+    /// them. Where NCBI's order of values may not be strict weak, every candidate is odd
+    /// (`label_sort_odd`).
     fn odd_order_pick<R: PartialEq>(
         &self,
         mut key: Vec<usize>,
@@ -2506,16 +2515,13 @@ impl TseFeatureIndex {
             Some(code) if n > 1 && odd.contains(&true) => code,
             _ => return choose(&(0..n).collect::<Vec<_>>()),
         };
-        let back: Vec<usize> = (0..n)
-            .filter(|&i| !odd[i])
-            .chain((0..n).filter(|&i| odd[i]))
-            .collect();
-        let mut picks = vec![choose(&back)];
+        let mut others: Vec<usize> = (0..n).filter(|&i| !odd[i]).collect();
+        if others.is_empty() {
+            others = (0..n).collect();
+        }
+        let mut picks = vec![choose(&others)];
         for c in (0..n).filter(|&i| odd[i]) {
-            let order: Vec<usize> = std::iter::once(c)
-                .chain((0..n).filter(|&i| i != c))
-                .collect();
-            let pick = choose(&order);
+            let pick = choose(&[c]);
             if !picks.contains(&pick) {
                 picks.push(pick);
             }
@@ -3329,6 +3335,10 @@ impl TseFeatureIndex {
         Some(uncovered_len_by_rev(&o_tot, &i_tot))
     }
 
+    /// The intervals of `loc` (Bioseq, from, to) in sorted order: `sequence::Compare` with
+    /// `fCompareOverlapping` returns `eSame` for two locations exactly when theirs are equal.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1045-1072
     fn sorted_bioseq_intervals(&self, loc: &CompactLoc) -> Vec<(usize, u64, u64)> {
         let mut out: Vec<(usize, u64, u64)> = self
             .loc_ranges_by_rev(loc, false)
@@ -3337,13 +3347,6 @@ impl TseFeatureIndex {
             .collect();
         out.sort_unstable();
         out
-    }
-
-    /// Whether `sequence::Compare` with `fCompareOverlapping` returns `eSame`.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1045-1072
-    fn locs_same_intervals(&self, a: &CompactLoc, b: &CompactLoc) -> bool {
-        self.sorted_bioseq_intervals(a) == self.sorted_bioseq_intervals(b)
     }
 
     /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` into
@@ -3882,36 +3885,79 @@ impl TseFeatureIndex {
                 let key = self.handle_range_on(&g.loc, bi, true);
                 cands.push((diff, key.range.unwrap_or((0, 0)), gi, cds_odd.or(key.odd())));
             });
-            // Order into `CFeat_CI` (`CAnnotObject_Less`) order first, then stable-sort by
-            // `COverlapPairLess` (diff ASC, and `CGene_ref::GetLabel` ASC on `eSame` locations).
+            // Order into `CFeat_CI` (`CAnnotObject_Less`) order first; NCBI then takes the first
+            // of a stable sort by `COverlapPairLess` (diff ASC, and `CGene_ref::GetLabel` ASC on
+            // `eSame` locations), which is the first of the least unless `label_sort_odd` says.
             cands.sort_by(|a, b| {
                 self.genes[a.2]
                     .annot_view(a.1)
                     .cfeat_ci_cmp(&self.genes[b.2].annot_view(b.1))
             });
-            let odd: Vec<bool> = cands.iter().map(|c| c.3.is_some()).collect();
+            let intervals: Vec<_> = cands
+                .iter()
+                .map(|c| self.sorted_bioseq_intervals(&self.genes[c.2].loc))
+                .collect();
+            let labels: Vec<Vec<u8>> = cands
+                .iter()
+                .map(|c| self.genes[c.2].gene.get_label())
+                .collect();
+            let (code, odd) = label_sort_odd(&cands, &intervals, &labels);
             let gis: Vec<usize> = cands.iter().map(|c| c.2).collect();
             let key = OrderLookup::ContainedGene.of_feature(cds, &[&[bi][..], &gis[..]].concat());
-            Ok(
-                self.odd_order_pick(key, cands.iter().find_map(|c| c.3), &odd, |order| {
-                    let mut order = order.to_vec();
-                    order.sort_by(|&a, &b| {
-                        let (a, b) = (&cands[a], &cands[b]);
-                        if a.0 != b.0 {
-                            return a.0.cmp(&b.0);
-                        }
-                        let ga = &self.genes[a.2];
-                        let gb = &self.genes[b.2];
-                        if self.locs_same_intervals(&ga.loc, &gb.loc) {
-                            return ga.gene.get_label().cmp(&gb.gene.get_label());
-                        }
-                        std::cmp::Ordering::Equal
-                    });
-                    order.first().map(|&i| cands[i].2)
-                }),
-            )
+            Ok(self.odd_order_pick(key, code, &odd, |order| {
+                order
+                    .iter()
+                    .min_by(|&&a, &&b| {
+                        cands[a].0.cmp(&cands[b].0).then_with(|| {
+                            if intervals[a] == intervals[b] {
+                                labels[a].cmp(&labels[b])
+                            } else {
+                                std::cmp::Ordering::Equal
+                            }
+                        })
+                    })
+                    .map(|&i| cands[i].2)
+            }))
         })?;
         Ok(best.map(|gi| &self.genes[gi]))
+    }
+}
+
+/// The code and the candidates of `best_contained_gene` (diff, range, gene, what LOSAT does not
+/// model of its place; in `CFeat_CI` order) whose place is odd for `odd_order_pick`, where
+/// `intervals` and `labels` are the genes' sorted intervals and labels. NCBI's stable sort
+/// orders them by diff, then by label between genes of the same intervals: a strict weak order,
+/// whose first is the first of the least, unless two genes of the same intervals and other
+/// labels have the diff of a gene of other intervals (each of the two is then equal to that one
+/// and not to the other). Then the first is the sort's own, and each candidate may be it
+/// (`FEAT_LABEL_SORT`). LOSAT's diff of a gene whose place it does not model may be other than
+/// NCBI's, so such a gene may have any diff here.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,1201-1205
+fn label_sort_odd<I: PartialEq>(
+    cands: &[(u64, (u64, u64), usize, Option<&'static str>)],
+    intervals: &[I],
+    labels: &[Vec<u8>],
+) -> (Option<&'static str>, Vec<bool>) {
+    let n = cands.len();
+    let diff = |i: usize| cands[i].3.is_none().then_some(cands[i].0);
+    let loose = (0..n).any(|a| {
+        (0..n).any(|b| intervals[b] == intervals[a] && labels[b] != labels[a])
+            && (0..n).any(|c| {
+                intervals[c] != intervals[a]
+                    && match (diff(a), diff(c)) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => true,
+                    }
+            })
+    });
+    if loose {
+        (Some(FEAT_LABEL_SORT), vec![true; n])
+    } else {
+        (
+            cands.iter().find_map(|c| c.3),
+            cands.iter().map(|c| c.3.is_some()).collect(),
+        )
     }
 }
 
@@ -6354,6 +6400,9 @@ const FEAT_CIRCULAR: &str = "orders features one of which has a circular locatio
      goes back on the strand of its Seq-id), which NCBI orders by a range of its own";
 const FEAT_SORT_ORDER: &str = "picks among genes that hold a CDS alike out of more than 16 \
      gene ranges, which NCBI's sort puts in an order of its own";
+const FEAT_LABEL_SORT: &str = "picks among genes that hold a CDS alike, two of them of the same \
+     location with other names and one of another location, which NCBI's sort puts in an order \
+     of its own";
 const FEAT_MULTI_HANDLE: &str = "orders features one of which has pieces under two Seq-ids of \
      the same Bioseq, which NCBI orders by the range of the Seq-id it searches first";
 const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one Bioseq, and \

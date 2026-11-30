@@ -714,6 +714,37 @@ fn equal_score_features_of_unmodeled_ranges_are_order_ties() {
     assert!(titles[2].alternatives.is_empty(), "{:?}", titles[2]);
 }
 
+/// NCBI's sort of the genes that hold a CDS (`best_contained_gene`) decides by label only
+/// between genes of the same intervals: two of one location and other labels beside a gene of
+/// another location and the same diff make it no strict weak order, and each gene may be first
+/// (`FEAT_LABEL_SORT`). A gene whose place LOSAT does not model may have any diff; genes of the
+/// same label, or all of one location, leave the order strict weak.
+#[test]
+fn genes_of_one_location_and_other_labels_beside_another_make_a_sort_tie() {
+    let c = |diff: u64, odd: bool| (diff, (0, 0), 0, odd.then_some(FEAT_CIRCULAR));
+    let labels = |l: &[&str]| l.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>();
+    let tie = (Some(FEAT_LABEL_SORT), vec![true; 3]);
+    let zmb = labels(&["z", "m", "b"]);
+    let same = [c(5, false), c(5, false), c(5, false)];
+    assert_eq!(label_sort_odd(&same, &[0, 0, 1], &zmb), tie);
+    let other_diff = [c(5, false), c(5, false), c(7, false)];
+    assert_eq!(
+        label_sort_odd(&other_diff, &[0, 0, 1], &zmb),
+        (None, vec![false; 3])
+    );
+    let odd_other = [c(5, false), c(5, false), c(7, true)];
+    assert_eq!(label_sort_odd(&odd_other, &[0, 0, 1], &zmb), tie);
+    let one_label = [c(5, false), c(5, true), c(5, false)];
+    assert_eq!(
+        label_sort_odd(&one_label, &[0, 0, 1], &labels(&["m", "m", "b"])),
+        (Some(FEAT_CIRCULAR), vec![false, true, false])
+    );
+    assert_eq!(
+        label_sort_odd(&same[..2], &[0, 0], &labels(&["z", "m"])),
+        (None, vec![false; 2])
+    );
+}
+
 /// A piece `from`..`to` on the plus strand of Bioseq `id`, as an ASN.1 `int`.
 fn plus_int(from: u32, to: u32, id: &str) -> String {
     format!("int {{ from {from}, to {to}, strand plus, id local str \"{id}\" }}")
@@ -1012,7 +1043,7 @@ fn locations_give_biological_ends_and_sub_location_ranges() {
     };
     assert_eq!(
         of(format!(
-            "mix {{ null, {}, {} }}",
+            "mix {{ null NULL, {}, {} }}",
             int(5, 9, p),
             int(20, 29, "")
         )),
@@ -1040,7 +1071,7 @@ fn locations_give_biological_ends_and_sub_location_ranges() {
         (ends(M, 9, false), vec![E, (5, 10)], true)
     );
     assert_eq!(
-        of(format!("mix {{ {}, mix {{ null }} }}", int(0, 9, p))),
+        of(format!("mix {{ {}, mix {{ null NULL }} }}", int(0, 9, p))),
         (BioEnds::Other, vec![(0, 10), E], true)
     );
     assert_eq!(

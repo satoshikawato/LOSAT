@@ -196,7 +196,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
         };
         // The reader batches, one per call (records in memory: no read waits).
         struct Batches<'b>(std::slice::Iter<'b, Vec<FastaRecord>>, Vec<FastaRecord>);
-        impl NextBatch for Batches<'_> {
+        impl NextBatch<FastaRecord> for Batches<'_> {
             fn next_batch(
                 &mut self,
                 _: usize,
@@ -225,7 +225,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
             QueryReader::Records(&mut reader),
             1,
             Box::new(|_| 1),
-            &mut crate::algorithm::blastx::input_source::no_wait,
+            &mut crate::blastinput::batch_reader::no_wait,
             &split,
             &prepare,
             &search,

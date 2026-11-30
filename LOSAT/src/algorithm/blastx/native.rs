@@ -7,7 +7,7 @@ use super::{
     archive,
     args::BlastxArgs,
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
-    input_source::{NextBatch, QueryStreamSettings, Wait},
+    input_source::QueryStreamSettings,
     query_setup::BATCH_SIZE,
     report,
     runtime::search_internal,
@@ -21,6 +21,7 @@ use super::{
 };
 use crate::algorithm::common::database::{prefetches_subjects, PreliminaryReadError};
 use crate::blastinput::app::ErrorAfterBatchReports;
+use crate::blastinput::batch_reader::{NextBatch, Wait};
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
@@ -637,7 +638,7 @@ fn run_inner(
     let mut query_stream =
         query_settings.stream(query_file, archive.is_some() || strategy.is_some());
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
-    // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
+    // `batch_reader::BatchCutter::add_record`: the batch drops a record whose range starts past its end, after
     // the reader added it to its scope)
     // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch, which
     // only a stop of the prefetch asks (`BatchScopes::of_batch`): where a prefetch of the run can
@@ -1916,14 +1917,14 @@ pub(super) fn write_empty_subject_warnings(
 pub(crate) enum QueryReader<'r> {
     /// The command line's query file or `cin` (`input_source::QueryStream::into_batches`), owned:
     /// a read may wait for the input's writer (a pipe).
-    Input(Box<dyn NextBatch + Send>),
+    Input(Box<dyn NextBatch<FastaRecord> + Send>),
     /// Records in memory (`local::RecordBatches`; LOSAT Web's `run_local` gives the records its
     /// host registered): no read waits.
-    Records(&'r mut dyn NextBatch),
+    Records(&'r mut dyn NextBatch<FastaRecord>),
 }
 
 impl QueryReader<'_> {
-    fn reader(&mut self) -> &mut dyn NextBatch {
+    fn reader(&mut self) -> &mut dyn NextBatch<FastaRecord> {
         match self {
             QueryReader::Input(reader) => &mut **reader,
             QueryReader::Records(reader) => &mut **reader,
@@ -1968,7 +1969,7 @@ pub(crate) type BatchRender<'r> = dyn FnMut(
 /// where that set-up passes and the run's XML failure for its matrix name takes the refusal
 /// (`ScopeRefusal::xml_takes`), else the refusal.
 /// RPSTBLASTN's set-up reads its database's files first: refused. (Round 4 added the batch after
-/// its search, and wrote its request.) The reader's batches are NCBI's (`input_source::BatchCutter::add`
+/// its search, and wrote its request.) The reader's batches are NCBI's (`batch_reader::BatchCutter::add_record`
 /// counts as `query_batch::BatchCount`; line WQA D10 round 6, 2026-11-20).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_batch_scope(
@@ -2223,14 +2224,14 @@ pub(super) fn run_query_batches(
                     Batch(XUnit),
                     // The run's wait for its input before the reader's next read
                     // (`ReadEvent::Wait`), and the end of the reading.
-                    Wait(Box<dyn NextBatch + Send>),
+                    Wait(Box<dyn NextBatch<FastaRecord> + Send>),
                     End(Result<()>),
                 }
                 // What a flush of the queued events ended at: the reader's copy that reads on
                 // where the run's wait found the input unreadable, or the end of the reading.
                 enum XFlushed {
                     Written,
-                    Cut(Box<dyn NextBatch + Send>),
+                    Cut(Box<dyn NextBatch<FastaRecord> + Send>),
                     Ended(Result<()>),
                 }
                 let mut pending = ReaderBatchResults::default();
@@ -3130,7 +3131,7 @@ fn x_flow(
     enum XEvent {
         Warn(Vec<u8>),
         Batch(usize, XUnit),
-        Wait(Box<dyn NextBatch + Send>),
+        Wait(Box<dyn NextBatch<FastaRecord> + Send>),
         End(Result<()>),
     }
     // What comes to this thread: a unit's search, or the reader's event (read ahead).

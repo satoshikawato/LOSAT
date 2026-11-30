@@ -8,6 +8,9 @@
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp and c++/src/algo/blast/blastinput/blast_args.cpp: the application layer.
 pub mod app;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171 and c++/src/app/blast/blastx_app.cpp:259-262: the
+// query batches of a run read one at a time, with the run's wait before each read.
+pub(crate) mod batch_reader;
 // NCBI objtools/readers/aln_reader.cpp, alnread.cpp, aln_formatguess.cpp: the alignment reader
 // of psiblast's `-in_msa`.
 pub(crate) mod aln_reader;

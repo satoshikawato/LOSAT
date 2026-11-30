@@ -12,8 +12,8 @@ use std::collections::VecDeque;
 use std::sync::mpsc;
 
 use super::input::FastaRecord;
-use super::input_source::NextBatch;
 use super::native::QueryReader;
+use crate::blastinput::batch_reader::NextBatch;
 
 /// What the reader of a run's query batches gives, in its order.
 pub(super) enum ReadEvent {
@@ -30,7 +30,7 @@ pub(super) enum ReadEvent {
     /// failed), the input ends there: this copy of the reader, taken before its next read, reads
     /// on in place (`NextBatch::if_unreadable`) and what the reader gave after this event is
     /// dropped.
-    Wait(Box<dyn NextBatch + Send>),
+    Wait(Box<dyn NextBatch<FastaRecord> + Send>),
     /// The reading ended (`Ok`), or failed with the reader's error.
     End(Result<()>),
     /// The reader's thread panicked: the loop raises the panic again.
@@ -43,9 +43,9 @@ enum Source<'r> {
     /// loop writes (`ReadAhead::written`).
     Thread(mpsc::Sender<usize>),
     /// Records in memory, read in place: no read waits.
-    InPlace(&'r mut dyn NextBatch),
+    InPlace(&'r mut dyn NextBatch<FastaRecord>),
     /// The reader's copy taken where the run's wait found the input unreadable, read in place.
-    Fork(Box<dyn NextBatch + Send>),
+    Fork(Box<dyn NextBatch<FastaRecord> + Send>),
     /// The reading ended.
     Ended,
 }
@@ -174,7 +174,7 @@ impl<'r> ReadAhead<'r> {
         if unwritten >= self.bound || !self.local.is_empty() {
             return;
         }
-        let reader: &mut dyn NextBatch = match &mut self.source {
+        let reader: &mut dyn NextBatch<FastaRecord> = match &mut self.source {
             Source::InPlace(reader) => &mut **reader,
             Source::Fork(reader) => &mut **reader,
             Source::Thread(_) | Source::Ended => return,
@@ -227,7 +227,7 @@ impl<'r> ReadAhead<'r> {
 
     /// The run's wait at a `ReadEvent::Wait` found the input unreadable: the reader's copy `fork`
     /// taken there reads on in place; the thread is stopped (its later events are dropped).
-    pub(super) fn cut(&mut self, fork: Box<dyn NextBatch + Send>) {
+    pub(super) fn cut(&mut self, fork: Box<dyn NextBatch<FastaRecord> + Send>) {
         self.source = Source::Fork(fork);
         self.first = None;
         self.local.clear();
@@ -246,7 +246,7 @@ impl<'r> ReadAhead<'r> {
 /// it), every later one true (the loop makes each where it takes its `Wait`). Returns whether the
 /// reading goes on.
 fn read_one(
-    reader: &mut dyn NextBatch,
+    reader: &mut dyn NextBatch<FastaRecord>,
     batch_size: usize,
     first: &mut Option<bool>,
     send: &mut dyn FnMut(ReadEvent),

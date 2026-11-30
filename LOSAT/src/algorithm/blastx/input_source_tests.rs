@@ -1,6 +1,8 @@
 use super::*;
 use crate::algorithm::blastx::args::ProgramName;
 use crate::algorithm::blastx::input::{scope_records, shown_ids};
+use crate::blastinput::batch_reader::{no_wait, BatchCutter, NextBatch};
+use crate::blastinput::fasta_reader::ParseErrorCode;
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::RecordPlacement;
 use std::path::Path;
@@ -90,7 +92,7 @@ fn read_all(
         false,
         batch_size,
         None,
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             batches.push(records.to_vec());
             Ok(())
         },
@@ -124,7 +126,7 @@ fn the_run_waits_before_each_read_of_the_input() {
             count: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             let titles = records.iter().map(|record| record.title.clone());
             events.borrow_mut().extend(titles);
             Ok(())
@@ -164,7 +166,7 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 count: None,
                 blank_batch: true,
             },
-            &mut |records| {
+            &mut |records: &[FastaRecord]| {
                 events.borrow_mut().push(format!("batch {}", records.len()));
                 Ok(())
             },
@@ -210,7 +212,7 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 count: None,
                 blank_batch: true,
             },
-            &mut |records| {
+            &mut |records: &[FastaRecord]| {
                 batches.push(
                     records
                         .iter()
@@ -281,7 +283,7 @@ fn batches_of(
             count: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             batches.push(records.to_vec());
             Ok(())
         },
@@ -386,7 +388,7 @@ fn an_input_of_no_record_gives_one_empty_batch_or_none() {
         b"\n\n",
         false,
         10,
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             web.push(records.len());
             Ok(())
         },
@@ -422,7 +424,7 @@ fn a_read_frees_each_batch_once_delivered() {
             count: None,
             blank_batch: true,
         },
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             held_before.push(ids.iter().filter(|id| id.upgrade().is_some()).count());
             for record in records {
                 let believed = record
@@ -825,7 +827,7 @@ fn read_events(
         &mut source,
         true,
         event_settings(range, batch_size),
-        &mut |records| {
+        &mut |records: &[FastaRecord]| {
             let records = batch_event(records);
             events.borrow_mut().push(records);
             Ok(())
@@ -861,7 +863,7 @@ fn batch_event(records: &[FastaRecord]) -> String {
 
 /// `read_events` of `reader`'s pull form: at most `batches` batches.
 fn pull_events(
-    reader: &mut dyn NextBatch,
+    reader: &mut dyn NextBatch<FastaRecord>,
     batch_size: usize,
     readable: &[bool],
     batches: usize,

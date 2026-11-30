@@ -1603,7 +1603,7 @@ fn plan_of(batches: &super::QueryBatches) -> String {
 /// The query batches of `records` (cut by the `-query_loc` range `range`; the reading ends as
 /// `reading` says; batches of `batch_size` letters; the set-up error `batch_error`; the scopes
 /// `scopes`): as `read_batches` reads them from the run's records, and as `BatchPlanner` plans the
-/// batches that BLASTX's reader cuts from the same records (`blastx::input_source::BatchCutter`),
+/// batches that BLASTX's reader cuts from the same records (`batch_reader::BatchCutter`),
 /// each batch's records copied on their own as a reader of one batch at a time holds them, and
 /// the reading's end in the batch being read when the records run out before it reaches its size,
 /// else in a batch of its own.
@@ -1616,7 +1616,8 @@ fn read_and_planned(
     scopes: &dyn Fn() -> Option<super::QueryScopes>,
 ) -> (super::QueryBatches, super::QueryBatches) {
     use super::{plan_batches, read_batches, BatchCount, BatchPlanner, ReadBatch};
-    use crate::algorithm::blastx::input_source::{from_shared_ref, BatchCutter, CutSettings};
+    use crate::algorithm::blastx::input_source::from_shared_ref;
+    use crate::blastinput::batch_reader::{BatchCutter, CutSettings};
     use crate::blastinput::seq_range::{cut_queries, QueryInput};
     let (searched, input) = match range {
         Some(range) => {

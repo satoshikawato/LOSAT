@@ -9,7 +9,7 @@ use super::{
     database::{BlastxDatabase, ReportedSubjects},
     empty_rows::SubjectLoc,
     input::FastaRecord,
-    input_source::{from_shared_ref, no_wait, BatchCutter, CutSettings, NextBatch, Wait},
+    input_source::from_shared_ref,
     native::{
         archive_error, database_search_error, engine, options_error, report_error, reported_batch,
         run_query_batches, write_empty_subject_warnings, ReportedAsks,
@@ -23,6 +23,7 @@ use crate::algorithm::common::database::library_subject;
 use crate::api::local_blast::{FormatProbe, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
+use crate::blastinput::batch_reader::{no_wait, BatchCutter, CutSettings, NextBatch, Wait};
 use crate::blastinput::fasta_reader;
 use crate::blastinput::seq_range::{parse_optional_range, record_cut, RangeRole, SequenceRange};
 use anyhow::{bail, ensure, Result};
@@ -417,7 +418,7 @@ fn batch_shown<'a>(
     }
 }
 
-/// The reader batches of `query_records` as BLASTX's reader makes them (`input_source::BatchCutter`,
+/// The reader batches of `query_records` as BLASTX's reader makes them (`batch_reader::BatchCutter`,
 /// the command line's too), one per call (`NextBatch`): a record's messages (`warn`), then the
 /// record. `query_range` (`-query_loc`) cuts each record to its interval (its whole letters kept
 /// with `keep_whole`, the archive's); the skipped records are kept for the batch's scope
@@ -433,7 +434,7 @@ pub(super) struct RecordBatches<'q> {
     records: std::slice::Iter<'q, fasta_reader::FastaRecord>,
     end: &'q QueryEnd,
     lowercase: bool,
-    cutter: BatchCutter,
+    cutter: BatchCutter<FastaRecord>,
     /// Whether the input has no record.
     empty: bool,
     /// Whether the reading ended.
@@ -472,7 +473,7 @@ impl<'q> RecordBatches<'q> {
     }
 }
 
-impl NextBatch for RecordBatches<'_> {
+impl NextBatch<FastaRecord> for RecordBatches<'_> {
     fn next_batch(
         &mut self,
         batch_size: usize,

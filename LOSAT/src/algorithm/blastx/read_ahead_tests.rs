@@ -1,10 +1,10 @@
-use super::super::input_source::Wait;
 use super::*;
+use crate::blastinput::batch_reader::Wait;
 
 /// A reader of endless batches without records.
 struct Endless;
 
-impl NextBatch for Endless {
+impl NextBatch<FastaRecord> for Endless {
     fn next_batch(
         &mut self,
         _batch_size: usize,

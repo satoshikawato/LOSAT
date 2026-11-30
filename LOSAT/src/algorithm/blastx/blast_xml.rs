@@ -1233,7 +1233,7 @@ fn scan_query_stream<R: std::io::Read>(
                 range,
                 deliver,
                 &mut |_| Ok(()),
-                &mut super::input_source::no_wait,
+                &mut crate::blastinput::batch_reader::no_wait,
             )
         },
     )

@@ -1847,18 +1847,21 @@ fn a_logfile_of_a_dry_run_that_reads_nothing_is_the_run_s_log() {
 fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
     let dir = fresh_dir("d40-gi-out");
     fs::create_dir_all(dir.join("d")).unwrap();
-    let g08 = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"),
-    )
-    .unwrap();
+    // NCBI's bytes in LOSAT's words (`losat::wording`: LOSAT's version, the error lines without
+    // NCBI's exception class and code), for the standard error and the log alike.
+    let losat_words = |ncbi: &[u8]| {
+        String::from_utf8(losat::wording::losat_output_bytes(ncbi).into_owned()).unwrap()
+    };
+    let g08 = losat_words(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"),
+        )
+        .unwrap(),
+    );
     let help = "Use '-help' to print detailed descriptions of command line arguments\n";
     let (usage, rest) = g08.split_at(g08.find(help).unwrap() + help.len());
     let rule = &rest[..rest.find('\n').unwrap() + 1];
-    // LOSAT's usage names its own version where NCBI's names 2.17.0+.
-    let usage = usage.replace(
-        "version 2.17.0+",
-        &format!("version LOSAT {}", env!("CARGO_PKG_VERSION")),
-    );
     let stderr_want = format!(
         "{usage}Error in command-line arguments. See error logs for more details.\n{rule}\n"
     );
@@ -1885,9 +1888,11 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
         assert!(out.stdout.is_empty(), "{line:?}");
         assert_eq!(stderr, stderr_want, "{line:?}");
         let message = format!("Argument \"gi_file_out\". File is not accessible{quoted}");
+        let ncbi_log =
+            format!("1\n2\n3\nError: {message}\nError:  (CArgException::eNoFile) {message}\n");
         assert_eq!(
             String::from_utf8_lossy(&fs::read(dir.join("g.txt")).unwrap()),
-            format!("1\n2\n3\nError: {message}\nError:  (CArgException::eNoFile) {message}\n"),
+            losat_words(ncbi_log.as_bytes()),
             "{line:?}"
         );
         assert!(!dir.join("nodir").exists(), "{line:?}");

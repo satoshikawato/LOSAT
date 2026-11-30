@@ -6066,7 +6066,7 @@ fn write_custom_tabular(
         Some(database) => database.tabular_names(spec, &taxonomy)?,
         None => report
             .subject_taxdb
-            .map(|taxdb| taxdb.report_names(report.app.ncbi_name())),
+            .map(|taxdb| taxdb.report_names(Some(report.app.ncbi_name()))),
     };
     let subjects = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(reader)) => TabularSubjects::Database {

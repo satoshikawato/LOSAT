@@ -405,7 +405,7 @@ pub(super) fn print_object(
         Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
         None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec])
             .taxdb
-            .map(|taxdb| taxdb.report_names(PROGRAM)),
+            .map(|taxdb| taxdb.report_names(None)),
     };
     let empty_source = SourceTaxname::default();
     let plain = |s: usize| match &subjects.sources[s] {

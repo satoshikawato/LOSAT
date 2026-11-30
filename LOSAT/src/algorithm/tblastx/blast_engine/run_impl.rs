@@ -5152,7 +5152,7 @@ impl BatchReports<'_> {
                 .args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names(self.args.app().ncbi_name())),
+                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
         let query_scopes = self.query_scopes.borrow();

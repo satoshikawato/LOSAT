@@ -24,7 +24,7 @@ fn names_in(dir: &Path) -> TabularNames {
             None,
             |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
         ),
-        "blastp",
+        Some("blastp"),
     )
 }
 

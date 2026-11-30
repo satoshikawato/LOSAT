@@ -6825,6 +6825,11 @@ fn search(
         }
         (Some(_), None) => std::borrow::Cow::Borrowed(query_records),
     };
+    // The batches after the reading are the reader's: a repeat counts its earlier record's letters.
+    let query_input = crate::blastinput::query_batch::repeat_counted_input(
+        batches.query_scopes.as_ref(),
+        query_input,
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
     // LOSAT's refusal of a strategy file on a report stream comes where NCBI writes its first
     // request: once its first batch is read, before it is searched (`first_request_end`; this

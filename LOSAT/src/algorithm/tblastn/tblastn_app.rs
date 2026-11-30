@@ -2127,6 +2127,11 @@ fn search(
         }
         (Some(_), None) => std::borrow::Cow::Borrowed(input_records),
     };
+    // The batches after the reading are the reader's: a repeat counts its earlier record's letters.
+    let query_input = crate::blastinput::query_batch::repeat_counted_input(
+        batches.query_scopes.as_ref(),
+        query_input,
+    );
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.

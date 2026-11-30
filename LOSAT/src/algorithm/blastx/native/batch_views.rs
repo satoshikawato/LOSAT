@@ -387,6 +387,8 @@ pub(super) fn reread_query_records(
             Ok(())
         },
         &mut |_| Ok(()),
+        // The file is read again by its path, after the read of the search: nothing waits.
+        &mut crate::algorithm::blastx::input_source::no_wait,
     );
     Ok(records)
 }

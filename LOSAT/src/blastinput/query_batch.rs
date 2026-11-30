@@ -1493,6 +1493,31 @@ pub(crate) fn repeat_views(
     Some(views)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
+// `BatchCount`)
+/// `input` with the length that NCBI's reader counts for each searched query that repeats an
+/// earlier record's ids in a batch that NCBI searches (`RepeatQuery`): the earlier record's
+/// letters (`BatchCount`), so that every cut of the batches after the reading (`QueryInput::batches`)
+/// is the reader's: the repeat fills its batch as the reader filled it, where its own letters
+/// would not (line RG-KB item 7d: BATCH_SIZE=30, a `q1` of 30 letters, a `q1` of 20 and a `q2`
+/// read as three batches, not as two). The records' letters, the placements and the skipped
+/// records stay.
+pub(crate) fn repeat_counted_input(
+    scopes: Option<&QueryScopes>,
+    mut input: crate::blastinput::seq_range::QueryInput,
+) -> crate::blastinput::seq_range::QueryInput {
+    let Some(scopes) = scopes else {
+        return input;
+    };
+    for &(query, repeat) in &scopes.repeats {
+        let record = input.ordinal(query);
+        if let Some(counted) = input.input_lengths.get_mut(record) {
+            *counted = repeat.first_length;
+        }
+    }
+    input
+}
+
 /// Whether NCBI's search of `program` goes on past the repeats `repeats` of a batch whose set-up
 /// keeps a valid context (`QueryScopes::add_batch_records`), so that LOSAT searches the batch as
 /// NCBI does (`RepeatQuery`). PSIBLAST's batches hold one query each, so its repeats are of an

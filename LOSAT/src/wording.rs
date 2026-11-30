@@ -21,7 +21,9 @@
 //! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
 //!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
 //!   `Empty CBlastQueryVector`): LOSAT's words for each, one table (`INTERNAL_NAMES`; the
-//!   Owner's 「Q-O3F-TAG：C」, 2026-11-30).
+//!   Owner's 「Q-O3F-TAG：C」, 2026-11-30). A writer of a message whose other words are LOSAT's
+//!   already (an engine's error, a post of NCBI's text after LOSAT's prefix) applies that table
+//!   alone ([`internal_names_text`]), on the command line and in the library alike.
 //!
 //! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
 //! `INTERNAL_NAMES`), the exit statuses and every
@@ -307,6 +309,61 @@ fn internal_name(text: &[u8]) -> Option<&'static (&'static str, &'static str)> {
         .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
 }
 
+/// The length of the piece at the start of `rest` that a message quotes from the input and that
+/// stays as it is (`quoted_piece`), with `out` the bytes written before it.
+fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
+    if rest.first() == Some(&b'B') && matches!(out.last(), None | Some(b'\n' | b' ')) {
+        quoted_piece(rest)
+    } else {
+        None
+    }
+}
+
+/// `text` with LOSAT's words for the NCBI texts of [`INTERNAL_NAMES`] and no other rule of the
+/// module: what every writer of a message whose other words are LOSAT's writes (an engine's error
+/// `NativeError::text`, a post of a report stream, of rpsbproc, of a program's diagnostics, the
+/// error of a database writer). A piece that a message quotes from the input stays as it is.
+pub fn internal_names_text(text: &str) -> Cow<'_, str> {
+    match internal_names_bytes(text.as_bytes()) {
+        Cow::Borrowed(_) => Cow::Borrowed(text),
+        // The table's texts are ASCII, so UTF-8 stays UTF-8.
+        Cow::Owned(bytes) => Cow::Owned(String::from_utf8(bytes).expect("UTF-8 in, UTF-8 out")),
+    }
+}
+
+/// [`internal_names_text`] of bytes.
+pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
+    let starts = |at: usize| {
+        let bit = text[at] as usize * 256 + text[at + 1] as usize;
+        INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) != 0
+    };
+    if !(0..text.len().saturating_sub(1)).any(starts) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0;
+    let mut changed = false;
+    while i < text.len() {
+        let rest = &text[i..];
+        if let Some(kept) = kept_piece(&out, rest) {
+            out.extend_from_slice(&rest[..kept]);
+            i += kept;
+        } else if let Some((ncbi, losat)) = internal_name(rest) {
+            out.extend_from_slice(losat.as_bytes());
+            i += ncbi.len();
+            changed = true;
+        } else {
+            out.push(rest[0]);
+            i += 1;
+        }
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// LOSAT's text of `text`, NCBI's (the module's rules).
 pub fn losat_text(text: &str) -> Cow<'_, str> {
     match losat_bytes(text.as_bytes()) {
@@ -331,12 +388,10 @@ pub fn losat_bytes(text: &[u8]) -> Cow<'_, [u8]> {
     let mut changed = false;
     while i < text.len() {
         let rest = &text[i..];
-        if rest[0] == b'B' && matches!(out.last(), None | Some(b'\n' | b' ')) {
-            if let Some(quoted) = quoted_piece(rest) {
-                out.extend_from_slice(&rest[..quoted]);
-                i += quoted;
-                continue;
-            }
+        if let Some(kept) = kept_piece(&out, rest) {
+            out.extend_from_slice(&rest[..kept]);
+            i += kept;
+            continue;
         }
         if let Some((ncbi, losat)) = internal_name(rest) {
             out.extend_from_slice(losat.as_bytes());

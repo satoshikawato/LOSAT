@@ -706,12 +706,12 @@ pub(crate) fn c_string(bytes: &[u8]) -> &[u8] {
 }
 
 impl NativeError {
-    /// The text that leaves LOSAT for `message`: in LOSAT's words (`crate::wording::losat_bytes`:
-    /// NCBI's texts that name NCBI's C++ Toolkit read in LOSAT's words, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-    /// exception 12), as every writer of the text writes it. `message` keeps NCBI's text, which code
-    /// compares.
-    pub(crate) fn text(&self) -> std::borrow::Cow<'_, [u8]> {
-        crate::wording::losat_bytes(&self.message)
+    /// The text that leaves LOSAT for `message`, as every writer of it writes it (the command line,
+    /// the library, the Web): NCBI's texts that name NCBI's C++ Toolkit in LOSAT's words
+    /// (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    /// `message` keeps NCBI's text, which code compares.
+    pub fn text(&self) -> std::borrow::Cow<'_, [u8]> {
+        crate::wording::internal_names_bytes(&self.message)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247

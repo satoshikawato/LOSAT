@@ -497,9 +497,12 @@ fn empty_message_exception_keeps_code_text() {
 // The guard of the internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12; the Owner's
 // 「Q-O3F-TAG：C」, 2026-11-30): NCBI's message texts that name NCBI's C++ Toolkit read in LOSAT's
 // words (`INTERNAL_NAMES`). The texts not yet in the table are listed here, one block per family
-// of the table; the list only shrinks (an entry that no frozen message holds any more fails).
+// of the table; the list only shrinks (an entry that no frozen message holds any more fails, and
+// its length is `NOT_YET_MAPPED_LEN`).
 const NOT_YET_MAPPED: &[&str] = &[
-    // Method prefixes (`<Class>::<Method>(): `) and NCBI's serial getters.
+    // Method prefixes (`<Class>::<Method>(): `), functions (`<Function>(): `) and NCBI's serial
+    // getters.
+    "CreateDensegFromStdseg()",
     "CSeq_align::",
     "CDense_seg::",
     "CAlnVec::",
@@ -532,8 +535,14 @@ const NOT_YET_MAPPED: &[&str] = &[
     "terminate called after throwing an instance of 'ncbi::",
 ];
 
+/// The length of [`NOT_YET_MAPPED`], which only falls: each PR of the series that maps texts
+/// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
+/// not into the list.
+const NOT_YET_MAPPED_LEN: usize = 29;
+
 /// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
-/// stack trace of an abort, its fatal post, its network reader's posts.
+/// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is
+/// NCBI's alone, all of it.
 const NCBI_ONLY: &[&str] = &[
     " ???:0 ",
     ": Note[F]: ",
@@ -554,8 +563,9 @@ fn identifier_len(text: &[u8]) -> usize {
 
 /// Whether a name of NCBI's C++ Toolkit starts at `at` of `text`: a class (`CSeq_align::`,
 /// `CBlastQueryVector`), a function (`ncbi::CObject::Throw()`, `x_Finalize`,
-/// `s_BlastXMLAddIteration`), a text of the C++ library (`std::`, `basic_ios::`), an enumerator
-/// of NCBI's serial frames (`eFrameClass`), NCBI's exception header or its `[Error in ` tag.
+/// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a text of the C++ library (`std::`,
+/// `basic_ios::`), an enumerator of NCBI's serial frames (`eFrameClass`), NCBI's exception header
+/// or its `[Error in ` tag.
 fn names_internals_at(text: &[u8], at: usize) -> bool {
     let rest = &text[at..];
     if [b"[Error in ".as_slice(), b"NCBI C++", b"std::"]
@@ -588,6 +598,13 @@ fn names_internals_at(text: &[u8], at: usize) -> bool {
     {
         return true;
     }
+    // A function of words joined in capitals, called (`CreateDensegFromStdseg()`).
+    if after.starts_with(b"()") && name.first().is_some_and(u8::is_ascii_uppercase) {
+        let lower = name.iter().position(u8::is_ascii_lowercase);
+        if lower.is_some_and(|lower| name[lower..].iter().any(u8::is_ascii_uppercase)) {
+            return true;
+        }
+    }
     let Some(member) = after.strip_prefix(b"::") else {
         return false;
     };
@@ -601,6 +618,36 @@ fn names_internals(text: &[u8]) -> bool {
     (0..text.len()).any(|at| names_internals_at(text, at))
 }
 
+/// The bytes of a qualified name of C++ (`ncbi::blastdbindex::{anonymous}::CheckStream`).
+fn name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'~' | b'{' | b'}')
+}
+
+/// The span of the qualified name around `at` of `line`, with the `()` after it.
+fn name_span(line: &[u8], at: usize) -> (usize, usize) {
+    let start = line[..at]
+        .iter()
+        .rposition(|&b| !name_byte(b))
+        .map_or(0, |k| k + 1);
+    let mut end = at + line[at..].iter().take_while(|&&b| name_byte(b)).count();
+    if line[end..].starts_with(b"()") {
+        end += 2;
+    }
+    (start, end)
+}
+
+/// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
+/// name or touches it (`CSeq_align::` before `GetSeqRange()`, `(): Attempt to get unassigned
+/// member ` after a getter). Each name needs its own entry.
+fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
+    let (start, end) = name_span(line, at);
+    NOT_YET_MAPPED.iter().position(|entry| {
+        let entry = entry.as_bytes();
+        (0..=line.len().saturating_sub(entry.len()))
+            .any(|s| line[s..].starts_with(entry) && s <= end && start <= s + entry.len())
+    })
+}
+
 #[test]
 fn names_internals_finds_the_names_of_ncbis_toolkit() {
     for text in [
@@ -611,6 +658,7 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         "basic_ios::clear: iostream error",
         " Frame type= eFrameClass, Object type= Search",
         "ncbi::CObject::ThrowNullPointerException() offset=0x92",
+        "CreateDensegFromStdseg(): Inconsistent strands!",
     ] {
         assert!(names_internals(text.as_bytes()), "{text:?}");
     }
@@ -620,6 +668,8 @@ fn names_internals_finds_the_names_of_ncbis_toolkit() {
         "CDS",
         "Bad 'Seq-table location' column",
         "Query_1 x_ray",
+        "Query_1(): Seq-align",
+        "NC_000001()",
     ] {
         assert!(!names_internals(text.as_bytes()), "{text:?}");
     }
@@ -637,6 +687,8 @@ fn internal_names_are_one_to_one_and_losats_words() {
         assert!(!names_internals(losat.as_bytes()), "{losat:?}");
         assert_eq!(losat_text(ncbi), *losat, "{ncbi:?}");
         assert_eq!(losat_text(losat), *losat, "{losat:?}");
+        assert_eq!(internal_names_text(ncbi), *losat, "{ncbi:?}");
+        assert_eq!(internal_names_text(losat), *losat, "{losat:?}");
         for (j, (other_ncbi, other_losat)) in pairs.iter().enumerate() {
             assert!(
                 !losat.contains(other_ncbi),
@@ -660,48 +712,116 @@ fn internal_names_are_one_to_one_and_losats_words() {
     }
 }
 
-/// The files of `dir` below it that hold a frozen standard error (`*.err`, `*.stderr`, a name
-/// with `stderr`).
-fn standard_error_freezes(dir: &Path, out: &mut Vec<PathBuf>) {
+/// A kind of frozen file whose messages the guard reads.
+enum Freeze {
+    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`) or a log (`*.log`, a file of
+    /// `-logfile`): every line.
+    Stream,
+    /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
+    /// ([`archive_messages`]).
+    Archive,
+}
+
+/// The files of `dir` below it that hold NCBI's messages, with their kinds.
+fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
-            standard_error_freezes(&path, out);
-        } else if name.ends_with(".err") || name.ends_with(".stderr") || name.contains("stderr") {
-            out.push(path);
+            message_freezes(&path, out);
+        } else if name.ends_with(".err")
+            || name.ends_with(".stderr")
+            || name.contains("stderr")
+            || name.ends_with(".log")
+        {
+            out.push((path, Freeze::Stream));
+        } else if name.ends_with(".out") || name.ends_with(".asn") || name.ends_with(".xml") {
+            out.push((path, Freeze::Archive));
         }
     }
 }
 
-// Every frozen standard error of NCBI's, in LOSAT's words (`losat_output_bytes`, as every
-// comparison maps it), names nothing of NCBI's C++ Toolkit but the texts of `NOT_YET_MAPPED`
-// and what NCBI's programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its
-// Toolkit fails here until the table holds LOSAT's words for it.
+/// The message strings of an archive: those of a text archive's `message "` (a doubled `"` is
+/// one; a line end inside is the archive's wrap) and of XML's `<Blast4-error_message>`.
+fn archive_messages(archive: &[u8]) -> Vec<Vec<u8>> {
+    let mut messages = Vec::new();
+    let mut rest = archive;
+    while let Some(at) = find(rest, ARCHIVE_MESSAGE) {
+        rest = &rest[at + ARCHIVE_MESSAGE.len()..];
+        let mut message = Vec::new();
+        let mut i = 0;
+        while i < rest.len() && !(rest[i] == b'"' && rest.get(i + 1) != Some(&b'"')) {
+            if rest[i] != b'\n' {
+                message.push(rest[i]);
+            }
+            i += if rest[i] == b'"' { 2 } else { 1 };
+        }
+        rest = &rest[i..];
+        messages.push(message);
+    }
+    let mut rest = archive;
+    while let Some(at) = find(rest, XML_MESSAGE_START) {
+        rest = &rest[at + XML_MESSAGE_START.len()..];
+        let end = find(rest, XML_MESSAGE_END).unwrap_or(rest.len());
+        messages.push(rest[..end].to_vec());
+        rest = &rest[end..];
+    }
+    messages
+}
+
+#[test]
+fn archive_messages_are_the_strings_of_message() {
+    let archive = b"  message \"Error: a \"\"b\"\" c\nd\" },\n<Blast4-error_message>x y</Blast4-error_message>";
+    assert_eq!(
+        archive_messages(archive),
+        [b"Error: a \"b\" cd".to_vec(), b"x y".to_vec()]
+    );
+}
+
+// Every frozen message of NCBI's (a standard error, a log, an archive's message strings), in
+// LOSAT's words (`losat_output_bytes`, as every comparison maps it), names nothing of NCBI's C++
+// Toolkit but the texts of `NOT_YET_MAPPED` (each name its own entry) and the lines that NCBI's
+// programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its Toolkit fails here
+// until the table holds LOSAT's words for it. That every writer applies the table is what the
+// rows of each program show (their comparisons map the freeze).
 #[test]
 fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut paths = Vec::new();
-    standard_error_freezes(&tests, &mut paths);
-    assert!(paths.len() > 1000, "{} frozen standard errors", paths.len());
+    let mut freezes = Vec::new();
+    message_freezes(&tests, &mut freezes);
+    let streams = freezes
+        .iter()
+        .filter(|(_, kind)| matches!(kind, Freeze::Stream))
+        .count();
+    assert!(streams > 1000, "{streams} frozen standard errors and logs");
     let mut held = vec![false; NOT_YET_MAPPED.len()];
     let mut offenders = Vec::new();
-    for path in paths {
+    for (path, kind) in freezes {
         let frozen = std::fs::read(&path).unwrap();
-        if !names_internals(&frozen) {
-            continue;
-        }
-        let losat = losat_output_bytes(&frozen);
-        for line in losat
-            .split(|&b| b == b'\n')
-            .filter(|line| names_internals(line))
-        {
-            let has = |entry: &str| contains(line, entry.as_bytes());
-            if let Some(k) = NOT_YET_MAPPED.iter().position(|entry| has(entry)) {
-                held[k] = true;
-            } else if !NCBI_ONLY.iter().any(|entry| has(entry)) {
-                let relative = path.strip_prefix(&tests).unwrap().display().to_string();
-                offenders.push(format!("{relative}: {}", String::from_utf8_lossy(line)));
+        let messages = match kind {
+            Freeze::Stream if names_internals(&frozen) => {
+                vec![losat_output_bytes(&frozen).into_owned()]
+            }
+            Freeze::Archive if contains(&frozen, b"message") => {
+                archive_messages(&losat_output_bytes(&frozen))
+            }
+            _ => continue,
+        };
+        for line in messages.iter().flat_map(|text| text.split(|&b| b == b'\n')) {
+            if NCBI_ONLY
+                .iter()
+                .any(|entry| contains(line, entry.as_bytes()))
+            {
+                continue;
+            }
+            for at in (0..line.len()).filter(|&at| names_internals_at(line, at)) {
+                if let Some(k) = not_yet_mapped_at(line, at) {
+                    held[k] = true;
+                } else {
+                    let relative = path.strip_prefix(&tests).unwrap().display().to_string();
+                    offenders.push(format!("{relative}: {}", String::from_utf8_lossy(line)));
+                    break;
+                }
             }
         }
     }
@@ -718,5 +838,11 @@ fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
     assert!(
         gone.is_empty(),
         "no frozen message holds {gone:?} any more: leave it out of NOT_YET_MAPPED"
+    );
+    assert_eq!(
+        NOT_YET_MAPPED.len(),
+        NOT_YET_MAPPED_LEN,
+        "NOT_YET_MAPPED only shrinks: lower NOT_YET_MAPPED_LEN with the texts mapped; a new text \
+         of NCBI's goes into wording::INTERNAL_NAMES"
     );
 }

@@ -153,9 +153,7 @@ pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
         {
             bytes.extend_from_slice(&exception.what());
         } else {
-            // In LOSAT's words as well (`crate::wording::losat_bytes`): an engine's error raised as
-            // text (blastx's Web search of an empty query list, `Empty CBlastQueryVector`).
-            bytes.extend_from_slice(&crate::wording::losat_bytes(cause.to_string().as_bytes()));
+            bytes.extend_from_slice(cause.to_string().as_bytes());
         }
     }
     bytes

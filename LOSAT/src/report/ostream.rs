@@ -1135,14 +1135,14 @@ impl Core {
     /// (`std::terminate`) and the text is not written (`tie`). Before a post on a report in a
     /// file NCBI's writes before it are made (`sync`): where one failed, NCBI's run ended there,
     /// without the post.
-    /// A failed `cerr` takes no text and flushes no tie (`Cerr`). The text is written in LOSAT's
-    /// words (`crate::wording::losat_text`: NCBI's texts that name NCBI's C++ Toolkit,
+    /// A failed `cerr` takes no text and flushes no tie (`Cerr`). NCBI's texts that name NCBI's C++
+    /// Toolkit are written in LOSAT's words (`crate::wording::internal_names_text`,
     /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     fn post(&mut self, text: &str) -> std::io::Result<()> {
         if text.is_empty() || self.cerr().failed() {
             return Ok(());
         }
-        let text = crate::wording::losat_text(text);
+        let text = crate::wording::internal_names_text(text);
         if self.tied_posts() {
             self.tie()?;
         } else {

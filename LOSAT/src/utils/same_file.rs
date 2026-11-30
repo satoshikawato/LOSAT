@@ -192,6 +192,20 @@ fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
     ))
 }
 
+/// The name of the file that opening `log_path` for writing creates (`create(true)`): the last
+/// name of its target through dangling symbolic links, `None` where the target exists or the path
+/// names no file ([`same_file_target`] of two missing paths compares that target).
+pub(crate) fn created_file_name(log_path: &Path) -> Option<std::ffi::OsString> {
+    if std::fs::metadata(log_path).is_ok() {
+        return None;
+    }
+    Some(
+        resolve_missing_target(log_path)?
+            .file_name()?
+            .to_os_string(),
+    )
+}
+
 /// Resolves a non-existent file path (possibly through dangling symlinks or a symlinked parent
 /// directory) to its canonical parent directory joined with the final file name, or `None` if the
 /// path ends in a directory component (`.`, `..`, or root) or exceeds the symlink hop limit.

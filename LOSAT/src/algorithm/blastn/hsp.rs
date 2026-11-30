@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::io::{self, Write};
+use std::io;
 use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -303,29 +303,23 @@ impl BlastnOutputFormat {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:762
 // A query of a batch that NCBI did not search has no alignment set (`num_hits` is
 // `None`), so its header has no count (local_blast.cpp:177-207).
-fn write_blastn_outfmt7_header<W: Write>(
+fn write_blastn_outfmt7_header<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
     subject_title: &[u8],
     num_hits: Option<usize>,
 ) -> io::Result<()> {
-    writeln!(writer, "# BLASTN {}", crate::wording::REPORT_VERSION)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-    // The title's bytes (`write_outfmt7_query_line`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
-    writer.write_all(b"# Database: ")?;
-    writer.write_all(subject_title)?;
-    writer.write_all(b"\n")?;
-    let Some(num_hits) = num_hits else {
-        return Ok(());
-    };
-    if num_hits > 0 {
-        writeln!(
-            writer,
-            "# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score"
-        )?;
-    }
-    writeln!(writer, "# {num_hits} hits found")
+    crate::report::outfmt6::write_outfmt7_header(
+        writer,
+        &format_args!("BLASTN {}", crate::wording::REPORT_VERSION),
+        None,
+        query_title,
+        Some(crate::report::tabular::HeaderTarget::Database(
+            subject_title,
+        )),
+        &crate::report::tabular::STD_FIELDS,
+        num_hits,
+    )
 }
 
 pub(crate) fn blastn_hsp_count(hit_list: Option<&BlastnHitList>) -> usize {
@@ -1097,7 +1091,7 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:828-832
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_query_rows<W: Write>(
+pub(crate) fn write_query_rows<W: crate::report::ostream::ReportWrite>(
     writer: &mut W,
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
@@ -1149,10 +1143,10 @@ pub(crate) fn write_query_rows<W: Write>(
                 let query_id = query_ids
                     .get(hsp.q_idx as usize)
                     .map_or(&b"unknown"[..], |id| id.as_ref());
-                if let Some((written, stop)) =
+                if let Some((mut written, stop)) =
                     rows.default_stop(query_id, failure, hsp.s_idx as usize)
                 {
-                    writer.write_all(&written)?;
+                    written.write_to(writer)?;
                     return Ok(Some(stop));
                 }
                 if let Some(probe) = probe.as_mut() {
@@ -1182,8 +1176,10 @@ pub(crate) fn write_query_rows<W: Write>(
         let query_id = query_ids
             .get(first.q_idx as usize)
             .map_or(&b"unknown"[..], |id| id.as_ref());
-        if let Some((written, stop)) = rows.default_stop(query_id, failure, first.s_idx as usize) {
-            writer.write_all(&written)?;
+        if let Some((mut written, stop)) =
+            rows.default_stop(query_id, failure, first.s_idx as usize)
+        {
+            written.write_to(writer)?;
             return Ok(Some(stop));
         }
         rows.found(first.s_idx as usize);
@@ -1203,7 +1199,7 @@ pub(crate) fn write_query_rows<W: Write>(
 
 /// outfmt 7's header lines of query `q_idx` (nothing for outfmt 6), the first lines of
 /// `write_query_rows`.
-pub(crate) fn write_query_header<W: Write>(
+pub(crate) fn write_query_header<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
@@ -1231,7 +1227,7 @@ pub(crate) fn write_query_header<W: Write>(
 /// One row per HSP of `hsps` (`write_query_rows`' rows of one HSP list, or a run of them).
 /// `hsp_index` counts the rows written so far (the format observer's HSP index).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_hsp_rows<W: Write>(
+pub(crate) fn write_hsp_rows<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     hsps: &[BlastnHsp],
     query_ids: &[Arc<[u8]>],
@@ -1341,7 +1337,7 @@ pub(crate) fn write_tabular_epilog<W: crate::report::ostream::ReportWrite + ?Siz
     // The count is that of every query the search's reports formatted (`epilog`).
     if let (BlastnOutputFormat::TabularWithComments, Some(num_queries)) = (output_format, epilog) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1324
-        writeln!(writer, "# BLAST processed {} queries", num_queries)?;
+        crate::report::outfmt6::write_outfmt7_epilog(writer, num_queries)?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }

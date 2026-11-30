@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 
 use crate::ncbi_str::truncate_spaces;
+use crate::report::ostream::ReportWrite;
+use crate::report::tabular::{HeaderTarget, TabularField};
 
 // =============================================================================
 // NCBI Output Format Types
@@ -320,14 +322,37 @@ fn write_nan<W: Write + ?Sized>(writer: &mut W, value: f64, width: usize) -> io:
     write!(writer, "{text:>width$}")
 }
 
+/// One insertion of NCBI's (`ReportWrite::insertion`) of the text that `write` formats, however
+/// many writes it makes: NCBI formats a number (`num_put`) or a score string (`GetScoreString`,
+/// `NStr::DoubleToString`) whole before it inserts it, where Rust's formatting writes a float or a
+/// negative integer in pieces.
+#[inline]
+pub(crate) fn insert_written<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    write: impl Fn(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut text = [0u8; 64];
+    let mut cursor = io::Cursor::new(&mut text[..]);
+    if write(&mut cursor).is_ok() {
+        let len = cursor.position() as usize;
+        return writer.insertion(&text[..len]);
+    }
+    // Longer than the stack's text (an E-value of `%.0f` above 1e63).
+    let mut text = Vec::new();
+    write(&mut text)?;
+    writer.insertion(&text)
+}
+
 /// The twelve fields of a default tabular row (`qaccver saccver pident length mismatch gapopen
 /// qstart qend sstart send evalue bitscore`) with the query and subject IDs as bytes, written as
-/// they are (NCBI writes the IDs that it takes from the titles without converting them).
+/// they are (NCBI writes the IDs that it takes from the titles without converting them). Each
+/// field, each delimiter and the closing `"\n"` is one insertion of NCBI's (`Print`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:214-217
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:252-255
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 #[allow(clippy::too_many_arguments)]
-pub fn write_hit_fields_bytes<W: Write + ?Sized>(
+pub fn write_hit_fields_bytes<W: ReportWrite + ?Sized>(
     writer: &mut W,
     query_id: &[u8],
     subject_id: &[u8],
@@ -344,62 +369,142 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     bit_score: f64,
     config: &OutputConfig,
 ) -> io::Result<()> {
-    let delim = config.delimiter;
-    writer.write_all(query_id)?;
-    write!(writer, "{}", delim)?;
-    writer.write_all(subject_id)?;
+    let mut delim = [0u8; 4];
+    let delim = config.delimiter.encode_utf8(&mut delim).as_bytes();
+    writer.insertion(query_id)?;
+    writer.insertion(delim)?;
+    writer.insertion(subject_id)?;
+    writer.insertion(delim)?;
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:437-441
-    let identity_fmt = if config.ncbi_evalue_format {
-        format_percent_identity_ncbi(num_ident, length, config.identity_decimals)
+    let identity = if config.ncbi_evalue_format {
+        percent_identity_ncbi(num_ident, length)
     } else {
-        format!("{:.prec$}", identity, prec = config.identity_decimals)
+        identity
     };
-    write!(writer, "{}{}", delim, identity_fmt)?;
-    write!(writer, "{}{}", delim, length)?;
-    write!(writer, "{}{}", delim, mismatch)?;
-    write!(writer, "{}{}", delim, gapopen)?;
-    write!(writer, "{}{}", delim, q_start)?;
-    write!(writer, "{}{}", delim, q_end)?;
-    write!(writer, "{}{}", delim, s_start)?;
-    write!(writer, "{}{}", delim, s_end)?;
-    write!(writer, "{}", delim)?;
-    if config.ncbi_evalue_format {
-        write_evalue_ncbi_tabular(writer, e_value)?;
-    } else if e_value == 0.0 {
-        write!(writer, "0.0")?;
-    } else if e_value < 0.001 {
-        write!(writer, "{:.2e}", e_value)?;
-    } else {
-        write!(writer, "{:.6}", e_value)?;
+    insert_written(writer, |w| {
+        write!(w, "{:.prec$}", identity, prec = config.identity_decimals)
+    })?;
+    for value in [length as i64, mismatch, gapopen as i64] {
+        writer.insertion(delim)?;
+        insert_written(writer, |w| write!(w, "{value}"))?;
     }
-    write!(writer, "{}", delim)?;
-    if config.ncbi_evalue_format {
-        write_bitscore_ncbi(writer, bit_score)?;
-    } else {
-        write!(
-            writer,
-            "{:.prec$}",
-            bit_score,
-            prec = config.bit_score_decimals
-        )?;
+    for value in [q_start, q_end, s_start, s_end] {
+        writer.insertion(delim)?;
+        insert_written(writer, |w| write!(w, "{value}"))?;
     }
-    writeln!(writer)
+    writer.insertion(delim)?;
+    insert_written(writer, |w| {
+        if config.ncbi_evalue_format {
+            write_evalue_ncbi_tabular(w, e_value)
+        } else if e_value == 0.0 {
+            write!(w, "0.0")
+        } else if e_value < 0.001 {
+            write!(w, "{:.2e}", e_value)
+        } else {
+            write!(w, "{:.6}", e_value)
+        }
+    })?;
+    writer.insertion(delim)?;
+    insert_written(writer, |w| {
+        if config.ncbi_evalue_format {
+            write_bitscore_ncbi(w, bit_score)
+        } else {
+            write!(w, "{:.prec$}", bit_score, prec = config.bit_score_decimals)
+        }
+    })?;
+    writer.insertion(b"\n")
+}
+
+/// outfmt 7's lines before a query's rows (`PrintHeader`), each operand of NCBI's one insertion:
+/// `# ` and the program and version (`program_version`, one string), psiblast's round
+/// (`iteration`), the query's title (`AcknowledgeBlastQuery`: its bytes as they are, the ID of a
+/// local query not shown, the spaces at its ends cut), then the database's name or `-subject`'s
+/// text (`target`; `None`: only the query line's newline, as blastp's report without either), and
+/// where the alignment set is known (`num_hits`) the names of `fields` (if there are hits) and the
+/// count.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1320
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:714-743
+pub fn write_outfmt7_header<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    program_version: &dyn std::fmt::Display,
+    iteration: Option<u32>,
+    query_title: &[u8],
+    target: Option<HeaderTarget<'_>>,
+    fields: &[TabularField],
+    num_hits: Option<usize>,
+) -> io::Result<()> {
+    writer.insertion(b"# ")?;
+    insert_written(writer, |w| write!(w, "{program_version}"))?;
+    writer.insertion(b"\n")?;
+    if let Some(iteration) = iteration {
+        writer.insertion(b"# Iteration: ")?;
+        insert_written(writer, |w| write!(w, "{iteration}"))?;
+        writer.insertion(b"\n")?;
+    }
+    write_outfmt7_query_line(writer, query_title)?;
+    match target {
+        Some(HeaderTarget::Database(database)) => {
+            writer.insertion(b"\n# Database: ")?;
+            writer.insertion(database)?;
+            writer.insertion(b"\n")?;
+        }
+        Some(HeaderTarget::Subject(text)) => {
+            writer.insertion(b"\n")?;
+            writer.insertion(b"# ")?;
+            writer.insertion(b"Subject")?;
+            writer.insertion(b": ")?;
+            writer.insertion(truncate_spaces(text))?;
+            writer.insertion(b"\n")?;
+        }
+        None => writer.insertion(b"\n")?,
+    }
+    let Some(num_hits) = num_hits else {
+        return Ok(());
+    };
+    if num_hits > 0 {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1111-1238
+        writer.insertion(b"# Fields: ")?;
+        for (i, field) in fields.iter().enumerate() {
+            if i > 0 {
+                writer.insertion(b", ")?;
+            }
+            writer.insertion(field.header_name().as_bytes())?;
+        }
+        writer.insertion(b"\n")?;
+    }
+    writer.insertion(b"# ")?;
+    insert_written(writer, |w| write!(w, "{num_hits}"))?;
+    writer.insertion(b" hits found")?;
+    writer.insertion(b"\n")
 }
 
 /// The `# Query: ` line of the outfmt 7 header of a query with the title `query_title`
-/// (the bytes as they are; the ID of a local query is not shown).
+/// (the bytes as they are; the ID of a local query is not shown): `# `, `Query`, `: ` and the
+/// title, each one insertion, without the newline, which starts the next line's insertion.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:725-743
-/// The line ends with the `\n` that `x_PrintQueryAndDbNames` writes before `# Database:`
-/// (tabular.cpp:1310-1311).
-pub fn write_outfmt7_query_line<W: Write + ?Sized>(
+pub fn write_outfmt7_query_line<W: ReportWrite + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
 ) -> io::Result<()> {
-    writer.write_all(b"# Query: ")?;
-    writer.write_all(truncate_spaces(query_title))?;
-    writer.write_all(b"\n")
+    writer.insertion(b"# ")?;
+    writer.insertion(b"Query")?;
+    writer.insertion(b": ")?;
+    writer.insertion(truncate_spaces(query_title))
+}
+
+/// outfmt 7's last line (`PrintNumProcessed`): three insertions.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
+pub fn write_outfmt7_epilog<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    num_queries: usize,
+) -> io::Result<()> {
+    writer.insertion(b"# BLAST processed ")?;
+    insert_written(writer, |w| write!(w, "{num_queries}"))?;
+    writer.insertion(b" queries\n")
 }
 
 // =============================================================================

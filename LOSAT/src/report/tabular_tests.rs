@@ -365,7 +365,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             ops: &[],
             qcovhsp: 100,
         };
-        let mut out = Vec::new();
+        let mut out = CutBuffer::default();
         let stop = writer.row(
             &mut out,
             &mut TabularRows::default(),
@@ -375,7 +375,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             &hsp,
         );
         assert_eq!(stop, None);
-        String::from_utf8(out).unwrap()
+        String::from_utf8(out.bytes).unwrap()
     };
     let two = TabularTaxonomy {
         taxid: 9606,
@@ -568,7 +568,7 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
             ops: &[],
             qcovhsp: 100,
         };
-        let mut out = Vec::new();
+        let mut out = CutBuffer::default();
         let stop = writer.row(
             &mut out,
             &mut TabularRows::default(),
@@ -578,7 +578,7 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
             &hsp,
         );
         assert_eq!(stop, None);
-        String::from_utf8(out).unwrap()
+        String::from_utf8(out.bytes).unwrap()
     };
     let frames = spec(ReportFormat::Tabular, "qseqid frames sframe");
     assert_eq!(row(&frames, 3, None), "q\t0/0\t0\n");
@@ -666,7 +666,7 @@ fn id_columns_are_the_subject_s_own() {
         ops: &[],
         qcovhsp: 100,
     };
-    let mut out = Vec::new();
+    let mut out = CutBuffer::default();
     let stop = TabularWriter::new(
         &spec,
         crate::blastinput::app::Program::Blastp,
@@ -683,7 +683,7 @@ fn id_columns_are_the_subject_s_own() {
     );
     assert_eq!(stop, None);
     assert_eq!(
-        String::from_utf8(out).unwrap(),
+        String::from_utf8(out.bytes).unwrap(),
         "q1\tq1\tq1\tgb|AE000111.1|\tAE000111\tAE000111.1\t42\tfirst title\tfirst title<>N/A\n"
     );
 }
@@ -726,7 +726,7 @@ fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
         None,
     );
     let mut rows = TabularRows::default();
-    let mut out = Vec::new();
+    let mut out = CutBuffer::default();
     for subject in subjects {
         // The kept subject of a failed row: the last found one, by its index.
         let kept = rows
@@ -740,11 +740,12 @@ fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
             kept.filter(|_| writer.fails(subject)),
             &hsp,
         ) {
-            out.extend_from_slice(format!("<stop {}>", stop.subject).as_bytes());
+            out.bytes
+                .extend_from_slice(format!("<stop {}>", stop.subject).as_bytes());
             break;
         }
     }
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out.bytes).unwrap()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-875 and 1374-1378 (the catch of `SetFields` and `SetSubjectId` of `list`):
@@ -859,9 +860,9 @@ fn default_rows_stop_at_saccver() {
         subject_id: true,
         ..LookupFailure::default()
     };
-    assert_eq!(rows.default_stop(b"q1", None, 0), None);
+    assert!(rows.default_stop(b"q1", None, 0).is_none());
     let (written, stop) = rows.default_stop(b"q1", Some(failed), 3).unwrap();
-    assert_eq!(written, b"q1\t");
+    assert_eq!(written.bytes, b"q1\t");
     assert_eq!(stop.subject, 3);
     assert_eq!(stop.reason, FAILED_LOOKUP_NULL_POINTER);
     assert!(rows
@@ -869,10 +870,9 @@ fn default_rows_stop_at_saccver() {
         .is_some());
     rows.found(0);
     assert!(rows.default_stop(b"q1", Some(failed), 3).is_some());
-    assert_eq!(
-        rows.default_stop(b"q1", Some(LookupFailure::thrown()), 4),
-        None
-    );
+    assert!(rows
+        .default_stop(b"q1", Some(LookupFailure::thrown()), 4)
+        .is_none());
 }
 
 // The end of the run at a stop: the bytes before it, flushed (`ncbi_flush` and `flush`), the
@@ -906,9 +906,11 @@ fn row_stop_end_writes_the_bytes_before_and_refuses() {
         flushed: false,
     };
     let mut ended = false;
+    let mut written = CutBuffer::default();
+    written.insertion(b"q1\t");
     let error = row_stop_end(
         &mut out,
-        b"q1\t",
+        &mut written,
         RowStop {
             subject: 1,
             reason: FAILED_LOOKUP_NULL_POINTER,
@@ -1457,9 +1459,9 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         None,
     );
     let mut rows = TabularRows::default();
-    let mut buf = Vec::new();
+    let mut buf = CutBuffer::default();
     let stop = writer.row(&mut buf, &mut rows, &query, &subject, None, &hsp);
-    assert_eq!(buf, b"q1\tAAA00001;");
+    assert_eq!(buf.bytes, b"q1\tAAA00001;");
     assert_eq!(
         stop,
         Some(RowStop {
@@ -1471,7 +1473,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
     let mut out = Vec::new();
     let error = row_stop_end(
         &mut out,
-        &buf,
+        &mut buf,
         stop.unwrap(),
         failed_database_subject(1, None, None, true),
         "BLASTP",
@@ -1930,16 +1932,16 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         qcovhsp: 10,
     };
     let mut rows = TabularRows::default();
-    let mut buf = Vec::new();
-    let mut write_row = |out: &mut Vec<u8>, hsp: &TabularHsp<'_>| {
+    let mut buf = CutBuffer::default();
+    let mut write_row = |out: &mut CutBuffer, hsp: &TabularHsp<'_>| {
         writer.row(out, &mut rows, &query, &empty_subject, None, hsp)
     };
     assert!(write_row(&mut buf, &hsp).is_none());
-    let first_row = buf.clone();
+    let first_row = buf.bytes.clone();
     assert_eq!(first_row, b"q1\t1\t1\n");
     hsp.s_frame = -1;
     let stop = write_row(&mut buf, &hsp).unwrap();
-    assert_eq!(buf, first_row);
+    assert_eq!(buf.bytes, first_row);
     assert!(stop.reason.contains("null pointer exception"), "{stop:?}");
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));

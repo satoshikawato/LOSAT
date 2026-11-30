@@ -313,7 +313,7 @@ fn tabular_row(set: &DeflineSet, protein: bool) -> Option<Vec<String>> {
         ops: &[],
         qcovhsp: 100,
     };
-    let mut out = Vec::new();
+    let mut out = crate::report::ostream::CutBuffer::default();
     let stop = TabularWriter::new(
         &spec,
         crate::blastinput::app::Program::Blastp,
@@ -329,7 +329,7 @@ fn tabular_row(set: &DeflineSet, protein: bool) -> Option<Vec<String>> {
         &hsp,
     );
     assert_eq!(stop, None);
-    let row = text(out.strip_suffix(b"\n").expect("one row"));
+    let row = text(out.bytes.strip_suffix(b"\n").expect("one row"));
     Some(row.split('\t').map(str::to_string).collect())
 }
 

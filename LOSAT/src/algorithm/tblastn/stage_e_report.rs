@@ -1165,24 +1165,21 @@ fn write_tabular(
             .map(|list| list.hsps.hsps.len())
             .sum();
         if comments {
-            writeln!(writer, "# {program} {}", crate::wording::REPORT_VERSION)?;
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-            // The title's bytes (`write_outfmt7_query_line`).
-            crate::report::outfmt6::write_outfmt7_query_line(writer, &query.query_line())?;
-            writer.write_all(b"# Database: ")?;
-            writer.write_all(&shown.name())?;
-            writer.write_all(b"\n")?;
-            if hit_count > 0 {
-                writeln!(writer, "# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score")?;
-            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,204-208:
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1266-1338:
             // Writes the hit-count comment line to `m_Ostream` only when an alignment set exists.
             // A skipped search has a null alignment set, so the count line
             // is omitted. An ordinary searched no-hit query retains it.
-            if !search_skipped {
-                writeln!(writer, "# {hit_count} hits found")?;
-            }
+            let name = shown.name();
+            crate::report::outfmt6::write_outfmt7_header(
+                writer,
+                &format_args!("{program} {}", crate::wording::REPORT_VERSION),
+                None,
+                &query.query_line(),
+                Some(crate::report::tabular::HeaderTarget::Database(&name)),
+                &crate::report::tabular::STD_FIELDS,
+                (!search_skipped).then_some(hit_count),
+            )?;
         }
         // The query's formatter is new: its rows keep no subject before the first one that
         // loads it (`TabularRows`).
@@ -1220,10 +1217,11 @@ fn write_tabular(
                     ));
                 }
                 // A row where NCBI has no result ends the run after the bytes before its stop.
-                if let Some((written, stop)) = rows.default_stop(query.shown_id(), failure, oid) {
+                if let Some((mut written, stop)) = rows.default_stop(query.shown_id(), failure, oid)
+                {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &written,
+                        &mut written,
                         stop,
                         stopped_subject(shown, subject_records, stop.subject),
                         "TBLASTN",
@@ -1308,31 +1306,37 @@ fn write_tabular(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-497
                 // The query ID is the first word of its title, or its local ID without a title
                 // (`FastaRecord::shown_id`); the subject's is `tabular_subject_ids`'s. Both are
-                // written as bytes.
-                writer.write_all(query.shown_id())?;
-                writer.write_all(b"\t")?;
+                // written as bytes. Each field, each delimiter and the newline is one insertion
+                // of NCBI's (`Print`, tabular.cpp:1100-1108).
+                writer.insertion(query.shown_id())?;
+                writer.insertion(b"\t")?;
                 // A failed lookup's row stopped before its subject id (`default_stop`).
                 rows.found(oid);
-                writer.write_all(crate::algorithm::common::tabular::printed_id(
+                writer.insertion(crate::algorithm::common::tabular::printed_id(
                     subject_ids,
                     oid,
                 ))?;
-                writeln!(
-                    writer,
-                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    percent,
-                    counts.length,
-                    payload.report_mismatches,
-                    counts.gap_opens,
-                    q_start,
-                    q_end,
-                    s_start,
-                    s_end,
-                    evalue,
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:986-993:
-                    // kBitScoreFormat is "%4.1lf", retaining width for scores below ten.
-                    bits,
-                )?;
+                writer.insertion(b"\t")?;
+                writer.insertion(percent.as_bytes())?;
+                for value in [
+                    &counts.length as &dyn std::fmt::Display,
+                    &payload.report_mismatches,
+                    &counts.gap_opens,
+                    &q_start,
+                    &q_end,
+                    &s_start,
+                    &s_end,
+                ] {
+                    writer.insertion(b"\t")?;
+                    crate::report::outfmt6::insert_written(writer, |w| write!(w, "{value}"))?;
+                }
+                writer.insertion(b"\t")?;
+                writer.insertion(evalue.as_bytes())?;
+                writer.insertion(b"\t")?;
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:986-993:
+                // kBitScoreFormat is "%4.1lf", retaining width for scores below ten.
+                writer.insertion(bits.as_bytes())?;
+                writer.insertion(b"\n")?;
                 if let Some(probe) = probe.as_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);
@@ -1347,7 +1351,7 @@ fn write_tabular(
     // A search that stops at a query batch (`Empty CBlastQueryVector` with `-query_loc`)
     // writes no epilog.
     if comments && ranges.epilog {
-        writeln!(writer, "# BLAST processed {} queries", query_records.len())?;
+        crate::report::outfmt6::write_outfmt7_epilog(writer, query_records.len())?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }

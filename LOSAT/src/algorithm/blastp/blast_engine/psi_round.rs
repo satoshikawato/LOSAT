@@ -2256,9 +2256,11 @@ fn write_round_epilogs(
                 continue;
             }
             7 => {
-                // The default outfmt 7 (`write_blastp_tabular_hit_lists`' epilog).
-                let mut writer = format.sink.open()?;
-                writeln!(writer, "# BLAST processed {rounds} queries")?;
+                // The default outfmt 7 (`write_blastp_tabular_hit_lists`' epilog), flushed by its
+                // formatter's destructor.
+                let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
+                crate::report::outfmt6::write_outfmt7_epilog(&mut writer, rounds)?;
+                crate::report::ostream::ReportWrite::ncbi_flush(&mut writer)?;
                 writer.flush()?;
                 continue;
             }

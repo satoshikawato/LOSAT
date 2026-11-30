@@ -48,6 +48,7 @@
 //! windows hold at most `CHUNK` x `WINDOW_CHUNKS` x threads rows formatted (~13 MB at 16
 //! threads for rows of ~100 bytes).
 
+use crate::report::ostream::CutBuffer;
 use std::io;
 use std::sync::{Arc, OnceLock};
 
@@ -154,12 +155,13 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
             let buffers = format_rows(pool, window, query_ids, subject_ids, &config)?;
             for (rows, buffer) in window.chunks(CHUNK).zip(buffers) {
                 let reads = if marks {
-                    first_rows(rows, &buffer, &mut previous)
+                    first_rows(rows, &buffer.bytes, &mut previous)
                 } else {
                     Vec::new()
                 };
                 crate::report::query_warnings::write_marked(
-                    &buffer,
+                    &buffer.bytes,
+                    &buffer.cuts,
                     &reads,
                     q_idx,
                     &mut *writer,
@@ -172,11 +174,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // The same last line as `report::write_tabular`.
     if let (true, Some(queries_before)) = (comments, epilog) {
-        writeln!(
-            writer,
-            "# BLAST processed {} queries",
-            queries_before + query_titles.len()
-        )?;
+        crate::report::outfmt6::write_outfmt7_epilog(writer, queries_before + query_titles.len())?;
         writer.ncbi_flush()?;
     }
     Ok(())
@@ -188,8 +186,13 @@ fn format_chunk(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<u8>> {
-    let mut buffer = Vec::with_capacity(rows.len() * 96);
+) -> io::Result<CutBuffer> {
+    // The rows' bytes and the end of each of NCBI's insertions in them (`Print`: 24 a row).
+    let mut buffer = CutBuffer {
+        bytes: Vec::with_capacity(rows.len() * 96),
+        ..CutBuffer::default()
+    };
+    buffer.cuts.reserve(rows.len() * 24);
     for hsp in rows {
         report::write_tabular_row(&mut buffer, hsp, query_ids, subject_ids, config)?;
     }
@@ -389,7 +392,7 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     pool.install(|| {
         window
             .par_chunks(CHUNK)
@@ -409,7 +412,7 @@ fn format_rows(
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
-) -> io::Result<Vec<Vec<u8>>> {
+) -> io::Result<Vec<CutBuffer>> {
     window
         .chunks(CHUNK)
         .map(|rows| format_chunk(rows, query_ids, subject_ids, config))

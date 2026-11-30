@@ -794,6 +794,10 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         Ok(self.output.writer().put(byte)?)
     }
 
+    fn write_cuts(&mut self, buffer: &mut crate::report::ostream::CutBuffer) -> anyhow::Result<()> {
+        Ok(buffer.write_to(self.output.writer())?)
+    }
+
     fn flush(&mut self) -> anyhow::Result<()> {
         Ok(self.output.writer().ncbi_flush()?)
     }

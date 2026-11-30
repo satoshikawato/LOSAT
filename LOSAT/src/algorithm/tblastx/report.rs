@@ -2,7 +2,7 @@
 //! (outfmt 0, the hit records, and the identity counts of outfmt 6 and 7), the per-query
 //! blocks of outfmt 7, and the data of the pairwise report.
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -1134,29 +1134,21 @@ pub(crate) fn shift_to_records(
 /// The block header of one query in outfmt 7: the program, the query, the subjects, and,
 /// for a searched query (`num_hits` is `Some`), the fields when there are hits and the
 /// count of HSPs.
-pub(crate) fn write_outfmt7_query_header<W: Write>(
+pub(crate) fn write_outfmt7_query_header<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
     database: &[u8],
     num_hits: Option<usize>,
 ) -> io::Result<()> {
-    writeln!(writer, "# TBLASTX {}", crate::wording::REPORT_VERSION)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-    // The title's bytes (`write_outfmt7_query_line`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
-    writer.write_all(b"# Database: ")?;
-    writer.write_all(database)?;
-    writer.write_all(b"\n")?;
-    let Some(num_hits) = num_hits else {
-        return Ok(());
-    };
-    if num_hits > 0 {
-        writeln!(
-            writer,
-            "# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score"
-        )?;
-    }
-    writeln!(writer, "# {num_hits} hits found")
+    crate::report::outfmt6::write_outfmt7_header(
+        writer,
+        &format_args!("TBLASTX {}", crate::wording::REPORT_VERSION),
+        None,
+        query_title,
+        Some(crate::report::tabular::HeaderTarget::Database(database)),
+        &crate::report::tabular::STD_FIELDS,
+        num_hits,
+    )
 }
 
 /// Writes the outfmt 6 or 7 rows of the final hit list (in its order); outfmt 7 adds the
@@ -1222,7 +1214,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 .get(hsp.hit.q_idx as usize)
                 .map_or(&b""[..], |id| id.as_ref());
             // A row where NCBI has no result: the bytes before its stop.
-            if let Some((written, stop)) = rows.default_stop(
+            if let Some((mut written, stop)) = rows.default_stop(
                 query_id,
                 crate::algorithm::common::tabular::default_failure(
                     subject_ids,
@@ -1231,7 +1223,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 ),
                 hsp.hit.s_idx as usize,
             ) {
-                writer.write_all(&written)?;
+                written.write_to(writer)?;
                 return Ok(Some(stop));
             }
             // One printed row is one HSP; the probe marks it without changing it.
@@ -1263,11 +1255,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
     if let (true, Some(queries_before)) = (comments, epilog) {
-        writeln!(
-            writer,
-            "# BLAST processed {} queries",
-            queries_before + query_titles.len()
-        )?;
+        crate::report::outfmt6::write_outfmt7_epilog(writer, queries_before + query_titles.len())?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }
@@ -1275,7 +1263,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
 }
 
 /// The outfmt 6 / 7 row of one HSP (`write_tabular`).
-pub(crate) fn write_tabular_row<W: Write>(
+pub(crate) fn write_tabular_row<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],

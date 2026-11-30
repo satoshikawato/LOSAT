@@ -2954,7 +2954,7 @@ fn write_tblastx_outputs(
                             // its stop.
                             return Err(crate::report::tabular::row_stop_end(
                                 &mut writer,
-                                &[],
+                                &mut crate::report::ostream::CutBuffer::default(),
                                 stop,
                                 stopped_subject(run, stop.subject),
                                 run.args.app().name(),

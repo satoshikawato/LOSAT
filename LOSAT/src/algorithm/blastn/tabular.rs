@@ -133,7 +133,8 @@ pub(crate) fn write_blastn_tabular(
         }
         Ok(())
     };
-    let mut buf: Vec<u8> = Vec::new();
+    // A query's header or one row, with the ends of NCBI's insertions in it (`CutBuffer`).
+    let mut buf = crate::report::ostream::CutBuffer::default();
     let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     let mut hsp_index: HspIndex = 0;
@@ -155,7 +156,6 @@ pub(crate) fn write_blastn_tabular(
                 .map_or(&b"unknown"[..], |id| id.as_ref()),
             query_length,
         );
-        buf.clear();
         // A query of a batch that NCBI did not search has no count (`write_query_header`).
         table.query_header(
             &mut buf,
@@ -171,8 +171,7 @@ pub(crate) fn write_blastn_tabular(
         // them: inserted here as they are made, standard output's writes are NCBI's
         // (`report::ostream`; a query's rows inserted at once would be one write of their whole
         // blocks where NCBI writes each block as it fills).
-        writer.write_all(&buf)?;
-        buf.clear();
+        buf.write_to(writer)?;
         let Some(hit_list) = hit_list else {
             // `~CBlastTabularInfo` of the query's report flushes the stream.
             writer.ncbi_flush()?;
@@ -345,7 +344,7 @@ pub(crate) fn write_blastn_tabular(
                 {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &buf,
+                        &mut buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
                         tab.app.name(),
@@ -361,8 +360,7 @@ pub(crate) fn write_blastn_tabular(
                     writer.flush()?;
                     probe.begin(hsp_index);
                 }
-                writer.write_all(&buf)?;
-                buf.clear();
+                buf.write_to(writer)?;
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);

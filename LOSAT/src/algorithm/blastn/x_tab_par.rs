@@ -52,6 +52,7 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::api::local_blast::FormatProbe;
+use crate::report::ostream::CutBuffer;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::OutputConfig;
 use crate::utils::threading::SearchPool;
@@ -79,6 +80,10 @@ const ROW_BYTES: usize = 72;
 
 /// Bytes of outfmt 7's header lines besides the two titles.
 const HEADER_BYTES: usize = 320;
+
+/// NCBI's insertions of a row (`write_hit_fields_bytes`: twelve fields, eleven delimiters and the
+/// newline), the cuts of its buffer (`CutBuffer`).
+const CUTS_PER_ROW: usize = 24;
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_BNTABPAR is a strict-set switch: on unless
 // it is `0`). It chooses between two LOSAT code paths with the same result.
@@ -283,11 +288,18 @@ fn write_on_pool<W: crate::report::ostream::ReportWrite>(
                 .is_some_and(|warnings| warnings.reads_with_texts(q_idx))
         })
         .collect();
-    let format = |piece: &Piece| -> io::Result<(Vec<u8>, Vec<(usize, u32)>)> {
+    let format = |piece: &Piece| -> io::Result<(CutBuffer, Vec<(usize, u32)>)> {
         let mut reads = Vec::new();
         let hit_list = hit_lists[piece.q_idx].as_ref();
         let title = query_titles.get(piece.q_idx).map_or(0, |title| title.len());
-        let mut buffer = Vec::with_capacity(piece.bytes + if piece.header { title } else { 0 });
+        // The piece's bytes and the end of each of NCBI's insertions in them (`Print`: each field,
+        // delimiter and newline of a row; the header's operands), which the calling thread inserts
+        // as the serial writer does (`write_marked`).
+        let mut buffer = CutBuffer {
+            bytes: Vec::with_capacity(piece.bytes + if piece.header { title } else { 0 }),
+            ..CutBuffer::default()
+        };
+        buffer.cuts.reserve(piece.rows * CUTS_PER_ROW);
         if piece.header {
             write_query_header(
                 &mut buffer,
@@ -307,7 +319,7 @@ fn write_on_pool<W: crate::report::ostream::ReportWrite>(
             let hsps = &lists[list].hsps;
             let take = (hsps.len() - hsp).min(rows);
             if hsp == 0 && take > 0 && marked[piece.q_idx] {
-                reads.push((buffer.len(), lists[list].oid));
+                reads.push((buffer.bytes.len(), lists[list].oid));
             }
             write_hsp_rows(
                 &mut buffer,
@@ -355,7 +367,8 @@ fn write_on_pool<W: crate::report::ostream::ReportWrite>(
             }
             let (buffer, reads) = buffer?;
             crate::report::query_warnings::write_marked(
-                &buffer,
+                &buffer.bytes,
+                &buffer.cuts,
                 &reads,
                 piece.q_idx,
                 &mut *writer,

@@ -16,9 +16,10 @@ use std::io::{self, Write};
 use crate::blastinput::app::{FormatChoice, ReportFormat};
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::report::ostream::{CutBuffer, ReportWrite};
 use crate::report::outfmt6::{
     format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
-    write_outfmt7_query_line,
+    write_outfmt7_epilog, write_outfmt7_header,
 };
 use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
 
@@ -1230,14 +1231,14 @@ pub struct RowStop {
 /// (PD-LOSAT-NCBI-DEFECTS rule 3), so the output is NCBI's up to them.
 pub fn row_stop_end(
     writer: &mut dyn crate::report::ostream::ReportWrite,
-    written: &[u8],
+    written: &mut CutBuffer,
     stop: RowStop,
     describe: String,
     program: &str,
     end_reads: impl FnOnce(),
 ) -> anyhow::Error {
-    if let Err(error) = writer
-        .write_all(written)
+    if let Err(error) = written
+        .write_to(writer)
         .and_then(|()| writer.ncbi_flush())
         .and_then(|()| writer.flush())
     {
@@ -1852,8 +1853,9 @@ pub struct TabularRows {
     /// `TabularSubject::index` of the subject of the last row that found its subject.
     last_found: Option<usize>,
     /// `sallseqid`, `sallgi`, `sallacc` as the rows whose lookup failed since the last row that
-    /// found its subject printed them; `None`: that row's own (its subject's ids).
-    failed_ids: Option<[Vec<u8>; 3]>,
+    /// found its subject printed them, each list's ids (`m_SubjectIds`); `None`: that row's own
+    /// (its subject's ids).
+    failed_ids: Option<[Vec<Vec<u8>>; 3]>,
     /// Whether a row since that one emptied `m_SubjectId` (`FailedStage::SubjectId`), which a
     /// row whose load throws (`FailedStage::Bioseq`) then prints as it is.
     subject_id_emptied: bool,
@@ -1896,11 +1898,15 @@ impl TabularRows {
         query_id: &[u8],
         failure: Option<LookupFailure>,
         subject: usize,
-    ) -> Option<(Vec<u8>, RowStop)> {
+    ) -> Option<(CutBuffer, RowStop)> {
         let (at, reason) = row_stop_field(None, failure?, !self.started)?;
         debug_assert_eq!(at, 1);
+        // `qaccver` and its delimiter, two insertions (`Print`).
+        let mut written = CutBuffer::default();
+        written.insertion(query_id);
+        written.insertion(b"\t");
         Some((
-            [query_id, b"\t"].concat(),
+            written,
             RowStop {
                 subject,
                 reason,
@@ -1927,7 +1933,7 @@ impl TabularRows {
     /// caller gives, `saccver(index)`); before such a row `m_SubjectId` is NCBI's null pointer,
     /// where the row stops (`default_stop`, which the caller asks first). The one writer of such
     /// rows of every program's default fields.
-    pub fn write_thrown_default<W: Write + ?Sized, S: AsRef<[u8]>>(
+    pub fn write_thrown_default<W: crate::report::ostream::ReportWrite + ?Sized, S: AsRef<[u8]>>(
         &mut self,
         writer: &mut W,
         query_id: &[u8],
@@ -2186,27 +2192,28 @@ impl<'a> TabularWriter<'a> {
     }
 
     /// outfmt 20's line of the field names (`PrintProlog` → `PrintFieldSpecs`; the programs write
-    /// it before the search, `write_field_names`).
-    pub fn prolog(&self, out: &mut dyn Write) -> io::Result<()> {
+    /// it before the search, `write_field_names`): each name, each delimiter and the newline one
+    /// insertion of NCBI's.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1240-1262
+    pub fn prolog(&self, out: &mut dyn ReportWrite) -> io::Result<()> {
         if self.spec.kind != TabularKind::CsvWithHeader {
             return Ok(());
         }
-        let mut line = Vec::new();
         for (i, field) in self.spec.fields.iter().enumerate() {
             if i > 0 {
-                line.extend_from_slice(&self.spec.delimiter);
+                out.insertion(&self.spec.delimiter)?;
             }
-            line.extend_from_slice(field.name().as_bytes());
+            out.insertion(field.name().as_bytes())?;
         }
-        line.push(b'\n');
-        out.write_all(&line)
+        out.insertion(b"\n")
     }
 
     /// outfmt 7's lines before a query's rows (`PrintHeader`): the program, the query's title,
     /// the database, and when `num_hits` is known the fields (if there are hits) and the count.
     pub fn query_header(
         &self,
-        out: &mut dyn Write,
+        out: &mut dyn ReportWrite,
         query_title: &[u8],
         database: &[u8],
         num_hits: Option<usize>,
@@ -2220,7 +2227,7 @@ impl<'a> TabularWriter<'a> {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1294-1298
     pub fn round_query_header(
         &self,
-        out: &mut dyn Write,
+        out: &mut dyn ReportWrite,
         iteration: Option<u32>,
         query_title: &[u8],
         database: &[u8],
@@ -2242,7 +2249,7 @@ impl<'a> TabularWriter<'a> {
     /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's).
     pub fn header_of(
         &self,
-        out: &mut dyn Write,
+        out: &mut dyn ReportWrite,
         iteration: Option<u32>,
         query_title: &[u8],
         target: HeaderTarget<'_>,
@@ -2251,45 +2258,23 @@ impl<'a> TabularWriter<'a> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
-        writeln!(out, "# {}", self.program_version)?;
-        if let Some(iteration) = iteration {
-            writeln!(out, "# Iteration: {iteration}")?;
-        }
-        write_outfmt7_query_line(out, query_title)?;
-        match target {
-            HeaderTarget::Database(database) => {
-                out.write_all(b"# Database: ")?;
-                out.write_all(database)?;
-            }
-            HeaderTarget::Subject(text) => {
-                out.write_all(b"# Subject: ")?;
-                out.write_all(crate::ncbi_str::truncate_spaces(text))?;
-            }
-        }
-        out.write_all(b"\n")?;
-        let Some(num_hits) = num_hits else {
-            return Ok(());
-        };
-        if num_hits > 0 {
-            let mut line = b"# Fields: ".to_vec();
-            for (i, field) in self.spec.fields.iter().enumerate() {
-                if i > 0 {
-                    line.extend_from_slice(b", ");
-                }
-                line.extend_from_slice(field.header_name().as_bytes());
-            }
-            line.push(b'\n');
-            out.write_all(&line)?;
-        }
-        writeln!(out, "# {num_hits} hits found")
+        write_outfmt7_header(
+            out,
+            &self.program_version,
+            iteration,
+            query_title,
+            Some(target),
+            &self.spec.fields,
+            num_hits,
+        )
     }
 
     /// outfmt 7's last line (`PrintNumProcessed`).
-    pub fn epilog(&self, out: &mut dyn Write, num_queries: usize) -> io::Result<()> {
+    pub fn epilog(&self, out: &mut dyn ReportWrite, num_queries: usize) -> io::Result<()> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
-        writeln!(out, "# BLAST processed {num_queries} queries")
+        write_outfmt7_epilog(out, num_queries)
     }
 
     /// Whether the row of `subject` sets the subject's values, as a row whose lookup does not fail
@@ -2337,7 +2322,7 @@ impl<'a> TabularWriter<'a> {
     /// caller ends the run with the bytes so far (`row_stop_end`).
     pub fn row(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut CutBuffer,
         rows: &mut TabularRows,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
@@ -2398,7 +2383,7 @@ impl<'a> TabularWriter<'a> {
     #[inline(never)]
     fn failed_row(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut CutBuffer,
         rows: &mut TabularRows,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
@@ -2433,14 +2418,14 @@ impl<'a> TabularWriter<'a> {
             // `m_SubjectIds` as the last row left it: the kept subject's lists, or those of the
             // failed rows since.
             let lists = rows.failed_ids.get_or_insert_with(|| {
-                let mut lists: [Vec<u8>; 3] = Default::default();
+                let mut lists: [Vec<Vec<u8>>; 3] = Default::default();
                 if let Some(kept) = kept {
                     for (list, field) in lists.iter_mut().zip([
                         SubjectAllSeqIds,
                         SubjectAllGis,
                         SubjectAllAccessions,
                     ]) {
-                        push_all_ids(list, field, kept);
+                        *list = all_ids_list(field, kept);
                     }
                 }
                 lists
@@ -2456,22 +2441,18 @@ impl<'a> TabularWriter<'a> {
                         SubjectAllGis,
                         SubjectAllAccessions,
                     ]) {
-                        if !list.is_empty() {
-                            list.push(b';');
-                        }
-                        push_defline_id(list, field, line);
+                        let mut id = Vec::new();
+                        push_defline_id(&mut id, field, line);
+                        list.push(id);
                     }
                 }
             }
             for (n, list) in lists.iter_mut().enumerate() {
-                if !list.is_empty() {
-                    list.push(b';');
-                }
-                match n {
-                    0 => list.extend_from_slice(pushed[0]),
-                    1 => push_num(list, pushed_gi),
-                    _ => list.extend_from_slice(pushed[1]),
-                }
+                list.push(match n {
+                    0 => pushed[0].to_vec(),
+                    1 => pushed_gi.to_string().into_bytes(),
+                    _ => pushed[1].to_vec(),
+                });
             }
         }
         // The query's block of `SetFields` sets `m_QueryLength` and `qcovhsp`; `qlen`'s own
@@ -2487,9 +2468,12 @@ impl<'a> TabularWriter<'a> {
         let subject_set = stage == FailedStage::SubjectIds;
         // `SetSubjectId` set `m_SubjectId` before the throw (`SubjectIds`, `Length`).
         let own_id = subject_set || stage == FailedStage::Length;
+        // Each field, each delimiter and the newline is one insertion of NCBI's (`Print`); a list
+        // field one insertion of each id and of each `;` between them.
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         for (i, field) in spec.fields.iter().enumerate() {
             if i > 0 {
-                out.extend_from_slice(&spec.delimiter);
+                out.insertion(&spec.delimiter);
             }
             if let Some((_, reason)) = stop.filter(|&(at, _)| at == i) {
                 return Some(RowStop {
@@ -2511,48 +2495,57 @@ impl<'a> TabularWriter<'a> {
                                 SubjectSciNames | SubjectCommonNames | SubjectBlastNames
                             );
                         if quoted {
-                            write_quoted(out, NA);
+                            write_quoted(&mut out.bytes, NA);
                         } else {
-                            out.extend_from_slice(NA);
+                            out.bytes.extend_from_slice(NA);
                         }
+                        out.end_insertion();
                     }
                 }
                 continue;
             }
+            let bytes = &mut out.bytes;
             if let Some(kept) = kept_id {
                 match field {
-                    SubjectSeqId => out.extend_from_slice(kept.id),
-                    SubjectAccession => out.extend_from_slice(kept.accession),
-                    SubjectAccessionVersion => out.extend_from_slice(kept.accession_version),
-                    SubjectGi => push_num(out, kept.gi),
+                    SubjectSeqId => bytes.extend_from_slice(kept.id),
+                    SubjectAccession => bytes.extend_from_slice(kept.accession),
+                    SubjectAccessionVersion => bytes.extend_from_slice(kept.accession_version),
+                    SubjectGi => push_num(bytes, kept.gi),
                     _ => {}
                 }
                 if matches!(
                     field,
                     SubjectSeqId | SubjectAccession | SubjectAccessionVersion | SubjectGi
                 ) {
+                    out.end_insertion();
                     continue;
                 }
             }
             let lists = rows.failed_ids.as_ref();
             let list = |n: usize| lists.map_or(&[][..], |lists| lists[n].as_slice());
             match field {
-                QuerySeqId => out.extend_from_slice(query.id),
-                QueryAccession => out.extend_from_slice(query.accession),
-                QueryAccessionVersion => out.extend_from_slice(query.accession_version),
-                QueryGi => push_num(out, query.gi as usize),
-                QueryLength => push_num(out, if query_block { query.length } else { 0 }),
-                SubjectSeqId if own_id => out.extend_from_slice(subject.id),
-                SubjectAccession if own_id => out.extend_from_slice(subject.accession),
+                QuerySeqId => bytes.extend_from_slice(query.id),
+                QueryAccession => bytes.extend_from_slice(query.accession),
+                QueryAccessionVersion => bytes.extend_from_slice(query.accession_version),
+                QueryGi => push_num(bytes, query.gi as usize),
+                QueryLength => push_num(bytes, if query_block { query.length } else { 0 }),
+                SubjectSeqId if own_id => bytes.extend_from_slice(subject.id),
+                SubjectAccession if own_id => bytes.extend_from_slice(subject.accession),
                 SubjectAccessionVersion if own_id => {
-                    out.extend_from_slice(subject.accession_version)
+                    bytes.extend_from_slice(subject.accession_version)
                 }
-                SubjectGi if own_id => push_num(out, subject.gi),
-                SubjectSeqId => out.extend_from_slice(b"Unknown"),
-                SubjectGi => push_num(out, 0),
+                SubjectGi if own_id => push_num(bytes, subject.gi),
+                SubjectSeqId => bytes.extend_from_slice(b"Unknown"),
+                SubjectGi => push_num(bytes, 0),
                 SubjectAccession | SubjectAccessionVersion => {}
-                SubjectAllSeqIds => out.extend_from_slice(list(0)),
-                SubjectAllGis => out.extend_from_slice(list(1)),
+                SubjectAllSeqIds => {
+                    insert_ids(out, list(0));
+                    continue;
+                }
+                SubjectAllGis => {
+                    insert_ids(out, list(1));
+                    continue;
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
                 // Where `x_SetSubjectIds` pushed a definition line without a Seq-id before the
                 // line that threw, `x_PrintSubjectAllAccessions` stops there with the same null
@@ -2563,7 +2556,7 @@ impl<'a> TabularWriter<'a> {
                 {
                     for (n, line) in lines.unwrap_or_default().iter().enumerate() {
                         if n > 0 {
-                            out.push(b';');
+                            out.insertion(b";");
                         }
                         if line.lineless {
                             return Some(RowStop {
@@ -2572,31 +2565,41 @@ impl<'a> TabularWriter<'a> {
                                 lineless: true,
                             });
                         }
-                        out.extend_from_slice(&line.accession);
+                        out.insertion(&line.accession);
                     }
+                    continue;
                 }
-                SubjectAllAccessions => out.extend_from_slice(list(2)),
-                SubjectLength => push_num(out, if subject_set { subject.length } else { 0 }),
-                Evalue => {
-                    write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
+                SubjectAllAccessions => {
+                    insert_ids(out, list(2));
+                    continue;
                 }
+                SubjectLength => push_num(bytes, if subject_set { subject.length } else { 0 }),
+                Evalue => write_evalue_ncbi_tabular_raw(bytes, hsp.evalue)
+                    .expect("a Vec takes every byte"),
                 BitScore => {
-                    write_bitscore_ncbi(out, hsp.bit_score).expect("a Vec takes every byte")
+                    write_bitscore_ncbi(bytes, hsp.bit_score).expect("a Vec takes every byte")
                 }
-                Score => push_num(out, hsp.score),
-                PercentIdentical => out.extend_from_slice(b"0.000"),
-                PercentPositives => out.extend_from_slice(b"0.00"),
-                Frames => out.extend_from_slice(b"0/0"),
+                Score => push_num(bytes, hsp.score),
+                PercentIdentical => bytes.extend_from_slice(b"0.000"),
+                PercentPositives => bytes.extend_from_slice(b"0.00"),
+                // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:453
+                Frames => {
+                    out.insertion(b"0");
+                    out.insertion(b"/");
+                    out.insertion(b"0");
+                    continue;
+                }
                 QuerySeq | SubjectSeq | Btop => {}
-                SubjectStrand => out.extend_from_slice(NA),
-                QueryCovSubject => push_coverage(out, subject.qcovs),
-                QueryCovUniqSubject => push_coverage(out, subject.qcovus),
-                QueryCovHsp => push_coverage(out, hsp.qcovhsp),
+                SubjectStrand => bytes.extend_from_slice(NA),
+                QueryCovSubject => push_coverage(bytes, subject.qcovs),
+                QueryCovUniqSubject => push_coverage(bytes, subject.qcovus),
+                QueryCovHsp => push_coverage(bytes, hsp.qcovhsp),
                 // The other counts and coordinates keep `x_ResetFields`' 0.
-                _ => push_num(out, 0),
+                _ => push_num(bytes, 0),
             }
+            out.end_insertion();
         }
-        out.push(b'\n');
+        out.insertion(b"\n");
         None
     }
 
@@ -2606,7 +2609,7 @@ impl<'a> TabularWriter<'a> {
     #[inline(always)]
     fn found_row(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut CutBuffer,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
         hsp: &TabularHsp<'_>,
@@ -2650,27 +2653,31 @@ impl<'a> TabularWriter<'a> {
             }
         };
         let names = RowNames::of(spec, subject);
+        // Each field, each delimiter and the newline is one insertion of NCBI's (`Print`); a list
+        // field one insertion of each element and of each separator between them.
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         for (i, field) in spec.fields.iter().enumerate() {
             if i > 0 {
-                out.extend_from_slice(&spec.delimiter);
+                out.insertion(&spec.delimiter);
             }
+            let bytes = &mut out.bytes;
             match field {
-                QuerySeqId => out.extend_from_slice(query.id),
-                QueryAccession => out.extend_from_slice(query.accession),
-                QueryAccessionVersion => out.extend_from_slice(query.accession_version),
-                QueryGi => push_num(out, query.gi as usize),
-                QueryLength => push_num(out, query.length),
-                SubjectSeqId => out.extend_from_slice(subject.id),
-                SubjectAccession => out.extend_from_slice(subject.accession),
-                SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
-                SubjectGi => push_num(out, subject.gi),
+                QuerySeqId => bytes.extend_from_slice(query.id),
+                QueryAccession => bytes.extend_from_slice(query.accession),
+                QueryAccessionVersion => bytes.extend_from_slice(query.accession_version),
+                QueryGi => push_num(bytes, query.gi as usize),
+                QueryLength => push_num(bytes, query.length),
+                SubjectSeqId => bytes.extend_from_slice(subject.id),
+                SubjectAccession => bytes.extend_from_slice(subject.accession),
+                SubjectAccessionVersion => bytes.extend_from_slice(subject.accession_version),
+                SubjectGi => push_num(bytes, subject.gi),
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
                 // `x_PrintSubjectAllAccessions`: writes `;` and each earlier line's accession
                 // before `s_GetSeqIdListString` throws on a definition line without a Seq-id.
                 SubjectAllAccessions if !subject.all_ids.is_empty() => {
                     for (n, ids) in subject.all_ids.iter().enumerate() {
                         if n > 0 {
-                            out.push(b';');
+                            out.insertion(b";");
                         }
                         if ids.lineless {
                             return Some(RowStop {
@@ -2679,93 +2686,104 @@ impl<'a> TabularWriter<'a> {
                                 lineless: true,
                             });
                         }
-                        out.extend_from_slice(&ids.accession);
+                        out.insertion(&ids.accession);
                     }
+                    continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-231
                 // `x_PrintSubjectAllGis` and `x_PrintSubjectAllAccessions` (tabular.cpp:238-264)
                 // are the same loop with `eGi` and `eAccession`.
                 SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
-                    push_all_ids(out, *field, subject)
+                    push_all_ids(out, *field, subject);
+                    continue;
                 }
-                SubjectLength => push_num(out, subject.length),
-                QueryStart => push_num(out, hsp.q_start),
-                QueryEnd => push_num(out, hsp.q_end),
-                SubjectStart => push_num(out, hsp.s_start),
-                SubjectEnd => push_num(out, hsp.s_end),
+                SubjectLength => push_num(bytes, subject.length),
+                QueryStart => push_num(bytes, hsp.q_start),
+                QueryEnd => push_num(bytes, hsp.q_end),
+                SubjectStart => push_num(bytes, hsp.s_start),
+                SubjectEnd => push_num(bytes, hsp.s_end),
                 QuerySeq => push_alignment_row(
-                    out,
+                    bytes,
                     hsp.rows.map_or(&[][..], |rows| rows.0),
                     hsp.ops,
                     AlignRow::Query,
                 ),
                 SubjectSeq => push_alignment_row(
-                    out,
+                    bytes,
                     hsp.rows.map_or(&[][..], |rows| rows.1),
                     hsp.ops,
                     AlignRow::Subject,
                 ),
-                Evalue => {
-                    write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
-                }
+                Evalue => write_evalue_ncbi_tabular_raw(bytes, hsp.evalue)
+                    .expect("a Vec takes every byte"),
                 BitScore => {
-                    write_bitscore_ncbi(out, hsp.bit_score).expect("a Vec takes every byte")
+                    write_bitscore_ncbi(bytes, hsp.bit_score).expect("a Vec takes every byte")
                 }
-                Score => push_num(out, hsp.score),
-                AlignmentLength => push_num(out, hsp.length),
-                PercentIdentical => out.extend_from_slice(
+                Score => push_num(bytes, hsp.score),
+                AlignmentLength => push_num(bytes, hsp.length),
+                PercentIdentical => bytes.extend_from_slice(
                     format_percent_identity_ncbi(num_ident, hsp.length, 3).as_bytes(),
                 ),
-                NumIdentical => push_num(out, num_ident),
+                NumIdentical => push_num(bytes, num_ident),
                 // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478
-                Mismatches => push_num(out, hsp.length as i64 - num_ident as i64 - hsp.gaps as i64),
-                Positives => push_num(out, positives),
-                GapOpenings => push_num(out, hsp.gap_opens),
-                Gaps => push_num(out, hsp.gaps),
-                PercentPositives => out.extend_from_slice(
+                Mismatches => push_num(
+                    bytes,
+                    hsp.length as i64 - num_ident as i64 - hsp.gaps as i64,
+                ),
+                Positives => push_num(bytes, positives),
+                GapOpenings => push_num(bytes, hsp.gap_opens),
+                Gaps => push_num(bytes, hsp.gaps),
+                PercentPositives => bytes.extend_from_slice(
                     format_percent_identity_ncbi(positives, hsp.length, 2).as_bytes(),
                 ),
+                // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:453
                 Frames => {
                     let (q_frame, s_frame) = frames(hsp);
-                    push_num(out, q_frame);
-                    out.push(b'/');
-                    push_num(out, s_frame);
+                    push_num(bytes, q_frame);
+                    out.end_insertion();
+                    out.insertion(b"/");
+                    push_num(&mut out.bytes, s_frame);
                 }
-                QueryFrame => push_num(out, hsp.q_frame),
-                SubjectFrame => push_num(out, frames(hsp).1),
+                QueryFrame => push_num(bytes, hsp.q_frame),
+                SubjectFrame => push_num(bytes, frames(hsp).1),
                 Btop => {
                     if let Some((qrow, srow)) = hsp.rows {
-                        write_btop(out, qrow, srow, hsp.ops);
+                        write_btop(bytes, qrow, srow, hsp.ops);
                     }
                 }
                 SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
                 | SubjectBlastName | SubjectSuperKingdom | SubjectSciNames | SubjectCommonNames
                 | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
-                    self.subject_field(out, *field, subject, &names)
+                    self.subject_field(out, *field, subject, &names);
+                    continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1063-1070
-                SubjectStrand => out.extend_from_slice(if !subject.nucleotide {
+                SubjectStrand => bytes.extend_from_slice(if !subject.nucleotide {
                     NA
                 } else if hsp.s_start - hsp.s_end > 0 {
                     b"minus"
                 } else {
                     b"plus"
                 }),
-                QueryCovSubject => push_coverage(out, subject.qcovs),
-                QueryCovUniqSubject => push_coverage(out, subject.qcovus),
-                QueryCovHsp => push_coverage(out, hsp.qcovhsp),
+                QueryCovSubject => push_coverage(bytes, subject.qcovs),
+                QueryCovUniqSubject => push_coverage(bytes, subject.qcovus),
+                QueryCovHsp => push_coverage(bytes, hsp.qcovhsp),
             }
+            out.end_insertion();
         }
-        out.push(b'\n');
+        out.insertion(b"\n");
         None
     }
 
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its
-    /// subject (`kept_by_failed_row`: the taxonomy and the titles), with the row's names `names`.
+    /// subject (`kept_by_failed_row`: the taxonomy and the titles), with the row's names `names`:
+    /// its insertions of NCBI's (one, or of a list each element and each separator).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:266-440
     #[inline(always)]
     fn subject_field(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut CutBuffer,
         field: TabularField,
         subject: &TabularSubject<'_>,
         names: &RowNames<'_>,
@@ -2773,18 +2791,22 @@ impl<'a> TabularWriter<'a> {
         let csv = self.spec.is_csv();
         match field {
             SubjectTaxId => match subject.taxonomy.taxid {
-                0 => out.extend_from_slice(NA),
-                taxid => push_num(out, taxid),
+                0 => out.insertion(NA),
+                taxid => {
+                    push_num(&mut out.bytes, taxid);
+                    out.end_insertion();
+                }
             },
             SubjectTaxIds => {
                 if subject.taxonomy.taxids.is_empty() {
-                    out.extend_from_slice(NA);
+                    out.insertion(NA);
                 }
                 for (n, taxid) in subject.taxonomy.taxids.iter().enumerate() {
                     if n > 0 {
-                        out.push(b';');
+                        out.insertion(b";");
                     }
-                    push_num(out, *taxid);
+                    push_num(&mut out.bytes, *taxid);
+                    out.end_insertion();
                 }
             }
             // The names of `RowNames`: an empty singular name is `N/A`, an empty list of
@@ -2799,49 +2821,63 @@ impl<'a> TabularWriter<'a> {
                     _ => names.kingdom,
                 };
                 if name.is_empty() {
-                    out.extend_from_slice(NA);
+                    out.bytes.extend_from_slice(NA);
                 } else if csv && field != SubjectSuperKingdom {
-                    write_quoted(out, name);
+                    write_quoted(&mut out.bytes, name);
                 } else {
-                    out.extend_from_slice(name);
+                    out.bytes.extend_from_slice(name);
+                }
+                out.end_insertion();
+            }
+            // The scientific, common and blast names are joined before their one insertion; the
+            // super kingdoms are inserted one by one with each `;` (tabular.cpp:323-335).
+            SubjectSuperKingdoms => {
+                if names.kingdoms.is_empty() {
+                    out.insertion(NA);
+                }
+                for (n, kingdom) in names.kingdoms.iter().enumerate() {
+                    if n > 0 {
+                        out.insertion(b";");
+                    }
+                    out.insertion(kingdom);
                 }
             }
-            SubjectSciNames | SubjectCommonNames | SubjectBlastNames | SubjectSuperKingdoms => {
+            SubjectSciNames | SubjectCommonNames | SubjectBlastNames => {
                 let list = match field {
                     SubjectSciNames => &names.scis,
                     SubjectCommonNames => &names.commons,
-                    SubjectBlastNames => &names.blasts,
-                    _ => &names.kingdoms,
+                    _ => &names.blasts,
                 };
                 let joined = if list.is_empty() {
                     NA.to_vec()
                 } else {
                     list.join(&b';')
                 };
-                if csv && field != SubjectSuperKingdoms {
-                    write_quoted(out, &joined);
+                if csv {
+                    write_quoted(&mut out.bytes, &joined);
                 } else {
-                    out.extend_from_slice(&joined);
+                    out.bytes.extend_from_slice(&joined);
                 }
+                out.end_insertion();
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:387-440
             // `x_PrintSubjectTitle` is the `stitle` arm below, `x_PrintSubjectAllTitles` the
             // `salltitles` arm after it. An absent title is empty in `titles`, so both read as
             // `N/A`.
             SubjectTitle => match subject.titles.and_then(|titles| titles.first()) {
-                Some(title) if !title.is_empty() => out.extend_from_slice(title),
-                _ => out.extend_from_slice(NA),
+                Some(title) if !title.is_empty() => out.insertion(title),
+                _ => out.insertion(NA),
             },
             SubjectAllTitles => match subject.titles.filter(|titles| !titles.is_empty()) {
                 Some(titles) => {
                     for (n, title) in titles.iter().enumerate() {
                         if n > 0 {
-                            out.extend_from_slice(b"<>");
+                            out.insertion(b"<>");
                         }
-                        out.extend_from_slice(if title.is_empty() { NA } else { title });
+                        out.insertion(if title.is_empty() { NA } else { title });
                     }
                 }
-                None => out.extend_from_slice(NA),
+                None => out.insertion(NA),
             },
             _ => unreachable!("not a field that a failed row keeps"),
         }
@@ -2849,21 +2885,60 @@ impl<'a> TabularWriter<'a> {
 }
 
 /// `sallseqid`, `sallgi` or `sallacc` (`field`) of `subject` as its row prints them: the ids of
-/// its definition lines joined by `;`, or a subject's own ids where it has none.
+/// its definition lines joined by `;`, or a subject's own ids where it has none; each id and each
+/// `;` one insertion of NCBI's.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-264
 #[inline(always)]
-fn push_all_ids(out: &mut Vec<u8>, field: TabularField, subject: &TabularSubject<'_>) {
+fn push_all_ids(out: &mut CutBuffer, field: TabularField, subject: &TabularSubject<'_>) {
     if subject.all_ids.is_empty() {
         match field {
-            SubjectAllSeqIds => out.extend_from_slice(subject.id),
-            SubjectAllGis => push_num(out, subject.gi),
-            _ => out.extend_from_slice(subject.accession),
+            SubjectAllSeqIds => out.bytes.extend_from_slice(subject.id),
+            SubjectAllGis => push_num(&mut out.bytes, subject.gi),
+            _ => out.bytes.extend_from_slice(subject.accession),
         }
+        out.end_insertion();
     }
     for (n, ids) in subject.all_ids.iter().enumerate() {
         if n > 0 {
-            out.push(b';');
+            out.insertion(b";");
         }
-        push_defline_id(out, field, ids);
+        push_defline_id(&mut out.bytes, field, ids);
+        out.end_insertion();
+    }
+}
+
+/// The ids of `push_all_ids`, one by one (`m_SubjectIds`, which a row whose lookup fails keeps,
+/// `TabularRows`).
+fn all_ids_list(field: TabularField, subject: &TabularSubject<'_>) -> Vec<Vec<u8>> {
+    if subject.all_ids.is_empty() {
+        let mut id = Vec::new();
+        match field {
+            SubjectAllSeqIds => id.extend_from_slice(subject.id),
+            SubjectAllGis => push_num(&mut id, subject.gi),
+            _ => id.extend_from_slice(subject.accession),
+        }
+        return vec![id];
+    }
+    subject
+        .all_ids
+        .iter()
+        .map(|ids| {
+            let mut id = Vec::new();
+            push_defline_id(&mut id, field, ids);
+            id
+        })
+        .collect()
+}
+
+/// The ids `list` of a list field: each id and each `;` between them one insertion of NCBI's (no
+/// insertion of an empty list).
+fn insert_ids(out: &mut CutBuffer, list: &[Vec<u8>]) {
+    for (n, id) in list.iter().enumerate() {
+        if n > 0 {
+            out.insertion(b";");
+        }
+        out.insertion(id);
     }
 }
 

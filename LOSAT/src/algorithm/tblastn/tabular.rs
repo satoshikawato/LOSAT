@@ -317,7 +317,7 @@ pub(super) fn write_tblastn_tabular(
     // `write_tabular_prolog`.)
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
-    let mut buf: Vec<u8> = Vec::new();
+    let mut buf = crate::report::ostream::CutBuffer::default();
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     let mut x_window: Vec<u8> = Vec::new();
     let (mut qrow, mut srow) = (String::new(), String::new());
@@ -349,8 +349,7 @@ pub(super) fn write_tblastn_tabular(
             &tab.shown.name(),
             (!tab.query_batch_skipped[q_idx]).then_some(hit_count),
         )?;
-        writer.write_all(&buf)?;
-        buf.clear();
+        buf.write_to(writer)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:816-824
         // `qcovs` reads the query range of every HSP of the query before its first row: a query
         // row that starts with a gap throws there, after outfmt 7's lines (`-subject`'s mapping
@@ -436,7 +435,7 @@ pub(super) fn write_tblastn_tabular(
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
                     return Err(crate::report::tabular::query_sequence_end(
-                        writer, &buf, coding,
+                        writer, &buf.bytes, coding,
                     ));
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
@@ -457,11 +456,16 @@ pub(super) fn write_tblastn_tabular(
                     crate::blastinput::app::Program::Tblastn,
                     engine_ident,
                 ) {
-                    return Err(crate::report::tabular::run_end(writer, &buf, end, || {
-                        if let Some(warnings) = warnings.as_deref_mut() {
-                            warnings.end_run();
-                        }
-                    }));
+                    return Err(crate::report::tabular::run_end(
+                        writer,
+                        &buf.bytes,
+                        end,
+                        || {
+                            if let Some(warnings) = warnings.as_deref_mut() {
+                                warnings.end_run();
+                            }
+                        },
+                    ));
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
@@ -651,7 +655,7 @@ pub(super) fn write_tblastn_tabular(
                 ) {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &buf,
+                        &mut buf,
                         stop,
                         subjects.stopped_subject(stop.subject, stop.lineless),
                         PROGRAM,
@@ -662,8 +666,7 @@ pub(super) fn write_tblastn_tabular(
                         },
                     ));
                 }
-                writer.write_all(&buf)?;
-                buf.clear();
+                buf.write_to(writer)?;
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);

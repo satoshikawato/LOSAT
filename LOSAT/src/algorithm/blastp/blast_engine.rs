@@ -2579,7 +2579,12 @@ fn x_xml2_kind_takes_blocks(kind: crate::report::blast_xml2::Xml2Kind) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1283
-fn write_blastp_outfmt7_header<W: Write>(
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:790-803
+/// BLASTP's outfmt 7 header (`report::outfmt6::write_outfmt7_header`): psiblast's tabular reports
+/// carry their round (`x_PrintTabularReport` of `results` and `itr_num`, blast_format.cpp:1458): 1,
+/// or the round of the round driver (`psi_round`); the database's name or `-subject`'s; a query of
+/// an unsearched batch has no Seq-align set, so no hit count is written.
+fn write_blastp_outfmt7_header<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     context: &ReportContext,
     query_title: &[u8],
@@ -2588,48 +2593,23 @@ fn write_blastp_outfmt7_header<W: Write>(
     batch_skipped: bool,
     iteration: Option<u32>,
 ) -> std::io::Result<()> {
-    let version_str = crate::wording::REPORT_VERSION;
-    writeln!(
+    crate::report::outfmt6::write_outfmt7_header(
         writer,
-        "# {} {}",
-        context.program.to_uppercase(),
-        version_str
-    )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1297-1298
-    // psiblast's tabular reports carry their round (`x_PrintTabularReport` of `results` and `itr_num`,
-    // blast_format.cpp:1458): 1, or the round of the round driver (`psi_round`).
-    if let Some(iteration) = iteration {
-        writeln!(writer, "# Iteration: {iteration}")?;
-    }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-    // The title's bytes (`write_outfmt7_query_line`), as NCBI's reader keeps them
-    // (`FastaRecord::title`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:790-803
-    if let Some(db) = context
-        .database_name
-        .as_deref()
-        .or(context.subject_name.as_deref())
-    {
-        writer.write_all(b"# Database: ")?;
-        writer.write_all(db)?;
-        writer.write_all(b"\n")?;
-    }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1277-1278
-    // A query of an unsearched batch has no Seq-align set, so no hit count is written.
-    if batch_skipped {
-        return Ok(());
-    }
-    if num_hits > 0 {
-        let field_list = fields
-            .iter()
-            .map(|field| field.header_name())
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(writer, "# Fields: {}", field_list)?;
-    }
-    writeln!(writer, "# {} hits found", num_hits)?;
-    Ok(())
+        &format_args!(
+            "{} {}",
+            context.program.to_uppercase(),
+            crate::wording::REPORT_VERSION
+        ),
+        iteration,
+        query_title,
+        context
+            .database_name
+            .as_deref()
+            .or(context.subject_name.as_deref())
+            .map(crate::report::tabular::HeaderTarget::Database),
+        fields,
+        (!batch_skipped).then_some(num_hits),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:225-231
@@ -2844,12 +2824,12 @@ fn write_blastp_tabular_hit_lists(
                     .get(hsp.q_idx as usize)
                     .map_or(&b""[..], |id| id.as_ref());
                 // A row where NCBI has no result ends the run after its bytes before the stop.
-                if let Some((written, stop)) =
+                if let Some((mut written, stop)) =
                     rows.default_stop(query_id, failure, hsp.s_idx as usize)
                 {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &written,
+                        &mut written,
                         stop,
                         stopped(stop.subject),
                         application,
@@ -2939,11 +2919,7 @@ fn write_blastp_tabular_hit_lists(
     // formatted (NCBI's `m_QueriesFormatted`): EXPERIMENT (LOSAT_X_BPQBLOCK) the last block of
     // the block search adds the queries of the blocks before it (`queries_before`).
     if outfmt == OutputFormat::TabularWithComments && epilog {
-        writeln!(
-            writer,
-            "# BLAST processed {} queries",
-            queries_before + query_titles.len()
-        )?;
+        crate::report::outfmt6::write_outfmt7_epilog(writer, queries_before + query_titles.len())?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }
@@ -8572,7 +8548,7 @@ fn write_reports_without_queries(
                 )?;
             }
             OutputFormat::TabularWithComments => {
-                writeln!(writer, "# BLAST processed 0 queries")?;
+                crate::report::outfmt6::write_outfmt7_epilog(&mut writer, 0)?;
             }
             OutputFormat::Tabular => {}
         }

@@ -637,29 +637,12 @@ impl<'a> ReadCursor<'a> {
     }
 }
 
-/// Writes the part `report` of query `query`'s report, formatted into a buffer, with the texts of
-/// the subjects it reads one by one at its `reads` (the buffer's length where the serial writer
-/// reads each, and the subject; `QueryWarnings::subject_read`): `write_hit_posts` of those marks
-/// alone (no texts of the writer's own).
+/// Writes the part `report` of query `query`'s report, formatted into a buffer with NCBI's regions
+/// and flushes `cuts`, with the texts of the subjects it reads one by one at its `reads` (the
+/// buffer's length where the serial writer reads each, and the subject;
+/// `QueryWarnings::subject_read`): `write_hit_posts` of those marks alone (no texts of the
+/// writer's own).
 pub fn write_marked(
-    report: &[u8],
-    reads: &[(usize, u32)],
-    query: usize,
-    writer: &mut dyn crate::report::ostream::ReportWrite,
-    warnings: Option<&mut QueryWarnings<'_>>,
-) -> io::Result<()> {
-    write_marked_cuts(
-        report,
-        &crate::report::ostream::Cuts::default(),
-        reads,
-        query,
-        writer,
-        warnings,
-    )
-}
-
-/// `write_marked` of a part with NCBI's regions and flushes `cuts`.
-pub fn write_marked_cuts(
     report: &[u8],
     cuts: &crate::report::ostream::Cuts,
     reads: &[(usize, u32)],

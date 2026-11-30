@@ -87,13 +87,13 @@ pub(super) fn write_prolog(
     program: super::args::ProgramName,
     spec: &TabularSpec,
     taxdb_found: bool,
-    writer: &mut dyn Write,
+    writer: &mut dyn crate::report::ostream::ReportWrite,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     if spec.kind != TabularKind::CsvWithHeader {
         return Ok(());
     }
-    write_taxdb_warning(program.app, spec, taxdb_found, writer, diagnostics)?;
+    write_taxdb_warning(program.app, spec, taxdb_found, &mut *writer, diagnostics)?;
     TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Blastx,
@@ -431,9 +431,10 @@ pub(super) fn write_blastx_tabular(
     let loc = SubjectLoc::of(shown);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     let mut next_hsp = first_hsp;
-    // The bytes of one comment block or one row, written to the report stream as soon as they
-    // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
-    let mut buf: Vec<u8> = Vec::new();
+    // The bytes of one comment block or one row, with the ends of NCBI's insertions in them
+    // (`CutBuffer`), written to the report stream as soon as they are made (as NCBI's insertions
+    // reach its stream): nothing of a query's report is held.
+    let mut buf = crate::report::ostream::CutBuffer::default();
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
@@ -479,8 +480,7 @@ pub(super) fn write_blastx_tabular(
                     // A query with an alignment set (`BatchResults::has_alignment_set`).
                     batch.has_alignment_set(options).then_some(count),
                 )?;
-                writer.write_all(&buf)?;
-                buf.clear();
+                buf.write_to(writer)?;
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
                 // The searched letters: the record, or its `-query_loc` interval (`qcovhsp` below);
                 // `m_QueryRange` is the range as given (`query_length`).
@@ -663,11 +663,16 @@ pub(super) fn write_blastx_tabular(
                             crate::blastinput::app::Program::Blastx,
                             hsp.identity,
                         ) {
-                            return Err(crate::report::tabular::run_end(writer, &buf, end, || {
-                                if let Some(reads) = reads.as_mut() {
-                                    reads.end_run();
-                                }
-                            }));
+                            return Err(crate::report::tabular::run_end(
+                                writer,
+                                &buf.bytes,
+                                end,
+                                || {
+                                    if let Some(reads) = reads.as_mut() {
+                                        reads.end_run();
+                                    }
+                                },
+                            ));
                         }
                         // The texts of the row's lookups of the taxonomy database
                         // (`x_SetTaxInfoAll`, `x_SetTaxInfo`) follow the rows before it.
@@ -846,7 +851,7 @@ pub(super) fn write_blastx_tabular(
                         ) {
                             return Err(crate::report::tabular::row_stop_end(
                                 writer,
-                                &buf,
+                                &mut buf,
                                 stop,
                                 super::report::stopped_subject(
                                     shown,
@@ -862,8 +867,7 @@ pub(super) fn write_blastx_tabular(
                                 },
                             ));
                         }
-                        writer.write_all(&buf)?;
-                        buf.clear();
+                        buf.write_to(writer)?;
                         if let Some(probe) = probe.as_deref_mut() {
                             writer.flush()?;
                             probe.end(next_hsp);

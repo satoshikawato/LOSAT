@@ -117,6 +117,75 @@ fn slice_runs(runs: &[AmbiguityRun], begin: i64, end: i64, seq: &mut [u8]) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+// The data loader's letters of a range (`Volume::loader_iupac_range_with`) are those of NCBI's
+// rebuild of each 65,536-base slice as its own region (`slice_runs`), for runs in any order over
+// sequences of more than one slice; with runs whose offsets do not decrease (`descend` false),
+// the whole decode's.
+#[test]
+fn the_loader_rebuilds_each_slice_as_its_own_region() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut descending = 0;
+    for case in 0..80 {
+        let length = super::LOADER_SLICE + 1 + rng.next(140_000) as usize;
+        let mut runs = Vec::new();
+        for _ in 0..1 + rng.next(30) {
+            let offset = rng.next(length as u64) as u32;
+            let longest = (length - offset as usize).min(if rng.next(8) == 0 { 3000 } else { 20 });
+            runs.push(AmbiguityRun {
+                offset,
+                length: 1 + rng.next(longest as u64) as u32,
+                ncbi4na: rng.next(16) as u8,
+            });
+        }
+        if case % 2 == 0 {
+            runs.sort_by_key(|run| run.offset);
+        }
+        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone());
+        assert_eq!(
+            ambiguity.descend,
+            super::na8_runs_descend(&runs),
+            "case {case}"
+        );
+        descending += usize::from(ambiguity.descend);
+        let mut model = vec![1u8; length];
+        for start in (0..length).step_by(super::LOADER_SLICE) {
+            let end = (start + super::LOADER_SLICE).min(length);
+            slice_runs(&runs, start as i64, end as i64, &mut model);
+        }
+        let mut whole = vec![1u8; length];
+        whole_runs(&runs, &mut whole);
+        let iupac = |codes: &[u8]| -> Vec<u8> {
+            codes
+                .iter()
+                .map(|&code| super::NCBI4NA_TO_IUPAC[usize::from(code & 0xF)])
+                .collect()
+        };
+        for _ in 0..20 {
+            let from = rng.next(length as u64) as usize;
+            let to = from + 1 + rng.next((length - from) as u64) as usize;
+            let (first, end) = ambiguity.loader_span(from, to);
+            assert!(first <= from && to <= end && end <= length, "case {case}");
+            let mut letters = vec![b'A'; end - first];
+            ambiguity.loader_overlay(first, end, &mut letters);
+            let range = from - first..to - first;
+            assert_eq!(
+                letters[range.clone()],
+                iupac(&model[from..to])[..],
+                "case {case}, {from}..{to}"
+            );
+            if !ambiguity.descend {
+                assert_eq!(
+                    letters[range],
+                    iupac(&whole[from..to])[..],
+                    "case {case}, {from}..{to}"
+                );
+            }
+        }
+    }
+    assert!(descending > 20, "{descending} cases with runs that descend");
+}
+
 // The runs over ranges give NCBI's rebuild of each range as its own region (`slice_runs`), for
 // ordered runs, shuffled and overlapping ones, offsets of 2^31 and more (negative as NCBI's
 // Int4), runs past the end, and ranges that touch (the formatter's chunks); and, whenever the

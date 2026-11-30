@@ -783,15 +783,15 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// and the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
 /// long sequence read for a while and dropped gives its pages back (a store is not given to the
 /// pool, which forgets the buffer). Without it they are read into the heap of the thread, where a
-/// dropped store's pages serve the next read. With `keep_descending`, the runs as stored when
-/// their offsets decrease (`seqdb::na8_runs_descend`: the slices of NCBI's partial fetch can have
-/// other letters than the store, `PackedNucleotide::x_slices`), `None` otherwise.
+/// dropped store's pages serve the next read. With the store, the runs as stored when their
+/// offsets decrease (`seqdb::na8_runs_descend`, only a damaged database: the slices of NCBI's
+/// partial fetch and of its data loader can have other letters than the store,
+/// `PackedNucleotide::x_slices`, `PackedNucleotide::loader`), `None` otherwise.
 pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
     mapped: bool,
-    keep_descending: bool,
 ) -> Result<(
     PackedNucleotide,
     Option<Arc<SeqDbError>>,
@@ -813,7 +813,7 @@ pub(crate) fn x_read_nucleotide_store(
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
     let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
-    let descending = (keep_descending && crate::seqdb::na8_runs_descend(&runs)).then_some(runs);
+    let descending = crate::seqdb::na8_runs_descend(&runs).then_some(runs);
     Ok((store, fault, descending))
 }
 
@@ -3808,8 +3808,8 @@ impl<'a> HeaderReader<'a> {
             // The letters of the formatters' fetch (the data loader's `GetAmbigSeq`).
             matches!(
                 (
-                    self.db.nucleotide_iupac(a, crate::seqdb::RebuildDna::Na8),
-                    self.db.nucleotide_iupac(b, crate::seqdb::RebuildDna::Na8),
+                    self.db.loader_iupac(a),
+                    self.db.loader_iupac(b),
                 ),
                 (Ok(letters_a), Ok(letters_b)) if letters_a == letters_b
             )
@@ -5098,8 +5098,7 @@ impl<'d> ShownHolders<'d> {
                     .read_sequence(ordinal)
                     .map(|block| block.protein(0).to_vec())
             } else {
-                self.db
-                    .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
+                self.db.loader_iupac(ordinal)
             }
             .map_err(|error| database_error(error, self.program))
         };

@@ -2191,12 +2191,50 @@ impl Volume {
         to: usize,
         ambiguity: &NucleotideAmbiguity,
     ) -> Result<Vec<u8>, SeqDbError> {
+        x_check_letters(named, from, to, ambiguity.length)?;
+        let mut letters = self.x_iupac_bases(oid, from, to, ambiguity)?;
+        ambiguity.overlay(from, to, &mut letters);
+        Ok(letters)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+    /// [`Volume::nucleotide_iupac_range_with`] as NCBI's formatters read a database nucleotide
+    /// (its data loader, `CCachedSequence::SplitSeqData` with fixed slices): in the slices of
+    /// `loader_slices`, each rebuilt as its own region (`GetAmbigSeq` of the slice,
+    /// `x_overlay_runs_in_ranges`) and read whole; where those letters are the whole sequence's
+    /// (`loader_slices` gives none), `nucleotide_iupac_range_with`.
+    pub fn loader_iupac_range_with(
+        &self,
+        oid: u32,
+        named: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
         let length = ambiguity.length;
-        if from > to || to > length {
-            return Err(SeqDbError::Range(format!(
-                "letters {from}..{to} are outside sequence {named}, which has {length}"
-            )));
+        if !x_loader_sliced(length, ambiguity.descend) || from >= to {
+            return self.nucleotide_iupac_range_with(oid, named, from, to, ambiguity);
         }
+        x_check_letters(named, from, to, length)?;
+        // The slices that hold the range, read whole: each is its own region.
+        let (first, end) = ambiguity.loader_span(from, to);
+        let mut letters = self.x_iupac_bases(oid, first, end, ambiguity)?;
+        ambiguity.loader_overlay(first, end, &mut letters);
+        letters.truncate(to - first);
+        letters.drain(..from - first);
+        Ok(letters)
+    }
+
+    /// The IUPAC letters of the 2-bit bases `[from, to)` (inside the sequence) of nucleotide `oid`
+    /// of `ambiguity`, without its runs: one read of the range's packed bytes.
+    fn x_iupac_bases(
+        &self,
+        oid: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
         let first_byte = (from / 4) as u64;
         let end_byte = (to as u64).div_ceil(4);
@@ -2204,14 +2242,12 @@ impl Volume {
             ambiguity.packed_start + first_byte,
             ambiguity.packed_start + end_byte,
         )?;
-        let mut letters: Vec<u8> = (from..to)
+        Ok((from..to)
             .map(|at| {
                 let byte = packed[at / 4 - first_byte as usize];
                 b"ACGT"[usize::from((byte >> (6 - 2 * (at % 4))) & 3)]
             })
-            .collect();
-        ambiguity.overlay(from, to, &mut letters);
-        Ok(letters)
+            .collect())
     }
 
     /// EXPERIMENT (LOSAT_X_DBIDXREAD): calls `visit(oid, self.deflines(oid))`
@@ -2484,6 +2520,52 @@ pub struct AmbiguityRun {
     pub ncbi4na: u8,
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/data_loaders/blastdb/bdbloader.hpp:67
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The bases of a slice of NCBI's data loader (`kSequenceSliceSize`; fixed slices, its default),
+/// `loader_slices`.
+const LOADER_SLICE: usize = 65_536;
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The slices of NCBI's data loader, through which its formatters read a database nucleotide of
+/// `length` bases whose ambiguity runs are `runs` (in stored order, as `decode_ambiguity_runs`
+/// gives them): `LOADER_SLICE` bases each from the start, the last one cut at the end, each
+/// rebuilt as its own region (`x_overlay_runs_in_ranges`). `None` where those letters are the
+/// whole sequence's: a sequence of at most `LOADER_SLICE` bases (one region, the whole
+/// sequence) or whose runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb
+/// writes them so). Every reader of the letters that LOSAT's reports show takes the slices from
+/// here (`Volume::loader_iupac_range_with`, `PackedNucleotide::loader`).
+pub fn loader_slices(length: usize, runs: &[AmbiguityRun]) -> Option<Vec<(usize, usize)>> {
+    x_loader_sliced(length, na8_runs_descend(runs)).then(|| x_loader_slices_in(0, length))
+}
+
+/// Whether the slices of NCBI's data loader of a sequence of `length` bases can give other letters
+/// than the whole sequence's (`loader_slices`), where `descend` tells whether its runs' offsets
+/// decrease (`na8_runs_descend`).
+fn x_loader_sliced(length: usize, descend: bool) -> bool {
+    length > LOADER_SLICE && descend
+}
+
+/// The slices of NCBI's data loader (`loader_slices`) from base `first` (a slice's start) to the
+/// base `end` (a slice's end, or the sequence's).
+fn x_loader_slices_in(first: usize, end: usize) -> Vec<(usize, usize)> {
+    (first..end)
+        .step_by(LOADER_SLICE)
+        .map(|start| (start, (start + LOADER_SLICE).min(end)))
+        .collect()
+}
+
+/// The error of a read of the letters `[from, to)` of sequence `named` of `length` bases outside
+/// it.
+fn x_check_letters(named: u32, from: usize, to: usize, length: usize) -> Result<(), SeqDbError> {
+    if from > to || to > length {
+        return Err(SeqDbError::Range(format!(
+            "letters {from}..{to} are outside sequence {named}, which has {length}"
+        )));
+    }
+    Ok(())
+}
+
 /// The length of one nucleotide sequence and its ambiguity runs, read once by
 /// [`Volume::nucleotide_ambiguity`] for any number of range reads
 /// ([`Volume::nucleotide_iupac_range_with`]).
@@ -2498,6 +2580,9 @@ pub struct NucleotideAmbiguity {
     /// them: then the runs that overlap a range are found by binary search. Otherwise every run
     /// is applied in stored order.
     ordered: bool,
+    /// Whether some run starts before an earlier one (`na8_runs_descend`): only then can a
+    /// region's rebuild leave out a run (`Volume::loader_iupac_range_with`).
+    descend: bool,
 }
 
 impl NucleotideAmbiguity {
@@ -2511,11 +2596,13 @@ impl NucleotideAmbiguity {
         let ordered = runs.windows(2).all(|pair| {
             u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
         });
+        let descend = !ordered && na8_runs_descend(&runs);
         Self {
             length,
             packed_start,
             runs,
             ordered,
+            descend,
         }
     }
 
@@ -2528,6 +2615,23 @@ impl NucleotideAmbiguity {
     /// holds the bases of that range.
     fn overlay(&self, from: usize, to: usize, letters: &mut [u8]) {
         overlay_ambiguity_runs(&self.runs, self.ordered, from, to, letters);
+    }
+
+    /// The bases `[first, end)` of the slices of NCBI's data loader (`LOADER_SLICE` bases from
+    /// the sequence's start, the last one cut at its end) that hold the bases `[from, to)`
+    /// (`from < to`, inside the sequence).
+    fn loader_span(&self, from: usize, to: usize) -> (usize, usize) {
+        let first = from / LOADER_SLICE * LOADER_SLICE;
+        let end = to.div_ceil(LOADER_SLICE).saturating_mul(LOADER_SLICE);
+        (first, end.min(self.length))
+    }
+
+    /// Writes the IUPAC letters of the runs into `letters`, which holds the bases `[first, end)`
+    /// of `loader_span`, as NCBI's rebuild of each slice as its own region writes them
+    /// (`x_overlay_runs_in_ranges`).
+    fn loader_overlay(&self, first: usize, end: usize, letters: &mut [u8]) {
+        let slices = x_loader_slices_in(first, end);
+        x_overlay_runs_in_ranges(&self.runs, &slices, letters, first, &NCBI4NA_TO_IUPAC, true);
     }
 }
 

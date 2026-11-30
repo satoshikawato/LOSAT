@@ -453,11 +453,12 @@ pub(crate) type ReportedStores = BTreeMap<u32, ReportedStore>;
 /// (`report::engine_counts`, `report::stored_engine_identities`).
 #[derive(Clone)]
 pub(crate) struct ReportedStore {
-    /// The stored letters (`XDbStream::read_shared`): the rows of the reports.
+    /// The stored letters as NCBI's data loader gives them (`XDbStream::read_shown`): the rows of
+    /// the reports.
     pub(crate) shown: Arc<PackedNucleotide>,
     /// The letters of the re-evaluation (`XDbStream::read_stage`: with `-db_hard_mask`, `B` over
-    /// the masked bases; otherwise the same store as `shown`): the engine's identities and
-    /// positives.
+    /// the masked bases; otherwise the stream's store, which `shown` is too where NCBI's data
+    /// loader gives the same letters): the engine's identities and positives.
     pub(crate) engine: Arc<PackedNucleotide>,
 }
 
@@ -465,8 +466,9 @@ impl ReportedStore {
     /// The letters of sequence `ordinal` of `stream` (a fetch of its ambiguity data, which the
     /// re-evaluation of its HSPs read before: `XDbStream::fetched`).
     fn read(stream: &XDbStream<'_>, ordinal: usize) -> Result<Self> {
-        let shown = stream.read_shared(ordinal)?;
-        // Without a hard mask this is `shown` again (the stream shares a store while it is held).
+        let shown = stream.read_shown(ordinal)?;
+        // Without a hard mask this is the store of `read_shown` again (the stream shares a store
+        // while it is held).
         let engine = stream.read_stage(ordinal)?;
         stream.fetched(ordinal, stream.traceback_fetch())?;
         Ok(Self { shown, engine })

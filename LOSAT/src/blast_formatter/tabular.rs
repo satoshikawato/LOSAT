@@ -62,7 +62,9 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, ScopeIndex};
-use crate::seqid::mask_handle::{mask_handle_order, mask_handle_packed};
+use crate::seqid::mask_handle::{
+    mask_handle_key, mask_handle_order, mask_handle_packed, mask_info_key,
+};
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
 
@@ -136,6 +138,53 @@ impl<'a> ObjectInputs<'a> {
             format: super::refusals::TABULAR_FORMATS,
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
+/// Whether NCBI's `CSeq_id_Handle::GetHandle` gives the two ids one handle (`mask_handle_key`:
+/// `gb|X.1|` and `emb|X.1|` are one where the accession packs).
+fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    match (mask_handle_key(a), mask_handle_key(b)) {
+        (Ok(Some(a)), Ok(Some(b))) => a == b,
+        _ => a == b,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:509-532
+/// Refuses rows whose `qseqid` or `sseqid` show (`shown`) a GenBank, EMBL or DDBJ id that packs,
+/// where the run's ids (`met`) hold its family (`mask_info_key`: its accession's prefix, digit
+/// count and version) under two of those three alternatives. NCBI BLAST+ keeps one record of each
+/// family, whatever the alternative, made by the first such id the run makes a handle of, and
+/// prints that id's alternative for every id of the family (`SetQueryId` and `SetSubjectId` print
+/// the handles' Seq-ids); `sallseqid` keeps the definition lines' own. LOSAT prints the
+/// definition line's alternative, which is NCBI's where the run meets one alternative only.
+fn refuse_mixed_alternatives<'i>(
+    met: impl IntoIterator<Item = &'i ParsedSeqId>,
+    shown: impl IntoIterator<Item = &'i ParsedSeqId>,
+) -> Result<()> {
+    let mut families: HashMap<Vec<u8>, (u8, bool)> = HashMap::new();
+    for id in met {
+        if let Ok(Some(key)) = mask_info_key(id) {
+            let alternative = id.alternative();
+            families
+                .entry(key)
+                .and_modify(|(first, mixed)| *mixed |= *first != alternative)
+                .or_insert((alternative, false));
+        }
+    }
+    for id in shown {
+        if let Ok(Some(key)) = mask_info_key(id) {
+            if families.get(&key).is_some_and(|&(_, mixed)| mixed) {
+                return Err(refused(
+                    "a qseqid or sseqid of a GenBank, EMBL or DDBJ id whose accession prefix, \
+                     digit count and version the run also meets under another of these three \
+                     types: NCBI BLAST+ then prints the type of the first such id that it meets",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The refusal of a form that the tabular formats do not write yet.
@@ -431,6 +480,17 @@ impl<'r> QueryEntry<'r> {
             gi: self.ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
         }
+    }
+
+    /// The Seq-ids of the query that NCBI's scope makes handles of: its location's, its
+    /// Bioseq's (the request's, or the database sequence's definition line), and those that
+    /// `SetQueryId` prints.
+    fn met_ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
+        self.location
+            .iter()
+            .chain(&self.located_ids)
+            .chain(self.bioseq().into_iter().flat_map(Bioseq::ids))
+            .chain(&self.ids.ids)
     }
 }
 
@@ -929,7 +989,9 @@ impl<'r> QueryLookups<'r> {
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         for &at in &found {
             for id_held in self.ids(scope, subjects, self.loaded[at]) {
-                if scope_finds(id_held, id) && !held.iter().any(|&(other, _)| other == id_held) {
+                if scope_finds(id_held, id)
+                    && !held.iter().any(|&(other, _)| one_handle(other, id_held))
+                {
                     held.push((id_held, at));
                 }
             }
@@ -1962,6 +2024,46 @@ pub(super) fn print_object(
     }
     for &s_idx in row_subjects.iter().flatten() {
         printed[s_idx] = true;
+    }
+    if spec.has(TabularField::QuerySeqId) || spec.has(TabularField::SubjectSeqId) {
+        let source_ids = |source: &SubjectSource| -> Vec<&ParsedSeqId> {
+            match source {
+                SubjectSource::Database {
+                    header: ReportedHeader::Parsed(subject),
+                    ..
+                } => subject
+                    .deflines()
+                    .iter()
+                    .flat_map(|line| &line.ids)
+                    .collect(),
+                SubjectSource::Database { .. } => Vec::new(),
+                SubjectSource::Bioseq(at) => scope.subjects[*at].ids().collect(),
+                SubjectSource::Query(at) => queries[*at].met_ids().collect(),
+            }
+        };
+        let row_queries = plans
+            .iter()
+            .flat_map(|plan| &plan.rows)
+            .map(|row| checks.lookups.entry(&queries, row.query as usize));
+        let met = alignments
+            .iter()
+            .flat_map(|&align| [seq_align_id(align, 0).ok(), seq_align_id(align, 1).ok()])
+            .flatten()
+            .chain(queries.iter().flat_map(QueryEntry::met_ids))
+            .chain(checks.lookups.rows.iter().flat_map(QueryEntry::met_ids))
+            .chain(subjects.sources.iter().flat_map(&source_ids));
+        let mut shown: Vec<&ParsedSeqId> = Vec::new();
+        if spec.has(TabularField::QuerySeqId) {
+            shown.extend(row_queries.flat_map(QueryEntry::met_ids));
+        }
+        if spec.has(TabularField::SubjectSeqId) {
+            for (s_idx, source) in subjects.sources.iter().enumerate() {
+                if printed[s_idx] {
+                    shown.extend(source_ids(source));
+                }
+            }
+        }
+        refuse_mixed_alternatives(met, shown)?;
     }
     let records = BioseqRecords::of(
         &subjects.sources,

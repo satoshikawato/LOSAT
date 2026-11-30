@@ -244,7 +244,7 @@ impl RowPlan {
     /// The subject letters that the row reads: from the first to the last letter of row 1's
     /// segments (inclusive, plus strand, whatever their strands; a segment's letters are its
     /// length times the row's width), `None` where it reads none (`reads_letters`).
-    pub(crate) fn subject_range(&self, ctx: &RowContext<'_>) -> Option<(u32, u32)> {
+    pub(crate) fn subject_range(&self, ctx: &RowContext<'_>) -> Option<(u64, u64)> {
         let ds = self
             .ds
             .as_ref()
@@ -275,7 +275,9 @@ impl RowPlan {
         let lengths = [ctx.query_length, ctx.subject_length];
         let risky = ds.widths[row] == 3
             && (ctx.codes.tables[row].is_none()
-                || row_extent(ds, row).is_some_and(|(_, last)| i64::from(last) >= lengths[row]));
+                || row_extent(ds, row).is_some_and(|(_, last)| {
+                    i64::try_from(last).map_or(true, |last| last >= lengths[row])
+                }));
         if !risky {
             return Ok(None);
         }
@@ -283,7 +285,7 @@ impl RowPlan {
         let mut buffers = MapBuffers::default();
         let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         let counted = LengthsOnly {
-            sizes: lengths.map(|length| length.clamp(0, i64::from(u32::MAX)) as u32),
+            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
             minus: [0, 1].map(|r| !aln.is_positive_strand(r)),
             codes: ctx.codes,
         };
@@ -294,16 +296,17 @@ impl RowPlan {
     }
 }
 
-/// The first and the last position (`TSeqPos`, plus strand) of `row`'s letters in `ds`: from the
-/// first to the last letter of its segments with a start, `None` where it has none.
-fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
-    let mut range: Option<(u32, u32)> = None;
+/// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
+/// the last letter of its segments with a start, `None` where it has none. A subject's positions
+/// are their values past 2^32 (line RG-D2 item ls).
+fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u64, u64)> {
+    let mut range: Option<(u64, u64)> = None;
     for (seg, &len) in ds.lens.iter().enumerate() {
-        let Ok(start) = u32::try_from(ds.starts[seg * 2 + row]) else {
+        let Ok(start) = u64::try_from(ds.starts[seg * 2 + row]) else {
             continue;
         };
-        let letters = len.saturating_mul(ds.widths[row]);
-        let last = start.saturating_add(letters.saturating_sub(1));
+        let letters = u64::from(len) * u64::from(ds.widths[row]);
+        let last = start + letters.saturating_sub(1);
         range = Some(match range {
             Some((from, to)) => (from.min(start), to.max(last)),
             None => (start, last),
@@ -337,22 +340,21 @@ fn translation_exception(
 /// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
 /// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
 /// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`.
-fn seq_string_range(size: u32, minus: bool, from: u64, to: u64) -> Option<(u32, u32)> {
-    let size = u64::from(size);
+/// which wraps past `size` and returns none whenever `to >= size`. The same range in 64 bits for
+/// a database sequence of 2^32 letters or more (line RG-D2 item ls).
+fn seq_string_range(size: u64, minus: bool, from: u64, to: u64) -> Option<(u64, u64)> {
     if minus && to >= size {
         return None;
     }
     let end = to.saturating_add(1).min(size);
-    // `from < end <= size`: both fit the vector's `u32` positions.
-    (from < end).then_some((from as u32, end as u32))
+    (from < end).then_some((from, end))
 }
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
 struct LengthsOnly<'c> {
-    sizes: [u32; 2],
+    sizes: [u64; 2],
     minus: [bool; 2],
     codes: &'c GeneticCodes,
 }
@@ -827,7 +829,7 @@ pub(crate) struct RowLetters<'a> {
 pub(crate) struct RowSequence<'a> {
     pub(crate) letters: RowSource<'a>,
     /// The vector's size: the sequence's length (`GetBioseqLength`).
-    pub(crate) size: u32,
+    pub(crate) size: u64,
     /// Whether the row is on the minus strand (`AlnMap::is_positive_strand`, `RowPlan::rows_plus`).
     pub(crate) minus: bool,
 }
@@ -837,7 +839,7 @@ pub(crate) struct RowSequence<'a> {
 pub(crate) enum RowSource<'a> {
     /// Letters held from a position on: a database sequence's (a protein's whole, a nucleotide's
     /// of the row's range, `RowPlan::subject_range`).
-    Held(&'a [u8], u32),
+    Held(&'a [u8], u64),
     /// A Bioseq of the request, through its sequence map (the letters of the reads that did not
     /// throw, `seq_vector::RowVector`).
     Map(&'a SeqMap<'a>),
@@ -869,12 +871,21 @@ impl Sequences for RowLetters<'_> {
                 else {
                     return;
                 };
-                let end = (end as usize).min(letters.len());
-                if let Some(range) = letters.get(from as usize..end) {
+                let end = usize::try_from(end).map_or(letters.len(), |end| end.min(letters.len()));
+                if let Some(range) = usize::try_from(from)
+                    .ok()
+                    .and_then(|from| letters.get(from..end))
+                {
                     out.extend_from_slice(range);
                 }
             }
-            RowSource::Map(map) => map.letters(from, end, out),
+            // A sequence map's Bioseq is the request's, its size its `TSeqPos` length: the range
+            // (`from < end <= size`) fits it.
+            RowSource::Map(map) => {
+                if let (Ok(from), Ok(end)) = (u32::try_from(from), u32::try_from(end)) {
+                    map.letters(from, end, out);
+                }
+            }
         }
     }
 

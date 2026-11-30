@@ -973,7 +973,7 @@ fn validate_object_hits<'r>(
     };
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
-    let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
+    let mut checked_nucl: Vec<Option<(u64, u64)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
@@ -1001,8 +1001,10 @@ fn validate_object_hits<'r>(
                                     .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                                     .map_err(db_err)?;
                                 let length = ambiguity.length();
-                                let lo = (from as usize).min(length);
-                                let hi = (to as usize).saturating_add(1).min(length);
+                                let lo =
+                                    usize::try_from(from).map_or(length, |from| from.min(length));
+                                let hi = usize::try_from(to)
+                                    .map_or(length, |to| to.saturating_add(1).min(length));
                                 if lo < hi {
                                     db.loader_iupac_range_with(ordinal, lo, hi, &ambiguity)
                                         .map_err(db_err)?;
@@ -1645,14 +1647,14 @@ fn source_shown(
 }
 
 /// The subject letters that the rows of `ds` read: from the first to the last letter of row 1's
-/// segments (plus strand, inclusive).
-fn subject_range(ds: &PairDenseg) -> Option<(u32, u32)> {
-    let mut range: Option<(u32, u32)> = None;
+/// segments (plus strand, inclusive), their values past 2^32 (line RG-D2 item ls).
+fn subject_range(ds: &PairDenseg) -> Option<(u64, u64)> {
+    let mut range: Option<(u64, u64)> = None;
     for (seg, &len) in ds.lens.iter().enumerate() {
-        let Ok(start) = u32::try_from(ds.starts[seg * 2 + 1]) else {
+        let Ok(start) = u64::try_from(ds.starts[seg * 2 + 1]) else {
             continue;
         };
-        let last = start.saturating_add(len.saturating_sub(1));
+        let last = start + u64::from(len.saturating_sub(1));
         range = Some(match range {
             Some((from, to)) => (from.min(start), to.max(last)),
             None => (start, last),

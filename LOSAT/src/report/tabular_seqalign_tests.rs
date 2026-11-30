@@ -350,7 +350,7 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
         let letters = RowLetters {
             query: RowSequence {
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
-                size: query_len as u32,
+                size: query_len as u64,
                 minus: true,
             },
             subject: RowSequence {
@@ -378,4 +378,54 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
     let scores = row_scores(&read[0], &spec).unwrap();
     let plan = row_plan(&read[0], scores, &ctx).unwrap();
     assert!(plan.translation_stop(&ctx, 1).unwrap().is_none());
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313 (quoted at
+// `seq_string_range`): a database subject of 2^31 letters or more (line RG-D2 item ls, Owner
+// Q-LS-OUT=A, 2026-11-30) has its row's range (`row_extent`), its vector's range and the letters
+// held from a position past 2^32 at their values, as below 2^31.
+#[test]
+fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
+    for base in [
+        (1u64 << 31) - 1,
+        1 << 31,
+        (1 << 32) - 1,
+        1 << 32,
+        (1 << 33) + 5,
+    ] {
+        let size = base + 20;
+        assert_eq!(
+            seq_string_range(size, false, base + 2, base + 5),
+            Some((base + 2, base + 6))
+        );
+        assert_eq!(
+            seq_string_range(size, false, base + 15, base + 40),
+            Some((base + 15, size))
+        );
+        assert_eq!(seq_string_range(size, true, base + 2, size), None);
+        // A row of 4 letters from `base + 12` and a gap, its subject's letters held from
+        // `base + 10`.
+        let start = crate::core::subject_pos::SubjectPos::try_from(base).unwrap();
+        let ds = PairDenseg {
+            starts: vec![0, start + 12, 4, -1],
+            lens: vec![4, 2],
+            strands: [Strand::Plus, Strand::Plus],
+            widths: [1, 1],
+            translated: false,
+            first_minus: false,
+        };
+        assert_eq!(row_extent(&ds, 1), Some((base + 12, base + 15)));
+        let letters = RowLetters {
+            query: RowSequence::NONE,
+            subject: RowSequence {
+                letters: RowSource::Held(b"ACGTACGTAC", base + 10),
+                size,
+                minus: false,
+            },
+            codes: &BLASTN_CODES,
+        };
+        let mut out = Vec::new();
+        letters.letters(SeqKey::Subject(0), base + 12, base + 15, &mut out);
+        assert_eq!(out, b"GTAC");
+    }
 }

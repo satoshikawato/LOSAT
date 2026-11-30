@@ -2050,8 +2050,9 @@ impl<'p> PrePass<'p, '_, '_> {
                         None => return Err(LetterError::Read(maps.error(row, self.scope), key)),
                     },
                 };
-                // `CSeqVector` reads in `TSeqPos`: a subject of 2^31 letters or more is refused
-                // before (D4), and the -1 sentinel narrows to NCBI's 4294967295.
+                // `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the
+                // request (`BioseqKey`; a database subject has none), whose `Uint4` length its
+                // positions fit, and the -1 sentinel narrows to NCBI's 4294967295.
                 vector
                     .read(from as u32, to as u32)
                     .map_err(|error| LetterError::Read(error, key))
@@ -2576,7 +2577,7 @@ pub(super) struct LetterCache<'r> {
     protein: Option<(u32, Vec<u8>)>,
     ambiguity: Option<(u32, NucleotideAmbiguity)>,
     /// A database nucleotide's letters of the row's range, and where they start.
-    range: (Vec<u8>, u32),
+    range: (Vec<u8>, u64),
 }
 
 impl<'r> LetterCache<'r> {
@@ -2608,7 +2609,7 @@ impl<'r> LetterCache<'r> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn letters<'c>(
         &'c mut self,
-        range: Option<(u32, u32)>,
+        range: Option<(u64, u64)>,
         plus: Option<[bool; 2]>,
         codes: &'c GeneticCodes,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -2661,15 +2662,16 @@ impl<'r> LetterCache<'r> {
                     // The letters of the range that the subject holds (`RowLetters` reads none
                     // past its end).
                     let length = ambiguity.length();
-                    let from = (from as usize).min(length);
-                    let end = (to as usize).saturating_add(1).min(length);
+                    let from = usize::try_from(from).map_or(length, |from| from.min(length));
+                    let end =
+                        usize::try_from(to).map_or(length, |to| to.saturating_add(1).min(length));
                     let letters = if from < end {
                         db.loader_iupac_range_with(ordinal, from, end, ambiguity)
                             .map_err(db_failed)?
                     } else {
                         Vec::new()
                     };
-                    self.range = (letters, from as u32);
+                    self.range = (letters, from as u64);
                     Some((&self.range.0[..], self.range.1, length))
                 }
             }
@@ -2678,7 +2680,7 @@ impl<'r> LetterCache<'r> {
         let subject = match held {
             Some((letters, offset, length)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
-                size: u32::try_from(length).unwrap_or(u32::MAX),
+                size: length as u64,
                 minus: !subject_plus,
             },
             None => map_sequence(self.maps.map(1), subject_plus),
@@ -2686,7 +2688,7 @@ impl<'r> LetterCache<'r> {
         let query = match &self.located {
             Some((at, letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
-                size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
+                size: letters.len() as u64,
                 minus: !query_plus,
             },
             _ => map_sequence(self.maps.map(0), query_plus),
@@ -2706,7 +2708,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>, plus: bool) -> RowSequence<'m> 
     match map {
         Some(map) => RowSequence {
             letters: RowSource::Map(map),
-            size: map.length().unwrap_or(0),
+            size: u64::from(map.length().unwrap_or(0)),
             minus: !plus,
         },
         None => RowSequence::NONE,

@@ -401,11 +401,6 @@ impl<'r> QueryEntry<'r> {
         &self.located_ids
     }
 
-    /// The Seq-id of a query given as a location (`None` for a query Bioseq of the request).
-    pub(super) fn location(&self) -> Option<&ParsedSeqId> {
-        self.location.as_ref()
-    }
-
     /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
     pub(super) fn found(&self) -> bool {
         !matches!(self.sequence, QuerySequence::Unresolved)
@@ -939,7 +934,11 @@ impl SubjectSource {
     /// Whether the subject is the sequence of NCBI's scope that `query` is (one Bioseq to
     /// `CAlnMix`, `x_IdentifyAlnMixSeq`): a query Bioseq among its own subjects, a query
     /// location's database sequence or `-subject` Bioseq as a subject.
-    pub(super) fn is_sequence_of(&self, scope: &ScopeBioseqs<'_, '_>, query: &QueryEntry<'_>) -> bool {
+    pub(super) fn is_sequence_of(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        query: &QueryEntry<'_>,
+    ) -> bool {
         self.sequence(scope) == query.scope_sequence()
     }
 }

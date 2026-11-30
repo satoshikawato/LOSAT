@@ -3749,7 +3749,7 @@ struct BlastpSections<'a> {
 /// (`CAlnMix` tells its sequences apart by Bioseq handle), or in the row of the hit that shows
 /// that subject as a copy of its record (`anchored_section_row`).
 fn section_hsps(
-    mut hsps: super::query_anchored::Hsps,
+    hsps: super::query_anchored::Hsps,
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     (parsed, loads): (
@@ -3822,7 +3822,7 @@ fn section_hsps_of(
                 }
                 query => query,
             };
-            hsps.push_dense_seg_of(
+            hsps.push_dense_seg(
                 query,
                 row,
                 segments.starts(),

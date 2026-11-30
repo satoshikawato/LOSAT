@@ -198,7 +198,15 @@ fn section(
             );
             crate::report::serial::seqalign::nucleotide_row_segments(&hit, &mut segments)
         };
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
     let view = View {
         identity: matches!(format, 1 | 3),

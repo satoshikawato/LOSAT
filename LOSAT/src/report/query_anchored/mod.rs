@@ -97,7 +97,7 @@ impl HspStrands {
 }
 
 /// One HSP of a section (`Hsps::iter`): the key of its query row's sequence (`Query` but for
-/// `Hsps::push_dense_seg_of`), its subject's key, its Dense-seg's segments and its rows' strands.
+/// `Hsps::push_dense_seg`), its subject's key, its Dense-seg's segments and its rows' strands.
 #[derive(Clone, Copy)]
 pub(crate) struct Hsp<'a> {
     pub(crate) query: SeqKey,
@@ -112,7 +112,7 @@ pub(crate) struct Hsps {
     segments: Vec<Segment>,
     /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
     hsps: Vec<(u32, usize, HspStrands)>,
-    /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg_of`); empty while
+    /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg`); empty while
     /// every HSP's query row is the section's query (the search programs').
     query_rows: Vec<SeqKey>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
@@ -182,33 +182,13 @@ impl Hsps {
         self.hsps.is_empty()
     }
 
-    /// Adds an HSP of subject `subject`, its Dense-seg's `starts` (two per segment, the query's
-    /// then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`) and
-    /// `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
+    /// Adds an HSP whose query row is the sequence `query` (`Hsp::query`; `SeqKey::Query` in the
+    /// search programs) and of subject `subject`, its Dense-seg's `starts` (two per segment, the
+    /// query's then the subject's, `-1` for a gap, `report::serial::seqalign::Segments::starts`)
+    /// and `lens`, each start moved by `query_offset` and `subject_offset` (the remaps of the
     /// ranges, `RemapToQueryLoc` and `s_RemapToSubjectLoc`), and its rows' `strands`.
-    pub(crate) fn push_dense_seg(
-        &mut self,
-        subject: u32,
-        starts: &[i32],
-        lens: &[i32],
-        query_offset: u32,
-        subject_offset: u32,
-        strands: HspStrands,
-    ) {
-        self.push_dense_seg_of(
-            SeqKey::Query,
-            subject,
-            starts,
-            lens,
-            query_offset,
-            subject_offset,
-            strands,
-        );
-    }
-
-    /// `push_dense_seg` of an HSP whose query row is the sequence `query` (`Hsp::query`).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push_dense_seg_of(
+    pub(crate) fn push_dense_seg(
         &mut self,
         query: SeqKey,
         subject: u32,
@@ -277,11 +257,7 @@ impl Hsps {
         let (subject, end, strands) = self.hsps[index];
         let start = index.checked_sub(1).map_or(0, |before| self.hsps[before].1);
         Hsp {
-            query: self
-                .query_rows
-                .get(index)
-                .copied()
-                .unwrap_or(SeqKey::Query),
+            query: self.query_rows.get(index).copied().unwrap_or(SeqKey::Query),
             subject,
             segments: &self.segments[start..end],
             strands,

@@ -106,7 +106,15 @@ fn section(
             Some((sframe, probe.subjects[subject as usize].0.len())),
             &mut segments,
         );
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
     let view = View {
         identity: matches!(format, 1 | 3),
@@ -1343,7 +1351,15 @@ fn thrown(
             Some((sframe, probe.subjects[subject as usize].0.len())),
             &mut segments,
         );
-        hsps.push_dense_seg(subject, segments.starts(), segments.lens(), 0, 0, strands);
+        hsps.push_dense_seg(
+            SeqKey::Query,
+            subject,
+            segments.starts(),
+            segments.lens(),
+            0,
+            0,
+            strands,
+        );
     }
     assert!(!ncbi_aborts(&hsps).expect("the merge"));
     let view = View {

@@ -390,9 +390,9 @@ pub(super) fn print_object(
     for pq in &mut planned {
         let block_query = lookups.entry(&queries, pq.block);
         let run_of = |query: &QueryEntry<'_>| {
-            pq.runs.iter().position(|&at| {
-                subjects.sources[at as usize].is_sequence_of(&scope, query)
-            })
+            pq.runs
+                .iter()
+                .position(|&at| subjects.sources[at as usize].is_sequence_of(&scope, query))
         };
         pq.self_runs = pq
             .runs

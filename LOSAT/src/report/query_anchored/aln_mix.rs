@@ -481,7 +481,12 @@ impl Mix {
     /// `m_MatchList.erase` of the match at `slot` of `seq`'s list, where the list is not empty.
     fn erase_match(&mut self, seq: SeqIx, slot: usize) {
         let list = &mut self.seqs[seq];
-        if list.live > 0 && list.match_list.get_mut(slot).is_some_and(|at| at.take().is_some()) {
+        if list.live > 0
+            && list
+                .match_list
+                .get_mut(slot)
+                .is_some_and(|at| at.take().is_some())
+        {
             list.live -= 1;
         }
     }
@@ -902,14 +907,14 @@ impl Mix {
             let at_end = if first_refseq {
                 match_i == order.len() && !order.is_empty()
             } else {
-                self.seqs[refseq].live == 0
-                    || match_list_i == self.seqs[refseq].match_list.len()
+                self.seqs[refseq].live == 0 || match_list_i == self.seqs[refseq].match_list.len()
             };
             if at_end {
                 self.seqs[refseq].ref_by = None;
-                let connected = self.order.iter().copied().find(|&seq| {
-                    self.seqs[seq].live > 0 && self.seqs[seq].ref_by == Some(refseq)
-                });
+                let connected =
+                    self.order.iter().copied().find(|&seq| {
+                        self.seqs[seq].live > 0 && self.seqs[seq].ref_by == Some(refseq)
+                    });
                 if let Some(seq) = connected {
                     if seq == refseq {
                         return Err(MixError::Internal(
@@ -953,9 +958,7 @@ impl Mix {
                 if matched.seq2 != Some(refseq) {
                     // A candidate of its rows for their passes.
                     let slot1 = self.push_match(matched.seq1, index);
-                    let slot2 = matched
-                        .seq2
-                        .map_or(0, |seq2| self.push_match(seq2, index));
+                    let slot2 = matched.seq2.map_or(0, |seq2| self.push_match(seq2, index));
                     self.matches[index].slots = [slot1, slot2];
                     continue;
                 }
@@ -973,10 +976,7 @@ impl Mix {
                 // `this match is used, erase from seq1 list`.
                 self.erase_match(matched.seq1, matched.slots[0]);
             }
-            if self
-                .merge_match(matched, refseq, first_refseq)?
-                .is_break()
-            {
+            if self.merge_match(matched, refseq, first_refseq)?.is_break() {
                 for seq in &mut self.seqs {
                     seq.match_list.clear();
                     seq.live = 0;

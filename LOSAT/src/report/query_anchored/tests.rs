@@ -134,7 +134,15 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
         }
         index += run as usize;
     }
-    hsps.push_dense_seg(subject, &starts, &lens, 0, 0, HspStrands::default());
+    hsps.push_dense_seg(
+        SeqKey::Query,
+        subject,
+        &starts,
+        &lens,
+        0,
+        0,
+        HspStrands::default(),
+    );
 }
 
 /// The section of the HSPs `rows` (subject index, qstart, sstart, BTOP) in format `format`.

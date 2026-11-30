@@ -157,7 +157,7 @@ use crate::algorithm::blastp::args::{BlastpLookupTableType, ResolvedBlastpArgs};
 ))]
 use crate::algorithm::blastp::x_query_blocks::XLookupFor;
 use crate::algorithm::blastp::x_query_blocks::{
-    x_bp_aa_block_spare, x_bp_aa_spares, x_bp_lkreuse, x_bp_lookup_spares,
+    x_bp_aa_block_spare, x_bp_aa_spares, x_bp_lkreuse, x_bp_lookup_spare, x_bp_lookup_spares,
 };
 #[cfg(all(
     feature = "parallel",
@@ -846,6 +846,44 @@ fn x_flat_ahead_table(part: XFlatAheadPart, pool: &SearchPool<'_>) -> Option<XAh
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
+/// F3 prototype: the query frames, flat table and contexts of a block of `query_records` for
+/// blastp-fast, by the call its own search makes (`blastp_compressed_lookup` with
+/// `XLookupFor::Search` and the block's counted appends) on the block spare. `None` where it fails.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_build_ahead_flat(
+    args: &ResolvedBlastpArgs,
+    query_records: &[FastaRecord],
+    batch_size: u32,
+    pool: &SearchPool<'_>,
+) -> Option<XAheadLookup> {
+    let query_frames = blastp_query_frames(args, query_records);
+    let query_lengths: Vec<usize> = query_records
+        .iter()
+        .map(|record| record.seq().len())
+        .collect();
+    let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
+    let (table, contexts) = super::blastp_compressed_lookup(
+        args,
+        &query_frames,
+        &query_batches,
+        &query_lengths,
+        pool,
+        XLookupFor::Search,
+        crate::algorithm::blastp::x_query_blocks::x_block_appends(pool, query_records),
+    )
+    .ok()?;
+    Some(XAheadLookup {
+        key: x_key(query_records),
+        query_frames,
+        table,
+        contexts,
+    })
+}
+
 /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the block loop's side of the switch (module header): whether it
 /// acts for this block search, and what the build ahead of the next block gave.
 pub(super) struct XLookupAhead<'a, 'p> {
@@ -967,26 +1005,20 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 (self.args, self.pool, self.batch_size, &self.largest_hits);
             // The most hits (exact blastp: overflow entries) of the next block's table (`x_room_of`).
             let next_words = crate::algorithm::blastp::x_query_blocks::x_block_appends(pool, next);
-            // Item SC2d: blastp-fast's flat table in two parts (module header).
+            // F3 prototype: blastp-fast's flat table is built ahead by the block's own build
+            // (`x_build_ahead_flat`), spawned after the block's preliminary stage, when the block's
+            // last flat table has gone back to the block spare.
             if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable {
-                let (result, built) = x_run_with_split_build_ahead(
-                    move || x_flat_ahead_appends(args, next, batch_size, pool),
-                    |part| x_flat_ahead_table(part, pool),
-                    |start, vectors| {
-                        // On this thread, when the block's last flat table is ready (its own, or
-                        // its last query chunk's, `XAheadBlock::x_last_table`): part 1 (the appends
-                        // pass) is spawned.
-                        let start_next = |lookup: &BlastpRuntimeLookup| {
-                            if matches!(lookup, BlastpRuntimeLookup::CompressedFlat(_)) {
-                                start();
-                            }
-                        };
-                        // After the block's preliminary stage (that of its last query chunk): the
-                        // last table's vectors go to part 2 (the stripes pass).
+                let _ = (largest_hits, next_words);
+                let (result, built) = x_run_with_build_ahead(
+                    move || x_build_ahead_flat(args, next, batch_size, pool),
+                    |spawn| {
+                        let start_next = |_: &BlastpRuntimeLookup| {};
                         let after_prelim_flat = |table: XFlatCompressedLookup| {
-                            if x_make_room_flat(pool, table, largest_hits, next_words) {
-                                vectors();
+                            if let Some(spare) = x_bp_lookup_spare(pool) {
+                                spare.give(table);
                             }
+                            spawn();
                         };
                         run(XAheadBlock {
                             prebuilt,
@@ -996,13 +1028,6 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                         })
                     },
                 );
-                // No table ahead: the next block builds its own, on the vectors the second spare
-                // got (the block spare's).
-                if !matches!(built, Some(XBuilt::Values(_))) {
-                    if let Some((block, ahead)) = x_bp_lookup_spares(pool) {
-                        ahead.x_give_to(block);
-                    }
-                }
                 self.next = built;
                 return result;
             }

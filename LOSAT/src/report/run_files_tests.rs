@@ -1108,6 +1108,14 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
             unopened(PermissionDenied),
         ),
         ("/proc/sys/fs/binfmt_misc/WSLInterop/x", unopened(NotFound)),
+        // Such a folder is not there in the middle of the walk either, also before a `..` that
+        // leaves it: a host that has it opens these names (line WQA DECISIONS 80, D34 review r4,
+        // M1; the Known limits of the PR).
+        ("/proc/2/../self/cwd/x", unopened(NotFound)),
+        (
+            "/proc/sys/net/ipv4/conf/eth0/../../../../../self/cwd/x",
+            unopened(NotFound),
+        ),
         // Below the directories of `/proc` and a process's `net` and `ns` (`PROCFS_FIXED`): a name
         // that procfs does not have is not found, one that it has and the user does not write is
         // refused, a file on the way is no folder (line WQA D34 review r2, M1).
@@ -1243,6 +1251,25 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ),
         (
             format!("/sys/{long}/x").as_str(),
+            unopened(PermissionDenied),
+        ),
+        // A file system mounted in sysfs on every measured host that refuses such a name
+        // (`PROCFS_FIXED`'s `s`: fusectl); a mount of one host only is that host's state, and
+        // the name gets sysfs's answer (line WQA DECISIONS 80, D34 review r4, L2).
+        (
+            format!("/sys/fs/fuse/connections/{long}").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/sys/fs/fuse/connections/{long}/x").as_str(),
+            unopened(NameTooLong),
+        ),
+        (
+            format!("/sys/fs/fuse/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        (
+            format!("/sys/kernel/security/{long}").as_str(),
             unopened(PermissionDenied),
         ),
         // The run's own binary runs (`ETXTBSY`); another process's `exe` is not followed (r3, M-b).

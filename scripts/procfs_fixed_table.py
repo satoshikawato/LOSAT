@@ -43,6 +43,18 @@ have no rows. The classes:
         links of `/proc` to the run's process and thread (`self`, `thread-self`) and a process's
         `cwd`, `exe`, `root` and `ns` are the model's own (run_files.rs, `LINKS`, `SELF`, `THREAD`)
         and have no `l` row.
+    s   a file system mounted in sysfs whose lookups take no name longer than `NAME_MAX`,
+        `s <mount point> <file system>` (`s /sys/fs/fuse/connections fusectl`): sysfs itself
+        takes a name of any length, a file system mounted in it may not, and the mount point is a
+        directory that the model knows (run_files.rs, `sysfs_mounts`, `takes_any_length`,
+        `directory_at`; line WQA DECISIONS 80, D34 review r4, L2). `measure` records each mount
+        below `/sys` with the system's answer to the open of a name of `NAME_MAX` + 1 bytes in it
+        (`s <mount point> <file system> <errno>`); `combine` keeps a mount point that every
+        measured host mounts, with the newest kernel's answer, as a row where that answer is
+        `ENAMETOOLONG` (where the hosts mount different file systems at one point, the newest
+        kernel's is kept, line WQA DECISIONS 70: Linux 6.8's cgroup2 at `/sys/fs/cgroup`, where
+        WSL 2's 5.15 mounts a tmpfs). A mount of one measured host only (6.8's securityfs and
+        configfs) is that host's state and is not listed (counted).
 
 The class is the system's open of the entry (O_WRONLY | O_CREAT | O_TRUNC), as the command line
 opens an output file. Only files of procfs (and of `binfmt_misc`) are opened, never a name below a
@@ -82,11 +94,46 @@ RUN_STATE = {"fd", "fdinfo", "map_files"}
 FORMAT_FILES = {"register", "status"}
 
 
+def mount_table() -> dict[str, str]:
+    """The mount points of the process's mountinfo and their file systems (the last mount of a
+    point, the one that a lookup sees)."""
+    table: dict[str, str] = {}
+    with open("/proc/self/mountinfo", encoding="utf-8") as info:
+        for line in info:
+            fields = line.split()
+            table[fields[4]] = fields[fields.index("-") + 1]
+    return table
+
+
 def mounts() -> set[str]:
     """The mount points below `/proc`, from the process's mountinfo."""
-    with open("/proc/self/mountinfo", encoding="utf-8") as info:
-        points = {line.split()[4] for line in info}
-    return {point for point in points if point.startswith("/proc/")}
+    return {point for point in mount_table() if point.startswith("/proc/")}
+
+
+# A name one byte longer than `NAME_MAX`, which a file system that limits names refuses.
+LONG_NAME = "a" * 256
+
+
+def sysfs_rows() -> list[str]:
+    """The mounts below `/sys` (`s <mount point> <file system> <errno>`): the system's answer to
+    the open for writing of a name of `NAME_MAX` + 1 bytes in each, `OPENED` where it opens (the
+    file is removed again)."""
+    out: list[str] = []
+    for point, kind in sorted(mount_table().items()):
+        if not point.startswith("/sys/"):
+            continue
+        path = f"{point}/{LONG_NAME}"
+        if os.path.lexists(path):
+            raise SystemExit(f"{path} exists: no answer for a new name there")
+        try:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
+        except OSError as error:
+            answer = errno.errorcode.get(error.errno, str(error.errno))
+        else:
+            os.unlink(path)
+            answer = "OPENED"
+        out.append(f"s {point} {kind} {answer}")
+    return out
 
 
 def open_class(path: str) -> str:
@@ -204,21 +251,28 @@ def measure(path: str) -> int:
         devices = sorted(line.split()[3] for line in partitions if line.split()[:1] != ["major"]
                          and len(line.split()) == 4)
     rows = measure_rows()
+    sysfs = sysfs_rows()
     with open(path, "w", encoding="utf-8", newline="\n") as out:
         out.write(f"# kernel {os.uname().release}\n")
         out.write(f"# interfaces {' '.join(interfaces)}\n")
         out.write(f"# devices {' '.join(devices)}\n")
-        out.write("\n".join(rows) + "\n")
-    print(f"{os.uname().release}: {len(rows)} rows", file=sys.stderr)
+        out.write(f"# sysfs-mounts {len(sysfs)}\n")
+        out.write("\n".join(rows + sysfs) + "\n")
+    print(f"{os.uname().release}: {len(rows)} rows, {len(sysfs)} mounts below /sys", file=sys.stderr)
     return 0
 
 
-def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]], dict[str, str]]:
-    """A measurement's rows (key: class), facts (`# kernel`, `# interfaces`, `# devices`) and links
-    (key: target)."""
+Measurement = tuple[dict[str, str], dict[str, list[str]], dict[str, str], dict[str, tuple[str, str]]]
+
+
+def read_measurement(path: str) -> Measurement:
+    """A measurement's rows (key: class), facts (`# kernel`, `# interfaces`, `# devices`,
+    `# sysfs-mounts`), links (key: target) and mounts below `/sys` (mount point: file system,
+    errno)."""
     rows: dict[str, str] = {}
     facts: dict[str, list[str]] = {}
     links: dict[str, str] = {}
+    sysfs: dict[str, tuple[str, str]] = {}
     with open(path, encoding="utf-8") as text:
         for line in text:
             line = line.rstrip("\n")
@@ -228,12 +282,17 @@ def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]], d
             elif line.startswith("l "):
                 key, target = line[2:].split(" ", 1)
                 links[key] = target
+            elif line.startswith("s "):
+                point, kind, answer = line[2:].split(" ")
+                sysfs[point] = (kind, answer)
             elif line:
                 kind, key = line.split(" ", 1)
                 rows[key] = kind
     if not links:
         raise SystemExit(f"{path}: records no links (measured before links were recorded): measure again")
-    return rows, facts, links
+    if "sysfs-mounts" not in facts:
+        raise SystemExit(f"{path}: records no mounts below /sys (measured before they were recorded): measure again")
+    return rows, facts, links, sysfs
 
 
 def kernel_version(facts: dict[str, list[str]]) -> tuple[int, ...]:
@@ -271,17 +330,17 @@ DROP_RULES = ["interface", "format", "device", "mount"]
 
 def combine(out_path: str, paths: list[str]) -> int:
     measured = [read_measurement(path) for path in paths]
-    interfaces = {name for _, facts, _ in measured for name in facts.get("interfaces", [])} - {"lo"}
-    devices = {name for _, facts, _ in measured for name in facts.get("devices", [])}
+    interfaces = {name for _, facts, _, _ in measured for name in facts.get("interfaces", [])} - {"lo"}
+    devices = {name for _, facts, _, _ in measured for name in facts.get("devices", [])}
     # The newest kernel's class where the kernels differ (`kernel-dependent`).
     newest = max(range(len(measured)), key=lambda at: kernel_version(measured[at][1]))
     first = measured[0][0]
-    common = {key: measured[newest][0][key] for key in first if all(key in rows for rows, _, _ in measured)}
-    dependent = sum(1 for key in common if any(rows[key] != common[key] for rows, _, _ in measured))
+    common = {key: measured[newest][0][key] for key in first if all(key in rows for rows, _, _, _ in measured)}
+    dependent = sum(1 for key in common if any(rows[key] != common[key] for rows, _, _, _ in measured))
     # A link that every measurement has with one target.
     links = {key: target for key, target in measured[0][2].items()
-             if key in common and all(found.get(key) == target for _, _, found in measured)}
-    for path, (rows, facts, _) in zip(paths, measured):
+             if key in common and all(found.get(key) == target for _, _, found, _ in measured)}
+    for path, (rows, facts, _, _) in zip(paths, measured):
         alone = sum(1 for key in rows if key not in common)
         print(f"{' '.join(facts.get('kernel', ['?']))} ({path}): {len(rows)} rows, {alone} not on every kernel",
               file=sys.stderr)
@@ -300,8 +359,18 @@ def combine(out_path: str, paths: list[str]) -> int:
     print(f"on every kernel: {len(common)} rows; dropped " + ", ".join(f"{rule} {count}" for rule, count in
           dropped.items()) + f"; kept {len(kept)}, of which links "
           + " ".join(row[2:] for row in kept if row.startswith("l ")), file=sys.stderr)
+    # A mount below `/sys` that every measured host mounts, with the newest kernel's answer.
+    points = [point for point in measured[newest][3] if all(point in sysfs for _, _, _, sysfs in measured)]
+    for path, (_, facts, _, sysfs) in zip(paths, measured):
+        alone = sorted(point for point in sysfs if point not in points)
+        print(f"{' '.join(facts.get('kernel', ['?']))}: {len(sysfs)} mounts below /sys, not on every host:"
+              f" {' '.join(alone) or 'none'}", file=sys.stderr)
+    limited = [f"s {point} {measured[newest][3][point][0]}" for point in points
+               if measured[newest][3][point][1] == "ENAMETOOLONG"]
+    print(f"mounts below /sys on every host: {' '.join(points) or 'none'}; kept (names to NAME_MAX):"
+          f" {' '.join(row.split(' ')[1] for row in limited) or 'none'}", file=sys.stderr)
     with open(out_path, "w", encoding="utf-8", newline="\n") as out:
-        out.write("\n".join(kept) + "\n")
+        out.write("\n".join(kept + limited) + "\n")
     return 0
 
 

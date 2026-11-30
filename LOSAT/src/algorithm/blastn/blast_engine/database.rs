@@ -823,19 +823,22 @@ impl BlastnDatabase {
     /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
     /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's
     /// loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports' loads,
-    /// where it is off or fails), whose `m_Ids` (`walk`, dropped here: no report reads it) tells
-    /// which of the batch's sequences registered a handle last (`WalkIds::order`; line DBID
-    /// ord-hold), with the loads that NCBI's places answered with another sequence than the
-    /// lookup's (`loads`' held loads, line DBID hr2w2 review, F6: as psiblast's and BLASTX's
-    /// notes take them): one note for a batch whose prefetch is on and one whose reports load one
-    /// by one. Nothing where no batch is set (the loop's single call without the stream, the
-    /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
-    /// cut (`shared::XmlCuts::NONE`).
+    /// where it is off or fails), with the walk's loads that NCBI's places answered with another
+    /// sequence than the lookup's (`held`, `HitLoads::held_loads`), which the record takes instead
+    /// of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose `m_Ids`
+    /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
+    /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
+    /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's
+    /// single call without the stream, the epilogs). The stream never writes outfmt 5
+    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        (loads, walk): (&HitLoads, Option<crate::report::db_subject::WalkIds>),
+        (held, walk): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkIds>,
+        ),
         (gapped, format): (bool, shared::PrefetchFormat),
     ) {
         let note = self
@@ -865,7 +868,7 @@ impl BlastnDatabase {
                 .map(|(_, subject)| subject)
             },
             (
-                &loads.held_loads(0..hit_lists.len()),
+                held,
                 walk.as_ref().map(crate::report::db_subject::WalkIds::order),
             ),
         );
@@ -2541,9 +2544,15 @@ pub(super) fn reported_subjects(
         recorded.with_calls_before(database.taxdb.unrecorded_calls()),
         |ordinal| titled_parsed(titles, ordinal),
     );
-    // The stream's batch is noted after this walk of its loads, which tells their order; the
-    // walk's `m_Ids` goes with the note.
-    database.note_written(titles, hit_lists, (&loads, walk), (gapped, format));
+    // The stream's batch is noted after this walk of its loads, which tells their order and the
+    // loads that NCBI's places answered with another sequence; the walk's `m_Ids` goes with the
+    // note.
+    database.note_written(
+        titles,
+        hit_lists,
+        (&loads.held_loads(0..hit_lists.len()), walk),
+        (gapped, format),
+    );
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `SeenFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

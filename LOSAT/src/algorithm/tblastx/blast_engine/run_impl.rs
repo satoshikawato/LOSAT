@@ -4762,7 +4762,8 @@ fn run_batch_loop(
             // (`report_stream`), from its lists numbered from its first query as it made them.
             // Its lists and its queries' warnings are not kept: a later batch's stop does not find
             // its hits among those the loop holds (the prefetches' `before`), so the report call
-            // records what NCBI's data loader loaded for the batch (`database::batch_loads_before`).
+            // records what NCBI's data loader loaded for the batch after its walk
+            // (`database::batch_loads_before`, `database::reported_subjects`).
             debug_assert_eq!(reports.queries_written.get(), start);
             let count = end - start;
             let batch_done = SearchedBatches {
@@ -4995,10 +4996,14 @@ impl BatchReports<'_> {
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-205
                 // The loads of NCBI's data loader before this call's reports: those of the
                 // batches before where each batch's reports are a call of their own (the stream,
-                // or the held writes), which this call then records for the next, after the walk
-                // of its reports (`database::batch_loads_before`, `reported_subjects`).
-                let per_batch = self.writes.get() != report_stream::Writes::Whole;
-                let before = super::super::database::batch_loads_before(database, first, per_batch);
+                // or the held writes), which this call then records for the next
+                // (`database::batch_loads_before`).
+                let before = super::super::database::batch_loads_before(
+                    database,
+                    first,
+                    first_format_rows(outputs),
+                    self.writes.get() != report_stream::Writes::Whole,
+                );
                 reported_subjects = super::super::database::reported_subjects(
                     database,
                     &self.titles.borrow(),
@@ -5034,7 +5039,7 @@ impl BatchReports<'_> {
                     (done.searched.len(), first),
                     &done.spans,
                     seen.numbered_from(first),
-                    (before, per_batch.then(|| first_format_rows(outputs))),
+                    before,
                 )?;
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.

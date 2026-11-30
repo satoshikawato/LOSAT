@@ -5482,6 +5482,74 @@ fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() 
     }
 }
 
+// Review 2 of line DBID hr2b, M-2 (finding A, line DBID hr3c): B, whose Seq-align id is H, then A,
+// whose lines hold A's id and H, are loaded by the reports of one batch, one by one: A's blob
+// registers H last, so `m_Ids` gives A for H in the next batch. The run's record notes the batch's
+// loads without their order; the batch's walk knows it (`WalkOrder`), and the record takes its
+// last registrant of H. Without the walk, LOSAT does not know it. This guards the API that
+// TBLASTX's note now uses after its walk (`note_with` with the walk's `WalkOrder`; dev's TBLASTX
+// noted before its walk and passed none), and passes on dev as well: what fails there is TBLASTX's
+// order of note and walk, which only a run shows (rows `db.hr1.tx.fa.*`), and the next test's
+// eviction rule.
+#[test]
+fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
+    let seq = DbSequence::of_unrestricted;
+    let a = lines(vec![vec![gb("AAA00001", 1)], vec![gb("HHH00001", 1)]]).in_database(seq(0));
+    let b = sequence(vec![gb("HHH00001", 1)], 1);
+    for walked in [true, false] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(0), false), Some(false));
+        walk.enter(Some(0));
+        assert_eq!(walk.load(&b), HitLoad::Loaded);
+        assert_eq!(walk.load(&a), HitLoad::Loaded);
+        let order = walk.order().filter(|_| walked);
+        shared.write().unwrap().note_with(0, [&a, &b], &[], order);
+        let mut later = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+        later.enter(Some(1));
+        let HitLoad::Shown(answer) = later.load(&b) else {
+            panic!("H is A's or B's in the record");
+        };
+        match walked {
+            true => {
+                assert_eq!(answer.holder(), Some(seq(0)));
+                assert_eq!(answer.by(), ShownBy::Holder);
+            }
+            false => assert_eq!(answer.by(), ShownBy::Order),
+        }
+    }
+}
+
+// Line DBID hr3c (merge of ord-hold): `m_Ids` gives the walk's last registrant of a handle at the
+// next batch's lookup only while it still holds the handle among its 1,000 most recently used
+// (bdbloader.cpp:186). Two sequences of batch 0 register H, S3 last (then S3's second handle),
+// then other handles are used: with 1,000 handles used after H's last use the walk no longer holds
+// H, so its order tells the note nothing of H; with 999, it does. A handle that the walk's loads of
+// this batch did not use tells nothing either.
+#[test]
+fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
+    let seq = DbSequence::of_unrestricted;
+    let answers = rustc_hash::FxHashMap::default();
+    for (others, told) in [(998u128, true), (999, false)] {
+        let mut ids = LoaderIds::default();
+        ids.register([7], seq(4));
+        let start = ids.clock;
+        ids.register([1, 2], seq(2));
+        ids.register([1, 3], seq(3));
+        ids.register(100..100 + others, seq(5));
+        let order = WalkOrder {
+            ids: &ids,
+            answers: &answers,
+            batch: Some(0),
+            start,
+        };
+        assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
+        assert_eq!(order.last(1, 1), None);
+        assert_eq!(order.last(0, 7), None);
+    }
+}
+
 // Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
 // S2, then S3 one by one, each blob registering X (`gb|AB000001.1|`) on its second line, so S3
 // registers it last and batch 1's load of X gives S3. The walk of the reports' loads tells the

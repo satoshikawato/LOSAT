@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 
-use super::files::{self, OutputFile};
+use super::files::{self, OutputFile, PreOpen};
 use super::Tool;
 use crate::report::run_files::OpenFiles;
 
@@ -966,7 +966,7 @@ pub(crate) fn parse_in(
     words: &[OsString],
     files: &OpenFiles,
 ) -> Result<Args, ArgsError> {
-    read_in(tool_arguments(tool), tool.help, words, Some(files))
+    read_in(tool_arguments(tool), tool.help, words, PreOpen::Open(files))
 }
 
 // No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
@@ -974,11 +974,15 @@ pub(crate) fn parse_in(
 // `-logfile` against the run's inputs before it opens it (line WQA D23, `report::log_inputs`).
 /// The arguments that the run's reader gives the run of `program` with `words` (the words that
 /// the application leaves to the reader, `ncbi_environment::preparse`) where it accepts them
-/// ([`read_in`] of the program's descriptions); `None` where it ends the run before the run reads
-/// an input: an argument error, `-h`, `-help`, `-help-full` or `-xmlhelp` (line WQA D40, WQA
-/// DECISIONS 87). This reading opens no file: the file of an `fPreOpen` key is taken as made.
-pub(crate) fn accepted(program: &str, words: &[OsString]) -> Option<Args> {
-    read_in(arguments(program)?, "", words, None).ok()
+/// ([`read_in`] of the program's descriptions) with the run's files `files`; `None` where it ends
+/// the run before the run reads an input: an argument error, `-h`, `-help`, `-help-full` or
+/// `-xmlhelp` (line WQA D40, WQA DECISIONS 87). An argument error includes the file of an
+/// `fPreOpen` key that the run's reader cannot open (blastdb_aliastool's `-gi_file_out` in a
+/// folder that is missing or read-only: NCBI 2.17.0 ends in its usage and reads nothing, probe
+/// fix-d40 g2-g7); this reading asks `files` whether it opens (`PreOpen::Check`) and opens,
+/// makes and empties no file.
+pub(crate) fn accepted(program: &str, words: &[OsString], files: &OpenFiles) -> Option<Args> {
+    read_in(arguments(program)?, "", words, PreOpen::Check(files)).ok()
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932
@@ -992,17 +996,17 @@ pub(crate) fn accepted(program: &str, words: &[OsString]) -> Option<Args> {
 /// as NCBI reads `argv`: a name is the bytes after the dash up to `=`, and a name that is not
 /// ASCII is not an argument's name (`is_argument_name`).
 ///
-/// The run's files go to `files`: the file of an `fPreOpen` key (blastdb_aliastool's
+/// The run's files are `pre_open`'s: the file of an `fPreOpen` key (blastdb_aliastool's
 /// `-gi_file_out`) is made or emptied there as its word is read, before the reader looks at the
 /// next word and at the dependencies (NCBI 2.17.0: `-gi_file_out x.bgl` alone leaves an empty
-/// `x.bgl` and the error that it requires `-gi_file_in`, probe G10 of row RG-D2a). Without
-/// `files` (the reading of [`accepted`]) no file is opened, and the arguments' files are the
-/// file system's.
+/// `x.bgl` and the error that it requires `-gi_file_in`, probe G10 of row RG-D2a); the reading of
+/// [`accepted`] (`PreOpen::Check`) asks whether it opens, and the same error ends the reading
+/// where it does not.
 fn read_in(
     arguments: Arguments,
     help: &str,
     words: &[OsString],
-    files: Option<&OpenFiles>,
+    pre_open: PreOpen<'_>,
 ) -> Result<Args, ArgsError> {
     let mut values: BTreeMap<&'static str, Option<Value>> = BTreeMap::new();
     let mut numbers: BTreeMap<&'static str, Number> = BTreeMap::new();
@@ -1045,8 +1049,8 @@ fn read_in(
             used,
         } = create_arg(arguments, arg1, name, arg2)?;
         if desc.pre_open {
-            if let (Some(value), Some(files)) = (&value, files) {
-                files::pre_open_output(desc.name(), value, files).map_err(ArgsError::Invalid)?;
+            if let Some(value) = &value {
+                files::pre_open_output(desc.name(), value, pre_open).map_err(ArgsError::Invalid)?;
             }
         }
         if values.contains_key(desc.name()) {
@@ -1073,7 +1077,7 @@ fn read_in(
         numbers,
         given,
         excluded,
-        files: files.cloned().unwrap_or_else(OpenFiles::disk),
+        files: pre_open.files().clone(),
         #[cfg(test)]
         read: Default::default(),
     })

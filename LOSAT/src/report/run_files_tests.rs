@@ -2361,3 +2361,90 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     let locked = format!("{opening:?}");
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
 }
+
+// Line WQA D40 (WQA DECISIONS 87): the -logfile check's question (`can_create`) has `create`'s
+// answer and opens, makes and empties nothing. On `Disk`: a new name, a file, a missing folder,
+// a file as a folder, a directory, a name ending in `/`, a read-only folder and file, links that
+// point nowhere (in a folder that is there and in one that is not), a loop of links, a name
+// longer than the file system's. For a `Receiver`: the names of
+// `a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends`, of which the receiver gets
+// no file from the questions.
+#[cfg(unix)]
+#[test]
+fn can_create_answers_as_create_without_opening() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-can-create-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    std::fs::create_dir_all(dir.join("ro")).unwrap();
+    std::fs::write(dir.join("f"), b"kept").unwrap();
+    std::fs::write(dir.join("rofile"), b"kept").unwrap();
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(dir.join("rofile"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(dir.join("made"), dir.join("to-made")).unwrap();
+    symlink("nodir/x", dir.join("to-nodir")).unwrap();
+    symlink("loop", dir.join("loop")).unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    let long = "x".repeat(256);
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        (names, std::fs::read(dir.join("f")).unwrap())
+    };
+    let disk = OpenFiles::disk();
+    for name in [
+        at("new"),
+        at("nodir/x"),
+        at("f/x"),
+        at("d"),
+        at("new2/"),
+        at("ro/x"),
+        at("rofile"),
+        at("to-nodir"),
+        at("to-made"),
+        at("loop"),
+        at(&long),
+        at("f"),
+    ] {
+        let before = listing();
+        let asked = disk.can_create(&name);
+        assert_eq!(listing(), before, "{name:?}");
+        assert_eq!(asked, disk.create(&name).map(drop), "{name:?}");
+    }
+    assert!(
+        dir.join("made").exists(),
+        "create follows the link that points nowhere"
+    );
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = Arc::new(Kept::default());
+    let files = OpenFiles::new(&RunFiles::receiver(kept.clone()));
+    for name in [
+        "ww3a-can-create.counts",
+        "Cargo.toml",
+        "src",
+        "ww3a-no-such-folder/c",
+        "/dev/stdout",
+        "/dev/null",
+        "/dev/full",
+        "/var/run/../tmp/ww3a-can-create.counts",
+    ] {
+        let other = OpenFiles::new(&RunFiles::receiver(Arc::new(Kept::default())));
+        assert_eq!(
+            files.can_create(name),
+            other.create(name).map(drop),
+            "{name}"
+        );
+    }
+    drop(files);
+    assert!(
+        kept.files.lock().unwrap().is_empty(),
+        "a question made a file"
+    );
+}

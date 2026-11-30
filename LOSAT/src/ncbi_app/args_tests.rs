@@ -1114,7 +1114,7 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
         ("deltablast", &["-db", "x"], true),
     ] {
         let words: Vec<OsString> = line.iter().map(OsString::from).collect();
-        let checked = accepted(program, &words);
+        let checked = accepted(program, &words, &OpenFiles::disk());
         let parsed = parse_words(program, line);
         assert_eq!(checked.is_some(), accepts, "{program} {line:?}");
         assert_eq!(parsed.is_ok(), accepts, "{program} {line:?}");
@@ -1127,7 +1127,7 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
     }
     let db = |line: &[&str]| {
         let words: Vec<OsString> = line.iter().map(OsString::from).collect();
-        accepted("blastdbcmd", &words)
+        accepted("blastdbcmd", &words, &OpenFiles::disk())
             .unwrap()
             .defaults()
             .find(|&(name, _)| name == "db")
@@ -1149,7 +1149,41 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
         "-gi_file_out".into(),
         out.clone().into_os_string(),
     ];
-    assert!(accepted("blastdb_aliastool", &words).is_some());
+    assert!(accepted("blastdb_aliastool", &words, &OpenFiles::disk()).is_some());
     assert!(!out.exists(), "the check made -gi_file_out");
+    // A file that the run's reader cannot open is the run's argument error, which the check's
+    // reading gives too (fix-d40/probe-res g2-g7, NCBI 2.17.0: rc 1, the usage, nothing read): a
+    // missing folder, a file as a folder, a directory, a name ending in `/`, the empty name.
+    std::fs::write(dir.join("in.txt"), b"1\n").unwrap();
+    let kept = dir.join("kept.bgl");
+    std::fs::write(&kept, b"kept").unwrap();
+    for (out, opens) in [
+        (dir.join("nodir").join("x.bgl").into_os_string(), false),
+        (dir.join("in.txt").join("x.bgl").into_os_string(), false),
+        (dir.clone().into_os_string(), false),
+        (OsString::from(format!("{}/new/", dir.display())), false),
+        (OsString::new(), false),
+        (OsString::from("-"), true),
+        (kept.clone().into_os_string(), true),
+    ] {
+        let words: Vec<OsString> = vec![
+            "-gi_file_in".into(),
+            dir.join("in.txt").into_os_string(),
+            "-gi_file_out".into(),
+            out.clone(),
+        ];
+        let checked = accepted("blastdb_aliastool", &words, &OpenFiles::disk());
+        assert_eq!(checked.is_some(), opens, "{out:?}");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"kept", "{out:?}");
+        assert!(
+            !dir.join("nodir").exists() && !dir.join("new").exists(),
+            "{out:?}"
+        );
+        assert_eq!(
+            parse(&tool("blastdb_aliastool"), &words).is_ok(),
+            opens,
+            "{out:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

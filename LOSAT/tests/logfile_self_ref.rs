@@ -1837,3 +1837,65 @@ fn a_logfile_of_a_dry_run_that_reads_nothing_is_the_run_s_log() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+// Line WQA D40 (fix-d40/probe-res g2, g3, g6, g7, NCBI 2.17.0): a -gi_file_out that the reader
+// cannot open (`fPreOpen`: a missing folder, a directory, the empty name) is an argument error,
+// which ends the run before it reads -gi_file_in, so a -logfile that names that file is the run's
+// log: exit status 1, the usage on the standard error (NCBI's G08 with its error in the log), and
+// the error's two lines appended to the file.
+#[test]
+fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
+    let dir = fresh_dir("d40-gi-out");
+    fs::create_dir_all(dir.join("d")).unwrap();
+    // NCBI's bytes in LOSAT's words (`losat::wording`: LOSAT's version, the error lines without
+    // NCBI's exception class and code), for the standard error and the log alike.
+    let losat_words = |ncbi: &[u8]| {
+        String::from_utf8(losat::wording::losat_output_bytes(ncbi).into_owned()).unwrap()
+    };
+    let g08 = losat_words(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/blastdb_aliastool/ncbi/G08.err"),
+        )
+        .unwrap(),
+    );
+    let help = "Use '-help' to print detailed descriptions of command line arguments\n";
+    let (usage, rest) = g08.split_at(g08.find(help).unwrap() + help.len());
+    let rule = &rest[..rest.find('\n').unwrap() + 1];
+    let stderr_want = format!(
+        "{usage}Error in command-line arguments. See error logs for more details.\n{rule}\n"
+    );
+    let rows: [(&[&str], &str); 4] = [
+        (
+            &["-gi_file_in", "g.txt", "-gi_file_out", "nodir/o.bgl"],
+            ":  `nodir/o.bgl'",
+        ),
+        (
+            &["-gi_file_out", "nodir/o.bgl", "-gi_file_in", "g.txt"],
+            ":  `nodir/o.bgl'",
+        ),
+        (&["-gi_file_in", "g.txt", "-gi_file_out", "d"], ":  `d'"),
+        (&["-gi_file_in", "g.txt", "-gi_file_out", ""], ""),
+    ];
+    for (line, quoted) in rows {
+        fs::write(dir.join("g.txt"), b"1\n2\n3\n").unwrap();
+        let mut args = vec!["blastdb_aliastool"];
+        args.extend_from_slice(line);
+        args.extend(["-logfile", "g.txt"]);
+        let out = run_in(&dir, &args, &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{line:?}: {stderr}");
+        assert!(out.stdout.is_empty(), "{line:?}");
+        assert_eq!(stderr, stderr_want, "{line:?}");
+        let message = format!("Argument \"gi_file_out\". File is not accessible{quoted}");
+        let ncbi_log =
+            format!("1\n2\n3\nError: {message}\nError:  (CArgException::eNoFile) {message}\n");
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join("g.txt")).unwrap()),
+            losat_words(ncbi_log.as_bytes()),
+            "{line:?}"
+        );
+        assert!(!dir.join("nodir").exists(), "{line:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

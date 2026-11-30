@@ -4,6 +4,23 @@ use std::path::PathBuf;
 use super::*;
 use crate::blastinput::ncbi_environment::ApplicationStart;
 
+/// [`check_disk_logfile_with`] of a command-line run (`Disk`, no inputs outside its argv).
+fn check_disk_logfile<S: AsRef<OsStr>>(
+    program: &str,
+    words: &[S],
+    start: &ApplicationStart,
+    log_name: Option<&OsStr>,
+) -> Result<(), String> {
+    check_disk_logfile_with(
+        program,
+        words,
+        Supplied::default(),
+        start,
+        &OpenFiles::disk(),
+        log_name,
+    )
+}
+
 fn fresh_dir(tag: &str) -> PathBuf {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-log-inputs-{tag}-{}",
@@ -1475,7 +1492,14 @@ fn blastdbcmd_without_db_reads_its_default_database() {
     let databases = |words: &[&str]| {
         let words: Vec<OsString> = words.iter().map(OsString::from).collect();
         let start = ApplicationStart::of_process("blastdbcmd", &words);
-        collect_run_inputs("blastdbcmd", &words, Supplied::default(), &start).databases
+        collect_run_inputs(
+            "blastdbcmd",
+            &words,
+            Supplied::default(),
+            &start,
+            &OpenFiles::disk(),
+        )
+        .databases
     };
     for words in [
         &["-entry", "all"][..],
@@ -1614,16 +1638,57 @@ fn deltablast_without_rpsdb_reads_its_default_cdd_delta() {
     let rps_databases = |words: &[&str]| -> Vec<OsString> {
         let words: Vec<OsString> = words.iter().map(OsString::from).collect();
         let start = ApplicationStart::of_process("deltablast", &words);
-        collect_run_inputs("deltablast", &words, Supplied::default(), &start)
-            .named_databases
-            .into_iter()
-            .filter(|db| db.db_use == DbUse::CDD_DELTA_SEARCH)
-            .map(|db| db.name)
-            .collect()
+        collect_run_inputs(
+            "deltablast",
+            &words,
+            Supplied::default(),
+            &start,
+            &OpenFiles::disk(),
+        )
+        .named_databases
+        .into_iter()
+        .filter(|db| db.db_use == DbUse::CDD_DELTA_SEARCH)
+        .map(|db| db.name)
+        .collect()
     };
     assert_eq!(rps_databases(&["-db", "x"]), [OsString::from("cdd_delta")]);
     assert_eq!(
         rps_databases(&["-db", "x", "-rpsdb", "r"]),
         [OsString::from("r")]
     );
+}
+
+// Line WQA D40 (fix-d40/probe-res g1-g7, NCBI 2.17.0): blastdb_aliastool reads its -gi_file_in
+// only where its reader opens -gi_file_out (`fPreOpen`), so a -logfile that names the input is
+// refused where the output opens and is the run's log where it does not (a missing folder, a
+// directory, the empty name: the reader's argument error); the check makes no file.
+#[test]
+fn a_gi_file_out_that_cannot_be_made_reads_no_gi_file_in() {
+    let dir = fresh_dir("d40-gi-out");
+    let gi = dir.join("g.txt");
+    std::fs::write(&gi, b"1\n2\n3\n").unwrap();
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    for (out, refused) in [
+        (dir.join("o.bgl").into_os_string(), true),
+        (dir.join("nodir").join("o.bgl").into_os_string(), false),
+        (dir.join("d").into_os_string(), false),
+        (OsString::new(), false),
+    ] {
+        let words: Vec<OsString> = vec![
+            "-gi_file_in".into(),
+            gi.clone().into_os_string(),
+            "-gi_file_out".into(),
+            out.clone(),
+            "-logfile".into(),
+            gi.clone().into_os_string(),
+        ];
+        let start = ApplicationStart::of_process("blastdb_aliastool", &words);
+        assert_eq!(
+            check_disk_logfile("blastdb_aliastool", &words, &start, Some(gi.as_os_str())).is_err(),
+            refused,
+            "{out:?}"
+        );
+    }
+    assert!(!dir.join("o.bgl").exists(), "the check made -gi_file_out");
+    let _ = std::fs::remove_dir_all(&dir);
 }

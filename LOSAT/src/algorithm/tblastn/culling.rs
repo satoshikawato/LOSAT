@@ -63,7 +63,8 @@ fn hit_list_of_culled(
             payloads,
         };
         refresh_best_evalue(&mut list.hsps);
-        worst_evalue = worst_evalue.max(list.hsps.best_evalue);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_culling.c:583
+        worst_evalue = crate::common::ncbi_max_evalue(worst_evalue, list.hsps.best_evalue);
         low_score = low_score.min(list.hsps.hsps[0].hsp.score);
         result.push(list);
     }

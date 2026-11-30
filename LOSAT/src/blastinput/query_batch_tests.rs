@@ -90,6 +90,25 @@ fn parsed_records(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
+/// `error` is NCBI's set-up failure (`cli::NativeError`, exit 3) with exactly the bytes
+/// `expected`, not LOSAT's refusal or another error.
+fn expect_native_error(error: &anyhow::Error, expected: &str) {
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .unwrap_or_else(|| panic!("not NCBI's failure: {error}"));
+    assert_eq!(native.exit, 3);
+    assert_eq!(native.message.as_slice(), expected.as_bytes());
+}
+
+/// NCBI's warning of a query read past its earlier record's end at `pos`, as the set-up failure
+/// writes it.
+fn past_first_failure(pos: usize) -> String {
+    format!(
+        "{} Warning: CSeqVector_CI: cannot locate segment at {pos} \n",
+        crate::wording::ENGINE_ERROR
+    )
+}
+
 /// The scope keys of the local id `id`.
 fn local_keys(id: &str) -> Vec<u64> {
     use crate::seqid::model::{ObjectId, ParsedSeqId};
@@ -229,6 +248,15 @@ fn two_queries_of_one_scope_stop_the_run_at_the_second() {
         assert!(batches.stop_batch.is_none());
         assert_eq!(batches.starts.len(), if refused { 1 } else { 2 });
         assert_eq!(batches.searched_done, if refused { 1 } else { 2 });
+        if refused {
+            // The stop is NCBI's set-up failure of the second's batch (`CSeqVector_CI: cannot
+            // locate segment at 2`, exit 3), not LOSAT's refusal that the stop carries until the
+            // batch's set-up is followed (`refused_batch_error`).
+            let (_, refusal) = batches.stop.unwrap();
+            let error =
+                super::refused_batch_error(refusal, false, |_| panic!("no set-up")).unwrap_err();
+            expect_native_error(&error, &past_first_failure(2));
+        }
     }
     let batches = read(
         past,
@@ -866,24 +894,12 @@ fn a_batch_of_repeats_is_set_up_with_their_contexts_in_their_earlier_records() {
         panic!("no set-up")
     })
     .unwrap_err();
-    assert_eq!(
-        error
-            .downcast_ref::<crate::cli::NativeError>()
-            .unwrap()
-            .exit,
-        3
-    );
+    expect_native_error(&error, &past_first_failure(2));
     let error = refused_batch_error(refusal_of("BLASTP", held, &long), true, |_| {
         panic!("no set-up")
     })
     .unwrap_err();
-    assert_eq!(
-        error
-            .downcast_ref::<crate::cli::NativeError>()
-            .unwrap()
-            .exit,
-        3
-    );
+    expect_native_error(&error, &past_first_failure(2));
     // `mixed`: a record of its own beside it: NCBI invalidates the repeat's context past the end
     // and searches the batch (line RG-KB item 7d); PSIBLAST's refusal is set up as in the first
     // batch.
@@ -1372,7 +1388,10 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     assert!(super::XmlShown::Run(2).record_in(&records, None).is_none());
     assert!(part.joins_held(0));
     assert!(super::names_unshown_in(Some(part), 1, false, 0));
-    assert_eq!(super::held_start_of(Some(part), 1), 0);
+    // The held report of a call that starts at the run's query 1 reaches d (the call's 2) and its
+    // join c (the call's 1), which does not join the report before it: the call's 1, where the
+    // numbering from the call's start would read the run's 2 (c, joining nothing) and give 2.
+    assert_eq!(super::held_start_of(Some(scopes.numbered_from(1)), 3), 1);
     assert_eq!(super::xml_shown_in(None, 3), super::XmlShown::Call(3));
     assert_eq!(super::held_start_of(Some(call), 2), 0);
     assert_eq!(super::held_start_of(Some(scopes.numbered_from(0)), 4), 2);
@@ -1516,19 +1535,29 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     // (`Sequence contains no data`), and in-bounds (`InFirst`: searched in the earlier record's
     // letters as NCBI searches it, line RG-KB item 7d).
     let range_11_50 = Some(SequenceRange { from: 10, to: 49 });
+    // The second `q1` has 70 letters, longer than the first's 60: the read of its interval
+    // ends at 50, within the first's letters, and the whole record would pass their end at 60.
+    let first: &[u8] = b">q1\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+    let longer = [b">q1\n" as &[u8], &[b'A'; 70], b"\n"].concat();
     assert_eq!(
         add_masked(
             "BLASTP",
             range_11_50,
             false,
             QueryMasks::None,
-            &[
-                b">q1\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-                b">q1\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-            ],
+            &[first, &longer]
         )
         .unwrap(),
         [repeat_of(1, None, 0, 60)]
+    );
+    // Without the range the whole record passes the first's end at 60: NCBI's set-up fails.
+    let err = refused_batch_error(run("BLASTP", None, false, &[first, &longer]), false, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
+    expect_native(
+        err,
+        &format!("{ENGINE_ERROR} Warning: CSeqVector_CI: cannot locate segment at 60 \n"),
     );
     let err = refused_batch_error(
         run(
@@ -1780,12 +1809,7 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
         panic!("no set-up")
     })
     .unwrap_err();
-    assert!(err.is::<crate::cli::NativeError>(), "{err}");
-    assert!(
-        err.to_string()
-            .contains("CSeqVector_CI: cannot locate segment at 2"),
-        "{err}"
-    );
+    expect_native_error(&err, &past_first_failure(2));
 
     // `BatchSetUp::NoValidContext` (review 2 B1/B2): proceeds under XML matrix failure only when
     // `subjects_pass` is true. BLASTP's batches of B1/B2 are searched as NCBI searches them (line
@@ -1868,14 +1892,21 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
         let batches = read(fasta, 10_000);
         assert!(!batches.scope_refusal);
         let stop_batch = batches.stop_batch.clone();
-        let error = batches.stop.map(|(_, error)| error.to_string());
+        let error = batches.stop.map(|(_, error)| error);
         (error, stop_batch)
     };
+    let gap = "LOSAT engine error: Gap found in query sequence\n";
+    let bad = "LOSAT engine error: Bad argument to function detected\n";
     let (error, stop_batch) = stop(b">q1 a\nMKV\n>q1 b\nMKVLA\n");
-    assert!(error.unwrap().contains("Gap found in query sequence"));
+    expect_native_error(&error.unwrap(), gap);
     assert_eq!(stop_batch, Some(0..2));
+    // The engine makes the profiles in batch order: the empty query before the repeat's read
+    // past the end fails first, and the repeat before the empty one gives the other error.
     let (error, _) = stop(b">q1 a\nMKV\n>q5 e\n>q1 b\nMKVLA\n");
-    assert!(error.unwrap().contains("Bad argument to function detected"));
+    expect_native_error(&error.unwrap(), bad);
+    let (error, stop_batch) = stop(b">q1 a\nMKV\n>q1 b\nMKVLA\n>q5 e\n");
+    expect_native_error(&error.unwrap(), gap);
+    assert_eq!(stop_batch, Some(0..3));
     let (error, _) = stop(b">q1 a\nMKVLA\n>q1 b\nMKV\n>q2 c\nMKV\n");
     assert!(error.is_none());
     // Without `-parse_deflines`: a query without letters among others.
@@ -1897,8 +1928,378 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
     assert!(batches.scope_refusal && batches.searched_done == 1);
     let (_, refusal) = batches.stop.take().expect("the batch of the repeat stops");
     let error = refused_batch_error(refusal, false, |_| panic!("no set-up")).unwrap_err();
-    assert!(error.is::<crate::cli::NativeError>(), "{error}");
-    assert!(error
-        .to_string()
-        .contains("CSeqVector_CI: cannot locate segment at 3"));
+    expect_native_error(&error, &past_first_failure(3));
+}
+
+// Line RG-KB item 7d, FIX 4 (finding A-F6 of review rv1: the unit tests of the repeat views).
+
+/// The scopes of the run that hold the batches `batches` of the program `program`, all of which
+/// NCBI searches (no refusal).
+fn scopes_of(program: &'static str, batches: &[&[u8]]) -> super::QueryScopes {
+    let mut scopes = super::QueryScopes::new(super::QueryScopeSpan::Run, program);
+    let mut first = 0;
+    for fasta in batches {
+        let records = parsed_records(fasta);
+        scopes
+            .add_batch(&records, &vec![false; records.len()], first)
+            .unwrap();
+        first += records.len();
+    }
+    scopes
+}
+
+/// The batch that fails NCBI's set-up (a repeat read past its earlier record's end, alone or
+/// beside empty records) puts its repeats in the request that the program writes before its stop,
+/// and the number of its searched queries: `view_failing_batch`. Another refusal comes before the
+/// request, and no error that is not a refusal has any.
+#[test]
+fn a_failed_set_up_views_its_repeats_and_no_other_refusal_does() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let viewed = |program: &'static str, batches: &[&[u8]]| {
+        let refusal: anyhow::Error = batch_refusal(program, batches).expect("a refusal").into();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program);
+        let searched = scopes.view_failing_batch(&refusal);
+        let repeats = QueryScopes::repeats_in(Some(&scopes), 0..9).to_vec();
+        (searched, repeats)
+    };
+    let past = repeat_of(1, Some(2), 0, 2);
+    assert_eq!(
+        viewed("BLASTP", &[b">q1\nMK\n", b">q1\nMKV\n"]),
+        (Some(1), vec![past])
+    );
+    // The count is of the batch's searched queries, not of its repeats.
+    assert_eq!(
+        viewed("BLASTP", &[b">q1\nMK\n", b">q1\nMKV\n>q3\n"]),
+        (Some(2), vec![past])
+    );
+    // PSIBLAST's refusal of a batch with two records of one id (NCBI crashes) is no set-up
+    // failure: nothing is viewed.
+    assert_eq!(
+        viewed("PSIBLAST", &[b">q1\nMK\n>q2\nMKV\n>q1\nMKV\n"]),
+        (None, vec![])
+    );
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    assert_eq!(scopes.view_failing_batch(&anyhow::anyhow!("x")), None);
+    assert!(QueryScopes::repeats_in(Some(&scopes), 0..9).is_empty());
+}
+
+/// A repeat's view is its record's letters in the earlier record, put at the record of its
+/// searched query's ordinal (not at the query's number), whose earlier record is the scope's
+/// input record: the other records stay as read.
+#[test]
+fn repeat_views_set_up_the_record_of_the_searched_querys_ordinal() {
+    use super::{repeat_views, QueryScopeSpan, QueryScopes};
+    let records = parsed_records(b">qs x\nMKV\n>q1 a\nMKVLA\n>q1 b\nGGG\n>q2 c\nGGG\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    scopes
+        .add_batch(&records, &[true, false, false, false], 0)
+        .unwrap();
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..9),
+        [repeat_of(1, None, 1, 5)]
+    );
+    let views = repeat_views(Some(&scopes), &records, |query| query + 1, false)
+        .expect("a view for the run with a repeat");
+    assert_eq!(views.len(), 4);
+    assert_eq!(views[2].title, records[1].title);
+    assert_eq!(views[2].seq(), b"MKV");
+    // A view put at the query's number would change the record 1.
+    for other in [0, 1, 3] {
+        assert_eq!(views[other], records[other]);
+    }
+    assert!(repeat_views(None, &records, |query| query + 1, false).is_none());
+    let plain = scopes_of("BLASTP", &[b">q1\nMKV\n>q2\nMKV\n"]);
+    let records = parsed_records(b">q1\nMKV\n>q2\nMKV\n");
+    assert!(repeat_views(Some(&plain), &records, |query| query, false).is_none());
+}
+
+/// `add_repeat_views` copies the searched records at the first batch with a repeat and sets up the
+/// views of the repeats of the queries it is given (cut to the range of `-query_loc`).
+#[test]
+fn repeat_views_added_by_batch_copy_the_records_once() {
+    use super::{add_repeat_views, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::SequenceRange;
+    let records = parsed_records(b">qs x\nMKV\n>q1 a\nMKVLA\n>q1 b\nGGG\n>q2 c\nGGG\n");
+    let searched = &records[1..];
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    scopes
+        .add_batch(&records, &[true, false, false, false], 0)
+        .unwrap();
+    let add = |views: &mut Option<Vec<_>>, range: Option<&SequenceRange>, queries| {
+        add_repeat_views(
+            views,
+            Some(&scopes),
+            (&records, searched),
+            |query| query + 1,
+            range,
+            (queries, false),
+        )
+    };
+    let mut views = None;
+    add(&mut views, None, 0..1);
+    assert!(views.is_none(), "no repeat among the queries 0..1");
+    add(&mut views, None, 1..2);
+    let made = views
+        .clone()
+        .expect("the views of the first batch with a repeat");
+    assert_eq!(made.len(), 3);
+    assert_eq!(
+        (made[1].title.as_slice(), made[1].seq()),
+        (&b"a"[..], &b"MKV"[..])
+    );
+    assert_eq!((&made[0], &made[2]), (&searched[0], &searched[2]));
+    // A later batch without a repeat keeps the views.
+    add(&mut views, None, 2..3);
+    assert_eq!(views.as_ref(), Some(&made));
+    // With `-query_loc 2-3` the view is the earlier record's letters of that interval.
+    let mut views = None;
+    add(&mut views, Some(&SequenceRange { from: 1, to: 2 }), 1..2);
+    assert_eq!(views.unwrap()[1].seq(), b"KV");
+}
+
+/// The reader counts a repeat by its earlier record's letters: `repeat_counted_input` puts them
+/// at the repeat's input record (its ordinal), the other records keep theirs.
+#[test]
+fn a_repeat_is_counted_by_its_earlier_records_letters_at_its_ordinal() {
+    use super::{repeat_counted_input, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::QueryInput;
+    let records = parsed_records(b">qs1\nMKV\n>qs2\nMKVLAMKV\n>q1\nMKVLA\n>q1\nMK\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    let skipped = [true, true, false, false];
+    scopes.add_batch(&records, &skipped, 0).unwrap();
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..9),
+        [repeat_of(1, None, 2, 5)]
+    );
+    let input = QueryInput {
+        ordinals: vec![2, 3],
+        input_lengths: vec![3, 8, 5, 2],
+        skipped: skipped.to_vec(),
+        ..QueryInput::default()
+    };
+    // A count put at the query's number would change the second record (8).
+    let counted = repeat_counted_input(Some(&scopes), input.clone());
+    assert_eq!(counted.input_lengths, [3, 8, 5, 5]);
+    assert_eq!(counted.ordinals, input.ordinals);
+    assert_eq!(counted.skipped, input.skipped);
+    let counted = repeat_counted_input(None, input.clone());
+    assert_eq!(counted.input_lengths, input.input_lengths);
+}
+
+/// NCBI's set-up of a repeat: the title of the earlier record, and the letters of the interval in
+/// the earlier record's letters (the case of the repeat's own), the filler (`X`, `N`) beyond their
+/// end, or where the read passes their end (`past_end`) all of it.
+#[test]
+fn a_repeats_set_up_letters_are_the_earlier_records_or_the_filler() {
+    use super::RepeatQuery;
+    let within = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 4,
+    };
+    let past = RepeatQuery {
+        past_end: Some(4),
+        ..within
+    };
+    let set_up = |repeat: RepeatQuery, letters: &[u8], first: &[u8], nucleotide: bool| {
+        let mut title = b"own title".to_vec();
+        let mut letters = letters.to_vec();
+        repeat.set_up_parts(
+            &mut title,
+            &mut letters,
+            (&b"first title"[..], first),
+            nucleotide,
+        );
+        assert_eq!(title, b"first title");
+        letters
+    };
+    // The repeat's own case decides the case, the earlier record's letters the letters.
+    assert_eq!(set_up(within, b"xYzQrs", b"ACDE", false), b"aCdEXX");
+    assert_eq!(set_up(within, b"xYzQrs", b"ACDE", true), b"aCdENN");
+    // The earlier record's own case is ignored.
+    assert_eq!(set_up(within, b"ACDE", b"acde", false), b"ACDE");
+    assert_eq!(set_up(within, b"acde", b"ACDE", false), b"acde");
+    // Read past the end: all filler, whatever the case.
+    assert_eq!(set_up(past, b"AcDeFg", b"ACDE", false), b"XXXXXX");
+    assert_eq!(set_up(past, b"AcDeFg", b"ACDE", true), b"NNNNNN");
+}
+
+/// `RepeatQuery::set_up_view` of a record held with its source: the earlier record's title,
+/// defline and letters (`uncut`), and the repeat's own lower-case runs; without the earlier
+/// record's defline (the reader keeps none) neither.
+#[test]
+fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_letters() {
+    use super::RepeatQuery;
+    use crate::blastinput::fasta_reader::{FastaRecord, RecordSource};
+    let record = |title: &[u8], letters: &[u8], defline: &[u8]| {
+        let mut record = FastaRecord::new("Query_1", title, letters);
+        record.source = Some(Box::new(RecordSource {
+            defline: defline.to_vec(),
+            ..RecordSource::default()
+        }));
+        record
+    };
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 10,
+    };
+    let first = record(b"a first", b"MKVLAMKVLA", b">q1 a first");
+    let mut view = record(b"b second", b"ggAAggg", b">q1 b second");
+    repeat.set_up_view(&mut view, &first, false);
+    assert_eq!(view.seq(), b"mkVLamk");
+    assert_eq!(view.title, b"a first");
+    let source = view.source.as_deref().unwrap();
+    assert_eq!(source.defline, b">q1 a first");
+    assert_eq!(source.uncut.as_deref(), Some(&b"MKVLAMKVLA"[..]));
+    assert_eq!(
+        source.own_runs.as_deref().map(Vec::as_slice),
+        Some(&[(0, 1), (4, 6)][..])
+    );
+    assert_eq!(view.archive_lowercase_runs(), [(0, 1), (4, 6)]);
+    // The reader keeps no deflines: no whole letters, no own runs.
+    let first = record(b"a first", b"MKVLAMKVLA", b"");
+    let mut view = record(b"b second", b"ggAAggg", b"");
+    repeat.set_up_view(&mut view, &first, false);
+    assert_eq!(view.seq(), b"mkVLamk");
+    let source = view.source.as_deref().unwrap();
+    assert!(source.uncut.is_none() && source.own_runs.is_none());
+}
+
+/// A batch that NCBI's check stops (`add_stopped_batch`) adds its repeats to the scopes but not
+/// its notes of the held XML reports, which no result of the batch comes to format.
+#[test]
+fn a_stopped_batch_adds_its_repeats_and_leaves_the_held_notes() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let first = parsed_records(b">ref|NP_000001.1| first\nMKV\n>ref|np_000001.1| second\nMKVL\n");
+    let third = parsed_records(b">ref|NP_000001.1| c\nMK\n");
+    let mut stopped = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    stopped.add_batch(&first, &[false; 2], 0).unwrap();
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&stopped), 0..9),
+        [repeat_of(1, Some(3), 0, 3)]
+    );
+    let held_before = format!("{:?}", stopped.held);
+    stopped.add_stopped_batch(&third, &[false], 2);
+    assert_eq!(format!("{:?}", stopped.held), held_before);
+    // The same batch added as a searched one changes the notes: the test is not vacuous.
+    let mut added = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    added.add_batch(&first, &[false; 2], 0).unwrap();
+    added.add_batch(&third, &[false], 2).unwrap();
+    assert_ne!(format!("{:?}", added.held), held_before);
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&stopped), 0..9),
+        [repeat_of(1, Some(3), 0, 3), repeat_of(2, None, 0, 3)]
+    );
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&stopped), 0..9),
+        QueryScopes::repeats_in(Some(&added), 0..9)
+    );
+    // A stopped batch whose own set-up would fail (a repeat read past the end, alone) puts its
+    // repeats in the scopes through its refusal.
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    scopes
+        .add_batch(&parsed_records(b">q1\nMK\n"), &[false], 0)
+        .unwrap();
+    let held_before = format!("{:?}", scopes.held);
+    scopes.add_stopped_batch(&parsed_records(b">q1\nMKV\n"), &[false], 1);
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..9),
+        [repeat_of(1, Some(2), 0, 2)]
+    );
+    assert_eq!(format!("{:?}", scopes.held), held_before);
+}
+
+/// The batch's error of deltablast's PSSM engine (`deltablast_pssm_error`): the first query in
+/// batch order that has no letters (`Bad argument`) or was read past its earlier record's end
+/// (`Gap found`), at the query's number in the run (`first` + its place in the batch).
+#[test]
+fn the_pssm_engine_fails_at_the_first_query_without_letters_or_read_past_its_earlier_record() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    let batch = |letters: [&[u8]; 3]| -> Vec<FastaRecord> {
+        letters
+            .iter()
+            .enumerate()
+            .map(|(at, letters)| FastaRecord::new(format!("Query_{}", at + 6), b"", letters))
+            .collect()
+    };
+    let gap = "LOSAT engine error: Gap found in query sequence\n";
+    let bad = "LOSAT engine error: Bad argument to function detected\n";
+    let full = batch([b"MKV", b"MKV", b"MKV"]);
+    let past = |query: usize| [repeat_of(query, Some(2), 0, 2)];
+    // The batch starts at the run's query 5: its second query is the run's 6.
+    expect_native_error(
+        &super::deltablast_pssm_error(&full, 5, &past(6)).unwrap(),
+        gap,
+    );
+    // A repeat of another batch, or one read within its earlier record's letters, is no failure.
+    assert!(super::deltablast_pssm_error(&full, 5, &past(1)).is_none());
+    assert!(super::deltablast_pssm_error(&full, 5, &[repeat_of(6, None, 0, 5)]).is_none());
+    assert!(super::deltablast_pssm_error(&full, 0, &past(6)).is_none());
+    // The first in batch order fails: the repeat before the empty record, or the reverse.
+    let empty_after = batch([b"MKV", b"MKV", b""]);
+    expect_native_error(
+        &super::deltablast_pssm_error(&empty_after, 5, &past(6)).unwrap(),
+        gap,
+    );
+    let empty_before = batch([b"MKV", b"", b"MKV"]);
+    expect_native_error(
+        &super::deltablast_pssm_error(&empty_before, 5, &past(7)).unwrap(),
+        bad,
+    );
+}
+
+/// `repeats_in` gives the repeats of the searched queries in a range of the run's numbers.
+#[test]
+fn repeats_are_found_in_a_range_of_the_runs_queries() {
+    use super::QueryScopes;
+    let scopes = scopes_of("BLASTP", &[b">q1\nMKVLA\n>q1\nMK\n>q2\nMKV\n>q1\nMKV\n"]);
+    let (r1, r3) = (repeat_of(1, None, 0, 5), repeat_of(3, None, 0, 5));
+    let in_range = |queries| QueryScopes::repeats_in(Some(&scopes), queries).to_vec();
+    assert!(in_range(0..1).is_empty());
+    assert_eq!(in_range(1..2), [r1]);
+    assert_eq!(in_range(2..4), [r3]);
+    assert_eq!(in_range(0..4), [r1, r3]);
+    assert!(in_range(4..9).is_empty());
+    // A range that ends before it starts holds none (and does not panic).
+    assert!(in_range(std::ops::Range { start: 3, end: 1 }).is_empty());
+    assert!(QueryScopes::repeats_in(None, 0..9).is_empty());
+}
+
+/// Which programs NCBI's search goes on with past the repeats of a batch whose set-up passes:
+/// every program but PSIBLAST, which meets only those read within the earlier record's letters.
+#[test]
+fn only_psiblast_stops_at_a_repeat_read_past_its_earlier_record() {
+    let within = repeat_of(1, None, 0, 5);
+    let past = repeat_of(2, Some(5), 0, 5);
+    for program in ["BLASTP", "BLASTX", "TBLASTN", "RPSTBLASTN", "DELTABLAST"] {
+        for repeats in [&[][..], &[within][..], &[past][..], &[within, past][..]] {
+            assert!(super::follows_repeats(program, repeats), "{program}");
+        }
+    }
+    assert!(super::follows_repeats("PSIBLAST", &[]));
+    assert!(super::follows_repeats("PSIBLAST", &[within]));
+    assert!(!super::follows_repeats("PSIBLAST", &[past]));
+    assert!(!super::follows_repeats("PSIBLAST", &[within, past]));
+    assert!(!super::follows_repeats("PSIBLAST", &[past, within]));
+}
+
+/// The input records whose ids a later record repeats, once each and ascending.
+#[test]
+fn the_records_a_later_record_repeats_are_listed_once_in_order() {
+    use super::repeated_earlier;
+    let list = |fasta: &[u8]| repeated_earlier(&parsed_records(fasta), "BLASTP");
+    assert_eq!(list(b">a x\nMKV\n>b x\nMKV\n>a y\nMKV\n>a z\nMKV\n"), [0]);
+    assert_eq!(list(b">x\nMK\n>q1\nMK\n>y\nMK\n>q1\nMKV\n"), [1]);
+    // Two repeated ids, met in the order b, a: ascending.
+    assert_eq!(list(b">a\nMK\n>b\nMK\n>b\nMK\n>a\nMK\n"), [0, 1]);
+    assert!(list(b">a\nMK\n>b\nMK\n>c\nMK\n").is_empty());
+    // Records read without `-parse_deflines` have no ids to repeat.
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let mut source = FastaInputSource::from_bytes(
+        b">a\nMK\n>a\nMK\n",
+        ReaderConfig::query("BLASTP", true, false),
+    );
+    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    assert!(repeated_earlier(&records, "BLASTP").is_empty());
 }

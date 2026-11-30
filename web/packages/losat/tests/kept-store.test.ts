@@ -390,6 +390,44 @@ describe("the kept bytes of a run's files", () => {
     expect([a!.reads.length, b!.reads.length]).toEqual([8, 8]);
   });
 
+  it("takes the bytes of a thread's own pieces without the run's lock, which it takes for those of shared pieces", () => {
+    // The review of R3 (nit 3): with the lock word held, an own hit still reads; a read of a shared piece takes the lock
+    // (in a store that no other thread shares, a held lock is an error).
+    const buffer = makeStore(2, false);
+    const a = threadOf(buffer);
+    a.get(0, 1_000_000, 0, 10);
+    a.get(1, 1_000_000, 5000, 9000);
+    const lock = new Int32Array(buffer, 0, 1);
+    lock[0] = 1;
+    a.get(1, 1_000_000, 6000, 8000);
+    expect(() => a.get(0, 1_000_000, 20, 30)).toThrow(/locked by its own thread/);
+    lock[0] = 0;
+    a.get(0, 1_000_000, 20, 30);
+    expect(a.reads).toEqual([
+      [0, 0, 65536],
+      [1, 5000, 9000],
+    ]);
+  });
+
+  it("takes bytes that a thread's own piece and an older shared piece both keep from the shared piece, as before", () => {
+    // A's own 100 bytes, then its read ahead from their end (a shared piece); B's read from before both does not go on
+    // from anything, so it is B's own, and holds bytes of A's shared piece, which was made first.
+    const buffer = makeStore(2, false);
+    const [a, b] = [threadOf(buffer), threadOf(buffer)];
+    a.get(0, 1_000_000, 100_000, 100_100);
+    a.get(0, 1_000_000, 100_100, 100_110);
+    expect(a.reads.at(-1)).toEqual([0, 100_100, 100_100 + FIRST_AHEAD_BYTES]);
+    b.get(0, 1_000_000, 99_000, 120_000);
+    expect(b.reads).toEqual([[0, 99_000, 120_000]]);
+    // Bytes of the shared piece come from the store's blocks, those before it from B's own array (compared as one
+    // boolean: a failing toBe of two buffers of megabytes would print them).
+    b.get(0, 1_000_000, 110_000, 110_010);
+    expect(b.parts.at(-1)!.buffer === buffer, 'bytes of the shared piece from the store').toBe(true);
+    b.get(0, 1_000_000, 99_500, 99_510);
+    expect(b.parts.at(-1)!.buffer === b.arrays[0]!.buffer, "bytes before it from B's own array").toBe(true);
+    expect(b.reads.length).toBe(1);
+  });
+
   for (const threads of [1, 2]) {
     const instance = threads === 1 ? 'the serial instance' : 'a run of 2 threads';
 

@@ -36,17 +36,20 @@
 // store has no blocks: its one thread keeps at most KEEP_BYTES, as before WW4m.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
-// blocks under it. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as
-// being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the
-// filler changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece
-// however its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it
-// and reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports
-// its own error. A piece being filled is never taken for another; a read ahead that finds no room among the shared
-// pieces (they are all being filled) is the thread's own, read ahead as before WW4m, and nothing goes for it before. An
-// own piece is written in the table only once its read has its bytes, so that a failed read leaves nothing. Every wait,
-// for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every wait of the package does: WebKit ends a
-// worker whose thread waits only once the wait returns (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends
-// the run's workers while one may be inside a fill. The serial instance never waits: it has no piece being filled.
+// blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no
+// other thread changes (review of R3, nit 3). The lock is taken where another thread let go of the piece (`forget`), or
+// where a shared piece made before it held some of its bytes when it was made: a read takes them from the piece made
+// first. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as being filled.
+// A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
+// changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
+// its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and
+// reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports its
+// own error. A piece being filled is never taken for another; a read ahead that finds no room among the shared pieces
+// (they are all being filled) is the thread's own, read ahead as before WW4m, and nothing goes for it before. An own
+// piece is written in the table only once its read has its bytes, so that a failed read leaves nothing. Every wait, for
+// a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every wait of the package does: WebKit ends a worker
+// whose thread waits only once the wait returns (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends the
+// run's workers while one may be inside a fill. The serial instance never waits: it has no piece being filled.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
 // files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are
@@ -118,8 +121,9 @@ const SEQ = 4;
 const OWNER = 5;
 const PIECE_INTS = 8;
 // Then per block, the block after it in its piece or in the free chain, plus 1 (0: none).
-// The Float64 words: the store's clock of uses and count of pieces made, then each piece's start in its file, length, last
-// use and when it was made (the piece made first goes first among those last used together, as a list in order would).
+// The Float64 words: the store's clock of uses (a BigInt64 word that each pass of a read adds 1 to, `Atomics.add`, also
+// outside the lock) and count of pieces made, then each piece's start in its file, length, last use and when it was made
+// (the piece made first goes first among those last used together, as a list in order would).
 const CLOCK = 0;
 const BORN = 1;
 const HEAD_FLOATS = 2;
@@ -185,6 +189,11 @@ interface OwnPiece {
   readonly bytes: Uint8Array;
   readonly ahead: number;
   readonly born: number;
+  /**
+   * Whether a shared piece of the file made before it held some of its bytes when it was made: a read then takes those
+   * bytes from the piece made first, which only the table shows (under the lock).
+   */
+  readonly shadowed: boolean;
   used: number;
 }
 
@@ -192,6 +201,8 @@ interface OwnPiece {
 export class KeptStore {
   private readonly ints: Int32Array;
   private readonly floats: Float64Array;
+  /** The store's clock of uses (the first Float64 word, as a BigInt64 word). */
+  private readonly clock: BigInt64Array;
   private readonly blocks: Uint8Array;
   /** Whether other threads share the buffer: only then may a thread wait. */
   private readonly shared: boolean;
@@ -221,6 +232,7 @@ export class KeptStore {
     const layout = layoutOf(threads);
     this.ints = new Int32Array(buffer, 0, layout.ints);
     this.floats = new Float64Array(buffer, layout.floatsAt, layout.floats);
+    this.clock = new BigInt64Array(buffer, layout.floatsAt + 8 * CLOCK, 1);
     this.blocks = new Uint8Array(buffer, layout.blocksAt, layout.blocks * BLOCK_BYTES);
     this.shared = typeof SharedArrayBuffer === 'function' && buffer instanceof SharedArrayBuffer;
     this.threads = threads;
@@ -306,19 +318,20 @@ export class KeptStore {
   }
 
   /**
-   * Puts the bytes `start` to `end` (within `size`) of the file `file` with `put`, each byte once: those that the pieces
-   * keep straight from them (under the lock), the others from the bytes of the read of the Blob; no other copy is made but
-   * that of a shared piece's bytes into its blocks. Bytes that a read of the run took from the file are taken from the
-   * pieces that keep them, the thread's own pieces and the shared ones, also when they lie in several. Where they are not
-   * all kept, the rest is read with `read`, and as an OS reads ahead: a read that goes on from kept bytes (its first bytes
-   * are kept, also in another thread's own piece, or it begins where kept bytes end, whichever thread read them) or begins
-   * at the file's start goes on in order, and takes, beyond its own bytes, twice what the read of the piece it goes on
-   * from took (FIRST_AHEAD_BYTES after a piece of no more than its own bytes, at most AHEAD_BYTES). Each place of a file
-   * thus has its read-ahead, however its reads alternate with the file's other places, and the blocks that a run's
-   * threads take in turn are read as one stream. A read elsewhere takes only its own bytes, so that reads here and there
-   * (a search's fetch of the sequences that it found) read no more than they ask for; a read that goes on from there
-   * reads ahead from FIRST_AHEAD_BYTES. What a read took is kept (unless it is more than KEEP_BYTES): as a shared piece
-   * where it read ahead and the run has other threads, else as the thread's own; the pieces used longest ago go.
+   * Puts the bytes `start` to `end` (within `size`) of the file `file` with `put`, each byte once: those that the
+   * pieces keep straight from them (a shared piece's under the lock), the others from the bytes of the read of the
+   * Blob; no other copy is made but that of a shared piece's bytes into its blocks. Bytes that a read of the run took
+   * from the file are taken from the pieces that keep them, the thread's own pieces and the shared ones, also when they
+   * lie in several. Where they are not all kept, the rest is read with `read`, and as an OS reads ahead: a read that
+   * goes on from kept bytes (its first bytes are kept, also in another thread's own piece, or it begins where kept
+   * bytes end, whichever thread read them) or begins at the file's start goes on in order, and takes, beyond its own
+   * bytes, twice what the read of the piece it goes on from took (FIRST_AHEAD_BYTES after a piece of no more than its
+   * own bytes, at most AHEAD_BYTES). Each place of a file thus has its read-ahead, however its reads alternate with the
+   * file's other places, and the blocks that a run's threads take in turn are read as one stream. A read elsewhere
+   * takes only its own bytes, so that reads here and there (a search's fetch of the sequences that it found) read no
+   * more than they ask for; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. What a read took is kept
+   * (unless it is more than KEEP_BYTES): as a shared piece where it read ahead and the run has other threads, else as
+   * the thread's own; the pieces used longest ago go.
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
@@ -334,12 +347,23 @@ export class KeptStore {
       let stop = 0;
       let ahead = 0;
       let keep = false;
-      let use = 0;
+      const use = Number(Atomics.add(this.clock, 0, 1n)) + 1;
+      // The thread's own pieces are its own arrays, which no other thread changes: the bytes that they keep are taken
+      // without the lock (review of R3, nit 3) while the piece is still in the table (no other thread let go of it) and no
+      // shared piece made before it held its bytes (a read takes them from the piece made first).
+      while (at < end) {
+        const own = this.ownAt(file, at);
+        if (own === undefined || own.shadowed || Atomics.load(this.ints, this.piecesAt + own.piece * PIECE_INTS + SEQ) !== own.seq) break;
+        own.used = use;
+        fromAhead = own.ahead;
+        const until = Math.min(end, own.start + own.bytes.length);
+        put(own.bytes.subarray(at - own.start, until - own.start), at - start);
+        at = until;
+      }
+      if (at >= end) return;
       this.lock();
       try {
         this.release();
-        use = this.floats[CLOCK]! + 1;
-        this.floats[CLOCK] = use;
         while (at < end) {
           const own = this.ownAt(file, at);
           const piece = this.threads > 1 ? this.sharedAt(file, at) : -1;
@@ -434,8 +458,9 @@ export class KeptStore {
       let piece = this.ownFirst;
       while (this.ints[this.piecesAt + piece * PIECE_INTS + STATE] !== EMPTY) piece++;
       const i = this.piecesAt + piece * PIECE_INTS;
+      const shadowed = this.threads > 1 && this.sharedOver(file, start, start + bytes.length);
       const born = this.made(piece, file, start, bytes.length, ahead, use, READY);
-      this.mine.push({ piece, seq: this.ints[i + SEQ]!, file, start, bytes, ahead, born, used: use });
+      this.mine.push({ piece, seq: this.ints[i + SEQ]!, file, start, bytes, ahead, born, shadowed, used: use });
     } finally {
       this.unlock();
     }
@@ -591,10 +616,22 @@ export class KeptStore {
     return oldest;
   }
 
-  /** Under the lock: this thread's own piece of the file that holds its byte `at` (the one made first), if any. */
+  /** This thread's own piece of the file that holds its byte `at` (the one made first), if any: its own list, no lock. */
   private ownAt(file: number, at: number): OwnPiece | undefined {
     for (const own of this.mine) if (own.file === file && own.start <= at && at < own.start + own.bytes.length) return own;
     return undefined;
+  }
+
+  /** Under the lock: whether a shared piece of the file, ready or being filled, holds some of its bytes `from` to `until`. */
+  private sharedOver(file: number, from: number, until: number): boolean {
+    for (let piece = 0; piece < KEEP_PIECES; piece++) {
+      const i = this.piecesAt + piece * PIECE_INTS;
+      if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
+      const f = HEAD_FLOATS + piece * PIECE_FLOATS;
+      const pieceStart = this.floats[f + START]!;
+      if (pieceStart < until && from < pieceStart + this.floats[f + LENGTH]!) return true;
+    }
+    return false;
   }
 
   /** Under the lock: the shared piece of the file that holds its byte `at` (a ready one first, the one made first), or -1. */

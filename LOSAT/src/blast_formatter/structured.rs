@@ -43,7 +43,6 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
-use crate::report::archive::read::seq_align_id;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
     HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,

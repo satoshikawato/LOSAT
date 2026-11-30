@@ -42,7 +42,7 @@ use crate::config::ScoringMatrix;
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
-use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::archive::read::Stop;
 use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::{ReportWrite, Site};

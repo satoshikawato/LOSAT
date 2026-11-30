@@ -1171,7 +1171,6 @@ pub(super) fn print_object(
             inputs,
             &scope,
             Some(&mut made),
-            super::refusals::TABULAR_FORMATS,
         )?;
     let prefetched_subjects = subjects.sources.len();
     let length_throws = made.length_throws(&subjects.sources, &scope);

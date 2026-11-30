@@ -1,5 +1,5 @@
-//! EXPERIMENT (LOSAT_X_BNMAPPED): large per-thread buffers that glibc maps and returns when they
-//! are dropped, and a pool that hands them from one thread to the next.
+//! Large per-thread buffers that glibc maps and returns when they are dropped, and a pool that
+//! hands them from one thread to the next (`X_BYTES`, whose comment names the reads that use it).
 //!
 //! No NCBI counterpart: these choose only the capacity of LOSAT buffers and when they are freed;
 //! no value NCBI computes changes.

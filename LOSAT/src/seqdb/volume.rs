@@ -2823,47 +2823,7 @@ impl SequenceBlock {
     fn x_give_back(&mut self) {
         crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
-}
 
-/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
-/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
-/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
-/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
-/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
-/// unpadded copy cannot enter `X_BYTES`.
-#[derive(Debug)]
-pub(crate) struct XPooledBlock(SequenceBlock);
-
-impl XPooledBlock {
-    /// Wraps a block produced by `Volume::x_read_block_mapped`.
-    pub(super) fn new(block: SequenceBlock) -> Self {
-        Self(block)
-    }
-}
-
-impl std::ops::Deref for XPooledBlock {
-    type Target = SequenceBlock;
-
-    #[inline]
-    fn deref(&self) -> &SequenceBlock {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for XPooledBlock {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut SequenceBlock {
-        &mut self.0
-    }
-}
-
-impl Drop for XPooledBlock {
-    fn drop(&mut self) {
-        self.0.x_give_back();
-    }
-}
-
-impl SequenceBlock {
     /// The bytes of a block of one nucleotide cut to its 2-bit
     /// data (`nucleotide_packed(0)`, which starts the block), in the block's buffer with its
     /// capacity. No NCBI counterpart: only where the bytes are kept.
@@ -3260,6 +3220,44 @@ impl SequenceBlock {
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
         Ok(buffer)
+    }
+}
+
+/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
+/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
+/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
+/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
+/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
+/// unpadded copy cannot enter `X_BYTES`.
+#[derive(Debug)]
+pub(crate) struct XPooledBlock(SequenceBlock);
+
+impl XPooledBlock {
+    /// Wraps a block produced by `Volume::x_read_block_mapped`.
+    pub(super) fn new(block: SequenceBlock) -> Self {
+        Self(block)
+    }
+}
+
+impl std::ops::Deref for XPooledBlock {
+    type Target = SequenceBlock;
+
+    #[inline]
+    fn deref(&self) -> &SequenceBlock {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XPooledBlock {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SequenceBlock {
+        &mut self.0
+    }
+}
+
+impl Drop for XPooledBlock {
+    fn drop(&mut self) {
+        self.0.x_give_back();
     }
 }
 

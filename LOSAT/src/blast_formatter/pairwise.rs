@@ -490,6 +490,21 @@ pub(super) fn print_object(
     };
     let counts = &formatting.counts;
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
+    // Where the prefetch does not run, NCBI's first look-up of a subject by its Seq-id is the
+    // first description's, inside the table: its line of the OID list's build (an alias file's
+    // id list with a token NCBI's reader drops, whose database did not build the list at its
+    // open) has no place in LOSAT's description writers (probe O4-20, `PRE_FETCH_SEQS_LIMIT=0`).
+    if let (false, Some((_, db))) = (prefetched, inputs.database) {
+        if db.cerr_pending() {
+            return Err(refused(
+                "a database whose alias file lists Seq-ids that NCBI BLAST+'s reader drops and \
+                 whose OID list is built at the first description, where the prefetch does not \
+                 load the subjects (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s \
+                 prefetch cannot read)",
+            ));
+        }
+    }
     let cell = SinkCell {
         sink: RefCell::new(sink),
         failed: RefCell::new(None),
@@ -608,6 +623,13 @@ pub(super) fn print_object(
         let mut sink = cell.sink.borrow_mut();
         if prefetches && !prefetched {
             sink.post(&prefetch_warning_of(None));
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+        // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
+        // database whose constructor did not (`tabular`'s rule).
+        if prefetched {
+            cell.keep(sink.lookup(&mut Vec::new()))
+                .map_err(|error| cell.error_of(error))?;
         }
         sink.post(&load_texts);
     }

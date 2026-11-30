@@ -1765,6 +1765,19 @@ impl SeqDb {
         }
     }
 
+    /// Whether [`SeqDb::take_cerr`] has a line to give now.
+    pub fn cerr_pending(&self) -> bool {
+        let built = self
+            .oid_list_set_up
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self.oid_list_fails_scan;
+        built
+            && !self
+                .alias_cerr_taken
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && !self.alias_cerr.is_empty()
+    }
+
     /// [`SeqDb::take_cerr`] of a search's database, which builds its OID list at its first
     /// request of OIDs (`GetNextOIDChunk`): every line not taken yet.
     pub fn take_search_cerr(&self) -> Vec<Vec<u8>> {

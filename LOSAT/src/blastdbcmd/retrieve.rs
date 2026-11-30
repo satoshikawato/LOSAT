@@ -1442,19 +1442,28 @@ impl Run<'_, '_, '_> {
     /// RG D1a-2): `Ok(None)` for NCBI's -1, a refusal where NCBI's OID stays uninitialised (no
     /// volume has PIG files: probes J204, J205, J212, J214 of line BDC, where the stack's value
     /// happened to be no OID).
-    fn pig_to_oid(&self, pig: i32) -> Result<Option<u32>, Stop> {
+    fn pig_to_oid(&mut self, pig: i32) -> Result<Option<u32>, Stop> {
         let lookup = self
             .ids
             .lookup
             .as_ref()
             .expect("an IPG request looks ids up");
-        lookup.pig_to_oid(pig)?.ok_or_else(|| {
-            Stop::refused(
-                "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
-                 writes an OID it never set"
-                    .to_string(),
-            )
-        })
+        match lookup.pig_to_oid(pig)? {
+            Some(found) => Ok(found),
+            None => {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:265-292
+                // NCBI's next read of the OID it never set builds the OID list
+                // (`x_CheckOrFindOID`): its lines come before NCBI's next words (probe O4-20,
+                // rows `-ipg` of a lazy alias).
+                self.source.db.build_oid_list()?;
+                super::write_alias_cerr(self.source.db, self.output.diag);
+                Err(Stop::refused(
+                    "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
+                     writes an OID it never set"
+                        .to_string(),
+                ))
+            }
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:219-222

@@ -730,6 +730,7 @@ impl<'r, 'o> Run<'r, 'o> {
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
+                database: inputs.database.map(|(_, db)| db),
             };
             if pairwise {
                 let pairwise_inputs = super::pairwise::PairwiseInputs {
@@ -790,6 +791,8 @@ impl<'r, 'o> Run<'r, 'o> {
 struct TabularSink<'x, 'o, 'd> {
     output: &'x mut Output<'o>,
     diag: &'x mut Diag<'d>,
+    /// The report's database: the owner of the lines that its first look-up of a Seq-id writes.
+    database: Option<&'x SeqDb>,
 }
 
 impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
@@ -807,6 +810,22 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
 
     fn post(&mut self, lines: &[u8]) {
         post_line(self.output, self.diag, lines);
+    }
+
+    fn lookup(&mut self, pending: &mut Vec<u8>) -> anyhow::Result<()> {
+        let Some(database) = self.database else {
+            return Ok(());
+        };
+        let lines = database.take_cerr();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        self.write(pending)?;
+        pending.clear();
+        for line in &lines {
+            cerr_line(self.output, self.diag, line);
+        }
+        Ok(())
     }
 
     fn badbit(&mut self) -> anyhow::Result<()> {

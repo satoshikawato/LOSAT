@@ -121,6 +121,14 @@ fn run_body(
             Err(error) => return database_error(diag, error),
         };
         write_alias_cerr(&db, diag);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // The metadata read the database's OID list (`GetDBMetaData`): a database whose
+        // constructor did not build it builds it here (probe O4-20, row `-metadata` of a lazy
+        // v5 alias).
+        if let Err(error) = db.build_oid_list() {
+            return database_error(diag, error);
+        }
+        write_alias_cerr(&db, diag);
         return metadata::metadata(&db, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {

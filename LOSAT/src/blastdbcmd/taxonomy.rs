@@ -314,6 +314,14 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Outpu
         diag.post(crate::wording::USER_MANUAL_FOOTER);
         return 1;
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // `GetDBTaxIds` reads the database's OID list, before the v4 database's refusal of a taxonomy
+    // list: a database whose constructor did not build it builds it here (probe O4-20, rows
+    // `-tax_info` of a lazy alias).
+    if let Err(error) = db.build_oid_list() {
+        return database_error(diag, error);
+    }
+    super::write_alias_cerr(db, diag);
     let lookup = match db.tax_id_lookup() {
         Ok(lookup) => lookup,
         Err(error) => return database_error(diag, error),

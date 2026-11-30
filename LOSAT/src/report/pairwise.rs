@@ -80,11 +80,18 @@ pub enum SectionHeading {
 }
 
 impl SectionHeading {
-    /// Writes the heading's line.
-    pub fn write<W: Write + ?Sized>(self, writer: &mut W) -> io::Result<()> {
+    /// Writes the heading's line, NCBI's insertions of its text, number and line feed.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1471-1475
+    pub fn write<W: ReportWrite + ?Sized>(self, writer: &mut W) -> io::Result<()> {
         match self {
-            SectionHeading::Round(number) => writeln!(writer, "Results from round {number}"),
-            SectionHeading::DomainSearch => writeln!(writer, "Results from domain search"),
+            SectionHeading::Round(number) => crate::report::ostream::insert_each(
+                writer,
+                &[&"Results from round ", &number, &"\n"],
+            ),
+            SectionHeading::DomainSearch => {
+                writer.insertion(b"Results from domain search")?;
+                writer.insertion(b"\n")
+            }
         }
     }
 }
@@ -2210,7 +2217,7 @@ pub(crate) fn write_decorated_alignment<W: ReportWrite, D: RowDecoration>(
         )?;
     }
 
-    writeln!(writer)?;
+    writer.insertion(b"\n")?;
     Ok(())
 }
 
@@ -3073,10 +3080,8 @@ fn write_ka_block<W: ReportWrite + ?Sized>(
 /// The two `NcbiEndl` after the version line of `PrintProlog`'s references: two line feeds,
 /// each a flush of NCBI's (`ReportWrite::ncbi_flush`).
 fn write_prolog_endl(writer: &mut (impl ReportWrite + ?Sized)) -> io::Result<()> {
-    writeln!(writer)?;
-    writer.ncbi_flush()?;
-    writeln!(writer)?;
-    writer.ncbi_flush()
+    crate::report::ostream::ncbi_endl(writer)?;
+    crate::report::ostream::ncbi_endl(writer)
 }
 
 /// `CBlastFormat::PrintProlog` of the reports of formats 0-4 of every program (the one place of
@@ -3363,7 +3368,6 @@ pub fn write_blastp_pairwise_prolog<W: ReportWrite>(
         database_name,
         database_num_sequences,
         database_total_letters,
-        1,
     )
 }
 
@@ -3379,27 +3383,37 @@ fn write_blast_database_header<W: ReportWrite>(
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
     if let Some(domain) = database.domain.as_deref() {
-        write!(writer, "\n\nConserved Domain ")?;
+        writer.insertion(b"\n\n")?;
+        writer.insertion(b"Conserved Domain ")?;
         write_blast_database_header(writer, domain)?;
     }
-    write!(writer, "Database: ")?;
+    writer.insertion(b"Database: ")?;
     write_flatfile_wrapped(writer, &database.definition, 68)?;
     if let Some(first) = database.databases.first() {
         write_masked_using(writer, "", first)?;
     }
-    writeln!(
-        writer,
-        "           {} sequences; {} total letters",
-        crate::ncbi_str::int8_with_commas(database.num_sequences),
-        crate::ncbi_str::int8_with_commas(database.total_letters)
-    )?;
-    writeln!(writer)
+    write_database_counts(writer, database.num_sequences, database.total_letters)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-537
+/// The prolog's counts line and its blank line as NCBI's insertions: `AddSpace(out, 11)`, the
+/// counts and the texts between them.
+fn write_database_counts<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    num_sequences: i64,
+    total_letters: i64,
+) -> io::Result<()> {
+    writer.spaces(11)?;
+    writer.insertion(crate::ncbi_str::int8_with_commas(num_sequences).as_bytes())?;
+    writer.insertion(b" sequences; ")?;
+    writer.insertion(crate::ncbi_str::int8_with_commas(total_letters).as_bytes())?;
+    writer.insertion(b" total letters\n\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:525-553
 /// The `Masked using:` line of a database searched with database masking (`indent` before it:
 /// none in the prolog, two spaces in the epilog), not wrapped; nothing without it.
-fn write_masked_using<W: ReportWrite>(
+fn write_masked_using<W: ReportWrite + ?Sized>(
     writer: &mut W,
     indent: &str,
     database: &DatabaseInfo,
@@ -3407,13 +3421,14 @@ fn write_masked_using<W: ReportWrite>(
     if database.filt_algorithm_name.is_empty() {
         return Ok(());
     }
-    write!(
-        writer,
-        "{indent}Masked using: '{}'",
-        database.filt_algorithm_name
-    )?;
+    // NCBI's insertions: the label (with its indent, one string literal), the name, `'`.
+    writer.insertion(format!("{indent}Masked using: '").as_bytes())?;
+    writer.insertion(database.filt_algorithm_name.as_bytes())?;
+    writer.insertion(b"'")?;
     if !database.filt_algorithm_options.is_empty() {
-        write!(writer, ", options: '{}'", database.filt_algorithm_options)?;
+        writer.insertion(b", options: '")?;
+        writer.insertion(database.filt_algorithm_options.as_bytes())?;
+        writer.insertion(b"'")?;
     }
     // An insertion of `endl` (align_format_util.cpp:531, :551): a flush.
     crate::report::ostream::ncbi_endl(writer)
@@ -3421,21 +3436,19 @@ fn write_masked_using<W: ReportWrite>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:541-574
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2250-2267
-/// The database blocks of the epilog, one per database of the list, and the blank lines
-/// before the matrix line (as `write_final_database_report`). Before them, `Conserved Domain`
-/// and the blocks of the domain database of deltablast's `-show_domain_hits`
-/// (`PairwiseDatabase::domain`).
+/// The database blocks of the epilog, one per database of the list (as
+/// `write_final_database_report`; the blank lines after them start the matrix line's insertion,
+/// `write_matrix_line`). Before them, `Conserved Domain` and the blocks of the domain database of
+/// deltablast's `-show_domain_hits` (`PairwiseDatabase::domain`).
 fn write_final_database_block<W: ReportWrite>(
     writer: &mut W,
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
     if let Some(domain) = database.domain.as_deref() {
-        write!(writer, "Conserved Domain")?;
+        writer.insertion(b"Conserved Domain")?;
         write_epilog_databases(writer, domain)?;
     }
-    write_epilog_databases(writer, database)?;
-    writeln!(writer)?;
-    writeln!(writer)
+    write_epilog_databases(writer, database)
 }
 
 /// The epilog's block of each database of the list of `database`, each with a blank line after
@@ -3445,23 +3458,45 @@ fn write_epilog_databases<W: ReportWrite>(
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
     for database in &database.databases {
-        write!(writer, "  Database: ")?;
-        write_flatfile_wrapped(writer, &database.definition, 68)?;
-        write_masked_using(writer, "  ", database)?;
-        writeln!(writer, "    Posted date:  {}", database.date)?;
-        writeln!(
+        write_epilog_database(
             writer,
-            "  Number of letters in database: {}",
-            crate::ncbi_str::int8_with_commas(database.total_letters)
+            &database.definition,
+            Some(database),
+            database.date.as_bytes(),
+            database.total_letters,
+            database.num_sequences,
         )?;
-        writeln!(
-            writer,
-            "  Number of sequences in database:  {}",
-            crate::ncbi_str::int_with_commas(database.num_sequences)
-        )?;
-        writeln!(writer)?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:541-572
+/// One database's block of the epilog (`PrintDbReport` with `top` false) as NCBI's insertions:
+/// `  Database: ` and the wrapped `definition`, the `Masked using:` line of `masked`'s database
+/// masking, then each label, value and line feed, and the block's blank line.
+fn write_epilog_database<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    definition: &[u8],
+    masked: Option<&DatabaseInfo>,
+    date: &[u8],
+    total_letters: i64,
+    num_sequences: i32,
+) -> io::Result<()> {
+    writer.insertion(b"  Database: ")?;
+    write_flatfile_wrapped(writer, definition, 68)?;
+    if let Some(database) = masked {
+        write_masked_using(writer, "  ", database)?;
+    }
+    writer.insertion(b"    Posted date:  ")?;
+    writer.insertion(date)?;
+    writer.insertion(b"\n")?;
+    writer.insertion(b"  Number of letters in database: ")?;
+    writer.insertion(crate::ncbi_str::int8_with_commas(total_letters).as_bytes())?;
+    writer.insertion(b"\n")?;
+    writer.insertion(b"  Number of sequences in database:  ")?;
+    writer.insertion(crate::ncbi_str::int_with_commas(num_sequences).as_bytes())?;
+    writer.insertion(b"\n")?;
+    writer.insertion(b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-538
@@ -3470,21 +3505,11 @@ fn write_blastp_database_header_spacing<W: ReportWrite>(
     database_name: &[u8],
     database_num_sequences: i64,
     database_total_letters: i64,
-    trailing: usize,
 ) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:513-525
-    write!(writer, "Database: ")?;
+    writer.insertion(b"Database: ")?;
     write_flatfile_wrapped(writer, &ensure_trailing_period(database_name), 68)?;
-    writeln!(
-        writer,
-        "           {} sequences; {} total letters",
-        crate::ncbi_str::int8_with_commas(database_num_sequences),
-        crate::ncbi_str::int8_with_commas(database_total_letters)
-    )?;
-    for _ in 0..trailing {
-        writeln!(writer)?;
-    }
-    Ok(())
+    write_database_counts(writer, database_num_sequences, database_total_letters)
 }
 
 /// The `Query=` block of a query of title `query_title` and length `query_length`, as NCBI's
@@ -3504,7 +3529,10 @@ pub(crate) fn write_blastp_query_header<W: ReportWrite + ?Sized>(
     // `-html` (D4 of the T4 survey): the label in bold and the line HTML-encoded and wrapped
     // with `fWrap_HTMLPre` (`x_WrapOutputLine`, `report::html::write_html_wrapped`).
     if html {
-        crate::cli::insert(writer, b"<b>Query=</b> ")?;
+        // `"<b>" << label << "=</b> "`: three insertions.
+        crate::cli::insert(writer, b"<b>")?;
+        crate::cli::insert(writer, b"Query")?;
+        crate::cli::insert(writer, b"=</b> ")?;
         super::html::write_html_wrapped(writer, truncate_spaces(query_title), 68)?;
     } else {
         crate::cli::insert(writer, b"Query")?;
@@ -3532,19 +3560,25 @@ pub(crate) fn write_query_preamble<W: ReportWrite + ?Sized>(
     if let Some(section) = section {
         section.write(writer)?;
     }
-    writer.write_all(b"\n\n")?;
+    writer.insertion(b"\n\n")?;
     write_blastp_query_header(writer, query_title, query_length, html)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
-fn write_no_hits_found<W: Write>(writer: &mut W) -> io::Result<()> {
+fn write_no_hits_found<W: ReportWrite + ?Sized>(writer: &mut W) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
-    // Write `kNoHitsFound` between `"***** "` and `" *****"`, after two newlines and followed by three newlines.
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "***** No hits found *****")?;
-    writeln!(writer)?;
-    writeln!(writer)?;
+    // NCBI's insertions: `kNoHitsFound` between `"***** "` and `" *****"`, after two newlines
+    // and followed by three newlines (`"\n"`, then `"\n\n"`).
+    for part in [
+        &b"\n\n"[..],
+        b"***** ",
+        b"No hits found",
+        b" *****",
+        b"\n",
+        b"\n\n",
+    ] {
+        writer.insertion(part)?;
+    }
     Ok(())
 }
 
@@ -3608,11 +3642,33 @@ fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
 /// stream, which throws (`ReportWrite::badbit`): the report ends after `Matrix: ` (NCBI BLAST+
 /// 2.17.0: rpsblast and rpstblastn with an empty pipe, outfmt 0 to 4, exit status 6).
 fn write_matrix_line(writer: &mut impl ReportWrite, matrix_name: Option<&str>) -> io::Result<()> {
-    writer.write_all(b"Matrix: ")?;
+    // The blank lines after the database blocks and the label: one string literal of NCBI's.
+    writer.insertion(b"\n\nMatrix: ")?;
     let Some(name) = matrix_name else {
         return writer.badbit();
     };
-    writeln!(writer, "{name}")
+    writer.insertion(name.as_bytes())?;
+    writer.insertion(b"\n")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2279
+/// The epilog's `Gap Penalties:` line, NCBI's insertions of its labels and values (`extension`
+/// is LOSAT's `Display` of NCBI's `double` or `int`, whose bytes are the stream's).
+fn write_gap_penalties<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    existence: &dyn std::fmt::Display,
+    extension: &dyn std::fmt::Display,
+) -> io::Result<()> {
+    crate::report::ostream::insert_each(
+        writer,
+        &[
+            &"Gap Penalties: Existence: ",
+            existence,
+            &", Extension: ",
+            extension,
+            &"\n",
+        ],
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:503-579
@@ -3637,11 +3693,7 @@ fn write_blastp_final_footer<W: ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
     // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, &report.gap_open, &report.gap_extend)?;
     }
     write_epilog_end(
         writer,
@@ -3660,24 +3712,31 @@ fn write_blastp_final_footer<W: ReportWrite>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2281-2292
 /// The two lines, then, for an HTML report (`html`, `-html`), the end of its `<PRE>`, body and
 /// document (`HTML_SUFFIX`).
-fn write_epilog_end<W: Write + ?Sized>(
+fn write_epilog_end<W: ReportWrite + ?Sized>(
     writer: &mut W,
     word_threshold: f64,
     window_size: i64,
     html: bool,
 ) -> io::Result<()> {
+    use crate::report::ostream::insert_each;
     if word_threshold != 0.0 {
-        writeln!(
+        let threshold = cpp_default_double(word_threshold);
+        insert_each(
             writer,
-            "Neighboring words threshold: {}",
-            cpp_default_double(word_threshold)
+            &[&"Neighboring words threshold: ", &threshold, &"\n"],
         )?;
     }
     if window_size != 0 {
-        writeln!(writer, "Window for multiple hits: {window_size}")?;
+        insert_each(
+            writer,
+            &[&"Window for multiple hits: ", &window_size, &"\n"],
+        )?;
     }
     if html {
-        writer.write_all(HTML_SUFFIX)?;
+        // `kHTML_Suffix << "\n"`: the suffix, then its line feed.
+        let (suffix, line_feed) = HTML_SUFFIX.split_at(HTML_SUFFIX.len() - 1);
+        writer.insertion(suffix)?;
+        writer.insertion(line_feed)?;
     }
     Ok(())
 }
@@ -3692,22 +3751,14 @@ fn write_final_database_report<W: ReportWrite>(
     database_total_letters: i64,
 ) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:543-544
-    write!(writer, "  Database: ")?;
-    write_flatfile_wrapped(writer, &ensure_trailing_period(database_name), 68)?;
-    writeln!(writer, "    Posted date:  Unknown")?;
-    writeln!(
+    write_epilog_database(
         writer,
-        "  Number of letters in database: {}",
-        crate::ncbi_str::int8_with_commas(database_total_letters)
-    )?;
-    writeln!(
-        writer,
-        "  Number of sequences in database:  {}",
-        crate::ncbi_str::int_with_commas(i32::try_from(database_num_sequences).unwrap_or(0))
-    )?;
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer)
+        &ensure_trailing_period(database_name),
+        None,
+        b"Unknown",
+        database_total_letters,
+        i32::try_from(database_num_sequences).unwrap_or(0),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:387-441
@@ -4456,7 +4507,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             None,
         )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1520-1589
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     fn subject<W: crate::report::ostream::ReportWrite>(
@@ -4787,7 +4838,7 @@ fn write_description_table<W: ReportWrite>(
     // the header block (the two header lines and the blank line) and the rows are not written;
     // the blank line that closes the table is (a line feed written to `out` at blast_format.cpp:613).
     if described.is_empty() {
-        return writeln!(writer);
+        return writer.insertion(b"\n");
     }
     let rows: Vec<(
         u32,
@@ -5478,10 +5529,16 @@ fn write_blastn_final_footer<W: ReportWrite>(
             report.database_total_letters,
         )?,
     }
-    writeln!(
+    crate::report::ostream::insert_each(
         writer,
-        "Matrix: blastn matrix {} {}",
-        report.reward, report.penalty
+        &[
+            &"\n\nMatrix: ",
+            &"blastn matrix ",
+            &report.reward,
+            &" ",
+            &report.penalty,
+            &"\n",
+        ],
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288
     let gap_extension = if report.zero_gap_extension_formula && report.gap_extend == 0 {
@@ -5490,11 +5547,7 @@ fn write_blastn_final_footer<W: ReportWrite>(
         f64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, &report.gap_open, &gap_extension)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -5545,7 +5598,6 @@ pub fn write_blastn_pairwise_prolog<W: ReportWrite>(
         database_name,
         database_num_sequences,
         database_total_letters,
-        1,
     )
 }
 
@@ -5722,7 +5774,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1533-1543
         if report.intro.matrix_only {
-            return writeln!(writer);
+            return writer.insertion(b"\n");
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1068-1155
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2914,4271
@@ -5766,7 +5818,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             self.loads,
             None,
         )?;
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     fn subject<W: crate::report::ostream::ReportWrite>(
@@ -5877,7 +5929,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
 /// `config` (outfmt 1 to 4; with `-html`, `PairwiseConfig::html`, the rows' mask spans), of the
 /// HSPs that `hsps_of` makes with the report's sequences `anchored` (`QuerySections::alignments`
 /// of each program).
-fn write_anchored_section<W: Write>(
+fn write_anchored_section<W: ReportWrite>(
     writer: &mut W,
     config: &PairwiseConfig,
     anchored: Option<&dyn super::query_anchored::ReportSequences>,
@@ -5988,7 +6040,6 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
         database_name,
         database_num_sequences,
         database_total_letters,
-        1,
     )
 }
 
@@ -6464,7 +6515,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             self.loads,
             None,
         )?;
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     fn subject<W: crate::report::ostream::ReportWrite>(
@@ -6485,7 +6536,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             write_tblastx_hsp_info(writer, hit)?;
             let masks = self.row_masks.of(hsp_index);
             write_tblastx_alignment(writer, hit, masks, query_length, config)?;
-            writeln!(writer)
+            writer.insertion(b"\n")
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's,
         // BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of one
@@ -6604,7 +6655,6 @@ pub fn write_tblastn_pairwise_prolog<W: ReportWrite>(
         database_name,
         database_num_sequences,
         database_total_letters,
-        1,
     )
 }
 
@@ -6842,7 +6892,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             self.loads,
             rows_throw,
         )?;
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
@@ -6881,7 +6931,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             write_tblastn_hsp_info(writer, hit)?;
             write_tblastn_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
-            writeln!(writer)
+            writer.insertion(b"\n")
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
@@ -7310,7 +7360,7 @@ impl BlastxSections<'_> {
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             write_tblastn_hsp_info(writer, hit)?;
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
-            writeln!(writer)
+            writer.insertion(b"\n")
         };
         let heading_of = |s_idx: u32| {
             let parsed = match self.database {
@@ -7441,7 +7491,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             }),
             rows_throw,
         )?;
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1948-1973
@@ -7569,7 +7619,6 @@ pub fn write_blastx_prolog(
         &report.database_name,
         report.database_num_sequences,
         report.database_total_letters,
-        1,
     )
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2264-2288
@@ -7587,30 +7636,18 @@ pub fn write_blastx_epilog(
     if let Some(database) = database {
         write_final_database_block(writer, database)?;
     } else {
-        write!(writer, "  Database: ")?;
-        write_flatfile_wrapped(writer, &ensure_trailing_period(&report.database_name), 68)?;
-        writeln!(writer, "    Posted date:  Unknown")?;
-        writeln!(
+        write_epilog_database(
             writer,
-            "  Number of letters in database: {}",
-            crate::ncbi_str::int8_with_commas(report.database_total_letters)
+            &ensure_trailing_period(&report.database_name),
+            None,
+            b"Unknown",
+            report.database_total_letters,
+            report.database_num_sequences as i32,
         )?;
-        writeln!(
-            writer,
-            "  Number of sequences in database:  {}",
-            crate::ncbi_str::int_with_commas(report.database_num_sequences as i32)
-        )?;
-        writeln!(writer)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, &report.gap_open, &report.gap_extend)?;
     }
     write_epilog_end(
         writer,

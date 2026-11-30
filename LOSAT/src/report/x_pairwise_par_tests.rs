@@ -43,6 +43,17 @@ struct Marks {
     flushes: bool,
 }
 
+/// One insertion of NCBI's of the line `args` (`operator<<` of one string), as the report's writers
+/// make (`ReportWrite::end_insertion` ends it).
+fn insert_line<W: crate::report::ostream::ReportWrite>(
+    writer: &mut W,
+    args: std::fmt::Arguments<'_>,
+) -> io::Result<()> {
+    writer.write_fmt(args)?;
+    writer.write_all(b"\n")?;
+    writer.end_insertion()
+}
+
 impl QuerySections for Marks {
     fn num_alignments(&self) -> usize {
         self.num_alignments
@@ -68,11 +79,11 @@ impl QuerySections for Marks {
         place: ReportHook<'_, W>,
     ) -> io::Result<()> {
         let subjects = group.map_or(0, |group| group.subject_order.len());
-        writeln!(writer, "head {q_idx} subjects {subjects}")?;
+        insert_line(writer, format_args!("head {q_idx} subjects {subjects}"))?;
         // One line per subject, each read before it (as a description line).
         for &s_idx in group.map_or(&[][..], |group| group.subject_order.as_slice()) {
             place(ReportPlace::Load(s_idx), writer)?;
-            writeln!(writer, "line {s_idx}")?;
+            insert_line(writer, format_args!("line {s_idx}"))?;
         }
         Ok(())
     }
@@ -87,7 +98,7 @@ impl QuerySections for Marks {
         _place: ReportHook<'_, W>,
     ) -> io::Result<()> {
         if part.start == 0 {
-            writeln!(writer, "subject {s_idx}")?;
+            insert_line(writer, format_args!("subject {s_idx}"))?;
         }
         for hsp in part {
             let length = group.subject_hits[&s_idx][hsp].hit.length;
@@ -96,6 +107,7 @@ impl QuerySections for Marks {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "marked"));
             }
             writeln!(writer)?;
+            writer.end_insertion()?;
         }
         Ok(())
     }
@@ -117,10 +129,13 @@ impl QuerySections for Marks {
         q_idx: usize,
         group: &QueryGroup<'_>,
     ) -> io::Result<()> {
-        writeln!(writer, "section {q_idx}")?;
+        insert_line(writer, format_args!("section {q_idx}"))?;
         for &s_idx in group.aligned(self.num_alignments) {
             for hit in &group.subject_hits[&s_idx] {
-                writeln!(writer, "  row {s_idx} length {}", hit.hit.length)?;
+                insert_line(
+                    writer,
+                    format_args!("  row {s_idx} length {}", hit.hit.length),
+                )?;
             }
         }
         Ok(())
@@ -131,7 +146,7 @@ impl QuerySections for Marks {
         writer: &mut W,
         q_idx: usize,
     ) -> io::Result<()> {
-        writeln!(writer, "foot {q_idx}")?;
+        insert_line(writer, format_args!("foot {q_idx}"))?;
         if self.flushes {
             writer.ncbi_flush()?;
         }

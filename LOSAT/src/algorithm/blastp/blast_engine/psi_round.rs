@@ -2194,7 +2194,7 @@ fn write_converged(outputs: &mut ReportOutputs<'_>) -> Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             writer.site(Site::Report)?;
             ncbi_endl(&mut writer)?;
-            writer.write_all(b"Search has CONVERGED!")?;
+            writer.insertion(b"Search has CONVERGED!")?;
             ncbi_endl(&mut writer)?;
             writer.site(Site::of_format(number))?;
             writer.flush()?;

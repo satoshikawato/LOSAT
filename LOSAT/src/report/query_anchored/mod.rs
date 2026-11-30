@@ -27,7 +27,9 @@ mod aln_mix;
 pub(crate) mod aln_vec;
 
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io;
+
+use crate::report::ostream::ReportWrite;
 
 use aln_vec::AlnMap;
 
@@ -885,7 +887,7 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
 /// also a subject, `aln_mix::MixError::NcbiThrows`) fails the section with NCBI's exception before
 /// its first byte, as NCBI's leaves `DisplaySeqalign` there (`NcbiException::into_io_error`; the
 /// program's report ends with it, `cli::NativeError::of_writer`).
-pub(crate) fn write_section<W: Write + ?Sized>(
+pub(crate) fn write_section<W: ReportWrite + ?Sized>(
     writer: &mut W,
     view: View,
     line_length: usize,
@@ -893,17 +895,15 @@ pub(crate) fn write_section<W: Write + ?Sized>(
     sequences: &dyn Sequences,
 ) -> io::Result<()> {
     if hsps.is_empty() {
-        return writer.write_all(b"\n");
+        return writer.insertion(b"\n");
     }
     let (merged, num_distinct_frames) = merge_groups(hsps).map_err(unasked_merge_stop)?;
-    writer.write_all(b"\n")?;
+    writer.insertion(b"\n")?;
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {
         let mut map = AlnMap::new_in(denseg, &mut buffers).map_err(internal)?;
         if num_distinct_frames > 1 {
-            writer.write_all(b"For reading frame ")?;
-            writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
-            writer.write_all(b" of query sequence:\n\n")?;
+            write_frame_heading(writer, *group)?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
         if view.anchored {
@@ -975,13 +975,13 @@ pub(crate) fn write_section<W: Write + ?Sized>(
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
 /// of the subjects' Bioseqs (only a FASTA query record is, `subject_is_query_record`), so
 /// `MixError::NcbiAborts` stays an internal error.
-pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
+pub(crate) fn write_unreadable_section<W: ReportWrite + ?Sized>(
     writer: &mut W,
     hsps: &Hsps,
     program: &str,
 ) -> io::Result<()> {
     if hsps.is_empty() {
-        return writer.write_all(b"\n");
+        return writer.insertion(b"\n");
     }
     let refusal = |failure| {
         Err(UnreadableMergeRefusal {
@@ -999,15 +999,22 @@ pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
         Err(aln_mix::MixError::NcbiWrapsLength) => return refusal(MergeFailure::Wraps),
         Err(error) => return Err(unasked_merge_stop(error)),
     };
-    writer.write_all(b"\n")?;
+    writer.insertion(b"\n")?;
     if num_distinct_frames > 1 {
         for (group, _) in &merged {
-            writer.write_all(b"For reading frame ")?;
-            writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
-            writer.write_all(b" of query sequence:\n\n")?;
+            write_frame_heading(writer, *group)?;
         }
     }
     Ok(())
+}
+
+/// The heading of a merged frame's display, NCBI's three insertions.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2103-2106
+fn write_frame_heading<W: ReportWrite + ?Sized>(writer: &mut W, group: usize) -> io::Result<()> {
+    writer.insertion(b"For reading frame ")?;
+    writer.insertion(K_FRAME_CONVERSION[group].as_bytes())?;
+    writer.insertion(b" of query sequence:\n\n")
 }
 
 /// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
@@ -1607,7 +1614,7 @@ pub(crate) fn write_output_seq<W: io::Write + ?Sized>(
 /// (`j` stays below 2^31: an alignment of more than 2^30 columns would make NCBI's `int` wrap.
 /// An alignment of no columns, the merge of BLASTX HSPs of length 0 alone, ends at `TSeqPos`
 /// 4294967295, which `(int)` makes -1: no line.)
-fn display_rows<W: Write + ?Sized>(
+fn display_rows<W: ReportWrite + ?Sized>(
     writer: &mut W,
     map: &AlnMap<'_>,
     view: View,
@@ -1631,7 +1638,8 @@ fn display_rows<W: Write + ?Sized>(
             &mut prev_stop,
             sequences,
         )?;
-        writer.write_all(&out)?;
+        // One insertion of the row set (`out << rowdata`).
+        writer.insertion(&out)?;
         j += line_length as i64;
     }
     Ok(())

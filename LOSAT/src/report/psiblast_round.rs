@@ -230,9 +230,9 @@ impl<'a> RoundSections<'a> {
             },
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
-        writeln!(writer)?;
+        writer.insertion(b"\n")?;
         self.write_part(writer, group, &new, false, place)?;
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:586-611
@@ -449,7 +449,7 @@ impl QuerySections for RoundSections<'_> {
             )?,
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1540-1545
-        writeln!(writer)
+        writer.insertion(b"\n")
     }
 
     /// The alignments of the subject `s_idx` (`BlastpSections::subject`, without mask spans:

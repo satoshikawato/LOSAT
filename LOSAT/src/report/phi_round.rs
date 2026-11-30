@@ -192,15 +192,19 @@ pub(crate) fn write_phi_round_report(
             None => write_empty_table(writer, report.num_descriptions)?,
         }
     }
-    writeln!(writer)?;
+    writer.insertion(b"\n")?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     let occurrences = info.map_or(&[][..], |info| &info.occurrences[..]);
     for (index, (group, &(offset, length))) in groups.iter().zip(occurrences).enumerate() {
-        write!(
+        crate::report::ostream::insert_each(
             writer,
-            "\nSignificant alignments for pattern occurrence {} at position {}\n\n",
-            index + 1,
-            1 + i64::from(offset)
+            &[
+                &"\nSignificant alignments for pattern occurrence ",
+                &(index + 1),
+                &" at position ",
+                &(1 + i64::from(offset)),
+                &"\n\n",
+            ],
         )?;
         if let Some(group) = group {
             let pattern = PatternRow {
@@ -229,7 +233,7 @@ pub(crate) fn write_phi_round_report(
             }
             display.leave(writer)?;
         }
-        writeln!(writer)?;
+        writer.insertion(b"\n")?;
     }
     write_phi_footer(writer, &sections, q_idx, footer)?;
     writer.flush()
@@ -255,31 +259,38 @@ fn write_phi_footer<W: ReportWrite>(
 /// as a C string (the info's `pattern` member made a `std::string`): it ends at a NUL byte.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:757-779
-fn write_phi_info<W: Write>(writer: &mut W, info: &PhiQueryInfo<'_>) -> io::Result<()> {
-    writeln!(
+fn write_phi_info<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    info: &PhiQueryInfo<'_>,
+) -> io::Result<()> {
+    use crate::report::ostream::insert_each;
+    // NCBI's insertions: each string, number and line feed of the `operator<<` chains.
+    insert_each(
         writer,
-        "{} occurrence(s) of pattern: ",
-        info.occurrences.len()
+        &[
+            &info.occurrences.len(),
+            &" occurrence(s) of pattern: ",
+            &"\n",
+        ],
     )?;
     let text = info
         .text
         .split(|&byte| byte == 0)
         .next()
         .unwrap_or_default();
-    writer.write_all(text)?;
-    writer.write_all(b" at position(s) ")?;
+    // A string: one insertion, also an empty one.
+    writer.insertion(text)?;
+    writer.insertion(b" at position(s) ")?;
     for (index, &(offset, _)) in info.occurrences.iter().enumerate() {
         if index > 0 {
-            writer.write_all(b", ")?;
+            writer.insertion(b", ")?;
         }
-        write!(writer, "{}", 1 + i64::from(offset))?;
+        insert_each(writer, &[&(1 + i64::from(offset))])?;
     }
-    writeln!(writer, " of query sequence")?;
-    writeln!(
-        writer,
-        "pattern probability={}",
-        cpp_default_double(info.probability)
-    )
+    writer.insertion(b" of query sequence")?;
+    writer.insertion(b"\n")?;
+    let probability = cpp_default_double(info.probability);
+    insert_each(writer, &[&"pattern probability=", &probability, &"\n"])
 }
 
 /// The description table of an occurrence without alignments (`CShowBlastDefline` of an empty

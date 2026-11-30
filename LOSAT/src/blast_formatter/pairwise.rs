@@ -333,16 +333,22 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1517-1530
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4278
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-        // The description table converts each Std-seg Seq-align of its first
-        // `-num_descriptions` hits to a Dense-seg (the alignment length of the hit's line);
-        // without a sort when the Seq-id of the next hit's first Seq-align is read, or after
-        // the query's last: the error of the hit's first conversion that throws ends the report
-        // after the query's preamble (`stopped`). Under `-sorthits` or `-sorthsps` the sort and
-        // the table read the hits in the sorted order (`sorted_conversions` of the Seq-aligns
-        // that do not convert, `sorted_failures`). A conversion past the table is the alignment
-        // display's (`validate_object_hits`).
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+        // The description table reads the ranges of both rows of each Std-seg Seq-align of a hit
+        // (`std_range_stops`), then converts each to a Dense-seg (the alignment length of the
+        // hit's line), hit by hit among its first `-num_descriptions` hits; without a sort when
+        // the Seq-id of the next hit's first Seq-align is read, or after the query's last: the
+        // error of the hit's first range that does not read, else of its first conversion that
+        // throws, ends the report after the query's preamble (`stopped`; `range_failed`: the
+        // hit's stop is a range's). Under `-sorthits` or `-sorthsps` the sort and the table read
+        // the hits in the sorted order (`sorted_conversions` of the Seq-aligns that do not
+        // convert, `sorted_failures`, and of those whose ranges do not read, `range_failures`).
+        // A conversion past the table is the alignment display's (`validate_object_hits`),
+        // which reads no range first.
         let mut unconverted: Option<Stop> = None;
+        let mut range_failed = false;
         let mut sorted_failures: Vec<(usize, Stop)> = Vec::new();
+        let mut range_failures: Vec<(usize, [Option<Stop>; 2])> = Vec::new();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         for align in all {
             if align.variant() == "disc" {
@@ -352,7 +358,11 @@ pub(super) fn print_object(
                 sort.sorts() || runs_before.saturating_sub(1) < formatting.counts.num_descriptions;
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
-                Err(_) if unconverted.is_some() || !sorted_failures.is_empty() => {
+                Err(_)
+                    if unconverted.is_some()
+                        || !sorted_failures.is_empty()
+                        || !range_failures.is_empty() =>
+                {
                     return Err(refused(
                         "a Seq-align whose query Seq-id does not read after a Seq-align that \
                          NCBI BLAST+ cannot convert to a Dense-seg",
@@ -401,6 +411,16 @@ pub(super) fn print_object(
             };
             previous = Some((id, source));
             let table_reads = sort.sorts() || s_idx < formatting.counts.num_descriptions;
+            if table_reads && align.variant() == "std" && (sort.sorts() || !range_failed) {
+                if let Some(stops) = std_range_stops(&align)? {
+                    if sort.sorts() {
+                        range_failures.push((aligns.len(), stops));
+                    } else {
+                        unconverted = stops.into_iter().flatten().next();
+                        range_failed = true;
+                    }
+                }
+            }
             if unconverted.is_none() && table_reads && align.variant() == "std" {
                 match align.dense_seg(translated == Some(Translated::Tblastx)) {
                     Ok(_) => {}
@@ -431,7 +451,7 @@ pub(super) fn print_object(
             aligns.push((align, s_idx as u32));
         }
         let mut sorted_placeholders = Vec::new();
-        if !sorted_failures.is_empty() {
+        if !sorted_failures.is_empty() || !range_failures.is_empty() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1007-1012
             // The writer's groups (`QuerySections::joins`): database copies shown in one hit.
             let joins = |before: u32, s_idx: u32| {
@@ -448,7 +468,7 @@ pub(super) fn print_object(
             };
             match sorted_conversions(
                 &aligns,
-                sorted_failures,
+                (sorted_failures, range_failures),
                 joins,
                 sort,
                 translated == Some(Translated::Tblastx),
@@ -2493,12 +2513,16 @@ struct SortValues {
     query: (usize, usize),
     subject: (usize, usize),
     unconverted: bool,
+    /// The rows (query, subject) of a Std-seg whose `GetSeqRange` throws (`std_range_stops`):
+    /// their ends above are then not read.
+    unread_rows: [bool; 2],
 }
 
 impl SortValues {
     fn scores(&self) -> crate::report::hit_sort::HspScores {
         crate::report::hit_sort::HspScores {
             unconverted: self.unconverted,
+            unread_rows: self.unread_rows,
             ..crate::report::hit_sort::HspScores::of_values(
                 self.bits,
                 self.evalue,
@@ -2528,50 +2552,69 @@ enum SortedConversions {
     Never(Vec<(usize, SortValues)>),
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+/// `GetSeqRange` of the query row, then of the subject row, of a Std-seg Seq-align, as NCBI's
+/// description table reads them before it converts the hit's Seq-aligns (NCBI BLAST+ 2.17.0 with
+/// crafted archives, line RG-F3 4C14): the stop of each row that does not read, `None` where both
+/// read.
+fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
+    let mut stops: [Option<Stop>; 2] = [None, None];
+    for (row, stop) in stops.iter_mut().enumerate() {
+        match align.row_range(row) {
+            Ok(_) => {}
+            Err(ReadStop::Stop(read)) => *stop = Some(read),
+            Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+        }
+    }
+    Ok(stops.iter().any(Option::is_some).then_some(stops))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1296
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
 /// Under `-sorthits` or `-sorthsps`, where the Std-seg Seq-aligns `failures` (by index in
-/// `aligns`, in that order, with their errors) of one query do not convert to a Dense-seg: where
-/// NCBI's report first converts one of them. The writer's sort of the query's hits
-/// (`QueryGroup::sorted_reads`, the groups of `joins`, TBLASTX's `tblastx`) converts the HSPs
-/// whose alignment length a comparator reads (the sorts by percent identity), in its own order
-/// of calls; then the description table converts the HSPs of its first `num_descriptions` hits,
-/// the alignment display those of its first `num_alignments`, in the sorted order (NCBI BLAST+
-/// 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12/4C13). The ranges of a Seq-align that
-/// does not convert are read where a sort reads them (`-sorthits 4`, `-sorthsps 2` and `4`).
+/// `aligns`, in that order, with their errors) of one query do not convert to a Dense-seg, or the
+/// rows of `range_failures` (by index, in that order, the stop of each row that does not read,
+/// `std_range_stops`) do not read: where NCBI's report first reads one of them. The writer's sort
+/// of the query's hits (`QueryGroup::sorted_reads`, the groups of `joins`, TBLASTX's `tblastx`)
+/// converts the HSPs whose alignment length a comparator reads (the sorts by percent identity)
+/// and reads the ranges that a comparator reads (`-sorthits 4`: the query rows; `-sorthsps 2`:
+/// the query rows; `-sorthsps 4`: the subject rows), in its own order of calls; then the
+/// description table reads both rows' ranges of each HSP of a hit, then converts them, hit by hit
+/// among its first `num_descriptions` hits, and the alignment display converts those of its
+/// first `num_alignments` without reading their ranges, in the sorted order (NCBI BLAST+ 2.17.0
+/// with crafted TBLASTX archives, line RG-F3 4C12-4C14).
 fn sorted_conversions(
     aligns: &[(ReadAlign<'_>, u32)],
-    failures: Vec<(usize, Stop)>,
+    (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
     joins: impl Fn(u32, u32) -> bool,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
     (num_descriptions, num_alignments): (usize, usize),
 ) -> Result<SortedConversions> {
-    let reads_ranges = sort.hits == Some(4) || matches!(sort.hsps, Some(2) | Some(4));
+    use crate::report::hit_sort::FailedRead;
     let mut scratch = HspScratch::new();
     let mut values = Vec::with_capacity(aligns.len());
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
+    let mut unread = range_failures.iter().peekable();
     for (i, (align, _)) in aligns.iter().enumerate() {
         let scores = align.scores().map_err(read_stop)?;
+        let unread_rows = unread
+            .next_if(|(at, _)| *at == i)
+            .map_or([false; 2], |(_, stops)| {
+                stops.each_ref().map(Option::is_some)
+            });
         let (length, query, subject, unconverted) = if failed.next_if_eq(&i).is_some() {
+            // The ends of a row that does not read are never read (`unread_rows`).
             let range = |row: usize| {
                 align
                     .row_range(row)
-                    .map(|(from, to)| (from as usize + 1, to as usize + 1))
+                    .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
             };
-            match (range(0), range(1)) {
-                (Ok(query), Ok(subject)) => (0, query, subject, true),
-                _ if reads_ranges => {
-                    return Err(refused(
-                        "under -sorthits 4, -sorthsps 2 or -sorthsps 4, a Std-seg Seq-align \
-                         whose ranges and conversion to a Dense-seg NCBI BLAST+ cannot read",
-                    ))
-                }
-                _ => (0, (0, 0), (0, 0), true),
-            }
+            (0, range(0), range(1), true)
         } else {
             let ds = align.dense_seg(tblastx).map_err(read_stop)?;
             scratch.denseg.set_pair(
@@ -2599,6 +2642,7 @@ fn sorted_conversions(
             query,
             subject,
             unconverted,
+            unread_rows,
         });
     }
     let s_idxs: Vec<u32> = aligns.iter().map(|(_, s_idx)| *s_idx).collect();
@@ -2608,16 +2652,34 @@ fn sorted_conversions(
     )
     .unwrap_or_default();
     let failure = |i: usize| failures.binary_search_by_key(&i, |(at, _)| *at).ok();
-    let take = |failures: Vec<(usize, Stop)>, f: usize| {
-        let (_, stop) = failures.into_iter().nth(f).expect("a failure");
-        Ok(SortedConversions::Stop(stop))
+    // The stop of row `row` of Seq-align `i`, or of its first row that does not read.
+    let range_stop = |i: usize, row: Option<usize>| {
+        let at = range_failures
+            .binary_search_by_key(&i, |(at, _)| *at)
+            .ok()?;
+        let stops = &range_failures[at].1;
+        match row {
+            Some(row) => stops[row].clone(),
+            None => stops.iter().flatten().next().cloned(),
+        }
     };
-    if let Some(f) = read.and_then(failure) {
-        return take(failures, f);
+    let take = |f: usize| Ok(SortedConversions::Stop(failures[f].1.clone()));
+    match read {
+        Some((i, FailedRead::Length)) => {
+            return take(failure(i).expect("a Seq-align that does not convert"))
+        }
+        Some((i, FailedRead::Range(row))) => {
+            let stop = range_stop(i, Some(row)).expect("a row that does not read");
+            return Ok(SortedConversions::Stop(stop));
+        }
+        None => {}
     }
     for group in groups.iter().take(num_descriptions) {
+        if let Some(stop) = group.iter().find_map(|&i| range_stop(i, None)) {
+            return Ok(SortedConversions::Stop(stop));
+        }
         if let Some(f) = group.iter().find_map(|&i| failure(i)) {
-            return take(failures, f);
+            return take(f);
         }
     }
     let placeholder = |i: usize| (i, values[i]);

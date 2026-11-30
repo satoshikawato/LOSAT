@@ -87,8 +87,9 @@ pub(crate) enum FailedRead {
     /// `GetAlignmentLength` of an unconverted HSP (`HspScores::unconverted`): the error of its
     /// conversion to a Dense-seg.
     Length,
-    /// `GetSeqRange` of a row that does not read (`HspScores::unread_rows`): that range's error.
-    Range,
+    /// `GetSeqRange` of the row (0 the query's, 1 the subject's) that does not read
+    /// (`HspScores::unread_rows`): that range's error.
+    Range(usize),
 }
 
 impl HspScores {
@@ -540,7 +541,7 @@ fn read_range(
     row: usize,
 ) {
     if read.get().is_none() && hits[hit][k].unread_rows[row] {
-        read.set(Some((hit, k, FailedRead::Range)));
+        read.set(Some((hit, k, FailedRead::Range(row))));
     }
 }
 

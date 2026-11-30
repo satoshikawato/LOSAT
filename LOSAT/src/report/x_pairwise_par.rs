@@ -336,15 +336,19 @@ impl<'h> QueryGroup<'h> {
     /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
     /// as [`Self::new`] groups the rows (`joins`) and sorted as [`Self::sort`] sorts them (`sort`,
     /// `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
-    /// their order, and the first HSP whose alignment length the sort read while it is
-    /// unconverted (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    /// their order, and the first HSP of which the sort read what does not read (its alignment
+    /// length while it is unconverted, or the range of a row that does not read), with what it
+    /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
     pub(crate) fn sorted_reads(
         s_idxs: &[u32],
         scores: &[super::hit_sort::HspScores],
         joins: impl Fn(u32, u32) -> bool,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
-    ) -> Option<(Vec<Vec<usize>>, Option<usize>)> {
+    ) -> Option<(
+        Vec<Vec<usize>>,
+        Option<(usize, super::hit_sort::FailedRead)>,
+    )> {
         let mut order: Vec<u32> = Vec::new();
         let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
         for (at, shown) in shown_subjects(s_idxs.iter().copied(), joins)
@@ -368,7 +372,9 @@ impl<'h> QueryGroup<'h> {
             .collect();
         Some((
             groups,
-            sorted.unconverted_read.map(|(group, k)| hsp(group, k)),
+            sorted
+                .unconverted_read
+                .map(|(group, k, read)| (hsp(group, k), read)),
         ))
     }
 

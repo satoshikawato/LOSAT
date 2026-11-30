@@ -3122,7 +3122,8 @@ read the definition line (`sall*` ids, taxonomy, `stitle`, `salltitles`) posts o
 read it twice at each description line (with `-html` the links' registry between the two) and once at each
 alignment heading. BLAST XML, XML2 and JSON (outfmt 5 and 13 to 16; rows `5`, `13`, `14`, `15`, `16`, `mb.5`,
 `mb.16`) read it once at each Hit, after the loads and before its taxonomy lookups, and the organism report
-(outfmt 18; rows `18`, `18h`) twice at each Seq-align, the second time at its first shown definition line, before its
+(outfmt 18; rows `18`, `18h`) twice at each Seq-align that it does not skip (one of the
+subject of the Seq-align before it), the second time at its first shown definition line, before its
 taxonomy lookup. BLAST XML keeps its scope across the batches, so a subject loaded once is not loaded again
 (`keep.mb.5`: `tc_qkeep` reads `tc_big_*`'s OID 2, then eleven clean subjects, then OID 2 again, a batch each), where
 the other formats reset it after each batch and the release of the eleven pushes OID 2 out of the cache of 10, so

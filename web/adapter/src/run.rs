@@ -3370,7 +3370,9 @@ mod tests {
     // which the application's results show. Stream 0 of a row of another format is NCBI's outfmt 0
     // of the row's argv where the manifest freezes it: the pd.self rows, a record that is both a
     // query and a subject and has masks, whose outfmt 0 LOSAT refused, that format's alone, until
-    // line RG-KB item 12d (2026-11-29) drew its masks as NCBI draws them.
+    // line RG-KB item 12d (2026-11-29) drew its masks as NCBI draws them. Every pd.self row of
+    // another format has its argv's outfmt 0 frozen (TBLASTX rows 5-16 and col: row
+    // pd.self.tblastx.m.all.0, 12d r11), so none of them leaves its stream 0 unchecked.
     #[test]
     fn parse_deflines_runs_write_ncbis_outputs() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
@@ -3432,10 +3434,15 @@ mod tests {
                 .cloned()
                 .unwrap_or_default();
             assert_eq!(text(&diagnostics), text(&stderr), "{id}: stream 3");
-            if let Some(frozen) = outfmt_0
+            let frozen = outfmt_0
                 .get(&argv[..argv.len() - 2])
-                .filter(|_| outfmt != "0")
-            {
+                .filter(|_| outfmt != "0");
+            assert!(
+                frozen.is_some() || outfmt == "0" || !id.starts_with("pd.self."),
+                "{id}: no frozen outfmt 0 of its argv (LOSAT/tests/outfmt0_manifest.tsv), so its \
+                 stream 0 would go unchecked"
+            );
+            if let Some(frozen) = frozen {
                 let ncbi = ncbi_output_in_losat_words(&read(&format!(
                     "tests/fixtures/outfmt0/{frozen}.out"
                 )));
@@ -3482,8 +3489,8 @@ mod tests {
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
         assert_eq!(
-            self_zero, 24,
-            "the pd.self rows of another format whose outfmt 0 is frozen"
+            self_zero, 33,
+            "the pd.self rows of another format, each with its frozen outfmt 0"
         );
         eprintln!(
             "{} rows, {gaps} with a gap line, {zero} of another format with outfmt 0 compared, {shown} outfmt 6 rows' ids",

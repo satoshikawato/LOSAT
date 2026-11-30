@@ -31,6 +31,7 @@ use crate::algorithm::blastp::hsp::{
     edit_script_ends, update_best_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
     PhiOccurrenceIndex,
 };
+use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimOrdinal, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::phi_search::engine::{
@@ -127,6 +128,11 @@ pub(super) struct PhiCall {
     /// Per-query, per-occurrence final hit lists (`PHIBlast_HSPResultsSplit`), populated by
     /// `split_occurrences` after `shift_hsp_to_records`.
     occurrence_lists: Vec<Vec<Option<BlastpHitList>>>,
+    /// By query, the engine's counts of the HSPs of its occurrence lists that a recount replaced,
+    /// keyed by (occurrence, list, HSP) (`EngineCounts`): the call's recount, carried over by
+    /// `split_occurrences`, and the holders' (`report_prep::HeldLetters::recounted`). The reports
+    /// that read the occurrence lists read these (`occurrence_counts`).
+    occurrence_counts: Vec<EngineCounts>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
@@ -239,18 +245,24 @@ impl PhiCall {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
     /// Splits every searched query's final hit list into one hit list per pattern occurrence
     /// (`PHIBlast_HSPResultsSplit`), consuming each HSP's `PhiOccurrenceIndex` attached at
-    /// `phi_traceback` (and resetting `subject_frame` to `0`).
+    /// `phi_traceback` (and resetting `subject_frame` to `0`), with the engine's counts that the
+    /// call's recount kept of its HSPs (`engine_counts`, keyed in `hit_lists`) at their places in
+    /// the occurrence lists (`occurrence_counts`).
     /// Called after `finish_hit_lists` and `report_values`, and before `remap_subject_past_end`
     /// and `shift_hsp_to_records`.
     #[cold]
     #[inline(never)]
-    pub(super) fn split_occurrences(&mut self, hit_lists: &mut [Option<BlastpHitList>]) {
-        self.occurrence_lists = (0..self.searches.len())
+    pub(super) fn split_occurrences(
+        &mut self,
+        hit_lists: &mut [Option<BlastpHitList>],
+        engine_counts: &EngineCounts,
+    ) {
+        (self.occurrence_lists, self.occurrence_counts) = (0..self.searches.len())
             .map(|q_idx| {
                 let num_occurrences = self.searches[q_idx]
                     .as_ref()
                     .map_or(0, |search| search.occurrences.len());
-                split_hit_list_by_occurrence(
+                let (parts, moves) = split_hit_list_by_occurrence(
                     hit_lists.get_mut(q_idx).and_then(Option::as_mut),
                     num_occurrences,
                     |_oid, hsp| {
@@ -258,9 +270,16 @@ impl PhiCall {
                             .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
                             .index()
                     },
-                )
+                );
+                let query = q_idx as u32;
+                let counts = engine_counts.moved(
+                    moves
+                        .into_iter()
+                        .map(|((list, hsp), to)| ((query, list, hsp), to)),
+                );
+                (parts, counts)
             })
-            .collect();
+            .unzip();
     }
 
     /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`).
@@ -268,10 +287,25 @@ impl PhiCall {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    /// Mutable per-occurrence final hit lists of every query, for shifting into record coordinates
-    /// after `split_occurrences` and `remap_subject_past_end`.
-    pub(super) fn occurrence_lists_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
-        &mut self.occurrence_lists
+    /// The engine's counts of the HSPs of query `q_idx`'s occurrence lists that a recount replaced
+    /// (`occurrence_counts`), keyed by (occurrence, list, HSP).
+    pub(super) fn occurrence_counts(&self, q_idx: usize) -> &EngineCounts {
+        self.occurrence_counts
+            .get(q_idx)
+            .unwrap_or(EngineCounts::none())
+    }
+
+    /// Every query's occurrence lists and their engine counts, and the letters of the queries
+    /// that a report shows with its batch's first query (`shown_gaps`, which
+    /// `ShownQueries::of_shown` reads): the shift into the records' coordinates and the holders'
+    /// recount (`report_prep::HeldLetters::recounted`), after `split_occurrences` and
+    /// `remap_subject_past_end`.
+    pub(super) fn occurrences_mut(&mut self) -> OccurrencesMut<'_> {
+        (
+            &mut self.occurrence_lists[..],
+            &mut self.occurrence_counts[..],
+            &self.shown_gaps[..],
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
@@ -295,15 +329,7 @@ impl PhiCall {
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
     ) {
-        let bioseq = args
-            .psi_search
-            .as_deref()
-            .and_then(|psi| psi.bioseq_letters.as_deref());
-        let queries = super::ShownQueries {
-            records: query_records,
-            bioseq,
-            phi_shown: &self.shown_gaps[..],
-        };
+        let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
@@ -558,6 +584,7 @@ pub(super) fn phi_start(
         refusal: Mutex::new(None),
         no_statistics: karlin.err(),
         occurrence_lists: Vec::new(),
+        occurrence_counts: Vec::new(),
     }))
 }
 
@@ -1271,11 +1298,24 @@ fn remap_hsp_subject_past_end(
     hsp.num = 1;
 }
 
+/// `PhiCall::occurrences_mut`: every query's occurrence lists, their engine counts, and the
+/// letters of the queries shown with their batch's first query.
+pub(super) type OccurrencesMut<'a> = (
+    &'a mut [Vec<Option<BlastpHitList>>],
+    &'a mut [EngineCounts],
+    &'a [Option<Box<[u8]>>],
+);
+
+/// Where `split_hit_list_by_occurrence` puts an HSP of the query's list: its (list, HSP) there,
+/// and its (occurrence, list, HSP) in the occurrence lists.
+pub(super) type OccurrenceMove = ((u32, u32), (u32, u32, u32));
+
 /// Splits a query's final hit list into one hit list per pattern occurrence
 /// (`PHIBlast_HSPResultsSplit`): each surviving HSP is placed in the hit list of its occurrence
 /// (`occurrence_of(oid, hsp)`), preserving each subject's HSP order, and each non-empty
 /// occurrence hit list is sorted by `s_EvalueCompareHSPLists` (best e-value 0, then top score,
-/// then the higher subject first).
+/// then the higher subject first). With the lists, where each HSP went (`OccurrenceMove`), which
+/// moves the engine's counts of the HSPs with them (`EngineCounts::moved`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
 #[cold]
@@ -1284,28 +1324,33 @@ pub(super) fn split_hit_list_by_occurrence(
     hit_list: Option<&mut BlastpHitList>,
     num_occurrences: usize,
     mut occurrence_of: impl FnMut(u32, &mut BlastpHsp) -> usize,
-) -> Vec<Option<BlastpHitList>> {
+) -> (Vec<Option<BlastpHitList>>, Vec<OccurrenceMove>) {
     let mut parts: Vec<Option<BlastpHitList>> = vec![None; num_occurrences];
     let Some(hit_list) = hit_list else {
-        return parts;
+        return (parts, Vec::new());
     };
-    for list in hit_list
+    // By occurrence, each of its lists' subject, and the list and HSPs it came from.
+    let mut sources: Vec<Vec<(u32, u32, Vec<u32>)>> = vec![Vec::new(); num_occurrences];
+    for (list_index, list) in hit_list
         .hsplist_array
         .iter_mut()
         .take(hit_list.hsplist_count)
+        .enumerate()
     {
-        let mut by_occ: BTreeMap<usize, Vec<BlastpHsp>> = BTreeMap::new();
-        for hsp in &mut list.hsps {
+        let mut by_occ: BTreeMap<usize, (Vec<u32>, Vec<BlastpHsp>)> = BTreeMap::new();
+        for (hsp_index, hsp) in list.hsps.iter_mut().enumerate() {
             let occ = occurrence_of(list.oid, hsp);
             debug_assert!(
                 occ < num_occurrences,
                 "PHI occurrence {occ} out of range {num_occurrences}"
             );
             if occ < num_occurrences {
-                by_occ.entry(occ).or_default().push(hsp.clone());
+                let (from, hsps) = by_occ.entry(occ).or_default();
+                from.push(hsp_index as u32);
+                hsps.push(hsp.clone());
             }
         }
-        for (occ, hsps) in by_occ {
+        for (occ, (from, hsps)) in by_occ {
             // NCBI's lists of the split keep the best e-value of a new list, 0
             // (`Blast_HSPListNew`), which the sort below reads: they sort by their first HSP's
             // score, then by subject.
@@ -1317,14 +1362,35 @@ pub(super) fn split_hit_list_by_occurrence(
                 best_evalue: 0.0,
             });
             part.hsplist_count += 1;
+            sources[occ].push((list.oid, list_index as u32, from));
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3626-3629
-    for part in parts.iter_mut().flatten() {
+    let mut moves = Vec::new();
+    for (occ, (part, from_lists)) in parts.iter_mut().zip(&mut sources).enumerate() {
+        let Some(part) = part else {
+            continue;
+        };
         part.hsplist_max = part.hsplist_count;
         part.sort_by_evalue();
+        // A query's list holds one HSP list per subject, so the subject finds where each sorted
+        // list came from.
+        from_lists.sort_unstable_by_key(|&(oid, ..)| oid);
+        debug_assert!(from_lists.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        for (to_list, list) in part.hsplist_array[..part.hsplist_count].iter().enumerate() {
+            let Ok(at) = from_lists.binary_search_by_key(&list.oid, |&(oid, ..)| oid) else {
+                continue;
+            };
+            let (_, from_list, from) = &from_lists[at];
+            for (to_hsp, &from_hsp) in from.iter().enumerate() {
+                moves.push((
+                    (*from_list, from_hsp),
+                    (occ as u32, to_list as u32, to_hsp as u32),
+                ));
+            }
+        }
     }
-    parts
+    (parts, moves)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:752-761

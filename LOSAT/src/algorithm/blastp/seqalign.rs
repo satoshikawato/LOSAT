@@ -35,7 +35,7 @@ use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, Subj
 use crate::report::serial::{write_hit_list_seqaligns, SerialFormat};
 
 /// Where an HSP lies in the final hit lists: (query, HSP list, HSP).
-type HspKey = (u32, u32, u32);
+pub(crate) type HspKey = (u32, u32, u32);
 
 /// The engine's `(num_ident, num_positives)` of the HSPs whose counts the display recount
 /// replaced (`recount_shown_identities`), which the Seq-aligns show (outfmt 8, 11, 12) and the
@@ -57,12 +57,34 @@ impl EngineCounts {
         }
     }
 
+    /// No counts kept: the counts of lists that no recount changed.
+    pub(crate) fn none() -> &'static Self {
+        static NONE: EngineCounts = EngineCounts { saved: Vec::new() };
+        &NONE
+    }
+
     /// The engine's counts of the HSP at `key`, if the recount replaced them.
     fn get(&self, key: HspKey) -> Option<(usize, usize)> {
         self.saved
             .binary_search_by(|(saved, _)| saved.cmp(&key))
             .ok()
             .map(|index| self.saved[index].1)
+    }
+
+    /// The counts kept here of the HSPs that `moves` takes from one key to another (`(from, to)`:
+    /// PHI-BLAST's split of a query's list into its occurrences' lists,
+    /// `phi_hooks::PhiCall::split_occurrences`), each at its new key.
+    pub(crate) fn moved(&self, moves: impl IntoIterator<Item = (HspKey, HspKey)>) -> Self {
+        let mut moved = Self::default();
+        if self.saved.is_empty() {
+            return moved;
+        }
+        for (from, to) in moves {
+            if let Some(counts) = self.get(from) {
+                moved.keep(to, counts);
+            }
+        }
+        moved
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203

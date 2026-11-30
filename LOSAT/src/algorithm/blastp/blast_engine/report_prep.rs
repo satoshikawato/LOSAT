@@ -1620,21 +1620,24 @@ impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
     /// with the HSPs of those subjects in `hit_lists` (in the records' coordinates;
     /// `query_offsets`: the starts of the queries' `-query_loc` intervals) counted again on them
-    /// (`recount_shown_identities`; `letters`: the queries' and subjects' letters that the reports
-    /// read, and the matrix; `phi`: the call is PHI-BLAST's), after the checks of the reports and
-    /// before any of their rows.
+    /// (`recount_shown_identities`, with the rows' matrix, `ResolvedBlastpArgs::shown_matrix`;
+    /// the queries `query_records` of the run `args` and the subjects' letters `subjects` as the
+    /// reports read them), and those of PHI-BLAST's occurrence lists, which its reports read
+    /// (`phi`: `PhiCall::occurrences_mut`, each query's counted into its own engine counts), after
+    /// the checks of the reports and before any of their rows.
     pub(super) fn recounted(
         shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         query_offsets: &crate::blastinput::seq_range::Placements,
         database: Option<&database::BlastpDatabase>,
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
-        letters: (
-            ShownQueries<'_>,
+        phi: Option<&mut super::phi_hooks::PhiCall>,
+        (query_records, args, subjects): (
+            &[crate::blastinput::fasta_reader::FastaRecord],
+            &ResolvedBlastpArgs,
             ShownSubjects<'_>,
-            crate::config::ScoringMatrix,
         ),
-        (program, phi): (&str, bool),
     ) -> Result<Self> {
+        let program = args.app.name();
         let Some(database) = database.filter(|_| !shown_records.is_empty()) else {
             return Ok(Self::default());
         };
@@ -1685,13 +1688,27 @@ impl HeldLetters {
             holder.aa_seq = aa_seq;
         }
         let held = Self { held };
-        recount_of_call(
-            phi,
-            hit_lists,
-            letters,
-            (false, Some((&held, query_offsets))),
-            engine_counts,
+        let is_phi = phi.is_some();
+        let (occurrences, phi_shown) = match phi {
+            Some(phi) => {
+                let (lists, counts, shown) = phi.occurrences_mut();
+                (Some((lists, counts)), shown)
+            }
+            None => (None, &[][..]),
+        };
+        let letters = (
+            ShownQueries::of_shown(query_records, args, phi_shown),
+            subjects,
+            args.shown_matrix(),
         );
+        let counted = (false, Some((&held, query_offsets)));
+        recount_of_call(is_phi, hit_lists, letters, counted, engine_counts);
+        for (lists, counts) in occurrences
+            .into_iter()
+            .flat_map(|(lists, counts)| lists.iter_mut().zip(counts.iter_mut()))
+        {
+            recount_of_call(true, lists, letters, counted, counts);
+        }
         Ok(held)
     }
 

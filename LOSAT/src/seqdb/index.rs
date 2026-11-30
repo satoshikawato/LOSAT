@@ -338,11 +338,6 @@ impl IndexFile {
             path,
         };
         let header = Self::read_header(&mut cursor, path).map_err(|fault| match fault {
-            ReadFault::PastEnd { .. } if file.is_empty() => SeqDbError::NcbiCrashes {
-                path: path.to_path_buf(),
-                message: "the index file has no bytes, which NCBI maps as a null pointer"
-                    .to_string(),
-            },
             ReadFault::PastEnd {
                 wanted, at, len, ..
             } => SeqDbError::Unsupported {
@@ -377,12 +372,25 @@ impl IndexFile {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:171-175
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:700-753
+    // The first read is the version at offset 0, through the pointer of the file's mapping. A
+    // file of no bytes has no page: its mapping is a null pointer, which that read faults on.
     /// The values before the arrays: what the constructor of `CSeqDBIdxFile` reads, in its
-    /// order, up to the longest sequence's length.
+    /// order, up to the longest sequence's length. Every reader of an index file reads it here
+    /// first, so this is the one producer of the refusal of a file of no bytes
+    /// ([`SeqDbError::NcbiCrashes`]).
     fn read_header<S: Source + ?Sized>(
         cursor: &mut Cursor<'_, S>,
         path: &Path,
     ) -> Result<Header, ReadFault> {
+        if cursor.source.len() == 0 {
+            return Err(ReadFault::Error(SeqDbError::NcbiCrashes {
+                path: path.to_path_buf(),
+                message: "the index file has no bytes, which NCBI maps as a null pointer"
+                    .to_string(),
+            }));
+        }
         let version = cursor.be_u32()?;
         let dbv5 = version == 5;
         if !dbv5 && version != 4 {

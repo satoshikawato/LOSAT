@@ -148,12 +148,14 @@ pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
         // (the `-html` links' registry): `CATCH_ALL`'s report of it, as the command line writes
         // it, whichever program wrote the report (`cli::NativeError::caught`).
         if let Some(native) = crate::cli::NativeError::caught(cause) {
-            bytes.extend_from_slice(&native.message);
+            bytes.extend_from_slice(&native.text());
         } else if let Some(exception) = cause.downcast_ref::<crate::ncbi_exception::NcbiException>()
         {
             bytes.extend_from_slice(&exception.what());
         } else {
-            bytes.extend_from_slice(cause.to_string().as_bytes());
+            // In LOSAT's words as well (`crate::wording::losat_bytes`): an engine's error raised as
+            // text (blastx's Web search of an empty query list, `Empty CBlastQueryVector`).
+            bytes.extend_from_slice(&crate::wording::losat_bytes(cause.to_string().as_bytes()));
         }
     }
     bytes

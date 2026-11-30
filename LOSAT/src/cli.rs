@@ -682,10 +682,11 @@ pub struct NativeError {
     pub message: Vec<u8>,
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:178-180
-/// The text of `message`; a byte that is not UTF-8 reads as U+FFFD (`message` keeps it).
+/// The text of `message` in LOSAT's words (`NativeError::text`); a byte that is not UTF-8 reads as
+/// U+FFFD (`message` keeps it).
 impl fmt::Display for NativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&String::from_utf8_lossy(&self.message))
+        f.write_str(&String::from_utf8_lossy(&self.text()))
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
@@ -705,6 +706,14 @@ pub(crate) fn c_string(bytes: &[u8]) -> &[u8] {
 }
 
 impl NativeError {
+    /// The text that leaves LOSAT for `message`: in LOSAT's words (`crate::wording::losat_bytes`:
+    /// NCBI's texts that name NCBI's C++ Toolkit read in LOSAT's words, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12), as every writer of the text writes it. `message` keeps NCBI's text, which code
+    /// compares.
+    pub(crate) fn text(&self) -> std::borrow::Cow<'_, [u8]> {
+        crate::wording::losat_bytes(&self.message)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
@@ -947,10 +956,10 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
             let mut stderr = std::io::stderr();
-            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.message));
+            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.text()));
             let _ = std::io::Write::flush(&mut stderr);
         } else {
-            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.message));
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.text()));
         }
         if e.exit < 0 {
             std::process::abort();
@@ -1030,7 +1039,7 @@ pub fn post_native_error(error: &anyhow::Error) {
         return;
     }
     if let Some(native) = error.downcast_ref::<NativeError>() {
-        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.message));
+        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.text()));
         *POSTED_TEXT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(native.message.clone());

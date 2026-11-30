@@ -18,8 +18,13 @@
 //!   the class and error code, and NCBI's C++ function).
 //! - NCBI's report of running out of memory ([`OUT_OF_MEMORY`]), whose text stays NCBI's: its one
 //!   producer for every program.
+//! - NCBI's message texts that name NCBI's C++ Toolkit (a class, a function, a member, an
+//!   enumerator, a text of the C++ library: `[Error in x_Finalize()] Exception: `,
+//!   `Empty CBlastQueryVector`): LOSAT's words for each, one table (`INTERNAL_NAMES`; the
+//!   Owner's 「Q-O3F-TAG：C」, 2026-11-30).
 //!
-//! NCBI's diagnostic codes such as `(106.15)`, the message bodies, the exit statuses and every
+//! NCBI's diagnostic codes such as `(106.15)`, the message bodies (but for the texts of
+//! `INTERNAL_NAMES`), the exit statuses and every
 //! other byte of the search outputs stay NCBI's, and so do the bytes that a message quotes from
 //! the input: the piece of a string that a byte's post quotes (`Bad char [0x<hex>] in string at
 //! <position>`, then the piece that holds the byte, `ReplacedChar::message`) is copied as it is
@@ -34,6 +39,7 @@
 //! `python3 -I LOSAT/tests/losat_wording.py map-output <file>`).
 //!
 //! The rules, each applied where it matches, left to right:
+//! - An NCBI text of `INTERNAL_NAMES` becomes LOSAT's text for it.
 //! - NCBI's version [`NCBI_VERSION`] (`2.17.0+`) as the VisibleString of a binary (BER) archive's
 //!   `ident` (its tag and length byte before it) becomes [`LOSAT_VERSION`] with LOSAT's length byte.
 //!   After a start of line, a tab, `"`, `>`, `:` or a
@@ -162,6 +168,145 @@ pub const OUT_OF_MEMORY: &str = "BLAST ran out of memory";
 /// The classes of NCBI's serial exceptions whose names do not end with `Exception`.
 pub const SERIAL_EXCEPTION_CLASSES: &[&str] = &["CInvalidChoiceSelection", "CUnassignedMember"];
 
+// The table of internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12; the Owner's
+// 「Q-O3F-TAG：C」, 2026-11-30): each NCBI text that names NCBI's C++ Toolkit and LOSAT's words for
+// it. `LOSAT/tests/losat_wording.py` reads the sections below from this file: each holds string
+// literals only, NCBI's text then LOSAT's, and no comment inside the brackets.
+
+/// NCBI's texts that name NCBI's C++ Toolkit (a class, a function or method, a member, an
+/// enumerator, or a text of the C++ library) and LOSAT's words for each: [`losat_bytes`] writes
+/// LOSAT's text where NCBI's stands. LOSAT's text names the step or the data in words and keeps
+/// NCBI's other words; the names that NCBI's ASN.1 specifications define (`Seq-inst.length`,
+/// `Blast4-request`) are words of the data formats. The table is one-to-one: no LOSAT text holds
+/// an NCBI text or another LOSAT text, so a harness that holds only the hash of NCBI's bytes
+/// reads LOSAT's back (`LOSAT/tests/losat_wording.py` `ncbi_hash_form`). One section per family
+/// of the texts.
+const INTERNAL_NAMES: [&[(&str, &str)]; 7] = [
+    EXCEPTION_TAGS,
+    METHOD_PREFIXES,
+    CLASS_PREFIXES,
+    CLASS_NOUNS,
+    XML_POSTS,
+    OBJECT_FRAMES,
+    LIBRARY_TEXTS,
+];
+
+/// The `[<function>] Exception: ` tags of NCBI's posts that name NCBI's function.
+const EXCEPTION_TAGS: &[(&str, &str)] = &[
+    (
+        "[CCIGAR_Formatter::x_FormatAlignmentRows] Exception: ",
+        "[Error while writing SAM alignment rows] Exception: ",
+    ),
+    (
+        "[Error in x_Finalize()] Exception: ",
+        "[Error while ending a taxonomy database query] Exception: ",
+    ),
+];
+
+/// The `<Class>::<Method>(): ` prefixes of NCBI's messages.
+const METHOD_PREFIXES: &[(&str, &str)] = &[];
+
+/// The `<Class>: ` prefixes of NCBI's messages.
+const CLASS_PREFIXES: &[(&str, &str)] = &[];
+
+/// NCBI's sentences that name a class or an enumerator.
+const CLASS_NOUNS: &[(&str, &str)] = &[
+    (
+        "CSeq_inst.ext.map with unset CSeq_inst.length",
+        "Seq-inst.ext.map with unset Seq-inst.length",
+    ),
+    (
+        "CSeq_inst.length of sequence without data should be 0",
+        "Seq-inst.length of sequence without data should be 0",
+    ),
+    (
+        "CSeq_inst.repr map with unset CSeq_inst.length",
+        "Seq-inst.repr map with unset Seq-inst.length",
+    ),
+    (
+        "CSeq_inst.repr of sequence without data should be not_set",
+        "Seq-inst.repr of sequence without data should be not-set",
+    ),
+    ("Empty CBlastQueryVector", "Empty sequence list"),
+    (
+        "Empty reference for CSearchDatabase.",
+        "Empty reference for the search database.",
+    ),
+    (
+        "Cannot find CBioseq or deflines.",
+        "Cannot find the Bioseq or deflines.",
+    ),
+    ("No body in CBlast4_request", "No body in Blast4-request"),
+    (
+        "No database names were passed to CSeqDB::CSeqDB().",
+        "No database names were passed to the database reader.",
+    ),
+    (
+        "Only whole or int typed seq_loc is supported for CBlastQueryVector",
+        "Only whole or int typed seq_loc is supported for a query",
+    ),
+    ("' to CTime", "' to a time"),
+    (
+        "Wrong type of request data: CBlast4_queries::e_Bioseq_set expected",
+        "Wrong type of request data: Blast4-queries.bioseq-set expected",
+    ),
+    (
+        "Wrong type of request data: CBlast4_request_body::e_Queue_search expected",
+        "Wrong type of request data: Blast4-request-body.queue-search expected",
+    ),
+    (
+        "Wrong type of results data: CBlast4_get_search_results_reply::e_alignments expected",
+        "Wrong type of results data: Blast4-get-search-results-reply.alignments expected",
+    ),
+];
+
+/// The label of BLAST XML's post of a query that could not be written (`Q(0/1`, sic: NCBI's
+/// label is not closed).
+const XML_POSTS: &[(&str, &str)] = &[(
+    "Failed s_BlastXMLAddIteration Q(0/1",
+    "Cannot write a query to the XML report",
+)];
+
+/// The ` Frame type= eFrame<K>, ` traces of NCBI's serial exceptions.
+const OBJECT_FRAMES: &[(&str, &str)] = &[];
+
+/// The texts of the C++ library (`basic_ios::clear: iostream error`).
+const LIBRARY_TEXTS: &[(&str, &str)] = &[];
+
+/// The pairs of first bytes that start an NCBI text of [`INTERNAL_NAMES`], as bits (bit
+/// `first * 256 + second`): a text whose two bytes start none is no NCBI text of the table.
+const INTERNAL_NAME_STARTS: [u64; 1024] = {
+    let mut starts = [0u64; 1024];
+    let mut s = 0;
+    while s < INTERNAL_NAMES.len() {
+        let mut k = 0;
+        while k < INTERNAL_NAMES[s].len() {
+            let ncbi = INTERNAL_NAMES[s][k].0.as_bytes();
+            assert!(ncbi.len() >= 2, "an NCBI text of two bytes or more");
+            let bit = ncbi[0] as usize * 256 + ncbi[1] as usize;
+            starts[bit / 64] |= 1 << (bit % 64);
+            k += 1;
+        }
+        s += 1;
+    }
+    starts
+};
+
+/// The entry of [`INTERNAL_NAMES`] whose NCBI text starts `text`.
+fn internal_name(text: &[u8]) -> Option<&'static (&'static str, &'static str)> {
+    let [first, second, ..] = *text else {
+        return None;
+    };
+    let bit = first as usize * 256 + second as usize;
+    if INTERNAL_NAME_STARTS[bit / 64] & (1 << (bit % 64)) == 0 {
+        return None;
+    }
+    INTERNAL_NAMES
+        .iter()
+        .flat_map(|section| section.iter())
+        .find(|(ncbi, _)| text.starts_with(ncbi.as_bytes()))
+}
+
 /// LOSAT's text of `text`, NCBI's (the module's rules).
 pub fn losat_text(text: &str) -> Cow<'_, str> {
     match losat_bytes(text.as_bytes()) {
@@ -192,6 +337,12 @@ pub fn losat_bytes(text: &[u8]) -> Cow<'_, [u8]> {
                 i += quoted;
                 continue;
             }
+        }
+        if let Some((ncbi, losat)) = internal_name(rest) {
+            out.extend_from_slice(losat.as_bytes());
+            i += ncbi.len();
+            changed = true;
+            continue;
         }
         // A binary (BER) archive's `ident`: a VisibleString (tag 26) of NCBI's length, whose length
         // byte becomes LOSAT's.
@@ -333,8 +484,9 @@ const MAPPED_FIRST: [u8; 256] = {
     first
 };
 
-/// Whether `text` holds a text of [`MAPPED`]: one pass over its bytes, where a byte starts texts
-/// only those are compared (a post of many quoted bytes is read once, not once per text).
+/// Whether `text` holds a text of [`MAPPED`] or an NCBI text of [`INTERNAL_NAMES`]: one pass over
+/// its bytes, where a byte starts texts only those are compared (a post of many quoted bytes is
+/// read once, not once per text).
 fn maps(text: &[u8]) -> bool {
     text.iter().enumerate().any(|(i, &b)| {
         let mut starts = MAPPED_FIRST[b as usize];
@@ -345,7 +497,7 @@ fn maps(text: &[u8]) -> bool {
             }
             starts &= starts - 1;
         }
-        false
+        internal_name(&text[i..]).is_some()
     })
 }
 

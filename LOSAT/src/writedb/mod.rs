@@ -245,8 +245,14 @@ impl WriteDbError {
 
     /// The message makeblastdb prints for the error (without the line feed that ends it), as
     /// bytes: a name or a word of the input that is not UTF-8 keeps its bytes, as in NCBI's
-    /// `std::string`.
+    /// `std::string`. In LOSAT's words (`crate::wording::losat_bytes`: NCBI's texts that name NCBI's
+    /// C++ Toolkit, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub fn message(&self) -> Vec<u8> {
+        crate::wording::losat_bytes(&self.ncbi_message()).into_owned()
+    }
+
+    /// [`WriteDbError::message`] before LOSAT's words: NCBI's texts as the producers hold them.
+    fn ncbi_message(&self) -> Vec<u8> {
         let text = |prefix: &str, message: &[u8]| [prefix.as_bytes(), message].concat();
         // LOSAT's prefixes (`crate::wording`) and a space, as NCBI's `BLAST ... error: `.
         let losat = |prefix: &str, message: &[u8]| [prefix.as_bytes(), b" ", message].concat();

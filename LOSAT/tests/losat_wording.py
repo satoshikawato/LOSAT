@@ -55,6 +55,34 @@ def _constants() -> dict[str, str]:
 
 
 _C = _constants()
+
+
+def _rust_string(literal: str) -> bytes:
+    """The bytes of a Rust string literal's body (the escapes `\\`, `\"`, `\n` and `\t`)."""
+    out = re.sub(r'\\(.)', lambda m: {"\\": "\\", '"': '"', "n": "\n", "t": "\t"}[m.group(1)], literal)
+    return out.encode()
+
+
+def _internal_names() -> list[tuple[bytes, bytes]]:
+    """`wording::INTERNAL_NAMES`: NCBI's texts that name NCBI's C++ Toolkit and LOSAT's words for each,
+    section by section in the table's order."""
+    text = WORDING_RS.read_text(encoding="utf-8")
+    table = re.search(r"^const INTERNAL_NAMES: \[&\[\(&str, &str\)\]; \d+\] = \[([^\]]*)\];$", text, re.M)
+    if table is None:
+        raise RuntimeError(f"{WORDING_RS}: cannot read INTERNAL_NAMES")
+    pairs = []
+    for name in re.findall(r"[A-Z_]+", table.group(1)):
+        section = re.search(rf"^const {name}: &\[\(&str, &str\)\] = &\[(.*?)\];$", text, re.M | re.S)
+        if section is None:
+            raise RuntimeError(f"{WORDING_RS}: cannot read the section {name} of INTERNAL_NAMES")
+        literals = [_rust_string(lit) for lit in re.findall(r'"((?:[^"\\]|\\.)*)"', section.group(1))]
+        if len(literals) % 2:
+            raise RuntimeError(f"{WORDING_RS}: the section {name} of INTERNAL_NAMES holds an odd number of texts")
+        pairs += list(zip(literals[::2], literals[1::2]))
+    return pairs
+
+
+INTERNAL_NAMES = _internal_names()
 USER_MANUAL_FOOTER = _C["USER_MANUAL_FOOTER"].encode()
 NCBI_USER_MANUAL_FOOTER = _C["NCBI_USER_MANUAL_FOOTER"].encode()
 _HEADER = _C["NCBI_EXCEPTION_HEADER"].encode()
@@ -249,11 +277,24 @@ def _quoted_piece(text: bytes, i: int) -> int | None:
     return end if int(m.group(1), 16) in text[m.end():end] else None
 
 
+def _internal_name_starts(text: bytes) -> dict[int, tuple[bytes, bytes]]:
+    """Each position of `text` where an NCBI text of `INTERNAL_NAMES` starts, with the first such entry
+    of the table (`wording::internal_name`)."""
+    starts: dict[int, tuple[bytes, bytes]] = {}
+    for pair in INTERNAL_NAMES:
+        at = text.find(pair[0])
+        while at >= 0:
+            starts.setdefault(at, pair)
+            at = text.find(pair[0], at + 1)
+    return starts
+
+
 def losat_bytes(text: bytes) -> bytes:
     """LOSAT's text of NCBI's `text` (`wording::losat_bytes`)."""
     needles = (NCBI_USER_MANUAL_FOOTER, _HEADER, _NCBI_POSITION, b"::", NCBI_VERSION, b" error:", _RPSBPROC_TITLE,
                _XMLHELP_PROGRAM)
-    if not any(needle in text for needle in needles):
+    names = _internal_name_starts(text)
+    if not names and not any(needle in text for needle in needles):
         return text
     out = bytearray()
     i = 0
@@ -265,6 +306,11 @@ def losat_bytes(text: bytes) -> bytes:
                 out += text[i:end]
                 i = end
                 continue
+        name = names.get(i)
+        if name is not None:
+            out += name[1]
+            i += len(name[0])
+            continue
         if text.startswith(NCBI_VERSION, i) and out.endswith(bytes([_BER_VISIBLE_STRING, len(NCBI_VERSION)])):
             out[-1] = len(LOSAT_VERSION)
             out += LOSAT_VERSION
@@ -606,7 +652,11 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
     `losat_output_bytes(freeze)` instead. Pair it with `names_ncbi` so that an output that still writes
     NCBI's words is not taken for LOSAT's. Without `positions`, the positions of a binary archive's byte
     posts stay LOSAT's (`_output_words`, a run whose shorter title takes up the bytes the version adds)."""
-    out = losat.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
+    out = losat
+    # LOSAT's words for NCBI's internal names first: the positions below are read in NCBI's words.
+    for ncbi, ours in INTERNAL_NAMES:
+        out = out.replace(ours, ncbi)
+    out = out.replace(_RPSBPROC_TITLE + b" " + REPORT_VERSION, _NCBI_RPSBPROC_BANNER)
     out = _XMLHELP_LOSAT.sub(lambda m: m.group(1) + _ncbi_xmlhelp_version(m.group(2)) + m.group(3), out)
     if positions:
         out = _move_positions(out, -IDENT_GROWTH)
@@ -620,8 +670,9 @@ def ncbi_hash_form(losat: bytes, positions: bool = True) -> bytes:
 
 def names_ncbi(output: bytes) -> bytes | None:
     """The first of NCBI's words that LOSAT no longer writes (its version, a `BLAST ... error:` prefix,
-    the BLAST+ user-manual footer) found in LOSAT's `output`, or None."""
-    for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES)):
+    the BLAST+ user-manual footer, an NCBI text of `INTERNAL_NAMES`) found in LOSAT's `output`, or None."""
+    for needle in (NCBI_VERSION, NCBI_USER_MANUAL_FOOTER, *(ncbi for ncbi, _ in ERROR_PREFIXES),
+                   *(ncbi for ncbi, _ in INTERNAL_NAMES)):
         at = output.find(needle)
         # NCBI's package names (`ncbi-blast-2.17.0+-x64-linux.tar.gz`) are not version statements.
         if at >= 0 and not (needle == NCBI_VERSION and output[max(0, at - 11) : at] == b"ncbi-blast-"):

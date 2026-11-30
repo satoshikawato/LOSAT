@@ -5,7 +5,7 @@
 //! variable is unset.
 
 use super::chaining::UngappedHit;
-use crate::common::{score_compare_hsps, Hit};
+use crate::common::{evalue_comp, score_compare_hsps, Hit};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::{create_dir_all, metadata, OpenOptions};
@@ -157,20 +157,6 @@ struct FinalSubjectGroup {
     best_evalue: f64,
     best_score: i32,
     hits: Vec<(Hit, UngappedHit)>,
-}
-
-#[inline]
-fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1414-1434

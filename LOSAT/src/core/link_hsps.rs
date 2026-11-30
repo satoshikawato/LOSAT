@@ -413,6 +413,33 @@ struct SortedHsp {
     log_k: f64,
 }
 
+/// `BLAST_LinkHsps`'s best e-value of a linked list sorted by score: the first HSP's, lowered by
+/// each later one below it (`<`: a NaN first e-value stays, a later NaN never takes its place);
+/// `None` for an empty list, which NCBI does not link. The one form of every linking's list
+/// (BLASTX's, TBLASTN's and the PSSM redo's).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1805-1809
+#[inline]
+pub(crate) fn linked_best_evalue(evalues: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let mut evalues = evalues.into_iter();
+    let first = evalues.next()?;
+    Some(evalues.fold(
+        first,
+        |best, evalue| if evalue < best { evalue } else { best },
+    ))
+}
+
+/// `s_BlastUnevenGapLinkHSPs`'s test of a candidate set: whether the combined set's `evalue` is
+/// below NCBI's `MIN` macro of the best e-value and the candidate's (`common::ncbi_min_evalue`
+/// with the macro's arguments in its order), so that no candidate passes a NaN best e-value. The
+/// one form of BLASTX's and TBLASTN's uneven-gap linking.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1726-1730
+#[inline]
+pub(crate) fn link_candidate_wins(evalue: f64, best_evalue: f64, candidate_evalue: f64) -> bool {
+    evalue < crate::common::ncbi_min_evalue(candidate_evalue, best_evalue)
+}
+
 /// `BLAST_LinkHsps`'s linking of a list `items` in place: each item's linking view (`hsp`) is
 /// linked (`even_gap_link_hsps`), the list takes the order the linking builds, and `take` gives
 /// each item its linked set's values. The caller then sorts the list by score and sets its best

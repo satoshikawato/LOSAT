@@ -596,6 +596,7 @@ fn test_hsp(s_idx: u32, raw_score: i32) -> BlastpHsp {
         num_positives: 10,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 

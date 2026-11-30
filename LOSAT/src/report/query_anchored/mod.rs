@@ -1550,7 +1550,9 @@ impl<R: Fn(usize) -> bool> LocRow<'_, R> {
     /// of the row's first or last residue for a position outside the row; on a minus-strand row
     /// its end is the first column). `last` is the index of the row's last residue and `gaps`
     /// its gap runs (`gap_runs`), found when the first mask lands on the row; `None` for a row
-    /// without residues.
+    /// without residues. Inlined in each arm of `fill_row_loc_list`: out of line, BLASTN `-db`
+    /// outfmt 0 with DUST masks ran 0.2 % more instructions (RG-KB 12d A/B).
+    #[inline(always)]
     fn columns(
         &self,
         from: u32,

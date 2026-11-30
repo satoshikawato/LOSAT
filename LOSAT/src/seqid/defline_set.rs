@@ -845,10 +845,7 @@ fn object_id_number(tag: &ObjectId) -> Option<i64> {
     }
 }
 
-/// The integer that `GetIdType` reads of the `str` Object-id `text` (`object_id_number`). Inlined,
-/// so that `object_id_number` stays one function: called, BLASTP `-seg yes` outfmt 0 ran 0.003 %
-/// more instructions in `compare_ordered`'s sorts (RG-KB 12d callgrind).
-#[inline(always)]
+/// The integer that `GetIdType` reads of the `str` Object-id `text` (`object_id_number`).
 fn str_number(text: &[u8]) -> Option<i64> {
     // `StringToInt8` with no flags fails at a first byte other than a digit or a sign (no
     // spaces): such a text is `e_Str` without the conversion and its exception.

@@ -752,11 +752,11 @@ fn loc_row(
     letters: &[u8],
     first: usize,
     step: isize,
-) -> Option<LocRow<'_, impl Fn(usize, u8) -> bool + Copy>> {
+) -> Option<LocRow<'_, impl Fn(usize) -> bool + Copy + '_>> {
     let (low, high) = row_range(letters, first, step)?;
     Some(LocRow {
         letters,
-        residue: |_: usize, letter: u8| letter != b'-',
+        residue: move |column: usize| letters[column] != b'-',
         seq_range: (low as u32, high as u32),
         plus: step > 0,
         width: 1,
@@ -768,7 +768,7 @@ fn loc_row(
 /// row `subject` (given where the rows' Seq-ids match). The query's `shown` are disjoint and in
 /// order (`merged`), so the masks that can meet a row's span are found by binary search; those
 /// between the two rows' spans meet neither row and stay off the list (`fill_row_loc_list`).
-fn set_query_row_masks<R: Fn(usize, u8) -> bool>(
+fn set_query_row_masks<R: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
     letters: &[u8],
     first: usize,
@@ -818,7 +818,7 @@ fn subject_mask_seek(regions: impl Iterator<Item = MaskedInterval>) -> MaskSeek<
 /// (`subject_mask_seek`) that meet the row `letters`, whose residues lie at the positions from
 /// `first` (1-based) by `step`, or the query's row `query` (given where the rows' Seq-ids match,
 /// which `x_FillLocList` tries first), in the order of the subject's list.
-fn set_subject_row_masks<R: Fn(usize, u8) -> bool>(
+fn set_subject_row_masks<R: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
     letters: &[u8],
     first: usize,

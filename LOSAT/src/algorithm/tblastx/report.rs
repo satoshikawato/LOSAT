@@ -821,7 +821,7 @@ fn query_row_masks(
         });
     }
     // A row of TBLASTX's ungapped HSP holds a residue in every column.
-    let residue = |_: usize, _: u8| true;
+    let residue = |_: usize| true;
     row_masks.set_row_met(
         0,
         frame,

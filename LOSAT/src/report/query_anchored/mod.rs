@@ -1380,7 +1380,7 @@ impl HspMasks {
     /// row of the HSP that it meets among the row itself (`own`) and the other row (`other`, given
     /// where the two rows' Seq-ids match: `seqid::relation::RowPairs`), in the rows' order
     /// (`fill_row_loc_list`), and its frame to `frame`.
-    pub(crate) fn set_row<O: Fn(usize, u8) -> bool, T: Fn(usize, u8) -> bool>(
+    pub(crate) fn set_row<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
         &mut self,
         row: usize,
         frame: i8,
@@ -1433,7 +1433,7 @@ impl HspMasks {
     }
 
     /// `set_row` of the masks added by `add_meeting` since the last `set_row_met`.
-    pub(crate) fn set_row_met<O: Fn(usize, u8) -> bool, T: Fn(usize, u8) -> bool>(
+    pub(crate) fn set_row_met<O: Fn(usize) -> bool, T: Fn(usize) -> bool>(
         &mut self,
         row: usize,
         frame: i8,
@@ -1520,8 +1520,8 @@ impl<P: Copy + Ord> MaskSeek<P> {
 }
 
 /// One row of an HSP's own alignment of two rows (outfmt 0, `HspAlnVec`) as `x_FillLocList` reads
-/// it (`fill_row_loc_list`): `letters` are its columns, `residue(column, letter)` says whether the
-/// column `column`, which shows `letter`, holds a residue (not a gap), `seq_range` is its first and last position (`GetSeqStart`,
+/// it (`fill_row_loc_list`): `letters` are its columns, `residue(column)` says whether a column
+/// holds a residue (not a gap), `seq_range` is its first and last position (`GetSeqStart`,
 /// `GetSeqStop`: 0-based, in its sequence's coordinates, which `x_FillLocList` compares with the
 /// masks' as they are; nucleotides for a row of width 3, three a residue), `plus` its strand and
 /// `width` its width.
@@ -1536,9 +1536,9 @@ pub(crate) struct LocRow<'a, R> {
 
 /// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
 #[cfg(test)]
-pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize, u8) -> bool>> = None;
+pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 
-impl<R: Fn(usize, u8) -> bool> LocRow<'_, R> {
+impl<R: Fn(usize) -> bool> LocRow<'_, R> {
     /// Whether the mask `from..=to` meets the row's range (`IntersectingWith`).
     #[inline(always)]
     fn meets(&self, from: u32, to: u32) -> bool {
@@ -1560,8 +1560,9 @@ impl<R: Fn(usize, u8) -> bool> LocRow<'_, R> {
         last: &mut Option<Option<u32>>,
         gaps: &mut Vec<(u32, u32)>,
     ) -> Option<(i64, i64)> {
-        let last =
-            *last.get_or_insert_with(|| gap_runs(self.letters, &self.residue, gaps).checked_sub(1));
+        let last = *last.get_or_insert_with(|| {
+            gap_runs(self.letters.len(), &self.residue, gaps).checked_sub(1)
+        });
         let last = last?;
         let (lo, hi) = self.seq_range;
         let (plus, width) = (self.plus, self.width);
@@ -1599,7 +1600,7 @@ impl<R: Fn(usize, u8) -> bool> LocRow<'_, R> {
 /// alignment holds its positions without a break, so a position's residue is its count from the
 /// row's first position, and the residue's column that count plus the gap columns before it
 /// (`gap_runs`, in `gaps`, one buffer for each of the two rows).
-pub(crate) fn fill_row_loc_list<A: Fn(usize, u8) -> bool, B: Fn(usize, u8) -> bool>(
+pub(crate) fn fill_row_loc_list<A: Fn(usize) -> bool, B: Fn(usize) -> bool>(
     first: Option<&LocRow<'_, A>>,
     second: Option<&LocRow<'_, B>>,
     masks: impl IntoIterator<Item = Mask>,
@@ -1628,22 +1629,15 @@ pub(crate) fn fill_row_loc_list<A: Fn(usize, u8) -> bool, B: Fn(usize, u8) -> bo
 // No NCBI counterpart: the gap runs of a row (`fill_row_loc_list`), which place a residue at its
 // column without a column for every residue. A row without gaps has none, and a builder whose
 // rows hold none (`residue` always true: TBLASTX) compiles to no scan.
-/// The runs of the columns of `letters` that hold no residue (`residue(column, letter)` false) in
+/// The runs of the columns `0..columns` that hold no residue (`residue(column)` false) in
 /// `gaps`, which it empties first: each as the count of the residues before the run and the
-/// count of the gap columns up to the run's end. Returns the count of the residues. The predicate
-/// gets the column's letter, so that a row's scan reads its letters once, without a bounds check
-/// per column (BLASTP `-seg yes` outfmt 0: 10 instructions per column against 6 when the
-/// predicate indexed its own copy of the row, RG-KB 12d callgrind).
-fn gap_runs(
-    letters: &[u8],
-    residue: impl Fn(usize, u8) -> bool,
-    gaps: &mut Vec<(u32, u32)>,
-) -> u32 {
+/// count of the gap columns up to the run's end. Returns the count of the residues.
+fn gap_runs(columns: usize, residue: impl Fn(usize) -> bool, gaps: &mut Vec<(u32, u32)>) -> u32 {
     gaps.clear();
     let mut gap_columns = 0u32;
     let mut in_run = false;
-    for (column, &letter) in letters.iter().enumerate() {
-        if residue(column, letter) {
+    for column in 0..columns {
+        if residue(column) {
             in_run = false;
             continue;
         }
@@ -1654,7 +1648,7 @@ fn gap_runs(
         }
         in_run = true;
     }
-    letters.len() as u32 - gap_columns
+    columns as u32 - gap_columns
 }
 
 /// `x_OutputSeq`'s lower case (cited at `output_seq`) of the letters `letters` of the columns

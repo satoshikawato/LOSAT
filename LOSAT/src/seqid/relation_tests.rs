@@ -98,8 +98,12 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
             weak: false
         })
     );
-    // The later numbers are `3..5`: the next batch's first query is `Query_3`.
+    // The later numbers are `3..5`: the next batch's first query is `Query_3`, which NCBI's scope
+    // does not hold yet at a batch's prefetch: not a sure find (review 2 of line XT item X7-2a-1,
+    // N1).
     assert_eq!(found("lcl|Query_3"), Some(Found::Later));
+    assert!(!index.surely_finds(&reported("lcl|Query_3", None)));
+    assert!(index.surely_finds(&reported("lcl|Query_2", None)));
     assert_eq!(found("lcl|Query_4"), Some(Found::Later));
     assert_eq!(found("lcl|QUERY_4"), Some(Found::Later));
     assert_eq!(found("lcl|Query_04"), None);
@@ -232,4 +236,97 @@ fn only_a_find_by_the_id_itself_is_sure() {
     assert_eq!(index.found(&several), Some(Found::Several { weak: false }));
     assert!(index.surely_finds(&several));
     assert!(!index.surely_finds(&reported("gb|AAQ00009.1|", None)));
+}
+
+/// The first own key (`scope_keys`) of the FASTA id `text`.
+fn own_key(text: &str) -> u64 {
+    let mut keys = Vec::new();
+    scope_keys(&id(text), &mut keys);
+    keys[0]
+}
+
+// Review 2 of line XT item X7-2a-1, S1: a scope's keys settle into a sorted part that holds what
+// each key holds in the fewest bytes, and every answer stays, whichever part holds a key: one
+// Bioseq or several, the first, an index taken after another's.
+#[test]
+fn settled_keys_keep_every_answer() {
+    let ids: Vec<ParsedSeqId> = (0..301).map(|n| id(&format!("lcl|q{n}"))).collect();
+    let probes = [
+        "lcl|q0",
+        "lcl|Q5",
+        "lcl|q127",
+        "lcl|q128",
+        "lcl|q299",
+        "lcl|q300",
+        "lcl|dup",
+        "gb|AAQ00001|",
+        "gb||NAMEA",
+        "gb|AAQ00009.1|NAMEB",
+        "sp|P0C001|NAMEC_HUMAN",
+    ];
+    let answers = |index: &ScopeIndex| probes.map(|text| index.finds(&id(text)));
+    let mut index = ScopeIndex::default();
+    for (item, id) in ids.iter().enumerate().take(100) {
+        index.add(item, id);
+    }
+    index.add(5, &id("gb|AAQ00001.1|NAMEA"));
+    index.add(7, &id("lcl|dup"));
+    let open = answers(&index);
+    index.settle();
+    // Held numbers below 256 (Bioseqs below 128) take one byte.
+    assert!(index.own.open.is_empty() && index.weak.open.is_empty());
+    assert_eq!(index.own.width, 1);
+    assert_eq!(answers(&index), open);
+    // A sorted key that a later Bioseq has holds several; its first stays.
+    index.add(100, &id("lcl|DUP"));
+    assert_eq!(index.finds(&id("lcl|dup")), Some(Finds::Several));
+    assert_eq!(index.first_holder(own_key("lcl|dup")), Some(7));
+    // Bioseqs up to 299 open beside the sorted ones, settled with two bytes each.
+    for (item, id) in ids.iter().enumerate().take(300).skip(100) {
+        index.add(item, id);
+    }
+    index.add(200, &id("gb||NAMEB"));
+    index.add(250, &id("sp|P0C001|NAMEC_HUMAN"));
+    let open = answers(&index);
+    assert_eq!(
+        open[2..6],
+        [
+            Some(Finds::One(127)),
+            Some(Finds::One(128)),
+            Some(Finds::One(299)),
+            None
+        ]
+    );
+    index.settle();
+    assert!(index.own.open.is_empty() && index.weak.open.is_empty());
+    assert_eq!(index.own.width, 2);
+    assert_eq!(answers(&index), open);
+    assert_eq!(index.first_holder(own_key("lcl|dup")), Some(7));
+    assert!(index.holds(own_key("lcl|q299")));
+    // Fewer open keys than an eighth of the sorted ones stay open.
+    index.add(300, &ids[300]);
+    index.add(301, &ids[0]);
+    index.settle();
+    assert!(!index.own.open.is_empty());
+    assert_eq!(index.finds(&id("lcl|q300")), Some(Finds::One(300)));
+    assert_eq!(index.finds(&id("lcl|q0")), Some(Finds::Several));
+    assert_eq!(index.first_holder(own_key("lcl|q0")), Some(0));
+    // Another index's Bioseqs from both its parts, numbered after these.
+    let mut both = ScopeIndex::default();
+    both.add(0, &id("lcl|first"));
+    both.extend(&index, 1);
+    let found = |index: &ScopeIndex| {
+        ["lcl|first", "lcl|q299", "lcl|q300", "lcl|q0", "lcl|dup"]
+            .map(|text| index.finds(&id(text)))
+    };
+    let expected = [
+        Some(Finds::One(0)),
+        Some(Finds::One(300)),
+        Some(Finds::One(301)),
+        Some(Finds::Several),
+        Some(Finds::Several),
+    ];
+    assert_eq!(found(&both), expected);
+    both.settle();
+    assert_eq!(found(&both), expected);
 }

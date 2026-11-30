@@ -194,8 +194,8 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
-    // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_ids` after a
-    // refusal.
+    // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_after_refusal`
+    // after a refusal.
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
         let mut scope = QueryScope::default();
         if refused {
@@ -208,13 +208,23 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     for refused in [false, true] {
         for program in ["BLASTP", "BLASTN"] {
             for held in [&pir_name, &pir_accession, &gb_named] {
+                // The scope's one key store holds the keys that the reader's questions ask, the
+                // first record of its own keys, and that record's letters.
                 let mut keys = Vec::new();
                 crate::seqid::defline_set::scope_keys(held, &mut keys);
+                let own = keys.len();
                 keys.extend(crate::seqid::id_scope::name_keys(held).map(|(own, _)| own));
                 keys.extend(crate::seqid::id_scope::version_keys(held).map(|(own, _)| own));
-                let keys: std::collections::HashSet<u64> = keys.into_iter().collect();
                 let scope = holding(held, program, refused);
-                assert_eq!(scope.keys, keys, "{held:?} {program} {refused}");
+                for (at, &key) in keys.iter().enumerate() {
+                    assert!(scope.index.holds(key), "{held:?} {program} {refused} {at}");
+                    assert_eq!(
+                        scope.index.first_holder(key),
+                        (at < own).then_some(0),
+                        "{held:?} {program} {refused} {at}"
+                    );
+                }
+                assert_eq!(scope.letters, [2]);
             }
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
@@ -481,9 +491,10 @@ fn ncbis_reader_counts_a_repeat_by_its_first_records_letters() {
 }
 
 /// What `BatchCount`'s scope holds beside `QueryScopes`' with the run's scope (`-subject`,
-/// outfmt 5), where both keep every query's keys (review 5 of line WQA D10, L2): run with
-/// `--ignored --nocapture`, it prints the entries and the table bytes of each for 1,000,000
-/// queries `>qN` of 2 letters.
+/// outfmt 5), where both keep every query's keys (review 5 of line WQA D10, L2; review 2 of line
+/// XT item X7-2a-1, S1): run with `--ignored --nocapture`, it prints the records and the bytes of
+/// the key store (`QueryIndex`) and of the letters of each for 1,000,000 queries `>qN` of 2
+/// letters.
 #[test]
 #[ignore]
 fn batch_count_scope_of_a_million_queries() {
@@ -497,23 +508,20 @@ fn batch_count_scope_of_a_million_queries() {
     for record in &records {
         count.count(record.believed(), record.seq().len(), false);
     }
+    count.end_batch();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     scopes
         .add_batch(&records, &vec![false; records.len()], 0)
         .expect("no repeated id");
-    // A hashbrown table holds its capacity's entries and a control byte each.
-    let bytes = |scope: &super::QueryScope| {
-        scope.keys.capacity() * (8 + 1) + scope.first_records.capacity() * (24 + 1)
-    };
     for (name, scope) in [
         ("BatchCount", &count.scope),
         ("QueryScopes", &scopes.scopes[0]),
     ] {
         println!(
-            "{name}: keys {} first_records {} table bytes {}",
-            scope.keys.len(),
-            scope.first_records.len(),
-            bytes(scope)
+            "{name}: records {} key bytes {} letters bytes {}",
+            scope.letters.len(),
+            scope.index.key_bytes(),
+            scope.letters.capacity() * std::mem::size_of::<usize>()
         );
     }
 }

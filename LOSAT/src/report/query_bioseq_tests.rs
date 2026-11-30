@@ -270,6 +270,34 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     assert!(own.contains("has the Seq-id of"), "{own}");
     let weak = words(Some(Found::Several { weak: true }));
     assert!(weak.contains("can match weakly"), "{weak}");
+    // Review 2 of line XT item X7-2a-1, N3: the scope answers whether NCBI's scope finds a query
+    // by the id itself, `note` which query of the span that the caller has holds it. A weak find
+    // of the scope stays refused though a query that the scope does not hold (yet: a later
+    // batch's) has the id itself.
+    let later = [
+        (believed("gb||NAMEA_HUMAN"), &b"four"[..], 3),
+        (believed("sp|P0C000|NAMEA_HUMAN"), &b"five"[..], 3),
+    ];
+    let later_record = records(&later);
+    let mut scope = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scope.add_batch(&input[3..], &[false; 1], 0).unwrap();
+    let subject = db_record(&[("sp|P0C000|NAMEA_HUMAN", "subject", None)]);
+    let refusal = check(
+        &mut QueryBioseqs::default(),
+        &subject,
+        oid,
+        (0, 1),
+        &hsps,
+        &BatchQueries::Shown(&scope),
+        &SeenRun {
+            record: &later_record,
+            ..run
+        },
+        "BLASTP",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refusal.contains("can match weakly"), "{refusal}");
 }
 
 #[test]

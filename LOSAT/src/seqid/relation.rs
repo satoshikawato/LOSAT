@@ -226,10 +226,6 @@ pub(crate) enum Finds {
     Several,
 }
 
-/// The number that [`ScopeIndex`] holds for a key that several Bioseqs have (no Bioseq's number: a
-/// data source holds fewer than `usize::MAX` Bioseqs).
-const SEVERAL: usize = usize::MAX;
-
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1253-1290
 /// The Bioseqs of one data source of NCBI's scope (an archive's queries, its `-subject` Bioseqs)
@@ -237,13 +233,139 @@ const SEVERAL: usize = usize::MAX;
 /// ([`ScopeIndex::finds`]): `defline_set::scope_keys` of each id (the Bioseqs that hold the id
 /// itself: a text Seq-id's accession with its version, so `gb|X.1|` is not `gb|X|`) and
 /// `kind_keys` of each id (the Bioseqs that an id matches weakly, `weak_keys`). Each key holds the
-/// one Bioseq with it, or [`SEVERAL`]: a lookup tells only one Bioseq from several ([`Finds`]), so
-/// a key costs no block of its own (review 1 of line XT item X7-2a-1, S2: a `Vec` per key held
-/// ~100 bytes more for each key of every `-parse_deflines` query of a run).
+/// first Bioseq with it and whether another has it too ([`Held`]): a lookup tells only one Bioseq
+/// from several ([`Finds`]), and a query scope's reader asks the first (`first_holder`). One key
+/// store of a scope (review 2 of line XT item X7-2a-1, S1): a query scope's reader asks it whether
+/// an earlier record has a key ([`ScopeIndex::holds`]) instead of a set of its own.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeIndex {
-    own: HashMap<u64, usize>,
-    weak: HashMap<u64, usize>,
+    own: ScopeKeys,
+    weak: ScopeKeys,
+}
+
+/// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
+/// one, and in the low bit whether another Bioseq has it too.
+type Held = u64;
+
+/// The [`Held`] of a key that the Bioseq `item` has, alone so far.
+fn held_by(item: usize) -> Held {
+    (item as Held) << 1
+}
+
+/// One kind of keys of a [`ScopeIndex`] (own or weak), each in one of two parts: those added since
+/// the part was last settled (`open`, which a reader asks while it adds a batch), and those before,
+/// sorted with what each holds in `width` bytes (`sorted`, `held`), which take ~10 bytes a key
+/// where a hash table takes 17-39 (review 2 of line XT item X7-2a-1, S1: a scope of 100,000
+/// `-parse_deflines` queries kept 6.8 MB more than a set of the keys alone).
+#[derive(Clone, Debug, Default)]
+struct ScopeKeys {
+    open: HashMap<u64, Held>,
+    sorted: Box<[u64]>,
+    held: Box<[u8]>,
+    width: usize,
+}
+
+impl ScopeKeys {
+    /// What the key `key` holds, if any Bioseq has it.
+    fn get(&self, key: u64) -> Option<Held> {
+        match self.sorted.binary_search(&key) {
+            Ok(at) => Some(self.held_at(at)),
+            Err(_) => self.open.get(&key).copied(),
+        }
+    }
+
+    fn held_at(&self, at: usize) -> Held {
+        let mut bytes = [0; 8];
+        bytes[..self.width].copy_from_slice(&self.held[at * self.width..][..self.width]);
+        Held::from_le_bytes(bytes)
+    }
+
+    /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
+    /// `key`: a key that another first Bioseq has, or another index's several, holds several.
+    fn insert(&mut self, key: u64, held: Held) {
+        let joined = |before: Held| {
+            if before >> 1 != held >> 1 || held & 1 == 1 {
+                before | 1
+            } else {
+                before
+            }
+        };
+        if let Ok(at) = self.sorted.binary_search(&key) {
+            // The low bit of a held number that fits the width fits it too.
+            let joined = joined(self.held_at(at)).to_le_bytes();
+            self.held[at * self.width..][..self.width].copy_from_slice(&joined[..self.width]);
+            return;
+        }
+        self.open
+            .entry(key)
+            .and_modify(|before| *before = joined(*before))
+            .or_insert(held);
+    }
+
+    /// Every key with what it holds.
+    fn entries(&self) -> impl Iterator<Item = (u64, Held)> + '_ {
+        (0..self.sorted.len())
+            .map(|at| (self.sorted[at], self.held_at(at)))
+            .chain(self.open.iter().map(|(&key, &held)| (key, held)))
+    }
+
+    /// Moves the open keys into the sorted part where they are at least an eighth of it (always
+    /// where it is empty): a scope that takes no more records keeps no hash table, and one that
+    /// takes a batch after another (`QueryScopeSpan::Run`) rewrites its sorted part a bounded
+    /// number of times per doubling.
+    fn settle(&mut self) {
+        if self.open.is_empty() || self.open.len() * 8 < self.sorted.len() {
+            return;
+        }
+        let mut added: Vec<(u64, Held)> = std::mem::take(&mut self.open).into_iter().collect();
+        added.sort_unstable_by_key(|&(key, _)| key);
+        let most = added.iter().map(|&(_, held)| held).max().unwrap_or(0);
+        let width = self
+            .width
+            .max((Held::BITS - most.leading_zeros()).div_ceil(8).max(1) as usize);
+        let len = self.sorted.len() + added.len();
+        let (mut sorted, mut held) = (Vec::with_capacity(len), Vec::with_capacity(len * width));
+        let mut put = |key: u64, value: Held| {
+            sorted.push(key);
+            held.extend_from_slice(&value.to_le_bytes()[..width]);
+        };
+        let mut before = 0;
+        for (key, value) in added {
+            while before < self.sorted.len() && self.sorted[before] < key {
+                put(self.sorted[before], self.held_at(before));
+                before += 1;
+            }
+            put(key, value);
+        }
+        for at in before..self.sorted.len() {
+            put(self.sorted[at], self.held_at(at));
+        }
+        self.sorted = sorted.into_boxed_slice();
+        self.held = held.into_boxed_slice();
+        self.width = width;
+    }
+
+    /// The bytes that the keys take apart from the struct (a hash table's bucket: a key, a held
+    /// number and a control byte).
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.open.capacity() * (8 + 8 + 1) + self.sorted.len() * 8 + self.held.len()
+    }
+
+    /// What the keys `keys` find: the one Bioseq that every key that holds one holds, or several
+    /// (a key of several, or two keys of two).
+    fn found(&self, keys: &[u64]) -> Option<Finds> {
+        let mut found = None;
+        for held in keys.iter().filter_map(|&key| self.get(key)) {
+            let item = (held >> 1) as usize;
+            match found {
+                _ if held & 1 == 1 => return Some(Finds::Several),
+                Some(first) if first != item => return Some(Finds::Several),
+                _ => found = Some(item),
+            }
+        }
+        found.map(Finds::One)
+    }
 }
 
 impl ScopeIndex {
@@ -251,24 +373,33 @@ impl ScopeIndex {
     pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId) {
         let mut keys = Vec::new();
         scope_keys(id, &mut keys);
-        Self::insert(&mut self.own, &keys, item);
+        for &key in &keys {
+            self.own.insert(key, held_by(item));
+        }
         keys.clear();
         kind_keys(id, &mut keys);
-        Self::insert(&mut self.weak, &keys, item);
+        for &key in &keys {
+            self.weak.insert(key, held_by(item));
+        }
     }
 
-    /// Notes the Bioseq `item` (or [`SEVERAL`]) for each of `keys`: a key of another Bioseq
-    /// becomes [`SEVERAL`].
-    fn insert(map: &mut HashMap<u64, usize>, keys: &[u64], item: usize) {
-        for &key in keys {
-            map.entry(key)
-                .and_modify(|held| {
-                    if *held != item {
-                        *held = SEVERAL;
-                    }
-                })
-                .or_insert(item);
-        }
+    /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,
+    /// `id_scope::kind_keys`: apart by their tags), as a query scope's reader asks it of the
+    /// records before (`believed::duplicate_id`, `query_batch::QueryScope`).
+    pub(crate) fn holds(&self, key: u64) -> bool {
+        self.own.get(key).is_some() || self.weak.get(key).is_some()
+    }
+
+    /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
+    /// counts a later record with that id (`query_batch::Meets::Repeat`).
+    pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
+        self.own.get(key).map(|held| (held >> 1) as usize)
+    }
+
+    /// Settles the keys added since the last call ([`ScopeKeys::settle`]); the answers stay.
+    pub(crate) fn settle(&mut self) {
+        self.own.settle();
+        self.weak.settle();
     }
 
     /// What NCBI's scope finds for `id` in this data source: a Bioseq with an id that the scope
@@ -281,7 +412,7 @@ impl ScopeIndex {
         // The weak keys are made only where no own key finds a Bioseq (`finds_keys` asks them
         // then alone).
         let mut weak = Vec::new();
-        if !own.iter().any(|key| self.own.contains_key(key)) {
+        if !own.iter().any(|&key| self.own.get(key).is_some()) {
             weak_keys(id, &mut weak);
         }
         self.finds_keys(&own, &weak).0
@@ -291,39 +422,20 @@ impl ScopeIndex {
     /// ids that it matches weakly (`weak_keys`) are `weak`, made once by the caller
     /// ([`ReportedKeys`]): what is found, and whether it is found weakly (no own key finds one).
     pub(crate) fn finds_keys(&self, own: &[u64], weak: &[u64]) -> (Option<Finds>, bool) {
-        if let Some(found) = Self::found(&self.own, own) {
+        if let Some(found) = self.own.found(own) {
             return (Some(found), false);
         }
-        (Self::found(&self.weak, weak), true)
+        (self.weak.found(weak), true)
     }
 
     /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
     /// below a Bioseq of this data source).
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
-        for (map, other) in [(&mut self.own, &other.own), (&mut self.weak, &other.weak)] {
-            for (&key, &item) in other {
-                let item = if item == SEVERAL {
-                    SEVERAL
-                } else {
-                    item + offset
-                };
-                Self::insert(map, &[key], item);
+        for (keys, other) in [(&mut self.own, &other.own), (&mut self.weak, &other.weak)] {
+            for (key, held) in other.entries() {
+                keys.insert(key, held + held_by(offset));
             }
         }
-    }
-
-    /// What the keys `keys` find in `map`: the one Bioseq that every key that holds one holds,
-    /// or several (a key of several, or two keys of two).
-    fn found(map: &HashMap<u64, usize>, keys: &[u64]) -> Option<Finds> {
-        let mut found = None;
-        for &held in keys.iter().filter_map(|key| map.get(key)) {
-            match found {
-                _ if held == SEVERAL => return Some(Finds::Several),
-                Some(item) if item != held => return Some(Finds::Several),
-                _ => found = Some(held),
-            }
-        }
-        found.map(Finds::One)
     }
 }
 
@@ -437,6 +549,7 @@ impl QueryIndex {
         for (item, id) in items {
             index.add(item, id);
         }
+        index.settle();
         index
     }
 
@@ -458,6 +571,27 @@ impl QueryIndex {
         Self { later, ..self }
     }
 
+    /// Whether a query has the key `key` ([`ScopeIndex::holds`]).
+    pub(crate) fn holds(&self, key: u64) -> bool {
+        self.shown.holds(key)
+    }
+
+    /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).
+    pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
+        self.shown.first_holder(key)
+    }
+
+    /// Settles the ids added since the last call ([`ScopeIndex::settle`]).
+    pub(crate) fn settle(&mut self) {
+        self.shown.settle();
+    }
+
+    /// The bytes that the keys of the queries take ([`ScopeKeys`]).
+    #[cfg(test)]
+    pub(crate) fn key_bytes(&self) -> usize {
+        self.shown.own.bytes() + self.shown.weak.bytes()
+    }
+
     /// Adds the queries of `other`, numbered after these.
     pub(crate) fn extend(&mut self, other: &QueryIndex) {
         self.shown.extend(&other.shown, self.len);
@@ -477,7 +611,9 @@ impl QueryIndex {
     }
 
     /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
-    /// Seq-align id: by an id that it takes for the reported one ([`Found::weak`] false). A weak
+    /// Seq-align id: a query of these by an id that it takes for the reported one, not a later
+    /// batch's ([`Found::Later`]: at a batch's prefetch NCBI's scope does not hold it yet; review 2
+    /// of line XT item X7-2a-1, N1). A weak
     /// find is not sure: the weak keys are a superset of NCBI's weak match ([`weak_keys`]: the
     /// release of a name, the lookup that NCBI skips for an accession that packs), so the readers
     /// that act on the answer instead of refusing ask this one: a subject that NCBI's prefetch
@@ -485,7 +621,10 @@ impl QueryIndex {
     /// `common::database::batch_prefetch_reading`; review 1 of line XT item X7-2a-1, B1:
     /// `sp|P0C000|NAMEA_HUMAN` does not find a query `gb||NAMEA_HUMAN`, whose id has no release).
     pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
-        self.found(keys).is_some_and(|found| !found.weak())
+        matches!(
+            self.found(keys),
+            Some(Found::Query { weak: false, .. } | Found::Several { weak: false })
+        )
     }
 
     /// What the scope finds among these queries by the display id of a reported sequence with the

@@ -9801,16 +9801,16 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     let stops = stops_before_failure(db, &subjects, map);
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
-    // The loads that it reads; not a stopping one after the failure, nor one of a subject for
-    // which NCBI's scope surely finds a query of the batch's scope
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject for which
+    // NCBI's scope surely finds a query of the batch's scope
     // (`seqid::relation::QueryIndex::surely_finds`: by an id that it takes for the subject's own;
     // LOSAT's weak keys are a superset of NCBI's weak match, so a weak find loads, as NCBI's
     // prefetch does where its match misses; where it matches, the load is X7-2a-2's step 0: review
-    // 1 of line XT item X7-2a-1, B1) and whose load would write a text (`ParsedSubject::load_writes_text`): that query is the one
-    // NCBI's scope finds, which loads nothing of the sequence (for a generated id such a sequence
-    // is refused at its batch's reports, after this prefetch's texts: line RG item X7-1r). The
-    // key of a name-only text Seq-id holds neither its alternative nor its release (line RG item
-    // X7-1w).
+    // 1 of line XT item X7-2a-1, B1) and whose load would write a text
+    // (`ParsedSubject::load_writes_text`): that query is the one NCBI's scope finds, which loads
+    // nothing of the sequence (for a generated id such a sequence is refused at its batch's
+    // reports, after this prefetch's texts: line RG item X7-1r). The key of a name-only text Seq-id
+    // holds neither its alternative nor its release (line RG item X7-1w).
     // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
     // those of the list, and a stopping one that a query may take is refused
     // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where

@@ -1157,6 +1157,10 @@ pub(crate) fn check(
     };
     let keys = subject.reported_keys();
     let found = scopes.of_query(query).found(keys);
+    // Two answers, each by the id itself: the scope's (`found`: every record of the scope, one
+    // that a range skips too) for whether NCBI's scope finds a query for the sequence, and in
+    // `note` the span's searched queries that the caller has, for the Bioseq that it gives. They
+    // may differ, and a weak find of either stays refused (review 2 of line XT item X7-2a-1, N3).
     if run.shows
         && found.is_some_and(|found| !found.weak())
         && subject.scope_utf8_read().is_none()

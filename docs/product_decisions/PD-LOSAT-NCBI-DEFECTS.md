@@ -1190,7 +1190,9 @@
   searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes (with
   `-query_loc` in rounds 2 and later, past the record's rows, not the range's); one check,
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
-  Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
+  Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
+  that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
+  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1287,7 +1289,7 @@ Version 1.2, accepted by the maintainer on 2026-10-03 in Session S08b (E2b), pla
 Version 1.3, accepted by the maintainer on 2026-10-05 in Session S08+b (E2e), plan DW-19:
 the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as recommended.
 
-3. **Approved exception (BLASTP, TBLASTN and BLASTX): a one-hit gapped start that reads past a
+3. **Approved exception (BLASTP, PSIBLAST round 1, TBLASTN and BLASTX): a one-hit gapped start that reads past a
    sequence; and (BLASTP and BLASTX with `-db_hard_mask`) the traceback's read past a hard-masked
    copy of a subject.**
    With `-window_size 0` (one-hit) and a low `-threshold`, NCBI's ungapped extension can
@@ -1303,6 +1305,17 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    (`docs/evidence/losat_web_e2e/audit/round2/a2_blastp.md`, `a3_blastp.md`). Searches
    whose window stays inside the sequences and its sentinel match NCBI (fixture
    `e2e.blastp.one_hit_negative_width`).
+
+   PSIBLAST round 1 (version 1.142, decided by the Owner on 2026-11-30, line PS question
+   Q-PSP1-R1, words 「Q-PSP1-R1=A」): round 1 of a FASTA query has no PSSM yet and runs BLASTP's
+   one-hit word finder and gapped start on the query's letters, so its window reads past the same
+   buffers, and LOSAT reads the letters past them as the sentinel, as for BLASTP (behaviour
+   unchanged; LOSAT's round-1 report equals its BLASTP report of the same search). In the 1,800
+   random one-hit searches of line PS item PSP1, 1,372 have no window past a PSSM's last row: NCBI
+   finishes 1,362 of them natively with LOSAT's output byte for byte and crashes in round 1 in the
+   other 10, where NCBI under valgrind gives LOSAT's output byte for byte, as in all 30 controls.
+   Fixtures `db.psp1.r1.6` and `db.psp1.db.r1.6` (`-subject` and `-db`), frozen from NCBI under
+   valgrind. Rounds 2 and later search a PSSM; a window past its last row stays refused (below).
 
    TBLASTN and BLASTX (version 1.48, decided by the Owner on 2026-11-17, line RG item J2A): their
    one-hit word finders give the same negative lengths (`aa_ungapped.c:1054,1083`), and the same

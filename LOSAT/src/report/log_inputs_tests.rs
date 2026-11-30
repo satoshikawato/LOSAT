@@ -883,6 +883,26 @@ fn tools_refuse_the_database_files_that_they_read() {
         &listed(&list, &[]),
         &["w.pin", "s p.pin"],
     );
+    // The new alias file names its databases from its own folder, where the run finds `v2` (none
+    // in the current folder), and the log file cannot be the alias file that the run writes.
+    let sub = dir.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    write_volume_files(&sub, "v2", &["nin", "nhr", "nsq"]);
+    std::fs::write(&list, "v2\n").unwrap();
+    let made = sub.join("made");
+    let sub_out = ["-out", made.to_str().unwrap(), "-dbtype", "nucl"];
+    let sub_list = aliastool("-dblist_file", &list, &sub_out);
+    assert_refused(
+        "blastdb_aliastool",
+        &sub_list,
+        &["sub/v2.nin", "sub/made.nal"],
+    );
+    // `-dblist` is opened first, so it names a database that opens (protein, without `-dbtype`).
+    let cv0 = idlist_fixtures().join("cv0");
+    let sub_dblist = aliastool("-dblist", &cv0, &sub_out[..2]);
+    assert_refused("blastdb_aliastool", &sub_dblist, &["sub/made.pal"]);
+    let cv0_index = idlist_fixtures().join("cv0.pin");
+    assert!(refused("blastdb_aliastool", &sub_dblist, &cv0_index));
     let seqid = |db: &std::path::Path, dbtype: &[&str]| {
         aliastool(
             "-seqid_db",

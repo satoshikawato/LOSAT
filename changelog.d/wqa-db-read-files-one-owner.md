@@ -20,10 +20,11 @@
   database's alias files' id lists read, its metadata files, and the mask files except for
   `makeblastdb` and `makembindex -db_mask`, which read them. Now refused: the LMDB file that a
   version 5 volume's index file names (`big.ndb` for `-db big.00` of a database split by
-  `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names or that
-  the list file of `blastdb_aliastool -dblist_file` names (a list or an archive read from the
-  standard input or a pipe is not checked), and the RPS and CDD delta files with `blastdbcheck
-  -cdd_delta` (and `deltablast`'s `-rpsdb`).
+  `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names, the
+  alias file that `blastdb_aliastool -dblist` or `-dblist_file` writes and opens and the files of
+  the databases that it names, found from its folder as the run finds them (a list or an archive
+  read from the standard input or a pipe is not checked), and the RPS and CDD delta files with
+  `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
   `blastdbcmd`, `blastdb_aliastool`, `blastdbcheck` and `blast_formatter` refuse the files of a
   database that their options read: `blastdbcmd` by its mode, `-outfmt` and
   `-mask_sequence_with`, `blastdb_aliastool` the lookups of its id lists, `blastdbcheck` the

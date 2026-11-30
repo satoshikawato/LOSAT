@@ -14,7 +14,10 @@
 //! objostrasn.cpp:113-131); the C++ storage of an INTEGER decides `WriteInt4`, `WriteUint4` or
 //! `WriteInt8` (the same decimal digits in ASN.1 text). A value nests to any depth (the reader
 //! reads any depth), so it is written from a list on the heap, never by a recursion as deep as
-//! the nest.
+//! the nest. The caller's hook runs before each step of that list (`write_until_with`): a writer
+//! of a long document hands the encoder's final bytes on there (`ValueWriter::write`), inside a
+//! value as between values, so that the bytes held stay few whatever the depth and size of one
+//! value.
 
 use super::{resolved, type_info, Encoding, Kind, Member, Storage, StringKind, Value};
 use crate::report::serial::asn_text::AsnTextEncoder;
@@ -49,7 +52,7 @@ fn automatic_tag(position: u16) -> u8 {
 /// encoder, not in each of its many callers.
 #[inline(never)]
 pub(crate) fn write_value<E: Encoder>(enc: &mut E, ty: u16, value: &Value) {
-    ValueWriter::new().write(enc, ty, value);
+    ValueWriter::new().write(enc, ty, value, |_| {});
 }
 
 /// The writer of values one after another (`write_value` of each, the elements of a list that
@@ -64,33 +67,49 @@ impl<'a> ValueWriter<'a> {
         ValueWriter { todo: Vec::new() }
     }
 
-    /// `write_value` of `value`, a value of the type `ty`.
-    pub(crate) fn write<E: Encoder>(&mut self, enc: &mut E, ty: u16, value: &'a Value) {
-        write_until_with(&mut self.todo, enc, ty, value, |_| false);
+    /// `write_value` of `value`, a value of the type `ty`, with `hand_on(enc)` before each step
+    /// (the caller hands the encoder's final bytes on: `Encoder::flush_to`).
+    pub(crate) fn write<E: Encoder>(
+        &mut self,
+        enc: &mut E,
+        ty: u16,
+        value: &'a Value,
+        mut hand_on: impl FnMut(&mut E),
+    ) {
+        write_until_with(&mut self.todo, enc, ty, value, |enc| {
+            hand_on(enc);
+            false
+        });
     }
 }
 
 /// `write_value` until `stop(enc)` holds before a step (a value opened or one call of the
 /// encoder): whether the value was written whole.
-fn write_until<E: Encoder>(enc: &mut E, ty: u16, value: &Value, stop: impl Fn(&E) -> bool) -> bool {
+fn write_until<E: Encoder>(
+    enc: &mut E,
+    ty: u16,
+    value: &Value,
+    stop: impl FnMut(&mut E) -> bool,
+) -> bool {
     write_until_with(&mut Vec::new(), enc, ty, value, stop)
 }
 
-/// `write_until` with `todo` as the list of what is left to write (emptied first).
+/// `write_until` with `todo` as the list of what is left to write (emptied first): `before(enc)`
+/// runs before each step and stops the writing when it holds.
 fn write_until_with<'a, E: Encoder>(
     todo: &mut Vec<Step<'a>>,
     enc: &mut E,
     ty: u16,
     value: &'a Value,
-    stop: impl Fn(&E) -> bool,
+    mut before: impl FnMut(&mut E) -> bool,
 ) -> bool {
     todo.clear();
     todo.push(Step::Value(ty, value));
-    while let Some(step) = todo.pop() {
-        if stop(enc) {
+    while let Some(next) = todo.pop() {
+        if before(enc) {
             return false;
         }
-        match step {
+        match next {
             Step::Value(ty, value) => open(enc, ty, value, todo),
             Step::Member(member, tag, value) => open_member(enc, member, tag, value, todo),
             Step::EndMember => enc.end_member(),
@@ -240,7 +259,7 @@ fn write_document_until<E: Encoder>(
     enc: &mut E,
     ty: u16,
     value: &Value,
-    stop: impl Fn(&E) -> bool,
+    stop: impl FnMut(&mut E) -> bool,
 ) {
     enc.begin_document(type_info(ty).name());
     if write_until(enc, ty, value, stop) {

@@ -31,6 +31,7 @@ use crate::report::archive::read::results::MaskRange;
 use crate::report::archive::read::Search;
 use crate::report::archive::writer::{
     write_archive_document, write_param, KaBlock, QueryList, RequestSource, ResultsSource,
+    FLUSH_BYTES,
 };
 use crate::report::archive::ArchiveEncoding;
 use crate::report::db_subject::{LoadsBefore, ScopeWalk};
@@ -200,12 +201,16 @@ impl ResultsSource for &ResultsOut<'_> {
         enc: &mut E,
         flush: &mut dyn FnMut(&mut E),
     ) -> anyhow::Result<()> {
-        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`.
+        // One `ValueWriter` for the Seq-aligns, as `ArchiveDocument::write_aligns`, which hands
+        // the bytes on before each of its steps, inside a Seq-align as between two.
         let mut writer = ValueWriter::new();
         for align in &self.alignments {
             enc.element();
-            writer.write(enc, align.ty, align.value);
-            flush(enc);
+            writer.write(enc, align.ty, align.value, |enc| {
+                if enc.buffered() >= FLUSH_BYTES {
+                    flush(enc);
+                }
+            });
         }
         Ok(())
     }
@@ -642,7 +647,7 @@ fn located_endpoint<'a>(
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), spilling finalized bytes after
-/// each element of a list when `spill` is present.
+/// each element of a list and before each step of a Seq-align's writer when `spill` is present.
 fn encode_archive<E: Encoder>(
     enc: &mut E,
     doc: &ArchiveDoc<'_>,
@@ -650,7 +655,7 @@ fn encode_archive<E: Encoder>(
 ) {
     let mut flush = |enc: &mut E| {
         if let Some(spill) = spill {
-            spill.borrow_mut().after_element(enc);
+            spill.borrow_mut().after_step(enc);
         }
     };
     let written = write_archive_document(enc, &mut flush, &doc.request, &mut &doc.results, &[]);
@@ -664,7 +669,11 @@ fn encode_archive<E: Encoder>(
 #[inline(never)]
 fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> Vec<usize> {
     fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<usize> {
-        encode_archive(&mut enc, doc, None);
+        // The bytes handed on as they go (`Spill`), so that this encoding holds as little as the
+        // first.
+        let mut sink = std::io::sink();
+        let spill = RefCell::new(Spill::new(&mut sink, 0));
+        encode_archive(&mut enc, doc, Some(&spill));
         enc.piece_sizes()
     }
     let mut bytes = Vec::new();
@@ -773,12 +782,20 @@ fn write_archive_posting(
     }
 }
 
+/// The archive `doc` written through `enc` (`Traced` with its post function) and handed to
+/// `writer` as it goes (`Spill` with no lag: `Traced` hands on what NCBI's buffer wrote, and the
+/// posts after those bytes); on an error of the encoder, the bytes handed on before it stay
+/// written.
 fn write_traced_archive<E: Encoder>(
     mut enc: E,
     doc: &ArchiveDoc<'_>,
     writer: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    encode_archive(&mut enc, doc, None);
+    let spill = RefCell::new(Spill::new(&mut *writer, 0));
+    encode_archive(&mut enc, doc, Some(&spill));
+    if let (_, _, Some(error)) = spill.into_inner().into_parts() {
+        return Err(error.into());
+    }
     if let Some(error) = enc.error() {
         return Err(unwritable_archive(error));
     }

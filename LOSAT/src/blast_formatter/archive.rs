@@ -406,10 +406,14 @@ impl<'o> Output<'o> {
             diag,
             |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
             || {
+                // The second encoding hands its bytes on as it goes (`Spill`), so that it holds
+                // as little as the first.
+                let mut sink = std::io::sink();
+                let spill = RefCell::new(Spill::new(&mut sink, 0));
                 let document = ArchiveDocument {
                     desc,
                     aligns,
-                    spill: None,
+                    spill: Some(&spill),
                 };
                 document_pieces(format, &document)
             },
@@ -818,7 +822,7 @@ pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
 /// the query's Seq-aligns as read, cut by `prune_seqalign`; `spill` takes the encoder's final
-/// bytes after each Seq-align (`Spill`).
+/// bytes before each step of the writer (`Spill`), inside a Seq-align as between two.
 struct ArchiveDocument<'d> {
     desc: AnnotDesc<'d>,
     aligns: &'d [V<'d>],
@@ -836,20 +840,23 @@ impl SeqAnnotDocument for ArchiveDocument<'_> {
         let mut writer = ValueWriter::new();
         for align in self.aligns {
             enc.element();
-            writer.write(enc, align.ty, align.value);
-            if let Some(spill) = self.spill {
-                spill.borrow_mut().after_element(enc);
-            }
+            writer.write(enc, align.ty, align.value, |enc| {
+                if let Some(spill) = self.spill {
+                    spill.borrow_mut().after_step(enc);
+                }
+            });
         }
     }
 }
 
-/// The bytes that a Seq-annot's encoder has made final, handed on after a Seq-align once it holds
-/// `FLUSH_BYTES` of them (`Encoder::flush_to`), so that a Seq-annot of any size is written with
-/// little memory, as NCBI's object stream writes through its buffer. The ASN.1 text and binary
-/// formats keep the last `SPILL_LAG` bytes back (`lag`): a Seq-annot that their plain encoder
-/// stops on is written again through `Traced` behind the `written` bytes (`write_streamed`), and
-/// NCBI's buffer (4096 bytes) had written more than those when it posted the first replaced byte.
+/// The bytes that a Seq-annot's encoder has made final, handed on before a step of its writer once
+/// it holds `FLUSH_BYTES` of them (`Encoder::flush_to`), so that a Seq-annot of any size, and a
+/// Seq-align nested to any depth, is written with little memory, as NCBI's object stream writes
+/// through its buffer. The ASN.1 text and binary formats keep the last `SPILL_LAG` bytes back
+/// (`lag`), and more where NCBI's buffer grew larger (`Encoder::ncbi_buffer_capacity`: its
+/// indentation at a deep nest): a Seq-annot that their plain encoder stops on is written again
+/// through `Traced` behind the `written` bytes (`write_streamed`), and NCBI's buffer had written
+/// more than those when it posted the first replaced byte (it never holds more than its capacity).
 pub(super) struct Spill<'w> {
     out: &'w mut dyn Write,
     lag: usize,
@@ -879,10 +886,10 @@ impl<'w> Spill<'w> {
         (self.held, self.written, self.error)
     }
 
-    /// After an element of a long list: the encoder's final bytes handed on, once it
-    /// holds `FLUSH_BYTES` and has met no error.
-    pub(super) fn after_element<E: Encoder>(&mut self, enc: &mut E) {
-        if self.error.is_some() || enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
+    /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
+    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error.
+    pub(super) fn after_step<E: Encoder>(&mut self, enc: &mut E) {
+        if enc.buffered() < FLUSH_BYTES || self.error.is_some() || enc.error().is_some() {
             return;
         }
         let handed = if self.lag == 0 {
@@ -894,8 +901,9 @@ impl<'w> Spill<'w> {
             self.written += counted.bytes;
             handed
         } else {
+            let lag = self.lag.max(enc.ncbi_buffer_capacity());
             enc.flush_to(&mut self.held, false).and_then(|()| {
-                let count = self.held.len().saturating_sub(self.lag);
+                let count = self.held.len().saturating_sub(lag);
                 self.out.write_all(&self.held[..count])?;
                 self.held.drain(..count);
                 self.written += count;
@@ -923,6 +931,24 @@ impl Write for Counted<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// The output of a `Spill` as a writer, for the bytes written after the `Spill`'s steps (the end
+/// of a document); its first error comes first.
+struct SpillTail<'s, 'w>(&'s RefCell<Spill<'w>>);
+
+impl Write for SpillTail<'_, '_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let mut spill = self.0.borrow_mut();
+        if let Some(error) = spill.error.take() {
+            return Err(error);
+        }
+        spill.out.write(data)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.borrow_mut().out.flush()
     }
 }
 
@@ -1004,16 +1030,32 @@ fn write_streamed(
             Ok(())
         }
         Err(SerialError::NonVisibleChar(byte)) => {
-            let document = ArchiveDocument {
-                desc,
-                aligns,
-                spill: None,
-            };
             let mut skip = SkipWriter {
                 inner: out,
                 skip: written,
             };
-            write_document_posting(format, byte, &document, None, buf, &mut skip, diagnostics)
+            // The second encoding hands its bytes on as it goes too (`Spill` with no lag:
+            // `Traced` hands on what NCBI's buffer wrote), and its end through the same `Spill`.
+            let spill = RefCell::new(Spill::new(&mut skip, 0));
+            let document = ArchiveDocument {
+                desc,
+                aligns,
+                spill: Some(&spill),
+            };
+            let posted = write_document_posting(
+                format,
+                byte,
+                &document,
+                None,
+                buf,
+                &mut SpillTail(&spill),
+                diagnostics,
+            );
+            let error = spill.borrow_mut().error.take();
+            match error {
+                Some(error) => Err(error.into()),
+                None => posted,
+            }
         }
         Err(error @ SerialError::JsonDouble(_)) => {
             let document = ArchiveDocument {

@@ -21,6 +21,9 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
+/// `KInitialBufferSize`: the bytes that NCBI's buffer holds at first.
+pub(crate) const INITIAL_CAPACITY: usize = 4096;
+
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
@@ -47,6 +50,23 @@ impl Stream {
             Stream::Xml => 1,
             Stream::AsnBinary | Stream::Json => 0,
         }
+    }
+
+    /// The most bytes that the stream's buffer holds when no put of its writer (`Skip`,
+    /// `Reserve`) was larger than `largest` bytes: the buffer grows only for a put that does not
+    /// fit after a flush, which leaves at most the back limit, and then by doubling until it fits.
+    /// The ASN.1 text and XML streams' largest put is their deepest indentation (`PutIndent`, one
+    /// `Skip`), which grows the buffer past 4096 bytes from about 2,000 levels of nest on; their
+    /// other puts are smaller than 1024 bytes (a longer string goes through `Write`, which does not
+    /// grow the buffer).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:921-948
+    pub(crate) fn capacity_bound(self, largest: usize) -> usize {
+        let mut capacity = INITIAL_CAPACITY;
+        while capacity < self.back_limit() + largest {
+            capacity *= 2;
+        }
+        capacity
     }
 
     /// Whether the stream writes `#` for the byte `byte` of a VisibleString and posts it
@@ -152,7 +172,7 @@ impl OutBuffer {
     pub(super) fn new(stream: Stream) -> Self {
         Self {
             stream,
-            capacity: 4096,
+            capacity: INITIAL_CAPACITY,
             used: 0,
             written: 0,
             pieces: Vec::new(),

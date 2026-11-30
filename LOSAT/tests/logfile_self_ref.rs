@@ -749,7 +749,17 @@ fn tools_refuse_self_referencing_logfile() {
         ),
         (
             "convert2blastmask -in",
-            vec!["convert2blastmask", "-in", "in.fa", "-logfile", "in.fa"],
+            vec![
+                "convert2blastmask",
+                "-in",
+                "in.fa",
+                "-masking_algorithm",
+                "dust",
+                "-masking_options",
+                "default",
+                "-logfile",
+                "in.fa",
+            ],
             (&fa, &fa_snap),
         ),
         (

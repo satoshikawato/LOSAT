@@ -1137,7 +1137,10 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
     // The discovery options exclude `-db`, which then takes no default.
     assert_eq!(db(&["-recursive"]), None);
     assert_eq!(db(&["-db", "x"]), None);
-    let dir = std::env::temp_dir().join(format!("losat-args-accepted-{}", std::process::id()));
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-args-accepted-{}",
+        crate::utils::test_dir::process_id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("x.bgl");
     let words: Vec<OsString> = vec![

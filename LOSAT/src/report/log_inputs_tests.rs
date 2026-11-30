@@ -67,29 +67,30 @@ fn collects_search_and_tool_inputs() {
         std::fs::write(f, b"x").unwrap();
     }
 
-    let words: Vec<OsString> = vec![
-        "-query".into(),
-        q.as_os_str().to_os_string(),
-        "-in_pssm".into(),
-        pssm.as_os_str().to_os_string(),
-        "-in_msa".into(),
-        msa.as_os_str().to_os_string(),
-        "-gilist".into(),
-        gi.as_os_str().to_os_string(),
-        "-seqidlist".into(),
-        seqid.as_os_str().to_os_string(),
-        "-taxidlist".into(),
-        taxid.as_os_str().to_os_string(),
-        "-import_search_strategy".into(),
-        strat.as_os_str().to_os_string(),
-    ];
-    let start = ApplicationStart::of_process("psiblast", &words);
-    for f in search_files {
-        assert!(
-            check_disk_logfile("psiblast", &words, &start, Some(f.as_os_str())).is_err(),
-            "expected refusal for {}",
-            f.display()
-        );
+    // Three command lines that psiblast's reader accepts: `-query`, `-in_pssm` and `-in_msa`
+    // exclude each other, as the id lists do (an input of a command line that the reader ends is
+    // the run's log, line WQA D40).
+    for pairs in [
+        &[
+            ("-query", &q),
+            ("-gilist", &gi),
+            ("-import_search_strategy", &strat),
+        ][..],
+        &[("-in_pssm", &pssm), ("-seqidlist", &seqid)],
+        &[("-in_msa", &msa), ("-taxidlist", &taxid)],
+    ] {
+        let words: Vec<OsString> = pairs
+            .iter()
+            .flat_map(|(option, f)| [OsString::from(option), f.as_os_str().to_os_string()])
+            .collect();
+        let start = ApplicationStart::of_process("psiblast", &words);
+        for (_, f) in pairs {
+            assert!(
+                check_disk_logfile("psiblast", &words, &start, Some(f.as_os_str())).is_err(),
+                "expected refusal for {}",
+                f.display()
+            );
+        }
     }
 
     // windowmasker -ustat / -in / -ids / -exclude_ids
@@ -135,8 +136,11 @@ fn collects_search_and_tool_inputs() {
     let mk_words: Vec<OsString> = vec![
         "-in".into(),
         mk_in.into(),
+        "-dbtype".into(),
+        "nucl".into(),
         "-mask_data".into(),
         mk_mask.into(),
+        "-parse_seqids".into(),
         "-taxid_map".into(),
         mk_tm.as_os_str().to_os_string(),
     ];
@@ -829,23 +833,29 @@ fn tools_refuse_the_database_files_that_they_read() {
         let argv = words(&nucl, &["-db"], discovery);
         assert_allowed("blastdbcmd", &argv, &sequences);
     }
-    // blastdb_aliastool opens `-db` and `-dblist` as `-dbtype` says, a protein database without
-    // it, and `-seqid_db` as `-seqid_dbtype` says, a protein then a nucleotide one without it.
+    // blastdb_aliastool opens `-db` (with the list that it requires) and `-dblist` as `-dbtype`
+    // says, `-db` a protein database without it (`-dblist` requires `-dbtype`), and `-seqid_db` as
+    // `-seqid_dbtype` says, a protein then a nucleotide one without it.
     let aliastool = |db_option: &str, db: &std::path::Path, after: &[&str]| -> Vec<OsString> {
         let mut argv: Vec<OsString> = vec![db_option.into(), db.as_os_str().to_os_string()];
         argv.extend(after.iter().map(OsString::from));
         argv
     };
     let out = ["-out", "made", "-title", "t"];
-    let untyped = aliastool("-dblist", &nucl, &out);
+    let listed = [&out[..], &["-gilist", "gis.txt"]].concat();
+    let untyped = aliastool("-db", &nucl, &listed);
     assert_allowed("blastdb_aliastool", &untyped, &["m.nal", "v.nin"]);
     assert_refused(
         "blastdb_aliastool",
-        &aliastool("-dblist", &prot, &out),
+        &aliastool("-db", &prot, &listed),
         &["w.pin"],
     );
     let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
     assert_refused("blastdb_aliastool", &typed, &["m.nal", "v.nin"]);
+    let prot_typed = aliastool("-dblist", &prot, &[&out[..], &["-dbtype", "prot"]].concat());
+    assert_refused("blastdb_aliastool", &prot_typed, &["w.pin"]);
+    let mistyped = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "prot"]].concat());
+    assert_allowed("blastdb_aliastool", &mistyped, &["m.nal", "v.nin"]);
     let seqid = |db: &std::path::Path, dbtype: &[&str]| {
         aliastool(
             "-seqid_db",

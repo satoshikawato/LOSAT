@@ -1891,7 +1891,10 @@ Rebuilding less:
   sequences, five volumes) with a 133 MB buffer of the largest volume while it is checked. The arrays are checked as
   before when the volume is opened (ascending offsets, the protein sentinel bytes, the nucleotide ambiguity offsets
   inside their sequence's data, the arrays inside the file), in one pass that reads 1 MiB at a time, with the same
-  errors in the same order. The checks of every title that the block search of `LOSAT_X_BPQBLOCK` runs before it
+  errors in the same order. Since line RG item T8k (2026-12-01) neither form checks at the open that the arrays lie
+  inside the file, as NCBI's constructor reads none of them: an entry past NCBI's mapping of the file is refused where
+  it is read (`IndexFile::entries_at`), alike in both forms. The checks of every title that the block search of
+  `LOSAT_X_BPQBLOCK` runs before it
   starts (and, until 2026-11-03, the report streaming of `LOSAT_X_RPTSTREAM` of blastn) read the headers in ranges of
   1,024 sequences (one read of the index file and one read of the header file per MiB, `SeqDb::visit_deflines`) instead
   of two reads per sequence (blastn's check also read the ambiguity data of every sequence in such ranges until

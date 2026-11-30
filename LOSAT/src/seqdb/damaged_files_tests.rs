@@ -317,9 +317,18 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
             SeqType::Nucleotide => {}
         }
     }
-    // The header ranges that the searches visit before they report.
+    // The header ranges that the searches visit before they report. A damaged count opens up to
+    // 2^31 - 1 sequences whose offsets lie past the mapping (NCBI's constructor reads none of
+    // them, line RG item T8k): the first `MAX_BLOCKS` ranges are taken without the list of all.
     for max_seqs in [2, 1024] {
-        for range in db.header_ranges(max_seqs).into_iter().take(MAX_BLOCKS) {
+        let ranges = if db.x_header_range_count(max_seqs) <= MAX_BLOCKS {
+            db.header_ranges(max_seqs)
+        } else {
+            (0..MAX_BLOCKS)
+                .map(|index| db.x_header_range(max_seqs, index))
+                .collect()
+        };
+        for range in ranges {
             db.visit_deflines(range, |_, result| {
                 tally.check(result);
                 true
@@ -789,6 +798,204 @@ fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader(
                 }
             }
             length_at += 4 + len as usize;
+        }
+    }
+}
+
+/// A copy of the volume `stem` (`HEADER_FIXTURES`) in a new directory whose index file has its
+/// title padded with NULs so that `inside` bytes of its offset arrays lie inside its first 4 KiB
+/// page, cut at 4096 (the other entries past the page), and its count of sequences set to
+/// `count` (`None`: as built); the directory, the index file and its count of sequences.
+fn index_with_arrays_at_the_page_end(
+    stem: &str,
+    ext: &str,
+    title_at: usize,
+    strings: usize,
+    inside: usize,
+    count: Option<u32>,
+) -> (TempDir, PathBuf, u32) {
+    let dir = TempDir::unique("damaged-indexarrays");
+    copy_fixtures(&dir, &fixture_dir(), &[stem]);
+    let index = dir.join(format!("{stem}.{ext}"));
+    let bytes = std::fs::read(&index).unwrap();
+    let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    let title_end = title_at + 4 + word(title_at) as usize;
+    let mut count_at = title_at;
+    for _ in 0..strings {
+        count_at += 4 + word(count_at) as usize;
+    }
+    // After the count: the total length (8 bytes) and the longest length.
+    let pad = 4096 - inside - (count_at + 16);
+    let mut padded = bytes[..title_at].to_vec();
+    padded.extend((word(title_at) + pad as u32).to_be_bytes());
+    padded.extend(&bytes[title_at + 4..title_end]);
+    padded.extend(vec![0u8; pad]);
+    padded.extend(&bytes[title_end..]);
+    padded.truncate(4096);
+    let count_at = count_at + pad;
+    if let Some(count) = count {
+        padded[count_at..count_at + 4].copy_from_slice(&count.to_be_bytes());
+    }
+    let count = u32::from_be_bytes(padded[count_at..count_at + 4].try_into().unwrap());
+    std::fs::write(&index, padded).unwrap();
+    (dir, index, count)
+}
+
+/// The refusal of `entries` offsets read at `at` of the index file `index` of one page whose
+/// arrays pass it (`IndexFile::entries_at`).
+fn arrays_past_the_page(index: &Path, entries: u64, at: u64) -> String {
+    format!(
+        "{}: unsupported database: the index file ends inside its offset arrays ({} bytes \
+         wanted at offset {at}, the file has 4096 bytes) and NCBI BLAST+'s mapping of it ends at \
+         4096: NCBI reads memory past its mapping there, whose bytes, or whether NCBI faults, \
+         depend on its memory map",
+        index.display(),
+        4 * entries
+    )
+}
+
+/// An index file whose header ends at the end of its one page and whose offset arrays lie past
+/// it (line RG item T8k): NCBI's constructor computes where the arrays start and reads none of
+/// them (NCBI BLAST+ 2.17.0: with 0 sequences every program completes, `blastdbcmd -info` with
+/// "0 sequences; 0 total residues"; with 2, `blastdbcmd -info` and `-list` and
+/// `blastdb_aliastool` complete and the readers of a sequence fault or not from run to run).
+/// Every reader of LOSAT's opens the volume with the count of its header, and an entry of the
+/// arrays is refused where it is read, alike with the arrays held and read from the file.
+#[test]
+fn an_index_whose_arrays_lie_past_its_page_opens_and_refuses_them_where_read() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        for count in [Some(0), None] {
+            let (dir, index, count) =
+                index_with_arrays_at_the_page_end(stem, ext, title_at, strings, 0, count);
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                assert!(result.is_ok(), "{stem} {count} {reader}: {result:?}");
+            }
+            let search = SearchPath::new(&dir, None, None);
+            let db = SeqDb::open_in(stem.as_bytes(), seqtype, &search).unwrap();
+            assert_eq!(db.num_seqs(), count, "{stem}");
+            if count == 0 {
+                // The header's total length stays as built (NCBI's `blastdbcmd -info` prints it).
+                let built = SearchPath::new(&fixture_dir(), None, None);
+                let built = SeqDb::open_in(stem.as_bytes(), seqtype, &built).unwrap();
+                assert_eq!(db.total_length(), built.total_length(), "{stem}");
+                continue;
+            }
+            let base = dir.join(stem);
+            let arrays = |at: u64| arrays_past_the_page(&index, 2, at);
+            let seq_at = 4096 + 4 * (u64::from(count) + 1);
+            for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+                let volume = Volume::open_as(&base, seqtype, mode).unwrap();
+                let file = volume.index();
+                let case = format!("{stem} {count} {mode:?}");
+                assert_eq!(
+                    file.header_range(0).unwrap_err().to_string(),
+                    arrays(4096),
+                    "{case}"
+                );
+                let sequence = match seqtype {
+                    SeqType::Protein => arrays(seq_at),
+                    SeqType::Nucleotide => arrays_past_the_page(&index, 1, seq_at),
+                };
+                assert_eq!(
+                    file.sequence_range(0).unwrap_err().to_string(),
+                    sequence,
+                    "{case}"
+                );
+                assert_eq!(
+                    volume.read_block(0, count, 0, 0).unwrap_err().to_string(),
+                    arrays_past_the_page(&index, u64::from(count) + 1, seq_at),
+                    "{case}"
+                );
+            }
+            assert_eq!(
+                db.deflines(0).unwrap_err().to_string(),
+                arrays(4096),
+                "{stem}"
+            );
+            let error = db.read_sequence(0).unwrap_err();
+            assert!(
+                matches!(error, SeqDbError::Unsupported { .. }),
+                "{stem}: {error:?}"
+            );
+        }
+    }
+}
+
+/// An index file of one page whose last offset alone lies past it (line RG item T8k): for a
+/// nucleotide the ambiguity start after the last sequence, which NCBI never reads (NCBI BLAST+
+/// 2.17.0 completes every program on such a database as on the intact one), for a protein the end
+/// of the last sequence, which every reader of the sequence reads (SIGSEGV in every run). LOSAT
+/// reads every sequence and header of the nucleotide as from the intact volume, and of the
+/// protein all but the last sequence, which is refused; alike with the arrays held and read.
+#[test]
+fn an_index_whose_last_offset_alone_lies_past_its_page_reads_what_ncbi_reads() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let intact = TempDir::unique("damaged-indexintact");
+        copy_fixtures(&intact, &fixture_dir(), &[stem]);
+        let len = std::fs::metadata(intact.join(format!("{stem}.{ext}")))
+            .unwrap()
+            .len();
+        let arrays_len = {
+            let probe = Volume::open_as(&intact.join(stem), seqtype, XDbIdxRead::On).unwrap();
+            let entries = u64::from(probe.num_oids()) + 1;
+            entries * 4 * if seqtype == SeqType::Protein { 2 } else { 3 }
+        };
+        assert!(arrays_len < len);
+        let (dir, index, count) = index_with_arrays_at_the_page_end(
+            stem,
+            ext,
+            title_at,
+            strings,
+            arrays_len as usize - 4,
+            None,
+        );
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            assert!(result.is_ok(), "{stem} {reader}: {result:?}");
+        }
+        for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+            let want = Volume::open_as(&intact.join(stem), seqtype, mode).unwrap();
+            let got = Volume::open_as(&dir.join(stem), seqtype, mode).unwrap();
+            let case = format!("{stem} {mode:?}");
+            for oid in 0..count {
+                assert_eq!(
+                    got.index().header_range(oid).unwrap(),
+                    want.index().header_range(oid).unwrap(),
+                    "{case} {oid}"
+                );
+                let last = oid + 1 == count;
+                match seqtype {
+                    SeqType::Nucleotide => assert_eq!(
+                        got.nucleotide_iupac(oid, oid).unwrap(),
+                        want.nucleotide_iupac(oid, oid).unwrap(),
+                        "{case} {oid}"
+                    ),
+                    SeqType::Protein if last => assert_eq!(
+                        got.index().sequence_range(oid).unwrap_err().to_string(),
+                        arrays_past_the_page(&index, 2, 4092),
+                        "{case}"
+                    ),
+                    SeqType::Protein => {
+                        let block = got.read_block(oid, oid + 1, oid, oid).unwrap();
+                        let intact_block = want.read_block(oid, oid + 1, oid, oid).unwrap();
+                        assert_eq!(block.protein(0), intact_block.protein(0), "{case} {oid}");
+                    }
+                }
+            }
+            if seqtype == SeqType::Nucleotide {
+                let block = got.read_block(0, count, 0, 0).unwrap();
+                let intact_block = want.read_block(0, count, 0, 0).unwrap();
+                for i in 0..count as usize {
+                    assert_eq!(
+                        block.nucleotide_iupac(i).unwrap(),
+                        intact_block.nucleotide_iupac(i).unwrap(),
+                        "{case} block {i}"
+                    );
+                }
+            }
         }
     }
 }

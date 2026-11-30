@@ -3185,11 +3185,11 @@ databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablas
 
 ### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
 
-Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 11, blastn 3, blastx 3, tblastn 3, tblastx 2: 17 `ncbi`
-rows frozen from NCBI BLAST+ 2.17.0, 5 `losat-rejection` rows of outfmt 6). The `f_*` files hold 24 KB: queries
-`f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and seven databases built from the
-subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`
-protein), all with `-parse_deflines`.
+Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 8, tblastn 8, tblastx 2: 45 `ncbi`
+rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 33 KB: queries
+`f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and eight databases built from the
+subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`,
+`f_sm_r4nrel` protein), all with `-parse_deflines`.
 
 - F2 (`bp.ge`, `bp.dg`, `bn.ge`: refusals; `bp.g2`: NCBI's bytes): a query `gb||LOCUSY` (`dbj||LOCUSY`) beside the
   `-subject` `emb||LOCUSY` (`gb||LOCUSY`), which NCBI's scope finds by the name alone and shows as the query; two
@@ -3203,9 +3203,20 @@ protein), all with `-parse_deflines`.
   TBLASTN and TBLASTX files from the translated probe `x2/x71w/fix1/tr/fx` (the same layout in each program's
   units); BLASTN `f_nq_r2rev_lc.fa` / `f_ns_r2rev.fa` (`ref|NM_000001|` / `ref|NM_000001.1|`, 340 and 450 nt) made by
   `x2/x71w/fix1/rows/mk_bn.py` (seed 20261130).
-- `bx.r2rev.sub`, `tn.r2rev.sub` (refusals): the query `ref|NP_000001|` beside the `-subject` `ref|NP_000001.1|`, where
-  NCBI's BLASTX and TBLASTN stop with the C++ exception "Segment lengths in std-seg alignment are inconsistent with
-  sequence types" (rc 255; probe `x2/x71w/fix1/tests_probe`).
+- `bx.r2rev.sub`, `tn.r2rev.sub` (fix round 2: `ncbi` rows, rc 255 and rc 0): the query `ref|NP_000001|` beside the
+  `-subject` `ref|NP_000001.1|`, where NCBI's BLASTX and TBLASTN stop with the C++ exception "Segment lengths in
+  std-seg alignment are inconsistent with sequence types" (rc 255) where they make the pair's Seq-align (outfmt 0: the
+  prolog only; outfmt 6: nothing), and run without an HSP (`.noh`, `-evalue 1e-200`).
 - How they were made: `x2/x71w/fix1/rows/build.sh` (official NCBI 2.17.0 `makeblastdb -parse_seqids
   -blastdb_version 4`, one run per oracle lock; logs `*.mklog`), rows by `add_rows.py`, frozen one row per lock
   (`freeze.sh`).
+- Fix round 2 (review 2's D1 and D2; `x2/x71w/fix2/rows/add_rows.py`, frozen by `freeze.sh` one row per lock):
+  D1 `bp.r4nrel.{db.seg,sub.lc}.f1-4`, `bp.v3rel.sub.lc.f1-4` (`f_q_v3rel_lc.fa` / `f_s_v3rel.fa`, `sp||NAMEA_HUMAN`
+  beside `tr|A0A001.1|NAMEA_HUMAN`), `bp.sm.r4nrel.f2/f4` (`f_sm_r4nrel`: `makeblastdb -parse_seqids -mask_data
+  -blastdb_version 4` of review 1's `ss_R4nrel.fa` and its segmasker mask; query `f_q_sm_r4nrel.fa`) and
+  `bn.r2revb.sub.lc.f1/f3` (`f_nq_r2rev_b.fa` / `f_ns_r2rev_b.fa`, review 2's `fxbn` R2rev): outfmt 1-4 place a mask
+  at the first row whose id Matches the mask's and whose range meets it. D2 (`bx`, `tn`): `r2rev.sub.f0/f6` (rc 255),
+  `r2rev.sub.noh.f0`, `mq.b1.f0` (`f_q_<program>_mq_ab.fa`: `lcl|other` then `ref|NP_000001|`, `BATCH_SIZE=1`: the
+  first batch's report, then the stop), `c5pir.sub.f0` (`f_q_<program>_c5pir.fa` / `f_s_<program>_c5pir.fa`:
+  `pir|ABCD|` beside `gb||ABCD`, rc 0) and `c1qmulti.sub.f6` (`f_q_<program>_c1qmulti.fa`: `gb|AB000002.1|ref|NP_000001|`
+  beside `ref|NP_000001.1|`, rc 0); files of review 2's `fxtr` and fix round 2's probe `mq`.

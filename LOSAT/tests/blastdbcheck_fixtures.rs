@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod thread_freeze_support;
+
 /// Rows where LOSAT must refuse (exit status 1, standard error starting `Error: ` and containing
 /// `not supported by LOSAT`) because NCBI's result is a crash or an endless loop that LOSAT does
 /// not reproduce: a sequence file of no bytes, an empty `.rps` profile file, a cut string ISAM, a
@@ -1916,12 +1918,11 @@ fn losat_status(got: &(Vec<u8>, Vec<u8>, i32)) -> (i32, usize) {
     (got.2, got.0.iter().filter(|&&byte| byte == b'\n').count())
 }
 
-/// The CPUs that this test may run on (`available_parallelism`: its affinity and cgroup quota).
-/// LOSAT, like NCBI, caps `-num_threads` at the host's online CPUs (LOSAT's own count, which
-/// falls back to this one), which are never fewer than these, so a row of NCBI's results at no
-/// more threads than these runs as NCBI ran it (uncapped); a test skips a row at more threads.
+/// The CPUs that this test may run on (`thread_freeze_support::usable_cpus`): a row of NCBI's
+/// results at no more threads than these runs as NCBI ran it (uncapped); a test skips a row at
+/// more threads.
 fn usable_cpus() -> i64 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as i64)
+    i64::try_from(thread_freeze_support::usable_cpus()).unwrap_or(i64::MAX)
 }
 
 /// The guard of a test of rows at 1, 2 and 4 threads (`threads`: each row's), of which `ran`

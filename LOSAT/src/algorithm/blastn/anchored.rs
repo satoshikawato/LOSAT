@@ -75,7 +75,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:304-305
         // The letters of the query's Bioseq at record positions (`QueryRecord::letters`, from
         // position 0), whose `CSeqVector` stops at the record's end.
@@ -92,7 +92,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let end = (to as usize + 1 - shift).min(self.subjects.len(s_idx));

@@ -94,11 +94,11 @@ impl ReportSequences for AnchoredSequences<'_> {
         false
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.queries[q_idx], from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         record_letters(&self.subjects[s_idx as usize], from, to, out);
     }
 

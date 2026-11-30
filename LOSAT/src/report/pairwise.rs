@@ -6,7 +6,7 @@
 
 use super::html_ids::HtmlHeading;
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
-use super::serial::asn_text::itoa_i32;
+use super::serial::asn_text::itoa_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
@@ -2331,7 +2331,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 [&padded[0], &padded[1]]
             }
         };
-        let mut prev_stop = [0i32; 2];
+        let mut prev_stop = [0i64; 2];
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             let line = aln_start..(aln_start + line_length).min(aln_len);
             let cur_range = (aln_start as i64, line.end as i64 - 1);
@@ -2351,7 +2351,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                         )?;
                     }
                 }
-                let (start, end) = (left.wrapping_add(1) as i32, right.wrapping_add(1) as i32);
+                let (start, end) = (left.wrapping_add(1) as i64, right.wrapping_add(1) as i64);
                 write_sequence_row(
                     writer,
                     label,
@@ -2455,15 +2455,15 @@ fn write_feature_row<W: Write, D: RowDecoration>(
 fn write_sequence_row<W: Write>(
     writer: &mut W,
     label: &str,
-    start: i32,
-    end: i32,
+    start: i64,
+    end: i64,
     j: usize,
-    prev_stop: i32,
+    prev_stop: i64,
     width: usize,
     write_letters: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> io::Result<()> {
     let empty = (j > 0 && end == prev_stop) || (j == 0 && start == 1 && end == 1);
-    let (mut start_text, mut end_text) = (itoa_i32(start), itoa_i32(end));
+    let (mut start_text, mut end_text) = (itoa_i64(start), itoa_i64(end));
     let (start_text, end_text): (&[u8], &[u8]) = if empty {
         (b"", b"")
     } else {

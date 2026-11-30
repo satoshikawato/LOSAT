@@ -1258,12 +1258,12 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         )
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         debug_assert_eq!(q_idx, self.query_idx);
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache

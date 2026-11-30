@@ -1337,7 +1337,7 @@ impl Mix {
     /// has a row index here (`fill_unaligned_regions` stops at one without).
     fn create_denseg(&self) -> Result<Denseg, MixError> {
         let numrows = self.rows.len();
-        let mut starts = vec![-1i32; numrows * self.segments.len()];
+        let mut starts = vec![-1i64; numrows * self.segments.len()];
         let mut lens = Vec::with_capacity(self.segments.len());
         let mut row_empty = vec![true; numrows];
         for (numseg, &seg) in self.segments.iter().enumerate() {
@@ -1345,7 +1345,7 @@ impl Mix {
             for &(row, start) in self.segs[seg].start_its.values() {
                 let row_idx = usize::try_from(self.seqs[row].row_idx)
                     .map_err(|_| MixError::Internal("a segment's row has no row index"))?;
-                starts[numseg * numrows + row_idx] = start as i32;
+                starts[numseg * numrows + row_idx] = i64::from(start);
                 row_empty[row_idx] = false;
             }
         }

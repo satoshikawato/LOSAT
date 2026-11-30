@@ -60,7 +60,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
             crate::report::row_letters::QueryLetters::new(self.queries[q_idx].seq(), None),
             self.query_placements.offset(q_idx),
@@ -70,7 +70,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
         let length = self.subject_letters.length(s_idx);

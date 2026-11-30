@@ -50,7 +50,7 @@ struct Probe {
 }
 
 impl Sequences for Probe {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         let letters = match seq {
             SeqKey::Query => self.query,
             SeqKey::Subject(index) => self.subjects[index as usize].0,

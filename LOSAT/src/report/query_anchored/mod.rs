@@ -322,7 +322,7 @@ pub(crate) enum AddFlags {
 pub(crate) struct Denseg {
     ids: Vec<SeqKey>,
     lens: Vec<u32>,
-    starts: Vec<i32>,
+    starts: Vec<SubjectPos>,
     plus: Vec<bool>,
     widths: Vec<u32>,
 }
@@ -356,7 +356,7 @@ pub(crate) struct HspAlnVec {
 /// as pairs, and `GetSeqAlnRange`.
 #[derive(Default)]
 struct HspRow {
-    screens: Vec<(u32, u32)>,
+    screens: Vec<(u64, u64)>,
     range: (i64, i64),
 }
 
@@ -487,7 +487,7 @@ impl HspAlnVec {
         line: usize,
         from: i64,
         to: i64,
-    ) -> io::Result<Option<(u32, u32)>> {
+    ) -> io::Result<Option<(u64, u64)>> {
         let data = &self.rows[row];
         let (row_from, row_to) = data.range;
         if !(from <= row_to && row_from <= to) {
@@ -522,10 +522,7 @@ impl Denseg {
         self.lens.clear();
         self.lens.extend(lens);
         self.starts.clear();
-        // RG-D2 ls P1: the `CAlnMap` of this Dense-seg still holds NCBI's `int` starts; every
-        // start is below 2^31 while D4 refuses longer subjects. Its widening to `SubjectPos`
-        // (aln_vec.rs, aln_mix.rs) is the next step of P1.
-        self.starts.extend(starts.iter().map(|&start| start as i32));
+        self.starts.extend_from_slice(starts);
         self.widths.clear();
         if widths != [1, 1] {
             self.widths.extend(widths);
@@ -595,7 +592,7 @@ pub(crate) trait Sequences {
     /// report reads them (the IUPAC letters of the Bioseq's sequence vector, upper case,
     /// `CAlnVec::x_GetSeqVector`): residues of a protein, nucleotides of a nucleotide sequence,
     /// which `aln_vec::AlnMap::seq_string` reverse-complements or translates for a row.
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>);
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>);
 
     /// The genetic code of a translated row (`CAlnVec::SetGenCode`, showalign.cpp:2100-2101): the
     /// query's `m_MasterGeneticCode` for row 0 (`master`), the database's `m_SlaveGeneticCode` for
@@ -633,8 +630,8 @@ pub(crate) type Mask = (u32, u32, i8);
 pub(crate) trait ReportSequences: Sync {
     /// Whether subject `s_idx` is query `q_idx`'s own Bioseq (`Hsps::set_query_bioseq`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>);
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>);
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
@@ -659,7 +656,7 @@ pub(crate) struct OfQuery<'a> {
 }
 
 impl Sequences for OfQuery<'_> {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
@@ -720,8 +717,8 @@ pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out:
 pub(crate) fn query_record_letters(
     letters: crate::report::row_letters::QueryLetters<'_>,
     shift: usize,
-    from: u32,
-    to: u32,
+    from: u64,
+    to: u64,
     out: &mut Vec<u8>,
 ) {
     for position in from as usize - shift..=to as usize - shift {
@@ -1265,6 +1262,7 @@ fn fill_loc_list(
     let mut list = Vec::new();
     for &(from, to, frame) in masks {
         for row in 0..map.num_rows() {
+            let (from, to) = (u64::from(from), u64::from(to));
             if own(map.seq_key(row)) && map.seq_start(row) <= to && from <= map.seq_stop(row) {
                 let (first, last) = if map.is_positive_strand(row) {
                     (from, to)
@@ -1621,7 +1619,7 @@ fn display_rows<W: Write + ?Sized>(
     sequences: &dyn Sequences,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop() as i32);
-    let mut prev_stop = vec![0i32; map.num_rows()];
+    let mut prev_stop = vec![0i64; map.num_rows()];
     let mut out = Vec::new();
     let mut j = 0i64;
     while j <= aln_stop {
@@ -1662,7 +1660,7 @@ fn display_row_data_set(
     line_length: usize,
     rows: &mut RowData,
     aln_start: i64,
-    prev_stop: &mut [i32],
+    prev_stop: &mut [i64],
     sequences: &dyn Sequences,
 ) -> io::Result<()> {
     let aln_stop = i64::from(map.aln_stop());
@@ -1676,9 +1674,9 @@ fn display_row_data_set(
         let (from, to) = rows.row_rng[row];
         let has_sequence = cur_range.0 <= to && from <= cur_range.1;
         if has_sequence {
-            let front = |list: &VecDeque<u32>| -> io::Result<i32> {
+            let front = |list: &VecDeque<u64>| -> io::Result<i64> {
                 list.front()
-                    .map(|&value| value.wrapping_add(1) as i32)
+                    .map(|&value| value.wrapping_add(1) as i64)
                     .ok_or_else(|| internal("a row has no coordinates for a line"))
             };
             let end = front(&rows.strings[row].rights)?;
@@ -1735,11 +1733,11 @@ fn display_sequence_line(
     out: &mut Vec<u8>,
     rows: &RowData,
     row: usize,
-    start: i32,
-    end: i32,
+    start: i64,
+    end: i64,
     j: i64,
     actual_line_len: usize,
-    prev_stop: i32,
+    prev_stop: i64,
     html: bool,
 ) {
     add_space(out, rows.max_id_len - rows.labels[row].len() + 2);
@@ -1879,7 +1877,7 @@ fn write_styled(out: &mut Vec<u8>, letters: &[u8], start: i64, spans: &[(i64, i6
 #[derive(Clone, Copy)]
 struct Insert {
     aln_start: i64,
-    seq_start: u32,
+    seq_start: u64,
     insert_len: u32,
 }
 
@@ -1998,7 +1996,7 @@ fn do_fills(
             }
             if is_first_insert || cur_insert_aln_start - prvs_insert_aln_end >= 1 {
                 new_insert.clear();
-                let seq_end = insert.seq_start + insert.insert_len - 1;
+                let seq_end = insert.seq_start + u64::from(insert.insert_len) - 1;
                 map.seq_string(row, insert.seq_start, seq_end, sequences, &mut new_insert)?;
                 prvs_insert_aln_end =
                     adjust_insert(&mut seq, &new_insert, cur_insert_aln_start, aln_start);

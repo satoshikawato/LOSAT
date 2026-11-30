@@ -70,7 +70,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.query_placements.offset(q_idx);
         let letters = query_nomask_sequence(&self.contexts[q_idx]);
         let input = self
@@ -85,7 +85,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let shift = self.subject_placements.offset(s_idx as usize);
         let encoded = &self.subjects[s_idx as usize].aa_seq;
         let letters = encoded

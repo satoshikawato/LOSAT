@@ -3698,7 +3698,11 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// With `held` (the letters of the holders whose records the reports write for subjects,
 /// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
 /// letters (line DBID hr-2: NCBI counts every program's identities but BLASTN's on the letters
-/// of the Bioseq that the scope gives, tabular.cpp:1006-1020 cited above).
+/// of the Bioseq that the scope gives, tabular.cpp:1006-1020 cited above). Those HSPs are then in
+/// the records' coordinates (`shift_hsp_to_records`) and the held letters are whole, while the
+/// queries' letters are the searched ones: a query's letters are read back by the start of its
+/// `-query_loc` interval (the `Placements` with `held`), as the rows read them
+/// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6.reject`).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
@@ -3708,7 +3712,10 @@ fn recount_shown_identities<const PHI: bool>(
     queries: ShownQueries<'_>,
     subjects: ShownSubjects<'_>,
     matrix: ScoringMatrix,
-    (searched_other_letters, held): (bool, Option<&report_prep::HeldLetters>),
+    (searched_other_letters, held): (
+        bool,
+        Option<(&report_prep::HeldLetters, &seq_range::Placements)>,
+    ),
     engine_counts: &mut super::seqalign::EngineCounts,
 ) {
     // EXPERIMENT (LOSAT_X_BPRECOUNTO): the answers of the tests by query and by subject index
@@ -3732,9 +3739,12 @@ fn recount_shown_identities<const PHI: bool>(
                     .map(move |(hsp_index, hsp)| (list_index, hsp_index, hsp))
             })
         {
-            let subject = match held {
-                Some(held) => held.letters(q_idx, hsp.s_idx as usize),
-                None => subjects.letters(hsp.s_idx as usize),
+            let (subject, q_offset) = match held {
+                Some((held, offsets)) => (
+                    held.letters(q_idx, hsp.s_idx as usize),
+                    offsets.offset(hsp.q_idx as usize),
+                ),
+                None => (subjects.letters(hsp.s_idx as usize), 0),
             };
             let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
             else {
@@ -3758,7 +3768,7 @@ fn recount_shown_identities<const PHI: bool>(
             let ops = hsp.gap_info.as_deref().unwrap_or(&implicit);
             let mut query_row = String::new();
             let mut subject_row = String::new();
-            let mut q_index = hsp.q_start.saturating_sub(1);
+            let mut q_index = hsp.q_start.saturating_sub(1).saturating_sub(q_offset);
             let mut s_index = hsp.s_start.saturating_sub(1);
             let mut complete = true;
             let compared = query.case().compared_letters();
@@ -11817,6 +11827,7 @@ fn prefetch_call<'a>(
     let found = finding.map(|_| &found_at);
     let held = report_prep::HeldLetters::recounted(
         (&prefetched.shown_records, found),
+        &ranges.query_input.placements,
         database,
         (&mut hit_lists, &mut engine_counts),
         (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),

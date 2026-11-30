@@ -1531,7 +1531,10 @@ fn recount_of_call(
         ShownSubjects<'_>,
         crate::config::ScoringMatrix,
     ),
-    counted: (bool, Option<&HeldLetters>),
+    counted: (
+        bool,
+        Option<(&HeldLetters, &crate::blastinput::seq_range::Placements)>,
+    ),
     engine_counts: &mut EngineCounts,
 ) {
     if phi {
@@ -1603,6 +1606,7 @@ impl HeldLetters {
     /// and the found queries' letters of the pairs of `hit_lists` (`found(query, rank)`, the call's
     /// query, `database::ListedTitles::found_at`; `None` where the scope finds no reported
     /// subject, so that other calls pay one test), with the HSPs of those subjects in `hit_lists`
+    /// (in the records' coordinates; `query_offsets` the starts of the queries' intervals)
     /// counted again on them (`recount_shown_identities`; `letters`: the queries' and subjects'
     /// letters that the reports read, and the matrix; `phi`: the call is PHI-BLAST's), after the
     /// checks of the reports and before any of their rows.
@@ -1611,6 +1615,7 @@ impl HeldLetters {
             &[(usize, crate::report::shown_bioseq::ShownBioseq)],
             Option<&F>,
         ),
+        query_offsets: &crate::blastinput::seq_range::Placements,
         database: Option<&database::BlastpDatabase>,
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         letters: (
@@ -1667,7 +1672,13 @@ impl HeldLetters {
             *holder = shown_residues(&holder.aa_seq, end);
         }
         let held = Self { held, found };
-        recount_of_call(phi, hit_lists, letters, (false, Some(&held)), engine_counts);
+        recount_of_call(
+            phi,
+            hit_lists,
+            letters,
+            (false, Some((&held, query_offsets))),
+            engine_counts,
+        );
         Ok(held)
     }
 

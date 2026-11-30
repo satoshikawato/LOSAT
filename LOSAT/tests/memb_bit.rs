@@ -8,7 +8,7 @@
 //! empty `.phr` header records (`filters_header_sets`), `MASKLIST` + `MEMB_BIT` + `.nog`-less
 //! fallback + conflict, `blastdbcheck -verbosity 3` (`seqdbvol.hpp:881`), and search programs
 //! (`blastp`, `blastx`, `psiblast`, `blastn`, `tblastn`, `tblastx`) at both `-num_threads 1` and
-//! `-num_threads 4`. Also checks LOSAT's explicit refusal of `MEMB_BIT > 32` on deflines with
+//! `-num_threads 4` (NCBI's 4-thread result where it is not the 1-thread one: `expected/n4/`). Also checks LOSAT's explicit refusal of `MEMB_BIT > 32` on deflines with
 //! memberships (C++ shift UB) and non-UTF-8 alias/DB directory paths.
 //!
 //! NCBI is never invoked here: all expected outputs are frozen from the official Linux x64 2.17.0
@@ -19,6 +19,8 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod thread_freeze_support;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/memb_bit")
@@ -108,7 +110,10 @@ fn run_losat(root: &Path, cwd: &Path, words: &[String], extra: &[&str]) -> (i32,
 }
 
 fn expected(name: &str) -> (i32, Vec<u8>, Vec<u8>) {
-    let dir = fixtures().join("expected");
+    expected_in(&fixtures().join("expected"), name)
+}
+
+fn expected_in(dir: &Path, name: &str) -> (i32, Vec<u8>, Vec<u8>) {
     let read = |ext: &str| std::fs::read(dir.join(format!("{name}.{ext}"))).unwrap();
     let rc = String::from_utf8(read("rc"))
         .unwrap()
@@ -166,6 +171,16 @@ fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
             ));
         }
         if is_search(&case) {
+            // NCBI's result at 4 threads: the case's own (`expected/n4/`, with its exit status) where
+            // it is not the 1-thread one (psiblast's conflicting bits post the multithreaded scan's
+            // error, line RG-D2 item 5), checked on a host of 4 CPUs or more.
+            let expected_dir = fixtures().join("expected");
+            let Some(freeze) =
+                thread_freeze_support::freeze_dir(&expected_dir, &format!("{}.rc", case.name), 4)
+            else {
+                continue;
+            };
+            let want = expected_in(&freeze, &case.name);
             let got4 = run_losat(&root.0, &cwd, &case.words, &["-num_threads", "4"]);
             if got4 != want {
                 problems.push(format!(

@@ -64,8 +64,8 @@ use crate::report::serial::asn_types::ReadError;
 use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::json::{JsonEncoder, JsonThrow};
 use crate::report::serial::seqalign::{
-    document_pieces, json_throw, write_seq_annot, AnnotDesc, DatabaseDesc, SeqAlignError,
-    SeqAnnotDocument, SerialFormat,
+    document_pieces, hand_on_thrown, json_throw, post_thrown, write_seq_annot, AnnotDesc,
+    DatabaseDesc, SeqAlignError, SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
@@ -886,10 +886,10 @@ impl<'w> Spill<'w> {
 /// stream writes as `#` is posted on `diagnostics` where NCBI posts it (no prefix: blast_formatter
 /// sets none). Where NCBI's JSON stream throws at a NaN or an infinity (outfmt 12), the bytes
 /// before the value reach the output behind those handed on (`write_spilled`), then the stream's
-/// post (`JsonThrow::post`, 802.5, no prefix), and the loop's `catch` of the `CSerialException`
-/// ends the run (`invalid_archive`, exit status 1), as the search programs end theirs
-/// (`report::serial::seqalign::write_query_to`). On another error of the encoder the bytes handed
-/// on stay written.
+/// post (`JsonThrow::post`, 802.5, no prefix) and `Close` (`post_thrown`), and the loop's `catch`
+/// of the `CSerialException` ends the run (`invalid_archive`, exit status 1), as the search
+/// programs end theirs (`report::serial::seqalign::write_query_to`). On another error of the
+/// encoder the bytes handed on stay written.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
@@ -932,14 +932,13 @@ fn write_streamed(
     let Some(thrown) = thrown else {
         return Ok(());
     };
-    diagnostics.write_all(&thrown.post(None))?;
+    post_thrown(&thrown, None, out, diagnostics)?;
     Err(invalid_archive())
 }
 
 /// The Seq-annot written through `enc` (`write_streamed`), then what `enc` holds. Where NCBI's
 /// JSON stream threw at a NaN or an infinity (`json_throw`, from the document's start: `Spill`
-/// handed on its first bytes), the bytes before the value (`Traced::flush_before_throw`) and the
-/// stream's flush, a failed write decided by NCBI's pieces before the throw (`document_pieces`),
+/// handed on its first bytes), the bytes before the value as NCBI writes them (`hand_on_thrown`),
 /// and the throw.
 fn write_spilled<E, P>(
     mut enc: Traced<E, P>,
@@ -976,16 +975,7 @@ where
             let Some(thrown) = json_throw(&document) else {
                 return Err(unwritable(error, format));
             };
-            match enc
-                .flush_before_throw(out, thrown.at)
-                .and_then(|()| out.ncbi_flush())
-            {
-                Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {
-                    let (pieces, object) = document_pieces(format, &document);
-                    out.resolve_object(&pieces, &object)?;
-                }
-                handed => handed?,
-            }
+            hand_on_thrown(&mut enc, thrown.at, &document, out)?;
             Ok(Some(thrown))
         }
         Some(error) => Err(unwritable(error, format)),

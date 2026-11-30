@@ -1167,12 +1167,11 @@ impl<E: Encoder, P> Traced<E, P> {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
-    /// Hands on the bytes of the document before `at` (bytes from its start), where NCBI's JSON
-    /// stream threw at a NaN or an infinity (`json::JsonThrow::at`, which posts no replaced byte):
-    /// each of NCBI's writes of its buffer before the throw by itself, then the bytes that the
-    /// buffer holds in one write (`ThrowError1`'s `DefaultFlush`); nothing of the bytes after.
-    pub(crate) fn flush_before_throw(
+    /// Hands on NCBI's writes of its buffer of the document that end at or before `at` (bytes from
+    /// its start), where NCBI's JSON stream threw at a NaN or an infinity (`json::JsonThrow::at`,
+    /// which posts no replaced byte): each by itself, as `hand_to` does; the bytes after the last
+    /// of them stay in the buffer (`flush_before_throw`).
+    pub(crate) fn hand_before_throw(
         &mut self,
         sink: &mut dyn std::io::Write,
         at: usize,
@@ -1181,7 +1180,29 @@ impl<E: Encoder, P> Traced<E, P> {
             self.posted.is_empty(),
             "a JSON document posts no replaced byte"
         );
-        self.hand_to(sink, at as u64)
+        let at = at as u64;
+        while let Some(piece) = self.pieces().get(self.next_piece.0) {
+            let end = self.next_piece.1 + piece.size as u64;
+            if end > at {
+                break;
+            }
+            self.next_piece = (self.next_piece.0 + 1, end);
+            if end > self.handed {
+                self.hand_piece(sink, end)?;
+            }
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+    /// After `hand_before_throw`: the bytes that NCBI's buffer holds before `at`, in one write
+    /// (`ThrowError1`'s `DefaultFlush`); nothing of the bytes after.
+    pub(crate) fn flush_before_throw(
+        &mut self,
+        sink: &mut dyn std::io::Write,
+        at: usize,
+    ) -> std::io::Result<()> {
+        self.hand_piece(sink, at as u64)
     }
 
     /// Hands on the bytes of the document up to `target` (bytes from its start).

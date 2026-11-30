@@ -1273,7 +1273,9 @@ fn blast_formatter_standard_output_failure_aborts() {
 /// (`blast_formatter_standard_output_failure_aborts`). In the tabular formats every failed write
 /// aborts (`std::terminate`: a `CBlastTabularInfo`'s destructor flushes the failed stream again),
 /// `-out` and a failed standard error too; with `-logfile` the runtime's text goes to the standard
-/// error, the posts to the file. Needs `/dev/full`, `sh` and `prlimit`.
+/// error, the posts to the file. `-outfmt 12` at a value that is not a number or infinite: the
+/// throw's flush fails unseen, then the 802.5 post and, on a file, the 802.4 of the stream's
+/// `Close`; on standard output the post's flush aborts. Needs `/dev/full`, `sh` and `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -1385,7 +1387,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         fs::remove_dir_all(&out).unwrap();
         checked += 1;
     }
-    assert_eq!(checked, 12);
+    assert_eq!(checked, 18);
 }
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and

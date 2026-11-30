@@ -2547,9 +2547,9 @@ pub(crate) fn write_document_thrown<D: SeqAnnotDocument>(
 /// id with DEL, ...) is written so, with NCBI's posts of those bytes (the prefix of the running
 /// application `app`) on `diagnostics`. Where NCBI's JSON stream throws at a NaN or an infinity
 /// (outfmt 12: a PSSM whose Lambda is infinite gives infinite bit scores), the bytes before the
-/// value reach the report (`write_query_object`), then the stream's post (`JsonThrow::post`,
-/// 802.5: NCBI's bytes come first on a shared pipe), and the exception ends the run (`CATCH_ALL`,
-/// exit status 255; `JsonThrow::exception`).
+/// value reach the report (`hand_on_thrown`), then the stream's post and `Close` (`post_thrown`:
+/// NCBI's bytes come first on a shared pipe), and the exception ends the run (`CATCH_ALL`, exit
+/// status 255; `JsonThrow::exception`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:268-279
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:695-698
@@ -2609,7 +2609,7 @@ pub(crate) fn write_query_to(
         written => written?,
     }
     if let Some(thrown) = thrown {
-        diagnostics.write_all(&thrown.post(Some(app)))?;
+        post_thrown(&thrown, Some(app), writer, diagnostics)?;
         return Err(crate::report::blast_xml::writer::run_ending_exception(
             &thrown.exception(),
         ));
@@ -2625,8 +2625,8 @@ pub(crate) fn write_query_to(
 /// result). NCBI writes each query's Seq-annot with an object stream of its own, so the positions
 /// of its posts (`line N`, `byte N`) and its buffer start again with each query's document; the
 /// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing. Where the JSON
-/// stream threw at a NaN or an infinity (`json_throw`), the bytes before the value are handed on
-/// (`Traced::flush_before_throw`) and flushed, and the throw is returned with the write's result.
+/// stream threw at a NaN or an infinity (`json_throw`), the bytes before the value are written as
+/// NCBI writes them (`hand_on_thrown`), and the throw is returned with the write's result.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
@@ -2650,11 +2650,79 @@ where
         Some(error) => return Err(SeqAlignError::Serial(error).into()),
     };
     writer.site(Site::Serial)?;
-    let handed = match &thrown {
-        None => enc.flush_to(&mut *writer, true),
-        Some(thrown) => enc.flush_before_throw(&mut *writer, thrown.at),
+    let written = match &thrown {
+        None => enc
+            .flush_to(&mut *writer, true)
+            .and_then(|()| writer.ncbi_flush()),
+        Some(thrown) => hand_on_thrown(&mut enc, thrown.at, document, writer),
     };
-    Ok((handed.and_then(|()| writer.ncbi_flush()), thrown))
+    Ok((written, thrown))
+}
+
+/// The writes of NCBI's object stream of `document` where its JSON stream threw at a NaN or an
+/// infinity (at `at`, `JsonThrow::at`), from `enc`, which encoded it, into `writer`, in the
+/// object's region (`Site::Serial`) declared: each write of its buffer before the value by itself
+/// (a failed one is the object's, decided by NCBI's pieces of it before the throw,
+/// `document_pieces`, and the value is not reached); then `ThrowError1`'s `DefaultFlush` in its
+/// region (`Site::SerialThrow`): the bytes that the buffer holds, one insertion, and the stream's
+/// flush, whose failure NCBI swallows (`ReportWrite::resolve_object` keeps what `Close` writes
+/// again). The stream's post and `Close` follow (`post_thrown`). The search programs' documents
+/// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
+pub(crate) fn hand_on_thrown<E, P, D>(
+    enc: &mut Traced<E, P>,
+    at: usize,
+    document: &D,
+    writer: &mut dyn ReportWrite,
+) -> std::io::Result<()>
+where
+    E: Encoder,
+    P: FnMut(&ReplacedChar) -> std::io::Result<()>,
+    D: SeqAnnotDocument,
+{
+    use crate::report::ostream::is_undecided_report_write_failure;
+    if let Err(error) = enc.hand_before_throw(&mut *writer, at) {
+        if !is_undecided_report_write_failure(&error) {
+            return Err(error);
+        }
+        let (pieces, object) = document_pieces(SerialFormat::Json, document);
+        writer.resolve_object(&pieces, &object)?;
+    }
+    writer.site(Site::SerialThrow)?;
+    let flushed = enc
+        .flush_before_throw(&mut *writer, at)
+        .and_then(|()| writer.ncbi_flush());
+    if let Err(error) = flushed {
+        if !is_undecided_report_write_failure(&error) {
+            return Err(error);
+        }
+        let (pieces, object) = document_pieces(SerialFormat::Json, document);
+        let from = pieces
+            .iter()
+            .map(|piece| piece.size)
+            .sum::<usize>()
+            .min(object.len());
+        let rest = &object[from..];
+        writer.resolve_object(&[BufferPiece::new(rest.len(), 0)], rest)?;
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354
+/// After `hand_on_thrown`: the stream's post of the throw `thrown` (`JsonThrow::post`, 802.5,
+/// with the application's prefix `prefix`) on `diagnostics`, whose tie to a failed standard
+/// output throws (`std::terminate`), then `~CObjectOStream`'s `Close` (`ReportWrite::ncbi_flush`:
+/// it writes again what the failed `DefaultFlush` left and posts 802.4 where that fails too). The
+/// caller ends the run with the throw's exception.
+pub(crate) fn post_thrown(
+    thrown: &JsonThrow,
+    prefix: Option<&str>,
+    writer: &mut dyn ReportWrite,
+    diagnostics: &mut dyn Write,
+) -> std::io::Result<()> {
+    diagnostics.write_all(&thrown.post(prefix))?;
+    writer.ncbi_flush()
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530

@@ -60,6 +60,19 @@ pub enum Site {
     /// (`is_undecided_report_write_failure`), and NCBI's pieces of the object decide it
     /// (`ReportWrite::resolve_object`).
     Serial,
+    /// The end of such an object whose JSON stream threw at a NaN or an infinity (outfmt 12,
+    /// `JsonThrow`), after its buffer's writes before the value (`Serial`): `ThrowError1`'s
+    /// `DefaultFlush` writes what the buffer holds and flushes the stream, inside a catch of every
+    /// exception that swallows its failure (the stream stays bad; `Core::resolve_object` keeps
+    /// what `Close` writes again, `Core::thrown_close`); then the stream's post (802.5, whose tie
+    /// throws on a failed standard output: `std::terminate`), then `~CObjectOStream`'s `Close`
+    /// (`ReportWrite::ncbi_flush`), which writes again what failed and posts 802.4 where that
+    /// fails too (NCBI BLAST+ 2.17.0 `-out /dev/full`: the 802.5, then the 802.4), and the
+    /// exception ends the run.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:910-918
+    SerialThrow,
     /// One query's report of outfmt 16 or 15 (`json`), written by an object stream of NCBI's on
     /// the report's stream inside the `try` of `BlastXML2_FormatReport` / `BlastJSON_FormatReport`
     /// (blastxml2_format.cpp:750-763, :877-890): as `Serial` (LOSAT inserts the report whole), but
@@ -354,6 +367,9 @@ struct Core {
     /// The object whose write failed at the device (`Site::Serial`, `Site::Xml2Report`), until
     /// `resolve_object`.
     undecided: Option<ObjectStart>,
+    /// What `Close` writes again after the failed `DefaultFlush` of a JSON stream's throw
+    /// (`Site::SerialThrow`): the bytes that its buffer kept, none where only the flush failed.
+    thrown_close: Option<Vec<u8>>,
     /// The flush of `cin`'s tie failed (`Core::cin_tie`): the sentry of `cin`'s read caught the
     /// exception and made `cin` bad.
     cin_failed: bool,
@@ -411,10 +427,13 @@ enum Tie {
 }
 
 impl Site {
-    /// Whether the region is one object of an object stream of NCBI's (`Serial`, `Xml2Report`),
-    /// whose failed write NCBI's pieces of it decide (`Core::resolve_object`).
+    /// Whether the region is one object of an object stream of NCBI's (`Serial`, `SerialThrow`,
+    /// `Xml2Report`), whose failed write NCBI's pieces of it decide (`Core::resolve_object`).
     fn object(self) -> bool {
-        matches!(self, Site::Serial | Site::Xml2Report { .. })
+        matches!(
+            self,
+            Site::Serial | Site::SerialThrow | Site::Xml2Report { .. }
+        )
     }
 }
 
@@ -638,7 +657,7 @@ impl Core {
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): gcc-11 libstdc++-v3/include/bits/fstream.tcc (`basic_filebuf`'s
+    // libstdc++ reference (GCC 11): libstdc++-v3/include/bits/fstream.tcc (`basic_filebuf`'s
     // `overflow` and `xsputn`), libstdc++-v3/config/io/basic_file_stdio.cc (`xsputn_2`, `xwritev`)
     /// NCBI's write `write` of the `-out` file's buffer (the C++ file buffer): what it holds and
     /// `run` (the bytes it took since, `insert_cut_run`), then `insertion`. A `put` at its full
@@ -1048,12 +1067,16 @@ impl Core {
     /// bytes the buffer had put). The object's exception then ends the run at `CATCH_ALL`
     /// (`Site::Serial`) or is caught (`Site::Xml2Report`). Where every write inside the object
     /// succeeds, only `Close`'s flush failed: 802.4 is posted, and the run goes on. On standard
-    /// output tied to a good `cerr` each post's tie throws (`std::terminate`).
+    /// output tied to a good `cerr` each post's tie throws (`std::terminate`). The failed
+    /// `DefaultFlush` of a JSON stream's throw is swallowed (`swallow_thrown_flush`).
     #[cold]
     fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
         let Some(start) = self.undecided.take() else {
             return Ok(());
         };
+        if self.site == Site::SerialThrow {
+            return self.swallow_thrown_flush(start, pieces, object);
+        }
         let failed = if start.bad {
             pieces
                 .first()
@@ -1100,6 +1123,36 @@ impl Core {
         };
         self.failure.get_or_insert(failure);
         Err(write_failure())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:816-835, :910-918
+    /// The failed `DefaultFlush` of a JSON stream's throw (`Site::SerialThrow`, from `start`;
+    /// `pieces`: its one write of the object stream's buffer, `object`: its bytes), whose failure
+    /// NCBI swallows: the stream stays bad, and its `Close` writes again what the failed write left
+    /// (`thrown_close`, `close_thrown`): the object stream's bytes where their write failed (the
+    /// buffer keeps them), nothing where only the stream's flush failed (a file's buffer keeps its
+    /// own, `held`). On a stream that was bad before, `Flush` clears its state for the write
+    /// (`STemporarilyClearStreamState`): the bytes are written as `Close` writes them
+    /// (`close_rewrite`), and `Close` writes only what a file's buffer kept.
+    #[cold]
+    fn swallow_thrown_flush(
+        &mut self,
+        start: ObjectStart,
+        pieces: &[BufferPiece],
+        object: &[u8],
+    ) -> std::io::Result<()> {
+        let kept = if start.bad {
+            self.close_rewrite(object);
+            Vec::new()
+        } else {
+            let sizes = pieces.iter().map(|piece| piece.size);
+            match failed_piece(start.buffer, start.position, sizes, self.landed) {
+                Some(_) => object.to_vec(),
+                None => Vec::new(),
+            }
+        };
+        self.thrown_close = Some(kept);
+        Ok(())
     }
 
     /// An insertion that sets the stream's `badbit` itself (`ReportWrite::badbit`): the stream
@@ -1151,6 +1204,7 @@ impl Core {
                 }
                 return Err(caught_failure());
             }
+            Site::SerialThrow => return self.close_thrown(),
             Site::Serial if self.tied_posts() => Failure::Terminate,
             // `Close`'s flush alone failed: its destructor posts and the run goes on.
             Site::Serial if flushing => {
@@ -1171,6 +1225,25 @@ impl Core {
         // after it, while the run unwinds) adds nothing.
         self.failure.get_or_insert(failure);
         Err(write_failure())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-354
+    /// A write of the bad stream in `Site::SerialThrow`. Before the `DefaultFlush` failed (no
+    /// buffer of NCBI's to decide it: none is kept), the failure is that `DefaultFlush`'s, which
+    /// NCBI swallows: the writer stops it (`is_undecided_report_write_failure`). After, the
+    /// `Close` of the object stream (its flush, `ReportWrite::ncbi_flush`): it writes again what
+    /// failed (`close_rewrite`, `thrown_close`), and where that fails too, its destructor posts
+    /// 802.4; the stream's exception goes on (the writer returns it).
+    #[cold]
+    fn close_thrown(&mut self) -> std::io::Result<()> {
+        let Some(bytes) = self.thrown_close.take() else {
+            self.thrown_close = Some(Vec::new());
+            return Err(undecided_failure());
+        };
+        if self.close_rewrite(&bytes) {
+            return Ok(());
+        }
+        self.post(&cannot_close_post(self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:884-890
@@ -1416,6 +1489,7 @@ impl ReportStream {
             inserted: 0,
             landed: 0,
             undecided: None,
+            thrown_close: None,
             cin_failed: false,
             object_start: None,
             sigpipe: false,

@@ -953,19 +953,20 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
         .map(|list| list.oid as usize)
 }
 
-/// The first of the query batches `batches` (the searched queries of each) of the final hit lists
-/// `hitlists` (subjects named by ordinal id, before `reported_subjects`) whose prefetch is on in a
-/// run of the first format `format` (its Seq-aligns of a nonzero score do not outnumber a positive
-/// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`) and loads a subject whose lookup fails on a file with NCBI's exception
-/// (`ParsedSubject::prefetch_stops`), with the subjects that batch reports (ordinal id, and the
-/// definition lines of one with parsed Seq-ids, `titles`): NCBI's prefetch stops the run there
-/// (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`, of the sequences of
-/// `db`), before that batch's reports. The caller asks it where the first format prefetches.
+/// The query batch of the searched queries `span` of the final hit lists `hitlists` (by the run's
+/// searched query; subjects named by ordinal id, before `reported_subjects`), where its prefetch
+/// is on in a run of the first format `format` (its Seq-aligns of a nonzero score do not
+/// outnumber a positive `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`) and loads a subject whose
+/// lookup fails on a file with NCBI's exception (`ParsedSubject::prefetch_stops`), with the
+/// subjects that batch reports (ordinal id, and the definition lines of one with parsed Seq-ids,
+/// `titles`): NCBI's prefetch stops the run there (`shared::batch_prefetch`; the batch's one
+/// answer, `shared::batch_stops`, of the sequences of `db`), before that batch's reports. The
+/// caller asks it of each batch in the run's order, where the first format prefetches.
 pub(super) fn prefetch_stop(
     db: &SeqDb,
     titles: &DatabaseTitles,
     hitlists: &[KappaResultHitList],
-    batches: &[std::ops::Range<usize>],
+    span: &std::ops::Range<usize>,
     (format, gapped, has_pssm): (shared::PrefetchFormat, bool, bool),
     batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
 ) -> Option<(
@@ -980,66 +981,65 @@ pub(super) fn prefetch_stop(
             .filter(|linked| linked.hsp.score != 0)
             .count()
     };
-    batches.iter().find_map(|span| {
-        let lists = || {
-            hitlists
+    let lists = || {
+        hitlists
+            .get(span.clone())
+            .into_iter()
+            .flatten()
+            .flat_map(KappaResultHitList::lists)
+    };
+    let seq_aligns = lists()
+        .map(|list| shared::subject_seq_aligns(scored(list), gapped))
+        .sum();
+    if shared::prefetch_off(format, seq_aligns)
+        || (has_pssm
+            && hitlists
                 .get(span.clone())
-                .into_iter()
-                .flatten()
-                .flat_map(KappaResultHitList::lists)
-        };
-        let seq_aligns = lists()
-            .map(|list| shared::subject_seq_aligns(scored(list), gapped))
-            .sum();
-        if shared::prefetch_off(format, seq_aligns)
-            || (has_pssm
-                && hitlists
-                    .get(span.clone())
-                    .is_some_and(super::nullb_report::hitlists_have_empty_subject_row_db))
-        {
-            return None;
-        }
-        let subjects: Vec<(u32, Option<Arc<ParsedSubject>>)> = lists()
-            .filter(|list| scored(list) > 0)
-            .filter_map(|list| u32::try_from(list.oid).ok())
-            .map(|ordinal| {
-                let parsed = match titles.get(&ordinal) {
-                    Some(ReportedHeader::Parsed(subject)) => Some(Arc::clone(subject)),
-                    _ => None,
-                };
-                (ordinal, parsed)
-            })
-            .collect();
-        let scope = || batch_scope(span);
-        shared::batch_stops(
-            db,
-            subjects.iter().map(|(ordinal, parsed)| {
-                shared::PrefetchSubject::unflipped(*ordinal, parsed.as_deref())
-            }),
-            &shared::PrefetchQueries::new(span.start, &scope),
-        )
-        .then(|| (span.clone(), subjects))
-    })
+                .is_some_and(super::nullb_report::hitlists_have_empty_subject_row_db))
+    {
+        return None;
+    }
+    let subjects: Vec<(u32, Option<Arc<ParsedSubject>>)> = lists()
+        .filter(|list| scored(list) > 0)
+        .filter_map(|list| u32::try_from(list.oid).ok())
+        .map(|ordinal| {
+            let parsed = match titles.get(&ordinal) {
+                Some(ReportedHeader::Parsed(subject)) => Some(Arc::clone(subject)),
+                _ => None,
+            };
+            (ordinal, parsed)
+        })
+        .collect();
+    let scope = || batch_scope(span);
+    shared::batch_stops(
+        db,
+        subjects.iter().map(|(ordinal, parsed)| {
+            shared::PrefetchSubject::unflipped(*ordinal, parsed.as_deref())
+        }),
+        &shared::PrefetchQueries::new(span.start, &scope),
+    )
+    .then(|| (span.clone(), subjects))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169
-/// The first of the query batches `batches` (the searched queries of each) of the final hit lists
-/// `hitlists` (subjects named by ordinal id, before `reported_subjects`) whose reports `reading`
-/// show the title that NCBI makes from the source of a reported sequence whose taxid's lookup
-/// reads a record of an empty `taxdb.btd` (`titles`, `SourceTaxname::NullMapped`): without parsed
-/// Seq-ids, outfmt 0 to 4 (`StoredTitle::check_shown_source` in `reported_subjects`) and the
-/// tabular ids of a format whose rows read the subject (`shared::tabular_subject_id` in
-/// `stage_e_report::render`); with parsed Seq-ids, outfmt 0 to 4, where `reported_subjects`'s
-/// check of the run cut after that batch refuses the sequence for it (`cut_check`: a load that does
-/// not throw and a scope that finds the Bioseq, `shared::check_pairwise_parsed`; line DBID rf-2).
-/// NCBI crashes at that sequence's load, which the batch's prefetch, or where it is off its
-/// report, makes, after the reports of the batches before. So the batch fails with the refusal of
-/// the load of its first such sequence (by ordinal id, as `reported_subjects` refuses them;
-/// `shared::null_mapped_refusal`, `shared::batch_loads_failure`), as a batch whose loads NCBI
-/// crashes in (`tblastn_app::search`'s `load_stop`; line DBID rf-1): it is not reported, nor are
-/// the batches after it. Only the batches before the query `before` are asked (a batch that ends
-/// the run earlier, `tblastn_app::search`'s `failed`); `pssm` for a PSSM search (`has_nullb` of
-/// `report_loads`). `Err`: an error that does not fail the batch.
+/// The last of the query batches `batches` (the searched queries of each, through the batch asked)
+/// of the final hit lists `hitlists` (subjects named by ordinal id, before `reported_subjects`),
+/// where its reports `reading` show the title that NCBI makes from the source of a reported
+/// sequence whose taxid's lookup reads a record of an empty `taxdb.btd` (`titles`,
+/// `SourceTaxname::NullMapped`): without parsed Seq-ids, outfmt 0 to 4
+/// (`StoredTitle::check_shown_source` in `reported_subjects`) and the tabular ids of a format whose
+/// rows read the subject (`shared::tabular_subject_id` in `stage_e_report::render`); with parsed
+/// Seq-ids, outfmt 0 to 4, where `reported_subjects`'s check of the run cut after that batch
+/// refuses the sequence for it (`cut_check`: a load that does not throw and a scope that finds the
+/// Bioseq, `shared::check_pairwise_parsed`; line DBID rf-2). NCBI crashes at that sequence's load,
+/// which the batch's prefetch, or where it is off its report, makes, after the reports of the
+/// batches before. So the batch fails with the refusal of the load of its first such sequence (by
+/// ordinal id, as `reported_subjects` refuses them; `shared::null_mapped_refusal`,
+/// `shared::batch_loads_failure`), as a batch whose loads NCBI crashes in (`tblastn_app::search`'s
+/// `load_stop`; line DBID rf-1): it is not reported, nor are the batches after it. The caller asks
+/// it of each batch in the run's order, once the batch's other stops are known not to come
+/// (`tblastn_app::search`'s loop); `pssm` for a PSSM search (`has_nullb` of `report_loads`). `Err`:
+/// an error that does not fail the batch.
 pub(super) fn title_stop(
     (database, titles, reading, pssm): (
         Option<&TblastnDatabase>,
@@ -1049,7 +1049,6 @@ pub(super) fn title_stop(
     ),
     hitlists: &[KappaResultHitList],
     batches: &[std::ops::Range<usize>],
-    before: Option<usize>,
 ) -> Result<Option<(std::ops::Range<usize>, anyhow::Error)>> {
     let shown = parsed_shown(reading.formats);
     let Some(database) = database.filter(|_| shown.pairwise || shown.tabular) else {
@@ -1061,8 +1060,7 @@ pub(super) fn title_stop(
         Some(ReportedHeader::Parsed(subject)) if shown.pairwise => subject.source().null_mapped(),
         _ => None,
     };
-    let asked = |span: &&std::ops::Range<usize>| before.is_none_or(|at| span.start < at);
-    for span in batches.iter().take_while(asked) {
+    if let Some(span) = batches.last() {
         // The report drops the HSPs of score 0 first (`reported_subjects`).
         let mut shown_null: Vec<u32> = hitlists[span.clone()]
             .iter()

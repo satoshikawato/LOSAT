@@ -961,16 +961,16 @@ pub(crate) enum LogOutput {
 const MAX_SYMLINKS: usize = 40;
 
 // No NCBI counterpart (`OpenFiles::can_create` on `Disk`).
-/// Whether `File::create` of `name` (`open` with `O_WRONLY | O_CREAT | O_TRUNC`) opens on the file
-/// system, asked without opening, making or emptying a file: a name that resolves to a file
-/// where that file opens for writing (`O_WRONLY | O_NONBLOCK | O_NOCTTY`, which makes and empties
-/// nothing; a FIFO, which that opening refuses without a reader while `create` waits for one,
-/// where the user may write it); a missing name, after the symbolic links that point nowhere
-/// (the system makes the file that such a link names), where it does not end in `/` and its
-/// folder is a directory in which the user makes entries (`faccessat` with `W_OK | X_OK` and
-/// `AT_EACCESS`: the ids of the opening). Every other failure of the lookup (a folder that is
-/// missing or no directory, a name too long for its file system, a loop of links, a folder the
-/// user may not search) fails `create` too.
+/// Whether `File::create` of `name` (an `open` for writing that makes and empties the file) opens
+/// on the file system, asked without opening, making or emptying a file: a name that resolves to
+/// a file where that file opens for writing without making or emptying it, without blocking and
+/// without becoming the controlling terminal (a FIFO, which such an opening refuses without a
+/// reader while `create` waits for one: where the user may write it); a missing name, after the
+/// symbolic links that point nowhere (the system makes the file that such a link names), where it
+/// does not end in `/` and its folder is a directory in which the user may write and search
+/// (`faccessat` with the effective ids, as the opening asks). Every other failure of the lookup
+/// (a folder that is missing or no directory, a name too long for its file system, a loop of
+/// links, a folder the user may not search) fails `create` too.
 #[cfg(unix)]
 fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
     use rustix::fs::{Access, AtFlags, Mode, OFlags, CWD};

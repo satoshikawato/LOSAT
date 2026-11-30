@@ -21,6 +21,8 @@
 //! Each `Encoder` call of `Traced` gives the bytes that it wrote and what it wrote (`Piece`);
 //! `OutBuffer::put` splits them into the buffer calls that NCBI's stream makes for them.
 
+use crate::utils::byte_search::{find, find_byte, find_first, find_two_bytes};
+
 /// NCBI's object streams whose buffer `Traced` follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
@@ -392,17 +394,21 @@ impl OutBuffer {
         }
     }
 
-    /// A string in quotes at the start of `bytes` (`x_WriteString`): its bytes written.
+    /// A string in quotes at the start of `bytes` (`x_WriteString`): its bytes written. Each
+    /// byte other than a quote or an escape is a `PutChar` (a run of them `skip_ones`).
     fn json_string(&mut self, bytes: &[u8]) -> usize {
         self.skip(1);
         let mut i = 1;
         while i < bytes.len() {
-            match bytes[i] {
-                b'"' => {
+            let run = find_two_bytes(&bytes[i..], b'"', b'\\').unwrap_or(bytes.len() - i);
+            self.skip_ones(run);
+            i += run;
+            match bytes.get(i) {
+                Some(b'"') => {
                     self.skip(1);
                     return i + 1;
                 }
-                b'\\' if bytes.get(i + 1) == Some(&b'u') => {
+                Some(b'\\') if bytes.get(i + 1) == Some(&b'u') => {
                     // `PutString` of the escape's first four characters (`\u00`), then a
                     // `PutChar` for each of its two hex digits.
                     self.skip(4);
@@ -410,14 +416,11 @@ impl OutBuffer {
                     self.skip(1);
                     i += 6;
                 }
-                b'\\' => {
+                Some(_) => {
                     self.skip(2);
                     i += 2;
                 }
-                _ => {
-                    self.skip(1);
-                    i += 1;
-                }
+                None => {}
             }
         }
         i
@@ -606,7 +609,15 @@ impl OutBuffer {
                     while posts.next_if(|&&at| at <= i).is_some() {
                         written.push(self.written);
                     }
-                    i += self.xml_char(&bytes[i..]);
+                    // The bytes up to the next entity or post: a `PutChar` each.
+                    let to = posts.peek().map_or(bytes.len(), |&&at| at.min(bytes.len()));
+                    let run = find_byte(&bytes[i..to], b'&').unwrap_or(to - i);
+                    if run > 0 {
+                        self.skip_ones(run);
+                        i += run;
+                    } else {
+                        i += self.xml_char(&bytes[i..]);
+                    }
                 }
             }
             Piece::Octets => self.skip_ones(rest),
@@ -712,10 +723,7 @@ impl OutBuffer {
             self.skip(1);
             return 1;
         }
-        let end = bytes
-            .iter()
-            .position(|&b| b == b';')
-            .map_or(bytes.len(), |at| at + 1);
+        let end = find_byte(bytes, b';').map_or(bytes.len(), |at| at + 1);
         if bytes.starts_with(b"&#x") {
             self.skip(3);
             self.skip_ones(end - 3);
@@ -760,15 +768,8 @@ pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> 
     let mut buffer = OutBuffer::new(Stream::Xml);
     // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag` with its
     // namespace attributes): well below the buffer's 4,096 bytes.
-    let root = document
-        .windows(b"<BlastOutput2".len())
-        .position(|window| window == b"<BlastOutput2")
-        .and_then(|at| {
-            document[at..]
-                .iter()
-                .position(|&b| b == b'>')
-                .map(|end| at + end + 1)
-        })
+    let root = find(document, b"<BlastOutput2")
+        .and_then(|at| find_byte(&document[at..], b'>').map(|end| at + end + 1))
         .unwrap_or(0);
     buffer.skip(root);
     xml_calls(
@@ -805,10 +806,8 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
                 i += 1;
             }
             _ => {
-                let value = document[i..]
-                    .iter()
-                    .take_while(|&&b| !matches!(b, b',' | b'\n' | b']' | b'}'))
-                    .count();
+                let value = find_first(&document[i..], |b| matches!(b, b',' | b'\n' | b']' | b'}'))
+                    .unwrap_or(document.len() - i);
                 buffer.put_string(value);
                 i += value;
             }
@@ -841,10 +840,8 @@ fn xml_calls(
                     i += document[i..].iter().take_while(|&&b| b == b' ').count();
                 }
                 Some(b'<') => {
-                    let end = document[i..]
-                        .iter()
-                        .position(|&b| b == b'>')
-                        .map_or(document.len(), |at| i + at + 1);
+                    let end =
+                        find_byte(&document[i..], b'>').map_or(document.len(), |at| i + at + 1);
                     if document.get(i + 1) != Some(&b'/') {
                         tag = &document[i + 1..end.saturating_sub(1).max(i + 1)];
                     }
@@ -853,10 +850,7 @@ fn xml_calls(
                 _ => break,
             }
         }
-        let text_end = document[i..]
-            .iter()
-            .position(|&b| b == b'<')
-            .map_or(document.len(), |at| i + at);
+        let text_end = find_byte(&document[i..], b'<').map_or(document.len(), |at| i + at);
         let piece = if text_end == i {
             Piece::Markup
         } else if is_string(tag) {

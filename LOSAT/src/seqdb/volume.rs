@@ -263,6 +263,14 @@ impl Volume {
         self.seq_file().map(|_| ())
     }
 
+    /// The failure of NCBI's OID list that every read of a sequence of the volume meets
+    /// (`set_sequence_read_failure`), none where the list is built.
+    pub(super) fn sequence_read_failure(&self) -> Option<SeqDbError> {
+        self.read_failure
+            .as_ref()
+            .map(super::oid_list::OidListError::to_error)
+    }
+
     pub(super) fn hdr_file(&self) -> Result<&DbFile, SeqDbError> {
         self.lazy_file(&self.hdr, "hr")
     }

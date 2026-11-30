@@ -1288,12 +1288,13 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             "blast_formatter",
             &case,
         );
-        // Each row in the fixtures directory, where an abort must leave no core file (`ulimit -c 0`),
-        // under its size limit (`-`: none).
+        // Each row in the fixtures directory, where an abort must leave no core (RLIMIT_CORE of 1
+        // byte: core(5) pipes a core to a `|` core_pattern at a limit of 0 too, never at 1; `ulimit -c`
+        // counts 512-byte blocks), under its size limit (`-`: none).
         let mut run = Command::new("sh");
         run.arg("-c")
             .arg(
-                r#"trap '' XFSZ; ulimit -c 0; l=$1; shift; [ "$l" = - ] && exec "$@"; exec prlimit --fsize="$l" -- "$@""#,
+                r#"trap '' XFSZ; l=$1; shift; [ "$l" = - ] && exec prlimit --core=1 -- "$@"; exec prlimit --core=1 --fsize="$l" -- "$@""#,
             )
             .arg("sh")
             .arg(limit)

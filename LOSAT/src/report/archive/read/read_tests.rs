@@ -256,7 +256,6 @@ fn every_archive_of_the_fixtures_is_written_back_as_read() {
                 }
             }
             let placeholder = has_placeholder(&text);
-            if let Ok(dir) = std::env::var("TMP_DUMP_DIR") { if path.to_string_lossy().contains("c_n_eaa_") { std::fs::write(std::path::Path::new(&dir).join(path.file_name().unwrap()), &out).unwrap(); } }
             // Device-limit fixtures cut at the final byte (`db.device.*.last.11.out`) lack only
             // the trailing line break after `}`: the archive itself reads whole and writes back
             // equal up to that final `\n`.

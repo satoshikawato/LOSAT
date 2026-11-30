@@ -27,6 +27,7 @@ use crate::ncbi_app::args::{accepted, scan_argv_kinds, Args, Kind};
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
+use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::walk_blast_dbs;
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::same_file::same_file_target;
@@ -145,26 +146,19 @@ pub(crate) enum MbIndexNames {
 }
 
 /// Checks whether `-logfile` `log_name` on `Disk` would open or create an input file read by the
-/// run of `program` with `words` and `start`, returning `Err(reason)` (without `is not supported`
-/// suffix, matching `RunFiles::log_target`) if refused.
+/// run of `program` with `words`, `start`, the inputs `supplied` that its argv does not name (a
+/// library call's) and the run's files `files` (whose answer to the opening of an `fPreOpen` key
+/// decides whether the reader accepts the command line: `collect_run_inputs`), returning
+/// `Err(reason)` (without `is not supported` suffix, matching `RunFiles::log_target`) if refused.
 ///
 /// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`), returns
 /// `Ok(())` immediately without scanning `words` or touching the filesystem.
-pub(crate) fn check_disk_logfile<S: AsRef<OsStr>>(
-    program: &str,
-    words: &[S],
-    start: &ApplicationStart,
-    log_name: Option<&OsStr>,
-) -> Result<(), String> {
-    check_disk_logfile_with(program, words, Supplied::default(), start, log_name)
-}
-
-/// [`check_disk_logfile`] of a run that also reads the inputs `supplied` (a library call's).
 pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
     supplied: Supplied<'_>,
     start: &ApplicationStart,
+    files: &OpenFiles,
     log_name: Option<&OsStr>,
 ) -> Result<(), String> {
     if special_log_target(log_name).is_some() {
@@ -177,7 +171,7 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     if candidates.is_empty() {
         return Ok(());
     }
-    let inputs = collect_run_inputs(program, words, supplied, start);
+    let inputs = collect_run_inputs(program, words, supplied, start, files);
     if matches_any_input(program, &candidates, &inputs, start) {
         return Err(format!(
             "a -logfile file '{}' that is also an input file read by this run (appending \
@@ -229,7 +223,8 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// `supplied` and `start` reads. Version requests (`-version`, `-version-full`,
 /// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, and so
 /// does a command line that the program's argument reader does not accept (an argument error,
-/// `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun` of a
+/// such as an `fPreOpen` key whose file the run's files `files` do not open, `-h`, `-help`:
+/// `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun` of a
 /// program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only the
 /// registry inputs recorded by `start` apply.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
@@ -237,6 +232,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     words: &[S],
     supplied: Supplied<'_>,
     start: &ApplicationStart,
+    files: &OpenFiles,
 ) -> RunInputs {
     let mut inputs = RunInputs::new(db_use(program, words));
     for path in start.registry_inputs() {
@@ -255,7 +251,7 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         return inputs;
     }
     let read: Vec<OsString> = read.into_iter().map(OsStr::to_os_string).collect();
-    let Some(args) = accepted(program, &read) else {
+    let Some(args) = accepted(program, &read, files) else {
         return inputs;
     };
     match program {
@@ -492,7 +488,7 @@ pub(crate) fn masker_read_parts<S: AsRef<OsStr>>(
 /// `program` with `words`: `(for_logfile, for_out)`, each database given as the files that
 /// reading it checks or opens for the run's use ([`db_use`], `seqdb::alias::database_files`, in
 /// the search path of the run's `BLASTDB` setting), the command line's files of `-logfile`
-/// ([`check_disk_logfile`]); in `for_out` too when `databases_for_out`, only the files whose
+/// ([`check_disk_logfile_with`]); in `for_out` too when `databases_for_out`, only the files whose
 /// presence the database's resolution checks (`DatabaseFiles::looked_up`): a missing component,
 /// GI-mask or alias LMDB file that `-out` makes is never read by the run's reading of the
 /// sequences (line WQA D26).
@@ -550,7 +546,7 @@ fn run_blastdb<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Option<Ve
 /// tool's run of `program` with `words` in LOSAT Web, for the use `use_of_run` (the run's
 /// [`db_use`] with what the tool reads besides, `blast_formatter::ArchiveDatabases::use_of`;
 /// `seqdb::alias::database_lookup_files`, in the search path of the run's `BLASTDB` setting): the
-/// command line's files of `-logfile` ([`check_disk_logfile`], `RunInputs::named_databases`).
+/// command line's files of `-logfile` ([`check_disk_logfile_with`], `RunInputs::named_databases`).
 pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],

@@ -79,10 +79,10 @@ pub trait FileReceiver: Send + Sync {
     /// 2026-11-28): a `-logfile` name of a file in that directory (`log_name`, `output_name`:
     /// a new file there or one of the run's files) opens there, through the file system, as the
     /// command line opens it in its directory, and the command line's refusal of a `-logfile`
-    /// naming an input (`report::log_inputs::check_disk_logfile`) applies, as on `Disk`; only the
-    /// names outside it and the devices take the model's reading. Default: `false`, the run reads
-    /// the files of its working directory and writes none of them (LOSAT's refusal of a name of
-    /// one of them, `LogName::Existing`, `OutputName::Existing`).
+    /// naming an input (`report::log_inputs::check_disk_logfile_with`) applies, as on `Disk`; only
+    /// the names outside it and the devices take the model's reading. Default: `false`, the run
+    /// reads the files of its working directory and writes none of them (LOSAT's refusal of a name
+    /// of one of them, `LogName::Existing`, `OutputName::Existing`).
     fn writes_working_directory(&self) -> bool {
         false
     }
@@ -283,6 +283,7 @@ impl RunFiles {
                 words,
                 supplied,
                 start,
+                &OpenFiles::new(self),
                 name,
             )?;
         }
@@ -729,7 +730,8 @@ impl OpenFiles {
     }
 
     /// Like [`OpenFiles::log_target`], also enforcing the `Disk` self-reference refusal before
-    /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile`, line WQA D23).
+    /// opening or creating `-logfile` (`report::log_inputs::check_disk_logfile_with` of the run's
+    /// files, line WQA D23).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
@@ -741,7 +743,14 @@ impl OpenFiles {
             .as_ref()
             .is_none_or(|table| table.receiver.writes_working_directory())
         {
-            crate::report::log_inputs::check_disk_logfile(start.program(), words, start, name)?;
+            crate::report::log_inputs::check_disk_logfile_with(
+                start.program(),
+                words,
+                crate::report::log_inputs::Supplied::default(),
+                start,
+                self,
+                name,
+            )?;
         }
         self.log_target(name)
     }
@@ -783,6 +792,31 @@ impl OpenFiles {
                 Ok(Created::Refused(special_output_refusal(name)))
             }
             OutputName::Existing => Ok(Created::Refused(existing_output_refusal(name))),
+        }
+    }
+
+    // No NCBI counterpart: NCBI's reader opens the file of an `fPreOpen` key as it reads the word
+    // (`CArg_OutputFile`); LOSAT's -logfile check reads the command line before the run and asks
+    // whether that opening succeeds without making it (line WQA D40, WQA DECISIONS 87).
+    /// Whether [`OpenFiles::create`] of `name` opens a file, without opening, making or emptying
+    /// one (`ncbi_app::files::PreOpen::Check`): on `Disk` the file system's answer
+    /// (`disk_can_create`); for a `Receiver`, the name as `create` reads it
+    /// (`receiver_output_name`), without its opening in the run's table: `Err` exactly where
+    /// `create` gives `Err`.
+    pub(crate) fn can_create(&self, name: &(impl AsRef<OsStr> + ?Sized)) -> Result<(), Unopened> {
+        let name = name.as_ref();
+        let Some(table) = &self.table else {
+            return disk_can_create(name);
+        };
+        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
+            OutputName::Unopened => Err(Unopened),
+            OutputName::File { .. }
+            | OutputName::Stdout
+            | OutputName::Discard
+            | OutputName::Full
+            | OutputName::StandardError
+            | OutputName::Special
+            | OutputName::Existing => Ok(()),
         }
     }
 
@@ -919,6 +953,108 @@ pub(crate) enum LogOutput {
     Stderr,
     /// LOSAT's refusal of the name, the reason.
     Refused(String),
+}
+
+/// The symbolic links that Linux follows in one lookup of a path (`MAXSYMLINKS`); one more ends
+/// it in `ELOOP`.
+#[cfg(unix)]
+const MAX_SYMLINKS: usize = 40;
+
+// No NCBI counterpart (`OpenFiles::can_create` on `Disk`).
+/// Whether `File::create` of `name` (`open` with `O_WRONLY | O_CREAT | O_TRUNC`) opens on the file
+/// system, asked without opening, making or emptying a file: a name that resolves to a file
+/// where that file opens for writing (`O_WRONLY | O_NONBLOCK | O_NOCTTY`, which makes and empties
+/// nothing; a FIFO, which that opening refuses without a reader while `create` waits for one,
+/// where the user may write it); a missing name, after the symbolic links that point nowhere
+/// (the system makes the file that such a link names), where it does not end in `/` and its
+/// folder is a directory in which the user makes entries (`faccessat` with `W_OK | X_OK` and
+/// `AT_EACCESS`: the ids of the opening). Every other failure of the lookup (a folder that is
+/// missing or no directory, a name too long for its file system, a loop of links, a folder the
+/// user may not search) fails `create` too.
+#[cfg(unix)]
+fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+    use rustix::fs::{Access, AtFlags, Mode, OFlags, CWD};
+    use std::os::unix::fs::FileTypeExt;
+    let mut path = std::path::PathBuf::from(name);
+    for _ in 0..=MAX_SYMLINKS {
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.file_type().is_fifo() => {
+                return rustix::fs::accessat(CWD, &path, Access::WRITE_OK, AtFlags::EACCESS)
+                    .map_err(|_| Unopened);
+            }
+            Ok(_) => {
+                let flags = OFlags::WRONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+                return rustix::fs::open(&path, flags, Mode::empty())
+                    .map(drop)
+                    .map_err(|_| Unopened);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Unopened),
+        }
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = path
+                    .parent()
+                    .map_or_else(|| target.clone(), |folder| folder.join(&target));
+            }
+            Err(_) => return missing_can_create(path.as_os_str()),
+        }
+    }
+    Err(Unopened)
+}
+
+// No NCBI counterpart (`disk_can_create` of a name that is missing).
+/// Whether `O_CREAT` makes the missing file `path`: a name that does not end in `/` (which the
+/// system opens as a directory, `EISDIR`), in a folder (the bytes before its last `/`; `.` for
+/// none) that is a directory where the user makes entries.
+#[cfg(unix)]
+fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
+    use rustix::fs::{Access, AtFlags, CWD};
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_bytes();
+    if bytes.last() == Some(&b'/') {
+        return Err(Unopened);
+    }
+    let folder = OsStr::from_bytes(match bytes.iter().rposition(|&byte| byte == b'/') {
+        None => b".",
+        Some(0) => b"/",
+        Some(at) => &bytes[..at],
+    });
+    if !std::fs::metadata(folder).is_ok_and(|meta| meta.is_dir()) {
+        return Err(Unopened);
+    }
+    rustix::fs::accessat(
+        CWD,
+        folder,
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::EACCESS,
+    )
+    .map_err(|_| Unopened)
+}
+
+// No NCBI counterpart (`OpenFiles::can_create` on `Disk` without `faccessat`: Windows and WASI).
+/// Whether `File::create` of `name` opens: a name that resolves where it opens for writing
+/// (without `create` and `truncate`), else a name whose folder is a directory (the user's right to
+/// write in it is not asked, as `writedb::build_db::check_access_write` there).
+#[cfg(not(unix))]
+fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+    let path = std::path::Path::new(name);
+    if path.exists() {
+        return std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map(drop)
+            .map_err(|_| Unopened);
+    }
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    if folder.is_dir() {
+        Ok(())
+    } else {
+        Err(Unopened)
+    }
 }
 
 /// Resolves `bytes` as an output file name of `receiver` (`output_name` in the run's view,

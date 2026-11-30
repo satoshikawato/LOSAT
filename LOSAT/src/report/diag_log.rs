@@ -278,10 +278,11 @@ impl Posts {
                 (Post::Whole { severity, text }, Some(handle)) => {
                     handle.write_post(diagnostics, *severity, text)?
                 }
-                (Post::Cerr(text), Some(handle)) => handle.write_cerr(diagnostics, text)?,
-                (Post::Lines(text) | Post::Whole { text, .. } | Post::Cerr(text), _) => {
-                    diagnostics.write_all(text)?
+                (Post::Cerr(text), _) => {
+                    crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive)
+                        .cerr(text)?
                 }
+                (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
             }
         }
         Ok(())

@@ -410,7 +410,13 @@ fn apply_list(
     let restricted = db.restrict(list, &mut warnings);
     let prefix = app.to_ascii_lowercase();
     for warning in warnings {
-        diagnostics.post(&list_warning_line(warning, Some(&prefix)))?;
+        // Each is a post of NCBI's diagnostics handler: one message of the archive, of the
+        // post's severity (`ListWarning`: an `Error` at the default severity, the rest warnings).
+        let severity = match warning {
+            crate::seqdb::ListWarning::Error(_) => crate::report::diag_log::ERROR,
+            _ => crate::report::diag_log::WARNING,
+        };
+        diagnostics.post(severity, &list_warning_line(warning, Some(&prefix)))?;
     }
     restricted.map_err(|error| database_error(error, program))
 }

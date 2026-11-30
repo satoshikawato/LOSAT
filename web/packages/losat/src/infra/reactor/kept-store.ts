@@ -17,24 +17,17 @@
 // of the Blobs that it made before WW4m. The blocks are written only when a piece takes them (never filled before), so
 // that the memory of the blocks that the run did not use costs nothing.
 //
-// One lock word (Atomics) guards the table: the pieces' states, places and pins, the free blocks and the clock of uses.
-// No byte is copied under it, so that one thread's copy of a large piece (a chromosome of several MiB in blastn) holds
-// up no other thread's look in the table. A read of the Blob, and the copy of its bytes into the blocks, happen outside
-// the lock, on a piece that the read reserved as being filled, whose blocks no other thread reads or takes; the filler
-// then makes it ready under the lock. A thread that needs bytes of a piece being filled waits on the piece's word
-// (`Atomics.wait`), which the filler changes and notifies once the bytes are in or its read failed, then looks again. A
-// read that takes bytes of ready pieces pins them under the lock, copies from their blocks without it, and unpins them:
-// a pinned piece does not go to make room, and where no room can be had (the other pieces are all being filled or
-// pinned), a read takes its bytes without keeping them. A file that the run forgets while a piece of it is being filled
-// or pinned leaves that piece to the threads that hold it, found by no read (GONE) and its bytes still counted within
-// KEEP_BYTES, until the fill's end or the last unpin frees its blocks. The filler settles its piece however its read ends
-// (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and reads the bytes
-// itself, and the others wait on that read, so that each thread that cannot have the bytes reports its own error. Every
-// wait, for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every wait of the package does: WebKit ends a
-// worker whose thread waits only once the wait returns (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends
-// the run's workers while one may be inside a fill or a copy (its piece then stays for the rest of the run, which the
-// cancel ends). The serial instance takes the same path and never waits: its one thread fills a piece only within a
-// read of its own, after it looked up its bytes, and holds the lock only to look in the table.
+// One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
+// blocks under it. A read of the Blob happens outside the lock, on a piece that it reserved as being filled: a thread
+// that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler changes and
+// notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however its read
+// ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and reads the bytes
+// itself, and the others wait on that read, so that each thread that cannot have the bytes reports its own error. A
+// piece being filled is never taken for another; where no room can be had (the others are all being filled), a read
+// takes its bytes without keeping them. Every wait, for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as
+// every wait of the package does: WebKit ends a worker whose thread waits only once the wait returns
+// (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends the run's workers while one may be inside a fill. The
+// serial instance never waits: its one thread fills a piece only within a read of its own, after it looked up its bytes.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
 // files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are
@@ -83,14 +76,12 @@ const WAITING = 4;
 const KEPT = 5;
 const HEAD_INTS = 8;
 // Then each piece's: what it is, its file, its first block plus 1 (the next ones follow in the chain), how many bytes its
-// read took beyond those it asked for, the word that its waiters wait on, which changes at each change of the piece, and
-// how many reads copy from its blocks (its pins).
+// read took beyond those it asked for, and the word that its waiters wait on, which changes at each change of the piece.
 const STATE = 0;
 const FILE = 1;
 const FIRST_BLOCK = 2;
 const AHEAD = 3;
 const SEQ = 4;
-const PINS = 5;
 const PIECE_INTS = 8;
 /** Then per block, the block after it in its piece or in the free chain, plus 1 (0: none). */
 const NEXT = HEAD_INTS + KEEP_PIECES * PIECE_INTS;
@@ -107,13 +98,9 @@ const PIECE_BORN = 3;
 const PIECE_FLOATS = 4;
 const FLOATS = HEAD_FLOATS + KEEP_PIECES * PIECE_FLOATS;
 
-// What a piece is: free; reserved by the read that fills it, whose thread alone writes its blocks; kept, its blocks read
-// by the reads that pin it; or forgotten (`forget`) while being filled or pinned: no read finds it or takes it, and its
-// blocks wait for the fill's end or the last unpin, which frees them.
 const EMPTY = 0;
 const FILLING = 1;
 const READY = 2;
-const GONE = 3;
 
 const FLOATS_AT = Math.ceil((4 * INTS) / 8) * 8;
 const BLOCKS_AT = Math.ceil((FLOATS_AT + 8 * FLOATS) / BLOCK_BYTES) * BLOCK_BYTES;
@@ -148,10 +135,7 @@ export class KeptStore {
     this.shared = typeof SharedArrayBuffer === 'function' && buffer instanceof SharedArrayBuffer;
   }
 
-  /**
-   * The bytes of the pieces: those kept, those being filled, and those forgotten whose blocks are still in use (at most
-   * KEEP_BYTES).
-   */
+  /** The bytes of the kept pieces, those being filled too (at most KEEP_BYTES). */
   get keptBytes(): number {
     return Atomics.load(this.ints, KEPT);
   }
@@ -161,50 +145,36 @@ export class KeptStore {
     return Atomics.load(this.ints, WAITING);
   }
 
-  /**
-   * Lets go of the pieces of the file `file` (a file that the run removed): no read finds them from now on. A piece that
-   * no read uses is freed at once; one being filled or copied from is forgotten (GONE), and its blocks are freed by its
-   * fill's end or its last unpin, so that no thread's copy loses its bytes. The threads that wait for a piece being filled
-   * look again, and read the bytes for themselves.
-   */
+  /** Lets go of the pieces of the file `file` (a file that the run removed). */
   forget(file: number): void {
-    const changed: number[] = [];
+    const dropped: number[] = [];
     this.lock();
     try {
       for (let piece = 0; piece < KEEP_PIECES; piece++) {
         const i = HEAD_INTS + piece * PIECE_INTS;
-        const state = this.ints[i + STATE];
-        if ((state !== READY && state !== FILLING) || this.ints[i + FILE] !== file) continue;
-        if (state === READY && this.ints[i + PINS] === 0) this.drop(piece);
-        else {
-          this.ints[i + STATE] = GONE;
-          Atomics.add(this.ints, i + SEQ, 1);
-        }
-        changed.push(piece);
+        if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
+        this.drop(piece);
+        dropped.push(piece);
       }
     } finally {
       this.unlock();
     }
-    for (const piece of changed) this.wake(piece);
+    for (const piece of dropped) this.wake(piece);
   }
 
   /**
-   * Puts the bytes `start` to `end` (within `size`) of the file `file` with `put`, in the file's order and each byte once:
-   * those that the pieces keep straight from their blocks, the others from the bytes of the read of the Blob, which it
-   * also copies once into the piece that keeps them; no other copy is made. The lock is held only to look in the table:
-   * the read pins the ready pieces that it copies from, copies from their blocks without the lock (no piece that a read
-   * pins goes, `oldestReady`, `forget`), and unpins them; a read of the Blob fills its piece without the lock
-   * (`settle`). Bytes that a read of the run took from the file are taken from the pieces that keep them, also when they
-   * lie in several. Where they are not all kept, the rest is read with `read`, and as an OS reads ahead: a read that goes
-   * on from kept bytes (its first bytes are kept, or it begins where kept bytes end, whichever thread read them) or
-   * begins at the file's start goes on in order, and takes, beyond its own bytes, twice what the read of the piece it goes
-   * on from took (FIRST_AHEAD_BYTES after a piece of no more than its own bytes, at most AHEAD_BYTES). Each place of a
-   * file thus has its read-ahead, however its reads alternate with the file's other places, and the blocks that a run's
-   * threads take in turn are read as one stream. A read elsewhere takes only its own bytes, so that reads here and there
-   * (a search's fetch of the sequences that it found) read no more than they ask for; a read that goes on from there reads
-   * ahead from FIRST_AHEAD_BYTES. What a read took is kept (unless it is more than KEEP_BYTES), the pieces used longest
-   * ago going; a read reserves its piece only once it holds no pin of its own, so that the pieces that it took bytes from
-   * can make room for it, as they did before WW4m.
+   * Puts the bytes `start` to `end` (within `size`) of the file `file` with `put`, each byte once: those that the pieces
+   * keep straight from their blocks (under the lock), the others from the bytes of the read of the Blob, which it also
+   * copies once into the piece that keeps them; no other copy is made. Bytes that a read of the run took from the file
+   * are taken from the pieces that keep them, also when they lie in several. Where they are not all kept, the rest is
+   * read with `read`, and as an OS reads ahead: a read that goes on from kept bytes (its first bytes
+   * are kept, or it begins where kept bytes end, whichever thread read them) or begins at the file's start goes on in
+   * order, and takes, beyond its own bytes, twice what the read of the piece it goes on from took (FIRST_AHEAD_BYTES
+   * after a piece of no more than its own bytes, at most AHEAD_BYTES). Each place of a file thus has its read-ahead,
+   * however its reads alternate with the file's other places, and the blocks that a run's threads take in turn are read
+   * as one stream. A read elsewhere takes only its own bytes, so that reads here and there (a search's fetch of the
+   * sequences that it found) read no more than they ask for; a read that goes on from there reads ahead from
+   * FIRST_AHEAD_BYTES. What a read took is kept (unless it is more than KEEP_BYTES), the pieces used longest ago going.
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
@@ -216,10 +186,8 @@ export class KeptStore {
       let waitOn = -1;
       let waitSeq = 0;
       let reserved = -1;
+      let reservedSeq = 0;
       let stop = 0;
-      // The ready pieces that this look found, pinned, by threes: the piece, the offset in it of the bytes to copy, how many.
-      const hits: number[] = [];
-      const hitsAt = at - start;
       this.lock();
       try {
         const use = this.floats[CLOCK]! + 1;
@@ -236,13 +204,11 @@ export class KeptStore {
           const f = HEAD_FLOATS + piece * PIECE_FLOATS;
           this.floats[f + USED] = use;
           fromAhead = this.ints[i + AHEAD]!;
-          const pieceStart = this.floats[f + START]!;
-          const until = Math.min(end, pieceStart + this.floats[f + LENGTH]!);
-          this.ints[i + PINS] = this.ints[i + PINS]! + 1;
-          hits.push(piece, at - pieceStart, until - at);
+          const until = Math.min(end, this.floats[f + START]! + this.floats[f + LENGTH]!);
+          this.copyOut(piece, at, until, put, at - start);
           at = until;
         }
-        if (waitOn < 0 && at < end && hits.length === 0) {
+        if (waitOn < 0 && at < end) {
           if (fromAhead === undefined) {
             const before = this.endingAt(file, at);
             if (before >= 0) fromAhead = this.ints[HEAD_INTS + before * PIECE_INTS + AHEAD]!;
@@ -250,22 +216,15 @@ export class KeptStore {
           const ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
           stop = Math.min(size, Math.max(end, at + ahead));
           // A piece of more than KEEP_BYTES is not kept, and reads as it did before WW4m; one that finds no room (the other
-          // pieces are being filled or copied from) takes only its own bytes, which are not kept either.
+          // pieces are being filled) takes only its own bytes, which are not kept either.
           if (stop - at <= KEEP_BYTES) {
             reserved = this.reserve(file, at, stop - at, ahead, use);
-            if (reserved < 0) stop = end;
+            if (reserved >= 0) reservedSeq = Atomics.load(this.ints, HEAD_INTS + reserved * PIECE_INTS + SEQ);
+            else stop = end;
           }
         }
       } finally {
         this.unlock();
-      }
-      if (hits.length > 0) {
-        this.copyHits(hits, put, hitsAt);
-        // The rest, if any, in a look of its own, now that this read pins nothing.
-        if (waitOn < 0) {
-          if (at >= end) return;
-          continue;
-        }
       }
       if (waitOn >= 0) {
         this.wait(waitOn, waitSeq);
@@ -279,77 +238,33 @@ export class KeptStore {
         data = got;
       } finally {
         // However the read ended: the bytes go into the piece, or the piece is freed, and its waiters look again.
-        if (reserved >= 0) this.settle(reserved, data);
+        if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       }
       put(data.subarray(0, end - at), at - start);
       return;
     }
   }
 
-  /**
-   * Puts with `put` the bytes of the pinned pieces `hits` (`read`), the read's from its byte `at` on, straight from their
-   * blocks and without the lock, then unpins the pieces, however the copies end.
-   */
-  private copyHits(hits: readonly number[], put: PiecePut, at: number): void {
-    try {
-      for (let h = 0; h < hits.length; h += 3) {
-        const length = hits[h + 2]!;
-        this.copy(hits[h]!, hits[h + 1]!, length, (blockAt, n, done) => put(this.blocks.subarray(blockAt, blockAt + n), at + done));
-        at += length;
-      }
-    } finally {
-      this.unpin(hits);
-    }
-  }
-
-  /** Unpins the pieces `hits` (`copyHits`), under the lock: the last unpin of a piece that the run forgot frees it. */
-  private unpin(hits: readonly number[]): void {
+  /** Puts the bytes `data` of a read into its piece (or frees the piece of a read that failed), and wakes its waiters. */
+  private settle(piece: number, seq: number, data: Uint8Array | undefined): void {
+    const i = HEAD_INTS + piece * PIECE_INTS;
     this.lock();
     try {
-      for (let h = 0; h < hits.length; h += 3) {
-        const piece = hits[h]!;
-        const i = HEAD_INTS + piece * PIECE_INTS;
-        const pins = this.ints[i + PINS]! - 1;
-        this.ints[i + PINS] = pins;
-        if (pins === 0 && this.ints[i + STATE] === GONE) this.drop(piece);
+      // The run forgot the file meanwhile (`forget`): the piece is no longer this read's.
+      if (Atomics.load(this.ints, i + SEQ) !== seq) return;
+      if (data === undefined) this.drop(piece);
+      else {
+        this.copyIn(piece, data);
+        this.ints[i + STATE] = READY;
+        Atomics.add(this.ints, i + SEQ, 1);
       }
     } finally {
       this.unlock();
     }
+    this.wake(piece);
   }
 
-  /**
-   * Puts the bytes `data` of the read of the Blob into the blocks of its piece, without the lock (only this thread writes
-   * or reads the blocks of a piece being filled, and no other takes them, `forget` included), then under the lock makes
-   * the piece ready, or frees it where its read failed (`data` undefined), its copy failed or the run forgot the file
-   * meanwhile, and wakes its waiters, who look again.
-   */
-  private settle(piece: number, data: Uint8Array | undefined): void {
-    const i = HEAD_INTS + piece * PIECE_INTS;
-    let filled = false;
-    try {
-      if (data !== undefined) {
-        this.copy(piece, 0, data.length, (blockAt, n, done) => this.blocks.set(data.subarray(done, done + n), blockAt));
-        filled = true;
-      }
-    } finally {
-      this.lock();
-      try {
-        if (filled && this.ints[i + STATE] === FILLING) {
-          this.ints[i + STATE] = READY;
-          Atomics.add(this.ints, i + SEQ, 1);
-        } else this.drop(piece);
-      } finally {
-        this.unlock();
-      }
-      this.wake(piece);
-    }
-  }
-
-  /**
-   * Under the lock: the piece of the file that holds its byte `at` (a ready one first, the one made first; never a
-   * forgotten one), or -1.
-   */
+  /** Under the lock: the piece of the file that holds its byte `at` (a ready one first, the one made first), or -1. */
   private find(file: number, at: number): number {
     let ready = -1;
     let readyBorn = Infinity;
@@ -358,7 +273,7 @@ export class KeptStore {
     for (let piece = 0; piece < KEEP_PIECES; piece++) {
       const i = HEAD_INTS + piece * PIECE_INTS;
       const state = this.ints[i + STATE];
-      if ((state !== READY && state !== FILLING) || this.ints[i + FILE] !== file) continue;
+      if (state === EMPTY || this.ints[i + FILE] !== file) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
       const pieceStart = this.floats[f + START]!;
       if (at < pieceStart || at >= pieceStart + this.floats[f + LENGTH]!) continue;
@@ -374,14 +289,13 @@ export class KeptStore {
     return ready >= 0 ? ready : filling;
   }
 
-  /** Under the lock: the piece of the file that ends where `at` begins (the one made first; never a forgotten one), or -1. */
+  /** Under the lock: the piece of the file that ends where `at` begins (the one made first), or -1. */
   private endingAt(file: number, at: number): number {
     let found = -1;
     let foundBorn = Infinity;
     for (let piece = 0; piece < KEEP_PIECES; piece++) {
       const i = HEAD_INTS + piece * PIECE_INTS;
-      const state = this.ints[i + STATE];
-      if ((state !== READY && state !== FILLING) || this.ints[i + FILE] !== file) continue;
+      if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
       if (this.floats[f + START]! + this.floats[f + LENGTH]! !== at) continue;
       const born = this.floats[f + PIECE_BORN]!;
@@ -394,29 +308,17 @@ export class KeptStore {
 
   /**
    * Under the lock: a piece for `length` (at most KEEP_BYTES) bytes of the file from `start`, being filled, with its blocks
-   * (the ready pieces that no read pins, used longest ago, go to make room within KEEP_BYTES and KEEP_PIECES); -1 where no
-   * room can be had, and then no piece goes.
+   * (the ready pieces used longest ago go to make room within KEEP_BYTES and KEEP_PIECES); -1 where no room can be had.
    */
   private reserve(file: number, start: number, length: number, ahead: number, use: number): number {
-    // The room that the pieces that may go would leave, beside the room that there is.
-    let room = KEEP_BYTES - this.ints[KEPT]!;
-    let slot = false;
-    for (let p = 0; p < KEEP_PIECES; p++) {
-      const i = HEAD_INTS + p * PIECE_INTS;
-      const state = this.ints[i + STATE];
-      if (state === EMPTY) slot = true;
-      else if (state === READY && this.ints[i + PINS] === 0) {
-        slot = true;
-        room += this.floats[HEAD_FLOATS + p * PIECE_FLOATS + LENGTH]!;
-      }
-    }
-    if (!slot || room < length) return -1;
     let piece = -1;
     for (;;) {
       piece = -1;
       for (let p = 0; p < KEEP_PIECES && piece < 0; p++) if (this.ints[HEAD_INTS + p * PIECE_INTS + STATE] === EMPTY) piece = p;
       if (piece >= 0 && this.ints[KEPT]! + length <= KEEP_BYTES) break;
-      this.drop(this.oldestReady());
+      const oldest = this.oldestReady();
+      if (oldest < 0) return -1;
+      this.drop(oldest);
     }
     const need = Math.ceil(length / BLOCK_BYTES);
     if (this.ints[FREE_BLOCKS]! + BLOCKS - this.ints[HIGH]! < need) throw new Error('the kept store has fewer free blocks than its pieces leave');
@@ -455,17 +357,13 @@ export class KeptStore {
     return piece;
   }
 
-  /**
-   * Under the lock: the ready piece that no read pins used longest ago (of those used together, the one made first), or
-   * -1 (`reserve` asks only when there is one).
-   */
+  /** Under the lock: the ready piece used longest ago (of those used together, the one made first), or -1. */
   private oldestReady(): number {
     let oldest = -1;
     let oldestUsed = Infinity;
     let oldestBorn = Infinity;
     for (let piece = 0; piece < KEEP_PIECES; piece++) {
-      const i = HEAD_INTS + piece * PIECE_INTS;
-      if (this.ints[i + STATE] !== READY || this.ints[i + PINS] !== 0) continue;
+      if (this.ints[HEAD_INTS + piece * PIECE_INTS + STATE] !== READY) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
       const used = this.floats[f + USED]!;
       const born = this.floats[f + PIECE_BORN]!;
@@ -501,10 +399,19 @@ export class KeptStore {
     Atomics.add(this.ints, i + SEQ, 1);
   }
 
+  /** Under the lock: puts the piece's bytes of the file from `from` to `until`, the read's from its byte `at`, with `put`. */
+  private copyOut(piece: number, from: number, until: number, put: PiecePut, at: number): void {
+    this.copy(piece, from - this.floats[HEAD_FLOATS + piece * PIECE_FLOATS + START]!, until - from, (blockAt, n, done) => put(this.blocks.subarray(blockAt, blockAt + n), at + done));
+  }
+
+  /** Under the lock: copies the bytes of the piece's read into its blocks. */
+  private copyIn(piece: number, data: Uint8Array): void {
+    this.copy(piece, 0, data.length, (blockAt, n, done) => this.blocks.set(data.subarray(done, done + n), blockAt));
+  }
+
   /**
-   * The `length` bytes of the piece from its byte `offset` in its blocks, as spans of blocks that follow one another in the
-   * buffer, one span for each run of them: `span(where in the blocks, bytes, bytes before it)`. Without the lock, by the
-   * thread that fills the piece or a read that pins it: no thread changes the piece's chain of blocks meanwhile.
+   * Under the lock: the `length` bytes of the piece from its byte `offset` in its blocks, as spans of blocks that follow
+   * one another: `span(where in the blocks, bytes, bytes before it)`.
    */
   private copy(piece: number, offset: number, length: number, span: (blockAt: number, bytes: number, done: number) => void): void {
     let block = this.ints[HEAD_INTS + piece * PIECE_INTS + FIRST_BLOCK]! - 1;

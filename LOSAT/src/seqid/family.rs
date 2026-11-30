@@ -29,7 +29,7 @@ use rustc_hash::FxHashMap;
 
 use super::mask_handle::{handle_seq_id, mask_info_key};
 use super::model::ParsedSeqId;
-use crate::report::db_subject::ParsedSubject;
+use crate::report::db_subject::{LoadsBefore, ParsedSubject};
 
 /// Which of GenBank, EMBL and DDBJ a set of ids holds: a bit each. A query batch that meets none
 /// while the run's record is empty builds nothing ([`FamilyState::plan`]).
@@ -308,6 +308,55 @@ impl FamilyState {
                 .push((batch.queries.start, Some(self.record.clone())));
         }
         plan.runs.iter().any(|(_, run)| run.is_some()).then_some(plan)
+    }
+
+    /// [`FamilyState::plan`] of a call of a `-subject` run: the subject Bioseqs `records` (file
+    /// order) and the queries of each batch of `batches`; nothing is ever reset.
+    pub(crate) fn plan_records<'a>(
+        &mut self,
+        query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
+        records: &[&'a ParsedSubject],
+        batches: &[std::ops::Range<usize>],
+    ) -> Option<FamilyPlan> {
+        let fills: Vec<BatchFill<'a>> = batches
+            .iter()
+            .map(|span| BatchFill {
+                queries: span.clone(),
+                hits: Vec::new(),
+                prefetch: false,
+            })
+            .collect();
+        self.plan(query_ids, Some(records), &fills, &mut |_, _| true)
+    }
+
+    /// [`FamilyState::plan`] of a call against a database: what the loader's `m_Ids` holds at the
+    /// reset before batch `i` of `fills` is `loads_after` of the subjects that the call's batches
+    /// before `i` loaded (`(batch, subject)` in row order; none for the call's first batch, where
+    /// `loads_after` answers with the loads before the call), made once for the batch that asks:
+    /// the run's one model of `m_Ids` (`report::db_subject::LoaderIds`), with no bound of its own.
+    pub(crate) fn plan_loads<'a>(
+        &mut self,
+        query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
+        fills: &[BatchFill<'a>],
+        loads_after: impl Fn(Vec<(usize, &'a ParsedSubject)>) -> LoadsBefore,
+    ) -> Option<FamilyPlan> {
+        let mut before: Option<(usize, LoadsBefore)> = None;
+        let mut held = |at: usize, ids: &[ParsedSeqId]| {
+            if before.as_ref().is_none_or(|(made, _)| *made != at) {
+                let loads = loads_after(
+                    fills[..at]
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(batch, fill)| fill.hits.iter().map(move |hit| (batch, *hit)))
+                        .collect(),
+                );
+                before = Some((at, loads));
+            }
+            before
+                .as_ref()
+                .is_some_and(|(_, loads)| loads.holds_any(ids))
+        };
+        self.plan(query_ids, None, fills, &mut held)
     }
 }
 

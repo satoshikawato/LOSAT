@@ -1,5 +1,16 @@
 // Messages between the harness page and its workers.
-import type { CaseResult } from '../../contract/contract';
+import type { CaseResult, Need } from '../../contract/contract';
+
+/**
+ * What the harness page cannot give the contract cases, with the reason: the origin's quota when the spec did not
+ * expose `setStorageQuota` (it can set the quota in Chromium only, through the DevTools Protocol: support/browser.ts
+ * setQuota, used by contracts.spec.ts). The cases that need it do not run there and say so (`skip`).
+ */
+export function pageUnavailable(): Partial<Record<Need, string>> {
+  return window.setStorageQuota === undefined
+    ? { quota: 'this page cannot set the storage quota of its origin (Chromium through the DevTools Protocol can: contracts.spec.ts)' }
+    : {};
+}
 
 export type BlockStoreWorkerMessage =
   | { readonly type: 'exhaust' | 'restore'; readonly id: number }
@@ -7,7 +18,7 @@ export type BlockStoreWorkerMessage =
   | { readonly type: 'results'; readonly results: CaseResult[] };
 
 export type BlockStorePageMessage =
-  | { readonly type: 'start'; readonly backend: 'opfs' | 'memory' }
+  | { readonly type: 'start'; readonly backend: 'opfs' | 'memory'; readonly unavailable: Partial<Record<Need, string>> }
   | { readonly type: 'done'; readonly id: number };
 
 export type EngineDoubleCommand =

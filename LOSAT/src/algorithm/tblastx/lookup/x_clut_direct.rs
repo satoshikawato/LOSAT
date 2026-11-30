@@ -3043,8 +3043,11 @@ fn x_bucket_ranges<'v, H>(
 
 /// No NCBI counterpart: the items per part of a pass of the bucket fills in parts (line NP, SC9e):
 /// their bucket ranges in the layout and fill, and the runs of the record fill (`x_buckets_with`,
-/// line RG item X-bxmem-r); a few per part, taken in turn, so that the tasks end close together.
-const X_BUCKET_RANGES_PER_PART: usize = 4;
+/// line RG item X-bxmem-r); several per part, taken in turn, so that the tasks end close together.
+/// The record fill's runs, cut at equal query offsets, differ in their appends: at 4 threads
+/// (blastp-fast, 20 000 letters, threshold 8) the fill's tasks waited 83 ms of its 297 at one run
+/// per part, 26 ms at 4 and 7 ms at 8.
+const X_BUCKET_RANGES_PER_PART: usize = 8;
 
 // No NCBI counterpart: scheduling only (line NP SC9e, line RG item X-bxmem-r).
 /// The items of a pass of a bucket fill in `parts` parts: `X_BUCKET_RANGES_PER_PART` per part, one

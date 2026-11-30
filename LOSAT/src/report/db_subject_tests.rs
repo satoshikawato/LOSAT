@@ -1469,6 +1469,76 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert_eq!(loads.made()[1].at, 2);
 }
 
+// PS15b-5 (open point 2): a call of the library whose formats refuse a throw
+// (`FormatThrow::Refused`, `HitLoads::unordered`) makes the held report of the calls before at its
+// first report's arrival, in its scope, after its prefetch: the `Hit`s handed on hold ids for the
+// call's subjects read one by one, and those subjects for them, in an order that LOSAT does not
+// know (`ShownBy::Order`). S2 (`gb|AB000002.1|`) holds X (`gb|AB000001.1|`) on its second line.
+#[test]
+fn a_refused_run_checks_the_hits_handed_on_where_it_makes_their_report() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let x = sequence(vec![gb("AB000001", 1)], 1);
+    let y = sequence(vec![gb("AB000009", 1)], 9);
+    let parsed = |key: usize| match key {
+        1 => Some(&x),
+        2 => Some(&s2),
+        9 => Some(&y),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    let refused = HitLoad::Refused(ThrowRefusal::Mixed);
+    let carried = |subject: &ParsedSubject, ordinal: u32| HeldHit {
+        subject: Some(std::sync::Arc::new(subject.clone())),
+        ordinal,
+    };
+    let next = |held_in: Vec<HeldHit>| CallReads {
+        held: true,
+        epilog: true,
+        held_in,
+        ..CallReads::default()
+    };
+    let walk = |keys: &[usize], call: &CallReads| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(ThrowRefusal::Mixed),
+            [(read, keys.iter().map(|&key| Some(key)).collect::<Vec<_>>())],
+            parsed,
+            |_, _| 0,
+            call,
+        )
+    };
+    // The `Hit` handed on (X) gives S2, which the call reads.
+    let loads = walk(&[2], &next(vec![carried(&x, 1)]));
+    assert_eq!(loads.made()[0].hits[0], HeldKey::Carried(0));
+    assert_eq!(loads.carried(0), shown(Some(2), ShownBy::Order));
+    assert_eq!(loads.load(2), refused);
+    // The `Hit` handed on (S2) is the one that the call's X gives.
+    let loads = walk(&[1], &next(vec![carried(&s2, 2)]));
+    assert_eq!(loads.load(1), shown(Some(2), ShownBy::Order));
+    assert_eq!(loads.carried(0), refused);
+    // Nothing in common: the refusal's reason, as before.
+    let loads = walk(&[9], &next(vec![carried(&x, 1)]));
+    assert_eq!(loads.carried(0), refused);
+    assert_eq!(loads.load(9), refused);
+    // A report whose results join the held one (the query's next round) makes nothing here: the
+    // `Hit`s are handed on, and the call where they are made checks them.
+    let joined = CallReads {
+        joins: vec![true],
+        epilog: false,
+        later: true,
+        ..next(vec![carried(&x, 1)])
+    };
+    let loads = walk(&[2], &joined);
+    assert!(loads.made().is_empty());
+    assert_eq!(loads.carried(0), refused);
+    assert_eq!(loads.held_out(), &[HeldKey::Carried(0), HeldKey::Key(2)]);
+}
+
 // Review 3 of line DBID pfoff-3, N2: a call of the library writes several formats with one
 // result, though `api::run` makes one search for each hit list size (`search_groups`): its
 // refusal of a subject whose lookup throws is the call's, over every format of the call

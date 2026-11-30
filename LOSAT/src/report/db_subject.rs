@@ -7529,10 +7529,10 @@ impl HitLoads {
             FormatThrow::Writes(run) => Some(run),
             FormatThrow::Refused(why) => {
                 loads.refused = Some(why);
-                loads.unordered(walk, (&reports, call), &parsed);
                 if call.held {
                     loads.held_unordered(&reports, call, &parsed, why);
                 }
+                loads.unordered(walk, (&reports, call), &parsed);
                 // Their order unknown, such loads give the record nothing sure.
                 walk.take_held();
                 return loads;
@@ -8131,7 +8131,8 @@ impl HitLoads {
     /// The held reports of a run whose formats refuse a lookup that throws (`FormatThrow::Refused`,
     /// whose loads [`HitLoads::unordered`] takes in any order): made where `HitLoads::after` makes
     /// them, with no load of their own; each `Hit` handed on from the calls before is loaded with
-    /// the refusal's reason `why` (`HitLoad::Refused`), as the call's own subjects are.
+    /// the refusal's reason `why` (`HitLoad::Refused`), as the call's own subjects are, unless
+    /// `HitLoads::unordered` finds another sequence for it where this call makes its report.
     fn held_unordered<'p>(
         &mut self,
         reports: &[(ReportRead, ReportKeys)],
@@ -8176,7 +8177,11 @@ impl HitLoads {
     /// sequence loaded before (the record's, `walk`) or in these reports holds an id that NCBI's
     /// places take for such a subject's Seq-align id (on any line by its exact handle, on its
     /// loaded line by an id the scope takes for it or matches weakly), the subject is shown
-    /// (`ShownBy::Order`).
+    /// (`ShownBy::Order`). The `Hit`s that the calls before handed on and that this call's held
+    /// report loads (`HitLoads::held_unordered`, which comes first: [`HitLoads::made`]) load in the
+    /// call's scope too, after its prefetch, in an order that LOSAT does not know either: they hold
+    /// ids for the call's subjects, and the call's subjects and the scope (`walk`) for them
+    /// (`HitLoads::carried`).
     fn unordered<'p>(
         &mut self,
         walk: &mut ScopeWalk,
@@ -8215,9 +8220,20 @@ impl HitLoads {
                 }
             }
         }
+        let carried: Vec<(usize, &ParsedSubject)> = self
+            .made
+            .iter()
+            .flat_map(|made| &made.hits)
+            .filter_map(|&hit| match hit {
+                HeldKey::Carried(place) => {
+                    Some((place, call.held_in.get(place)?.subject.as_deref()?))
+                }
+                HeldKey::Key(_) => None,
+            })
+            .collect();
         let mut places = ScopePlaces::default();
         let mut registry: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>> = Default::default();
-        for (_, subject) in &subjects {
+        for (_, subject) in subjects.iter().chain(&carried) {
             if let Some(sequence) = subject.sequence {
                 places.add_ids(
                     sequence,
@@ -8229,7 +8245,15 @@ impl HitLoads {
                 }
             }
         }
-        for (key, subject) in subjects {
+        let loaded = subjects
+            .into_iter()
+            .map(|(key, subject)| (HeldKey::Key(key), subject))
+            .chain(
+                carried
+                    .into_iter()
+                    .map(|(place, subject)| (HeldKey::Carried(place), subject)),
+            );
+        for (hit, subject) in loaded {
             let keys = subject.id_keys();
             let mut others = places
                 .holders(&keys, true)
@@ -8263,8 +8287,14 @@ impl HitLoads {
                     shown = Some(before);
                 }
             }
-            if let Some(shown) = shown {
-                self.shown.insert(key, shown);
+            match (hit, shown) {
+                (HeldKey::Key(key), Some(shown)) => {
+                    self.shown.insert(key, shown);
+                }
+                (HeldKey::Carried(place), Some(shown)) => {
+                    self.carried[place] = HitLoad::Shown(shown);
+                }
+                (_, None) => {}
             }
         }
         // A read after a report is shown where its subject is (in the reports or by the

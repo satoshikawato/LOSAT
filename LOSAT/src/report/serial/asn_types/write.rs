@@ -15,8 +15,8 @@
 //! `WriteInt8` (the same decimal digits in ASN.1 text). A value nests to any depth (the reader
 //! reads any depth), so it is written from a list on the heap, never by a recursion as deep as
 //! the nest. The list stops before a step once the encoder holds a given number of bytes
-//! (`write_steps`): a writer of a long document hands the encoder's final bytes on there and goes on
-//! (`ValueWriter::write`), inside a value as between values, so that the bytes held stay few
+//! (`write_steps`): a writer of a long document hands the encoder's final bytes on there and goes
+//! on (`ValueWriter::write`), inside a value as between values, so that the bytes held stay few
 //! whatever the depth and size of one value.
 
 use super::{resolved, type_info, Encoding, Kind, Member, Storage, StringKind, Value};

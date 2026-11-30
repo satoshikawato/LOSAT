@@ -1187,8 +1187,9 @@
   merge of dev 03a1144626; first 1.139, then 1.140);
   1.142 2026-11-30 (a token of an alias file's `SEQIDLIST` that NCBI's text reader drops, of 1.85,
   is no longer an explicit rejection: NCBI's result is deterministic, and LOSAT reproduces it,
-  rule 2, over version 4 and version 5 databases in every tool that opens such a database; the
-  rejection of 1.85 is withdrawn (the Owner's answer 「Q-D1c-R2=A」 let it stay and did not require
+  rule 2, over version 4 and version 5 databases in every tool that opens such a database, with
+  NCBI's `-num_threads 1` lines at every thread count and `-mt_mode` (Owner decision DB-3,
+  2026-10-13); the rejection of 1.85 is withdrawn (the Owner's answer 「Q-D1c-R2=A」 let it stay and did not require
   it); line RG-F3 item O-4, decision O4-18-1, Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07; numbered after dev's 1.141)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -2884,7 +2885,7 @@ file would differ, and NCBI's programs still could not open the database).
 - A token of an alias file's `SEQIDLIST` that NCBI's text reader drops (a token of form feeds and
   vertical tabs alone), over a version 4 or a version 5 database: NCBI writes `WARNING:  <token>
   is not a valid seqid string.` to its standard error with a plain `cerr`, drops the token and
-  filters by the list's other ids (`SeqDB_ReadMemorySeqIdList`, seqdbcommon.cpp:1314-1318). It
+  filters by the list's other ids (`SeqDB_ReadMemorySiList`, seqdbcommon.cpp:1314-1318). It
   writes the line each time one of its database objects builds that alias's OID list: at the
   object's open where the alias file gives no `NSEQ` and `LENGTH`, otherwise at the object's first
   use of the list (a search's first request of OIDs, the first read of a subject, a Seq-id
@@ -2894,10 +2895,17 @@ file would differ, and NCBI's programs still could not open the database).
   version 1.142 reproduces it, NCBI's lines at NCBI's places and in NCBI's count, in every tool
   that opens such a database: the search programs at every output format (BLAST XML with `-db`
   writes the database's lines again before each query's report), rpsblast, rpstblastn and
-  deltablast, blastdbcmd, blast_formatter, blastdbcheck, blastdb_aliastool, makeblastdb
-  `-input_type blastdb`, dustmasker, segmasker and windowmasker `-infmt blastdb`, and makembindex
-  (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4, 2026-11-30; rows `db.aff.*`,
-  blast_formatter `aff_*`, blastdbcmd A513 to A520). A list that two volumes or more translate,
+  deltablast, blastdbcmd (also `-list`, `-tax_info`, `-metadata` of a version 5 database and
+  `-ipg`), blast_formatter (where its report first reads a subject: after the report's heading,
+  or, with `PRE_FETCH_SEQS_LIMIT=0`, before the first description line or the first alignment),
+  blastdbcheck, blastdb_aliastool, makeblastdb `-input_type blastdb`, dustmasker, segmasker and
+  windowmasker `-infmt blastdb`, and makembindex. Like NCBI's plain `cerr`, the lines go to the
+  standard error also with `-logfile`. The count is NCBI's with `-num_threads 1`: where NCBI
+  splits a search by queries (`-mt_mode 1`, or `-mt_mode 0` when it chooses that split, at 2
+  threads or more), each part opens the database again and writes its lines again; LOSAT's output
+  is the same at every thread count and `-mt_mode`, NCBI's `-num_threads 1` output (Owner decision
+  DB-3, 2026-10-13) (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4,
+  2026-11-30; rows `db.aff.*`, blast_formatter `aff_*`, blastdbcmd A513 to A520). A list that two volumes or more translate,
   with an id that a second simplification changes, is read in NCBI's order: the ids simplified
   again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
 

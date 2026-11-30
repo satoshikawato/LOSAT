@@ -250,6 +250,27 @@ describe('loadReactor', () => {
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
     });
   });
+
+  // The body is read into a buffer of the release's file size (instance.ts, bodyBytes): a longer or shorter file is
+  // refused with the SHA-256 of what came, not of the buffer.
+  it.each([
+    ['longer', [bytes, bytes.subarray(0, 5), Uint8Array.of(1, 2, 3)]],
+    ['shorter', [bytes.subarray(0, 7)]],
+  ])('refuses a %s file with the SHA-256 of what came', async (_, chunks) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk.slice());
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/wasm' } }));
+    const came = createHash('sha256');
+    for (const chunk of chunks) came.update(chunk);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${came.digest('hex')})`,
+    });
+  });
 });
 
 describe('EngineRuntime.prepare', () => {

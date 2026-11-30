@@ -2052,3 +2052,174 @@ fn a_length_that_throws_writes_the_subject_s_own_ids() {
     assert_eq!(first("std sacc"), None, "m_SubjectId is the subject's");
     assert!(first("qseqid staxid").is_some(), "an uninitialised staxid");
 }
+
+/// A subject found by its id `id` (accession and version alike), of 6 letters.
+fn found_subject<'a>(id: &'a [u8], taxonomy: &'a TabularTaxonomy) -> TabularSubject<'a> {
+    TabularSubject {
+        id,
+        accession: id,
+        accession_version: id,
+        gi: 0,
+        all_ids: &[],
+        length: 6,
+        titles: None,
+        taxonomy,
+        names: None,
+        nucleotide: false,
+        qcovs: -1,
+        qcovus: -1,
+        lookup: SubjectLookup::Found,
+        index: 0,
+    }
+}
+
+/// An HSP of 6 identical letters.
+const SIX_LETTERS: TabularHsp<'static> = TabularHsp {
+    q_start: 1,
+    q_end: 6,
+    s_start: 1,
+    s_end: 6,
+    evalue: 1e-5,
+    bit_score: 20.0,
+    score: 10,
+    length: 6,
+    gap_opens: 0,
+    gaps: 0,
+    num_ident: 6,
+    q_frame: 1,
+    s_frame: 1,
+    rows: None,
+    ops: &[],
+    qcovhsp: 100,
+};
+
+/// The row of `query` and `subject` under `fields` in outfmt `number` (`format`); outfmt 6 of `std`,
+/// for which `TabularSpec::of_app` gives no custom spec, is written with `TabularSpec::std`.
+fn one_row(
+    format: ReportFormat,
+    number: i32,
+    fields: &str,
+    query: &[u8],
+    subject: &[u8],
+) -> CutBuffer {
+    let spec = blastp_spec(
+        format,
+        &FormatChoice {
+            number,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        },
+    )
+    .unwrap_or_else(|| TabularSpec::std(false).clone());
+    let taxonomy = TabularTaxonomy::default();
+    let mut out = CutBuffer::default();
+    let stop = TabularWriter::new(
+        &spec,
+        crate::blastinput::app::Program::Blastp,
+        "BLASTP 2.17.0+",
+        None,
+    )
+    .row(
+        &mut out,
+        &mut TabularRows::default(),
+        &TabularQuery::local(query, 6),
+        &found_subject(subject, &taxonomy),
+        None,
+        &SIX_LETTERS,
+    );
+    assert_eq!(stop, None);
+    out
+}
+
+/// A device that keeps the size of each write call (a gathered write is one call).
+struct WriteSizes(std::sync::Arc<std::sync::Mutex<Vec<usize>>>);
+
+impl std::io::Write for WriteSizes {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let taken = bufs.iter().map(|buf| buf.len()).sum();
+        self.0.lock().unwrap().push(taken);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1109
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
+// Line RG item T8g: a row is NCBI's insertions, each field, each delimiter and the row's "\n" (24
+// for the 12 fields of `std`), in outfmt 6 and 10 alike, and the epilog's count is three. In the
+// `-out` file's stream, rows of `qseqid sseqid` whose ids are L bytes long make the write calls
+// that NCBI BLAST+ 2.17.0's blastn made (`tests/fixtures/stdio_buffer/ncbi_blastn_out.tsv`, seen
+// under `strace`), with the flush of the query's `CBlastTabularInfo` after the row.
+#[test]
+fn a_rows_insertions_are_ncbis_and_make_its_write_calls() {
+    use crate::report::ostream::{ReportStream, ReportWrite as _, Site};
+    for (format, number, delimiter) in [
+        (ReportFormat::Tabular, 6, b'\t'),
+        (ReportFormat::CommaSeparatedValues, 10, b','),
+    ] {
+        let row = one_row(format, number, "std", b"q1", b"gb|AE000111.1|");
+        let mut ends = Vec::new();
+        for (at, &byte) in row.bytes.iter().enumerate() {
+            if byte == delimiter || byte == b'\n' {
+                ends.extend([at, at + 1]);
+            }
+        }
+        assert_eq!(ends.len(), 24, "{:?}", String::from_utf8_lossy(&row.bytes));
+        assert_eq!(row.cuts.ends(), ends, "outfmt {number}");
+    }
+    let spec = blastp_spec(
+        ReportFormat::TabularWithComments,
+        &FormatChoice {
+            number: 7,
+            spec: Vec::new(),
+            delimiter: Vec::new(),
+        },
+    )
+    .unwrap_or_else(|| TabularSpec::std(true).clone());
+    let mut epilog = CutBuffer::default();
+    TabularWriter::new(
+        &spec,
+        crate::blastinput::app::Program::Blastp,
+        "BLASTP 2.17.0+",
+        None,
+    )
+    .epilog(&mut epilog, 4)
+    .unwrap();
+    assert_eq!(epilog.bytes, b"# BLAST processed 4 queries\n");
+    assert_eq!(epilog.cuts.ends(), [18, 19, 28]);
+
+    let table = include_str!("../../tests/fixtures/stdio_buffer/ncbi_blastn_out.tsv");
+    let mut rows = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let (len, observed) = line.split_once('\t').unwrap();
+        let id = vec![b'x'; len.parse().unwrap()];
+        let row = one_row(ReportFormat::Tabular, 6, "qseqid sseqid", &id, &id);
+        assert_eq!(row.cuts.ends().len(), 4, "L = {len}");
+        let sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut stream = ReportStream::file(
+            Box::new(WriteSizes(sizes.clone())),
+            "blastn",
+            Site::of_format(6),
+        );
+        row.cuts
+            .cursor()
+            .write(&mut stream, &row.bytes, 0, row.bytes.len())
+            .unwrap();
+        stream.ncbi_flush().unwrap();
+        stream.finish(Ok(())).unwrap();
+        drop(stream);
+        let sizes: Vec<String> = sizes.lock().unwrap().iter().map(usize::to_string).collect();
+        assert_eq!(sizes.join(","), observed, "L = {len}");
+        rows += 1;
+    }
+    assert!(rows > 10);
+}

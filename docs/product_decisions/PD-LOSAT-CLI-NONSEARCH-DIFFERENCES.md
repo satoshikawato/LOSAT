@@ -205,7 +205,11 @@ BLAST+.
    Seq-align documents of outfmt 8, 9 and 12, the report of outfmt 15 and 16 and each side file
    of outfmt 13 and 14 are inserted piece by piece
    as NCBI's object stream inserts them, so that the file's buffer writes where NCBI's does;
-   tabular rows and SAM lines are inserted one by one, as NCBI's formatters insert them). So the
+   the pairwise reports of outfmt 0 to 4 (HTML too), the tabular reports of outfmt 6, 7 and 10
+   and SAM (outfmt 17), also blast_formatter's, are inserted as NCBI's formatters insert them,
+   each string, number and character that NCBI inserts one insertion of the stream (a tabular
+   row field by field with its delimiters and its line feed, SAM's header tag by tag), so that a
+   buffer that fills inside a line writes where NCBI's does; line RG item T8g). So the
    first write that meets the closed pipe is the one that ends NCBI's run, and LOSAT ends there as
    described above. A report whose writes all land before the reader closes ends with code 0 in
    LOSAT as in NCBI.

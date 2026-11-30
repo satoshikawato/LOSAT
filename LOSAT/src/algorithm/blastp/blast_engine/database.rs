@@ -1115,10 +1115,13 @@ impl XFetchedUtf8 {
 pub(in crate::algorithm::blastp) struct FetchNotes<'a> {
     listed: Option<&'a ListedSubjects>,
     database: Option<&'a BlastpDatabase>,
-    /// Whether the redo runs in batch OID order (`-comp_based_stats 0 -use_sw_tback`, item X4-c0).
+    /// Whether the redo runs in batch OID order (`-comp_based_stats 0 -use_sw_tback`, item X4-c0;
+    /// `ResolvedBlastpArgs::sw_redo_in_oid_order`, PSIBLAST's PSSM rounds included).
     sw_oid_order: bool,
     /// Whether the PSSM's position-based redo ran and noted its own.
     pssm_redone: std::cell::Cell<bool>,
+    /// What the Smith-Waterman redo's errors name (`redo_run::SwErrorText`).
+    sw_text: super::redo_run::SwErrorText,
 }
 
 impl<'a> FetchNotes<'a> {
@@ -1126,13 +1129,22 @@ impl<'a> FetchNotes<'a> {
         listed: Option<&'a ListedSubjects>,
         database: Option<&'a BlastpDatabase>,
         sw_oid_order: bool,
+        sw_text: super::redo_run::SwErrorText,
     ) -> Self {
         Self {
             listed,
             database,
             sw_oid_order,
             pssm_redone: std::cell::Cell::new(false),
+            sw_text,
         }
+    }
+
+    /// What the Smith-Waterman redo's errors name: the search's application and whether it links
+    /// HSPs (`redo_run::SwErrorText`).
+    #[inline]
+    pub(super) fn sw_text(&self) -> super::redo_run::SwErrorText {
+        self.sw_text
     }
 
     /// The notes of a search with neither a seqid list nor a database: none to read.
@@ -1142,19 +1154,55 @@ impl<'a> FetchNotes<'a> {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(in crate::algorithm::blastp) fn none() -> FetchNotes<'static> {
-        FetchNotes::new(None, None, false)
+        FetchNotes::new(None, None, false, super::redo_run::SwErrorText::BLASTP)
     }
 
-    /// The PSSM's position-based redo of modes 1 to 3 ran, whose heaps `heaps` tell which
-    /// subjects its fetches read; LOSAT's refusal where one of them has a header that cannot be
-    /// read (`ListedSubjects::note_fetched`).
+    /// The PSSM's position-based redo (modes 1 to 3, and `-use_sw_tback`) ran, whose heaps `heaps`
+    /// tell which subjects its fetches read, in the redo's order (OID order at
+    /// `-comp_based_stats 0 -use_sw_tback`); LOSAT's refusal where one of them has a header that
+    /// cannot be read (`ListedSubjects::note_fetched`).
     pub(super) fn pssm_redo(&self, heaps: &[BlastCompoHeap]) -> Result<()> {
         self.pssm_redone.set(true);
         if let (Some(listed), Some(database)) = (self.listed, self.database) {
             let all = |_: usize| 0..heaps.len();
-            listed.note_fetched(database, Some(heaps), &all, false)?;
+            listed.note_fetched(database, Some(heaps), &all, self.sw_oid_order)?;
         }
         Ok(())
+    }
+
+    /// The error of a PSSM round (PSIBLAST, one query: `pssm_hooks::pssm_redo`) whose last redone
+    /// match failed its Smith-Waterman redo, with `heaps` as the redo left them, the fetches
+    /// before it taken in the redo's order (`sw_oid_order`).
+    pub(super) fn pssm_batch_failed(&self, heaps: &[BlastCompoHeap]) -> anyhow::Error {
+        let batch = 0..heaps.len();
+        if self.sw_oid_order {
+            super::redo_run::sw_batch_failed_after_oid(self, batch, heaps)
+        } else {
+            let last = heaps.len().saturating_sub(1);
+            super::redo_run::sw_batch_failed_after(self, batch, heaps, last)
+        }
+    }
+
+    /// The refusal of a PSSM round's match whose Smith-Waterman redo NCBI never ends: the match
+    /// after `position` lists of the query's list, of the subject `oid` (in a `-db` search its rank
+    /// among the listed subjects, which `listed` maps to its OID; with `-subject` the OID itself),
+    /// with `heaps` as the redo left them before it, the fetches before it taken in the redo's
+    /// order (`sw_oid_order`).
+    pub(super) fn pssm_endless(
+        &self,
+        heaps: &[BlastCompoHeap],
+        position: usize,
+        oid: u32,
+    ) -> anyhow::Error {
+        let batch = 0..heaps.len();
+        if self.sw_oid_order {
+            let ordinal = self
+                .listed
+                .map_or(oid, |listed| listed.ordinals[oid as usize]);
+            super::redo_run::sw_endless_after_oid(self, batch, heaps, ordinal, 0)
+        } else {
+            super::redo_run::sw_endless_after(self, batch, heaps, 0, position)
+        }
     }
 
     /// LOSAT's refusal where the composition-based redo of the batch `batch`, before its

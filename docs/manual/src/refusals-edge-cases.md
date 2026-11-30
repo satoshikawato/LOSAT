@@ -236,6 +236,11 @@ A PSSM given with `-in_pssm` is refused when its input or content is one of thes
 - With `-out_ascii_pssm`, a PSSM query with a residue that its coding does not have. NCBI prints its letter from memory it never set.
 - A real number in a PSSM whose exponent overflows NCBI's 32-bit `int` (`1.55e-2147483647`) is read with the exact exponent, the smallest normal double; see [Differences](differences.md). The PSSM's ASN.1 text, ASN.1 binary and XML are read as NCBI reads them.
 
+With `-use_sw_tback`, in the first round and in the PSSM rounds (`-in_pssm`, `-in_msa` and the later rounds of a FASTA query), with `-comp_based_stats` 0 to 3, two cases are refused, as in `blastp`. LOSAT writes the results of the queries and rounds before, then stops with the error:
+
+- A query and subject whose Smith-Waterman alignment NCBI never finishes. Only a large `-evalue` or a small search space (`-searchsp`, `-dbsize`, or a small query and subject) can reach it.
+- A query or round on which NCBI crashes: one whose last Smith-Waterman alignment fails after the query has kept an alignment. Where the query has kept none, the run ends with NCBI's `BLAST engine error: Traceback failed`, and with LOSAT's `LOSAT engine error: Traceback failed`. A later match of a database sequence that `-negative_seqidlist` keeps without any of its definition lines (NCBI skips its alignment) clears that failure, as in NCBI. Later means in database order at `-comp_based_stats 0` and in the order of the preliminary e-values at 1 to 3, so the same search can end either way by the mode. Unlike blastp, psiblast passes over no later match: it keeps as many alignments as its preliminary hit list holds (twice `-max_target_seqs`, at least 10 and at most `-max_target_seqs` plus 50, at `-comp_based_stats 0`; with composition-based statistics 1,050 up to `-max_target_seqs` 500, and twice `-max_target_seqs` plus 50 above), so that list is never full before its last match.
+
 ## deltablast
 
 These inputs are refused where NCBI BLAST+ 2.17.0 crashes, writes outside its alignment, reads past a profile file, converts NaN to an integer with undefined behaviour, or reads a domain database that is not built as it expects.

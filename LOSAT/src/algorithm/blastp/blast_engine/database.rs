@@ -2191,77 +2191,59 @@ impl ListedTitles<'_> {
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
     /// description lines the reports show (`described`), with the scope of the query whose list
     /// reaches each (`scopes`, as `refuse_ids_of_queries`, which refuses their Seq-align ids in
-    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`).
+    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the
+    /// display ids of the records that the reports write (`held`, as `refuse_display_ids`).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
+        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
             |query| scopes.of_query(query),
-            false,
+            (false, held),
             described,
         )
     }
 
-    /// `common::database::refuse_display_id_of_a_query` (`generated` as there) of each subject
+    /// `common::database::refuse_display_ids_of_queries` (`generated` as there) of the subjects
     /// with parsed Seq-ids of the final hit lists `hit_lists` of the queries `queries` whose
     /// description line a report shows, with the scope `scope_of` of the query whose list reaches
-    /// it: `described(query)`
-    /// gives the subjects (by rank) of the query's description table
-    /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryScopeKeys::display`). The scope is asked for only
-    /// where such a subject may be found in it (with `generated`, one with a local display id, as
-    /// `common::database::refuse_display_ids_of_queries`).
+    /// it: `described(query)` gives the subjects (by rank) of the query's description table
+    /// (`pairwise::blastp_described_subjects`). The display id is that of the record that the
+    /// reports write: the holder's (`held`: `ReportedPrefetch::shown_records`, which
+    /// `show_holders` puts in the subjects' places after these refusals) where a subject's loads
+    /// give another sequence, else the subject's own (line DBID hr2dl, review B1 and N1).
     pub(super) fn refuse_display_ids<'s>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
         scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
-        generated: bool,
-        mut described: impl FnMut(usize) -> Result<Vec<u32>>,
+        (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
+        described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
-        if self.parsed.is_empty() {
-            return Ok(());
-        }
-        for query in queries {
-            let Some(Some(hit_list)) = hit_lists.get(query) else {
-                continue;
-            };
-            let mut asked = None;
-            let mut shown: Option<Vec<u32>> = None;
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp_list in &hit_list.hsplist_array[..count] {
-                let rank = hsp_list.oid as usize;
-                let Some(subject) = &self.parsed[rank] else {
-                    continue;
-                };
-                if generated && !subject.display_id_is_local() {
-                    continue;
+        shared::refuse_display_ids_of_queries(
+            hit_lists.len(),
+            |query| match hit_lists.get(query) {
+                Some(Some(hit_list)) if queries.contains(&query) => {
+                    let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .map(|hsp_list| hsp_list.oid)
+                        .collect()
                 }
-                let scope = *asked.get_or_insert_with(|| scope_of(query));
-                if !scope.has_key(&subject.query_scope_keys().display) {
-                    continue;
-                }
-                let shown = match &mut shown {
-                    Some(shown) => shown,
-                    None => shown.insert(described(query)?),
-                };
-                if shown.contains(&(rank as u32)) {
-                    shared::refuse_display_id_of_a_query(
-                        subject,
-                        self.oids.oid(self.listed.ordinals[rank]),
-                        scope,
-                        generated,
-                        self.program,
-                    )?;
-                }
-            }
-        }
-        Ok(())
+                _ => Vec::new(),
+            },
+            described,
+            (&self.parsed, held),
+            |rank| self.oids.oid(self.listed.ordinals[rank as usize]),
+            scope_of,
+            generated,
+            self.program,
+        )
     }
 
     /// `common::database::refuse_described_lines` of the subjects with parsed Seq-ids of the

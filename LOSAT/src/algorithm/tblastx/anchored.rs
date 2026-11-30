@@ -231,7 +231,7 @@ pub(crate) fn refuse_pairwise_reports(
         run.queries.len(),
         reported_ranks,
         described,
-        &reported.parsed,
+        (&reported.parsed, &[]),
         oid_of,
         |q_idx| scopes.of_query(q_idx),
         scopes.generated(),

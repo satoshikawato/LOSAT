@@ -925,7 +925,7 @@ fn write_pairwise(
             queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            parsed,
+            (parsed, &[]),
             |rank| reported.oid(rank as usize),
             |q_idx| scopes.of_query(q_idx),
             scopes.generated(),

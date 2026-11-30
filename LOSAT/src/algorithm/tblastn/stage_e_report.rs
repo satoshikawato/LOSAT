@@ -691,7 +691,7 @@ pub(super) fn render(
                 query_records.len(),
                 reported_ranks,
                 |q_idx| Ok(described(view, q_idx)),
-                parsed,
+                (parsed, &[]),
                 oid_of,
                 |q_idx| batches.of_query(q_idx),
                 batches.generated(),

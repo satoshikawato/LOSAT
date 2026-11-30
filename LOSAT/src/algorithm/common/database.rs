@@ -3907,24 +3907,36 @@ pub(crate) fn refuse_display_id_of_a_query(
     ))
 }
 
-/// The description tables (outfmt 0 to 4) of a program whose reports name a database's
-/// sequences by rank (BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b; BLASTP's `ListedTitles` asks
-/// the same refusals): for each query `0..num_queries` that reports a sequence (`reported`, by
-/// rank) with parsed Seq-ids (`parsed`, by rank; `oid_of` a rank's OID) whose display id the
-/// scope of the query's batch has (`scope_of`; `QueryScopeKeys::display`), with queries read
-/// without `-parse_deflines` (`generated`, their `lcl|Query_N`) or with it,
-/// `refuse_display_id_of_a_query` of each sequence whose description line its report shows
-/// (`described`, by rank: the description line looks the title up again by that id and NCBI shows
-/// the query's title there). A sequence whose Seq-align id is a query's is refused in every format
-/// that shows it by the batch's check (`report::query_bioseq::check`, line RG item X7-1). The
-/// scope is asked for only where a reported sequence may be found in it: with `generated`, only
-/// a local display id can be a generated id (`ParsedSubject::display_id_is_local`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+/// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
+/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query `0..num_queries` that reports a
+/// sequence (`reported`, by rank) with parsed Seq-ids whose display id the scope of the query's
+/// batch has (`scope_of`; `QueryScopeKeys::display`), with queries read without `-parse_deflines`
+/// (`generated`, their `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
+/// whose description line its report shows (`described`, by rank: the description line looks the
+/// title up again by that id and NCBI shows the query's title there). The display id is that of
+/// the record that the reports write for the sequence (`written`, by rank; `oid_of` a rank's OID):
+/// where its loads give another sequence's Bioseq, the holder's record
+/// (`report::shown_bioseq::ShownBioseq`), whose display id is the one of the holder's line that
+/// holds the Seq-align id, which NCBI's lookup by display id asks, not the sequence's own (line
+/// DBID hr2dl, review B1 and N1: a query `ref|XX_000009.1|` and a holder's line
+/// `gi|9001|ref|XX_000009.1|`). `written` is the reported subjects' places
+/// (`parsed`, which BLASTN, BLASTX, TBLASTN and TBLASTX fill with the written records before
+/// these refusals) and the holders' records that BLASTP places there after them (`held`, by rank
+/// in ascending order, `ListedTitles::show_holders`; empty for the others). A sequence whose
+/// Seq-align id is a query's is refused in every format that shows it by the batch's check
+/// (`report::query_bioseq::check`, line RG item X7-1). The scope is asked for only where a
+/// reported sequence may be found in it: with `generated`, only a local display id can be a
+/// generated id (`ParsedSubject::display_id_is_local`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_display_ids_of_queries<'s>(
     num_queries: usize,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, held): (
+        &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+        &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ),
     oid_of: impl Fn(u32) -> crate::seqdb::Oid,
     scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
     generated: bool,
@@ -3933,10 +3945,12 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
     if parsed.is_empty() {
         return Ok(());
     }
+    debug_assert!(held.windows(2).all(|pair| pair[0].0 < pair[1].0));
     let parsed_of = |rank: u32| {
-        parsed
-            .get(rank as usize)
-            .and_then(Option::as_deref)
+        held.binary_search_by_key(&(rank as usize), |&(held, _)| held)
+            .ok()
+            .map(|at| &*held[at].1.record)
+            .or_else(|| parsed.get(rank as usize).and_then(Option::as_deref))
             .filter(|subject| !generated || subject.display_id_is_local())
     };
     for query in 0..num_queries {

@@ -99,7 +99,7 @@ pub(super) fn refuse_anchored_reports(
                     hit_lists.len(),
                     reported_ranks,
                     |q_idx| described(*view, q_idx),
-                    report.database_parsed,
+                    (report.database_parsed, &[]),
                     |rank| oids.oid(ordinals[rank as usize]),
                     |q_idx| batches.of_query(q_idx),
                     batches.generated(),

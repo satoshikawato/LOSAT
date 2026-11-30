@@ -820,12 +820,12 @@ pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XCh
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
 /// The length of nucleotide `ordinal` of `db`, read from the index and the last byte of its 2-bit
-/// data as NCBI's `x_GetSequence` gives it (`SeqDb::nucleotide_sequence_len_i32`, NCBI's signed
+/// data as NCBI's `x_GetSequence` gives it (`SeqDb::nucleotide_letters_len`, NCBI's signed
 /// length), without the sequence: the length of the sequence's store (`x_read_nucleotide_store`;
 /// a negative length, and the null pointer that a sequence file of no bytes maps at offset 0, is
 /// a store of no bases), with the error of its read (`search_read_error`).
 pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Result<usize> {
-    db.nucleotide_sequence_len_i32(ordinal)
+    db.nucleotide_letters_len(ordinal)
         .map(|length| length.max(0) as usize)
         .map_err(|error| search_read_error(error, program))
 }

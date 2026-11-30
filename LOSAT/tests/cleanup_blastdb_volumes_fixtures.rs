@@ -899,7 +899,9 @@ fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_any
 /// (two runs each, the same): exit status, the bytes of each file at the limit, and the files
 /// left. Two rows hold LOSAT's own words where NCBI's differ by the rows of
 /// `docs/manual/src/refusals.md` (a directory as standard input; a failed standard output write).
-/// A parent that already ignores SIGXFSZ passes that on, and the rows then pass without the fix.
+/// Each run starts through `env --default-signal=XFSZ` (GNU coreutils 8.31 or later), so a parent
+/// that ignores the signal (`trap '' XFSZ`) cannot hide a missing fix: without it LOSAT is killed
+/// (shell status 153).
 #[cfg(target_os = "linux")]
 #[test]
 fn file_size_limit_with_the_default_signal_action_matches_python() {
@@ -965,7 +967,8 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
             fs::write(dir.join(format!("d.{v:04}.pin")), b"").unwrap();
         }
         let fsize = format!("--fsize={limit}");
-        let mut cmd = command_through(&["prlimit", "--core=1", &fsize, "--"], &dir, &root);
+        let wrapper = ["env", "--default-signal=XFSZ", "prlimit", "--core=1", fsize.as_str(), "--"];
+        let mut cmd = command_through(&wrapper, &dir, &root);
         cmd.args(words);
         if stdin_dir {
             cmd.stdin(fs::File::open(&dir).unwrap());

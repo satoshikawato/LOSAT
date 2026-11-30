@@ -1372,6 +1372,15 @@ impl<'a> TabularQuery<'a> {
         }
     }
 
+    /// The query that prints `id` as `qseqid` where it is `Some`: the id of the handle that the
+    /// run's record of GenBank, EMBL and DDBJ families gives (`seqid::family::FamilyPlan`).
+    pub fn with_id(mut self, id: Option<&'a [u8]>) -> Self {
+        if let Some(id) = id {
+            self.id = id;
+        }
+        self
+    }
+
     /// The query `query`, shown as `shown_id` when `-parse_deflines` did not read its ids.
     pub fn of_ids(
         believed: Option<&'a crate::blastinput::fasta_reader::believed::BelievedIds>,

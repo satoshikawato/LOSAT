@@ -65,6 +65,9 @@ pub(crate) struct BlastnTabular<'a> {
     pub app: crate::blastinput::app::Program,
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
+    /// The record of GenBank, EMBL and DDBJ families that the run's handles hold, where it met two
+    /// types of one (`None`: every id prints as its own).
+    pub family: Option<&'a crate::seqid::family::FamilyPlan>,
 }
 
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
@@ -154,7 +157,8 @@ pub(crate) fn write_blastn_tabular(
                 .get(q_idx)
                 .map_or(&b"unknown"[..], |id| id.as_ref()),
             query_length,
-        );
+        )
+        .with_id(tab.family.and_then(|family| family.query_id(q_idx)));
         buf.clear();
         // A query of a batch that NCBI did not search has no count (`write_query_header`).
         table.query_header(

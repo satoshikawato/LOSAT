@@ -1,0 +1,5 @@
+cargo:rerun-if-changed=build.rs
+cargo:rerun-if-changed=build/ncbi_args.rs
+cargo:rerun-if-changed=/home/kawato/losat-work/.worktrees/rg-ff3-6g/LOSAT/src/ncbi_xmlhelp
+cargo:rustc-check-cfg=cfg(losat_wasi_threads)
+cargo:rustc-check-cfg=cfg(losat_web_abi_v1)

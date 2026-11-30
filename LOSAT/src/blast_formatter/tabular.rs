@@ -930,6 +930,7 @@ fn subject_entries<'d>(
                             true,
                             index,
                             |problem| parsed_refusal(oid, &format!("has {problem}"), PROGRAM),
+                            None,
                         )?
                     }
                     ReportedHeader::Stored(StoredTitle { title, source, .. }) => {
@@ -963,12 +964,14 @@ fn subject_entries<'d>(
                                 String::from_utf8_lossy(&subject.alignment_fasta())
                             ))
                         },
+                        None,
                     )?,
                     None => TabularSubjects::Records {
                         ids: &records.ids,
                         length: &*records.length_of,
                         parsed: &[],
                         records: &records.records,
+                        family: None,
                     }
                     .values(index, spec, PROGRAM)?,
                 }

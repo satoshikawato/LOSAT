@@ -219,6 +219,7 @@ pub(super) fn write_tblastn_tabular(
             length: &record_length,
             parsed,
             records: tab.subject_records,
+            family: None,
         },
         ShownSubjects::Database {
             reported,
@@ -236,6 +237,7 @@ pub(super) fn write_tblastn_tabular(
             taxonomy: &tab.inputs.taxonomy,
             loads: &reported.loads,
             seen: *seen,
+            family: None,
         },
     };
     let names = tab.inputs.names.as_ref();

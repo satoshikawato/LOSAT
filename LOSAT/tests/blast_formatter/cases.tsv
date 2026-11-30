@@ -1276,7 +1276,7 @@ of13_dl_serpin3	-archive in/dl_serpin3.asnb -outfmt 13 -out @OUT@/dl_serpin3.jso
 of14_dl_serpin3	-archive in/dl_serpin3.asnb -outfmt 14 -out @OUT@/dl_serpin3.xml
 of15_dl_serpin3	-archive in/dl_serpin3.asnb -outfmt 15
 of16_dl_serpin3	-archive in/dl_serpin3.asnb -outfmt 16
-# Rows from of5_bp_lower_subj on (line RG item F3 PR 5a, findings H-1, H-2, M-H and L-H of review R5a-1 and the mix_n_tx rows of gate g12, agent 5A12e of ad-RG-F3-22, 2026-11-30; archives of reviewers R5a-1b and R5a-1d, same day): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5a12/e/tools/probe_e.py, every NCBI run under unshare -rnu with the host name rgff3-probe, twice with identical bytes. New inputs: in/bp_lower_subj.asn and in/bp_lower_db.asn (NCBI BLAST+ 2.17.0 blastp -query in/ps.faa -subject in/bp_s.faa, and -db ../db_search/paja, with -matrix blosum62 -outfmt 11: a matrix name in lower case, which NCBI's report data does not find; its engine error comes after the prolog of 13 to 16, with nothing written at 5); in/mf.asn (in/slen_huge.asn with the Seq-align's subject id Subject_X, which no Bioseq holds, and strands minus, plus: with BL2SEQ_LEGACY=1 NCBI posts "Error pre-fetching sequence data" and writes the report); in/ps_then_err.asn (in/ps.asn followed by in/err.asn: an Error object after a psiblast archive); in/c_n_eaa_mp.asn and in/c_n_eaa_pm.asn (in/c_n_eaa.asn with a subject Bioseq of 220 ncbieaa letters and strands minus, plus or plus, minus: a protein Bioseq on a minus row, its letters reversed without a complement); in/mix_n_tx.asn (a TBLASTX archive after a BLASTN one) at 5 and 13 to 16.
+# Rows from of5_bp_lower_subj on (line RG item F3 PR 5a, findings H-1, H-2, M-H and L-H of review R5a-1 and the mix_n_tx rows of gate g12, agent 5A12e of ad-RG-F3-22, 2026-11-30; archives of reviewers R5a-1b and R5a-1d, same day): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5a12/e/tools/probe_e.py, every NCBI run under unshare -rnu with the host name rgff3-probe, twice with identical bytes. New inputs: in/bp_lower_subj.asn and in/bp_lower_db.asn (NCBI BLAST+ 2.17.0 blastp -query in/ps.faa -subject in/bp_s.faa, and -db ../db_search/paja, with -matrix blosum62 -outfmt 11: a matrix name in lower case, which NCBI's report data does not find; its engine error comes after the prolog of 13 to 16, with nothing written at 5); in/mf.asn (in/slen_huge.asn with the Seq-align's subject id Subject_X, which no Bioseq holds, and strands minus, plus: with BL2SEQ_LEGACY=1 NCBI posts "Error pre-fetching sequence data" and writes the report); in/ps_then_err.asn (in/ps.asn followed by in/err.asn: an Error object after a psiblast archive); in/c_n_eaa_mp.asn and in/c_n_eaa_pm.asn (in/c_n_eaa.asn with a subject Bioseq of 220 ncbieaa letters and strands minus, plus or plus, minus: a protein Bioseq on a minus row, its letters reversed without a complement); in/mix_n_tx.asn (a TBLASTX archive after a BLASTN one) at 5 and 13 to 16. The rows of in/mf.asn, in/c_n_eaa_mp.asn and in/c_n_eaa_pm.asn at outfmt 0 are refused_pw_*_legacy (LOSAT refuses the legacy bl2seq report at 0 to 4, decision O8 of PR 4; NCBI's records stay).
 of5_bp_lower_subj	-archive in/bp_lower_subj.asn -outfmt 5
 of13_bp_lower_subj	-archive in/bp_lower_subj.asn -outfmt 13 -out @OUT@/o
 of14_bp_lower_subj	-archive in/bp_lower_subj.asn -outfmt 14 -out @OUT@/o
@@ -1287,7 +1287,7 @@ of13_bp_lower_db	-archive in/bp_lower_db.asn -outfmt 13 -out @OUT@/o
 of14_bp_lower_db	-archive in/bp_lower_db.asn -outfmt 14 -out @OUT@/o
 of15_bp_lower_db	-archive in/bp_lower_db.asn -outfmt 15
 of16_bp_lower_db	-archive in/bp_lower_db.asn -outfmt 16
-of0_mf_legacy	BL2SEQ_LEGACY=1 -archive in/mf.asn -outfmt 0
+refused_pw_mf_legacy	BL2SEQ_LEGACY=1 -archive in/mf.asn -outfmt 0
 of5_mf_legacy	BL2SEQ_LEGACY=1 -archive in/mf.asn -outfmt 5
 of13_mf_legacy	BL2SEQ_LEGACY=1 -archive in/mf.asn -outfmt 13 -out @OUT@/o
 of14_mf_legacy	BL2SEQ_LEGACY=1 -archive in/mf.asn -outfmt 14 -out @OUT@/o
@@ -1303,11 +1303,11 @@ of13_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 13 -out @OUT@/o
 of14_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 14 -out @OUT@/o
 of15_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 15
 of16_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 16
-of0_c_n_eaa_mp_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_mp.asn -outfmt 0
+refused_pw_c_n_eaa_mp_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_mp.asn -outfmt 0
 of5_c_n_eaa_mp_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_mp.asn -outfmt 5
 of16_c_n_eaa_mp_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_mp.asn -outfmt 16
 of6_c_n_eaa_mp_sseq_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_mp.asn -outfmt '6 std sseq'
-of0_c_n_eaa_pm_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_pm.asn -outfmt 0
+refused_pw_c_n_eaa_pm_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_pm.asn -outfmt 0
 of5_c_n_eaa_pm_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_pm.asn -outfmt 5
 of16_c_n_eaa_pm_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_pm.asn -outfmt 16
 of6_c_n_eaa_pm_sseq_legacy	BL2SEQ_LEGACY=1 -archive in/c_n_eaa_pm.asn -outfmt '6 std sseq'

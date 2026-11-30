@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 27] = [
+const REFUSED_ROWS: [RefusedRow; 30] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -670,6 +670,33 @@ const REFUSED_ROWS: [RefusedRow; 27] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_pw_bl2seq_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    // The same refusal over NCBI's records of the archives of PR 5a's findings at outfmt 0: a
+    // subject id that no Bioseq holds on a minus query row (NCBI's prefetch warning, then the
+    // report), and a protein subject Bioseq on a minus row (its letters reversed).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_mf_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_c_n_eaa_mp_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_c_n_eaa_pm_legacy",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

@@ -35,10 +35,12 @@ export interface HighMemoryRequest {
 
 /**
  * From the high-memory worker to the page: the result, an error, the page's end of a link of a thread worker or the
- * keeper (link.ts), or a fault of its thread host, as the Engine worker posts them.
+ * keeper (link.ts), or a fault of its thread host, as the Engine worker posts them; and each step it begins, a search or
+ * a wait (`id`), for the watch of the tests (watch.ts).
  */
 export type HighMemoryEvent =
   | { readonly type: 'result'; readonly result: HighMemoryResult }
+  | { readonly type: 'step'; readonly id: string; readonly search: boolean }
   | { readonly type: 'error'; readonly message: string }
   | { readonly type: 'link'; readonly port: MessagePort }
   | { readonly type: 'fault'; readonly message: string };

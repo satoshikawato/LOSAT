@@ -5417,7 +5417,9 @@ fn a_holder_whose_lookup_reads_no_record_of_an_empty_btd_is_answered() {
         assert!(lookups.load_faults(&db, &[10090]));
         assert!(lookups.load_faults(&db, &[9606, 10090]));
         assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
-        assert!(!lookups.differ(&db, texts, [(0, &[99990]), (1, &[99990])]));
+        // 99990 is the offset error's taxid: `differ` is true by the offset error's rule (written
+        // once per volume), not by a fault.
+        assert!(lookups.differ(&db, texts, [(0, &[99990]), (1, &[99990])]));
         assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[10090])]));
     }
 }

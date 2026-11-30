@@ -1,8 +1,9 @@
 use super::*;
 
-// A read that failed during the search fails its batch with
-// NCBI's engine error (exit status 3) when the reader's error is NCBI's own, and stops the run
-// with LOSAT's refusal or any other error, as the check's error does.
+// A read that failed during the search fails its batch, as the check's error does: with NCBI's
+// engine error (exit status 3) when the reader's error is NCBI's own, else with LOSAT's refusal
+// as it is (`database::batch_read_error`, as TBLASTX's: after the reports of the batches before);
+// any other error stops the run.
 #[test]
 fn a_read_failed_in_the_search_fails_as_the_check_s_error() {
     let engine = batch_failure(
@@ -18,7 +19,9 @@ fn a_read_failed_in_the_search_fails_as_the_check_s_error() {
         native.message,
         b"LOSAT engine error: Database memory map file error\n"
     );
-    let refusal = batch_failure(XReadError(anyhow::anyhow!("refused")).into()).unwrap_err();
+    let refusal =
+        batch_failure(XReadError(anyhow::anyhow!("refused")).into()).expect("the batch's failure");
+    assert!(refusal.downcast_ref::<crate::cli::NativeError>().is_none());
     assert_eq!(refusal.to_string(), "refused");
     let other = batch_failure(anyhow::anyhow!("other")).unwrap_err();
     assert_eq!(other.to_string(), "other");

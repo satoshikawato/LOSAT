@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 27] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -716,17 +716,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
-    },
-    // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
-    // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row
-    // real_pinf_9).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_real_12",
-        kind: "Unwritable",
-        ncbi_status: 1,
-        ncbi_err: "invalid double: not a number",
-        losat_err: "output format 12 of a BLAST archive with a NaN or an infinite real number",
     },
     // The same two refusals of the database and of a Fatal message with `-outfmt 11`.
     RefusedRow {
@@ -1119,6 +1108,87 @@ fn convert2blastmask_gives_ncbis_bytes() {
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
 }
 
+/// dustmasker's `maskinfo_*` object on a standard output that is `/dev/full` (line WW item WW4f,
+/// R2 part N, probe 4, 2026-11-29: NCBI BLAST+ 2.17.0 dustmasker 1.0.0, the official build, on ws,
+/// `WW/ww4f/logs/r2n/p4/dustmasker.ncbi-stdout.jsonl`): an object that NCBI's buffer of the
+/// standard output still holds at the serial stream's `Close` (ASN.1 binary up to 4,095 bytes,
+/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0; one byte
+/// more fails a write before the `Close` and NCBI aborts: LOSAT's refusal. The inputs are the
+/// probe's (`in/stdout_full_*.fa`, 49 and 19 records, `-parse_seqids`).
+#[cfg(target_os = "linux")]
+#[test]
+fn dustmasker_maskinfo_on_a_full_standard_output_gives_ncbis_results() {
+    for (input, outfmt, length, aborts) in [
+        ("stdout_full_bin_4095.fa", "maskinfo_asn1_bin", 4095, false),
+        ("stdout_full_bin_4096.fa", "maskinfo_asn1_bin", 4096, true),
+        (
+            "stdout_full_text_4096.fa",
+            "maskinfo_asn1_text",
+            4096,
+            false,
+        ),
+        ("stdout_full_text_4097.fa", "maskinfo_asn1_text", 4097, true),
+    ] {
+        let case = Case {
+            name: format!("stdout_full_{outfmt}_{length}"),
+            words: [
+                "-in",
+                &format!("in/{input}"),
+                "-parse_seqids",
+                "-outfmt",
+                outfmt,
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            stdin: None,
+            variables: Vec::new(),
+        };
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), "dustmasker", &case)
+            .stdout(Stdio::from(full))
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let expected = if aborts {
+            (
+                Some(1),
+                format!(
+                    "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
+                     reports it) is not supported by LOSAT's DUSTMASKER\n"
+                ),
+            )
+        } else {
+            // NCBI's posts, in LOSAT's words (as the rows of the table).
+            let ncbi = format!(
+                "Error: (802.5) CObjectOStream: error at byte {length}: stack is empty: \
+                 cannot close output stream\n\
+                 Error: (CIOException::eFlush) COStreamBuffer::Flush: failed\n\
+                 Error: (CSerialException::eIoError) byte {length}: cannot close output \
+                 stream\n\
+                 Error: (802.4) Cannot close serializing output stream \
+                 (CSerialException::eIoError) byte {length}: cannot close output stream\n"
+            );
+            (
+                Some(0),
+                String::from_utf8(losat::wording::losat_bytes(ncbi.as_bytes()).into_owned())
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8(output.stderr).unwrap()
+            ),
+            expected,
+            "{}",
+            case.name
+        );
+    }
+}
+
 #[test]
 fn blast_formatter_gives_ncbis_bytes() {
     let differ = rows_that_differ("blast_formatter");
@@ -1238,12 +1308,13 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             "blast_formatter",
             &case,
         );
-        // Each row in the fixtures directory, where an abort must leave no core file (`ulimit -c 0`),
-        // under its size limit (`-`: none).
+        // Each row in the fixtures directory, where an abort must leave no core (RLIMIT_CORE of 1
+        // byte: core(5) pipes a core to a `|` core_pattern at a limit of 0 too, never at 1; `ulimit -c`
+        // counts 512-byte blocks), under its size limit (`-`: none).
         let mut run = Command::new("sh");
         run.arg("-c")
             .arg(
-                r#"trap '' XFSZ; ulimit -c 0; l=$1; shift; [ "$l" = - ] && exec "$@"; exec prlimit --fsize="$l" -- "$@""#,
+                r#"trap '' XFSZ; l=$1; shift; [ "$l" = - ] && exec prlimit --core=1 -- "$@"; exec prlimit --core=1 --fsize="$l" -- "$@""#,
             )
             .arg("sh")
             .arg(limit)

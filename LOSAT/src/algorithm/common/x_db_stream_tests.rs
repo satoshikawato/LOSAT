@@ -395,7 +395,7 @@ fn the_index_gives_a_length_near_the_stored_one_for_every_sequence() {
     // An index read that fails after `visited` sequences: the grid's blocks give the rest,
     // a whole block's bases at the first sequence of each.
     let db = nucleotides("nucl_mv");
-    let whole = (PLAN_BLOCK_BYTES * 4) as u32;
+    let whole = PLAN_BLOCK_BYTES * 4;
     for max_bytes in [0, 64, u64::MAX] {
         let stream = stream_of(&db, 1, max_bytes);
         let count = stream.count() as u32;

@@ -949,6 +949,19 @@ fn tools_refuse_the_database_files_that_they_read() {
         &limited,
         &["made.nal", "made.n.gil", "v.nin", "g.txt"],
     );
+    // Review r6 M1: the run reads that converted list when it opens the new alias file, whatever
+    // the databases of its list, also those of a list that it reads once (not checked).
+    let gi_list = ["-gilist", gis.to_str().unwrap()];
+    let fifo = cfg!(target_os = "linux").then(|| dir.join("list.fifo"));
+    for list in [std::path::PathBuf::from("-")].into_iter().chain(fifo) {
+        let converted = aliastool("-dblist_file", &list, &[&made_out[..], &gi_list].concat());
+        assert_refused(
+            "blastdb_aliastool",
+            &converted,
+            &["made.n.gil", "made.nal", "g.txt"],
+        );
+        assert_allowed("blastdb_aliastool", &converted, &["v.nin"]);
+    }
     // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then
     // read as one database; the alias file is written after.
     write_volume_files(&dir, "x.00", &["nin", "nhr", "nsq"]);
@@ -1009,22 +1022,11 @@ fn tools_refuse_the_database_files_that_they_read() {
         &[&made_out[..], &["-oid_masks", "0"]].concat(),
     );
     assert_refused("blastdb_aliastool", &masked, &["made.nal", "v.nin"]);
-    // `-dblist` or `-num_volumes` comes first: `-db` is not read then; nor without a list.
-    let unread = dir.join("u");
-    let unread_db = [&made_out[..], &["-db", unread.to_str().unwrap()]].concat();
+    // Review r6 L1: `-db` without a list stops the run before it reads `-db` or writes an alias
+    // file (`-dblist`, `-dblist_file` and `-num_volumes` exclude `-db`).
     write_volume_files(&dir, "u", &["nin", "nhr", "nsq"]);
-    let gilist = ["-gilist", gis.to_str().unwrap()];
-    for argv in [
-        aliastool("-dblist_file", &list, &[&unread_db[..], &gilist].concat()),
-        [
-            &volumes("1")[..],
-            &aliastool("-db", &dir.join("u"), &gilist),
-        ]
-        .concat(),
-        aliastool("-dblist_file", &list, &unread_db),
-    ] {
-        assert_allowed("blastdb_aliastool", &argv, &["u.nin"]);
-    }
+    let unlisted = aliastool("-db", &dir.join("u"), &made_out);
+    assert_allowed("blastdb_aliastool", &unlisted, &["u.nin", "made.nal"]);
     // Review r5 L3: the GI list that the new alias file of `-dblist` names, converted from text.
     let g4_list = aliastool(
         "-dblist",

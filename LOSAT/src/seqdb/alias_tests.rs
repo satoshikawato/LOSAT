@@ -1480,3 +1480,60 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     db.set_mt_stop_at_negative(true);
     db.mt_check_scan_without_blocks().unwrap();
 }
+
+// Line WQA D26, review r6 L2: the `-logfile` check asks whether the run's write of its alias
+// file succeeds (`run_creates`): an existing regular file is opened to write as the run opens it,
+// on every system (WASI's `Permissions::readonly` is always false), and is left unchanged.
+#[test]
+fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-run-creates-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (writable, read_only) = (dir.join("rw.nal"), dir.join("ro.nal"));
+    for file in [&writable, &read_only] {
+        std::fs::write(file, b"DBLIST v\n").unwrap();
+    }
+    // A file made by the superuser is the superuser's: its writes succeed whatever the mode.
+    #[cfg(unix)]
+    let root = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&writable).unwrap()) == 0;
+    #[cfg(not(unix))]
+    let root = false;
+    let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&read_only, permissions.clone()).unwrap();
+    let before = std::fs::metadata(&read_only).unwrap().modified().unwrap();
+    assert!(super::run_creates(&writable));
+    assert!(super::run_creates(&dir.join("new.nal")));
+    assert_eq!(super::run_creates(&read_only), root);
+    assert_eq!(std::fs::read(&read_only).unwrap(), b"DBLIST v\n");
+    assert_eq!(std::fs::read(&writable).unwrap(), b"DBLIST v\n");
+    assert_eq!(
+        std::fs::metadata(&read_only).unwrap().modified().unwrap(),
+        before
+    );
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&read_only, permissions).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A folder that the process may not write: the run makes no new file in it.
+        let closed = dir.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(super::run_creates(&closed.join("new.nal")), root);
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // A pipe is not opened here (the open would wait for a reader): the system is asked.
+    #[cfg(target_os = "linux")]
+    {
+        let fifo = dir.join("fifo.nal");
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
+        assert!(super::run_creates(&fifo));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

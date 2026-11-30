@@ -148,11 +148,12 @@ fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
 /// of `filter` and `title` reads for a run of `db_use` when it opens the alias file `file_name`
 /// that it has written ([`SeqDb::read_paths_written`]): the reader on the search path `path`
 /// finds the new file, and its databases from its folder, as it finds them once the file is
-/// there.
+/// there. `databases` is `None` where they are not known (a list that the run reads once): the
+/// files are then those of the new file and of its list, without its databases.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_paths(
     file_name: &[u8],
-    databases: &[&[u8]],
+    databases: Option<&[&[u8]]>,
     seqtype: SeqType,
     list_file: &[u8],
     filter: FilterType,
@@ -160,9 +161,9 @@ pub(crate) fn read_paths(
     path: &SearchPath,
     db_use: DbUse,
 ) -> DbReadPaths {
-    let body = alias_body(databases, title, list_file, filter);
+    let body = alias_body(databases.unwrap_or_default(), title, list_file, filter);
     let alias = alias_file_name(file_name, seqtype);
-    let written = WrittenAlias::new(&alias, &body, path);
+    let written = WrittenAlias::new(&alias, &body, databases.is_none(), path);
     SeqDb::read_paths_written(file_name, seqtype, path, db_use, written.as_ref())
 }
 

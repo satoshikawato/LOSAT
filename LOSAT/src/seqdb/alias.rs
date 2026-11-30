@@ -691,13 +691,28 @@ pub(crate) struct WrittenAlias<'a> {
     /// Each file's path with its folder normalised (`written_identity`), and what the run writes
     /// into it.
     files: Vec<(Vec<u8>, &'a [u8])>,
+    /// Whether the databases that the files' `DBLIST` names are not known (those of a list that
+    /// the run reads once, which the `-logfile` check does not read): the resolution then reads
+    /// each file without expanding its `DBLIST`, so what the file's own values name (its id
+    /// list, `ComputeMasks`) is found, and none of its databases.
+    names_unknown: bool,
 }
 
 impl<'a> WrittenAlias<'a> {
     /// The alias file `path` (relative to the current folder of `search`, as the run names it)
-    /// holding `bytes` ([`Self::of_files`]).
-    pub(crate) fn new(path: &[u8], bytes: &'a [u8], search: &SearchPath) -> Option<Self> {
-        Self::of_files(&[(path, bytes)], search)
+    /// holding `bytes` ([`Self::of_files`]), whose `DBLIST` names databases that are not known
+    /// where `names_unknown`.
+    pub(crate) fn new(
+        path: &[u8],
+        bytes: &'a [u8],
+        names_unknown: bool,
+        search: &SearchPath,
+    ) -> Option<Self> {
+        let written = Self::of_files(&[(path, bytes)], search)?;
+        Some(Self {
+            names_unknown,
+            ..written
+        })
     }
 
     /// The alias files `files` (paths relative to the current folder of `search`, as the run
@@ -714,7 +729,10 @@ impl<'a> WrittenAlias<'a> {
             })
             .map(|&(path, bytes)| (written_identity(path, search), bytes))
             .collect();
-        (!files.is_empty()).then_some(Self { files })
+        (!files.is_empty()).then_some(Self {
+            files,
+            names_unknown: false,
+        })
     }
 
     /// What the run writes into the file `path`: `None` when it is none of these files.
@@ -741,7 +759,9 @@ impl<'a> WrittenAlias<'a> {
 // and makes a missing one in its folder, also at the target of a link that names no file.
 /// Whether the run's `File::create` of `at` succeeds, without writing anything: an existing file
 /// that is not a folder and that the process may write, or a new file in a folder that the
-/// process may write.
+/// process may write. An existing regular file is opened to write here as the run opens it, but
+/// not truncated, which changes nothing in it (on every system: WASI's `Permissions::readonly` is
+/// always false); the other files are asked of the system ([`may_write`]).
 fn run_creates(at: &Path) -> bool {
     let mut at = at.to_path_buf();
     // The kernel follows at most 40 links (`ELOOP`).
@@ -756,6 +776,9 @@ fn run_creates(at: &Path) -> bool {
                     None => target,
                 };
             }
+            Ok(_) if at.is_file() => {
+                return std::fs::OpenOptions::new().write(true).open(&at).is_ok()
+            }
             Ok(_) => return !at.is_dir() && may_write(&at, false),
             Err(_) => {
                 return at
@@ -767,8 +790,9 @@ fn run_creates(at: &Path) -> bool {
     false
 }
 
-/// Whether the process may write the file `path` (a `folder`: make a file in it), as the
-/// operating system decides it (`access`).
+/// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
+/// for its reader if it were opened), or make a file in it (a `folder`), as the operating system
+/// decides it (`access`).
 #[cfg(unix)]
 fn may_write(path: &Path, folder: bool) -> bool {
     use rustix::fs::Access;
@@ -779,11 +803,12 @@ fn may_write(path: &Path, folder: bool) -> bool {
     rustix::fs::access(path, mode).is_ok()
 }
 
-/// Whether the process may write the file `path` (a `folder`: make a file in it): outside Unix,
-/// a file not marked read-only, and any folder.
+/// Whether the process may write the file `path`, which is not a regular file, or make a file in
+/// it (a folder): outside Unix the system does not tell it without a write, so it is taken as
+/// writable (a new alias file is then read as the run writes it).
 #[cfg(not(unix))]
-fn may_write(path: &Path, folder: bool) -> bool {
-    folder || std::fs::metadata(path).is_ok_and(|meta| !meta.permissions().readonly())
+fn may_write(_path: &Path, _folder: bool) -> bool {
+    true
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised
@@ -943,19 +968,26 @@ impl Resolver<'_, '_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:169-176
-    /// Reads the alias file of `base` and expands its `DBLIST`.
+    /// Reads the alias file of `base` and expands its `DBLIST` (not that of a file that the run
+    /// writes with names that are not known: [`WrittenAlias`]).
     fn alias_node(&mut self, base: &[u8]) -> Result<AliasNode, SeqDbError> {
         let path = self.alias_path(base);
         self.record_path(&path);
         // NCBI maps the alias file (`CSeqDBFileMemMap` made from `m_Atlas` and `path.GetPathS()`,
         // seqdbalias.cpp:662-667); a file that cannot be opened gives the
         // errors of `DbFile::open`.
-        let written = self.written.zip(self.search);
-        let bytes = match written.and_then(|(file, search)| file.bytes_of(&path, search)) {
-            Some(bytes) => bytes.to_vec(),
-            None => DbFile::open(&path)
-                .and_then(|file| file.read_all())
-                .map_err(|error| self.display_error(error))?,
+        let written = self
+            .written
+            .zip(self.search)
+            .and_then(|(file, search)| Some((file.bytes_of(&path, search)?, file.names_unknown)));
+        let (bytes, names_unknown) = match written {
+            Some((bytes, names_unknown)) => (bytes.to_vec(), names_unknown),
+            None => (
+                DbFile::open(&path)
+                    .and_then(|file| file.read_all())
+                    .map_err(|error| self.display_error(error))?,
+                false,
+            ),
         };
         let values = read_values(&bytes);
         let dblist = values
@@ -969,14 +1001,17 @@ impl Resolver<'_, '_> {
             .collect();
 
         let this_name = path_bytes(&path).into_owned();
-        self.recurse.push(this_name.clone());
         let dir = dir_name(base);
         let mut node = AliasNode {
-            this_name: Some(this_name),
+            this_name: Some(this_name.clone()),
             values,
             db_path: dir.to_vec(),
             ..AliasNode::default()
         };
+        if names_unknown {
+            return Ok(node);
+        }
+        self.recurse.push(this_name);
         let result = self.expand(&mut node, dir, base, &entries, false);
         self.recurse.pop();
         result.map(|()| node)

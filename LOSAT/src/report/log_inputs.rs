@@ -1042,12 +1042,12 @@ impl NewAlias {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:453-458
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:394-396
     // The run opens `-dblist` before it makes the alias file, and stops there when it does not
-    // open; it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`).
+    // open; it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`),
+    // and reads the GI list that the file names (`GetTotals` of `eFilteredAll`).
     /// The files that the run reads to make the alias file, its reader looking on `search_path`
     /// for the use `db_use` (`alias_file`'s readings, the run's own resolution, which finds the
     /// files that the run writes as the run finds them). Where the names of the list are not
-    /// known, the file names none here: the reader then stops at it, once it has looked `-out`
-    /// up to it and read it (`No database names were found`).
+    /// known, the reader reads the file and its GI list, and none of its databases.
     fn read_paths(&self, search_path: &SearchPath, db_use: DbUse) -> Vec<Vec<u8>> {
         if let Some(dblist) = &self.dblist {
             if SeqDb::open_in(dblist, self.seqtype, search_path).is_err() {
@@ -1061,10 +1061,12 @@ impl NewAlias {
                 list,
                 filter,
             } => {
-                let names: Vec<&[u8]> = names.iter().flatten().map(Vec::as_slice).collect();
+                let names: Option<Vec<&[u8]>> = names
+                    .as_ref()
+                    .map(|names| names.iter().map(Vec::as_slice).collect());
                 let read = alias_file::read_paths(
                     out,
-                    &names,
+                    names.as_deref(),
                     seqtype,
                     list,
                     *filter,

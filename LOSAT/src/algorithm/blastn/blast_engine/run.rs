@@ -8636,7 +8636,8 @@ fn run_in_pool(
     let mut query_reads: Vec<QueryReads> = vec![Vec::new(); hold_cap];
     // Where the report stream acts, the batch's warnings, reads and unsearched marks by the
     // batch's query (`BatchResults`): buffers of the loop, emptied after each batch's reports,
-    // that keep their allocations (for the most queries of a batch) for the next batch.
+    // that keep their allocations (for the most queries of a batch) for the next batch. No NCBI
+    // counterpart (buffers of LOSAT's batch loop).
     let mut streamed_warnings: Vec<Posts> = Vec::new();
     let mut streamed_reads: Vec<QueryReads> = Vec::new();
     let mut streamed_unsearched: Vec<bool> = Vec::new();

@@ -292,25 +292,22 @@ pub fn query_texts_with_warning_title(
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
-    (0..records.len())
-        .map(|q_idx| {
-            record_text(
-                program,
-                records,
-                protein,
-                warnings,
-                warning_title,
-                q_idx,
-                &has_hits,
-                &labelled,
-            )
-        })
-        .collect()
+    let texts = RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title,
+        has_hits,
+        labelled,
+    };
+    (0..records.len()).map(|q_idx| texts.of(q_idx)).collect()
 }
 
 /// The `QueryText` of query `q_idx` of `records` alone ([`query_texts`]): for a document that
 /// makes each report's texts where it makes the report (BLASTN's XML2 and JSON reports,
-/// `blast_xml::write_blastn_xml`).
+/// `blast_xml::write_blastn_xml`). No NCBI counterpart: NCBI makes each report's texts from its
+/// own query, which this gives one query at a time.
 pub fn query_text_at(
     program: &str,
     records: &[crate::blastinput::fasta_reader::FastaRecord],
@@ -320,52 +317,72 @@ pub fn query_text_at(
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<QueryText> {
-    record_text(
-        program, records, protein, warnings, None, q_idx, &has_hits, &labelled,
-    )
+    RecordTexts {
+        program,
+        records,
+        protein,
+        warnings,
+        warning_title: None,
+        has_hits,
+        labelled,
+    }
+    .of(q_idx)
 }
 
-/// The `QueryText` of query `q_idx` of `records` ([`query_texts_with_warning_title`]).
-#[allow(clippy::too_many_arguments)]
-fn record_text(
-    program: &str,
-    records: &[crate::blastinput::fasta_reader::FastaRecord],
+/// What every query's `QueryText` of `records` is made from ([`query_texts_with_warning_title`],
+/// [`query_text_at`]).
+struct RecordTexts<'a, H, L> {
+    program: &'a str,
+    records: &'a [crate::blastinput::fasta_reader::FastaRecord],
     protein: bool,
-    warnings: &[Vec<String>],
-    warning_title: Option<&[u8]>,
-    q_idx: usize,
-    has_hits: &impl Fn(usize) -> bool,
-    labelled: &impl Fn(usize) -> bool,
-) -> anyhow::Result<QueryText> {
-    let record = &records[q_idx];
-    let msg_title = warning_title.unwrap_or(&record.title);
-    if labelled(q_idx) {
-        return Ok(labelled_query_text(
+    warnings: &'a [Vec<String>],
+    warning_title: Option<&'a [u8]>,
+    has_hits: H,
+    labelled: L,
+}
+
+impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
+    /// The `QueryText` of query `q_idx`.
+    fn of(&self, q_idx: usize) -> anyhow::Result<QueryText> {
+        let Self {
+            program,
+            records,
+            protein,
+            warnings,
+            warning_title,
+            ref has_hits,
+            ref labelled,
+        } = *self;
+        let record = &records[q_idx];
+        let msg_title = warning_title.unwrap_or(&record.title);
+        if labelled(q_idx) {
+            return Ok(labelled_query_text(
+                record.warning_id(),
+                msg_title,
+                &warnings[q_idx],
+                has_hits(q_idx),
+            ));
+        }
+        let mut text = query_text(
+            program,
+            record.local_id.as_bytes(),
             record.warning_id(),
-            msg_title,
+            record.believed(),
+            &record.title,
+            protein,
             &warnings[q_idx],
             has_hits(q_idx),
-        ));
+        )?;
+        if warning_title.is_some() {
+            text.message = own_message(
+                record.warning_id(),
+                msg_title,
+                &warnings[q_idx],
+                has_hits(q_idx),
+            );
+        }
+        Ok(text)
     }
-    let mut text = query_text(
-        program,
-        record.local_id.as_bytes(),
-        record.warning_id(),
-        record.believed(),
-        &record.title,
-        protein,
-        &warnings[q_idx],
-        has_hits(q_idx),
-    )?;
-    if warning_title.is_some() {
-        text.message = own_message(
-            record.warning_id(),
-            msg_title,
-            &warnings[q_idx],
-            has_hits(q_idx),
-        );
-    }
-    Ok(text)
 }
 
 #[cfg(test)]

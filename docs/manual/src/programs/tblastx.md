@@ -40,7 +40,7 @@ This matters when your subject FASTA uses a non-standard code, for example a mit
 | `-evalue` | 10 | Report hits with an E-value at or below this value |
 | `-outfmt` | 0 | Output format; see [Output](#output) |
 | `-out` | standard output | Write the report to a file |
-| `-num_threads` | 1 | Number of threads. The output is the same at every thread count |
+| `-num_threads` | 1 | Number of threads. The output is the same at every thread count, except for some damaged databases (a sequence of negative length, a volume that cannot be read), where the result can depend on the thread count (see [What LOSAT refuses](../refusals.md)) |
 | `-query_gencode` | 1 | Genetic code for the query |
 | `-db_gencode` | 1 | Genetic code for the subject |
 | `-strand` | `both` | Query strands to translate |

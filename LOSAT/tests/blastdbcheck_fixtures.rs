@@ -2257,8 +2257,8 @@ fn nonasc_protein_scan_stop_parity() {
 /// threads read every OID of the iteration range from its start (not from the list's first OID) up to the
 /// first negative length, and the thread's catch reports `Database memory map file error -
 /// Database memory map file error`; exit status 2 for both. A row at more threads than the host's
-/// CPUs is skipped (`usable_cpus`). The table leaves out the `tblastn -in_pssm` rows at more
-/// threads that need tblastn's search to be NCBI's multithreaded one (the fixture's README).
+/// CPUs is skipped (`usable_cpus`). PSI-TBLASTN at more threads reads as psiblast does: tblastn's
+/// search is NCBI's multithreaded one there (`SeqDb::mt_stop_at_negative`, RG-D2 item 1).
 #[test]
 fn nonasc_psi_search_first_read_parity() {
     let root = scratch("psi-first-read");
@@ -2431,6 +2431,11 @@ fn nonasc_psi_search_first_read_parity() {
         assert_eq!(results["psi_p2_none_missingv1_t2"], (2, 0));
         assert_eq!(results["psi_p2_none_neg_missingv1_t2"], (0, 0));
         assert_eq!(results["delta_p2_bigq_whole_neg_missingv1_t2"].0, 0);
+        // PSI-TBLASTN's multithreaded scan reads from the range's start: it reaches the missing
+        // file of a volume without an included OID, and the empty database's OID 0 in the threads.
+        assert_eq!(results["ptn_pt3_gil0_missingv2_t2"], (2, 0));
+        assert_eq!(results["ptn_pt3_gnone_missingv2_t2"], (2, 0));
+        assert_eq!(results["ptn_nempty_whole_t2"], (2, 0));
         assert_eq!(results["ptn_pt3_gil0a_neg_missingv2_t2"].0, 0);
     }
     let _ = fs::remove_dir_all(&root);

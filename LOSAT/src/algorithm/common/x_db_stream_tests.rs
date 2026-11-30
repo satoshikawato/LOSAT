@@ -646,7 +646,8 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
 /// start): with threads (`SeqDb::set_mt_stop_at_negative`, NCBI's multithreaded scan) the stream
 /// ends before it (`count`); at one thread it is a sequence of no bases. The other sequences read
 /// as without the damage, in blocks of several sequences and of one. An ambiguity offset past
-/// the next sequence stays the check's error.
+/// the next sequence passes the check; the read keeps its error for the fetch of the sequence's
+/// letters (`XDbStream::fetched`).
 #[test]
 fn a_negative_length_ends_the_stream_with_threads_and_is_empty_without() {
     let intact = nucleotides("nucl_v4");

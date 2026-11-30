@@ -267,7 +267,5 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   query file of more than 200,000 bytes (`bigq`). A database without sequences is `BLAST Database
   error: OID not found` at one thread and the memory map error at two. PHI-BLAST's round reads the
   same volumes, and `CLocalBlast`'s catch makes each of these errors `BLAST engine error: Database
-  memory map file error` (exit status 3). LOSAT matches every row. The table leaves out NCBI's
-  `tblastn -in_pssm` rows at 2 and 4 threads that need tblastn's search to be NCBI's multithreaded
-  one (`SeqDb::mt_stop_at_negative`, which line RG-D2 item 1 sets for tblastn and which adds them):
-  `ptn_pt3_` with a missing file that the scan reaches, and `ptn_nempty_whole_t2`.
+  memory map file error` (exit status 3). `tblastn -in_pssm` at 2 and 4 threads reads as psiblast
+  does (tblastn's search is NCBI's multithreaded one there). LOSAT matches every row.

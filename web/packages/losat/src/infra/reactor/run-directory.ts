@@ -494,7 +494,8 @@ export class RunDirectory {
    * Puts the user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob with `put`. The bytes that the run's reads
    * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: a read
    * ahead in the run's blocks for every thread, at most KEEP_BYTES of them; any other read as its thread's own; at most
-   * KEEP_BYTES in KEEP_PIECES pieces per thread, those used longest ago going first), as an OS keeps them in its cache:
+   * KEEP_BYTES in KEEP_PIECES pieces per thread, those used longest ago going first, and the threads' own pieces with the
+   * blocks ever written at most KEEP_BYTES per thread), as an OS keeps them in its cache:
    * a read of bytes that are kept, by its own thread or read ahead by any thread of the run, takes them from there, also
    * when they lie in several pieces, and waits for those that another thread is reading ahead. Where the bytes are not all kept, the rest is read from
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order

@@ -22,13 +22,18 @@
 //
 // Each thread is charged its own pieces (their exact bytes) and the shared pieces that it read (their whole blocks), at
 // most KEEP_BYTES in KEEP_PIECES pieces, and lets go of those it used longest ago, of either kind, as each thread did
-// before WW4m: the run's kept bytes are at most its number of threads times KEEP_BYTES, as they were. The shared pieces
-// are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the shared piece used longest ago goes,
-// whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is not kept. A shared piece's bytes lie in
-// whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block in part: a read-ahead takes 64 KiB times a
-// power of 2, so only a read cut at a file's end leaves part of a block. The blocks are written only when a piece takes
-// them (never filled before), so that the memory of the blocks that the run did not use costs nothing; the serial
-// instance's store has none.
+// before WW4m. The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the shared
+// piece used longest ago goes, whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is not
+// kept. A shared piece's bytes lie in whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block in
+// part: a read-ahead takes 64 KiB times a power of 2, so only a read cut at a file's end leaves part of a block. A
+// block is written only when a piece first takes it (never filled before), and stays written when its piece goes. The
+// run's memory for kept bytes, its own pieces' bytes and the blocks that it ever wrote, is at most its number of
+// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2): where an own piece would
+// pass it, the reading thread's own pieces used longest ago go, and where none of its own is left, the read is not
+// kept. A shared piece never passes it: it writes a block for the first time only where no written block is free, and
+// the run's memory is then its threads' charges. The blocks that the run never wrote are counted as the browser counts
+// them (one that gives a buffer all of its pages at once gives it the KEEP_BYTES of blocks). The serial instance's
+// store has no blocks: its one thread keeps at most KEEP_BYTES, as before WW4m.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
 // blocks under it. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as
@@ -93,6 +98,8 @@ const FORGOT = 6;
 const SHARED_BYTES = 7;
 /** The shared pieces (at most KEEP_PIECES). */
 const SHARED_PIECES = 8;
+/** The bytes of the own pieces of every thread: with the blocks ever written (HIGH), at most THREADS times KEEP_BYTES. */
+const OWN_BYTES = 9;
 const HEAD_INTS = 12;
 // Then each thread's place: whether a thread holds it, and the bytes and pieces that its thread is charged for.
 const TAKEN = 0;
@@ -241,6 +248,14 @@ export class KeptStore {
   /** The bytes that this thread is charged for (at most KEEP_BYTES): its own pieces and the blocks of the shared pieces that it read. */
   get chargedBytes(): number {
     return Atomics.load(this.ints, this.placeAt + CHARGED);
+  }
+
+  /**
+   * The run's memory for kept bytes: its own pieces' bytes and the blocks that it ever wrote (at most its threads times
+   * KEEP_BYTES).
+   */
+  get memoryBytes(): number {
+    return Atomics.load(this.ints, OWN_BYTES) + Atomics.load(this.ints, HIGH) * BLOCK_BYTES;
   }
 
   /** The bytes of the blocks of the run's shared pieces (at most KEEP_BYTES), whichever thread read them. */
@@ -415,7 +430,7 @@ export class KeptStore {
     this.lock();
     try {
       this.release();
-      if (!this.makeRoom(bytes.length)) return;
+      if (!this.makeRoom(bytes.length, bytes.length)) return;
       let piece = this.ownFirst;
       while (this.ints[this.piecesAt + piece * PIECE_INTS + STATE] !== EMPTY) piece++;
       const i = this.piecesAt + piece * PIECE_INTS;
@@ -436,7 +451,7 @@ export class KeptStore {
     const need = Math.ceil(length / BLOCK_BYTES);
     const charge = need * BLOCK_BYTES;
     // Nothing goes for a piece that then finds no room.
-    if (!this.sharedRoom(charge) || !this.makeRoom(charge)) return -1;
+    if (!this.sharedRoom(charge) || !this.makeRoom(charge, 0)) return -1;
     while (this.ints[SHARED_BYTES]! + charge > KEEP_BYTES || this.ints[SHARED_PIECES]! >= KEEP_PIECES) {
       const oldest = this.oldest(0, KEEP_PIECES, -1);
       if (oldest < 0) throw new Error('the kept store has fewer ready shared pieces than its room for them counted');
@@ -505,27 +520,41 @@ export class KeptStore {
     this.floats[f + PIECE_BORN] = born;
     this.ints[this.placeAt + CHARGED] = this.ints[this.placeAt + CHARGED]! + this.chargeOf(piece);
     this.ints[this.placeAt + PIECES] = this.ints[this.placeAt + PIECES]! + 1;
+    if (piece >= KEEP_PIECES) this.ints[OWN_BYTES] = this.ints[OWN_BYTES]! + length;
     Atomics.add(this.ints, i + SEQ, 1);
     return born;
   }
 
   /**
    * Under the lock: lets this thread's pieces used longest ago go (its own and the ready shared ones that it read), until
-   * `charge` more bytes and a piece more fit in its KEEP_BYTES and KEEP_PIECES; false where they cannot.
+   * `charge` more bytes and a piece more fit in its KEEP_BYTES and KEEP_PIECES, and `own` more bytes of own pieces fit in
+   * the run's memory: the bytes of the run's own pieces and the blocks that it ever wrote (HIGH), at most its threads
+   * times KEEP_BYTES. A shared piece that goes leaves its blocks written, so only the thread's own pieces make room there.
+   * False, with nothing gone, where they cannot (the run's other threads keep the rest of its memory). A shared piece
+   * (`own` 0) never crosses the run's memory: it takes a block never written only where no written block is free, and
+   * the run's memory is then its threads' charges, each at most KEEP_BYTES.
    */
-  private makeRoom(charge: number): boolean {
-    while (this.ints[this.placeAt + CHARGED]! + charge > KEEP_BYTES || this.ints[this.placeAt + PIECES]! >= KEEP_PIECES) {
+  private makeRoom(charge: number, own: number): boolean {
+    const memory = this.threads * KEEP_BYTES - this.ints[HIGH]! * BLOCK_BYTES;
+    if (own > 0 && this.ints[OWN_BYTES]! + own > memory) {
+      let mine = 0;
+      for (let k = 0; k < this.mine.length; k++) mine += this.mine[k]!.bytes.length;
+      if (this.ints[OWN_BYTES]! - mine + own > memory) return false;
+    }
+    for (;;) {
+      const over = this.ints[this.placeAt + CHARGED]! + charge > KEEP_BYTES || this.ints[this.placeAt + PIECES]! >= KEEP_PIECES;
+      if (!over && this.ints[OWN_BYTES]! + own <= memory) return true;
       let oldest = -1;
       let oldestUsed = Infinity;
       let oldestBorn = Infinity;
       for (let k = 0; k < this.mine.length; k++) {
-        const own = this.mine[k]!;
-        if (own.used > oldestUsed || (own.used === oldestUsed && own.born >= oldestBorn)) continue;
+        const piece = this.mine[k]!;
+        if (piece.used > oldestUsed || (piece.used === oldestUsed && piece.born >= oldestBorn)) continue;
         oldest = k;
-        oldestUsed = own.used;
-        oldestBorn = own.born;
+        oldestUsed = piece.used;
+        oldestBorn = piece.born;
       }
-      const shared = this.threads > 1 ? this.oldest(0, KEEP_PIECES, this.place) : -1;
+      const shared = over && this.threads > 1 ? this.oldest(0, KEEP_PIECES, this.place) : -1;
       if (shared >= 0) {
         const f = HEAD_FLOATS + shared * PIECE_FLOATS;
         const used = this.floats[f + USED]!;
@@ -538,7 +567,6 @@ export class KeptStore {
       this.drop(this.mine[oldest]!.piece);
       this.mine.splice(oldest, 1);
     }
-    return true;
   }
 
   /**
@@ -652,7 +680,7 @@ export class KeptStore {
     if (piece < KEEP_PIECES) {
       this.ints[SHARED_BYTES] = this.ints[SHARED_BYTES]! - charge;
       this.ints[SHARED_PIECES] = this.ints[SHARED_PIECES]! - 1;
-    }
+    } else this.ints[OWN_BYTES] = this.ints[OWN_BYTES]! - charge;
     const owner = HEAD_INTS + this.ints[i + OWNER]! * PLACE_INTS;
     this.ints[owner + CHARGED] = this.ints[owner + CHARGED]! - charge;
     this.ints[owner + PIECES] = this.ints[owner + PIECES]! - 1;

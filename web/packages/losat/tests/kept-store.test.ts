@@ -355,6 +355,41 @@ describe("the kept bytes of a run's files", () => {
     expect(last.reads.length).toBe(3);
   });
 
+  it("keeps the run's own pieces and the blocks that it ever wrote within its threads times KEEP_BYTES: a thread whose own reads would pass it keeps none", () => {
+    // The review of R3 (should-fix 2), T = 2: A reads ahead through 8 MiB of shared pieces (every block written), then A
+    // and B each read 8 MiB here and there. A's shared pieces go for its own reads, but their blocks stay written: A keeps
+    // its 8 MiB, and B, with nothing of its own to let go of, keeps none (before: 24 MiB, B's 8 MiB too).
+    const [a, b] = threadsOf(2);
+    const size = 64 * AHEAD_BYTES;
+    for (const start of chainStarts(13)) a!.get(0, size, start, start + 10);
+    expect(a!.store.memoryBytes).toBe(KEEP_BYTES);
+    const here = (k: number) => 1_000_000 + 2 * k * AHEAD_BYTES;
+    for (const thread of [a!, b!]) {
+      for (let k = 0; k < 8; k++) {
+        thread.get(1, size, here(k), here(k) + AHEAD_BYTES);
+        expect(a!.store.memoryBytes).toBeLessThanOrEqual(2 * KEEP_BYTES);
+      }
+    }
+    expect(a!.store.chargedBytes).toBe(KEEP_BYTES);
+    expect(a!.store.sharedBytes).toBe(0);
+    expect(b!.store.chargedBytes).toBe(0);
+    expect(a!.store.memoryBytes).toBe(2 * KEEP_BYTES);
+    // A's reads are kept; B's are not, and B reads them again.
+    const before = [a!.reads.length, b!.reads.length];
+    for (const thread of [a!, b!]) thread.get(1, size, here(3) + 5, here(3) + 50);
+    expect([a!.reads.length, b!.reads.length]).toEqual([before[0], before[1]! + 1]);
+  });
+
+  it("keeps each thread's 8 MiB of its own reads, as before WW4m, in a run that writes no block", () => {
+    const [a, b] = threadsOf(2);
+    const size = 64 * AHEAD_BYTES;
+    const here = (k: number) => 1_000_000 + 2 * k * AHEAD_BYTES;
+    for (const thread of [a!, b!]) for (let k = 0; k < 8; k++) thread.get(1, size, here(k), here(k) + AHEAD_BYTES);
+    expect([a!.store.chargedBytes, b!.store.chargedBytes, a!.store.memoryBytes]).toEqual([KEEP_BYTES, KEEP_BYTES, 2 * KEEP_BYTES]);
+    for (const thread of [a!, b!]) for (let k = 0; k < 8; k++) thread.get(1, size, here(k) + 5, here(k) + 50);
+    expect([a!.reads.length, b!.reads.length]).toEqual([8, 8]);
+  });
+
   for (const threads of [1, 2]) {
     const instance = threads === 1 ? 'the serial instance' : 'a run of 2 threads';
 
@@ -449,6 +484,7 @@ describe("the kept bytes of a run's files", () => {
         next[file] = end === fileSize ? 0 : end;
         for (const each of run) expect(each.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
         expect(thread.store.sharedBytes).toBeLessThanOrEqual(threads === 1 ? 0 : KEEP_BYTES);
+        expect(thread.store.memoryBytes).toBeLessThanOrEqual(run.length * KEEP_BYTES);
       }
     });
   }

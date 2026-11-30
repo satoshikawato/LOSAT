@@ -180,7 +180,9 @@ run's threads keep what their reads took, as an OS cache keeps it: each thread t
 pieces, counted by their exact bytes), as before, and, in a threaded search, the reads that went ahead are copied into
 one store that the run makes when it opens its files, that every thread of the run takes bytes from, and that is freed
 with the run (at most 8 MiB in 64 KiB blocks for the run, counted against the thread that read them). A read that does
-not go ahead stays its thread's own, which no other thread's reads push out. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
+not go ahead stays its thread's own, which no other thread's reads push out. The run's memory for them, its threads' own
+reads and every block of the store that a read has written, stays within 8 MiB per thread, as before: where a thread's
+own read would pass that, the thread's own reads used longest ago go, or, with none left, the read is not kept. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
 blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
 read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 

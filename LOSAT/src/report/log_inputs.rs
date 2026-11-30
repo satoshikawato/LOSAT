@@ -116,12 +116,34 @@ impl RunInputs {
 /// Web.
 pub(crate) fn db_use<S: AsRef<OsStr>>(program: &str, words: &[S]) -> DbUse {
     let mut db_use = DbUse::of_program(program);
+    let unread = unread_options(program, words);
     scan_argv_kinds(program, words, |name, kind, value| {
-        if value.is_some() || kind == Kind::Flag {
+        if (value.is_some() || kind == Kind::Flag) && !unread.contains(&name) {
             db_use.note_option(name, value);
         }
     });
     db_use
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:461-464
+// The alias file of `-dblist` or `-dblist_file` names `-gilist` alone; `-seqidlist` and
+// `-taxidlist` restrict the database of `-db`, the last mode, which `-dblist`, `-dblist_file` and
+// `-num_volumes` exclude: without `-db` no mode reads them.
+/// The options of the run of `program` with `words` whose files it does not read, and which do
+/// not change what it reads of its databases: blastdb_aliastool's `-seqidlist` and `-taxidlist`
+/// without `-db`.
+fn unread_options<S: AsRef<OsStr>>(program: &str, words: &[S]) -> &'static [&'static str] {
+    if program != "blastdb_aliastool" {
+        return &[];
+    }
+    let mut db_given = false;
+    scan_argv_kinds(program, words, |name, _, value| {
+        db_given |= name == "db" && value.is_some();
+    });
+    match db_given {
+        true => &[],
+        false => &["seqidlist", "taxidlist"],
+    }
 }
 
 /// The names of the MegaBLAST index that NCBI's handler asks the loader for
@@ -585,7 +607,11 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     // (`convert_seqid_file`), once the scan has read it.
     let mut seqid_dbs: Vec<OsString> = Vec::new();
     let mut seqid_dbtype: Option<SeqType> = None;
+    let unread = unread_options(program, words);
     let mut visit = |name: &'static str, kind: Kind, value: Option<&OsStr>| {
+        if unread.contains(&name) {
+            return;
+        }
         if name == "html" {
             reads_formatter_rc = true;
             return;

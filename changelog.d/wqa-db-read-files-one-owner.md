@@ -28,8 +28,9 @@
   `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
   `blastdbcmd`, `blastdb_aliastool`, `blastdbcheck` and `blast_formatter` refuse the files of a
   database that their options read: `blastdbcmd` by its mode, `-outfmt` and
-  `-mask_sequence_with`, `blastdb_aliastool` the lookups of its id lists, `blastdbcheck` the
-  sequences and, without `-no_isam`, their id lookups, `blast_formatter` the sequences for the
+  `-mask_sequence_with`, `blastdb_aliastool` the lookups of its id lists (not `-seqidlist` or
+  `-taxidlist` without `-db`, which they restrict: neither the list nor its lookups), `blastdbcheck`
+  the sequences and, without `-no_isam`, their id lookups, `blast_formatter` the sequences for the
   formats that show them and the masks and taxonomy files that the archive's options ask for. LOSAT Web
   now refuses the same files as the command line, from the same function, and a volume's component
   files.

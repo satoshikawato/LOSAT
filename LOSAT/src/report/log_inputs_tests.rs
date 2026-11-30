@@ -904,6 +904,26 @@ fn tools_refuse_the_database_files_that_they_read() {
         assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
         assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);
     }
+    // Review r5 L1: `-seqidlist` and `-taxidlist` restrict `-db` alone; with `-dblist` or
+    // `-dblist_file` the run reads neither the list nor the lookups of its ids.
+    let ids = dir.join("ids.txt");
+    std::fs::write(&ids, "x\n").unwrap();
+    for option in ["-seqidlist", "-taxidlist"] {
+        let id_list = [option, ids.to_str().unwrap()];
+        for argv in [
+            aliastool("-dblist_file", &list, &[&made_out[..], &id_list].concat()),
+            aliastool("-dblist", &nucl, &[&made_out[..], &id_list].concat()),
+        ] {
+            assert_allowed(
+                "blastdb_aliastool",
+                &argv,
+                &["ids.txt", "v.nsi", "v.nsd", "v.nsq"],
+            );
+            assert_refused("blastdb_aliastool", &argv, &["made.nal", "v.nin"]);
+        }
+        let restricted = aliastool("-db", &nucl, &[&made_out[..], &id_list].concat());
+        assert_refused("blastdb_aliastool", &restricted, &["ids.txt"]);
+    }
     write_volume_files(&dir, "s p", &["pin", "phr", "psq"]);
     let spaced = dir.join("s p");
     std::fs::write(&list, format!("{}\n{}\n", prot.display(), spaced.display())).unwrap();

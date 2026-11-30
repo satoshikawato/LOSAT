@@ -1057,5 +1057,15 @@ qa1_x1_nd1	-archive in/x1_n_tx.asn -num_descriptions 1 -outfmt 1
 pw0_x2_nd0	-archive in/x2_n_tx.asn -num_descriptions 0
 pw0_x1_nd1_html	-archive in/x1_n_tx.asn -num_descriptions 1 -html
 pw0_x1_nd1_na1	-archive in/x1_n_tx.asn -num_descriptions 1 -num_alignments 1
+# Rows from pw0_srt_231_sh3 on (line RG item F3 PR 4c, agents 4C12 and 4C13 of ad-RG-F3-23 and ad-RG-F3-24, 2026-11-30): -sorthits and -sorthsps over Std-seg Seq-aligns that do not convert. in/t_full_dim_len_231.asn, t_full_dim_len_321.asn, t_len_full_dim_123.asn and t_ok_ok_full_312.asn are in/mix_n_tx.asn with the tblastx object's three Seq-aligns of Query_1 (Subject_1 to Subject_3) given as full (the original: "Inconsistent strands!"), dim (the first Std-seg with dim 3: "Inconsistent dimentions!"), len (the first Std-seg with the query row one letter shorter: "Std-seg segment lengths not accurate!") or ok (the first Std-seg: it converts), in the archive order the name's digits give; in/h1.asn holds Subject_1's Seq-align (dim) and Subject_2's Seq-align moved to Subject_1 (len) as two HSPs of one hit, then Subject_3's (full); in/h2.asn swaps those two HSPs. NCBI converts the Seq-align that its hit or HSP sort reads first (-sorthits 3 and -sorthsps 3 read alignment lengths inside the sort's comparisons, in its own call order), else the first failing hit of the description table in sorted order, and stops after the query's preamble; a hit past the table stops where the alignment display reaches it, or is never converted when the display does not reach it (pw0_srt_o312_sh1_nd2, _na2, _html). Crafted by remaining-gaps-20261112/F/f3/tmp/4c12/craft2.py and craft3.py; NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c12/probe.py, under unshare -rn, twice with identical bytes.
+pw0_srt_231_sh3	-archive in/t_full_dim_len_231.asn -sorthits 3
+pw0_srt_321_sh1	-archive in/t_full_dim_len_321.asn -sorthits 1
+pw0_srt_ldf_sh4	-archive in/t_len_full_dim_123.asn -sorthits 4
+pw0_srt_321_shsp3	-archive in/t_full_dim_len_321.asn -sorthsps 3
+pw0_srt_h1_shsp3	-archive in/h1.asn -sorthsps 3
+pw0_srt_h2_sh1_shsp3	-archive in/h2.asn -sorthits 1 -sorthsps 3
+pw0_srt_o312_sh1_nd2	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2
+pw0_srt_o312_sh1_nd2_na2	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2 -num_alignments 2
+pw0_srt_o312_sh1_nd2_html	-archive in/t_ok_ok_full_312.asn -sorthits 1 -num_descriptions 2 -html
 # Row qa1_bx_multi_mask (line RG item F3 PR 4c, agent 4C9 of ad-RG-F3-22, 2026-11-30): in/bx_multi_mask.asn = blastx -query (two pieces of MelaMJNV, 26001-31000 and 56001-61600: bx_multi.fna of the line's comparison set) -subject (its bx_s.faa's records 6 and 21) -outfmt 11, the official release build of NCBI BLAST+ 2.17.0 on the local machine under unshare -rn: the second query's query-anchored rows show its own SEG masks (a writer without a query range read the first query's). Frozen by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, twice with identical bytes.
 qa1_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 1

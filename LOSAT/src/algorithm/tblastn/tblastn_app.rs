@@ -3194,14 +3194,18 @@ fn search(
                 .collect(),
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),
-            // The search's first request of the database's OIDs, in the first batch: NCBI's lines
-            // of the alias files' id lists where it builds the OID list there (none after).
-            database.map(|database| {
-                (
-                    0,
-                    crate::algorithm::common::database::search_start_posts(&database.db),
-                )
-            }),
+            // The search's first request of the database's OIDs, in the first batch NCBI searches
+            // (not one of invalid queries only, `query_batch_skipped`; none where it searches
+            // none): NCBI's lines of the alias files' id lists where it builds the OID list there
+            // (none after).
+            database
+                .zip(query_batch_skipped.iter().position(|&skipped| !skipped))
+                .map(|(database, first)| {
+                    (
+                        first,
+                        crate::algorithm::common::database::search_start_posts(&database.db),
+                    )
+                }),
         );
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);

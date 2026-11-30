@@ -1869,7 +1869,7 @@ pub(super) fn refuse_prefetch_environment(
     setup: &ReportSetup<'_>,
     outputs: &mut ReportOutputs<'_>,
     utf8_read: Option<&crate::algorithm::common::database::Utf8Read>,
-    first_batch_hits: bool,
+    (first_batch_hits, first_batch_searched): (bool, bool),
 ) -> Result<()> {
     let ReportSetup {
         args,
@@ -1906,11 +1906,13 @@ pub(super) fn refuse_prefetch_environment(
         // (`SaveSearchStrategy` after `GetNextSeqBatch`, blastp_app.cpp:259-262).
         write_request_posts(args, &mut *outputs.diagnostics)?;
         // The batch's search made the first request of the database's OIDs (NCBI's lines of the
-        // alias files' id lists where it builds the OID list there).
+        // alias files' id lists where it builds the OID list there), unless NCBI did not search
+        // the batch (`first_batch_searched`: invalid queries only).
         // rpsblast's: the batch's RPS search's (`shared::rps_batch_posts`, whose `first_batch_hits`
         // tells whether the batch has a hit); the prefetch does not run. A domain section of
         // deltablast's `-show_domain_hits` makes no search (`DomainFormatter::scope_posts`).
-        if let Some(database) = database.filter(|_| args.domain_formatter.is_none()) {
+        let searched = first_batch_searched || database.is_some_and(|db| db.rps_units().is_some());
+        if let Some(database) = database.filter(|_| args.domain_formatter.is_none() && searched) {
             let posts = if database.rps_units().is_some() {
                 crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),

@@ -11561,7 +11561,18 @@ fn prefetch_call<'a>(
     let first_batch_hits = query_batches.first().is_some_and(|batch| {
         blastp_seq_aligns(&hit_lists[batch.searched.clone()], !args.ungapped) > 0
     });
-    report_prep::refuse_prefetch_environment(&setup, outputs, reads.utf8(), first_batch_hits)?;
+    // Whether NCBI searches the call's first batch (not one of invalid queries only).
+    let first_batch_searched = split_steps::first_searched_batch(
+        query_batches.get(..1).unwrap_or_default(),
+        &query_batch_skipped,
+    )
+    .is_some();
+    report_prep::refuse_prefetch_environment(
+        &setup,
+        outputs,
+        reads.utf8(),
+        (first_batch_hits, first_batch_searched),
+    )?;
     resolve_seen_queries(
         listed_titles.as_mut(),
         &hit_lists,
@@ -12252,15 +12263,20 @@ fn report_call(
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),
-        // The search's first request of the database's OIDs, in the call's first batch: NCBI's
-        // lines of the alias files' id lists where it builds the OID list there (none after).
-        // rpsblast's search asks no OIDs (`ReportedPrefetch::search_posts` instead).
+        // The search's first request of the database's OIDs, in the call's first searched batch
+        // (NCBI does not search a batch of invalid queries only; none where the call searches
+        // no batch): NCBI's lines of the alias files' id lists where it builds the OID list there
+        // (none after). rpsblast's search asks no OIDs (`ReportedPrefetch::search_posts` instead).
         database
             .filter(|database| database.rps_units().is_none())
-            .map(|database| {
+            .zip(split_steps::first_searched_batch(
+                &query_batches,
+                &query_batch_skipped,
+            ))
+            .map(|(database, first)| {
                 let posts =
                     crate::algorithm::common::database::search_start_posts(database.seqdb());
-                (0, posts)
+                (first, posts)
             }),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {

@@ -123,10 +123,20 @@ pub(super) fn batch_failure(
 /// query's batch, `skipped`: no valid context), whose setup's failure (`batch_failure`) comes
 /// after the reports of the batches before; 0 where the call searches no batch.
 pub(super) fn first_searched_query(batches: &[seq_range::RangedBatch], skipped: &[bool]) -> usize {
+    first_searched_batch(batches, skipped).unwrap_or(0)
+}
+
+/// The first query of the call's first searched batch (`first_searched_query`); none where the
+/// call searches no batch (its queries are invalid only: NCBI's search makes no request of the
+/// database's OIDs, `search_start_posts`).
+pub(super) fn first_searched_batch(
+    batches: &[seq_range::RangedBatch],
+    skipped: &[bool],
+) -> Option<usize> {
     batches
         .iter()
         .find(|batch| !batch.searched.is_empty() && !skipped[batch.searched.start])
-        .map_or(0, |batch| batch.searched.start)
+        .map(|batch| batch.searched.start)
 }
 
 /// The text of NCBI's engine error of a failed setup check of a batch (`SplitBatchSteps`' setup

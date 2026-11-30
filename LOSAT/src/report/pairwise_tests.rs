@@ -257,10 +257,10 @@ fn a_description_label_in_parts_writes_the_joined_line() {
 fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     let mut named = Vec::new();
     write_matrix_line(&mut named, Some("BLOSUM62")).unwrap();
-    assert_eq!(named, b"Matrix: BLOSUM62\n");
+    assert_eq!(named, b"\n\nMatrix: BLOSUM62\n");
     let mut unnamed = Vec::new();
     let error = write_matrix_line(&mut unnamed, None).unwrap_err();
-    assert_eq!(unnamed, b"Matrix: ");
+    assert_eq!(unnamed, b"\n\nMatrix: ");
     assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
@@ -393,7 +393,7 @@ fn masked_databases_show_their_algorithms() {
              \x20 Masked using: 'windowmasker'\n\
              \x20   Posted date:  Nov 14, 2026  4:29 AM\n\
              \x20 Number of letters in database: 7,360\n\
-             \x20 Number of sequences in database:  5\n\n\n\n"
+             \x20 Number of sequences in database:  5\n\n"
     );
 }
 
@@ -410,7 +410,7 @@ fn database_footer_has_the_posted_date() {
              zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n\
              zzzzzzzzzzzz at its end\n    Posted date:  Oct 13, 2026  1:18 PM\n  \
              Number of letters in database: 2,287\n  \
-             Number of sequences in database:  17\n\n\n\n"
+             Number of sequences in database:  17\n\n"
     );
 }
 

@@ -642,3 +642,30 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
         );
     }
 }
+
+/// A batch's failure after its prefetch takes that batch's prefetch posts (by its first query) and
+/// leaves the others; a failure of no named batch, or another error, takes none (line RG item
+/// X7-1r).
+#[test]
+fn a_failure_after_the_prefetch_takes_its_batch_posts() {
+    let posts_of = |text: &str| crate::report::diag_log::Posts::of_lines(text.as_bytes().to_vec());
+    let mut posts = vec![(0, posts_of("batch 0\n")), (2, posts_of("batch 2\n"))];
+    let failure = ErrorAfterBatchReports::after_prefetch(
+        ErrorAfterBatchReports::of_batch(2, anyhow::anyhow!("refused")).into(),
+        &mut posts,
+    )
+    .downcast::<ErrorAfterBatchReports>()
+    .unwrap();
+    assert_eq!(failure.prefetch_posts.text(), b"batch 2\n");
+    assert_eq!(posts, vec![(0, posts_of("batch 0\n"))]);
+    for error in [
+        ErrorAfterBatchReports::new(anyhow::anyhow!("held")).into(),
+        anyhow::anyhow!("other"),
+    ] {
+        let error = ErrorAfterBatchReports::after_prefetch(error, &mut posts);
+        if let Ok(failure) = error.downcast::<ErrorAfterBatchReports>() {
+            assert!(failure.prefetch_posts.is_empty());
+        }
+        assert_eq!(posts.len(), 1);
+    }
+}

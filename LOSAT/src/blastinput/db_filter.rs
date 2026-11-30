@@ -7,6 +7,7 @@
 //! (`seqdb::SeqDb::restrict`).
 
 use crate::report::archive::RunDiagnostics;
+use crate::report::diag_log::{ERROR, WARNING};
 use crate::wording::DATABASE_ERROR;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -280,9 +281,9 @@ impl DbFilterArgs {
     /// the warnings NCBI writes while reading written to `warnings` as the application `program`
     /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
     /// taxonomy file's read error (`RunDiagnostics::post`), and the line of a dropped token of a
-    /// seqid list, which NCBI writes to its standard error stream (`RunDiagnostics::cerr`: not in the BLAST
-    /// archive). `Ok(None)`: no list, or one without an id (NCBI then searches the whole
-    /// database).
+    /// seqid list, which NCBI writes to its standard error stream itself, outside its diagnostics
+    /// handler (seqdbcommon.cpp:1316-1317; `RunDiagnostics::cerr`: not in the BLAST archive).
+    /// `Ok(None)`: no list, or one without an id (NCBI then searches the whole database).
     pub fn resolve(
         &self,
         settings: &ApplicationSettings,
@@ -338,7 +339,7 @@ impl DbFilterArgs {
             {
                 Some(Ok(file)) => Some(file),
                 _ => {
-                    warnings.post(NO_TAXONOMY_WARNING.as_bytes())?;
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             }
@@ -349,7 +350,7 @@ impl DbFilterArgs {
                 // Every exception of NCBI's constructor, a read that SQLite fails included
                 // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
                 Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
-                    warnings.post(NO_TAXONOMY_WARNING.as_bytes())?;
+                    warnings.post(WARNING, NO_TAXONOMY_WARNING.as_bytes())?;
                     None
                 }
             },
@@ -374,7 +375,7 @@ impl DbFilterArgs {
                     // the per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA
                     // D18b, L3).
                     Err(ReadError::Unreadable(_)) => {
-                        warnings.post(&QueryReadFailure::finalize_post(program))?;
+                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
                         return Err(invalid());
                     }
                     Err(ReadError::Format(_)) => return Err(invalid()),
@@ -458,6 +459,7 @@ impl DbFilterArgs {
             exit: 2,
             message: format!("{DATABASE_ERROR} {text}\n").into(),
         })?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1316-1317
         let mut lines = Vec::new();
         seqidlist::cerr_lines(cerr, &mut lines);
         for line in lines {

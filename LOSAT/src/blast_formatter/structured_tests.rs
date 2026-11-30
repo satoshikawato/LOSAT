@@ -184,7 +184,8 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
     let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    assert!(is_query_conflicted(&[], &added, Some(&q2)));
-    assert!(!is_query_conflicted(&[], &added, Some(&q3)));
-    assert!(!is_query_conflicted(&[], &added, None));
+    let scope = QueryScope::new(None, &added);
+    assert!(scope.conflicted(Some(&q2)));
+    assert!(!scope.conflicted(Some(&q3)));
+    assert!(!scope.conflicted(None));
 }

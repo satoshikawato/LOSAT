@@ -451,22 +451,26 @@ const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 /// NCBI's stdout, stderr and exit status for the row `name` of `program`, as frozen; the standard
 /// output and error in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md rule 8:
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
-/// message in `refused/<name>.err` (no standard output, exit status 1), and a row of
-/// `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes of that row stay in
-/// `ncbi/` as that record.
+/// message in `refused/<name>.err` (exit status 1; standard output: `refused/<name>.out`, else
+/// none), and a row of `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes
+/// of that row stay in `ncbi/` as that record.
 fn expected_row(program: &str, name: &str) -> Streams {
-    if let Ok(err) = fs::read(
-        fixtures(program)
-            .join("refused")
-            .join(format!("{name}.err")),
-    ) {
+    let refused_file = |extension: &str| {
+        fs::read(
+            fixtures(program)
+                .join("refused")
+                .join(format!("{name}.{extension}")),
+        )
+    };
+    if let Ok(err) = refused_file("err") {
+        let out = refused_file("out").unwrap_or_default();
         let refused = refused_row(program, name);
         assert!(
-            refused.fits(&fixtures(program), &err),
-            "{program} {name}: NCBI's record or LOSAT's message is not the one of a refusal of {}",
+            refused.fits(&fixtures(program), &out, &err),
+            "{program} {name}: NCBI's record or LOSAT's bytes are not those of a refusal of {}",
             refused.kind
         );
-        return (Vec::new(), err, 1);
+        return (out, err, 1);
     }
     let file = |extension: &str| {
         fixtures(program)
@@ -559,7 +563,10 @@ fn map_output_with_files(bytes: &[u8]) -> Vec<u8> {
 /// A row that LOSAT refuses by name (`refused/<name>.err`): the kind of its refusal, the exit
 /// status and a text of NCBI's frozen record that show what NCBI's run depends on there, and a
 /// text of LOSAT's message. A row cannot move to `refused/` over a result of NCBI's that LOSAT
-/// should reproduce without a row here that says why.
+/// should reproduce without a row here that says why. A refusal that comes after LOSAT wrote a
+/// part of the report (the structured reports refuse an object after the earlier objects'
+/// reports) has that part in `refused/<name>.out`: NCBI's standard output in LOSAT's words up to
+/// the refused site.
 struct RefusedRow {
     program: &'static str,
     name: &'static str,
@@ -856,7 +863,7 @@ const REFUSED_ROWS: [RefusedRow; 31] = [
     // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
     // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
     // Seq-align whose rows translate (the translated programs' structured reports, PR 5c of line
-    // RG-F3).
+    // RG-F3) after the BLASTP object's report (`refused/refused_struct_mix_p_bx.out`).
     RefusedRow {
         program: "blast_formatter",
         name: "refused_struct_mix_p_bx",
@@ -876,9 +883,9 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 }
 
 impl RefusedRow {
-    /// Whether NCBI's frozen record of the row in `dir` and LOSAT's message `err` are those of
-    /// the refusal.
-    fn fits(&self, dir: &Path, err: &[u8]) -> bool {
+    /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
+    /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal.
+    fn fits(&self, dir: &Path, out: &[u8], err: &[u8]) -> bool {
         let ncbi = |extension: &str| {
             fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
         };
@@ -890,6 +897,7 @@ impl RefusedRow {
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
         status == self.ncbi_status
+            && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
             && err.starts_with("Error: ")
             && err.contains(self.losat_err)
@@ -908,12 +916,23 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
         let Ok(entries) = fs::read_dir(fixtures(program).join("refused")) else {
             continue;
         };
+        let refused = fixtures(program).join("refused");
         for entry in entries {
             let file = entry.unwrap().file_name().to_string_lossy().into_owned();
-            let name = file.strip_suffix(".err").expect("refused/<name>.err");
-            let err = fs::read(fixtures(program).join("refused").join(&file)).unwrap();
+            let Some(name) = file.strip_suffix(".err") else {
+                let name = file
+                    .strip_suffix(".out")
+                    .expect("refused/<name>.err or refused/<name>.out");
+                assert!(
+                    refused.join(format!("{name}.err")).is_file(),
+                    "{program} {name}: refused/{file} without its message"
+                );
+                continue;
+            };
+            let err = fs::read(refused.join(&file)).unwrap();
+            let out = fs::read(refused.join(format!("{name}.out"))).unwrap_or_default();
             let row = refused_row(program, name);
-            assert!(row.fits(&fixtures(program), &err), "{program} {name}");
+            assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }
     }
     for row in &REFUSED_ROWS {

@@ -3843,9 +3843,10 @@ file would differ, and NCBI's programs still could not open the database).
   query kept a redone match crashes NCBI's clean-up as in 1.53 (SIGSEGV), and LOSAT refuses that
   round (exit 1, "... with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's
   PSIBLAST"; rows `db.sw.rej.crash.*`). Both refusals come after the reports of the queries and
-  rounds before: NCBI's application writes each round's report, and saves the next round's PSSM,
-  before it searches the next round (`psiblast_app.cpp:246-262`), as in the form of 1.40 and in
-  1.53; a later round's PSSM can put a failing match last where round 1 did not (row
+  rounds before (with `-outfmt` 0 to 4 after the prolog, version 1.126; row
+  `db.sw.rej.endless.r1.0`): NCBI's application writes each round's report, and saves the next
+  round's PSSM, before it searches the next round (`psiblast_app.cpp:246-262`), as in the form of
+  1.40 and in 1.53; a later round's PSSM can put a failing match last where round 1 did not (row
   `db.sw.rej.crash.r2.c1`: NCBI crashes in round 2 after round 1's report). A match whose
   subject NCBI's fetch excludes (a subject that a `-negative_seqidlist` keeps without a line) sets
   the status back to 0, in OID order at `-comp_based_stats 0` and in the
@@ -3863,6 +3864,10 @@ file would differ, and NCBI's programs still could not open the database).
   as above, and as the first alignment of a match always passes, no list without HSPs reaches the
   hit list and the crash of decision D12 is not reached there (rows `db.sw.evnan.*`, at the merge
   of dev 1d39098381 that brought 1.140; with `-comp_based_stats` 1 to 3 D12 refuses both values).
+  The refusal of a sequence found by a generated id (line RG items X7-1 and X7-1r, 1.141) reads the
+  HSPs that the redo gives, so it also comes where the redo's further alignments of a match reach
+  letters in which the found query is not the sequence (rows `db.sw.x7.*`, at the merge of dev
+  b970293186 that brought 1.141).
 
 - The tabular `sacc` or `saccver` of a row whose subject lookup fails as in rule 2 above (version
   1.37, 2026-11-16, line RG item T7, Owner-delegated): outfmt 6, 7 and 10 (and 20) with them in the

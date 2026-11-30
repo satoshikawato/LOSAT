@@ -17,8 +17,8 @@ BLAST+ 2.17.0 writes the title of the line that loaded Y's Bioseq ("X copy in Y"
   has another display id than X's own `ref|XX_000001.1|`).
 - Queries under `-parse_deflines` (review B1 and N1 of hr2dl): `qz.faa` / `qz.fna` `>ref|XX_000009.1| qZ` (X's letters;
   the holder line's display id: NCBI writes the query's title on X's line, LOSAT refuses it, rows `*.qz.*.reject`),
-  `qzy.faa` (qZ and qY: the holder a hit too), `qz2.faa` `>ref|XX_000001.1| qZ` (X's own display id only: NCBI writes
-  "X copy in Y", rows `*.qz2.*`). `qxy.faa` (qX and qY, without `-parse_deflines`): the holder is a hit and outfmt 1
+  `qzy.faa` (qZ and qY: the holder a hit too), `qz2.faa` / `qz2.fna` `>ref|XX_000001.1| qZ` (X's own display id only: NCBI writes
+  "X copy in Y", rows `*.qz2.*` of all six programs). `qxy.faa` (qX and qY, without `-parse_deflines`): the holder is a hit and outfmt 1
   and 3 write its letters in qX's query-anchored section (rows `db.hr2.dl.bp.xy.*`).
 
 Built with NCBI BLAST+ 2.17.0 in this directory (the `.fa` files are the sources; the separators of the definition

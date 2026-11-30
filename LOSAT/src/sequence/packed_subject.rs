@@ -359,6 +359,17 @@ impl PackedNucleotide {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// The store as NCBI's formatters read the sequence through its data loader
+    /// (`seqdb::loader_slices` of its length and of `raw_runs`, its runs in stored order as
+    /// `decode_ambiguity_runs` gives them): `x_slices` of the loader's slices, the letters of the
+    /// reports. `None` where the loader's letters are the store's (a sequence of at most one
+    /// slice, or runs whose offsets do not decrease): the reports read the store.
+    pub fn loader(&self, raw_runs: &[AmbiguityRun]) -> Option<Self> {
+        crate::seqdb::loader_slices(self.length, raw_runs)
+            .map(|slices| self.x_slices(raw_runs, &slices))
+    }
+
     /// The packed bases and the ambiguity runs, borrowed (`PackedRef`): the readers of letters
     /// and bases below are the view's.
     #[inline]

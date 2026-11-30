@@ -91,7 +91,7 @@ pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub(crate) use volume::ncbi_protein_length;
-pub use volume::{na8_runs_descend, na8_slice_codes};
+pub use volume::{loader_slices, na8_runs_descend, na8_slice_codes};
 pub use volume::{
     AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
 };
@@ -3641,6 +3641,33 @@ impl SeqDb {
             to,
             ambiguity,
         )
+    }
+
+    /// [`SeqDb::nucleotide_iupac_range_with`] as NCBI's formatters read the letters through its
+    /// data loader (`Volume::loader_iupac_range_with`: slices of 65,536 bases).
+    pub fn loader_iupac_range_with(
+        &self,
+        ordinal: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_iupac_range_with(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            ambiguity,
+        )
+    }
+
+    /// The IUPAC letters of the whole nucleotide `ordinal` as NCBI's formatters read them
+    /// through its data loader (`SeqDb::loader_iupac_range_with` of `[0, length)`, the runs of
+    /// NCBI's `Na8` rebuild).
+    pub fn loader_iupac(&self, ordinal: u32) -> Result<Vec<u8>, SeqDbError> {
+        let ambiguity = self.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
+        self.loader_iupac_range_with(ordinal, 0, ambiguity.length(), &ambiguity)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2222-2241

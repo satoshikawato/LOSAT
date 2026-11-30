@@ -892,8 +892,8 @@ pub(super) struct ReportedSubjects {
     pub(super) records: Vec<FastaRecord>,
     /// The number of bases of each rank.
     pub(super) lengths: Vec<usize>,
-    /// The packed subject of each rank (its letters for the reports); empty when no report reads
-    /// them.
+    /// The packed subject of each rank (its letters for the reports, as NCBI's data loader gives
+    /// them: `XDbStream::loader_of`); empty when no report reads them.
     pub(super) stores: Vec<PackedNucleotide>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
@@ -1465,7 +1465,10 @@ pub(super) fn reported_subjects(
                 SubjectLetters::Stream(stream) => {
                     let store = stream.read(read_ordinal as usize)?;
                     stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
-                    store
+                    // The letters of NCBI's data loader (`XDbStream::loader_of`).
+                    stream
+                        .loader_of(read_ordinal as usize, &store)
+                        .unwrap_or(store)
                 }
                 _ => stored()?.clone(),
             };

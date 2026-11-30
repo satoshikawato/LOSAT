@@ -442,7 +442,7 @@ impl BlastnDatabase {
             ),
         };
         self.db
-            .nucleotide_iupac_range_with(ordinal, from, to, ambiguity)
+            .loader_iupac_range_with(ordinal, from, to, ambiguity)
             .map_err(|error| database_error(error, self.program))
     }
 
@@ -2717,8 +2717,10 @@ pub(super) fn reported_subjects(
 /// (`SequenceBlock::nucleotide_stored`). The store is the read's buffer cut to the 2-bit data, a
 /// quarter of a byte per letter, as `common::database::x_read_nucleotide_store` keeps it: with
 /// LOSAT_X_BNMAPPED a buffer of 1 MiB or more is mapped and leaves at the store's drop (it is not
-/// given back to `x_mapped::X_BYTES`), and no copy is made in the heap. LOSAT's refusals of a
-/// read name `program` (`BlastnDatabase::program`).
+/// given back to `x_mapped::X_BYTES`), and no copy is made in the heap. Where NCBI's data loader
+/// gives other letters than the whole sequence's (`PackedNucleotide::loader`: a sequence of more
+/// than one slice whose runs' offsets decrease, only a damaged database), the store is the
+/// loader's. LOSAT's refusals of a read name `program` (`BlastnDatabase::program`).
 fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucleotide> {
     let read_error = |error| database_error(error, program);
     let block = x_read_sequence(db, ordinal).map_err(read_error)?;
@@ -2727,9 +2729,8 @@ fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucle
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    Ok(PackedNucleotide::x_from_stored_buffer(
-        packed, length, &runs,
-    ))
+    let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
+    Ok(store.loader(&runs).unwrap_or(store))
 }
 
 /// A reported sequence's record, its stored data (`reported_store`, when the reports show

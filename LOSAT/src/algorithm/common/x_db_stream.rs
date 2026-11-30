@@ -237,11 +237,13 @@ pub(crate) struct XDbStream<'a> {
     /// Whether `faults` holds one (read before its lock).
     any_fault: AtomicBool,
     /// Whether NCBI fetches parts of a sequence after the preliminary stage
-    /// (`SeqDb::supports_partial_fetching`): only then are the sequences of `descending` kept.
+    /// (`SeqDb::supports_partial_fetching`): only then are the slices of `descending` read
+    /// (`slices`).
     partial: bool,
     /// The sequences read whose ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`, only
     /// a damaged database), by ordinal id, with their runs as stored: the slices of NCBI's partial
-    /// fetch can have other letters than their stores (`slices`). Kept only when `partial`.
+    /// fetch (`slices`) and of its data loader (`shown`) can have other letters than their
+    /// stores.
     descending: Mutex<HashMap<usize, Arc<[AmbiguityRun]>>>,
     /// Whether `descending` holds one (read before its lock).
     any_descending: AtomicBool,
@@ -615,7 +617,7 @@ impl<'a> XDbStream<'a> {
         self.x_failed(ordinal..ordinal + 1)?;
         let oid = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
         let (store, fault, descending) =
-            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped, self.partial)
+            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped)
                 .map_err(XReadError)?;
         if let Some(fault) = fault {
             self.keep_fault(ordinal, fault);
@@ -630,8 +632,8 @@ impl<'a> XDbStream<'a> {
         Ok(store)
     }
 
-    /// The stored runs of sequence `ordinal`, read before, when NCBI fetches parts of it and their
-    /// offsets decrease (`descending`), else `None`.
+    /// The stored runs of sequence `ordinal`, read before, when their offsets decrease
+    /// (`descending`), else `None`.
     fn descending_runs(&self, ordinal: usize) -> Option<Arc<[AmbiguityRun]>> {
         if !self.any_descending.load(Ordering::Acquire) {
             return None;
@@ -646,7 +648,29 @@ impl<'a> XDbStream<'a> {
     /// Whether the slices of NCBI's partial fetch of sequence `ordinal`, read before, can have
     /// other letters than its store (`slices`).
     pub(crate) fn x_descending(&self, ordinal: usize) -> bool {
-        self.descending_runs(ordinal).is_some()
+        self.partial && self.descending_runs(ordinal).is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// Sequence `ordinal`, read before as `store`, as NCBI's formatters read it through its data
+    /// loader (`PackedNucleotide::loader` of its stored runs): `None` where those are the store's
+    /// letters (no stored runs whose offsets decrease, `descending`, or at most one slice).
+    pub(crate) fn loader_of(
+        &self,
+        ordinal: usize,
+        store: &PackedNucleotide,
+    ) -> Option<PackedNucleotide> {
+        store.loader(&self.descending_runs(ordinal)?)
+    }
+
+    /// Sequence `ordinal` with the letters that the reports show (`read_shared`, or where NCBI's
+    /// data loader gives other letters, `loader_of`).
+    pub(crate) fn read_shown(&self, ordinal: usize) -> Result<Arc<PackedNucleotide>> {
+        let store = self.read_shared(ordinal)?;
+        Ok(match self.loader_of(ordinal, &store) {
+            Some(shown) => Arc::new(shown),
+            None => store,
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370 and

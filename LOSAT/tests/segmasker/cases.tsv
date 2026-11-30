@@ -566,3 +566,10 @@ ww4c_db_mixml_ps	-infmt blastdb -in db/mdefl_ps -outfmt maskinfo_xml -parse_seqi
 ww4c_db_slbin_ps	-infmt blastdb -in db/mdefl_ps -outfmt seqloc_asn1_bin -parse_seqids
 ww4c_db_sltxt_ps	-infmt blastdb -in db/mdefl_ps -outfmt seqloc_asn1_text -parse_seqids
 ww4c_db_slxml_ps	-infmt blastdb -in db/mdefl_ps -outfmt seqloc_xml -parse_seqids
+# WW4f R2 (2026-11-29, ad-WW-27, part N): -out /dev/full, NCBI BLAST+ 2.17.0, the official build (Jul  1 2025) on ws: a maskinfo_* object under 8,191 bytes reaches the file in the serial stream's Close, whose failed flush posts 4 lines, before the run's failure or as the run's end.
+ww4f_noin_maskinfo_asn1_text_full	-in in/does_not_exist.fa -outfmt maskinfo_asn1_text -out /dev/full
+ww4f_ok_maskinfo_asn1_text_full	-in in/basic.fa -outfmt maskinfo_asn1_text -out /dev/full
+ww4f_noin_maskinfo_asn1_bin_full	-in in/does_not_exist.fa -outfmt maskinfo_asn1_bin -out /dev/full
+ww4f_ok_maskinfo_asn1_bin_full	-in in/basic.fa -outfmt maskinfo_asn1_bin -out /dev/full
+ww4f_noin_maskinfo_xml_full	-in in/does_not_exist.fa -outfmt maskinfo_xml -out /dev/full
+ww4f_ok_maskinfo_xml_full	-in in/basic.fa -outfmt maskinfo_xml -out /dev/full

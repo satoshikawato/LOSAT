@@ -51,6 +51,9 @@ const WRITES: [&str; 2] = ["1", "20"];
 const WRITES: [&str; 2] = ["64", "66"];
 /// `O_NONBLOCK` (the same on both targets).
 const O_NONBLOCK: i32 = 0o4000;
+/// `O_ACCMODE` and `O_WRONLY` (the same on both targets).
+const O_ACCMODE: u32 = 0o3;
+const O_WRONLY: u32 = 0o1;
 
 /// One case: its fixture name, outfmt, whether it writes a strategy file, and whether the report
 /// is on standard output (a file) instead of `-out`.
@@ -158,10 +161,67 @@ fn wait_blocked_in(child: &mut Child, case: &str, step: usize, calls: &[&str], d
         }
         assert!(
             Instant::now() < deadline,
-            "{case}: not blocked in {calls:?} on {descriptor} at step {step}"
+            "{case}: not blocked in {calls:?} on {descriptor} at step {step}\n{}",
+            process_state(child.id())
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The open flags of `pid`'s descriptor `descriptor` (`/proc/<pid>/fdinfo/<descriptor>`'s
+/// `flags`, octal).
+fn open_flags(pid: u32, descriptor: &str) -> Option<u32> {
+    let info = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{descriptor}")).ok()?;
+    let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?;
+    u32::from_str_radix(flags.trim(), 8).ok()
+}
+
+/// What `/proc` shows of `pid`, for a wait that failed: each thread's state, system call
+/// (`syscall`) and wait channel (`wchan`), then each descriptor, the file it names and its open
+/// flags (octal), so that the failure names where the run was.
+fn process_state(pid: u32) -> String {
+    let read = |path: PathBuf| {
+        std::fs::read_to_string(path).map_or_else(
+            |error| format!("({error})"),
+            |text| text.trim_end().to_owned(),
+        )
+    };
+    let entries = |dir: String| {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort_by_key(|name| name.parse::<u64>().unwrap_or(u64::MAX));
+        names
+    };
+    let mut lines = Vec::new();
+    for task in entries(format!("/proc/{pid}/task")) {
+        let path = PathBuf::from(format!("/proc/{pid}/task/{task}"));
+        let stat = read(path.join("stat"));
+        let state = stat
+            .rfind(')')
+            .and_then(|end| stat[end + 1..].split_whitespace().next())
+            .unwrap_or("?");
+        lines.push(format!(
+            "thread {task}: state {state}, syscall {}, wchan {}",
+            read(path.join("syscall")),
+            read(path.join("wchan"))
+        ));
+    }
+    for descriptor in entries(format!("/proc/{pid}/fd")) {
+        let target = std::fs::read_link(format!("/proc/{pid}/fd/{descriptor}"))
+            .map_or_else(|error| format!("({error})"), |target| format!("{target:?}"));
+        let flags = open_flags(pid, &descriptor).map_or_else(|| "?".into(), |f| format!("{f:o}"));
+        lines.push(format!("descriptor {descriptor}: {target}, flags {flags}"));
+    }
+    if lines.is_empty() {
+        lines.push(format!("no /proc/{pid}"));
+    }
+    lines.join("\n")
 }
 
 /// Compares the run's files with NCBI's at the state `state`.
@@ -683,12 +743,21 @@ fn random_dna(seed: u64, length: usize, title: &str) -> Vec<u8> {
     fasta
 }
 
-/// The descriptor on which `pid` has `path` open, as `/proc/<pid>/syscall` prints it (`0x3`).
+/// The descriptor on which `pid` has `path` open for writing only, as `/proc/<pid>/syscall`
+/// prints it (`0x3`): the run's own open of the strategy file. Not any descriptor of `path`: just
+/// after `spawn` returns, the run can still hold the test's end of the FIFO (`full_fifo`, open
+/// for reading and writing), because `execve` lets the parent go on before it closes the
+/// descriptors marked close-on-exec. The run never writes to that one, so the wait for the
+/// run's write on it timed out (line RG-F 2026-11-30: once in a whole `cargo test` on ws, `on
+/// 0x15`; the same lookup on real runs took the test's end in 4 of 13,315, each run then blocked
+/// in its write on its own descriptor 3).
 fn descriptor_of(pid: u32, path: &Path) -> Option<String> {
     for entry in std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.flatten() {
         if std::fs::read_link(entry.path()).is_ok_and(|target| target == path) {
-            let descriptor: u32 = entry.file_name().to_str()?.parse().ok()?;
-            return Some(format!("{descriptor:#x}"));
+            let descriptor = entry.file_name().into_string().ok()?;
+            if open_flags(pid, &descriptor).is_some_and(|flags| flags & O_ACCMODE == O_WRONLY) {
+                return Some(format!("{:#x}", descriptor.parse::<u32>().ok()?));
+            }
         }
     }
     None
@@ -737,7 +806,8 @@ fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), o
         );
         assert!(
             Instant::now() < deadline,
-            "{id}: the strategy file not opened"
+            "{id}: the strategy file not opened for writing\n{}",
+            process_state(child.id())
         );
         std::thread::sleep(Duration::from_millis(5));
     };

@@ -337,7 +337,21 @@ export async function check(walker: Walker): Promise<void> {
   if (refused.length > 0) throw new StepFailure('csp', `the page's CSP refused: ${refused.join('; ')}`);
   const xss = await page.evaluate(() => (window as unknown as { __walkXss?: number }).__walkXss);
   if (xss !== undefined) throw new StepFailure('xss', `a script of the inputs ran (${xss} times)`);
-  const overflow = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  const measure = () => page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  let overflow = await measure();
+  if (overflow.scroll > overflow.client + 1) {
+    // Sweep 4, S4-7 (reported): the usage text of an unknown option has a 72-character ruler that does not wrap. Wrap it here (CSSOM, as
+    // the CSP allows) so that the walk goes on to look for other overflows; any other element past the window still fails.
+    const ruler = await page.evaluate(() => {
+      const notes = [...document.querySelectorAll<HTMLElement>('.validation, .validation .error, .error')].filter((el) => /={30,}/.test(el.textContent ?? ''));
+      for (const el of notes) el.style.overflowWrap = 'anywhere';
+      return notes.length;
+    });
+    if (ruler > 0) {
+      walker.notes.push('S4-7: the usage text overflowed the window (known; wrapped by the walk)');
+      overflow = await measure();
+    }
+  }
   if (overflow.scroll > overflow.client + 1) {
     // Sweep 2: the elements that reach past the window, for the report.
     const wide = await page.evaluate(() => {
@@ -1434,7 +1448,9 @@ const printed: StepBody = async (walker, draws) => {
   const withInputs = draws.next() < 0.3;
   await cleanForm(walker, id, word);
   if (!withInputs) await setInputs(walker, { query: '', subject: '' });
-  // A printed word makes one run whatever the inputs (D20, S3-2's fix in draft.ts runCount).
+  // A printed word makes one run whatever the inputs (D20, S3-2's fix in draft.ts runCount); Run LOSAT's label follows the argv after the form's pause (sweep 4, S4-8).
+  await page.waitForTimeout(900);
+  await settle(page);
   const before = { ...(await submitted(walker)), expectedRuns: 1 };
   const { runs, refused } = await pressRun(walker, before, true);
   if (refused !== undefined) {

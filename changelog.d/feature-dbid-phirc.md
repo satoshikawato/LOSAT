@@ -6,3 +6,5 @@
 - psiblast `-phi_pattern` with `-outfmt "6 ... nident"` where no other field reads the alignment (such as
   `6 qseqid sseqid nident`): NCBI BLAST+'s PHI-BLAST counts no identities in its alignments and prints `0`; LOSAT
   printed the count of identical letters. LOSAT now prints `0` too.
+  Such a table is no longer refused where a database sequence has the id that NCBI BLAST+ gives a query read without
+  `-parse_deflines` (such as `lcl|Query_1`).

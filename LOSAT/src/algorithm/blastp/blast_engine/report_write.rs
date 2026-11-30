@@ -1580,8 +1580,6 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
-                // Its Seq-aligns count no identities (`EngineCounts::phi`).
-                engine_counts: EngineCounts::phi(),
                 ..tab
             };
             tabular::write_blastp_tabular(

@@ -12079,10 +12079,9 @@ fn report_call(
         shown_subjects,
         x_rows_pool,
     );
-    // PHI-BLAST's occurrence lists, whose Seq-aligns count no identities
-    // (`EngineCounts::phi`).
+    // PHI-BLAST's occurrence lists, with the call's engine counts (`EngineCounts::of_call`).
     let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
-        row_inputs.build(lists, first, super::seqalign::EngineCounts::phi())
+        row_inputs.build(lists, first, &engine_counts)
     };
     let rows_of =
         |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);

@@ -1560,6 +1560,32 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
     }
 }
 
+/// The engine counts of a call, PHI-BLAST's (`phi`) or another's (`EngineCounts::of_call`: the
+/// one place that makes them), after its recount (`recount_of_call` of its final lists
+/// `hit_lists`, `letters` and `searched_other_letters` as there): what every reader of the call's
+/// counts reads (`ReportValues::engine_counts`), the holders' recount adding to them
+/// (`HeldLetters::recounted`).
+pub(super) fn recounted_call_counts(
+    phi: bool,
+    hit_lists: &mut [Option<BlastpHitList>],
+    letters: (
+        ShownQueries<'_>,
+        ShownSubjects<'_>,
+        crate::config::ScoringMatrix,
+    ),
+    searched_other_letters: bool,
+) -> EngineCounts {
+    let mut engine_counts = EngineCounts::of_call(phi);
+    recount_of_call(
+        phi,
+        hit_lists,
+        letters,
+        (searched_other_letters, None),
+        &mut engine_counts,
+    );
+    engine_counts
+}
+
 /// `recount_shown_identities` of a call (`letters`: its queries' and subjects' letters that the
 /// reports read, and the matrix; `counted`: whether its search read other letters, and the
 /// holders' letters): PHI-BLAST's (`phi`), whose rows show the gap character past the end of a
@@ -1700,11 +1726,10 @@ impl HeldLetters {
         );
         let counted = (false, Some((&held, query_offsets)));
         recount_of_call(is_phi, hit_lists, letters, counted, engine_counts);
-        // The occurrence lists' engine counts are 0 whatever the letters (`EngineCounts::phi`): the
-        // ones this recount keeps are not read.
-        let mut phi_counts = EngineCounts::default();
+        // The occurrence lists are the PHI-BLAST call's, whose engine counts keep nothing
+        // (`EngineCounts::of_call`).
         for lists in occurrences {
-            recount_of_call(true, lists, letters, counted, &mut phi_counts);
+            recount_of_call(true, lists, letters, counted, engine_counts);
         }
         Ok(held)
     }
@@ -2348,7 +2373,6 @@ pub(super) fn report_values<'a>(
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
-    let mut engine_counts = EngineCounts::default();
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
     let searched_other_letters = psi_round::searched_other_letters(args)
@@ -2360,7 +2384,7 @@ pub(super) fn report_values<'a>(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    recount_of_call(
+    let engine_counts = recounted_call_counts(
         setup.phi.is_some(),
         hit_lists,
         (
@@ -2368,8 +2392,7 @@ pub(super) fn report_values<'a>(
             shown_subjects,
             args.shown_matrix(),
         ),
-        (searched_other_letters, None),
-        &mut engine_counts,
+        searched_other_letters,
     );
     Ok(ReportValues {
         prefetch_format,

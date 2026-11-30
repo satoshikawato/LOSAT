@@ -29,3 +29,8 @@
   whose other sequence is shorter than the alignment's range, now write gaps for each segment of
   the subject's row that reaches past that sequence's end, as NCBI BLAST+ 2.17.0 and LOSAT's
   outfmt 0 do. LOSAT wrote letters there without an error.
+- BLASTN reports of a `-db_soft_mask` or `-db_hard_mask` search over several databases whose
+  sequences share a first Seq-id (`-db "a b"`) now show, on every row of those sequences, the masks
+  of the later of them in the query's hit list (outfmt 0 to 4, `-html`), as NCBI BLAST+ 2.17.0 does
+  and as LOSAT's BLASTP and BLASTX already did: NCBI keeps a query's subject masks in one table by
+  Seq-id. LOSAT's BLASTN showed each sequence's own masks there without an error.

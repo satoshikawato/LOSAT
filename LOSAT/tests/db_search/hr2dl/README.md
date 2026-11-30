@@ -29,3 +29,22 @@ lines are the byte 0x01):
 
 From `R/ad51/hr2dl/probe` (gen.py, 2026-11-30); `Aq` and the `qz*`, `qxy` queries from the probes of review 1 of
 hr2dl (2026-11-30).
+
+Masks and a shorter holder (review 3 of hr2dl, B1 and B2; D-11), from `R/ad54/hr2dlrv3/probe` and `R/ad54/hr2dl7/probe`
+(gen.py there, 2026-11-30):
+
+- `dlmpA` / `dlmpC`: Y and X as `dlpA` / `dlpC`, each with a low-complexity run (Y: 16 P at 50-65; X: 16 Q at 30-45), seg
+  masks (algorithm 21); `qxm.faa` / `qxm.fna` (qXm: X's letters, protein / codons), `qxym.faa` (qXm, qYm). Rows
+  `db.hr2.dl.{bp,bx}.m*` (`-db_soft_mask 21`): X's own masks on the holder Y's letters.
+- `dlnAs`: Y as `dlnA` with its first 180 nt only (X has 240); `qxrc.fna` (X reverse-complemented), `qxrcy.fna` (and qY),
+  `qgrc.fna` (X with indels at 160, 186, 198-200, 222 and 232, reverse-complemented). Rows `db.hr2.dl.bn.{rc,rcxy,gm}.*`
+  (minus strand, outfmt 1 and 3): gaps where a row's segment runs past the holder's end.
+- `dlmnC` / `dlmnD`: X's codons with a CAG repeat (`dlmnC`), and the same sequence with the repeat replaced by plain letters
+  of X and a CT repeat at 190-219 (`dlmnD`), both `gi|9001|ref|XX_000001.1|`, dust masks (algorithm 11). Rows
+  `db.hr2.dl.bn.l3*` (`-db_soft_mask 11`, both orders): every row shows the masks of the later sequence of the hit list.
+
+    segmasker -in dlmpA.fa -infmt fasta -parse_seqids -outfmt maskinfo_asn1_bin -out dlmpA.asnb
+    makeblastdb -in dlmpA.fa -dbtype prot -parse_seqids -mask_data dlmpA.asnb -out dlmpA     (likewise dlmpC)
+    dustmasker -in dlmnC.fa -infmt fasta -parse_seqids -outfmt maskinfo_asn1_bin -out dlmnC.asnb
+    makeblastdb -in dlmnC.fa -dbtype nucl -parse_seqids -mask_data dlmnC.asnb -out dlmnC     (likewise dlmnD)
+    makeblastdb -in dlnAs.fa -dbtype nucl -parse_seqids -out dlnAs

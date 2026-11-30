@@ -247,7 +247,7 @@ fn rows_show_the_masks_of_their_seq_id() {
         row(1, 1, 100, 120),
     ];
     let shown = shown_db_subject_masks(
-        &hits,
+        row_subject_ranges(&hits),
         |rank| stored.get(rank as usize).map(Vec::as_slice),
         keys,
     );
@@ -263,7 +263,7 @@ fn rows_show_the_masks_of_their_seq_id() {
     // Ranks without a shared Seq-id: each its own (the BL_ORD_ID key of each OID).
     let own = |rank: u32| (vec![rank as u8], vec![rank as u8]);
     let shown = shown_db_subject_masks(
-        &hits[..2],
+        row_subject_ranges(&hits[..2]),
         |rank| stored.get(rank as usize).map(Vec::as_slice),
         own,
     );

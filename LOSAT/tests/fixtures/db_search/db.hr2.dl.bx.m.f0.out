@@ -1,0 +1,80 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: fa/dlmpA.fa; fa/dlmpC.fa
+Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+           2 sequences; 192 total letters
+
+
+
+Query= qXm
+
+Length=288
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               163     5e-59
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=96
+
+ Score = 163 bits (413),  Expect = 5e-59, Method: Compositional matrix adjust.
+ Identities = 4/96 (4%), Positives = 12/96 (13%), Gaps = 0/96 (0%)
+ Frame = +1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCqqqqqqqqqqqqqqqqHIYARMRWHTILSA  180
+                    +      +        + T        Q++Q                     
+Sbjct  1    SKTNFPANSKRYIVAYFRNGMHCWHDTMPDactidqreqfvmyvgcVGTDPPPPPPPPPP  60
+
+Query  181  DRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL  288
+                       +    +  +          W     
+Sbjct  61   PPPPPPPYQYSSYPVADHKNNPLEKIMNNTWTGAPQ  96
+
+
+ Score = 14.2 bits (25),  Expect = 0.67, Method: Compositional matrix adjust.
+ Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Frame = -2
+
+Query  203  ILSTCLRSADRMV  165
+                         
+Sbjct  57   PPPPPPPPPPPYQ  69
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13448
+
+
+  Database: fa/dlmpA.fa
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 96
+  Number of sequences in database:  1
+
+  Database: fa/dlmpC.fa
+  Masked using: 'seg', options: 'window=12; locut=2.2; hicut=2.5'
+    Posted date:  Nov 30, 2026  8:31 PM
+  Number of letters in database: 96
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

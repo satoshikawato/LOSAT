@@ -1576,7 +1576,7 @@ impl ReportedSubjects {
         use crate::algorithm::common::db_mask_search as db_mask;
         let masks = self.db_masks.as_ref()?;
         Some(db_mask::shown_db_subject_masks(
-            hits,
+            db_mask::row_subject_ranges(hits),
             |rank| masks.get(rank as usize).map(Vec::as_slice),
             |rank| {
                 db_mask::subject_id_keys(

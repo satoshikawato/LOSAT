@@ -1180,7 +1180,7 @@ pub(super) fn write_pairwise(
                     ordinal,
                 )?;
                 Some(db_mask::shown_db_subject_masks(
-                    &rows,
+                    db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
                         db_mask::subject_id_keys(

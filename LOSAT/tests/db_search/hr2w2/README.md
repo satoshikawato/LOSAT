@@ -46,3 +46,31 @@ Built with NCBI BLAST+ 2.17.0 in this directory (the `.fa` files are the sources
     makeblastdb -in vzn.fa -dbtype nucl -parse_seqids -out vzn
 
 From line DBID hr2w2's probes (`R/ad50/hr2w2/p1` and, for `vz`, `R/ad52/hr2w2s4/f3p`; the nucleotide ones `R/ad53/hr2w2s6/f6p`, 2026-11-30).
+
+# blastx: a later query batch reads the record NCBI registered in the first batch (line DBID hr2w2, review 2 S1)
+
+Rows `db.hr2.bx.w2a.*` and `db.hr2.bx.w2c.0` of `../../db_search_manifest/blastx.hr2.tsv` run `blastx -query qbx.fna`
+with `BATCH_SIZE=1` (one query per batch; `qbx.fna`: `q1` and `q2`, both the back-translation of A's 150 letters)
+on protein databases whose records hold the Seq-align id `ref|NP_800001.1|`:
+
+- `xa_a`: A, `ref|NP_800001.1|`, the query's exact letters.
+- `xb_a`: B, `gb|BBB00001.1|` with `ref|NP_800001.1|` on its second definition line; its letters differ from A's at
+  position 61 (S to W).
+- `xc`: C, `gb|CCC00001.1|` with `ref|NP_800001.1|` on its second line; A's letters with W at positions 31 and 101.
+
+Rows `db.hr2.bx.w2a.0` and `.7` use `-db "xa_a xb_a"` with `PRE_FETCH_SEQS_LIMIT=0` (outfmt 0 and
+`7 qseqid sseqid sallseqid stitle bitscore`); row `db.hr2.bx.w2c.0` uses `-db "xa_a xb_a xc"` with
+`PRE_FETCH_SEQS_LIMIT=1`, outfmt 0. NCBI 2.17.0 exits 0: the first batch's report registers a record for
+`ref|NP_800001.1|` and the later batch's report reads that record, whichever of the holders it came from. LOSAT
+refused these (rc 1, "database sequence 0 has the Seq-align id ref|NP_800001.1|, for which LOSAT cannot list whether
+database sequence 1, which also holds it, is loaded before it") until BLASTX's note of a batch took the walk's held
+loads and order, as the nucleotide programs' did.
+
+The `.fa` files are the sources (from `R/ad54/hr2w2rv2/work2/gen.py`; `xc.fa` is A's letters with W at 31 and 101).
+Built with NCBI BLAST+ 2.17.0 in this directory:
+
+    makeblastdb -in xa_a.fa -dbtype prot -parse_seqids -out xa_a
+    makeblastdb -in xb_a.fa -dbtype prot -parse_seqids -out xb_a
+    makeblastdb -in xc.fa -dbtype prot -parse_seqids -out xc
+
+From review 2's probes (`R/ad54/hr2w2rv2/work2/pr/in/bx`, 2026-11-30).

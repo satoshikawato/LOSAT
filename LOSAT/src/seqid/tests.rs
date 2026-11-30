@@ -2166,3 +2166,61 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
         .unwrap()
         .is_some());
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:478
+// Fix round 1 of line RG-X item X7-1w (probe fix1/tr): NCBI's BLASTX and TBLASTN stop with a C++
+// exception where a query's id matches a subject's weakly (`ref|NP_000001|` beside `-subject`
+// `ref|NP_000001.1|`, and the reverse); BLASTP, BLASTN and TBLASTX show the first pair's subject
+// as itself.
+#[test]
+fn blastx_and_tblastn_refuse_a_query_whose_id_matches_a_subjects_weakly() {
+    use super::id_scope::{IdScope, RecordMark};
+    let refseq = |version| {
+        ParsedSeqId::Other(TextseqId {
+            name: None,
+            accession: Some(b"NP_000001".to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let refused = |query: &ParsedSeqId, subject: &ParsedSeqId, program: &str| {
+        let scope = IdScope::default();
+        let mark = |letters: &[u8]| {
+            Some(RecordMark::new(
+                b">x",
+                true,
+                letters,
+                std::iter::empty(),
+                false,
+            ))
+        };
+        scope
+            .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
+            .is_err()
+            || scope
+                .add_record(
+                    std::slice::from_ref(subject),
+                    mark(b"MKW"),
+                    "subject",
+                    program,
+                )
+                .is_err()
+    };
+    let (bare, versioned) = (refseq(None), refseq(Some(1)));
+    for program in ["BLASTX", "TBLASTN"] {
+        assert!(refused(&bare, &versioned, program), "{program}");
+        assert!(refused(&versioned, &bare, program), "{program}");
+    }
+    for program in ["BLASTP", "BLASTN", "TBLASTX"] {
+        assert!(!refused(&bare, &versioned, program), "{program}");
+        assert!(refused(&versioned, &bare, program), "{program}");
+    }
+    // Another accession is no match.
+    let other = ParsedSeqId::Other(TextseqId {
+        name: None,
+        accession: Some(b"NP_000002".to_vec()),
+        release: None,
+        version: Some(1),
+    });
+    assert!(!refused(&bare, &other, "BLASTX"));
+}

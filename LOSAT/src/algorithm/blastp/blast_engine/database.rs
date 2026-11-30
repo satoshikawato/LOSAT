@@ -1172,12 +1172,37 @@ impl<'a> FetchNotes<'a> {
     /// match failed its Smith-Waterman redo, with `heaps` as the redo left them, the fetches
     /// before it taken in the redo's order (`sw_oid_order`).
     pub(super) fn pssm_batch_failed(&self, heaps: &[BlastCompoHeap]) -> anyhow::Error {
+        self.pssm_batch_end(heaps, |utf8| {
+            super::redo_run::sw_batch_failed(self.sw_text(), 0, &heaps[0], utf8)
+        })
+    }
+
+    /// The refusal of a PSSM round whose Smith-Waterman redo, at status 0, left a list without
+    /// HSPs in its heap under the `-evalue` `evalue` (`redo_run::sw_list_without_hsps`), in the
+    /// order of `pssm_batch_failed`.
+    pub(super) fn pssm_list_without_hsps(
+        &self,
+        heaps: &[BlastCompoHeap],
+        evalue: f64,
+    ) -> anyhow::Error {
+        self.pssm_batch_end(heaps, |utf8| {
+            super::redo_run::sw_list_without_hsps(self.sw_text(), 0, evalue, utf8)
+        })
+    }
+
+    /// The error `error` at the end of a PSSM round's redo (one query), the fetches before it
+    /// taken in the redo's order (`sw_oid_order`).
+    fn pssm_batch_end(
+        &self,
+        heaps: &[BlastCompoHeap],
+        error: impl FnOnce(Option<Utf8Read>) -> anyhow::Error,
+    ) -> anyhow::Error {
         let batch = 0..heaps.len();
         if self.sw_oid_order {
-            super::redo_run::sw_batch_failed_after_oid(self, batch, heaps)
+            super::redo_run::sw_batch_end_after_oid(self, batch, heaps, error)
         } else {
             let last = heaps.len().saturating_sub(1);
-            super::redo_run::sw_batch_failed_after(self, batch, heaps, last)
+            super::redo_run::sw_batch_end_after(self, batch, heaps, last, error)
         }
     }
 
@@ -2656,11 +2681,11 @@ impl ListedTitles<'_> {
     /// (`taxdb.bti` on the search path), one for which the prefetch reads another sequence that
     /// the lookup gives first is kept (`batch_prefetch` looks that sequence's taxids up), and one
     /// for which it can read either of two (`Prefetched::Another`) is refused where the taxonomy
-    /// database's texts can differ between them (`shared::lookup_texts_differ`), and else kept as
-    /// itself or left out. The subjects that the reports show were refused before for all of
-    /// these (`check_parsed_reports`). What NCBI's places give at the prefetch is the call's one
-    /// walk's (`hit_loads`, `HitLoads::prefetched`, whose batches prefetch the traceback hit
-    /// lists, `ListedTitles::hit_loads`).
+    /// database's texts can differ between them (`shared::check_prefetched_parsed`,
+    /// `LookupTexts::differ`), and else kept as itself or left out. The subjects that the reports
+    /// show were refused before for all of these (`check_parsed_reports`). What NCBI's places
+    /// give at the prefetch is the call's one walk's (`hit_loads`, `HitLoads::prefetched`, whose
+    /// batches prefetch the traceback hit lists, `ListedTitles::hit_loads`).
     pub(super) fn prefetched_ranks(
         &self,
         database: &BlastpDatabase,
@@ -2711,7 +2736,10 @@ impl ListedTitles<'_> {
                     &database.db,
                     subject,
                     load,
-                    self.listed.ordinals[rank],
+                    (
+                        self.listed.ordinals[rank],
+                        shared::PrefetchLookups::now(&database.taxdb),
+                    ),
                     false,
                     self.program,
                 )?;
@@ -3300,7 +3328,7 @@ impl ListedTitles<'_> {
                     hit_loads
                         .prefetched(rank)
                         .unwrap_or(crate::report::db_subject::HitLoad::Loaded),
-                    ordinal,
+                    (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                     seen_by_scope,
                     self.program,
                 )?;
@@ -3565,10 +3593,12 @@ impl ListedTitles<'_> {
         if fetched {
             let seen = self.seen();
             let holders = database.map(|database| {
+                // The holders of the reports of every batch (`shared::PrefetchLookups::unknown`).
                 shared::ShownHolders::new(
                     database.seqdb(),
                     (crate::blastinput::app::Program::Blastp, Some(writers)),
                     self.program,
+                    shared::PrefetchLookups::unknown(&database.taxdb),
                 )
             });
             for rank in Self::reported(hit_lists) {

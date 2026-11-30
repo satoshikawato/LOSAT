@@ -925,10 +925,14 @@ pub fn run(
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match args.database_name() {
         Some(_) => {
-            match args
-                .db_filter
-                .resolve(&settings, args.app().ncbi_name(), &mut *diagnostics)
-            {
+            match args.db_filter.resolve(
+                &settings,
+                args.app().ncbi_name(),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *diagnostics,
+                    archive.as_ref(),
+                ),
+            ) {
                 Ok(list) => list,
                 Err(error) => {
                     write_run_error_archive(&args, archive.as_ref(), &error);
@@ -1372,6 +1376,14 @@ fn open_search_database(
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
+            )
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:191-194
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154
+            // NCBI's tblastx has no `-mt_mode`: its search runs `-num_threads` (capped at the
+            // host's CPUs) on the database, so at more than one its scan stops at the first
+            // sequence of negative length.
+            .with_mt_stop_at_negative(
+                crate::algorithm::common::database::ncbi_effective_threads(args.num_threads) > 1,
             );
             crate::algorithm::common::database::note_archive_database_filter(
                 args.archive.as_ref(),
@@ -1691,9 +1703,14 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list =
-        args.db_filter
-            .resolve(&settings, args.app().ncbi_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app().ncbi_name(),
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let (query_range, counts, html_links) =
@@ -4785,7 +4802,8 @@ fn run_batch_loop(
             // (`report_stream`), from its lists numbered from its first query as it made them.
             // Its lists and its queries' warnings are not kept: a later batch's stop does not find
             // its hits among those the loop holds (the prefetches' `before`), so the report call
-            // records what NCBI's data loader loaded for the batch (`database::batch_loads_before`).
+            // records what NCBI's data loader loaded for the batch after its walk
+            // (`database::batch_loads_before`, `database::reported_subjects`).
             debug_assert_eq!(reports.queries_written.get(), start);
             let count = end - start;
             let batch_done = SearchedBatches {
@@ -5022,10 +5040,8 @@ impl BatchReports<'_> {
                 // (`database::batch_loads_before`).
                 let before = super::super::database::batch_loads_before(
                     database,
-                    &hits,
-                    (first, done.searched.len()),
-                    &self.titles.borrow(),
-                    (prefetch_format, first_format_rows(outputs)),
+                    first,
+                    first_format_rows(outputs),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
                 reported_subjects = super::super::database::reported_subjects(

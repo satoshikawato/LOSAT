@@ -3164,6 +3164,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
   pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
   TBLASTX's second query batch a holder that only the first reported.
+- `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
+  query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
+  no taxonomy database; `pcnc/README.md` says how they were built.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

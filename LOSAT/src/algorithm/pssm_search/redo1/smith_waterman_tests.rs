@@ -920,7 +920,8 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
     };
     let two = [((0, 4), (0, 4)), ((0, 4), (0, 4))];
     let one = [((0, 4), (0, 4))];
-    let run = |lists: Vec<BlastpHspList>, clear_at_end: bool| {
+    let run_at = |lists: Vec<BlastpHspList>, clear_at_end: bool, lambda: f64, expect_value: f64| {
+        let karlin = KarlinParams { lambda, ..karlin };
         let heard = std::cell::RefCell::new(Vec::new());
         let on_query_done =
             |position: Option<usize>, _: &[BlastCompoHeap], status: &mut SwBatchStatus| {
@@ -933,6 +934,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
         let on_endless = |_: &[BlastCompoHeap], position: usize, oid: u32| {
             anyhow::anyhow!("endless at {position} of {oid}")
         };
+        let on_list_without_hsps = |_: &[BlastCompoHeap]| anyhow::anyhow!("list without HSPs");
         let count = lists.len();
         let mut preliminary = vec![Some(BlastpHitList {
             hsplist_count: count,
@@ -957,7 +959,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
             x_drop_final: 0,
             x_drop_final_bits: 25.0,
             stats: EvalueStats::new(None, 1),
-            expect_value: 10.0,
+            expect_value,
             hitlist_size: 500,
             inclusion_ethresh: 0.002,
             link: None,
@@ -967,6 +969,7 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
                 on_query_done: &on_query_done,
                 on_batch_failed: &on_batch_failed,
                 on_endless: &on_endless,
+                on_list_without_hsps: &on_list_without_hsps,
             }),
         }
         .run(&mut preliminary, &mut compact)
@@ -978,6 +981,8 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
         .map_err(|error| error.to_string());
         (result, heard.into_inner())
     };
+    let run =
+        |lists: Vec<BlastpHspList>, clear_at_end: bool| run_at(lists, clear_at_end, 0.267, 10.0);
     assert_eq!(
         run(vec![prelim_list(0, &two), prelim_list(1, &one)], false),
         (Ok(vec![1]), vec!["done Some(1)".to_string()])
@@ -994,4 +999,73 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
         run(vec![prelim_list(0, &two), prelim_list(2, &two)], false),
         (Err("endless at 1 of 2".to_string()), Vec::new())
     );
+    // A Lambda of NaN fails the first alignment's test (its e-value is NaN): the match keeps no
+    // alignment. Under an `-evalue` of DBL_MAX or an infinite one NCBI puts the empty list into
+    // the heap and its clean-up crashes on it at the round's end with status 0
+    // (`on_list_without_hsps`); under another `-evalue` the list is dropped.
+    let without_hsps = (
+        Err("list without HSPs".to_string()),
+        vec!["done Some(0)".to_string()],
+    );
+    for expect_value in [f64::INFINITY, f64::MAX] {
+        assert_eq!(
+            run_at(vec![prelim_list(1, &one)], false, f64::NAN, expect_value),
+            without_hsps
+        );
+    }
+    assert_eq!(
+        run_at(vec![prelim_list(1, &one)], false, f64::NAN, 1000.0),
+        (Ok(Vec::new()), vec!["done Some(0)".to_string()])
+    );
+}
+
+// A match whose Smith-Waterman redo keeps no alignment (here a full heap that wants none: the
+// first alignment fails `BlastCompo_HeapWouldInsert`) hands NCBI's empty list to the heap where
+// its best e-value DBL_MAX passes `-evalue` (DBL_MAX or an infinite one), with the best score 0;
+// not under another `-evalue`, and not in RPS-BLAST's traceback (no sequence source).
+#[test]
+fn a_match_without_alignments_gives_the_empty_list_where_dbl_max_passes() {
+    let consensus = encode(PROFILE);
+    let info = info_of(&consensus);
+    let subject = two_copies();
+    let n = consensus.len() as i32;
+    let hsps = [
+        hsp((0, n), (10, 10 + n), 300),
+        hsp((0, n), (n + 24, 2 * n + 24), 250),
+    ];
+    let redone = |expect: f64, rps_roles: bool| {
+        let mut full = BlastCompoHeap::new(1, 0.0);
+        full.insert(
+            BlastpHspList {
+                oid: 1,
+                query_index: 0,
+                hsps: Vec::new(),
+                best_evalue: 1e-300,
+            },
+            1e-300,
+            i32::MAX,
+            1,
+        );
+        let mut run = run_of(&consensus);
+        RedoMatch {
+            rps_roles,
+            ..redo_match(&info, consensus.len(), 20_000, expect)
+        }
+        .redo_match_smith_waterman(
+            &mut run,
+            &mut PssmSwScratch::new(),
+            &mut full,
+            7,
+            &hsps,
+            &subject,
+        )
+        .unwrap()
+        .map(|(list, score, evalue)| (list.oid, list.hsps.len(), list.best_evalue, score, evalue))
+    };
+    let empty = Some((7, 0, f64::MAX, 0, f64::MAX));
+    assert_eq!(redone(f64::INFINITY, false), empty);
+    assert_eq!(redone(f64::MAX, false), empty);
+    assert_eq!(redone(1e300, false), None);
+    assert_eq!(redone(f64::NAN, false), None);
+    assert_eq!(redone(f64::INFINITY, true), None);
 }

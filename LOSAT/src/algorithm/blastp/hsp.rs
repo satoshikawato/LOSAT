@@ -1013,6 +1013,18 @@ impl BlastCompoHeap {
             .unwrap_or(&[])
     }
 
+    /// Whether one of the heap's records holds a list without HSPs (psiblast's Smith-Waterman redo
+    /// under an `-evalue` of DBL_MAX or an infinite one, `pssm_search::redo1`), on which NCBI's
+    /// clean-up crashes.
+    pub(crate) fn holds_list_without_hsps(&self) -> bool {
+        self.records().iter().any(|record| {
+            record
+                .hsplist
+                .as_ref()
+                .is_some_and(|list| list.hsps.is_empty())
+        })
+    }
+
     /// Whether `more` insertions can fill the heap to its cutoff (`filled_to_cutoff`): the bound
     /// that the window redo's look ahead uses (`x_redo_par::x_end_above`). No NCBI counterpart.
     #[cfg_attr(

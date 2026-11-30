@@ -1237,3 +1237,12 @@ of6_loc_2db_h1g2_emb_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_h1g2_emb.asn -outf
 of6_loc_2db_h1g2_lc_ids	-archive in/db_h1g2_lc.asn -outfmt "6 qseqid qgi sseqid sgi"
 of6_loc_db_mixalt_e2_sall	-archive in/db_mixalt_e2.asn -outfmt "6 sallseqid saccver"
 of6_loc_db_mixalt_e2_sall_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_mixalt_e2.asn -outfmt "6 sallseqid saccver"
+# Rows from of6_m3_gg on (line RG item F3 PR 6c, agents 6D25, 6D27 and 6D28 of ad-RG-F3-25 to -27, 2026-11-30 and 12-01): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d25/tools/probe_m3.py (archives of tmp/r6c6b/tools/mk_m3.py, review R6c-6b), with NCBI's 2>&1 stream (ncbi/<name>.merged). The archives of two objects: NCBI's BLAST database data loaders stay registered for the whole run, so a later object's lookup of an id that an earlier load registered gives that load's sequence (m3_gg: the second object's qseqid gi|900011|... of OID 4, a fresh lookup gives OID 0; the loads register their ids in the order of NCBI's loads: the prefetch's pass, else the block's query and the rows), and outfmt 7 of an object of GenBank ids and one of EMBL ids in either order (m3_gx, m3_xg).
+of6_m3_gg	-archive in/db_m3_gg.asn -outfmt "6 qseqid sseqid sallseqid qaccver saccver sgi"
+of6_m3_gg_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid sseqid sallseqid qaccver saccver sgi"
+of7_m3_gg	-archive in/db_m3_gg.asn -outfmt 7
+of7_m3_gg_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt 7
+of6_m3_gg_h	-archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of6_m3_gg_h_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_m3_gx	-archive in/db_m3_gx.asn -outfmt 7
+of7_m3_xg	-archive in/db_m3_xg.asn -outfmt 7

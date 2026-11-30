@@ -75,6 +75,20 @@ pub(crate) struct HspScores {
     /// (`PairwiseEdge::Unconverted`): `GetAlignmentLength` of it throws, which the sorts that
     /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything.
     pub(crate) unconverted: bool,
+    /// The rows (query, subject) of the HSP's Std-seg Seq-align whose `GetSeqRange` throws (a
+    /// row of Seq-ids that are not one, or of no letters): the sorts that read such a row record
+    /// it (`SortedHits::unconverted_read`); its range here is then not read by anything.
+    pub(crate) unread_rows: [bool; 2],
+}
+
+/// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailedRead {
+    /// `GetAlignmentLength` of an unconverted HSP (`HspScores::unconverted`): the error of its
+    /// conversion to a Dense-seg.
+    Length,
+    /// `GetSeqRange` of a row that does not read (`HspScores::unread_rows`): that range's error.
+    Range,
 }
 
 impl HspScores {
@@ -134,6 +148,7 @@ impl HspScores {
             query_sort_start: i64::from(from.min(to) as i32),
             subject_from: zero_based(subject.0.min(subject.1)),
             unconverted: false,
+            unread_rows: [false; 2],
         }
     }
 
@@ -178,6 +193,7 @@ impl HspScores {
             query_sort_start: zero_based(query.0.min(query.1)) as i64,
             subject_from: zero_based(subject.0.min(subject.1)),
             unconverted: false,
+            unread_rows: [false; 2],
         }
     }
 
@@ -402,10 +418,12 @@ pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) 
 pub(crate) struct SortedHits {
     pub(crate) hits: Vec<usize>,
     pub(crate) hsps: Vec<Vec<usize>>,
-    /// The first HSP (its hit, its index among the hit's HSPs) whose `GetAlignmentLength` a
-    /// comparator read while the HSP is unconverted (`HspScores::unconverted`): NCBI's sort throws
-    /// that HSP's conversion error there, so the order is then never used.
-    pub(crate) unconverted_read: Option<(usize, usize)>,
+    /// The first HSP (its hit, its index among the hit's HSPs) of which a comparator read what
+    /// NCBI cannot read: `GetAlignmentLength` while the HSP is unconverted
+    /// (`HspScores::unconverted`) or `GetSeqRange` of a row that does not read
+    /// (`HspScores::unread_rows`), with what it read. NCBI's sort throws that read's error there,
+    /// so the order is then never used.
+    pub(crate) unconverted_read: Option<(usize, usize, FailedRead)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
@@ -450,6 +468,13 @@ pub(crate) fn sort_query_hits(
             )
         }),
         Some(4) => list_sort(&mut order, |&a, &b| {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+            // `GetMasterCoverage` of `a`'s HSPs, then of `b`'s, reads their query ranges.
+            for hit in [a, b] {
+                for k in 0..hits[hit].len() {
+                    read_range(&read, hits, (hit, k), 0);
+                }
+            }
             hit_by_query_coverage_descending(hits, &orders, a, b)
         }),
         _ => {}
@@ -460,6 +485,8 @@ pub(crate) fn sort_query_hits(
         let (hsps, hsp_order) = (&hits[hit], &mut orders[hit]);
         match sort.hsps {
             Some(2) => list_sort(hsp_order, |&x, &y| {
+                read_range(&read, hits, (hit, x), 0);
+                read_range(&read, hits, (hit, y), 0);
                 hsp_by_query_start_ascending(&hsps[x], &hsps[y])
             }),
             Some(3) => list_sort(hsp_order, |&x, &y| {
@@ -471,6 +498,8 @@ pub(crate) fn sort_query_hits(
                 hsp_by_score_descending(&hsps[x], &hsps[y])
             }),
             Some(4) => list_sort(hsp_order, |&x, &y| {
+                read_range(&read, hits, (hit, x), 1);
+                read_range(&read, hits, (hit, y), 1);
                 hsp_by_subject_start_ascending(&hsps[x], &hsps[y])
             }),
             _ => {}
@@ -489,9 +518,29 @@ pub(crate) fn sort_query_hits(
 /// identity sorts: `SortHspByPercentIdentityDescending` reads `info1`'s, then `info2`'s;
 /// `GetSeqAlignSetCalcPercentIdent` every HSP's, in the hit's order): `read` keeps the first read
 /// of an unconverted HSP (`SortedHits::unconverted_read`).
-fn read_length(read: &Cell<Option<(usize, usize)>>, hits: &[Vec<HspScores>], hit: usize, k: usize) {
+fn read_length(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    hit: usize,
+    k: usize,
+) {
     if read.get().is_none() && hits[hit][k].unconverted {
-        read.set(Some((hit, k)));
+        read.set(Some((hit, k, FailedRead::Length)));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1403-1458
+/// Notes that a comparator reads `GetSeqRange` of `row` of HSP `k` of hit `hit` (the sorts by
+/// query coverage, query start and subject start): `read` keeps the first read of a row that
+/// does not read (`HspScores::unread_rows`, `SortedHits::unconverted_read`).
+fn read_range(
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
+    hits: &[Vec<HspScores>],
+    (hit, k): (usize, usize),
+    row: usize,
+) {
+    if read.get().is_none() && hits[hit][k].unread_rows[row] {
+        read.set(Some((hit, k, FailedRead::Range)));
     }
 }
 
@@ -531,7 +580,7 @@ fn hit_by_percent_identity_descending(
     hits: &[Vec<HspScores>],
     orders: &mut [Vec<usize>],
     (a, b): (usize, usize),
-    read: &Cell<Option<(usize, usize)>>,
+    read: &Cell<Option<(usize, usize, FailedRead)>>,
     tblastx: bool,
     translation: bool,
 ) -> bool {

@@ -2229,6 +2229,87 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
     assert_eq!(refused(&bare, &other, "BLASTX"), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 and 463 (cited
+// at `IdScope::add_record`)
+// Line RG-X item X7-db1 (probe `x2/x7db1/probe`, cells G1 to Q2, NCBI BLAST+ 2.17.0 in all five
+// programs): NCBI looks a `-subject` record up only by its Seq-loc id, its best-ranked id, so a
+// subject that meets a query by another of its ids runs with its own record (the gi of
+// `gi|123|gb|AB000017|` ranks first; of `gb` and `emb` of one rank the first), while a query
+// keeps every id in the scope.
+#[test]
+fn a_subject_meets_the_queries_by_its_best_ranked_id_only() {
+    use super::id_scope::{IdScope, RecordMark};
+    let ids = |text: &str| -> Vec<ParsedSeqId> {
+        super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .expect("ids")
+            .into_iter()
+            .map(|id| id.expect("a Seq-id"))
+            .collect()
+    };
+    let mark = |letters: &[u8]| {
+        Some(RecordMark::new(
+            b">x",
+            true,
+            letters,
+            std::iter::empty(),
+            false,
+        ))
+    };
+    // LOSAT's refusal of `subject` beside `query` (other records), the same in both orders of
+    // reading.
+    let refusal = |query: &str, subject: &str| {
+        let (query, subject) = (ids(query), ids(subject));
+        let orders = [
+            [("query", &query), ("subject", &subject)],
+            [("subject", &subject), ("query", &query)],
+        ];
+        let refusals = orders.map(|order| {
+            let scope = IdScope::default();
+            order.iter().enumerate().find_map(|(n, (role, ids))| {
+                let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
+                scope
+                    .add_record(ids, mark(letters), role, "BLASTP")
+                    .err()
+                    .map(|error| error.to_string())
+            })
+        });
+        assert_eq!(
+            refusals[0].is_some(),
+            refusals[1].is_some(),
+            "{query:?} / {subject:?}"
+        );
+        refusals[0].clone()
+    };
+    let rows = [
+        // G1, G2, G3: the gi ranks before a text id, in either place.
+        ("gb|AB000017.1|", "gi|123|gb|AB000017|", false),
+        ("gb|AB000017.1|", "gb|AB000017|gi|123|", false),
+        ("gb|AB000017.1|", "gi|123|gb|AB000017.1|", false),
+        // F2, F3: `gb` ranks before `ref` (`other`).
+        ("ref|NP_000001.1|", "gb|AB000003.1|ref|NP_000001.1|", false),
+        ("ref|NP_000001.1|", "ref|NP_000001.1|gb|AB000003.1|", false),
+        // F4, F5: of `gb` and `emb` of one rank, the first.
+        ("emb|AB000004.1|", "gb|AB000003.1|emb|AB000004.1|", false),
+        ("emb|AB000004.1|", "emb|AB000004.1|gb|AB000003.1|", true),
+        // Q1, Q2: a query keeps every id; an accession without a version finds its versions.
+        ("gi|7|gb|AB000017.1|", "gb|AB000017.1|", true),
+        ("gi|7|gb|AB000017.1|", "gb|AB000017|", true),
+    ];
+    for (query, subject, want) in rows {
+        assert_eq!(
+            refusal(query, subject).is_some(),
+            want,
+            "{query} / {subject}"
+        );
+    }
+    // A weak find names the id that finds, not one that both records have.
+    let text = refusal("gi|7|gb|AB000017.1|", "gb|AB000017|").expect("refused");
+    assert!(
+        text.contains("finds") && !text.contains("have the Seq-id"),
+        "{text}"
+    );
+}
+
 /// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a
 /// Textseq-id by what it has (accession A, version v, name N, release r), in its own alternative;
 /// a PDB id without its release date; a local or `general` tag as the other kind of tag.

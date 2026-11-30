@@ -4375,7 +4375,15 @@ pub(crate) fn refuse_described_lines(
     protein: bool,
     program: &str,
 ) -> Result<()> {
-    match described_refusal(num_queries, reported, described, parsed, load_of, protein)? {
+    let (mut reported, mut described) = (reported, described);
+    match described_refusal(
+        num_queries,
+        &mut reported,
+        &mut described,
+        parsed,
+        load_of,
+        protein,
+    )? {
         Some((rank, reason)) => Err(parsed_refusal(oid_of(rank), &reason, program)),
         None => Ok(()),
     }
@@ -4385,13 +4393,17 @@ pub(crate) fn refuse_described_lines(
 /// (`records`, `db_subject::parsed_records`, by subject index: each is its own Bioseq), whose
 /// refusal names the record (`ParsedSubject::record_refusal`); `reported` and `described` give
 /// subject indexes. One owner with the database's sequences: a record whose description line no
-/// report prints is not refused (review 2 of line RG-KB item 12, N2). `protein` and `program` as
-/// `refuse_described_lines` reads them.
+/// report prints is not refused (review 2 of line RG-KB item 12, N2). Then
+/// `refuse_display_ids_of_records` with the scopes of the queries `queries`
+/// (`AnchoredBatchScopes::run_long`; `None` for blast_formatter's archive, whose description
+/// lines NCBI BLAST+ shows with the records' own titles: probe of line RG-X item X7-db1, `bf`).
+/// `protein` and `program` as `refuse_described_lines` reads them.
 pub(crate) fn refuse_described_records(
     num_queries: usize,
-    reported: impl FnMut(usize) -> Vec<u32>,
-    described: impl FnMut(usize) -> Result<Vec<u32>>,
+    mut reported: impl FnMut(usize) -> Vec<u32>,
+    mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    queries: Option<&crate::blastinput::query_batch::AnchoredBatchScopes<'_>>,
     protein: bool,
     program: &str,
 ) -> Result<()> {
@@ -4402,20 +4414,124 @@ pub(crate) fn refuse_described_records(
         .map(|record| record.clone().filter(|record| !record.shown_as_record()))
         .collect();
     let loaded = |_| crate::report::db_subject::HitLoad::Loaded;
-    match described_refusal(num_queries, reported, described, &shown, loaded, protein)? {
-        Some((index, reason)) => Err(shown[index as usize]
+    let refusal = described_refusal(
+        num_queries,
+        &mut reported,
+        &mut described,
+        &shown,
+        loaded,
+        protein,
+    )?;
+    if let Some((index, reason)) = refusal {
+        return Err(shown[index as usize]
             .as_deref()
             .expect("a refused record has parsed ids")
-            .record_refusal(&reason, program)),
+            .record_refusal(&reason, program));
+    }
+    match queries {
+        Some(queries) => refuse_display_ids_of_records(
+            num_queries,
+            reported,
+            described,
+            &shown,
+            queries,
+            program,
+        ),
         None => Ok(()),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1589, 432-433, 497-498
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2300 (with
+// `-subject` the scope keeps the queries of every batch)
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1000-1061 (`x_ClearCacheOnNewData`:
+// the queries of a later batch leave an id that the scope resolved before as it was)
+/// LOSAT's refusal of a `-subject` record (`records`, by subject index; those with parsed Seq-ids
+/// that the reports show) whose description line a report prints (outfmt 0 to 4, `described`)
+/// and whose display id (`ParsedSubject::display_id`) NCBI's scope finds as a query
+/// (`QueryScopeKeys::display`): the description line looks the record's title up again by that
+/// id, and NCBI BLAST+ shows the query's title there, while the other formats look the record up
+/// by its Seq-align id, its best-ranked id (`seqid::id_scope::IdScope::add_record`), and show its
+/// own (probe of line RG-X item X7-db1, `gi|123|gb|AB000017|` beside the query `gb|AB000017.1|`;
+/// as `refuse_display_id_of_a_query` for a database's sequences). With `-subject` the scope keeps
+/// the queries of every batch (`queries`, `AnchoredBatchScopes::run_long`), and it resolves an id
+/// once: the first batch whose report shows the record's description line decides it for the
+/// run, with the queries of that batch and the batches before it (BLASTP with `BATCH_SIZE=100`:
+/// a query read in a later batch leaves the record's own title, one read before shows its title
+/// in every later batch). A record whose Seq-align id the scope finds is a query's own copy
+/// (`IdScope::add_record` refuses any other) and is not refused.
+fn refuse_display_ids_of_records(
+    num_queries: usize,
+    mut reported: impl FnMut(usize) -> Vec<u32>,
+    mut described: impl FnMut(usize) -> Result<Vec<u32>>,
+    records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    queries: &crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
+    program: &str,
+) -> Result<()> {
+    let generated = queries.generated();
+    // The records whose display id a query of the run may be (the scope of the last batch holds
+    // them all): only these are asked about, at the first batch that describes each.
+    let Some(last) = num_queries.checked_sub(1) else {
+        return Ok(());
+    };
+    let candidate = |record: &crate::report::db_subject::ParsedSubject| {
+        (!generated || record.display_id_is_local())
+            && queries
+                .of_query(last)
+                .has_key(&record.query_scope_keys().display)
+    };
+    let mut open: std::collections::BTreeSet<u32> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| record.as_deref().is_some_and(candidate))
+        .filter_map(|(index, _)| u32::try_from(index).ok())
+        .collect();
+    for query in 0..num_queries {
+        if open.is_empty() {
+            break;
+        }
+        if !reported(query).iter().any(|index| open.contains(index)) {
+            continue;
+        }
+        let scope = queries.of_query(query);
+        for index in described(query)? {
+            if !open.remove(&index) {
+                continue;
+            }
+            let record = records[index as usize]
+                .as_deref()
+                .expect("an open record has parsed ids");
+            let keys = record.query_scope_keys();
+            if scope.has_key(&keys.own) || scope.has_key(&keys.weak) {
+                continue;
+            }
+            if scope.has_key(&keys.display) {
+                let mut display = Vec::new();
+                if let Some(id) = record.display_id() {
+                    crate::seqid::label::fasta(id, &mut display);
+                }
+                return Err(record.record_refusal(
+                    &format!(
+                        "has the display id {} (the id of its description line), the id of {} in \
+                         the first query batch whose report shows that line or in an earlier \
+                         one, or an id that NCBI BLAST+'s scope matches weakly to it: NCBI \
+                         BLAST+ shows that query's title in its description line (outfmt 0 to 4)",
+                        String::from_utf8_lossy(&display),
+                        query_with_shown_ids(program)
+                    ),
+                    program,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The first refused description line of `refuse_described_lines`: its rank and the reason.
 fn described_refusal(
     num_queries: usize,
-    mut reported: impl FnMut(usize) -> Vec<u32>,
-    mut described: impl FnMut(usize) -> Result<Vec<u32>>,
+    reported: &mut impl FnMut(usize) -> Vec<u32>,
+    described: &mut impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
     protein: bool,

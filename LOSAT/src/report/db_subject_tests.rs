@@ -3291,6 +3291,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             |_| vec![1],
             |_| Ok(described.clone()),
             &records,
+            None,
             true,
             "BLASTP",
         )

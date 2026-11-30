@@ -6007,13 +6007,16 @@ fn check_shown_subject_titles(
 /// description lines the report prints, `report_prep::described_in`: the first review of line
 /// RG-KB item 12) or a FASTA set's (`check_shown_subject_titles`, then the same refusals of the
 /// description lines of the records whose ids `-parse_deflines` read, the view's
-/// `listed_parsed`: the second review, N2). `rows_of` is `run_call`'s closure of the rows of a
-/// range of queries.
+/// `listed_parsed`: the second review, N2; and of their display ids, with the scopes of the
+/// call's query batches `batch_spans`, each with the batches before it,
+/// `AnchoredBatchScopes::run_long`). `rows_of` is `run_call`'s closure of the rows of a range of
+/// queries.
 fn check_pairwise_shown_titles(
     view: &report_write::ReportView<'_>,
     pairwise: crate::report::pairwise::PairwiseView,
     rows_of: &impl Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
     shown: &std::collections::BTreeSet<usize>,
+    batch_spans: &impl Fn() -> Vec<std::ops::Range<usize>>,
 ) -> Result<()> {
     let described = report_prep::described_in(
         pairwise,
@@ -6037,6 +6040,13 @@ fn check_pairwise_shown_titles(
             if view.listed_parsed.is_empty() {
                 return Ok(());
             }
+            let mut spans = batch_spans();
+            if spans.is_empty() {
+                spans.push(0..view.query_records.len());
+            }
+            let queries =
+                crate::blastinput::query_batch::AnchoredBatchScopes::new(view.query_records, spans)
+                    .run_long();
             crate::algorithm::common::database::refuse_described_records(
                 view.hit_lists.len(),
                 |query| match &view.hit_lists[query] {
@@ -6050,6 +6060,7 @@ fn check_pairwise_shown_titles(
                 },
                 described,
                 view.listed_parsed,
+                Some(&queries),
                 true,
                 view.args.app.name(),
             )
@@ -12412,7 +12423,8 @@ fn report_call(
                     .flat_map(|hsp_list| &hsp_list.hsps)
                     .map(|hsp| hsp.s_idx as usize)
                     .collect();
-                let checked = check_pairwise_shown_titles(&report_view, view, &rows_of, &shown);
+                let checked =
+                    check_pairwise_shown_titles(&report_view, view, &rows_of, &shown, &batch_spans);
                 if !format.refusal.check(checked)? {
                     continue;
                 }

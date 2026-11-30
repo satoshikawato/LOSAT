@@ -187,8 +187,9 @@ fn reported_subjects(hit_lists: &[Option<BlastnHitList>], q_idx: usize) -> Vec<u
 /// read (`report.database_parsed` of a call without `-db`;
 /// `common::database::refuse_described_records`, review 2 of line RG-KB item 12, N2), before any
 /// format of the call is written: each pairwise format's own (`FormatRefusal`), as the refusal of
-/// their titles (`db_subject::check_pairwise_records`). The report joins no hits of `-subject`
-/// records.
+/// their titles (`db_subject::check_pairwise_records`), with the scopes of the call's query
+/// batches, each with the batches before it (`AnchoredBatchScopes::run_long`). The report joins
+/// no hits of `-subject` records.
 pub(super) fn refuse_described_records(
     output_formats: &[BlastnOutputFormat],
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
@@ -201,6 +202,15 @@ pub(super) fn refuse_described_records(
         return Ok(());
     }
     let sort = report.formatting.report_sort();
+    let queries = crate::blastinput::query_batch::AnchoredBatchScopes::new(
+        report.queries,
+        if report.batch_spans.is_empty() {
+            vec![0..report.queries.len()]
+        } else {
+            report.batch_spans.to_vec()
+        },
+    )
+    .run_long();
     for (format, output_format) in formats.iter_mut().zip(output_formats) {
         let BlastnOutputFormat::Pairwise(view) = output_format else {
             continue;
@@ -221,6 +231,7 @@ pub(super) fn refuse_described_records(
                     ))
                 },
                 report.database_parsed,
+                Some(&queries),
                 false,
                 report.app.name(),
             ),

@@ -1,8 +1,9 @@
 //! The Seq-ids of the queries and subjects of one search under `-parse_deflines`, which NCBI keeps
-//! in one scope: it finds a sequence again by its id, so a query and a subject with one id show as
-//! one sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 8, 12). A database sequence with the id
-//! of a query, which shows as that query, is the query batches' (`query_batch::QueryScopes`):
-//! against a database NCBI empties the scope after each batch.
+//! in one scope: it finds a sequence again by the id of its Seq-loc, so a subject whose
+//! best-ranked id is an id of a query shows as that query (`dropin-survey-20261029/DI7/
+//! DECISIONS.md` 8, 12). A database sequence with the id of a query, which shows as that query,
+//! is the query batches' (`query_batch::QueryScopes`): against a database NCBI empties the scope
+//! after each batch.
 //!
 //! A record given as both query and subject (its defline and letters: `RecordMark`) is one
 //! sequence to the scope too, and the reports are those of two records, except where outfmt 0
@@ -16,6 +17,7 @@ use std::sync::Mutex;
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use super::rank::{best_rank_score, find_best};
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
@@ -76,7 +78,8 @@ pub struct SharedRecord {
     pub lowercase: bool,
 }
 
-/// The ids of the records of one role (`IdScope::add_record`).
+/// The ids of the records of one role (`IdScope::add_record`): every id of a query, the best-ranked
+/// id of a subject.
 #[derive(Clone, Debug, Default)]
 struct RoleIds {
     /// By `scope_keys`. A record without a mark is never one record with another: BLASTX's, whose
@@ -113,14 +116,27 @@ impl IdScope {
     // id itself, else `GetMatchingHandles` with `eAllowWeakMatch`)
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:256-259 and 1355-1393 (GenBank,
     // EMBL and DDBJ share one tree, whose match by name does not test the choice)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 and 463
+    // (every id of a record joins the scope; its Seq-loc takes `FindBestChoice` with `BestRank`)
+    // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:886 and 951-958,
+    // c++/src/objmgr/scope_impl.cpp:2195-2202 (the subjects' scope at priority 10, after the
+    // queries' data source at 9: a lookup finds a query first)
     /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
     /// subject as a query and they are not the same record; else that record, if there is one. Adds
-    /// the ids. NCBI looks a subject's id up among the queries first: a query with that id itself
-    /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
-    /// accession without a version finds its versions, a name its ids by NCBI's rule of
-    /// accessions and releases, in any of GenBank, EMBL and DDBJ). So `-subject` `emb||LOCUSY` shows
-    /// as the query `gb||LOCUSY`, and `ref|NP_1.1|` as itself beside the query `ref|NP_1|` (probe
-    /// of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is found as itself.
+    /// the ids. NCBI looks a subject up only by the id of its Seq-loc, its best-ranked id
+    /// (`BelievedIds::best`, `rank::best_rank_score`), and among the queries first, every id of
+    /// which the scope holds: a query with that id itself (`scope_keys`), else one that the id
+    /// matches weakly (`weak_keys` against `kind_keys`: an accession without a version finds its
+    /// versions, a name its ids by NCBI's rule of accessions and releases, in any of GenBank, EMBL
+    /// and DDBJ). So `-subject` `emb||LOCUSY` shows as the query `gb||LOCUSY`, and `ref|NP_1.1|` as
+    /// itself beside the query `ref|NP_1|` (probe of review 1 of line RG-X item X7-1w, P1e6, P5, N1
+    /// and S2), and so does `gi|123|gb|AB000017|` beside the query `gb|AB000017.1|`, whose gi ranks
+    /// first; `emb|AB000004.1|gb|AB000003.1|` shows as the query `emb|AB000004.1|`, the first of
+    /// two ids of one rank, `gb|AB000003.1|emb|AB000004.1|` as itself (probe of line RG-X item
+    /// X7-db1, G1 to M2). A query is found as itself. Where the description line of outfmt 0 to 4
+    /// looks a subject's title up again by its display id, which may find a query that its
+    /// best-ranked id does not, the reports refuse it
+    /// (`common::database::refuse_described_records`).
     /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
     /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
     /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
@@ -146,6 +162,12 @@ impl IdScope {
         } else {
             (subjects, queries)
         };
+        // A subject meets the queries by its best-ranked id only; a query by all of its ids.
+        let ids = if query {
+            ids
+        } else {
+            find_best(ids, best_rank_score).map_or(&[][..], std::slice::from_ref)
+        };
         let mut shared = None;
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for id in ids {
@@ -169,15 +191,27 @@ impl IdScope {
                 let Some((theirs, mine)) = copy else {
                     let mut fasta = Vec::new();
                     label::fasta(id, &mut fasta);
+                    let fasta = String::from_utf8_lossy(&fasta);
+                    // Weakly, the subject's id is not the query's: the record read now has `id`.
+                    let what = match (weakly, query) {
+                        (false, _) => {
+                            format!("a query and a subject record have the Seq-id {fasta}")
+                        }
+                        (true, true) => format!(
+                            "a subject record's Seq-id finds the query record of the Seq-id {fasta}"
+                        ),
+                        (true, false) => {
+                            format!("the Seq-id {fasta} of a subject record finds a query record")
+                        }
+                    };
                     let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
                         "NCBI BLAST+ finds the subject as the query, of the other molecule type"
                     } else {
                         "NCBI BLAST+ shows them as one sequence"
                     };
                     anyhow::bail!(
-                        "a query and a subject record have the Seq-id {} under -parse_deflines \
-                         ({ncbi}); this is not supported by LOSAT's {program}",
-                        String::from_utf8_lossy(&fasta)
+                        "{what} under -parse_deflines ({ncbi}); this is not supported by LOSAT's \
+                         {program}"
                     );
                 };
                 shared = Some(SharedRecord {

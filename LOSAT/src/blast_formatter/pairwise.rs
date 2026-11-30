@@ -359,6 +359,7 @@ pub(super) fn print_object(
                 reported,
                 |q| Ok(reported(q)),
                 &source_parsed,
+                None,
                 protein_subjects,
                 PROGRAM,
             )?,

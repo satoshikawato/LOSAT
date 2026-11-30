@@ -610,6 +610,8 @@ impl QueryScope {
 /// match asks for none.
 pub(crate) struct AnchoredBatchScopes<'r> {
     generated: bool,
+    /// Whether the scope of a batch holds the queries of the batches before it too (`run_long`).
+    run_long: bool,
     ids: AnchoredIds<'r>,
     spans: Vec<std::ops::Range<usize>>,
     scopes: Vec<std::cell::OnceCell<QueryScope>>,
@@ -646,6 +648,7 @@ impl<'r> AnchoredBatchScopes<'r> {
     fn of(generated: bool, ids: AnchoredIds<'r>, spans: Vec<std::ops::Range<usize>>) -> Self {
         Self {
             generated,
+            run_long: false,
             ids,
             scopes: spans.iter().map(|_| std::cell::OnceCell::new()).collect(),
             spans,
@@ -669,19 +672,34 @@ impl<'r> AnchoredBatchScopes<'r> {
         Self::new(records, spans)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2300 (with
+    // `-subject` the formatter keeps the scope's queries after each batch)
+    /// These scopes as NCBI's scope holds the queries of a search of `-subject` records (bl2seq),
+    /// which it keeps from batch to batch: the scope of a batch holds the queries of every batch
+    /// up to it (`common::database::refuse_described_records`).
+    pub(crate) fn run_long(mut self) -> Self {
+        self.run_long = true;
+        self
+    }
+
     /// Whether the queries were read without `-parse_deflines` (their generated ids).
     pub(crate) fn generated(&self) -> bool {
         self.generated
     }
 
-    /// The scope of the batch that holds the query record `query` (empty past the batches), made
-    /// at its first use.
+    /// The scope of the batch that holds the query record `query` (empty past the batches; with
+    /// `run_long`, of the batches up to it), made at its first use.
     pub(crate) fn of_query(&self, query: usize) -> &QueryScope {
         let Some(batch) = self.spans.iter().position(|span| span.contains(&query)) else {
             return &self.none;
         };
         self.scopes[batch].get_or_init(|| {
             let span = &self.spans[batch];
+            let span = if self.run_long {
+                0..span.end
+            } else {
+                span.clone()
+            };
             match self.ids {
                 AnchoredIds::Records(records) => QueryScope::of_shown(
                     records[span.start.min(records.len())..span.end.min(records.len())]

@@ -216,11 +216,17 @@ pub(crate) fn refuse_pairwise_reports(
     // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.
     let program = run.args.app().name();
     let Some(database) = run.database else {
+        let queries = crate::blastinput::query_batch::AnchoredBatchScopes::new(
+            run.queries,
+            run.archive_spans.to_vec(),
+        )
+        .run_long();
         return crate::algorithm::common::database::refuse_described_records(
             run.queries.len(),
             reported_ranks,
             described,
             records,
+            Some(&queries),
             false,
             program,
         );

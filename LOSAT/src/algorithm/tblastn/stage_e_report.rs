@@ -607,9 +607,16 @@ pub(super) fn render(
     // The description lines of the `-subject` records whose ids `-parse_deflines` read
     // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
     // format's refusal (`FormatRefusal`), as the refusal of their titles
-    // (`db_subject::check_pairwise_records`). The report joins no hits of `-subject` records.
+    // (`db_subject::check_pairwise_records`), with the scopes of the query batches, each with the
+    // batches before it (`AnchoredBatchScopes::run_long`). The report joins no hits of `-subject`
+    // records.
     if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
         if !parsed.is_empty() {
+            let queries = crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
+                query_records,
+                batch_starts,
+            )
+            .run_long();
             for format in outputs.formats.iter_mut() {
                 let Some(view) =
                     crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
@@ -639,6 +646,7 @@ pub(super) fn render(
                             ))
                         },
                         parsed,
+                        Some(&queries),
                         false,
                         program,
                     ),

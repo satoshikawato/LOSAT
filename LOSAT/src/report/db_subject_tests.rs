@@ -5037,6 +5037,44 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792
+// Review 1 of line XT item X7-2a-1, B1: only a query that NCBI's scope surely finds hides a
+// subject at the prefetch (`QueryIndex::surely_finds`). `sp|P0C000|NAMEA_HUMAN` has a release
+// (`sp|` sets one) and `x_FindMatchByName` does not match it to a query `gb||NAMEA_HUMAN`
+// without one, so NCBI's prefetch looks the subject up and its load throws; LOSAT's weak keys,
+// which leave the release out, find that query weakly, and the subject stays.
+#[test]
+fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let subject = lines(vec![vec![text_id("sp|P0C000|NAMEA_HUMAN")]]).resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+        gives: Some(DbSequence::of_unrestricted(1)),
+        gives_build: GivenBuild::Throws(220),
+        ..ScopeResolution::default()
+    });
+    assert!(subject.bioseq_load_throws());
+    let index = |text: &str| crate::seqid::relation::QueryIndex::of_shown([(0, &text_id(text))]);
+    let name_only = index("gb||NAMEA_HUMAN");
+    assert!(
+        name_only
+            .found(subject.reported_keys())
+            .is_some_and(|found| found.weak()),
+        "LOSAT's weak keys find the name-only query"
+    );
+    assert!(!subject.hidden_by_query(|| &name_only));
+    // The query with the subject's own id hides it.
+    let own = index("sp|P0C000|NAMEA_HUMAN");
+    assert!(subject.hidden_by_query(|| &own));
+}
+
 #[test]
 fn held_reads_of_one_call_register_in_the_walks_order() {
     // Review 2 of line DBID hr-3, M-A (probe family `m`, `qm1`/`qm2` with the prefetch off): H1

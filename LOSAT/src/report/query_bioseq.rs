@@ -1155,10 +1155,10 @@ pub(crate) fn check(
             };
         }
     };
-    let scope = scopes.of_query(query);
     let keys = subject.reported_keys();
+    let found = scopes.of_query(query).found(keys);
     if run.shows
-        && scope.found(keys).is_some_and(|found| !found.weak())
+        && found.is_some_and(|found| !found.weak())
         && subject.scope_utf8_read().is_none()
         && seen
             .note(
@@ -1174,7 +1174,7 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, found, program)
 }
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence

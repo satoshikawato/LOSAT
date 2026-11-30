@@ -3861,9 +3861,11 @@ fn database_record(
 }
 
 /// With `-parse_deflines`, LOSAT's refusal of a reported database sequence whose Seq-align id is
-/// the id of a query of the scope `queries` (`query_batch::QueryScopes::of_query` of a query that
-/// reports it; a query whose ids the reports show: `-parse_deflines`, and the PSSM query of
-/// `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query instead, so its
+/// the id of a query of a scope: `found`, what that scope finds for it
+/// (`seqid::relation::QueryIndex::found` of `query_batch::QueryScopes::of_query` of a query that
+/// reports it, which the caller asks once; a query whose ids the reports show: `-parse_deflines`,
+/// and the PSSM query of `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query
+/// instead, so its
 /// reports show the query's title and letters for the database sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 8). Every report
 /// of a query batch asks for its own scope, also of a sequence whose header an earlier batch read.
 /// `oid` gives the sequence's OID, which the refusal names. The callers ask only where the
@@ -3876,10 +3878,10 @@ fn database_record(
 pub(crate) fn refuse_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
-    queries: &crate::seqid::relation::QueryIndex,
+    found: Option<crate::seqid::relation::Found>,
     program: &str,
 ) -> Result<()> {
-    let Some(found) = queries.found(subject.reported_keys()) else {
+    let Some(found) = found else {
         return Ok(());
     };
     let query = query_with_shown_ids(program);
@@ -9800,9 +9802,11 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
     // The loads that it reads; not a stopping one after the failure, nor one of a subject for
-    // which NCBI's scope finds a query of the batch's scope (`seqid::relation::QueryIndex::found`:
-    // by an id that it takes for the subject's own, or that the subject's id matches weakly) and
-    // whose load would write a text (`ParsedSubject::load_writes_text`): that query is the one
+    // which NCBI's scope surely finds a query of the batch's scope
+    // (`seqid::relation::QueryIndex::surely_finds`: by an id that it takes for the subject's own;
+    // LOSAT's weak keys are a superset of NCBI's weak match, so a weak find loads, as NCBI's
+    // prefetch does where its match misses; where it matches, the load is X7-2a-2's step 0: review
+    // 1 of line XT item X7-2a-1, B1) and whose load would write a text (`ParsedSubject::load_writes_text`): that query is the one
     // NCBI's scope finds, which loads nothing of the sequence (for a generated id such a sequence
     // is refused at its batch's reports, after this prefetch's texts: line RG item X7-1r). The
     // key of a name-only text Seq-id holds neither its alternative nor its release (line RG item
@@ -9820,8 +9824,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
                 && query_scope
                     .get_or_init(|| (queries.scope)())
-                    .found(parsed.reported_keys())
-                    .is_some()
+                    .surely_finds(parsed.reported_keys())
         })
     };
     subjects.retain(|subject| {

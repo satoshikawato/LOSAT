@@ -138,3 +138,36 @@ fn finds_keys_tells_a_weak_find() {
     assert_eq!(index.finds(&id("gb|AAQ00001|")), [0]);
     assert_eq!(index.finds_keys(&[], &[]), (vec![], true));
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+// Review 1 of line XT item X7-2a-1, B1: the weak keys are a superset of NCBI's weak match (the
+// release of a name: `sp|` sets one, `gb||NAMEA_HUMAN` has none, and `x_FindMatchByName` does not
+// match them), so only a find by the id itself is sure (`QueryIndex::surely_finds`, which the
+// prefetch's hide and leave-out ask), one query or several alike.
+#[test]
+fn only_a_find_by_the_id_itself_is_sure() {
+    let queries = [
+        id("gb||NAMEA_HUMAN"),
+        id("sp|P0C001|NAMEB_HUMAN"),
+        id("lcl|dup"),
+        id("lcl|DUP"),
+        id("gb|AAQ00001.1|"),
+    ];
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    let superset = reported("sp|P0C000|NAMEA_HUMAN", None);
+    assert_eq!(
+        index.found(&superset),
+        Some(Found::Query {
+            item: 0,
+            weak: true
+        })
+    );
+    assert!(!index.surely_finds(&superset));
+    // A weak find that NCBI makes too is not sure either (an accession without a version).
+    assert!(!index.surely_finds(&reported("gb|AAQ00001|", None)));
+    assert!(index.surely_finds(&reported("sp|P0C001|NAMEB_HUMAN", None)));
+    let several = reported("lcl|Dup", None);
+    assert_eq!(index.found(&several), Some(Found::Several { weak: false }));
+    assert!(index.surely_finds(&several));
+    assert!(!index.surely_finds(&reported("gb|AAQ00009.1|", None)));
+}

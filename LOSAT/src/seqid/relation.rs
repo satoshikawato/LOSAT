@@ -455,6 +455,18 @@ impl QueryIndex {
         })
     }
 
+    /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
+    /// Seq-align id: by an id that it takes for the reported one ([`Found::weak`] false). A weak
+    /// find is not sure: the weak keys are a superset of NCBI's weak match ([`weak_keys`]: the
+    /// release of a name, the lookup that NCBI skips for an accession that packs), so the readers
+    /// that act on the answer instead of refusing ask this one: a subject that NCBI's prefetch
+    /// then neither looks up nor loads (`ParsedSubject::hidden_by_query`,
+    /// `common::database::batch_prefetch_reading`; review 1 of line XT item X7-2a-1, B1:
+    /// `sp|P0C000|NAMEA_HUMAN` does not find a query `gb||NAMEA_HUMAN`, whose id has no release).
+    pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
+        self.found(keys).is_some_and(|found| !found.weak())
+    }
+
     /// What the scope finds among these queries by the display id of a reported sequence with the
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {

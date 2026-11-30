@@ -3748,7 +3748,7 @@ fn refuse_tblastx_qseq_past_seen_query_len(
                     crate::algorithm::common::database::refuse_id_of_a_query(
                         subject,
                         || oid(ordinal),
-                        scopes.of_query(query),
+                        scopes.of_query(query).found(subject.reported_keys()),
                         reports.args.app().name(),
                     )?;
                 }

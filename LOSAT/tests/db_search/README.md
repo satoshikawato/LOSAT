@@ -3186,7 +3186,7 @@ databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablas
 ### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
 
 Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 12, tblastn 12, tblastx 2: 53 `ncbi`
-rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 41 KB: queries
+rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 39 KB: queries
 `f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and eight databases built from the
 subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`,
 `f_sm_r4nrel` protein), all with `-parse_deflines`.

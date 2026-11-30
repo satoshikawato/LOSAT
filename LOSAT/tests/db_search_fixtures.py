@@ -1535,11 +1535,12 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
 
 
 # NCBI 2.17.0's release build tree, the prefix of the source paths in its exception lines (`T0 "<prefix>src/...cpp", line N`)
-# that every frozen file carries; the same text as LOSAT's `NCBI_BUILD_ROOT` (src/ncbi_exception.rs) plus `/`. The Bioconda
-# build of the same release (ws's NCBI) names its own tree, `/opt/conda/conda-bld/blast_<n>/work/c++/`, which `release_tree`
-# rewrites to this, so that a freeze made with either build writes the same bytes.
-RELEASE_TREE = ("/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__"
-                "PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../").encode()
+# that every frozen file carries: LOSAT's `NCBI_BUILD_ROOT` (src/ncbi_exception.rs, read from there so the tree has one
+# owner) plus `/`. The Bioconda build of the same release (ws's NCBI) names its own tree,
+# `/opt/conda/conda-bld/blast_<n>/work/c++/`, which `release_tree` rewrites to this, so that a freeze made with either
+# build writes the same bytes.
+RELEASE_TREE = re.search(r'pub const NCBI_BUILD_ROOT: &str = "([^"]+)";',
+                         (ENGINE / "src" / "ncbi_exception.rs").read_text(encoding="utf-8")).group(1).encode() + b"/"
 BIOCONDA_TREE = re.compile(rb"/opt/conda/conda-bld/blast_\d+/work/c\+\+/(?=src/)")
 
 

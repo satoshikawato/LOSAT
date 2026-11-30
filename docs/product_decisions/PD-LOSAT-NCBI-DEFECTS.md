@@ -1377,7 +1377,9 @@ Explicit rejections (rule 3):
   `best_evalue <= expect_value` (`blast_kappa.c:409,3687`), and the empty list is read
   (`blast_hits.c:3266`): NCBI crashes on some inputs, and LOSAT cannot tell in advance
   which. `1.7976931348623156e308` and below run and match NCBI. Without the redo NCBI never
-  puts an empty list into the hit list, and LOSAT runs these values: DBL_MAX since line O4c's
+  puts an empty list into the hit list (nor does PSIBLAST's Smith-Waterman redo at
+  `-comp_based_stats 0`, whose first alignment of a match always passes, 1.141), and LOSAT runs
+  these values: DBL_MAX since line O4c's
   review D1 (2026-11-21), an infinite value since line RG item X-evalue-nan (version 1.140; it was
   refused in every mode, BLASTX's and RPSTBLASTN's too, though NCBI's cutoff of it is the cutoff of
   any e-value that no score reaches: `BLAST_Cutoffs` keeps 1, Spouge's search gives 0). TBLASTX
@@ -3845,7 +3847,12 @@ file would differ, and NCBI's programs still could not open the database).
   `db.sw.rej.hdr.endless.*`). The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1`
   at every thread count. Unlike TBLASTN's redo of a PSSM (1.73), PSIBLAST's takes the PSSM's rows
   by the query's own positions, so `-in_pssm -use_sw_tback` gives NCBI's results (rows
-  `db.sw.inpssm.*`).
+  `db.sw.inpssm.*`). An `-evalue` of NaN keeps no match (the redo's test of an alignment,
+  `newSwEvalue < cutoff_e`, `redo_alignment.c:1459-1466`, is false for it); an infinite one or
+  DBL_MAX at `-comp_based_stats 0` passes every alignment, so NCBI's redo ends, fails or never ends
+  as above, and as the first alignment of a match always passes, no list without HSPs reaches the
+  hit list and the crash of decision D12 is not reached there (rows `db.sw.evnan.*`, at the merge
+  of dev 1d39098381 that brought 1.140; with `-comp_based_stats` 1 to 3 D12 refuses both values).
 
 - The tabular `sacc` or `saccver` of a row whose subject lookup fails as in rule 2 above (version
   1.37, 2026-11-16, line RG item T7, Owner-delegated): outfmt 6, 7 and 10 (and 20) with them in the

@@ -435,14 +435,14 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
         let mut titles = DatabaseTitles::new();
         read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
         let mut bytes = Vec::new();
-        let formats: Vec<_> = outfmt
-            .into_iter()
-            .map(|outfmt| crate::api::local_blast::FormatOutput {
+        let formats: Vec<_> = match outfmt {
+            Some(outfmt) => vec![crate::api::local_blast::FormatOutput {
                 outfmt: outfmt.as_bytes(),
                 refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                 sink: crate::api::local_blast::OutputSink::Writer(&mut bytes),
-            })
-            .collect();
+            }],
+            None => Vec::new(),
+        };
         reported_subjects(
             &database,
             &titles,

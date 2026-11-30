@@ -441,6 +441,7 @@ export class RunDirectory {
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
     this.store?.leave();
+    this.store = undefined;
     this.storeBuffer = kept;
     this.store = kept === undefined ? undefined : new KeptStore(kept);
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);

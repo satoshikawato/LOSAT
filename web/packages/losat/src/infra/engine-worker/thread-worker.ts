@@ -88,7 +88,12 @@ function start(command: ThreadStart): void {
     // its own thread is inside the engine, so the main thread ends the runtime.
     const fault: ThreadFault = { type: 'fault', tid: command.tid, message: stopMessage(error, thread.wasi.output()) };
     faults?.postMessage(fault);
-    finish(SLOT_FAILED);
+    // Its files and its place in the run's kept bytes go back, as when a thread returns (review of R3, nit 5).
+    try {
+      directory?.take([], undefined);
+    } finally {
+      finish(SLOT_FAILED);
+    }
     return;
   }
   // The thread has returned: the worker keeps no File of the run, nor its kept bytes, while it waits for the next (review of

@@ -3,8 +3,9 @@
 // that the run's directory makes when the run's files are opened (run-directory.ts `open`), for the run's number of
 // threads (`makeStore`): a SharedArrayBuffer in the threaded instance, which every thread of the run gets with its start,
 // beside the run's files (thread-host.ts `spawn`), or an ArrayBuffer in the serial instance; one code path for both. Each
-// thread of the run takes a place of its own in the store (`new KeptStore`) and gives it back when it returns (`leave`).
-// No one holds the store once the run's directory has the next run's files and its threads have returned.
+// thread of the run takes a place of its own in the store (`new KeptStore`) and gives it back when it returns or faults
+// (`leave`); a thread more than the run's, with no place, keeps its own pieces in a store of its own, as a thread did
+// before WW4m. No one holds the store once the run's directory has the next run's files and its threads have returned.
 //
 // A read keeps its bytes in one of two ways (WW4m R3, DESIGN_R3.md, `V8-s8-b64`). A read that reads ahead (it takes bytes
 // beyond those it asks for) in a run of more than one thread is a SHARED piece: its bytes, the whole read, are copied into
@@ -170,6 +171,13 @@ export function makeStore(threads: number, shared: boolean): ArrayBuffer | Share
   return buffer;
 }
 
+/** Takes the first place of the store `buffer` of `threads` threads that no thread holds, or -1 where its threads hold all. */
+function placeIn(buffer: ArrayBuffer | SharedArrayBuffer, threads: number): number {
+  const ints = new Int32Array(buffer, 0, HEAD_INTS + threads * PLACE_INTS);
+  for (let t = 0; t < threads; t++) if (Atomics.compareExchange(ints, HEAD_INTS + t * PLACE_INTS + TAKEN, 0, 1) === 0) return t;
+  return -1;
+}
+
 /** Reads the bytes `start` to `end` of the file from its Blob. */
 export type PieceRead = (start: number, end: number) => Uint8Array;
 /**
@@ -222,13 +230,24 @@ export class KeptStore {
   private forgot: number;
 
   /**
-   * Takes a place in the run's store for this thread, the first that no thread of the run holds.
+   * Takes a place in the run's store for this thread, the first that no thread of the run holds. A thread more than the
+   * run's (all of its places are held: the experiment LOSAT_X_TBNOWNPOOLS starts more threads than the run's, which
+   * thread workers left from an earlier run of more threads run) keeps its reads in a store of its own, as the serial
+   * instance's one thread keeps them: its own pieces, at most KEEP_BYTES, as each thread kept them before WW4m (review
+   * of R3, nit 5). Another thread's `forget` does not reach them; the file's number names no other file of the run, so
+   * they are not read again and go with the thread's store at the run's end.
    * @param buffer the run's store (`makeStore`): a SharedArrayBuffer that every thread of the run of the threaded instance
    *   gets with its start, or an ArrayBuffer of the serial instance's run
    */
   constructor(buffer: ArrayBuffer | SharedArrayBuffer) {
-    const threads = buffer.byteLength >= 4 * HEAD_INTS ? new Int32Array(buffer, 0, HEAD_INTS)[THREADS]! : 0;
+    let threads = buffer.byteLength >= 4 * HEAD_INTS ? new Int32Array(buffer, 0, HEAD_INTS)[THREADS]! : 0;
     if (threads < 1 || buffer.byteLength !== storeBytes(threads)) throw new Error('a run\'s store is made by makeStore for its threads');
+    let place = placeIn(buffer, threads);
+    if (place < 0) {
+      buffer = makeStore(1, false);
+      threads = 1;
+      place = placeIn(buffer, threads);
+    }
     const layout = layoutOf(threads);
     this.ints = new Int32Array(buffer, 0, layout.ints);
     this.floats = new Float64Array(buffer, layout.floatsAt, layout.floats);
@@ -239,11 +258,6 @@ export class KeptStore {
     this.piecesAt = layout.piecesAt;
     this.nextAt = layout.nextAt;
     this.blockCount = layout.blocks;
-    let place = -1;
-    for (let t = 0; t < threads && place < 0; t++) {
-      if (Atomics.compareExchange(this.ints, HEAD_INTS + t * PLACE_INTS + TAKEN, 0, 1) === 0) place = t;
-    }
-    if (place < 0) throw new Error(`the run's store has places for ${threads} threads, and its threads hold them all`);
     this.place = place;
     this.placeAt = HEAD_INTS + place * PLACE_INTS;
     this.ownFirst = KEEP_PIECES * (1 + place);

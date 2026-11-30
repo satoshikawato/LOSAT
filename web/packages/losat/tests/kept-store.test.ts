@@ -251,13 +251,25 @@ describe("the kept bytes of a run's files", () => {
     ]);
   });
 
-  it("gives back a thread's place when it leaves: its own pieces go, its shared ones stay; a thread more than the run's has no place", () => {
+  it("gives back a thread's place when it leaves: its own pieces go, its shared ones stay; a thread more than the run's keeps its own", () => {
     const buffer = makeStore(2, false);
     const a = threadOf(buffer);
     const b = threadOf(buffer);
     a.get(0, 1_000_000, 0, 10);
     a.get(1, 1000, 5, 10);
-    expect(() => new KeptStore(buffer)).toThrow(/places for 2 threads/);
+    // A thread more than the run's (review of R3, nit 5) has no place: it keeps its reads in a store of its own, as each
+    // thread did before WW4m, reading the bytes of the run's pieces from the Blob and charging the run nothing.
+    const extra = threadOf(buffer);
+    extra.get(0, 1_000_000, 0, 10);
+    extra.get(0, 1_000_000, 20, 30);
+    extra.get(1, 1000, 5, 10);
+    expect(extra.reads).toEqual([
+      [0, 0, FIRST_AHEAD_BYTES],
+      [1, 5, 10],
+    ]);
+    expect(extra.store.chargedBytes).toBe(FIRST_AHEAD_BYTES + 5);
+    expect(b.store.keptBytes).toBe(65536 + 5);
+    extra.store.leave();
     a.store.leave();
     expect(b.store.keptBytes).toBe(65536);
     const c = threadOf(buffer);

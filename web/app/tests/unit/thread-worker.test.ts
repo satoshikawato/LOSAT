@@ -6,6 +6,7 @@
 // (tests/e2e/engine.spec.ts, tests/e2e/private-window.spec.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
+import { KeptStore, makeStore } from '../../../packages/losat/src/infra/reactor/kept-store';
 import { TABLE_BYTES } from '../../../packages/losat/src/infra/reactor/run-directory';
 import {
   SLOT_FAILED,
@@ -79,12 +80,19 @@ describe("a thread worker where the site's data is blocked", () => {
     Atomics.store(slot, 0, SLOT_RUNNING);
     use.startThread();
     const started = new Int32Array(new SharedArrayBuffer(4));
-    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept: undefined };
+    const kept = makeStore(2, true) as SharedArrayBuffer;
+    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
     scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
     await until(() => received.length === 2);
     expect(received[1]).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
     expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
     expect(use.uses()).toBe(0);
     expect(scope.postMessage).not.toHaveBeenCalled();
+    // The thread gave back its place in the run's kept bytes (review of WW4m R3, nit 5): the run's two threads have one
+    // each, so the second takes the first's read-ahead from the run's store and reads nothing.
+    const reads: number[] = [];
+    const read = (at: number, stop: number) => (reads.push(at), new Uint8Array(stop - at));
+    for (const thread of [new KeptStore(kept), new KeptStore(kept)]) thread.read(0, 1_000_000, 0, 10, read, () => {});
+    expect(reads).toEqual([0]);
   });
 });

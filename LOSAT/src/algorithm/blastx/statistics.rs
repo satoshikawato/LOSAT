@@ -87,20 +87,32 @@ pub fn evaluate_gapped(
     let best_evalue = if hsps.is_empty() {
         0.0
     } else {
-        hsps.iter()
-            .fold(i32::MAX as f64, |best, h| h.evalue.min(best))
+        crate::common::best_evalue(hsps.iter().map(|h| h.evalue))
     };
     Ok(LinkedHspList { hsps, best_evalue })
 }
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:868,931-941
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:1015-1017
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1434-1443
+/// NCBI's `params->prelim_evalue`, the e-value of the preliminary reap (`reap_preliminary`):
+/// `-evalue`, stretched 5 times with the Gumbel block (`ResolvedOptions::has_gumbel_block`) and a
+/// composition-based statistics above 1, except where NCBI computes the statistics of each subject
+/// (`per_subject`: a database whose length is 0; a `-subject` set is scanned as a database whose
+/// length is the sum of its records, and stretched), whose update of the hit-saving parameters
+/// passes a composition of 0 before the subject's search (line RG item X-evalue-nan: LOSAT
+/// stretched it for a database of length 0 too, row db.cnt.l0.bx; no output difference found).
+pub fn prelim_evalue(options: &ResolvedOptions, per_subject: bool) -> f64 {
+    if options.composition > 1 && options.has_gumbel_block() && !per_subject {
+        5.0 * options.evalue
+    } else {
+        options.evalue
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-669
-pub fn reap_preliminary(list: &mut LinkedHspList, options: &ResolvedOptions) -> Vec<LinkedHsp> {
-    // `params->prelim_evalue` is `evalue` without a Gumbel block (blast_parameters.c:931-935).
-    let cutoff = options.evalue
-        * if options.composition > 1 && !options.old_fsc {
-            5.0
-        } else {
-            1.0
-        };
+/// NCBI's preliminary reap of the HSPs whose e-value is greater than `cutoff`
+/// (`prelim_evalue`); an HSP of NaN, or of any e-value with a cutoff of NaN, stays.
+pub fn reap_preliminary(list: &mut LinkedHspList, cutoff: f64) -> Vec<LinkedHsp> {
     let mut deleted = Vec::new();
     list.hsps.retain(|h| {
         if h.evalue > cutoff {
@@ -247,8 +259,7 @@ pub(crate) fn evaluate_ungapped(
     let best_evalue = if hsps.is_empty() {
         0.0
     } else {
-        hsps.iter()
-            .fold(i32::MAX as f64, |best, h| h.evalue.min(best))
+        crate::common::best_evalue(hsps.iter().map(|h| h.evalue))
     };
     Ok(LinkedHspList { hsps, best_evalue })
 }

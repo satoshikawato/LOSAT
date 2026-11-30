@@ -523,6 +523,40 @@ impl Core {
         self.insert_slow(buf, false)
     }
 
+    /// One insertion of NCBI's (`ReportWrite::insertion`), an empty one too (`insert_empty`).
+    #[inline]
+    fn insertion(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        if buf.is_empty() {
+            return self.insert_empty();
+        }
+        self.insert(buf)
+    }
+
+    /// NCBI's insertion of an empty string (`sputn` of no byte): the `-out` file's buffer writes
+    /// what it holds when it is full (8,191 bytes, after a `put`: `xsputn`'s gathered write of the
+    /// buffer and no byte); every other buffer takes it with no write.
+    #[cold]
+    #[inline(never)]
+    fn insert_empty(&mut self) -> std::io::Result<()> {
+        if self.bad || !self.file_buffer() || self.held.len() < NCBI_BUFSIZ - 1 {
+            return Ok(());
+        }
+        let Some(before) = self.model() else {
+            return Ok(());
+        };
+        let mut buffer = before;
+        buffer.sputn(0, &[]);
+        self.buffer = Some(buffer);
+        let object = self
+            .site
+            .object()
+            .then(|| self.object_start.unwrap_or((before, self.inserted)));
+        let write = self.write_here(false, object);
+        self.write_file(write, &[], &[], false)?;
+        self.update_room();
+        Ok(())
+    }
+
     /// One `put` of the byte `buf` holds (`NcbiBuffer::sputc`): a file's buffer holds it where an
     /// insertion of one byte is written (8,190 bytes held).
     #[inline]
@@ -749,10 +783,18 @@ impl Core {
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
-        for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
+        for (index, &(cut_end, cut)) in cuts.iter().chain(&[(to, Cut::Insertion)]).enumerate() {
             let end = cut_end.max(at);
             let n = end - at;
-            if n == 0 {
+            // An empty insertion (two cuts at one offset, `CutBuffer::insertion` of no byte) is
+            // written by the `-out` file's full buffer alone (`insert_empty`); the run's tail
+            // after its last cut is no insertion when it is empty.
+            if n == 0
+                && (index == cuts.len()
+                    || cut != Cut::Insertion
+                    || buffer.stream() != NcbiStdio::File
+                    || buffer.held() < NCBI_BUFSIZ - 1)
+            {
                 continue;
             }
             let before = buffer;
@@ -1686,6 +1728,16 @@ impl ReportHandle {
         lock(&self.0).insert(buf)
     }
 
+    #[inline]
+    fn insertion(&self, buf: &[u8]) -> std::io::Result<()> {
+        lock(&self.0).insertion(buf)
+    }
+
+    #[inline]
+    fn put(&self, byte: u8) -> std::io::Result<()> {
+        lock(&self.0).put(&[byte])
+    }
+
     fn flush(&self) -> std::io::Result<()> {
         lock(&self.0).flush()
     }
@@ -1795,6 +1847,43 @@ pub trait ReportWrite: std::io::Write {
         }
         Ok(())
     }
+
+    /// NCBI's insertion whose bytes were written since the last one (`std::io::Write`: a string
+    /// or a number that LOSAT formats in any number of writes) ends here: the next write starts
+    /// another. Nothing where no byte was written since (no insertion). A writer that takes each
+    /// write as one insertion (the report stream itself) or none (a buffer) does nothing.
+    #[inline]
+    fn end_insertion(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// One insertion of NCBI's (`operator<<` of a string or a number, `sputn`) of `bytes` alone,
+    /// after the insertion being made, which it ends. An empty `bytes` is NCBI's insertion of an
+    /// empty string (`sputn` of no byte, which the `-out` file's buffer writes when full).
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.end_insertion()?;
+        self.write_all(bytes)?;
+        self.end_insertion()
+    }
+
+    /// NCBI's `put` of `byte` (`operator<<` of a `char`, the line feed of `endl`; `sputc`), after
+    /// the insertion being made, which it ends.
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        self.end_insertion()?;
+        self.write_all(&[byte])
+    }
+
+    /// `AddSpace(out, count)` (align_format_util.cpp:932-937): `count` insertions of one space
+    /// each, after the insertion being made, which it ends.
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        self.end_insertion()?;
+        for _ in 0..count {
+            self.insertion(b" ")?;
+        }
+        Ok(())
+    }
 }
 
 /// Runs `f` with a [`StreamInserter`] targeting `writer`, locking [`ReportStream`] once per
@@ -1863,11 +1952,8 @@ impl StreamInserter<'_> {
     pub fn insert(&mut self, buf: &[u8]) -> std::io::Result<()> {
         match &mut self.0 {
             InserterTarget::Core(core) => core.insert(buf),
-            InserterTarget::CutBuffer(cb) => {
-                cb.insertion(buf);
-                Ok(())
-            }
-            InserterTarget::Writer(writer) => writer.write_all(buf),
+            InserterTarget::CutBuffer(cb) => ReportWrite::insertion(&mut **cb, buf),
+            InserterTarget::Writer(writer) => writer.insertion(buf),
         }
     }
 
@@ -1876,11 +1962,8 @@ impl StreamInserter<'_> {
     pub fn put(&mut self, byte: u8) -> std::io::Result<()> {
         match &mut self.0 {
             InserterTarget::Core(core) => core.put(&[byte]),
-            InserterTarget::CutBuffer(cb) => {
-                cb.put(byte);
-                Ok(())
-            }
-            InserterTarget::Writer(writer) => writer.write_all(&[byte]),
+            InserterTarget::CutBuffer(cb) => ReportWrite::put(&mut **cb, byte),
+            InserterTarget::Writer(writer) => writer.put(byte),
         }
     }
 
@@ -1902,6 +1985,21 @@ impl StreamInserter<'_> {
 impl ReportWrite for ReportStream {
     fn site(&mut self, site: Site) -> std::io::Result<()> {
         lock(&self.0).set_site(site)
+    }
+
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        lock(&self.0).insertion(bytes)
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        lock(&self.0).put(&[byte])
+    }
+
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        let mut core = lock(&self.0);
+        (0..count).try_for_each(|_| core.insert(b" "))
     }
 
     fn insert_cut_run(
@@ -1946,6 +2044,25 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         (**self).site(site)
     }
 
+    #[inline]
+    fn end_insertion(&mut self) -> std::io::Result<()> {
+        (**self).end_insertion()
+    }
+
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        (**self).insertion(bytes)
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        (**self).put(byte)
+    }
+
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        (**self).spaces(count)
+    }
+
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         (**self).ncbi_flush()
     }
@@ -1980,81 +2097,67 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
     }
 }
 
-/// The size of the insertions of `ReportChunks`.
-const REPORT_CHUNK: usize = 8192;
-
-/// LOSAT's buffer before the report's stream, for the writers that format a report a part at a
-/// time (the pairwise reports and their prolog): the bytes written to it reach the stream in
-/// insertions of `REPORT_CHUNK` bytes, counted from the last of its regions, NCBI's flushes and
-/// `badbit`s (`ReportWrite::site`, `ncbi_flush`, `badbit`) and its own flushes
-/// (`std::io::Write::flush`), each of which inserts what it holds first; its drop inserts the
-/// rest. The insertions depend on the report's bytes and those points alone, not on the writes
-/// that made the bytes: the parallel writer's replay of the parts it formatted ahead
-/// (`CutCursor::write`) inserts what the serial writer inserts, at any number of threads. On
-/// standard output (C's `stdout`, blocks of 4,096 bytes) an insertion of two blocks or fewer is
-/// written a block at a time, as NCBI's shorter insertions are.
-pub struct ReportChunks<W: ReportWrite> {
+/// LOSAT's hold before the report's stream for the writers that format a report a part at a time
+/// (the pairwise reports and their prolog), which state NCBI's insertions (`operator<<`): the bytes
+/// written to it (`std::io::Write`, any number of writes) are the insertion being made, which
+/// `ReportWrite::end_insertion` ends (and `insertion`, `put`, `spaces`, NCBI's regions, flushes and
+/// `badbit`s, LOSAT's own flushes and its drop, each of which ends it first); each insertion is one
+/// insertion of the stream behind it. The insertions are the writers' and depend on nothing else:
+/// the parallel writer's buffer (`CutBuffer`) ends its insertions at the same calls, so its replay
+/// (`CutCursor::write`) inserts what the serial writer inserts, at any number of threads.
+pub struct Insertions<W: ReportWrite> {
     inner: W,
-    held: Vec<u8>,
+    open: Vec<u8>,
 }
 
-impl<W: ReportWrite> ReportChunks<W> {
-    /// The buffer before `inner`, holding nothing.
+impl<W: ReportWrite> Insertions<W> {
+    /// The hold before `inner`, with no insertion open.
     pub fn new(inner: W) -> Self {
-        ReportChunks {
+        Insertions {
             inner,
-            held: Vec::with_capacity(REPORT_CHUNK),
+            open: Vec::new(),
         }
     }
 
-    /// Inserts what it holds into the stream. An insertion that fails was made: its bytes are no
-    /// longer held (the stream decides what follows its failure).
-    fn insert_held(&mut self) -> std::io::Result<()> {
-        if self.held.is_empty() {
+    /// Inserts the open insertion into the stream. An insertion that fails was made: its bytes are
+    /// no longer held (the stream decides what follows its failure).
+    fn insert_open(&mut self) -> std::io::Result<()> {
+        if self.open.is_empty() {
             return Ok(());
         }
-        let inserted = self.inner.write_all(&self.held);
-        self.held.clear();
+        let inserted = self.inner.insertion(&self.open);
+        self.open.clear();
         inserted
     }
 }
 
-impl<W: ReportWrite> std::io::Write for ReportChunks<W> {
+impl<W: ReportWrite> std::io::Write for Insertions<W> {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.write_all(buf)?;
+        self.open.extend_from_slice(buf);
         Ok(buf.len())
     }
 
+    #[inline]
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        let room = REPORT_CHUNK - self.held.len();
-        if buf.len() < room {
-            self.held.extend_from_slice(buf);
-            return Ok(());
-        }
-        self.held.extend_from_slice(&buf[..room]);
-        self.insert_held()?;
-        let mut chunks = buf[room..].chunks_exact(REPORT_CHUNK);
-        for chunk in &mut chunks {
-            self.inner.write_all(chunk)?;
-        }
-        self.held.extend_from_slice(chunks.remainder());
+        self.open.extend_from_slice(buf);
         Ok(())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.insert_held()?;
+        self.insert_open()?;
         self.inner.flush()
     }
 }
 
-impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
+impl<W: ReportWrite> ReportWrite for Insertions<W> {
     fn site(&mut self, site: Site) -> std::io::Result<()> {
-        std::io::Write::flush(self)?;
+        self.insert_open()?;
         self.inner.site(site)
     }
 
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
-        std::io::Write::flush(self)?;
+        self.insert_open()?;
         self.inner.ncbi_flush()
     }
 
@@ -2063,12 +2166,48 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
-        std::io::Write::flush(self)?;
+        self.insert_open()?;
         self.inner.badbit()
     }
 
-    /// The run's bytes, whose insertions the buffer's own make (its insertions depend on the bytes
-    /// alone).
+    #[inline]
+    fn end_insertion(&mut self) -> std::io::Result<()> {
+        self.insert_open()
+    }
+
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.insert_open()?;
+        self.inner.insertion(bytes)
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        self.insert_open()?;
+        self.inner.put(byte)
+    }
+
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        self.insert_open()?;
+        self.inner.spaces(count)
+    }
+
+    fn ncbi_room(&self) -> usize {
+        if self.open.is_empty() {
+            self.inner.ncbi_room()
+        } else {
+            0
+        }
+    }
+
+    fn try_with_inserter(
+        &mut self,
+        f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
+        self.insert_open()?;
+        self.inner.try_with_inserter(f)
+    }
+
     fn insert_cut_run(
         &mut self,
         report: &[u8],
@@ -2076,17 +2215,14 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let end = cuts.iter().map(|&(end, _)| end).fold(to, usize::max);
-        if end > from {
-            std::io::Write::write_all(self, &report[from..end])?;
-        }
-        Ok(())
+        self.insert_open()?;
+        self.inner.insert_cut_run(report, from, cuts, to)
     }
 }
 
-impl<W: ReportWrite> Drop for ReportChunks<W> {
+impl<W: ReportWrite> Drop for Insertions<W> {
     fn drop(&mut self) {
-        let _ = self.insert_held();
+        let _ = self.insert_open();
     }
 }
 
@@ -2198,6 +2334,34 @@ impl ReportWrite for CutBuffer {
         Ok(())
     }
 
+    #[inline]
+    fn end_insertion(&mut self) -> std::io::Result<()> {
+        self.end_open();
+        Ok(())
+    }
+
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.end_open();
+        CutBuffer::insertion(self, bytes);
+        Ok(())
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        CutBuffer::put(self, byte);
+        Ok(())
+    }
+
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        self.end_open();
+        self.cuts.reserve(count);
+        for _ in 0..count {
+            CutBuffer::insertion(self, b" ");
+        }
+        Ok(())
+    }
+
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         self.cuts.push(self.bytes.len(), Cut::Flush);
         Ok(())
@@ -2227,9 +2391,21 @@ impl CutBuffer {
         self.cuts.push(self.bytes.len(), Cut::Insertion);
     }
 
-    /// NCBI's `put` of `byte` (`operator<<` of a `char`).
+    /// The end of the insertion whose bytes were added to `bytes` since the last cut, if any
+    /// (`ReportWrite::end_insertion`).
+    #[inline]
+    fn end_open(&mut self) {
+        let last = self.cuts.0.last().map_or(0, |&(at, _)| at);
+        if self.bytes.len() > last {
+            self.cuts.push(self.bytes.len(), Cut::Insertion);
+        }
+    }
+
+    /// NCBI's `put` of `byte` (`operator<<` of a `char`), after the insertion whose bytes were
+    /// added since the last cut, which it ends.
     #[inline]
     pub fn put(&mut self, byte: u8) {
+        self.end_open();
         self.bytes.push(byte);
         self.cuts.push(self.bytes.len(), Cut::Put);
     }
@@ -2460,15 +2636,43 @@ impl DisplaySeqalign {
 /// An insertion of `NcbiEndl` (`endl`): a line feed, then NCBI's flush (`ReportWrite::ncbi_flush`),
 /// as at the start of each query's footer and twice at the start of a pairwise report's epilog.
 pub fn ncbi_endl<W: ReportWrite + ?Sized>(out: &mut W) -> std::io::Result<()> {
-    out.write_all(b"\n")?;
+    out.put(b'\n')?;
     out.ncbi_flush()
 }
 
 /// A stream insertion (`operator<<`) in NCBI's report: one insertion (a string or a number) of
 /// `bytes`, one write call, which the command line's report stream takes as one (`ReportStream`);
 /// other writers just take the bytes. A string that LOSAT streams is `insert_streamed`.
-pub fn insert(out: &mut (impl std::io::Write + ?Sized), bytes: &[u8]) -> std::io::Result<()> {
-    out.write_all(bytes)
+pub fn insert(out: &mut (impl ReportWrite + ?Sized), bytes: &[u8]) -> std::io::Result<()> {
+    out.insertion(bytes)
+}
+
+/// NCBI's insertions of `parts`, an `operator<<` chain: each part one insertion of its `Display`
+/// (a string, or a number as NCBI's `num_put` formats it into its bytes first). A part that shows
+/// no byte is no insertion (an empty string NCBI inserts is `ReportWrite::insertion(b"")`).
+pub fn insert_each(
+    out: &mut (impl ReportWrite + ?Sized),
+    parts: &[&dyn std::fmt::Display],
+) -> std::io::Result<()> {
+    out.end_insertion()?;
+    for part in parts {
+        // Formatted first, as `num_put` formats a number: one insertion whatever the writes of
+        // its `Display` (a negative number's sign and digits are two).
+        let mut text = [0u8; 64];
+        let mut cursor = std::io::Cursor::new(&mut text[..]);
+        if std::io::Write::write_fmt(&mut cursor, format_args!("{part}")).is_ok() {
+            let len = cursor.position() as usize;
+            if len > 0 {
+                out.insertion(&text[..len])?;
+            }
+        } else {
+            let text = part.to_string();
+            if !text.is_empty() {
+                out.insertion(text.as_bytes())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One insertion of NCBI's of `len` bytes that LOSAT streams instead of holding (the organism
@@ -2678,6 +2882,36 @@ impl ReportWrite for NcbiOstream<'_> {
         match &self.report {
             Some(report) => report.site(site),
             None => Ok(()),
+        }
+    }
+
+    #[inline]
+    fn end_insertion(&mut self) -> std::io::Result<()> {
+        match &mut self.hold {
+            Some(hold) => hold.end_insertion(),
+            None => Ok(()),
+        }
+    }
+
+    #[inline]
+    fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(hold) = &mut self.hold {
+            return hold.insertion(bytes);
+        }
+        match &self.direct {
+            Some(report) => report.insertion(bytes),
+            None => self.out.write_all(bytes),
+        }
+    }
+
+    #[inline]
+    fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        if let Some(hold) = &mut self.hold {
+            return hold.put(byte);
+        }
+        match &self.direct {
+            Some(report) => report.put(byte),
+            None => self.out.write_all(&[byte]),
         }
     }
 

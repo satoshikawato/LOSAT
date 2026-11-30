@@ -823,8 +823,8 @@ fn the_writers_end_the_run_at_an_aligned_subject_whose_load_throws() {
     );
 }
 
-/// What LOSAT's buffer before the stream (`ReportChunks`) passes to the stream: each insertion
-/// (`'i'` and its bytes), NCBI's flushes (`'f'`) and regions (`'s'`).
+/// What LOSAT's hold before the stream (`ostream::Insertions`) passes to the stream: each
+/// insertion (`'i'` and its bytes), `put` (`'p'`), NCBI's flushes (`'f'`) and regions (`'s'`).
 #[derive(Default)]
 struct Insertions(Vec<(char, Vec<u8>)>);
 
@@ -836,6 +836,11 @@ impl ReportWrite for Insertions {
 
     fn ncbi_flush(&mut self) -> io::Result<()> {
         self.0.push(('f', Vec::new()));
+        Ok(())
+    }
+
+    fn put(&mut self, byte: u8) -> io::Result<()> {
+        self.0.push(('p', vec![byte]));
         Ok(())
     }
 }
@@ -874,10 +879,10 @@ fn many_hits() -> Vec<PairwiseHit> {
     hits
 }
 
-/// The serial and the parallel writer's reports reach the stream through LOSAT's buffer before
-/// it (`ReportChunks`) in the same insertions, at every number of threads and in chunks and
-/// pieces of any size: insertions of 8,192 bytes, and at each flush of NCBI's (a query's footer)
-/// what the buffer holds, then the flush.
+/// The serial and the parallel writer's reports reach the stream through LOSAT's hold before it
+/// (`ostream::Insertions`) in the same insertions, at every number of threads and in chunks and
+/// pieces of any size: NCBI's insertions (`operator<<`), each far shorter than the stream's
+/// buffer, its `put`s, and NCBI's flushes (a query's footer).
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -897,21 +902,16 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
         };
         let mut serial = Insertions::default();
         {
-            let mut chunks = crate::report::ostream::ReportChunks::new(&mut serial);
+            let mut chunks = crate::report::ostream::Insertions::new(&mut serial);
             write_serial(&mut chunks, &marks, 0, &by_query, &titles, None, None).unwrap();
         }
         let sizes = serial.sizes();
-        // Between flushes and regions every insertion but the last is a whole chunk.
-        for run in sizes.split(|&(kind, _)| kind != 'i') {
-            if let Some((last, whole)) = run.split_last() {
-                assert!(whole.iter().all(|&(_, size)| size == 8192), "{sizes:?}");
-                assert!(last.1 <= 8192, "{sizes:?}");
-            }
-        }
+        // The writers' insertions: several of each alignment shown, none of a buffer's size.
         assert!(
-            sizes.iter().filter(|&&event| event == ('i', 8192)).count() >= 2,
+            sizes.iter().filter(|&&(kind, _)| kind == 'i').count() > 20 * marks.num_alignments,
             "{sizes:?}"
         );
+        assert!(sizes.iter().all(|&(_, size)| size < 4096), "{sizes:?}");
         // NCBI's flushes (each query's footer) pass after what the buffer held.
         assert!(sizes.iter().any(|&(kind, _)| kind == 'f'), "{sizes:?}");
         for threads in [1, 2, 4] {
@@ -921,7 +921,7 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
                 {
                     let mut parallel = Insertions::default();
                     {
-                        let mut chunks = crate::report::ostream::ReportChunks::new(&mut parallel);
+                        let mut chunks = crate::report::ostream::Insertions::new(&mut parallel);
                         write_parallel_with(
                             &mut chunks,
                             &marks,

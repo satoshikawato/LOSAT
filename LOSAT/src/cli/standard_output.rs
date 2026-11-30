@@ -14,7 +14,7 @@
 //! each writer's own write sizes; NCBI's for the tools' records are item T8a's (line RG-T5).
 //! A `std::io::BufWriter` keeps the bytes. The search programs' report stream
 //! (`crate::report::ostream::ReportStream`) holds NCBI's buffer of `cout` over this device; the
-//! pairwise writers' buffer before it (`crate::report::ostream::ReportChunks`) keeps nothing of a
+//! pairwise writers' hold before it (`crate::report::ostream::Insertions`) keeps nothing of a
 //! failed insertion, whose loss the stream decides.
 //!
 //! The library leaves the process's standard output to `Stdout`, which its caller shares.

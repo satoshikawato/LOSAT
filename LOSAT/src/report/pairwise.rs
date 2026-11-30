@@ -895,7 +895,7 @@ impl PairwiseDatabase {
 /// >subject_id subject_description
 /// Length=XXXX
 /// ```
-pub fn write_subject_header<W: Write>(
+pub fn write_subject_header<W: ReportWrite + ?Sized>(
     writer: &mut W,
     subject_id: &[u8],
     subject_title: Option<&[u8]>,
@@ -909,6 +909,10 @@ pub fn write_subject_header<W: Write>(
         title.push(b' ');
         title.extend_from_slice(subject_title);
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3623-3633
+    // The heading through its `Length=` line is one string (`x_PrintDefLine`), one insertion;
+    // then `"\n"`.
+    writer.end_insertion()?;
     writer.write_all(b"> ")?;
     write_wrapped(writer, &title)?;
     writeln!(writer)?;
@@ -917,9 +921,8 @@ pub fn write_subject_header<W: Write>(
     if let Some(len) = subject_length {
         writeln!(writer, "Length={}", len)?;
     }
-
-    writeln!(writer)?;
-    Ok(())
+    writer.end_insertion()?;
+    writer.insertion(b"\n")
 }
 
 /// The alignments of one subject in outfmt 0: NCBI's `x_DisplayAlnvecInfo` for each HSP,
@@ -947,7 +950,7 @@ pub fn write_subject_header<W: Write>(
 /// `x_FillAlnDispParams` with the Bioseq's handle), and where the registry throws NCBI's line is
 /// written in place of each alignment too (`HtmlHeading::skips`).
 #[allow(clippy::too_many_arguments)]
-fn write_subject_alignments_part<W: Write>(
+fn write_subject_alignments_part<W: ReportWrite>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
     s_idx: u32,
@@ -1149,7 +1152,7 @@ impl SubjectHeading<'_> {
     /// Writes the subject heading (`Database` or `Record`), returning `Some(skip_id)` when the
     /// heading itself throws and each alignment is skipped instead.
     #[allow(clippy::too_many_arguments)]
-    fn write_heading<W: Write>(
+    fn write_heading<W: ReportWrite>(
         self,
         writer: &mut W,
         protein: bool,
@@ -1257,7 +1260,7 @@ fn group_heading<'g>(
 /// report's links) the heading's rank counts the headings of the subjects before it
 /// (`QueryGroup::heading_rank` with `heading_of`), made only then.
 #[allow(clippy::too_many_arguments)]
-fn write_subject_part<'h, W: Write>(
+fn write_subject_part<'h, W: ReportWrite>(
     writer: &mut W,
     probe: Option<&mut FormatProbe<'_>>,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -1363,16 +1366,20 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
 
 /// The heading `lines` of a subject (each line ending with a newline), `Length=` when the length
 /// is known, and one blank line.
-fn write_heading_lines<W: Write>(
+fn write_heading_lines<W: ReportWrite + ?Sized>(
     writer: &mut W,
     lines: &[u8],
     length: Option<usize>,
 ) -> io::Result<()> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3623-3633
+    // One insertion through the `Length=` line (`x_PrintDefLine`'s string), then `"\n"`.
+    writer.end_insertion()?;
     writer.write_all(lines)?;
     if let Some(length) = length {
         writeln!(writer, "Length={length}")?;
     }
-    writeln!(writer)
+    writer.end_insertion()?;
+    writer.insertion(b"\n")
 }
 
 /// The HSPs `part` of a subject (`hits`, `hsp_indices`) after its heading: each by `write_hsp`,
@@ -1445,7 +1452,7 @@ fn write_hsps_or_skips<W: Write>(
 /// a later part (EXPERIMENT LOSAT_X_PAIRWISEPAR's pieces) asks only that
 /// (`DatabaseHeading::skipped_id`).
 #[allow(clippy::too_many_arguments)]
-fn write_database_subject_alignments_part<W: Write>(
+fn write_database_subject_alignments_part<W: ReportWrite>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
     title: DatabaseHeading<'_>,
@@ -1531,7 +1538,7 @@ fn write_database_subject_alignments_part<W: Write>(
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn write_subject_with_skips<W: Write>(
+fn write_subject_with_skips<W: ReportWrite>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
     heading: SubjectHeading<'_>,
@@ -1850,7 +1857,7 @@ pub fn stored_source(
 /// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length is
 /// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of each
 /// alignment, where NCBI cannot make the heading's title.
-fn write_database_subject_heading<W: Write>(
+fn write_database_subject_heading<W: ReportWrite>(
     writer: &mut W,
     heading: DatabaseHeading<'_>,
     protein: bool,
@@ -1858,13 +1865,17 @@ fn write_database_subject_heading<W: Write>(
     html: Option<HtmlHeading<'_>>,
     place: super::query_warnings::ReportHook<'_, W>,
 ) -> io::Result<Option<Vec<u8>>> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3623-3633
+    // One insertion through the `Length=` line (`x_PrintDefLine`'s string), then `"\n"`.
+    writer.end_insertion()?;
     if let Some(id) = heading.write_lines(writer, protein, html, place)? {
         return Ok(Some(id));
     }
     if let Some(length) = length {
         writeln!(writer, "Length={length}")?;
     }
-    writeln!(writer).map(|()| None)
+    writer.end_insertion()?;
+    writer.insertion(b"\n").map(|()| None)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
@@ -1882,10 +1893,120 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 /// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
 /// `write_hsp_info`).
 #[inline]
-fn expect_label(sum_n: Option<i32>) -> String {
-    sum_n
-        .filter(|&count| count > 0)
-        .map_or_else(|| "Expect".to_string(), |count| format!("Expect({count})"))
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
+/// NCBI's insertions of an HSP's score line (`x_DisplayAlignInfo`): ` Score = `, the bit score,
+/// ` `, `bits (`, the raw score, `),`, two spaces, `Expect`, `(`, `sum_n`, `)` for a positive
+/// `sum_n`, ` = `, the e-value, the method's text (when not empty), then `"\n"`.
+fn insert_score_line<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    bits: &str,
+    raw_score: i32,
+    sum_n: Option<i32>,
+    evalue: &str,
+    method: &str,
+) -> io::Result<()> {
+    use crate::report::ostream::insert_each;
+    insert_each(
+        writer,
+        &[
+            &" Score = ",
+            &bits,
+            &" ",
+            &"bits (",
+            &raw_score,
+            &"),",
+            &"  ",
+            &"Expect",
+        ],
+    )?;
+    if let Some(count) = sum_n.filter(|&count| count > 0) {
+        insert_each(writer, &[&"(", &count, &")"])?;
+    }
+    insert_each(writer, &[&" = ", &evalue, &method, &"\n"])
+}
+
+/// The counts of an HSP's identities line (`insert_identity_info`).
+struct IdentityInfo {
+    identities: usize,
+    columns: usize,
+    identity_percent: usize,
+    /// The positives and their percent (a protein alignment's).
+    positives: Option<(usize, usize)>,
+    gaps: usize,
+    gap_percent: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
+/// NCBI's insertions of an HSP's identities line, and its strand line and frame line where
+/// given (`s_DisplayIdentityInfo`): each number, each text and each sign its own insertion (the
+/// sign of a negative frame an empty one), then the empty line's `"\n"`. `frames`: the query's and
+/// the subject's frames shown (`None` for no frame line; the subject's `None` for one frame).
+fn insert_identity_info<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    info: &IdentityInfo,
+    strands: Option<(&str, &str)>,
+    frames: Option<(i32, Option<i32>)>,
+) -> io::Result<()> {
+    use crate::report::ostream::insert_each;
+    let columns = info.columns;
+    insert_each(
+        writer,
+        &[
+            &" Identities = ",
+            &info.identities,
+            &"/",
+            &columns,
+            &" (",
+            &info.identity_percent,
+            &"%",
+            &")",
+        ],
+    )?;
+    if let Some((positives, percent)) = info.positives {
+        insert_each(
+            writer,
+            &[
+                &", Positives = ",
+                &positives,
+                &"/",
+                &columns,
+                &" (",
+                &percent,
+                &"%",
+                &")",
+            ],
+        )?;
+    }
+    insert_each(
+        writer,
+        &[
+            &", Gaps = ",
+            &info.gaps,
+            &"/",
+            &columns,
+            &" (",
+            &info.gap_percent,
+            &"%",
+            &")",
+            &"\n",
+        ],
+    )?;
+    if let Some((query, subject)) = strands {
+        insert_each(writer, &[&" Strand=", &query, &"/", &subject, &"\n"])?;
+    }
+    if let Some((first, second)) = frames {
+        let sign = |frame: i32| if frame > 0 { &b"+"[..] } else { &b""[..] };
+        writer.insertion(b" Frame = ")?;
+        writer.insertion(sign(first))?;
+        insert_each(writer, &[&first])?;
+        if let Some(second) = second {
+            writer.insertion(b"/")?;
+            writer.insertion(sign(second))?;
+            insert_each(writer, &[&second])?;
+        }
+        writer.insertion(b"\n")?;
+    }
+    writer.insertion(b"\n")
 }
 
 /// Write HSP score information
@@ -1898,7 +2019,7 @@ fn expect_label(sum_n: Option<i32>) -> String {
 ///  Identities = AA/BB (CC%), Positives = DD/BB (EE%), Gaps = FF/BB (GG%)
 ///  Frame = +X/+Y
 /// ```
-pub fn write_hsp_info<W: Write>(
+pub fn write_hsp_info<W: ReportWrite + ?Sized>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
@@ -1911,7 +2032,6 @@ pub fn write_hsp_info<W: Write>(
     let evalue_str = format_evalue_ncbi(h.e_value);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
-    let expect = expect_label(hit.sum_n);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
     // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
     // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
@@ -1921,10 +2041,13 @@ pub fn write_hsp_info<W: Write>(
         Some(2) => ", Method: Compositional matrix adjust.",
         _ => "",
     };
-    writeln!(
+    insert_score_line(
         writer,
-        " Score = {} bits ({}),  {} = {}{}",
-        bit_score_str, h.raw_score, expect, evalue_str, method
+        &bit_score_str,
+        h.raw_score,
+        hit.sum_n,
+        &evalue_str,
+        method,
     )?;
     write_hsp_identities(writer, hit, config)
 }
@@ -1935,19 +2058,18 @@ pub fn write_hsp_info<W: Write>(
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3591,3605
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:654-655
-pub fn write_hsp_info_raw_score<W: Write>(
+pub fn write_hsp_info_raw_score<W: ReportWrite + ?Sized>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
 ) -> io::Result<()> {
-    writeln!(writer, " Score = {}", hit.hit.raw_score)?;
-    writeln!(writer)?;
+    crate::report::ostream::insert_each(writer, &[&" Score = ", &hit.hit.raw_score, &"\n", &"\n"])?;
     write_hsp_identities(writer, hit, config)
 }
 
 /// The lines of an HSP's header after its score line: identities (and positives), gaps, the
 /// strand or the frames, and the empty line before the alignment (`write_hsp_info`).
-fn write_hsp_identities<W: Write>(
+fn write_hsp_identities<W: ReportWrite + ?Sized>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
@@ -1969,20 +2091,21 @@ fn write_hsp_identities<W: Write>(
 
     // For protein/translated: show Identities, Positives, Gaps
     // For nucleotide: show Identities, Gaps (no Positives)
+    // Frame line (for translated searches)
+    let frames = match (config.show_frame, hit.query_frame, hit.subject_frame) {
+        (true, Some(qf), Some(sf)) => Some((i32::from(qf), Some(i32::from(sf)))),
+        _ => None,
+    };
     if config.program.contains("blast") && !config.program.contains("blastn") {
-        writeln!(
-            writer,
-            " Identities = {}/{} ({}%), Positives = {}/{} ({}%), Gaps = {}/{} ({}%)",
-            num_ident,
-            align_len,
-            ident_pct,
-            positives,
-            align_len,
-            pos_pct,
+        let info = IdentityInfo {
+            identities: num_ident,
+            columns: align_len,
+            identity_percent: ident_pct,
+            positives: Some((positives, pos_pct)),
             gaps,
-            align_len,
-            gap_pct
-        )?;
+            gap_percent: gap_pct,
+        };
+        insert_identity_info(writer, &info, None, frames)
     } else if config.program == "blastn" {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1805,2131-2141
         // The displayed counts come from the two rows (before the lowercase masking of
@@ -2002,49 +2125,31 @@ fn write_hsp_identities<W: Write>(
             .count();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-320
         // The query is always shown on its plus strand (showalign.cpp:1852-1858).
-        writeln!(
-            writer,
-            " Identities = {}/{} ({}%), Gaps = {}/{} ({}%)",
-            matches,
+        let info = IdentityInfo {
+            identities: matches,
             columns,
-            ncbi_percent_match(matches, columns),
+            identity_percent: ncbi_percent_match(matches, columns),
+            positives: None,
             gaps,
-            columns,
-            ncbi_percent_match(gaps, columns)
-        )?;
+            gap_percent: ncbi_percent_match(gaps, columns),
+        };
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
         // The strand is the HSP's (its query frame; the shown query is on its plus
         // strand), not the order of the coordinates, which is the same for an HSP of one
         // letter.
         let subject_strand = if h.query_frame < 0 { "Minus" } else { "Plus" };
-        writeln!(writer, " Strand=Plus/{subject_strand}")?;
+        insert_identity_info(writer, &info, Some(("Plus", subject_strand)), frames)
     } else {
-        writeln!(
-            writer,
-            " Identities = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
-            num_ident, align_len, ident_pct, gaps, align_len, gap_pct
-        )?;
+        let info = IdentityInfo {
+            identities: num_ident,
+            columns: align_len,
+            identity_percent: ident_pct,
+            positives: None,
+            gaps,
+            gap_percent: gap_pct,
+        };
+        insert_identity_info(writer, &info, None, frames)
     }
-
-    // Frame line (for translated searches)
-    if config.show_frame {
-        if let (Some(qf), Some(sf)) = (hit.query_frame, hit.subject_frame) {
-            let qf_str = if qf > 0 {
-                format!("+{}", qf)
-            } else {
-                format!("{}", qf)
-            };
-            let sf_str = if sf > 0 {
-                format!("+{}", sf)
-            } else {
-                format!("{}", sf)
-            };
-            writeln!(writer, " Frame = {}/{}", qf_str, sf_str)?;
-        }
-    }
-
-    writeln!(writer)?;
-    Ok(())
 }
 
 /// Write alignment rows
@@ -2059,7 +2164,7 @@ fn write_hsp_identities<W: Write>(
 /// ```
 ///
 /// `masks`: the rows' masks under `-html` (`HtmlRowMasks`), `None` without.
-pub fn write_alignment<W: Write>(
+pub fn write_alignment<W: ReportWrite>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
@@ -2069,7 +2174,7 @@ pub fn write_alignment<W: Write>(
 }
 
 /// `write_alignment` with the query feature of `decoration` (`write_hsp_rows`).
-pub(crate) fn write_decorated_alignment<W: Write, D: RowDecoration>(
+pub(crate) fn write_decorated_alignment<W: ReportWrite, D: RowDecoration>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
@@ -2117,7 +2222,7 @@ pub(crate) fn write_decorated_alignment<W: Write, D: RowDecoration>(
 /// rows' masks under `-html` (`write_hsp_rows`), `decoration` the query's feature
 /// (`RowDecoration`).
 #[allow(clippy::too_many_arguments)]
-fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
+fn write_alignment_with_sequences<W: ReportWrite, D: RowDecoration>(
     writer: &mut W,
     hit: &Hit,
     query_seq: &str,
@@ -2289,7 +2394,7 @@ const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
 #[allow(clippy::too_many_arguments)]
-fn write_hsp_rows<W: Write, D: RowDecoration>(
+fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
     writer: &mut W,
     segments_of: impl FnOnce(
         &mut super::serial::seqalign::Segments,
@@ -2332,6 +2437,10 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
             }
         };
         let mut prev_stop = [0i32; 2];
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1470
+        // Each block of `line_length` columns, its empty line too, is formatted into a string
+        // stream and inserted whole (`out << rowdata`): one insertion.
+        writer.end_insertion()?;
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             let line = aln_start..(aln_start + line_length).min(aln_len);
             let cur_range = (aln_start as i64, line.end as i64 - 1);
@@ -2380,6 +2489,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 prev_stop[row] = end;
             }
             writer.write_all(b"\n")?;
+            writer.end_insertion()?;
         }
         Ok(())
     })
@@ -2595,7 +2705,7 @@ fn write_protein_middle<W: Write>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:340-359
 /// Writes a subject's heading `text` as `s_WrapOutputLine` does: after the 60th byte, a line ends
 /// at the next space (`isspace`: also a vertical tab, 11), a run of bytes at a time.
-fn write_wrapped<W: Write>(writer: &mut W, text: &[u8]) -> io::Result<()> {
+fn write_wrapped<W: Write + ?Sized>(writer: &mut W, text: &[u8]) -> io::Result<()> {
     let mut do_wrap = false;
     let mut from = 0;
     for (i, &c) in text.iter().enumerate() {
@@ -2777,7 +2887,7 @@ fn ncbi_k_bits_for(ctoolkit_compatible: bool) -> &'static str {
 /// BLASTX's description table: `subject_labels` holds each subject's line (`database_description_label`
 /// of a database sequence or a `-subject` record).
 #[allow(clippy::too_many_arguments)]
-fn write_subject_summary_table_with_sum_n<W: Write>(
+fn write_subject_summary_table_with_sum_n<W: ReportWrite>(
     writer: &mut W,
     subject_order: &[u32],
     last_row_counted: bool,
@@ -2923,8 +3033,40 @@ fn format_ncbi_ka_value(value: f64) -> String {
 }
 
 #[inline]
-fn write_ncbi_ka_field<W: Write>(writer: &mut W, value: f64) -> io::Result<()> {
-    write!(writer, "{:>8} ", format_ncbi_ka_value(value))
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:596-617
+/// One `sprintf(buffer, "%#8.3g ", value)` of `PrintKAParameters`, one insertion.
+fn write_ncbi_ka_field<W: ReportWrite + ?Sized>(writer: &mut W, value: f64) -> io::Result<()> {
+    writer.end_insertion()?;
+    write!(writer, "{:>8} ", format_ncbi_ka_value(value))?;
+    writer.end_insertion()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:585-619
+/// `PrintKAParameters`' insertions of one Karlin block: `Gapped` and `"\n"` for the gapped one,
+/// the header (`Lambda      K        H`, the Gumbel block's columns' text where `gumbel`),
+/// `"\n"`, each value (`write_ncbi_ka_field`), `"\n"`.
+fn write_ka_block<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    gapped: bool,
+    gumbel: bool,
+    values: &[f64],
+) -> io::Result<()> {
+    writer.end_insertion()?;
+    if gapped {
+        writer.insertion(b"Gapped")?;
+        writer.insertion(b"\n")?;
+    }
+    writer.insertion(b"Lambda      K        H")?;
+    match (gumbel, gapped) {
+        (true, true) => writer.insertion(b"        a         alpha    sigma")?,
+        (true, false) => writer.insertion(b"        a         alpha")?,
+        (false, _) => {}
+    }
+    writer.insertion(b"\n")?;
+    for &value in values {
+        write_ncbi_ka_field(writer, value)?;
+    }
+    writer.insertion(b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:391-395
@@ -3034,7 +3176,7 @@ pub(crate) fn blastp_family_program(program: &str) -> &str {
 // `NStr::Wrap` measures the `std::string` in bytes, so a line can end inside a UTF-8
 // sequence (`\xe6\xbc` and `\xa2` on two lines). Each line and its newline are NCBI's
 // insertions (`cli::insert`).
-fn write_flatfile_wrapped<W: Write + ?Sized>(
+fn write_flatfile_wrapped<W: ReportWrite + ?Sized>(
     writer: &mut W,
     text: &[u8],
     width: usize,
@@ -3064,7 +3206,7 @@ impl TextFacts {
 
 /// `write_flatfile_wrapped` of a text whose facts (`TextFacts`) are `facts`: the caller of a
 /// constant text knows them (`report::reference`).
-pub(crate) fn write_flatfile_wrapped_with<W: Write + ?Sized>(
+pub(crate) fn write_flatfile_wrapped_with<W: ReportWrite + ?Sized>(
     writer: &mut W,
     text: &[u8],
     width: usize,
@@ -3323,7 +3465,7 @@ fn write_epilog_databases<W: ReportWrite>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-538
-fn write_blastp_database_header_spacing<W: Write>(
+fn write_blastp_database_header_spacing<W: ReportWrite>(
     writer: &mut W,
     database_name: &[u8],
     database_num_sequences: i64,
@@ -3349,7 +3491,7 @@ fn write_blastp_database_header_spacing<W: Write>(
 /// insertions (`cli::insert`; the organism report's stream counts them, outfmt 0's buffers them).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:729
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:741-745
-pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
+pub(crate) fn write_blastp_query_header<W: ReportWrite + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
     query_length: usize,
@@ -3380,7 +3522,7 @@ pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
 /// the result set's heading line (`section`: psiblast's and deltablast's `Results from round N`,
 /// deltablast's `Results from domain search`), two line feeds and the query's `Query=` block
 /// (`write_blastp_query_header`).
-pub(crate) fn write_query_preamble<W: Write + ?Sized>(
+pub(crate) fn write_query_preamble<W: ReportWrite + ?Sized>(
     writer: &mut W,
     section: Option<SectionHeading>,
     query_title: &[u8],
@@ -3419,23 +3561,12 @@ fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::Repo
 ) -> io::Result<()> {
     // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
-    writeln!(writer, "Lambda      K        H")?;
-    for _ in 0..3 {
-        write_ncbi_ka_field(writer, -1.0)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "Gapped")?;
-    writeln!(writer, "Lambda      K        H")?;
-    for _ in 0..3 {
-        write_ncbi_ka_field(writer, -1.0)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "Effective search space used: 0")?;
+    write_ka_block(writer, false, false, &[-1.0; 3])?;
+    writer.insertion(b"\n")?;
+    write_ka_block(writer, true, false, &[-1.0; 3])?;
+    write_search_space_line(writer, 0)?;
     if trailing {
-        writeln!(writer)?;
-        writeln!(writer)?;
+        write_query_gap(writer)?;
     }
     Ok(())
 }
@@ -3554,7 +3685,7 @@ fn write_epilog_end<W: Write + ?Sized>(
 /// The database block of the epilog and the blank lines before the matrix line
 /// (align_format_util.cpp:503-579 and blast_format.cpp:2258-2262, cited at
 /// `write_blastp_final_footer`).
-fn write_final_database_report<W: Write>(
+fn write_final_database_report<W: ReportWrite>(
     writer: &mut W,
     database_name: &[u8],
     database_num_sequences: i64,
@@ -3656,7 +3787,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
+    let mut buffered = crate::report::ostream::Insertions::new(writer);
     let writer = &mut buffered;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -4276,11 +4407,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             if query.batch_skipped {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else if !query.valid {
-                // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-                crate::report::ostream::ncbi_endl(writer)?;
-                writeln!(writer)?;
-                writeln!(writer)?;
-                writeln!(writer, "Effective search space used: 0")?;
+                write_invalid_query_footer(writer)?;
             } else {
                 write_query_footer(
                     writer,
@@ -4526,6 +4653,69 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
     shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.e_value))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:753-833
+/// The description table's two header lines (`x_DisplayDefline` without `eNoShowHeader`), each
+/// text and each space of `AddSpace` one insertion: the columns `Total`/`Query` (`columns`) and
+/// `N` (`show_sum_n`) where shown, in widths `max_score`, `max_evalue`, `max_total`.
+pub(crate) fn write_description_header<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    max_score: usize,
+    max_evalue: usize,
+    max_total: usize,
+    columns: bool,
+    show_sum_n: bool,
+) -> io::Result<()> {
+    writer.end_insertion()?;
+    writer.spaces(70)?;
+    writer.insertion(b"Score")?;
+    writer.spaces(max_score.saturating_sub("Score".len()))?;
+    writer.spaces(2)?;
+    if columns {
+        writer.insertion(b"Total")?;
+        writer.spaces(max_total.saturating_sub("Total".len()))?;
+        writer.spaces(2)?;
+        writer.insertion(b"Query")?;
+        writer.spaces(2)?;
+    }
+    writer.spaces(2)?;
+    writer.insertion(b"E")?;
+    if columns {
+        writer.spaces(max_evalue.saturating_sub("Value".len()))?;
+        writer.spaces(5)?;
+        writer.insertion(b"Max")?;
+    }
+    writer.insertion(b"\n")?;
+    let header = "Sequences producing significant alignments:";
+    writer.insertion(header.as_bytes())?;
+    writer.spaces(68 - header.len())?;
+    writer.spaces(1)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:811-813
+    writer.insertion(ncbi_k_bits().as_bytes())?;
+    writer.spaces(max_score.saturating_sub(ncbi_k_bits().len()))?;
+    writer.spaces(2)?;
+    if columns {
+        writer.spaces(1)?;
+        writer.insertion(b"Score")?;
+        writer.spaces(max_total.saturating_sub("Total".len()))?;
+        writer.spaces(2)?;
+        writer.insertion(b"cover")?;
+        writer.spaces(3)?;
+    }
+    writer.insertion(b"Value")?;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:829-836
+    if show_sum_n || columns {
+        writer.spaces(max_evalue.saturating_sub("Value".len()))?;
+        writer.spaces(2)?;
+    }
+    if show_sum_n {
+        writer.insertion(b"N")?;
+    }
+    if columns {
+        writer.insertion(b"Ident")?;
+    }
+    writer.insertion(b"\n")
+}
+
 // The description table of a report: BLASTN's, BLASTP's, TBLASTN's and TBLASTX's
 // (`write_blastn_description_table`), BLASTX's
 // (`write_subject_summary_table_with_sum_n`), which differ only in the line that names a
@@ -4557,7 +4747,7 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
 // identity of the subject's best HSP. `m_MaxPercentIdentityLen` starts at the 9 letters of
 // "Max ident" and grows only for a percentage of more digits, which none has.
 #[allow(clippy::too_many_arguments)]
-fn write_description_table<W: Write>(
+fn write_description_table<W: ReportWrite>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
@@ -4649,40 +4839,15 @@ fn write_description_table<W: Write>(
             max_total = max_total.max(total_len);
         }
     }
-    write_spaces(writer, 70)?;
-    write!(writer, "{:<max_score$}  ", "Score")?;
-    if columns.is_some() {
-        write!(writer, "{:<max_total$}  Query  ", "Total")?;
-    }
-    write!(writer, "  E")?;
-    if columns.is_some() {
-        write_spaces(writer, max_evalue - "Value".len() + 5)?;
-        write!(writer, "Max")?;
-    }
-    writeln!(writer)?;
-    write!(
+    write_description_header(
         writer,
-        "{:<69}",
-        "Sequences producing significant alignments:"
+        max_score,
+        max_evalue,
+        max_total,
+        columns.is_some(),
+        show_sum_n,
     )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:811-813
-    write!(writer, "{:<max_score$}  ", ncbi_k_bits())?;
-    if columns.is_some() {
-        write!(writer, " {:<max_total$}  cover   ", "Score")?;
-    }
-    write!(writer, "Value")?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:829-836
-    if show_sum_n || columns.is_some() {
-        write_spaces(writer, max_evalue - "Value".len() + 2)?;
-    }
-    if show_sum_n {
-        write!(writer, "N")?;
-    }
-    if columns.is_some() {
-        write!(writer, "Ident")?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
+    writer.insertion(b"\n")?;
     // Where the `-html` rows end the run (`HtmlRows::end`).
     let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
     for (index, (s_idx, best, total, sum_n, values)) in rows.iter().enumerate() {
@@ -4703,32 +4868,31 @@ fn write_description_table<W: Write>(
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-956
         if let Some(values) = values {
-            write!(
-                writer,
-                "   {:<max_total$}",
-                format_total_bitscore_ncbi(*total)
-            )?;
-            let coverage = format!("{}%", values.percent_coverage);
-            write!(writer, "  {coverage:<5}")?;
+            let total = format_total_bitscore_ncbi(*total);
+            crate::report::ostream::insert_each(writer, &[&"  ", &" ", &total])?;
+            writer.spaces(max_total.saturating_sub(total.len()))?;
+            let coverage = values.percent_coverage.to_string();
+            crate::report::ostream::insert_each(writer, &[&"  ", &coverage, &"%"])?;
+            writer.spaces(4usize.saturating_sub(coverage.len()))?;
         }
-        write!(
-            writer,
-            "  {:<max_evalue$}",
-            format_evalue_ncbi(table_scores(*best).1)
-        )?;
+        let evalue = format_evalue_ncbi(table_scores(*best).1);
+        crate::report::ostream::insert_each(writer, &[&"  ", &evalue])?;
+        writer.spaces(max_evalue.saturating_sub(evalue.len()))?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:961-965
         if show_sum_n {
-            write!(writer, "  {sum_n:<max_sum_n$}")?;
+            let sum_n = sum_n.to_string();
+            crate::report::ostream::insert_each(writer, &[&"  ", &sum_n])?;
+            writer.spaces(max_sum_n.saturating_sub(sum_n.len()))?;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-974
         if let Some(values) = values {
             let identity = values.percent_identity.to_string();
-            write!(writer, "  {identity}%")?;
-            write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
+            crate::report::ostream::insert_each(writer, &[&"  ", &identity, &"%"])?;
+            writer.spaces("Max ident".len().saturating_sub(identity.len()))?;
         }
-        writeln!(writer)?;
+        writer.insertion(b"\n")?;
     }
-    writeln!(writer)
+    writer.insertion(b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:940-944
@@ -4912,17 +5076,21 @@ impl DescriptionLabel {
     /// alone, which is the same cut for an id text of up to 65 bytes; a longer id is refused
     /// before any output (`common/database.rs`, `report/db_subject.rs`), so the cut of the
     /// whole label below never cuts the id.)
-    fn write_cut<W: Write>(&self, writer: &mut W) -> io::Result<()> {
-        // A label of a title alone is written as the joined label was: one write of its letters.
+    fn write_cut<W: ReportWrite + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
+        // NCBI's insertions: the id text (none is shown of a sequence without parsed Seq-ids),
+        // the cut title with its `...` (one string), then `AddSpace` to the column.
         let (id, title, cut) = self.cut();
+        writer.end_insertion()?;
         if id > 0 {
-            writer.write_all(&self.id[..id])?;
+            writer.insertion(&self.id[..id])?;
         }
         writer.write_all(&self.title[..title])?;
         if cut {
-            writer.write_all(b"...")
+            writer.write_all(b"...")?;
+            writer.end_insertion()
         } else {
-            write_spaces(writer, 68 - id - title)
+            writer.end_insertion()?;
+            writer.spaces(68 - id - title)
         }
     }
 
@@ -4942,20 +5110,25 @@ impl DescriptionLabel {
     /// the raw bytes (`line_length`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:883-885, 909-931
-    fn write_html<W: Write>(&self, writer: &mut W, link: &[u8]) -> io::Result<()> {
+    fn write_html<W: ReportWrite + ?Sized>(&self, writer: &mut W, link: &[u8]) -> io::Result<()> {
+        // NCBI's insertions: the link, the id text, `</a>`, the `HTMLEncode`d cut title with its
+        // `...` (one string), then `AddSpace` to the column.
         let (id, title, cut) = self.cut();
-        writer.write_all(link)?;
-        writer.write_all(&self.id[..id])?;
+        writer.end_insertion()?;
+        writer.insertion(link)?;
+        writer.insertion(&self.id[..id])?;
         if !link.is_empty() {
-            writer.write_all(b"</a>")?;
+            writer.insertion(b"</a>")?;
         }
         let mut encoded = Vec::new();
         super::html::html_encode_into(&self.title[..title], &mut encoded);
         writer.write_all(&encoded)?;
         if cut {
-            writer.write_all(b"...")
+            writer.write_all(b"...")?;
+            writer.end_insertion()
         } else {
-            write_spaces(writer, 68 - id - title)
+            writer.end_insertion()?;
+            writer.spaces(68 - id - title)
         }
     }
 }
@@ -4963,7 +5136,7 @@ impl DescriptionLabel {
 /// The label and bit-score columns of one description row (`write_description_table` and
 /// `psiblast_round::RoundSections::write_part`): plain (`DescriptionLabel::write_cut` and the
 /// score), or `-html` (`HtmlRows::write_start`).
-fn write_description_row_start<W: Write>(
+fn write_description_row_start<W: ReportWrite>(
     writer: &mut W,
     label: &DescriptionLabel,
     rank: (u32, usize),
@@ -4974,8 +5147,10 @@ fn write_description_row_start<W: Write>(
 ) -> io::Result<()> {
     match html {
         None => {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:931-939
             label.write_cut(writer)?;
-            write!(writer, "  {bits:<max_score$}")
+            crate::report::ostream::insert_each(writer, &[&"  ", &bits])?;
+            writer.spaces(max_score.saturating_sub(bits.len()))
         }
         Some(html) => html.write_start(writer, label, rank, bits, max_score, place),
     }
@@ -5020,7 +5195,7 @@ impl<'a> HtmlRows<'a> {
     /// the registry's exception.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:932-939
-    fn write_start<W: Write>(
+    fn write_start<W: ReportWrite>(
         self,
         writer: &mut W,
         label: &DescriptionLabel,
@@ -5039,13 +5214,15 @@ impl<'a> HtmlRows<'a> {
         }
         let (link, score) = links?;
         label.write_html(writer, &link)?;
-        writer.write_all(b"  ")?;
-        writer.write_all(&score)?;
-        writer.write_all(bits.as_bytes())?;
+        writer.insertion(b"  ")?;
         if !score.is_empty() {
-            writer.write_all(b"</a>")?;
+            writer.insertion(&score)?;
         }
-        write_spaces(writer, max_score.saturating_sub(bits.len()))
+        writer.insertion(bits.as_bytes())?;
+        if !score.is_empty() {
+            writer.insertion(b"</a>")?;
+        }
+        writer.spaces(max_score.saturating_sub(bits.len()))
     }
 }
 
@@ -5089,7 +5266,7 @@ pub fn database_description_label(
 
 // The description table of BLASTN, BLASTP, TBLASTN and TBLASTX: a subject's line is the
 // title of its record (`write_description_table`).
-fn write_blastn_description_table<W: Write>(
+fn write_blastn_description_table<W: ReportWrite>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
@@ -5233,51 +5410,54 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
     trailing: bool,
 ) -> io::Result<()> {
     crate::report::ostream::ncbi_endl(writer)?;
+    let gumbel = ancillary.gumbel;
     if let Some(ungapped) = ancillary.ungapped {
-        match ancillary.gumbel {
-            Some(_) => writeln!(writer, "Lambda      K        H        a         alpha")?,
-            None => writeln!(writer, "Lambda      K        H")?,
+        let mut values = vec![ungapped.lambda, ungapped.k, ungapped.h];
+        if let Some(gumbel) = gumbel {
+            values.extend([gumbel.a_un, gumbel.alpha_un]);
         }
-        write_ncbi_ka_field(writer, ungapped.lambda)?;
-        write_ncbi_ka_field(writer, ungapped.k)?;
-        write_ncbi_ka_field(writer, ungapped.h)?;
-        if let Some(gumbel) = ancillary.gumbel {
-            write_ncbi_ka_field(writer, gumbel.a_un)?;
-            write_ncbi_ka_field(writer, gumbel.alpha_un)?;
-        }
-        writeln!(writer)?;
+        write_ka_block(writer, false, gumbel.is_some(), &values)?;
     }
-    writeln!(writer)?;
+    writer.insertion(b"\n")?;
     if let Some(gapped_block) = ancillary.gapped {
-        writeln!(writer, "Gapped")?;
-        match ancillary.gumbel {
-            Some(_) => writeln!(
-                writer,
-                "Lambda      K        H        a         alpha    sigma"
-            )?,
-            None => writeln!(writer, "Lambda      K        H")?,
+        let mut values = vec![gapped_block.lambda, gapped_block.k, gapped_block.h];
+        if let Some(gumbel) = gumbel {
+            values.extend([gumbel.a, gumbel.alpha, gumbel.sigma]);
         }
-        write_ncbi_ka_field(writer, gapped_block.lambda)?;
-        write_ncbi_ka_field(writer, gapped_block.k)?;
-        write_ncbi_ka_field(writer, gapped_block.h)?;
-        if let Some(gumbel) = ancillary.gumbel {
-            write_ncbi_ka_field(writer, gumbel.a)?;
-            write_ncbi_ka_field(writer, gumbel.alpha)?;
-            write_ncbi_ka_field(writer, gumbel.sigma)?;
-        }
-        writeln!(writer)?;
+        write_ka_block(writer, true, gumbel.is_some(), &values)?;
     }
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        ancillary.search_space
-    )?;
+    write_search_space_line(writer, ancillary.search_space)?;
     if trailing {
-        writeln!(writer)?;
-        writeln!(writer)?;
+        write_query_gap(writer)?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
+/// The footer's last line: `"\n"`, `Effective search space used: `, the space, `"\n"`.
+fn write_search_space_line<W: ReportWrite + ?Sized>(writer: &mut W, space: i64) -> io::Result<()> {
+    writer.end_insertion()?;
+    writer.insertion(b"\n")?;
+    crate::report::ostream::insert_each(writer, &[&"Effective search space used: ", &space, &"\n"])
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491, 2249
+/// The two blank lines after a query's footer, one insertion (`"\n\n"` of the next query's
+/// preamble or of the epilog).
+fn write_query_gap<W: ReportWrite + ?Sized>(writer: &mut W) -> io::Result<()> {
+    writer.end_insertion()?;
+    writer.insertion(b"\n\n")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
+/// The footer of an invalid query of a searched batch (no Karlin block, `blast_results.cpp:82-103`):
+/// the first `NcbiEndl` (a flush), `"\n"`, and a search space of 0.
+pub(crate) fn write_invalid_query_footer<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+) -> io::Result<()> {
+    crate::report::ostream::ncbi_endl(writer)?;
+    writer.insertion(b"\n")?;
+    write_search_space_line(writer, 0)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
@@ -5398,7 +5578,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
+    let mut buffered = crate::report::ostream::Insertions::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -5819,40 +5999,37 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // (blast_seqalign.cpp:1180-1183); without it the display's `sum_n` is -1, which prints no
 // count. The counts are those of the displayed rows (`x_FillIdentityInfo`), which the
 // caller puts in the record; a TBLASTX HSP has no gaps.
-fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
+fn write_tblastx_hsp_info<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
     let evalue = format_evalue_ncbi(h.e_value);
-    write!(writer, " Score = {bits} bits ({}),  Expect", h.raw_score)?;
-    if let Some(sum_n) = hit.sum_n.filter(|&num| num > 1) {
-        write!(writer, "({sum_n})")?;
-    }
-    writeln!(writer, " = {evalue}")?;
+    insert_score_line(
+        writer,
+        &bits,
+        h.raw_score,
+        hit.sum_n.filter(|&num| num > 1),
+        &evalue,
+        "",
+    )?;
     let length = h.length;
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.gaps.unwrap_or(0);
-    writeln!(
-        writer,
-        " Identities = {}/{length} ({}%), Positives = {positives}/{length} ({}%), Gaps = {gaps}/{length} ({}%)",
-        h.num_ident,
-        ncbi_percent_match(h.num_ident, length),
-        ncbi_percent_match(positives, length),
-        ncbi_percent_match(gaps, length),
-    )?;
-    let frame = |frame: i8| {
-        if frame > 0 {
-            format!("+{frame}")
-        } else {
-            frame.to_string()
-        }
+    let info = IdentityInfo {
+        identities: h.num_ident,
+        columns: length,
+        identity_percent: ncbi_percent_match(h.num_ident, length),
+        positives: Some((positives, ncbi_percent_match(positives, length))),
+        gaps,
+        gap_percent: ncbi_percent_match(gaps, length),
     };
-    writeln!(
-        writer,
-        " Frame = {}/{}",
-        frame(hit.query_frame.unwrap_or(1)),
-        frame(hit.subject_frame.unwrap_or(1))
-    )?;
-    writeln!(writer)
+    let frames = (
+        i32::from(hit.query_frame.unwrap_or(1)),
+        Some(i32::from(hit.subject_frame.unwrap_or(1))),
+    );
+    insert_identity_info(writer, &info, None, Some(frames))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1598-1626
@@ -5866,7 +6043,7 @@ fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
 // 0-based nucleotide coordinate (`coordinate_width`). The query row may carry lowercase masks,
 // which NCBI applies only when it prints the row (showalign.cpp:2495-2521), so the middle line
 // compares the uppercase residues.
-fn write_tblastx_alignment<W: Write>(
+fn write_tblastx_alignment<W: ReportWrite>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
@@ -5923,23 +6100,15 @@ fn write_tblastx_query_footer<W: crate::report::ostream::ReportWrite>(
     // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
     if let Some(karlin) = query.karlin {
-        writeln!(writer, "Lambda      K        H")?;
-        write_ncbi_ka_field(writer, karlin.lambda)?;
-        write_ncbi_ka_field(writer, karlin.k)?;
-        write_ncbi_ka_field(writer, karlin.h)?;
-        writeln!(writer)?;
+        write_ka_block(writer, false, false, &[karlin.lambda, karlin.k, karlin.h])?;
     }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        if query.karlin.is_some() {
-            query.effective_search_space
-        } else {
-            0
-        }
-    )
+    writer.insertion(b"\n")?;
+    let space = if query.karlin.is_some() {
+        query.effective_search_space
+    } else {
+        0
+    };
+    write_search_space_line(writer, space)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249,2256-2259
@@ -6169,7 +6338,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
+    let mut buffered = crate::report::ostream::Insertions::new(writer);
     let writer = &mut buffered;
 
     // The epilog with the report's last query (`query_range` is all of `queries`, or one window
@@ -6479,7 +6648,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             "TBLASTN batch validity count mismatch",
         ));
     }
-    let mut writer = crate::report::ostream::ReportChunks::new(writer);
+    let mut writer = crate::report::ostream::Insertions::new(writer);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -6616,11 +6785,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             if self.query_batch_skipped[q_idx] {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else if !self.query_validity[q_idx] {
-                // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-                crate::report::ostream::ncbi_endl(writer)?;
-                writeln!(writer)?;
-                writeln!(writer)?;
-                writeln!(writer, "Effective search space used: 0")?;
+                write_invalid_query_footer(writer)?;
             } else {
                 write_translated_query_footer(
                     writer,
@@ -6865,7 +7030,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3604,2122-2149:
 // Format the identities, positives, and gaps summary line.
 // TBLASTN reports one translated subject frame, without a query frame.
-fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
+fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
     let evalue = format_evalue_ncbi(h.e_value);
@@ -6880,11 +7048,13 @@ fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
     // TBLASTN's and BLASTX's rows carry the HSP's `BlastHSP::num` (1 for an HSP of no linked
     // set), whose Seq-align has a "sum_n" score only above 1.
-    let expect = expect_label(hit.sum_n.filter(|&num| num > 1));
-    writeln!(
+    insert_score_line(
         writer,
-        " Score = {} bits ({}),  {} = {}{}",
-        bits, h.raw_score, expect, evalue, method
+        &bits,
+        h.raw_score,
+        hit.sum_n.filter(|&num| num > 1),
+        &evalue,
+        method,
     )?;
     let length = h.length;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161:
@@ -6892,42 +7062,34 @@ fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
     let percent = |n: usize| ncbi_percent_match(n, length);
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.query_range_lengths().gaps;
-    writeln!(
-        writer,
-        " Identities = {}/{} ({:.0}%), Positives = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
-        h.num_ident,
-        length,
-        percent(h.num_ident),
-        positives,
-        length,
-        percent(positives),
+    let info = IdentityInfo {
+        identities: h.num_ident,
+        columns: length,
+        identity_percent: percent(h.num_ident),
+        positives: Some((positives, percent(positives))),
         gaps,
-        length,
-        percent(gaps)
-    )?;
+        gap_percent: percent(gaps),
+    };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
     // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line.
-    if let Some(frame) = hit
+    let frame = hit
         .query_frame
         .or(hit.subject_frame)
-        .filter(|_| !hit.rows_empty())
-    {
-        if frame > 0 {
-            writeln!(writer, " Frame = +{frame}")?;
-        } else {
-            writeln!(writer, " Frame = {frame}")?;
-        }
-    }
-    writeln!(writer)?;
-    Ok(())
+        .filter(|_| !hit.rows_empty());
+    insert_identity_info(
+        writer,
+        &info,
+        None,
+        frame.map(|frame| (i32::from(frame), None)),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1600-1625,2122-2149:
 // The query's row of letters and the subject's translated row (width 3, three nucleotides per
 // residue, in the direction of its frame; `write_hsp_rows`).
-fn write_tblastn_alignment<W: Write>(
+fn write_tblastn_alignment<W: ReportWrite>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
@@ -7026,10 +7188,10 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
 ) -> io::Result<()> {
-    // The report's insertions reach the stream in `ReportChunks`' insertions, as in the other
-    // pairwise writers: each region change of a pairwise report is at a flush of NCBI's, which
-    // inserts what the chunk holds first.
-    let mut buffered = crate::report::ostream::ReportChunks::new(writer);
+    // The report's insertions reach the stream through `Insertions`, as in the other pairwise
+    // writers: each region change of a pairwise report is at a flush of NCBI's, which ends the
+    // open insertion first.
+    let mut buffered = crate::report::ostream::Insertions::new(writer);
     let writer = &mut buffered;
     let sections = BlastxSections {
         config,
@@ -7133,7 +7295,7 @@ impl BlastxSections<'_> {
     /// alignment where it cannot make the heading's title
     /// (`write_database_subject_alignments_part`); a `-subject` record's is the title that
     /// `GenerateDefline` makes (flags 0, `write_subject_alignments_part`).
-    fn write_part<W: Write>(
+    fn write_part<W: ReportWrite>(
         &self,
         writer: &mut W,
         probe: Option<&mut FormatProbe<'_>>,
@@ -7486,33 +7648,23 @@ fn write_translated_query_footer(
     // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
     if valid {
-        writeln!(writer, "Lambda      K        H")?;
-        for v in [
-            query.ungapped_karlin.lambda,
-            query.ungapped_karlin.k,
-            query.ungapped_karlin.h,
-        ] {
-            write_ncbi_ka_field(writer, v)?;
-        }
-        writeln!(writer)?;
+        let karlin = &query.ungapped_karlin;
+        write_ka_block(writer, false, false, &[karlin.lambda, karlin.k, karlin.h])?;
     }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(
+    writer.insertion(b"\n")?;
+    write_search_space_line(
         writer,
-        "Effective search space used: {}",
         if valid {
             query.effective_search_space
         } else {
             0
-        }
-    )?;
-    Ok(())
+        },
+    )
 }
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1596-1627
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:120-134
 fn write_blastx_alignment(
-    writer: &mut impl Write,
+    writer: &mut impl ReportWrite,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
     config: &PairwiseConfig,

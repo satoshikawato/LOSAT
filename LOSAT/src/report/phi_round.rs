@@ -12,9 +12,8 @@
 
 use super::super::{
     cpp_default_double, write_description_table, write_no_hits_found, write_query_preamble,
-    write_spaces, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
-    BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration,
-    SectionHeading,
+    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
+    PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration, SectionHeading,
 };
 use super::{ReportRound, RoundSections, RoundWriter};
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -97,7 +96,7 @@ pub(crate) fn write_phi_round_report(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::Insertions::new(RoundWriter(writer));
     let writer = &mut buffered;
     let q_idx = batch.start;
     if let Some(warnings) = warnings.as_deref_mut() {
@@ -164,7 +163,7 @@ pub(crate) fn write_phi_round_report(
     // NCBI loads each subject that the query's batch did not prefetch at its description line,
     // or one the tables do not show at its alignment's heading (`QueryWarnings::subject_read`).
     let mut place =
-        |place: ReportPlace, writer: &mut crate::report::ostream::ReportChunks<RoundWriter<'_>>| {
+        |place: ReportPlace, writer: &mut crate::report::ostream::Insertions<RoundWriter<'_>>| {
             crate::report::x_pairwise_par::at_place(
                 warnings.as_deref_mut(),
                 None,
@@ -289,21 +288,19 @@ fn write_phi_info<W: Write>(writer: &mut W, info: &PhiQueryInfo<'_>) -> io::Resu
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:756-848
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:605-613
-fn write_empty_table<W: Write>(writer: &mut W, num_descriptions: usize) -> io::Result<()> {
+fn write_empty_table<W: crate::report::ostream::ReportWrite>(
+    writer: &mut W,
+    num_descriptions: usize,
+) -> io::Result<()> {
+    writer.end_insertion()?;
     if num_descriptions > 0 {
-        let bits = super::super::ncbi_k_bits();
-        let width = bits.len();
-        write_spaces(writer, 70)?;
-        writeln!(writer, "{:<width$}    E", "Score")?;
-        write!(
-            writer,
-            "{:<69}",
-            "Sequences producing significant alignments:"
-        )?;
-        writeln!(writer, "{bits:<width$}  Value")?;
-        writeln!(writer)?;
+        // No rows: the widths of "(Bits)" and "Value" (`x_InitDeflineTable`).
+        let width = super::super::ncbi_k_bits().len();
+        super::super::write_description_header(writer, width, "Value".len(), 0, false, false)?;
+        writer.insertion(b"\n")?;
     }
-    writeln!(writer)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:613
+    writer.insertion(b"\n")
 }
 
 #[cfg(test)]

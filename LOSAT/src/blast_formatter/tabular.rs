@@ -70,6 +70,15 @@ use crate::seqid::ParsedSeqId;
 pub(super) trait ReportSink {
     /// Writes `bytes` to the stream.
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    /// One insertion of NCBI's of `bytes` (`report::ostream::ReportWrite::insertion`, an empty one
+    /// too).
+    fn insertion(&mut self, bytes: &[u8]) -> Result<()> {
+        self.write(bytes)
+    }
+    /// NCBI's `put` of `byte` (`report::ostream::ReportWrite::put`).
+    fn put(&mut self, byte: u8) -> Result<()> {
+        self.write(&[byte])
+    }
     /// `flush()` of the stream (the destructor of each `CBlastTabularInfo`, the alignments'
     /// `endl` and end).
     fn flush(&mut self) -> Result<()>;

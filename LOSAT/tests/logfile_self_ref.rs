@@ -1854,6 +1854,11 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
     let help = "Use '-help' to print detailed descriptions of command line arguments\n";
     let (usage, rest) = g08.split_at(g08.find(help).unwrap() + help.len());
     let rule = &rest[..rest.find('\n').unwrap() + 1];
+    // LOSAT's usage names its own version where NCBI's names 2.17.0+ (Owner 2026-11-21 Q1=B).
+    let usage = usage.replace(
+        "version 2.17.0+",
+        &format!("version LOSAT {}", env!("CARGO_PKG_VERSION")),
+    );
     let stderr_want = format!(
         "{usage}Error in command-line arguments. See error logs for more details.\n{rule}\n"
     );

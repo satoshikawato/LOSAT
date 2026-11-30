@@ -5833,7 +5833,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's
   scope, rows `db.x7.dl.ql.*`), and where the run's loads of
   a sequence with a taxid write texts of a damaged taxonomy database (NCBI loads nothing of the
-  sequence, row `db.x7.bp.tax.badmagic.reject`); as the display id in outfmt 0 to 4 (TBLASTN's
+  sequence, row `db.x7.dl.tax.badmagic.pfmax.it2.f11.reject`); as the display id in outfmt 0 to 4
+  (TBLASTN's
   merge then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's
   and TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
   `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`, as BLASTX's and RPSTBLASTN's tables of a field of the

@@ -35,44 +35,121 @@ pub(crate) struct SwScratch {
     /// forbidden ranges is scanned, `FORBIDDEN_LETTER` at the positions they hold
     /// (`forbid_cells`).
     letters: Vec<u8>,
-    /// The recording scan's record of the live window (`recorded_scan`).
+    /// The recording scan's record of the live window (`recorded_scan`), its memory kept from one
+    /// window to the next (`ScanRecord::finish`).
     record: ScanRecord,
 }
 
-/// The best cell of one row of the recording scan (`recorded_scan`): its score and subject
-/// position, the row's first cell with the row's largest score; score 0 when no cell of the row is
-/// above 0. The position is an `i32`, as NCBI's positions are `Int4` (`bestMatchSeqPos`): 8 bytes
-/// a row (`ScanRecord::resize` checks that the window's subject positions fit).
+/// The best cell of one segment of rows of the recording scan (`recorded_scan`), the rows from a
+/// multiple of the record's step to the next one or to the window's end: its score, query
+/// position and subject position, the first cell, in row order and then subject order, with the
+/// segment's largest score; score 0 (positions 0) when no cell of the segment is above 0. The
+/// positions are `i32`, as NCBI's are `Int4` (`bestQueryPos`, `bestMatchSeqPos`): 12 bytes a
+/// segment (`ScanRecord::resize` checks that the window's positions fit).
+///
+/// A scan computes whole segments: it starts at a checkpoint, the first row of a segment, and
+/// stops at a checkpoint or at the window's end. The rows of a segment, each from the best of the
+/// rows before it in the segment (strict `>`, from 0), and then the segments in row order with
+/// strict `>` from 0, give the first cell with the largest score of the whole scan, as the rows
+/// one by one do.
 // No NCBI counterpart: NCBI keeps only the best cell of the whole scan (smith_waterman.c:326-330);
-// the row bests combined in row order give that cell (`recorded_scan`).
+// the segment bests combined in row order give that cell (`recorded_scan`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct RowBest {
+struct SegmentBest {
     score: i32,
+    query_pos: i32,
     match_seq_pos: i32,
 }
 
-/// The rows of the recording scan between two checkpoints (`ScanRecord`): `ceil(sqrt(rows))`,
-/// at least 1, so that a scan from the checkpoint before a changed row computes fewer than that
-/// many rows before it and the record keeps fewer than that many checkpoints.
+/// The checkpoints of a window besides those that `CHECKPOINT_VALUES` adds (`checkpoint_rows`).
+const CHECKPOINTS: usize = 6;
+
+/// The column values that `checkpoint_rows` shares out over a window's columns as further
+/// checkpoints: `ceil(16384 / columns)` more.
+const CHECKPOINT_VALUES: usize = 16_384;
+
+/// The rows of the recording scan between two checkpoints (`ScanRecord`) in a window of `rows`
+/// query positions and `columns` subject positions: `ceil(rows / (7 + ceil(16384 / columns)))`, at
+/// least 1. The record then keeps at most `6 + ceil(16384 / columns)` checkpoints
+/// (`(rows - 1) / step`; at least 1 for 2 rows or more), below `28 * columns + 65,536` bytes of
+/// coded columns (`CodedColumn`), and at most `7 + ceil(16384 / columns)` segment bests
+/// (`SegmentBest`, 12 bytes each). 34,350 x 34,350 (titin's length): a step of 4,294 rows,
+/// 7 checkpoints, 961,800 + 96 bytes. One law for every window: a wide window (blastp's whole
+/// proteins) keeps few checkpoints, a narrow one (blastx's) more, so that a scan from the
+/// checkpoint before a changed row computes few rows. Every step gives the values of the scan of
+/// every row (`recorded_scan`).
 // No NCBI counterpart: the spacing of the record's checkpoints.
-fn checkpoint_rows(query_length: usize) -> usize {
-    let root = query_length.isqrt();
-    if root * root < query_length {
-        root + 1
-    } else {
-        root.max(1)
+fn checkpoint_rows(rows: usize, columns: usize) -> usize {
+    rows.div_ceil(CHECKPOINTS + 1 + CHECKPOINT_VALUES.div_ceil(columns.max(1)))
+        .max(1)
+}
+
+/// One column (`SwGapInfo`) of a checkpoint of the record (`ScanRecord`) in 4 bytes, exactly:
+/// `step`, its score minus the score of the column before it (0 before the first column), and
+/// `gap`, its score minus its gap score, both in wrapping `i32` arithmetic. The score is the score
+/// before plus the step and the gap score the score minus the gap, wrapping, so the code gives the
+/// column back wherever the step lies in -32767..=32767 and the gap, read as a `u32`, in
+/// 0..=65535. Every other column is kept whole in its checkpoint's list of escaped columns
+/// (`ScanRecord::escapes`, in column order) and coded `ESCAPED_COLUMN`, whose step `i16::MIN` no
+/// coded column has. A cell's score is at least 0 and at least its gap score, and at most
+/// `open + extend` below the score before it in its row (`cell`), so a column escapes only where
+/// its values are far apart (huge costs or scores); the coding is exact either way.
+// No NCBI counterpart: the record's form of NCBI's `SwGapInfo` (smith_waterman.c:38-43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CodedColumn {
+    step: i16,
+    gap: u16,
+}
+
+/// The step of an escaped column's code (`CodedColumn`).
+const ESCAPED: i16 = i16::MIN;
+
+/// The code of a column kept whole (`CodedColumn`).
+const ESCAPED_COLUMN: CodedColumn = CodedColumn {
+    step: ESCAPED,
+    gap: 0,
+};
+
+impl CodedColumn {
+    /// The code of `column` after a column whose score is `before`: `ESCAPED_COLUMN` where its
+    /// step or its gap does not fit. No branch: the test is a select.
+    #[inline(always)]
+    fn of(column: &SwGapInfo, before: i32) -> Self {
+        let step = column.no_gap.wrapping_sub(before);
+        let gap = column.no_gap.wrapping_sub(column.gap_exists) as u32;
+        if (-32_767..=32_767).contains(&step) & (gap <= u32::from(u16::MAX)) {
+            Self {
+                // Both fit, as just tested.
+                step: step as i16,
+                gap: gap as u16,
+            }
+        } else {
+            ESCAPED_COLUMN
+        }
+    }
+
+    /// The column that the code (not `ESCAPED_COLUMN`) gives after a column whose score is
+    /// `before`.
+    #[inline(always)]
+    fn column(self, before: i32) -> SwGapInfo {
+        let no_gap = before.wrapping_add(i32::from(self.step));
+        SwGapInfo {
+            no_gap,
+            gap_exists: no_gap.wrapping_sub(i32::from(self.gap)),
+        }
     }
 }
 
 /// What the recording scan keeps of its last scan of a window for the round loop's next scan of
-/// it (`recorded_scan`): the best cell of each row (`RowBest`) and the columns (`score_vector`)
-/// before each row `c * step` (`c >= 1`, `step = checkpoint_rows(rows)`; only the rows below
-/// `rows`, as only those are read). Sized at the window's first scan, on the thread's scratch, and
-/// freed when the window's round loop ends (`release`), so that a thread holds the record of its
-/// live window only. Per window: `(rows - 1) / step * columns * 8` bytes of checkpoints, at most
-/// about `sqrt(rows) * columns * 8` (34,350 x 34,350, titin's length: 184 checkpoints, 50.6 MB),
-/// and `rows * 8` bytes of row bests, besides the scans' own `columns * 9` bytes (`score_vector`,
-/// `letters`), which the scratch keeps.
+/// it (`recorded_scan`): the best cell of each segment of `step` rows (`SegmentBest`) and the
+/// columns (`score_vector`) before each row `c * step` (`c >= 1`,
+/// `step = checkpoint_rows(rows, columns)`; only the rows below `rows`, as only those are read),
+/// each column coded in 4 bytes (`CodedColumn`) or kept whole where it does not fit. Sized at the
+/// window's first scan, on the thread's scratch, and kept for the thread's later windows
+/// (`finish`): the buffers only grow, so the thread holds the record of its largest window, below
+/// `28 * columns + 65,536` bytes of coded columns (`checkpoint_rows`), 12 bytes a segment and
+/// 8 bytes a column kept whole (34,350 x 34,350, titin's length: 0.96 MB), besides the scans' own
+/// `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
 // the scan compute only the rows a new forbidden range can change, with the same values.
 #[derive(Debug, Default)]
@@ -80,8 +157,16 @@ struct ScanRecord {
     rows: usize,
     columns: usize,
     step: usize,
-    row_bests: Vec<RowBest>,
-    checkpoints: Vec<SwGapInfo>,
+    /// The best cell of each segment: `rows.div_ceil(step)` of them belong to the window.
+    segment_bests: Vec<SegmentBest>,
+    /// The checkpoints' coded columns, `columns` a checkpoint: `(rows - 1) / step` checkpoints
+    /// belong to the window.
+    checkpoints: Vec<CodedColumn>,
+    /// Each checkpoint's columns kept whole (`ESCAPED_COLUMN`), in column order.
+    escapes: Vec<Vec<SwGapInfo>>,
+    /// The list that `store` fills and swaps into `escapes`, the list it replaces kept for the
+    /// next `store`'s (no allocation a checkpoint).
+    spare: Vec<SwGapInfo>,
 }
 
 impl ScanRecord {
@@ -91,31 +176,88 @@ impl ScanRecord {
         self.rows == rows && self.columns == columns
     }
 
-    /// Sizes the record for a window of `rows` query positions and `columns` subject positions;
-    /// a full scan then writes every value read later.
+    /// Sizes the record for a window of `rows` query positions and `columns` subject positions.
+    /// The buffers only grow and keep the values of earlier windows: a scan of every row then
+    /// writes each segment best and each checkpoint of the window before any read of it.
     fn resize(&mut self, rows: usize, columns: usize) {
         debug_assert!(
-            i32::try_from(columns).is_ok(),
-            "the window's subject positions are NCBI's Int4 positions"
+            i32::try_from(rows).is_ok() && i32::try_from(columns).is_ok(),
+            "the window's query and subject positions are NCBI's Int4 positions"
         );
-        let step = checkpoint_rows(rows);
+        let step = checkpoint_rows(rows, columns);
         self.rows = rows;
         self.columns = columns;
         self.step = step;
-        self.row_bests.resize(rows, RowBest::default());
+        let segments = rows.div_ceil(step);
+        if self.segment_bests.len() < segments {
+            self.segment_bests.resize(segments, SegmentBest::default());
+        }
         let checkpoints = rows.saturating_sub(1) / step;
-        self.checkpoints.resize(
-            checkpoints * columns,
-            SwGapInfo {
-                no_gap: 0,
-                gap_exists: 0,
-            },
-        );
+        if self.checkpoints.len() < checkpoints * columns {
+            self.checkpoints
+                .resize(checkpoints * columns, ESCAPED_COLUMN);
+        }
+        if self.escapes.len() < checkpoints {
+            self.escapes.resize_with(checkpoints, Vec::new);
+        }
+        for escapes in &mut self.escapes[..checkpoints] {
+            escapes.clear();
+        }
     }
 
-    /// Frees the record at the end of a window's round loop: no later window reads it.
-    fn release(&mut self) {
-        *self = Self::default();
+    /// Records `columns` as checkpoint `checkpoint`'s columns, and whether they equal the columns
+    /// recorded there before: the codes and the escaped columns are the same exactly where the
+    /// columns are, the coding being one-to-one. The codes come from a loop without a branch (a
+    /// select a column); only a checkpoint with an escaped column reads its columns again, to list
+    /// those.
+    fn store(&mut self, checkpoint: usize, columns: &[SwGapInfo]) -> bool {
+        let codes = &mut self.checkpoints[checkpoint * self.columns..][..self.columns];
+        let (mut same, mut escaped) = (true, false);
+        let mut before = 0;
+        for (code, column) in codes.iter_mut().zip(columns) {
+            let new = CodedColumn::of(column, before);
+            before = column.no_gap;
+            escaped |= new.step == ESCAPED;
+            same &= *code == new;
+            *code = new;
+        }
+        self.spare.clear();
+        if escaped {
+            self.spare.extend(
+                columns
+                    .iter()
+                    .zip(codes.iter())
+                    .filter(|(_, code)| code.step == ESCAPED)
+                    .map(|(&column, _)| column),
+            );
+        }
+        let escapes = &mut self.escapes[checkpoint];
+        same &= *escapes == self.spare;
+        std::mem::swap(escapes, &mut self.spare);
+        same
+    }
+
+    /// Writes checkpoint `checkpoint`'s columns, as `store` recorded them, into `columns`.
+    fn load(&self, checkpoint: usize, columns: &mut [SwGapInfo]) {
+        let codes = &self.checkpoints[checkpoint * self.columns..][..self.columns];
+        let mut escapes = self.escapes[checkpoint].iter();
+        let mut before = 0;
+        for (column, &code) in columns.iter_mut().zip(codes) {
+            *column = if code.step == ESCAPED {
+                *escapes.next().expect("`store` lists every escaped column")
+            } else {
+                code.column(before)
+            };
+            before = column.no_gap;
+        }
+    }
+
+    /// Ends the window's use of the record at the end of its round loop: no later window reads it
+    /// (`fits` holds for no window with a row) and the thread keeps its memory for the record of
+    /// its next window.
+    fn finish(&mut self) {
+        self.rows = 0;
+        self.columns = 0;
     }
 }
 
@@ -620,9 +762,9 @@ fn cmov_max(a: i32, b: i32) -> i32 {
 }
 
 /// One row of the score-only scan (subject positions up) after the cells of the rows before it,
-/// whose best score is `best`: the row's first cell above it and its score, if any (from `best` 0,
-/// as the recording scan asks, the row's first cell with its largest score if that is above 0:
-/// `RowBest`). `letters` and `row` are as `ScanRow` says. Two cells for each pass of the loop: the
+/// whose best score is `best`: the row's first cell above it and its score, if any (the recording
+/// scan asks from the best of the rows before it in its segment: `SegmentBest`). `letters` and
+/// `row` are as `ScanRow` says. Two cells for each pass of the loop: the
 /// loop's own count, test and jump, and the moves of the carried values between registers, come
 /// once for two cells (ws, X4-mt kernel benchmark: 6.25 G instructions and 1.42 G cycles against
 /// 7.17 G and 1.52 G for one cell a pass).
@@ -903,10 +1045,11 @@ where
 }
 
 /// The recording scan (`smith_waterman_score_only_recorded`) with its cells in `V`: the cells of
-/// `score_only_scan` (the same `score_only_row`, from `best` 0 in each row), each row's best and
-/// the columns at the checkpoints kept in `ScanRecord`. It computes every row where every row
-/// changed (the window's first scan) and otherwise only the rows that the ranges pushed since its
-/// last scan of the window can change; the result is the scan of every row's either way:
+/// `score_only_scan` (the same `score_only_row`, from the best of the segment's rows before each
+/// row), each segment's best and the columns at the checkpoints kept in `ScanRecord`. It computes
+/// every row where every row changed (the window's first scan) and otherwise only the rows that
+/// the ranges pushed since its last scan of the window can change; the result is the scan of every
+/// row's either way:
 ///
 /// - A cell reads only the cell above it, the cell to its left and the cell up and to the left
 ///   (`cell`; NCBI's `scoreVector[j]`, `prevScoreNoGap` and `newScore`/`prevScoreGap`, each row
@@ -915,13 +1058,17 @@ where
 /// - The rows before the first changed row keep their inputs since the last scan, so their bests
 ///   and the columns after each of them are the recorded ones (`ScanRecord`); the scan starts at
 ///   the checkpoint before that row (before row 0, NCBI's start `{0, -gapOpen}`).
-/// - At a checkpoint at or after the last changed row, columns equal to the recorded ones give
-///   every later row the same inputs as at the last scan, and so the same cells: the record from
-///   there on is that scan's, and the scan stops.
+/// - At a checkpoint after the last changed row, columns equal to the recorded ones (equal codes
+///   and escaped columns, `ScanRecord::store`) give every later row the same inputs as at the
+///   last scan, and so the same cells: the record from there on is that scan's, and the scan
+///   stops.
 /// - NCBI's result is the first cell, in row order and then subject order, whose score is above
 ///   0 and above every cell before it (strict `>`): the first cell with the largest score of the
-///   first row whose largest score is the largest of all and above 0, which the row bests, each
-///   with strict `>` from 0, combined in row order with strict `>` from 0, give.
+///   first segment whose largest score is the largest of all and above 0, which the segment
+///   bests, combined in row order with strict `>` from 0, give (`SegmentBest`). A scan writes the
+///   best of each segment it computes when the segment ends, before it can stop at the
+///   checkpoint there, and it computes whole segments only: it starts at a checkpoint and stops at
+///   one or at the window's end.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:276-339
 #[inline(always)]
@@ -957,46 +1104,49 @@ where
     if first < query_length {
         let start = first / step * step;
         if start > 0 {
-            score_vector
-                .copy_from_slice(&record.checkpoints[(start / step - 1) * columns..][..columns]);
+            record.load(start / step - 1, score_vector);
         }
         let mut scan_row = ScanRow::new();
+        let mut segment = SegmentBest::default();
         for query_pos in start..query_length {
             let row = scan_row.load(rows(query_pos));
             let ranges = forbidden.at(query_pos);
             forbid_cells(letters, subject, ranges, true);
-            let found = score_only_row::<V>(letters, row, score_vector, costs, 0);
+            let found = score_only_row::<V>(letters, row, score_vector, costs, segment.score);
             forbid_cells(letters, subject, ranges, false);
-            let (score, match_seq_pos) = found.unwrap_or((0, 0));
-            record.row_bests[query_pos] = RowBest {
-                score,
-                // Below the window's length, which `resize` checked fits an `i32`.
-                match_seq_pos: match_seq_pos as i32,
-            };
+            if let Some((score, match_seq_pos)) = found {
+                segment = SegmentBest {
+                    score,
+                    // Below the window's lengths, which `resize` checked fit an `i32`.
+                    query_pos: query_pos as i32,
+                    match_seq_pos: match_seq_pos as i32,
+                };
+            }
             computed += 1;
             let next = query_pos + 1;
+            if next.is_multiple_of(step) || next == query_length {
+                record.segment_bests[query_pos / step] = segment;
+                segment = SegmentBest::default();
+            }
             if next.is_multiple_of(step) && next < query_length {
-                let checkpoint = &mut record.checkpoints[(next / step - 1) * columns..][..columns];
-                if query_pos >= last && *checkpoint == *score_vector {
+                let same = record.store(next / step - 1, score_vector);
+                if query_pos >= last && same {
                     break;
                 }
-                checkpoint.copy_from_slice(score_vector);
             }
         }
     }
-    let mut best = RowBest::default();
-    let mut best_query_pos = 0;
-    for (query_pos, row_best) in record.row_bests[..query_length].iter().enumerate() {
-        if row_best.score > best.score {
-            best = *row_best;
-            best_query_pos = query_pos;
+    let mut best = SegmentBest::default();
+    for segment in &record.segment_bests[..query_length.div_ceil(step)] {
+        if segment.score > best.score {
+            best = *segment;
         }
     }
     let end = SwEnd {
         score: best.score,
-        // A subject position (at least 0).
+        // Positions (at least 0).
         match_end: best.match_seq_pos as usize,
-        query_end: best_query_pos,
+        query_end: best.query_pos as usize,
     };
     (end, computed)
 }
@@ -1399,14 +1549,15 @@ where
         traceback,
         rounds,
     );
-    // Only the window's own rounds read its record (`ScanRecord`): the thread keeps no record
-    // from one window to the next.
-    rounds.scan.record.release();
+    // Only the window's own rounds read its record (`ScanRecord`): the thread keeps the record's
+    // memory for its next window (its largest window's, about 28 bytes a column and 64 KiB:
+    // `ScanRecord`), but no window reads another's record.
+    rounds.scan.record.finish();
     redo
 }
 
 /// The rounds of `smith_waterman_redo_window_from`'s window.
-// One call, from `smith_waterman_redo_window_from`, which frees the window's record after it.
+// One call, from `smith_waterman_redo_window_from`, which ends the window's record after it.
 #[inline(always)]
 fn window_rounds<'r, F, H, T>(
     window: &SwWindow<'_, F>,

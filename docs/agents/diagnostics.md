@@ -5994,26 +5994,31 @@ Scheduling (each value computed by one thread with the original function; order 
   the strict set from the pull request that added it, 2026-11-30; `=0` runs the previous path: the scan of every
   row at every round, `smith_waterman_score_only`, as on dev before it; always on, no rule on sizes, threads or
   options; `core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`, `recorded_scan`,
-  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `smith_waterman_redo_window_from`): NCBI's Smith-Waterman
+  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `window_rounds`): NCBI's Smith-Waterman
   round loop (`redo_alignment.c` 1438-1529) scans every row of the window again after each alignment it forbids,
   though a new forbidden range changes only its own rows and, through the columns, the rows after them until the
   columns come back to what they were. In a window of more than one HSP (the loop's own test of whether a round
   can follow, `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every
-  row, which records nothing) the scan keeps, on the thread's scratch, the best cell of every row and the columns
-  after every `ceil(sqrt(rows))`-th row; a scan after the window's first starts at the checkpoint before the first
-  row a range pushed since the last scan holds, stops at the first checkpoint at or after the last such row whose
-  columns equal the recorded ones, and combines the row bests in row order with strict `>` from 0 (NCBI's test,
-  `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed row
+  row, which records nothing) the scan keeps, on the thread's scratch, the best cell of every stretch of rows
+  between checkpoints and the columns after every `ceil(rows / (7 + ceil(16384 / columns)))`-th row (at most
+  `6 + ceil(16384/columns)` checkpoints), each column coded exactly in 4 bytes (S minus the S before it, S minus C;
+  a column whose values do not fit is kept whole); a scan after the window's first starts at the checkpoint
+  before the first row a range pushed since the last scan holds, stops at the first checkpoint after the last
+  such row whose columns equal the recorded ones, and combines the stretch bests in row order with strict `>`
+  from 0 (NCBI's test, `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed row
   and the rows after equal columns keep their values: every score, end and report stays the same (unit tests
   `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of the loop's pushes,
-  overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and columns; against the
+  overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and columns, a few of up
+  to 1,500 rows and 4,000 columns, and windows whose costs keep a column of every checkpoint whole; against the
   scan of every row and, on small windows, NCBI's whole-matrix recurrence; fewer rows computed after the first
-  rounds) and `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP
-  among them); `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a
+  rounds), `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP
+  among them), `checkpoint_rows_bounds_the_record` (the checkpoints and bytes of every window up to 2,000 rows,
+  titin's length) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the 4-byte coding and the
+  comparison with the recorded columns, values at and past the coding's reach, `i32`'s wrap); `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a
   blastp, a blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N rows=R full_rows=F`
-  line shows fewer rows computed by default and every row with `=0`). Memory per window of more than one HSP,
-  freed when its round loop ends: `(rows - 1) / ceil(sqrt(rows)) * columns * 8` bytes of checkpoints (about
-  `sqrt(rows) * columns * 8`) and `rows * 8` bytes of row bests. Time and max RSS against dev: <A/B>.
+  line shows fewer rows computed by default and every row with `=0`). Memory per thread, kept for its next
+  window: at most about `28 * columns + 65,536` bytes for its largest window (34,350 x 34,350: 0.96 MB), 8 bytes
+  more per column kept whole, and 12 bytes per stretch. Time and max RSS against dev: <A/B>.
 - `LOSAT_X_TBNKEEPFEW=1` tblastn (memory; in the strict set from the pull request that added it,
   2026-10-19, with `TBNFRAMEREUSE` (graduated 2026-10-27); `=0` turns it off; `tblastn/search_seed.rs`
   `XSubjectSide::kept_within_threads`, `tblastn/stage_d_pipeline.rs` `x_searched_side_by_side`): a

@@ -996,10 +996,15 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
             cells[extra], "",
             "{row}: no variable or argument of its own"
         );
-        let expected_err = std::fs::read_to_string(frozen.join(format!("{row}.err")))
-            .unwrap()
-            .in_losat_words();
-        assert!(expected_err.contains("Error: (803.7) [blastp] "), "{row}");
+        // The messages hold the titles' own bytes, which are not UTF-8: compared as bytes.
+        let expected_err = temp_support::expected_losat_bytes(
+            std::fs::read(frozen.join(format!("{row}.err"))).unwrap(),
+        );
+        let post = b"Error: (803.7) [blastp] ";
+        assert!(
+            expected_err.windows(post.len()).any(|at| at == post),
+            "{row}"
+        );
         let expected_out = temp_support::expected_losat_bytes(
             std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
         );
@@ -1034,7 +1039,10 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
                 output.stdout == expected_out,
                 "{what}: the bytes of NCBI differ"
             );
-            assert_eq!(stderr, expected_err, "{what}: standard error differs");
+            assert!(
+                output.stderr == expected_err,
+                "{what}: standard error differs: {stderr}"
+            );
         }
         rows += 1;
     }

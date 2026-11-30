@@ -8,6 +8,7 @@
 //! (a query without alignments writes nothing: no unmapped record). The Seq-aligns are those of
 //! `BlastHitList2SeqAlign_OMF`, without `PruneSeqalign` (`algorithm::blastn::seqalign`).
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
@@ -90,7 +91,7 @@ pub(crate) fn add_blastn_sam(
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id,
-                    searched_length: (lengths.searched)(s_idx) as i32,
+                    searched_length: (lengths.searched)(s_idx) as SubjectPos,
                     offset,
                     use_this_seqid: &[],
                 }),
@@ -105,8 +106,8 @@ pub(crate) fn add_blastn_sam(
                     q_offset: hsp.internal_q_offset_0,
                     q_end: hsp.internal_q_end_0,
                     q_left_out: 0,
-                    s_offset: hsp.internal_s_offset_0 as i32,
-                    s_end: hsp.internal_s_end_0 as i32,
+                    s_offset: hsp.internal_s_offset_0 as SubjectPos,
+                    s_end: hsp.internal_s_end_0 as SubjectPos,
                     q_frame: if hsp.query_frame < 0 { -1 } else { 1 },
                     s_frame: 1,
                     score: hsp.raw_score,

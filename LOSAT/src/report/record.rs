@@ -10,6 +10,7 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:126-148
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:96-101
 
+use crate::core::subject_pos::SubjectPos;
 use crate::blastinput::app::{Program, ReportFormat};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
@@ -70,9 +71,10 @@ pub struct HspRecord<'a> {
     /// BLASTX and TBLASTN come mapped, `serial::seqalign::mapped_script`: an end `Ins`), which its
     /// `hsp_percent_coverage` still counts (`MappedScript::query_left_out`); 0 for every other HSP.
     pub q_left_out: i32,
-    /// `subject.offset` and `subject.end` (exclusive), likewise for the subject.
-    pub s_offset: i32,
-    pub s_end: i32,
+    /// `subject.offset` and `subject.end` (exclusive), likewise for the subject: full-subject
+    /// positions ([`SubjectPos`], NCBI's `Int4` widened for subjects of 2^31 letters or more).
+    pub s_offset: SubjectPos,
+    pub s_end: SubjectPos,
     /// `query.frame` and `subject.frame`: 0 for a protein, +1/-1 for a nucleotide strand,
     /// +-1..3 for a translation frame.
     pub q_frame: i8,
@@ -127,11 +129,11 @@ pub struct SubjectRecord<'a> {
     /// `local str "Subject_N"` (`-subject`) or `general { db "BL_ORD_ID", tag id <oid> }`
     /// (`-db`).
     pub id: SeqId<'a>,
-    /// The length of the searched letters (with `-subject_loc`, of the interval).
-    pub searched_length: i32,
+    /// The length of the searched letters (with `-subject_loc`, of the interval; [`SubjectPos`]).
+    pub searched_length: SubjectPos,
     /// The start of the `-subject_loc` interval in the record (0 without one, and always 0
     /// for `-db`), which `s_RemapToSubjectLoc` adds to the subject row.
-    pub offset: i32,
+    pub offset: SubjectPos,
     /// The strings of the Seq-aligns' `use_this_seqid` (`ParsedSubject::use_this_seqid`), empty
     /// when they have none: every search but a `-db` search with a positive list.
     pub use_this_seqid: &'a [Vec<u8>],
@@ -258,12 +260,17 @@ impl<'a> SubjectNames<'a> {
     /// whole and have no subject remap (`CanReturnPartialSequence` is false for CSeqDB,
     /// blast_seqalign.cpp:1630-1645); their length is `database_length` (the caller's, where
     /// a row reads it).
-    pub fn record(&self, index: usize, offset: usize, database_length: i32) -> SubjectRecord<'a> {
+    pub fn record(
+        &self,
+        index: usize,
+        offset: usize,
+        database_length: SubjectPos,
+    ) -> SubjectRecord<'a> {
         match *self {
             SubjectNames::Records(records) => SubjectRecord {
                 id: records[index].seq_id(),
-                searched_length: records[index].seq().len() as i32,
-                offset: offset as i32,
+                searched_length: records[index].seq().len() as SubjectPos,
+                offset: offset as SubjectPos,
                 use_this_seqid: &[],
             },
             SubjectNames::Database {

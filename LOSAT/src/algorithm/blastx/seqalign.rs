@@ -27,6 +27,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:518-531
 
+use crate::core::subject_pos::SubjectPos;
 use std::io::Write;
 
 use anyhow::Result;
@@ -140,7 +141,7 @@ pub(super) fn query_records<'a>(
                     None => SeqId::BlOrdId(reported.oid(list.oid)),
                 },
             },
-            searched_length: i32::try_from(subject.sequence.len())?,
+            searched_length: SubjectPos::try_from(subject.sequence.len())?,
             // `-subject_loc` (a `-db` subject is never cut).
             offset: i32::try_from(subject.placement().offset)?,
             use_this_seqid: crate::report::db_subject::use_this_seqid(parsed),
@@ -156,7 +157,7 @@ pub(super) fn query_records<'a>(
                 q_offset: hsp.hsp.q_start,
                 q_end: hsp.hsp.q_end,
                 q_left_out: i32::try_from(hsp.query_left_out)?,
-                s_offset: hsp.hsp.s_start,
+                s_offset: SubjectPos::from(hsp.hsp.s_start),
                 s_end,
                 q_frame: hsp.hsp.frame,
                 s_frame: 0,

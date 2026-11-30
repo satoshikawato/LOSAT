@@ -22,6 +22,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::{Context, Result};
 
 use super::stage_d_results::KappaResultHitList;
@@ -122,7 +123,7 @@ pub(super) fn query_records_of<'a>(
                 (None, Some(db_oid)) => SeqId::BlOrdId(db_oid),
                 (None, None) => SeqId::Local(&subject_records[s_idx].local_id),
             },
-            searched_length: i32::try_from(subject_letters.length(s_idx))?,
+            searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
             // A database's sequences have no subject remap (`RunRecord::remaps_subjects`).
             offset: i32::try_from(ranges.subjects.offset(s_idx))?,
             use_this_seqid: crate::report::db_subject::use_this_seqid(shown.parsed_subject(s_idx)),
@@ -150,8 +151,8 @@ pub(super) fn query_records_of<'a>(
                 q_offset: hsp.q_start,
                 q_end: hsp.q_end,
                 q_left_out,
-                s_offset: hsp.s_start,
-                s_end: hsp.s_end,
+                s_offset: SubjectPos::from(hsp.s_start),
+                s_end: SubjectPos::from(hsp.s_end),
                 q_frame: 0,
                 s_frame: hsp.frame,
                 score: hsp.score,

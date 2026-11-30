@@ -17,6 +17,7 @@
 //! Std-segs change a row's strand has no record (the conversion throws; `SamDocument::query` counts
 //! it), and a record has no score tags (the Seq-align holds no scores).
 
+use crate::core::subject_pos::SubjectPos;
 use std::collections::HashSet;
 use std::io::{self, Write};
 
@@ -96,8 +97,9 @@ pub struct SamSequence<'a> {
     pub key: u64,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
-    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched).
-    pub length: i32,
+    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched;
+    /// [`SubjectPos`]: NCBI's `TSeqPos`, widened for subjects of 2^32 letters or more).
+    pub length: SubjectPos,
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -354,7 +356,7 @@ impl SamDocument {
         self.sq.extend_from_slice(b"@SQ\tSN:");
         self.sq.extend_from_slice(name);
         self.sq.extend_from_slice(b"\tLN:");
-        push_int(&mut self.sq, i64::from(reference.length));
+        push_int(&mut self.sq, reference.length);
         self.sq.push(b'\n');
     }
 
@@ -408,12 +410,12 @@ impl SamDocument {
         let starts = segments.starts();
         let lens = segments.lens();
         let strands = segments.strands();
-        let offsets = [query_record.offset, subject_record.offset];
+        let offsets = [SubjectPos::from(query_record.offset), subject_record.offset];
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:910-917
         // `CDense_diag::OffsetRow` adds the range offset unconditionally (unsigned `TSeqPos`),
         // whereas `CDense_seg::OffsetRow` only shifts starts >= 0.
-        let start_of = |seg: usize, row: usize| -> i32 {
+        let start_of = |seg: usize, row: usize| -> SubjectPos {
             let start = starts[2 * seg + row];
             if !run.gapped || start >= 0 {
                 start.wrapping_add(offsets[row])
@@ -464,14 +466,14 @@ impl SamDocument {
                 continue;
             };
             if ref_seq {
-                let (from, to) = (i64::from(ref_start), i64::from(ref_start) + len);
+                let (from, to) = (ref_start, ref_start + len);
                 ref_range = Some(match ref_range {
                     Some((r_from, r_to)) => (r_from.min(from), r_to.max(to)),
                     None => (from, to),
                 });
             }
             if tgt_seq {
-                let (from, to) = (i64::from(tgt_start), i64::from(tgt_start) + len);
+                let (from, to) = (tgt_start, tgt_start + len);
                 tgt_range = Some(match tgt_range {
                     Some((t_from, t_to)) => (t_from.min(from), t_to.max(to)),
                     None => (from, to),
@@ -499,7 +501,7 @@ impl SamDocument {
         } else {
             (subject, query)
         };
-        let target_length = i64::from(target.length);
+        let target_length = target.length;
         let mut clip_front: Option<i64> = None;
         let mut clip_back: Option<i64> = None;
         if tgt_range.0 > 0 {

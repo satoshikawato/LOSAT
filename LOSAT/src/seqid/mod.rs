@@ -21,6 +21,8 @@
 //! - `defline_set`: the definition lines of one sequence, the Seq-align id, the definition
 //!   line of the subject Bioseq and of the shown id, and the joins of the formats that show
 //!   every definition line.
+//! - `family`: the record of a GenBank/EMBL/DDBJ family that handles hold, whose first type the
+//!   search programs print for the ids of the family.
 //! - `id_scope`: the ids of the queries and subjects of one search under `-parse_deflines`.
 //! - `relation`: how two Seq-ids relate (the scope's finding of an id, by the id itself or
 //!   weakly): the one owner of that question.
@@ -33,6 +35,7 @@ pub mod accguide;
 pub(crate) mod asn_text;
 pub mod ber;
 pub mod defline_set;
+pub(crate) mod family;
 pub mod id_scope;
 pub mod label;
 pub(crate) mod mask_handle;

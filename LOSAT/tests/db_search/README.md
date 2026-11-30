@@ -3175,3 +3175,15 @@ nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder th
 `gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
 `db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
 one batch.
+
+Rows `db.pfb.*` (`tests/db_search_manifest/blastp.pfb.tsv`; line RG series D, item pf-batch, 2026-11-30) add `pb2.faa`
+(B2 `gi|7008|ref|XI_000001.1|`, its own letters, whose second line holds A's ids), the database files of `pb2` (the
+same twelve extensions), and the queries `h2.faa` (records `b1_C`, `b2_D`, `b3_A`, `b4_B2`, `b5_A`) and `h2ctl.faa`
+(`b1_C`, `b2_D`, `b3_A`), each record one subject's letters, so that with `BATCH_SIZE=1` and `-max_target_seqs 1` each
+batch's best hit is that subject. `gen.py` writes them too (B2's letters from seed 108); `pb2` was made with
+`makeblastdb -in pb2.faa -dbtype prot -parse_seqids -taxid 9606 -out pb2` of NCBI BLAST+ 2.17.0 (version 5). With
+`-db "…/pa …/pc …/pb2"` the volumes are opened in the order of their names (`pa`, `pb2`, `pc`), so the OIDs are A 0, E 1,
+B2 2, C 3, D 4. NCBI's places give C for A's `gi|7001` at `b3_A`'s prefetch (the offset error again, as above) and B2
+at `b5_A`'s; LOSAT checks each batch with its own prefetch's holder and refuses at `b3_A`
+(`db.pfb.bp.h2.6.reject`, `db.pfb.bp.h2ctl.6.reject`), and with `BLASTDB=tests/seqdb/taxdb/good`, where no lookup
+writes a text, writes NCBI's bytes (`db.pfb.bp.h2.ok.6`).

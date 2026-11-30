@@ -434,46 +434,39 @@ fn write_device(
     landed: &mut u64,
     data: &[u8],
 ) -> std::io::Result<()> {
-    write_pieces(device, landed, [data])
+    write_device2(device, landed, data, &[])
 }
 
-/// Writes `pieces` one after another to `device`, counting the bytes it takes in `landed` (a
-/// write that stops at a file's size limit takes part of the bytes, the next fails). The pieces
-/// left to write go from where they are as one `writev` where the device takes it, a piece left
-/// alone as one `write`: a line of several pieces is one write and no piece is copied for it.
-pub(crate) fn write_pieces<const N: usize>(
+/// Writes `first` and then `second` to `device` (as one `writev` where the device takes it),
+/// counting the bytes it takes in `landed` (a write that stops at a file's size limit takes part
+/// of the bytes, the next fails).
+fn write_device2(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
-    mut pieces: [&[u8]; N],
+    mut first: &[u8],
+    mut second: &[u8],
 ) -> std::io::Result<()> {
-    loop {
-        let mut left = [std::io::IoSlice::new(&[]); N];
-        let mut count = 0;
-        for &piece in &pieces {
-            if !piece.is_empty() {
-                left[count] = std::io::IoSlice::new(piece);
-                count += 1;
-            }
-        }
-        let written = match count {
-            0 => return Ok(()),
-            1 => device.write(&left[0]),
-            _ => device.write_vectored(&left[..count]),
+    while !first.is_empty() || !second.is_empty() {
+        let written = if first.is_empty() {
+            device.write(second)
+        } else if second.is_empty() {
+            device.write(first)
+        } else {
+            device.write_vectored(&[std::io::IoSlice::new(first), std::io::IoSlice::new(second)])
         };
         match written {
             Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-            Ok(mut n) => {
+            Ok(n) => {
                 *landed += n as u64;
-                for piece in &mut pieces {
-                    let taken = n.min(piece.len());
-                    *piece = &piece[taken..];
-                    n -= taken;
-                }
+                let from_first = n.min(first.len());
+                first = &first[from_first..];
+                second = &second[n - from_first..];
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
     }
+    Ok(())
 }
 
 /// NCBI's insertions `pieces` of an object (an object stream's buffer writes) into NCBI's buffer
@@ -852,7 +845,7 @@ impl Core {
             out,
             ..
         } = self;
-        let result = write_pieces(&mut **device, landed, [&held[..*out], extra])
+        let result = write_device2(&mut **device, landed, &held[..*out], extra)
             .and_then(|()| device.flush());
         match result {
             Ok(()) => {
@@ -3008,7 +3001,7 @@ impl StrategyStream {
                     // passes its last block).
                     debug_assert!(kept <= chunk.len());
                     let (out, rest) = chunk.split_at(chunk.len() - kept);
-                    let written = write_pieces(&mut *self.device, &mut landed, [&held[..], out])
+                    let written = write_device2(&mut *self.device, &mut landed, &held, out)
                         .and_then(|()| self.device.flush());
                     held.clear();
                     held.extend_from_slice(rest);

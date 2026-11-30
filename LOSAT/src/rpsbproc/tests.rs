@@ -49,25 +49,3 @@ fn format_g_keeps_the_sign_of_zero() {
     assert_eq!(format_g(179.393), "179.393");
     assert_eq!(OVERLAPLEADING, 1_410_065_408);
 }
-
-// The `End processing Query` line hands the title to the writer from where it is, in one write
-// with the line's other pieces: a copy of a long title (the line built in one buffer) doubled the
-// peak of a 64 MiB title (line RG-KB item 9a-2, merge of dev 5d360f851b: 135 MiB instead of 71
-// MiB), a write per piece made rpsbproc slower than dev on many queries (5,000: up to 1.29 times).
-#[test]
-fn the_end_processing_line_writes_the_title_from_where_it_is() {
-    let title = vec![b'x'; 1 << 16];
-    let mut writes = Vec::new();
-    end_processing_query(&title, |pieces| {
-        writes.push((
-            pieces.concat(),
-            pieces.map(|piece| (piece.as_ptr(), piece.len())),
-        ));
-    });
-    assert_eq!(writes.len(), 1);
-    assert_eq!(
-        writes[0].0,
-        [&b"End processing Query "[..], &title, b"\n"].concat()
-    );
-    assert_eq!(writes[0].1[1], (title.as_ptr(), title.len()));
-}

@@ -1140,28 +1140,35 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
 }
 
 /// Line RG item X7-2b (decision XT-X7-2g): a sequence whose id the one query of the span holds
-/// weakly is noted with that query's Bioseq, as one found by its own id; several stay refused.
+/// weakly (`gb|AAQ00001|` finds the query `gb|AAQ00001.1|`, `relation::weak_keys`) is noted with
+/// that query's Bioseq, as one found by its own id; several stay refused.
 #[test]
 fn a_query_found_weakly_is_noted() {
-    let held = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
-    let weak = crate::seqid::relation::ReportedKeys {
-        weak: keys("gb|AAQ00001.1|").own,
-        ..Default::default()
-    };
-    let mut seen = FoundShown::default();
-    assert_eq!(
+    let reported = believed("gb|AAQ00001|").ids[0].clone();
+    let weak = crate::seqid::relation::ReportedKeys::of(&reported, None);
+    let note = |held: &[(BelievedIds, &'static [u8], usize)], seen: &mut FoundShown| {
         seen.note(
             0,
             1,
             &weak,
             0..usize::MAX,
             0..usize::MAX,
-            records(&held),
-            true
-        ),
-        Ok(())
-    );
+            records(held),
+            true,
+        )
+    };
+    let one = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
+    let mut seen = FoundShown::default();
+    assert_eq!(note(&one, &mut seen), Ok(()));
     assert_eq!(seen.of(0, 1).unwrap().length(), 10);
+    // Two versions of the accession: the scope's answer is not determined, LOSAT refuses.
+    let two = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb|AAQ00001.2|"), &b"two"[..], 12),
+    ];
+    let mut seen = FoundShown::default();
+    assert_eq!(note(&two, &mut seen), Err(NotNoted::NoHolder));
+    assert!(seen.of(0, 1).is_none());
 }
 
 /// The writers of line RG item X7-2b: BLASTP's tables, organism report and Seq-annots write a

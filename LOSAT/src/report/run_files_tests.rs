@@ -345,9 +345,12 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("run.log ", "run.log"),
         (" logs/run.log", "logs/run.log"),
         ("/proc/self/cwd/run.log", "run.log"),
-        // `..` after a link of procfs to its entries (`/proc/self/net`, a folder of the run's
-        // process): its folder is the run's process for the system and for NCBI's opened name.
-        ("/proc/self/net/../../../home/me/run.log", "/home/me/run.log"),
+        // `..` after a folder of the run's process (`/proc/self/net`): the system's check of the
+        // folder and NCBI's opened name, its `..` taken from the words, find one directory.
+        (
+            "/proc/self/net/../../../home/me/run.log",
+            "/home/me/run.log",
+        ),
         ("/proc/self/root/tmp/run.log", "/proc/self/root/tmp/run.log"),
         ("/home/me/run.log", "/home/me/run.log"),
         ("/home/me/logs/run.log", "/home/me/logs/run.log"),

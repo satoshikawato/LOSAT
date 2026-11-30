@@ -309,6 +309,7 @@ These inputs are refused where NCBI BLAST+ 2.17.0 crashes, writes outside its al
 - A database date that NCBI does not read for `-metadata`, an empty index file of `-list` with `%t`, and damaged column files are refused. NCBI crashes or prints a path.
 - A database whose volume of an alias has masks but not the algorithm is refused.
 - `%m` digits that overflow NCBI's `int` are refused.
+- The FASTA output of a nucleotide (also `%f` and `-range`) is refused where an ambiguity entry of the sequence reaches past the sequence's letters. NCBI rebuilds the whole sequence for FASTA and writes such an entry outside its buffer; `%s` and `%h` rebuild only the letters they write, and are written as NCBI writes them. The same entry is refused by `blastdbcheck`, and by `windowmasker`, `dustmasker` and `makembindex` with a database input.
 - LOSAT stops with an error where NCBI crashes or writes uninitialised values. Details are in [the decision record on blastdbcmd output that NCBI gets wrong](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
 
 ## dustmasker

@@ -2246,20 +2246,24 @@ impl<'r> PrefetchLookups<'r> {
     /// `LookupTexts::differ`; on a database with a taxonomy cache collision
     /// ([`TaxdbRun::cache_collision`]) a load that looks up a taxid of the offset error's slot (it
     /// clears the offset error's taxid from there, so a later lookup of that taxid in its volume
-    /// writes the error again; review 2 of RG-D bp-taxgate, R2-H1); and NCBI's load of the other
-    /// sequence faults ([`PrefetchLookups::load_faults`]; review 2 of line DBID item pcnc, N1).
+    /// writes the error again; review 2 of RG-D bp-taxgate, R2-H1); and the load of `own` or NCBI's
+    /// load of the other sequence faults ([`PrefetchLookups::load_faults`]; review 2 of line DBID
+    /// item pcnc, N1; review 3, N-c: where only LOSAT's load faults, the refusal names the
+    /// taxonomy database's texts and not the crash of [`TaxdbRun::volume_load`]; NCBI's load of
+    /// the other sequence is then answered, and LOSAT does not reach its bytes).
     fn apart(self, db: &SeqDb, texts: LookupTexts, own: &[i32], other: &[i32]) -> bool {
         let slot = |taxids: &[i32]| taxids.iter().any(|&taxid| texts.takes_error_slot(taxid));
         texts.differ(own, other)
             || (self.run.cache_collision(db).is_some() && (slot(own) || slot(other)))
             || self.load_faults(db, other)
+            || self.load_faults(db, own)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-300
     // (cited at `TaxDb::lookup`: a lookup that reads a record of an empty `taxdb.btd`, mapped as
     // a null pointer, faults)
-    /// Whether NCBI's load of a sequence that looks up the positive taxids `taxids` in its volume
-    /// faults: the taxonomy database of `db` maps `taxdb.btd` as a null pointer
+    /// Whether a load (NCBI's, and LOSAT's: [`TaxdbRun::volume_load`] fails alike) of a sequence
+    /// that looks up the positive taxids `taxids` in its volume faults: the taxonomy database of `db` maps `taxdb.btd` as a null pointer
     /// (`TaxDb::maps_null`) and the lookup of one of them reads a record (`TaxDb::lookup`'s `Err`,
     /// as the taxid alone decides). Such a lookup never stores its taxid in the volume's cache, so
     /// the load asks it whatever the run looked up before; LOSAT's own load of it fails

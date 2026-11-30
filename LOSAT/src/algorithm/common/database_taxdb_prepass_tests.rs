@@ -5384,6 +5384,41 @@ fn a_holder_whose_lookup_faults_on_an_empty_btd_differs() {
         assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
         assert!(lookups.differ(&db, texts, [(0, &[777]), (1, &[100000, 9606])]));
         assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[100000])]));
+        // Review 3, N-c: LOSAT's own load that looks up 9606 faults as well (its refusal names
+        // the texts, not the crash of the volume's load).
+        assert!(lookups.differ(&db, texts, [(0, &[9606]), (0, &[777])]));
+    }
+}
+
+#[test]
+fn a_holder_whose_lookup_reads_no_record_of_an_empty_btd_is_answered() {
+    // Line DBID item pcnc, review 3, N-d: on an empty `taxdb.btd` (mapped as a null pointer) a
+    // lookup that reads no record does not fault, so NCBI answers and no check refuses. Here
+    // `taxdb.bti` of `offsets_equal` (10090 has the offset of 9606, whose record is empty, and
+    // 99990 is the last entry, whose size is the offset error: no read) with a `taxdb.btd`
+    // of no byte; 10090 keeps a record of positive size (a read: a fault).
+    let cwd = empty_cwd("empty_record_cwd");
+    let dir = TempDir::unique("empty_record_taxdb");
+    std::fs::copy(
+        variant("offsets_equal").join("taxdb.bti"),
+        dir.join("taxdb.bti"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("taxdb.btd"), b"").unwrap();
+    let db = db_search("ids/pdup_ab", Some(&dir), &cwd);
+    let run = TaxdbRun::default();
+    let texts = LookupTexts::of(&db);
+    assert!(!texts.unknown && run.prefetch_texts(&db).maps_null);
+    assert!(run.cache_collision(&db).is_none());
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(!lookups.load_faults(&db, &[9606]));
+        assert!(!lookups.load_faults(&db, &[99990]));
+        assert!(!lookups.load_faults(&db, &[777, 9606, 99990]));
+        assert!(lookups.load_faults(&db, &[10090]));
+        assert!(lookups.load_faults(&db, &[9606, 10090]));
+        assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
+        assert!(!lookups.differ(&db, texts, [(0, &[99990]), (1, &[99990])]));
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[10090])]));
     }
 }
 

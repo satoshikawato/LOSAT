@@ -1269,7 +1269,8 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
 /// again and reports alone. In PSIBLAST and DELTABLAST each round of a query is one search of that
 /// query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0; DELTABLAST's round 1 of a batch
-/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does), and
+/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does; PSIBLAST's round 1 of a FASTA
+/// query is the BLASTP redo of its batch of one query, psiblast_app.cpp:468), and
 /// `psi_round` writes the error after the reports of the queries and rounds before (DELTABLAST:
 /// of the query batches and rounds before, `search_delta_batch`): NCBI's application saves the
 /// round's PSSM (`-save_each_pssm`) before the round's search, and the exception of that search

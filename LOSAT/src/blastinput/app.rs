@@ -82,7 +82,7 @@ pub(crate) fn hsp_filtering_error(
 /// NCBI's engine error of a traceback that fails (`engine_error`): the traceback's own setup of a
 /// split batch whose chunks found nothing (`blastn::query_split::UnmetChecks`), a failed
 /// Smith-Waterman redo of a batch (`sw_batch_failed_error`). The one text of BLASTN's, BLASTP's,
-/// psiblast's and TBLASTN's error there.
+/// BLASTX's, PSIBLAST's, DELTABLAST's and TBLASTN's error there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-252
 pub const TRACEBACK_FAILED: &str = "Traceback failed";

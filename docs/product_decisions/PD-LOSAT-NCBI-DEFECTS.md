@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.141
+- Version: 1.142
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1176,12 +1176,21 @@
   then 1.138 at the merge of dev ffbb688c88 that brought line RG item d18once's 1.137,
   then 1.139 at the merge of dev c31d13f24a that brought line RG item O-2's 1.138,
   then 1.140 at the merge of dev 9d5b0bacdd that brought line RG-D2 item i64's 1.139);
-  1.141 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
+  1.141 2026-11-30 (rule 2's refusal of a sequence found by a generated id, line RG item X7-1r: psiblast's one round of
+  `-save_pssm_after_last_round` refuses after the found query's report and the saved PSSMs of the queries before it; BLASTP
+  and TBLASTN write the refused batch's prefetch texts before the refusal, NCBI's, where they wrote none; a batch's prefetch
+  leaves out the load of a sequence only where the load writes a text, a query of the batch's scope has the sequence's
+  own key (`seqid::defline_set::scope_keys`) and its lookup neither stops the batch nor throws on that id; for a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence; a sequence that a query's id matches
+  only weakly keeps its load; no new exception; line RG decisions X-x71r-1 to X-x71r-4 and X-x71r-6 to X-x71r-9,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.140 at the
+  merge of dev 03a1144626; first 1.139, then 1.140);
+  1.142 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
   gapped start whose window passes the PSSM's last row, also in PSIBLAST's and DELTABLAST's PSSM
   searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes (with
   `-query_loc` in rounds 2 and later, past the record's rows, not the range's); one check,
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
-  Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.139 (line RG-D2) at the merge of dev 9d5b0bacdd; first 1.138, then 1.139, then 1.141 at the merge of dev 47f88b8337 that brought line RG item X-evalue-nan's 1.140)
+  Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1327,7 +1336,7 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    subject side), and BLASTP's `db.j2a.bp.past.6` (the round-2 audit's case R2A2-2, on which NCBI
    crashed natively in the audit), frozen from NCBI under valgrind (except `db.x2f.bx.page.6`) where NCBI reads past its
    buffers. Not covered, and still refused: with TBLASTN `-in_pssm` (and in PSIBLAST's and
-   DELTABLAST's PSSM searches, version 1.141), a window past the PSSM's last
+   DELTABLAST's PSSM searches, version 1.142), a window past the PSSM's last
    position (`pssm->data` holds one row per position and no sentinel row: the read is past a
    matrix, not past a sequence; with PSIBLAST's `-query_loc` the positions are the record's, not
    the range's), and a gapped start that a PSSM whose '-' column scores above
@@ -3448,7 +3457,7 @@ file would differ, and NCBI's programs still could not open the database).
 
   PSIBLAST (every search of a PSSM: rounds 2 and later of a FASTA query, `-in_pssm`, `-in_msa`,
   with `-subject` and `-db`) and DELTABLAST (every round) refuse the first of these starts too, with
-  the same check and words (version 1.141, line PS item PSP1, Owner-delegated): their one-hit HSP
+  the same check and words (version 1.142, line PS item PSP1, Owner-delegated): their one-hit HSP
   of negative length reaches the same `BlastGetStartForGappedAlignment` with the query's PSSM,
   whose matrix holds one row per column of the PSSM (`blast_stat.c:805-814`,
   `blast_psi_priv.c:65-85`). With PSIBLAST's `-query_loc`, rounds 2 and later search round 1's
@@ -5977,7 +5986,20 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
   review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
   after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
-  reports, psiblast's one-round `-save_pssm_after_last_round` at its batch).
+  reports, psiblast's after the found query's report and the saved PSSMs of the queries before it,
+  version 1.141, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). BLASTP and TBLASTN write
+  the refused batch's prefetch texts before the refusal, as NCBI's (version 1.141: rows
+  `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
+  leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
+  loads write the taxonomy database's texts, or a header with a UTF8String), a query of the
+  batch's scope has the sequence's own key (`seqid::defline_set::scope_keys`, which keys a text
+  Seq-id by its accession and version in any alternative and case, or by its name alone where it
+  has no accession), and its lookup neither stops the batch nor throws on that id. For a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence (row
+  `db.x7.bp.tax.badmagic.reject`, `tests/taxonomy_read_order.rs`); the key of a name-only text
+  Seq-id holds neither its alternative nor its release (line RG item X7-1w). A sequence that a
+  query's id matches only weakly keeps its load; with `-parse_deflines`, LOSAT refuses such a
+  sequence that a report shows before the batch's prefetch (a generated id matches none weakly).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with

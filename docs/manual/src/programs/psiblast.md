@@ -83,7 +83,7 @@ A pattern search runs one round (`-num_iterations 1`, the default). With a matri
 | `-phi_pattern FILE` | | Search for a pattern (PROSITE syntax) found in the query (PHI-BLAST) |
 | `-max_target_seqs N` | 500 | Number of subject sequences to keep |
 | `-seg yes\|no\|"W L H"` | no | Filter low-complexity regions of the query |
-| `-num_threads N` | 1 | Number of threads; the output is the same at every value |
+| `-num_threads N` | 1 | Number of threads; the output is the same at every value, except for some database errors (an empty database, an alias range or list that selects no sequence, conflicting membership bits, a volume that cannot be read), where the message can depend on the thread count (see [What LOSAT refuses](../refusals.md#psiblast)) |
 | `-outfmt FORMAT` | 0 | Output format |
 | `-out FILE` | standard output | Output file |
 

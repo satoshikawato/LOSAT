@@ -7574,10 +7574,7 @@ fn database_search_error(
     intro: BlastnIntro,
     shown: &ShownSubjects,
 ) -> anyhow::Error {
-    let error = match error.downcast::<database::PreliminaryReadError>() {
-        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
-        Err(error) => error,
-    };
+    let error = crate::algorithm::common::database::batch_read_error(error);
     if !error.is::<crate::cli::NativeError>() {
         return error;
     }

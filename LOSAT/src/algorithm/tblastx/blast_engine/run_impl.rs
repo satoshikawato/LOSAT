@@ -3764,7 +3764,8 @@ fn refuse_tblastx_qseq_past_seen_query_len(
 /// (`XReadFailure`, with the error that the check gives for the same read). NCBI's read error is
 /// an engine error; LOSAT's refusal (a truncated sequence file, unreadable ambiguity data) is its
 /// own. Both come where NCBI's read error of the batch comes, after the reports of the batches
-/// before and the batch's reader messages (line RG series D, D-SO-5).
+/// before and the batch's reader messages (line RG series D, D-SO-5; `database::batch_read_error`,
+/// as TBLASTN's).
 fn unreadable_batch_error(
     error: anyhow::Error,
     stores_error: &mut Option<anyhow::Error>,
@@ -3775,10 +3776,7 @@ fn unreadable_batch_error(
             .take()
             .expect("unreadable subjects keep their read error"),
     };
-    match error.downcast::<crate::algorithm::common::database::PreliminaryReadError>() {
-        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
-        Err(refusal) => refusal,
-    }
+    crate::algorithm::common::database::batch_read_error(error)
 }
 
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5

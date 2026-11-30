@@ -1394,7 +1394,7 @@ pub(super) fn reported_subjects(
     // The holders whose records the writers write for subjects (`shared::ShownHolders`), with
     // the reports as line RG item X7 sorts them.
     let found_formats =
-        super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
+        super::stage_e_report::found_formats(reading.formats.iter().map(|format| format.outfmt));
     let writers = super::stage_e_report::found_writers(&found_formats);
     let holders = shared::ShownHolders::new(
         &database.db,

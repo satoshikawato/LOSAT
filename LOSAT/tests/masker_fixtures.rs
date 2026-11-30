@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 26] = [
+const REFUSED_ROWS: [RefusedRow; 27] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -696,6 +696,17 @@ const REFUSED_ROWS: [RefusedRow; 26] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
+    },
+    // A Std-seg Seq-align that CreateDensegFromStdseg rejects, read past the description table
+    // (-num_descriptions 0): NCBI's alignment display stops at it after the query's lines; LOSAT
+    // stops so only where the description table reads it (rows pw0_mix_n_tx and on).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_mix_n_tx_nodesc",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Inconsistent strands!",
+        losat_err: "past the Seq-aligns of the description table",
     },
     // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
     // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row

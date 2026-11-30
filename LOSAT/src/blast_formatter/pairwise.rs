@@ -299,12 +299,18 @@ pub(super) fn print_object(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1517-1530
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4278
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-        // The description table (no sort) converts each Std-seg Seq-align of its first
-        // `-num_descriptions` hits to a Dense-seg (the alignment length of the hit's line) when
-        // the Seq-id of the next hit's first Seq-align is read, or after the query's last: the
-        // error of the hit's first conversion that throws, which ends the report after the
-        // query's preamble (`stopped`).
-        let mut unconverted: Option<anyhow::Error> = None;
+        // The description table converts each Std-seg Seq-align of its first
+        // `-num_descriptions` hits to a Dense-seg (the alignment length of the hit's line);
+        // without a sort when the Seq-id of the next hit's first Seq-align is read, or after
+        // the query's last: the error of the hit's first conversion that throws ends the report
+        // after the query's preamble (`stopped`). Under `-sorthits` or `-sorthsps` the table
+        // reads the hits in the sorted order: a conversion that throws ends the report there
+        // where the table reads every hit and every conversion that throws throws the same
+        // error (`sorted_unconverted`), and is refused otherwise. A conversion past the table is
+        // the alignment display's (`validate_object_hits`).
+        let mut unconverted: Option<Stop> = None;
+        let mut sorted_unconverted: Option<Stop> = None;
+        let mut sorted_mixed = false;
         for align in all {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -313,7 +319,7 @@ pub(super) fn print_object(
                 sort.sorts() || runs_before.saturating_sub(1) < formatting.counts.num_descriptions;
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
-                Err(_) if unconverted.is_some() => {
+                Err(_) if unconverted.is_some() || sorted_unconverted.is_some() => {
                     return Err(refused(
                         "a Seq-align whose query Seq-id does not read after a Seq-align that \
                          NCBI BLAST+ cannot convert to a Dense-seg",
@@ -340,8 +346,8 @@ pub(super) fn print_object(
             let same_hit =
                 matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
             if !same_hit {
-                if let Some(error) = unconverted.take() {
-                    stopped = Some((q, error));
+                if let Some(stop) = unconverted.take() {
+                    stopped = Some((q, super::archive::stop_error(stop)));
                     break 'queries;
                 }
             }
@@ -361,23 +367,31 @@ pub(super) fn print_object(
                 }
             };
             previous = Some((id, source));
-            if unconverted.is_none()
-                && !sort.sorts()
-                && s_idx < formatting.counts.num_descriptions
-                && align.variant() == "std"
-            {
+            let table_reads = sort.sorts() || s_idx < formatting.counts.num_descriptions;
+            if unconverted.is_none() && table_reads && align.variant() == "std" {
                 match align.dense_seg(translated == Some(Translated::Tblastx)) {
                     Ok(_) => {}
-                    Err(ReadStop::Stop(stop)) => {
-                        unconverted = Some(super::archive::stop_error(stop));
-                    }
+                    Err(ReadStop::Stop(stop)) if sort.sorts() => match &sorted_unconverted {
+                        Some(first) => sorted_mixed |= *first != stop,
+                        None => sorted_unconverted = Some(stop),
+                    },
+                    Err(ReadStop::Stop(stop)) => unconverted = Some(stop),
                     Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
                 }
             }
             aligns.push((align, s_idx as u32));
         }
-        if let Some(error) = unconverted {
-            stopped = Some((q, error));
+        if let Some(stop) = sorted_unconverted {
+            if sorted_mixed || runs.len() > formatting.counts.num_descriptions {
+                return Err(refused(
+                    "under -sorthits or -sorthsps, Std-seg Seq-aligns that NCBI BLAST+ cannot \
+                     convert to a Dense-seg, whose sorted order decides the error",
+                ));
+            }
+            unconverted = Some(stop);
+        }
+        if let Some(stop) = unconverted {
+            stopped = Some((q, super::archive::stop_error(stop)));
             break 'queries;
         }
         planned.push(PlannedQuery { aligns, runs });
@@ -1275,9 +1289,21 @@ fn validate_object_hits<'r>(
         for (align, s_idx) in &pq.aligns {
             let source_at = pq.runs[*s_idx as usize] as usize;
             let source = &sources[source_at];
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1830
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2001-2009
+            // A Std-seg conversion that throws here is past the description table
+            // (`print_object`'s plan stops at those the table reads): the alignment display's.
             let ds = align
                 .dense_seg(translated == Some(Translated::Tblastx))
-                .map_err(read_stop)?;
+                .map_err(|stop| match stop {
+                    ReadStop::Stop(Stop::Exception(_)) if align.variant() == "std" => refused(
+                        "a Std-seg Seq-align that NCBI BLAST+ cannot convert to a Dense-seg past \
+                         the Seq-aligns of the description table, which NCBI BLAST+'s alignment \
+                         display reads",
+                    ),
+                    other => read_stop(other),
+                })?;
             let range = row_extent(&ds, 1);
             check_read((0, q))?;
             match *source {
@@ -2148,18 +2174,21 @@ fn hsp_core<'s>(
         ));
     }
     let minus = ds.strands.contains(&Strand::Minus);
-    // A translated program's rows: the widths of its search, a minus strand on a translated row
-    // alone (a frame of the minus strand).
-    let rows_written = match translated {
-        Some(program) => {
-            ds.widths == program.widths()
-                && (0..2).all(|row| ds.strands[row] != Strand::Minus || ds.widths[row] == 3)
-        }
+    // A translated program's rows have the widths of its search.
+    if translated.is_some_and(|program| ds.widths != program.widths()) {
+        return Err(ReadStop::Unsupported(
+            "a Seq-align whose rows are not of the widths of the search's program, which BLAST \
+             does not write",
+        ));
+    }
+    // A minus strand on a translated row alone (a frame of the minus strand).
+    let strands_written = match translated {
+        Some(_) => (0..2).all(|row| ds.strands[row] != Strand::Minus || ds.widths[row] == 3),
         None => ds.strands != [Strand::Minus, Strand::Minus] && (!minus || nucleotide),
     };
-    if !rows_written {
+    if !strands_written {
         return Err(ReadStop::Unsupported(
-            "a Seq-align whose strands or rows BLAST does not write",
+            "a Seq-align whose strands BLAST does not write",
         ));
     }
     let raw_score = i32::try_from(scores.score)

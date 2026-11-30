@@ -23,7 +23,9 @@
 // 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store for the run (kept-store.ts),
 // a buffer that `open` makes for the run's files and that each thread of the run gets with them (line NP WW4m,
 // 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them read,
-// so that the blocks are read ahead as one stream; the store goes with the run. The Node hosts of LOSAT's tests give the engine the same
+// so that the blocks are read ahead as one stream. The store is made at `open`, given to each thread with its start (`take`)
+// and freed with the run; the bytes that the store holds go straight into the caller's destination (the guest's vectors,
+// `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests give the engine the same
 // view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
@@ -333,8 +335,9 @@ export class RunDirectory {
   }
 
   /**
-   * The run's store of the bytes that its reads keep (kept-store.ts), which a thread of the run takes with the run's files
-   * (`take`); none while the directory has no files.
+   * The run's store of the bytes that its reads keep (kept-store.ts): made by `open` of the Engine worker's directory
+   * for the run's files, handed with them to each thread of the run (`take`), which reads and keeps in the same buffer, and
+   * freed with the run (`open([])` or the next run's `open` drops it with the files). None while the directory has no files.
    */
   get kept(): ArrayBuffer | SharedArrayBuffer | undefined {
     return this.storeBuffer;
@@ -488,9 +491,10 @@ export class RunDirectory {
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order
    * (FIRST_AHEAD_BYTES, then twice what the piece it goes on from took, at most AHEAD_BYTES), so that each place of a file,
    * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes only its own bytes.
-   * A file's number in the store is its number in the run's list, the same on every thread. The kept bytes are the
-   * Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`), and a cut file
-   * reads none of them past its size.
+   * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
+   * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
+   * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),
+   * and a cut file reads none of them past its size.
    */
   private readBase(node: FileNode, start: number, end: number, put: PiecePut): void {
     const read = this.read;
@@ -508,7 +512,8 @@ export class RunDirectory {
 
   /**
    * Puts `length` bytes of `node` from `start` (within its size) with `put`: its chunks, the user's bytes below them, zeros
-   * in a hole. A file that the run did not write puts the user's bytes straight from where they are (`readBase`).
+   * in a hole. A file that the run did not write puts the user's bytes straight from where they are (`readBase`: from
+   * the run's store where they are kept, else from the Blob), with no buffer of the whole read in between.
    */
   private readNode(node: FileNode, start: number, length: number, put: PiecePut): void {
     const end = start + length;
@@ -689,7 +694,8 @@ export class RunDirectory {
     };
     /**
      * Reads up to the length of the vectors of `iovs` from `node` at `offset` into them; returns the count. The bytes go
-     * straight into the vectors, in order (a vector may take a part of what `readNode` puts, or several parts).
+     * straight into the vectors, in order (a vector may take a part of what `readNode` puts, or several parts, and a
+     * vector 0 long takes none): a hit of the run's store is copied once, from the store into the guest's memory.
      */
     const readInto = (node: FileNode, iovs: number, count: number, offset: bigint): number => {
       const size = BigInt(node.size);

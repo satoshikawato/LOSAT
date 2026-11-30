@@ -176,8 +176,9 @@ a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
 workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
 about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-run keeps the last 8 MiB that its reads took, as an OS cache keeps them, in one store that every thread of
-a threaded search shares: bytes read again, by any thread, come from there, and each place of a file that
+run keeps the last 8 MiB that its reads took (at most 64 pieces, counted by the exact bytes of the pieces), as an
+OS cache keeps them, in one store that the run makes when it opens its files and that every thread of a threaded
+search shares, and that is freed with the run: bytes read again, by any thread, come from there, and each place of a file that
 is read in order (a database's index is read in two places in turn; the blocks of a database that the
 threads take in turn) is read ahead from where its last read ended. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 

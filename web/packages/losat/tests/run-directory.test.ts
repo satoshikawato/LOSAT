@@ -573,7 +573,6 @@ describe("the run's working directory", () => {
   });
 });
 
-/** The files that a run left, by name, with their bytes (`takeWritten`, each piece at most a chunk). */
 describe("the bytes that a run's reads keep: one store for the run, which its threads share (line NP WW4m)", () => {
   /** fd_pread of `length` bytes at `offset` through `g`, checked against `bytes`. */
   function preadChecked(g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array, offset: number, length: number) {
@@ -583,6 +582,36 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const count = Math.min(length, Math.max(0, bytes.length - offset));
     expect(g.view().getUint32(2048, true)).toBe(count);
     expect(Buffer.from(new Uint8Array(g.view().buffer, 4096, count)).equals(Buffer.from(bytes.subarray(offset, offset + length)))).toBe(true);
+  }
+
+  /**
+   * fd_pread (`at` a number) or fd_read (`at` undefined: from the descriptor's position) of the vectors of `lengths`
+   * bytes (a vector may be 0 long), each in a place of its own in the guest's memory that was filled with 0xEE; checks the
+   * count and, vector by vector and byte by byte, that each holds the file's bytes that belong to it, and that what a
+   * vector did not take is as it was. `bytes` are the file's bytes, `from` where the read begins in the file.
+   */
+  function readvChecked(g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array, from: number, lengths: number[], at?: number) {
+    const memory = new Uint8Array(g.view().buffer);
+    memory.fill(0xee, 8192);
+    const place = (i: number) => 8192 + i * 16384;
+    lengths.forEach((length, i) => {
+      g.view().setUint32(3072 + 8 * i, place(i), true);
+      g.view().setUint32(3076 + 8 * i, length, true);
+    });
+    const errno = at === undefined
+      ? g.wasi.fd_read!(fd, 3072, lengths.length, 2048)
+      : g.wasi.fd_pread!(fd, 3072, lengths.length, BigInt(at), 2048);
+    expect(errno).toBe(ERRNO.SUCCESS);
+    const count = Math.min(lengths.reduce((sum, length) => sum + length, 0), Math.max(0, bytes.length - from));
+    expect(g.view().getUint32(2048, true)).toBe(count);
+    let done = 0;
+    lengths.forEach((length, i) => {
+      const taken = Math.min(length, count - done);
+      const vector = memory.subarray(place(i), place(i) + length);
+      expect(Buffer.from(vector.subarray(0, taken)).equals(Buffer.from(bytes.subarray(from + done, from + done + taken)))).toBe(true);
+      expect(vector.subarray(taken).every((byte) => byte === 0xee)).toBe(true);
+      done += taken;
+    });
   }
 
   /** The Engine worker's directory and a thread worker's on one table, each with its own reads of the Blobs. */
@@ -648,6 +677,51 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(directory.keptBytes).toBe(50);
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
     expect(reader.reads.length).toBe(3);
+  });
+
+  it('reads into several vectors, one of them 0 long, byte by byte as the file has them, from bytes read and from bytes kept', () => {
+    const bytes = new Uint8Array(300_000).map((_, k) => (k * 7 + (k >> 8)) % 251);
+    const { directory, reader } = binaryDirectoryOf({ f: bytes });
+    const g = guest(directory, 3);
+    const { fd } = g.open('f');
+    // From the file's start in order (fd_read): 0-long vectors first, between and last.
+    readvChecked(g, fd, bytes, 0, [0, 10, 0, 20, 0]);
+    expect(reader.reads).toEqual([[0, 65536]]);
+    readvChecked(g, fd, bytes, 30, [0, 0, 5]);
+    readvChecked(g, fd, bytes, 35, [7, 0, 0, 9]);
+    expect(reader.reads).toEqual([[0, 65536]]);
+    // fd_pread of bytes that are kept, with a 0-long vector first and last.
+    readvChecked(g, fd, bytes, 100, [0, 300, 0], 100);
+    expect(reader.reads).toEqual([[0, 65536]]);
+    // Nothing but 0-long vectors: no bytes, no read.
+    readvChecked(g, fd, bytes, 51, [0, 0]);
+    expect(reader.reads).toEqual([[0, 65536]]);
+  });
+
+  it('reads into three vectors the bytes that lie in two pieces, the first kept by an earlier read', () => {
+    const bytes = new Uint8Array(300_000).map((_, k) => (k * 11 + (k >> 9)) % 249);
+    const { directory, reader } = binaryDirectoryOf({ f: bytes });
+    const g = guest(directory, 3);
+    const { fd } = g.open('f');
+    // The first read keeps a piece: the file's first 64 KiB.
+    readvChecked(g, fd, bytes, 0, [100], 0);
+    expect(reader.reads).toEqual([[0, 65536]]);
+    // A read elsewhere keeps a piece of its own bytes.
+    readvChecked(g, fd, bytes, 250_000, [64, 0, 64], 250_000);
+    expect(reader.reads).toEqual([[0, 65536], [250_000, 250_128]]);
+    // This read begins in the first piece and ends past it: the first piece's end is the 3 vectors' middle one's.
+    reader.reads.length = 0;
+    readvChecked(g, fd, bytes, 65_536 - 150, [100, 150, 300], 65_536 - 150);
+    // Only the bytes past the first piece were read: from where it ended, ahead of the read.
+    expect(reader.reads.length).toBe(1);
+    expect(reader.reads[0]![0]).toBe(65_536);
+    // The two pieces are kept now: the same read, and one that crosses the other way in 4 vectors, take no more.
+    reader.reads.length = 0;
+    readvChecked(g, fd, bytes, 65_536 - 150, [100, 150, 300], 65_536 - 150);
+    readvChecked(g, fd, bytes, 65_536 - 1, [1, 0, 1, 1000], 65_536 - 1);
+    expect(reader.reads).toEqual([]);
+    // A read that ends past the file's end: the vectors that the bytes do not reach are as they were.
+    readvChecked(g, fd, bytes, bytes.length - 150, [100, 100, 100], bytes.length - 150);
   });
 
   it('gives a thread the bytes that another thread of the run read, with no read of its own', () => {
@@ -771,6 +845,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
   });
 });
 
+/** The files that a run left, by name, with their bytes (`takeWritten`, each piece at most a chunk). */
 function writtenOf(directory: RunDirectory): Array<[string, Uint8Array]> {
   return directory.takeWritten().map((file) => {
     const pieces = [...file.pieces()];

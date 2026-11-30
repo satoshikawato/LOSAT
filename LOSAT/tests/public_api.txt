@@ -239,6 +239,7 @@ pub losat::api::HspRecord::length: usize
 pub losat::api::HspRecord::mismatch: i64
 pub losat::api::HspRecord::num_ident: usize
 pub losat::api::HspRecord::num_positives: usize
+pub losat::api::HspRecord::occurrence: core::option::Option<u32>
 pub losat::api::HspRecord::q_end: usize
 pub losat::api::HspRecord::q_idx: usize
 pub losat::api::HspRecord::q_start: usize
@@ -355,6 +356,7 @@ pub fn losat::api::Inputs<'a>::msa(&'a std::path::Path, &'a [losat::api::FastaRe
 pub fn losat::api::Inputs<'a>::msa_database(&'a std::path::Path, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::named(self, &'a str, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::new(&'a [losat::api::FastaRecord], &'a [losat::api::FastaRecord]) -> Self
+pub fn losat::api::Inputs<'a>::phi_pattern(self, &'a [u8]) -> Self
 pub fn losat::api::Inputs<'a>::pssm(&'a std::path::Path, &'a [losat::api::FastaRecord]) -> Self
 pub fn losat::api::Inputs<'a>::pssm_database(&'a std::path::Path, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self

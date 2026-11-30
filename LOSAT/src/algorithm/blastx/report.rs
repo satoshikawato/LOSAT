@@ -844,7 +844,7 @@ fn write_pairwise(
     // (`report::query_bioseq::check`, `native::reported_batch`).
     // The queries' local ids and `-parse_deflines` Seq-ids, for the scopes of the batches
     // (`AnchoredBatchScopes`).
-    let ids: Vec<(
+    let scope_ids: Vec<(
         &str,
         Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     )> = queries
@@ -859,7 +859,8 @@ fn write_pairwise(
     };
     if !records_parsed.is_empty() {
         let scopes =
-            crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(&ids, spans()).run_long();
+            crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(&scope_ids, spans())
+                .run_long();
         crate::algorithm::common::database::refuse_described_records(
             queries.len(),
             |q_idx| {
@@ -925,7 +926,8 @@ fn write_pairwise(
                 ranks.push(hit.hit.s_idx);
             }
         }
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(&ids, spans());
+        let scopes =
+            crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(&scope_ids, spans());
         crate::algorithm::common::database::refuse_display_ids_of_queries(
             queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),

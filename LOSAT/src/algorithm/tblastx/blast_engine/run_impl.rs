@@ -3853,6 +3853,19 @@ fn batch_error_before_setup(
         .and_then(crate::blastinput::query_batch::ScopeRefusal::setup_queries_error)
 }
 
+/// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
+/// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
+/// the OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`, a failed one
+/// too; none after; `common::database::batch_search_start`). None without a database.
+fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) -> Posts {
+    let searched = taken.as_ref().map_or(true, |batch| batch.searched);
+    subjects
+        .subjects
+        .seqdb()
+        .map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
+        .unwrap_or_default()
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take`, and writes the reports: each batch's when the loop takes it with `stream`
 /// (`report_stream`), else all of them after the loop.
@@ -4242,20 +4255,8 @@ fn run_batch_loop(
             warnings[start].append(&batch_warnings);
         }
         let taken = take(start..end);
-        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
-        // files' id lists where it builds the OID list there (the run's first batch NCBI searches,
-        // `TblastxBatch::searched`, a failed one too; none after), after the wait and before the
-        // search's errors (`common::database::batch_search_start`).
-        let search_start = subjects
-            .subjects
-            .seqdb()
-            .map(|db| {
-                crate::algorithm::common::database::batch_search_start(
-                    db,
-                    taken.as_ref().map_or(true, |batch| batch.searched),
-                )
-            })
-            .unwrap_or_default();
+        // After the wait, before the search's errors: the search start's posts.
+        let search_start = batch_search_start(subjects, &taken);
         if written_before {
             search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         } else {

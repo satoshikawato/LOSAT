@@ -101,8 +101,9 @@ pub(crate) struct BatchCutter<T: BatchRecord> {
     /// The batch's records that the range skipped, for its first record (`FastaRecord::skipped`):
     /// NCBI's reader added them to its scope.
     skipped: Vec<T::Skipped>,
-    /// The letters the batch has read (`size_read`).
-    letters: usize,
+    /// The letters the batch has read (`size_read`, NCBI's `TSeqPos`: an unsigned 32-bit count,
+    /// whose sum wraps past 2^32 letters as NCBI's does).
+    letters: u32,
     /// The records the batch has read, kept or not.
     read: usize,
     /// Whether a batch has been cut.
@@ -133,14 +134,18 @@ impl<T: BatchRecord> BatchCutter<T> {
             .as_ref()
             .map(|range| record_interval(range, length));
         let skipped = matches!(interval, Some(RecordInterval::PastEnd));
-        // A skipped record counts 0 and joins the scope (`BatchCount::count`).
-        self.letters += match self.settings.count.as_mut() {
+        // A skipped record counts 0 and joins the scope (`BatchCount::count`). NCBI adds each
+        // record's length (`TSeqPos`) to its `TSeqPos` count, modulo 2^32 (defined unsigned
+        // arithmetic, copied as `seq_range::next_counted_batch` does).
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:138-166
+        let counted = match self.settings.count.as_mut() {
             Some(count) => count.count(record.believed(), length, skipped),
             None if skipped => 0,
             None => length,
         };
+        self.letters = self.letters.wrapping_add(counted as u32);
         record.cut_into(interval, &self.settings, &mut self.batch, &mut self.skipped);
-        if self.letters >= batch_size {
+        if self.letters as usize >= batch_size {
             self.cut_batch();
             self.letters = 0;
             self.read = 0;
@@ -423,3 +428,7 @@ pub(crate) fn next_record<R: Read, T: BatchRecord>(
         Err(error) => Err(Failure::Reader(error)),
     }
 }
+
+#[cfg(test)]
+#[path = "batch_reader_tests.rs"]
+mod tests;

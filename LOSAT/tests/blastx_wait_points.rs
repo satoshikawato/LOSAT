@@ -764,6 +764,73 @@ fn tblastn_posts_wait_points_equal_ncbi() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:135-176
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+/// What TBLASTN reads after a batch that its last record filled (stage S3a of step 3 of line RG
+/// item F1c-4's PR 2): NCBI's reader reads the blank and comment lines after a record with the
+/// record, so blank lines, `;` and `#` comments after the last query change nothing (no batch
+/// after the full one, no error), and an input of such lines alone is a first batch of no query,
+/// which NCBI's query factory refuses (`Empty CBlastQueryVector`, exit status 3). `BATCH_SIZE=1`,
+/// one thread, `-query -` from a pipe written whole, `-subject`, outfmt 6; frozen from NCBI BLAST+
+/// 2.17.0 (`tests/fixtures/wait_points/tail.tblastn.{p2.so,p2.err,only.err}`: every tail below gave
+/// the same bytes with `-query` a file, standard input a file, and a pipe).
+#[test]
+fn tblastn_blank_and_comment_lines_after_a_full_batch_equal_ncbi() {
+    let query = std::fs::read(Path::new(FIXTURES).join("posts.p2.faa")).expect("query");
+    let p2_so = std::fs::read(Path::new(FIXTURES).join("tail.tblastn.p2.so")).expect("fixture");
+    let p2_err = std::fs::read(Path::new(FIXTURES).join("tail.tblastn.p2.err")).expect("fixture");
+    let only_err =
+        std::fs::read(Path::new(FIXTURES).join("tail.tblastn.only.err")).expect("fixture");
+    let mut cases: Vec<(&str, Vec<u8>, &[u8], &[u8], Option<i32>)> = Vec::new();
+    for (name, tail) in [
+        ("none", &b""[..]),
+        ("blank", b"\n\n\n"),
+        ("semicolon", b";comment\n;more\n"),
+        ("hash", b"#comment\n"),
+        ("mixed", b"\n;c\n\n"),
+    ] {
+        let input = [query.as_slice(), tail].concat();
+        cases.push((name, input, &p2_so, &p2_err, Some(0)));
+    }
+    cases.push(("only", b"\n\n;c\n\n".to_vec(), b"", &only_err, Some(3)));
+    for (name, input, so, err, code) in cases {
+        let id = format!("tail.tblastn.{name}");
+        let dir = temp_support::unique_dir(&id);
+        let so_path = dir.path().join("so");
+        let err_path = dir.path().join("err");
+        let mut command = Command::new(BIN);
+        command.args(["tblastn", "-query", "-", "-subject", QUERY, "-outfmt", "6"]);
+        command.args(["-num_threads", "1"]);
+        let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+        let mut child = command
+            .env("BATCH_SIZE", "1")
+            .stdin(Stdio::piped())
+            .stdout(std::fs::File::create(&so_path).expect("standard output"))
+            .stderr(std::fs::File::create(&err_path).expect("standard error"))
+            .spawn()
+            .expect("spawn losat");
+        let mut stdin = child.stdin.take().expect("standard input");
+        stdin.write_all(&input).expect("feed");
+        drop(stdin);
+        let status = child.wait().expect("wait");
+        assert_eq!(status.code(), code, "{id}: {status}");
+        let expected_so = temp_support::expected_losat_bytes(so.to_vec());
+        let expected_err = temp_support::expected_losat_bytes(err.to_vec());
+        let actual_so = std::fs::read(&so_path).expect("standard output");
+        let actual_err = std::fs::read(&err_path).expect("standard error");
+        assert!(
+            actual_so == expected_so,
+            "{id}: standard output differs from NCBI's"
+        );
+        assert!(
+            actual_err == expected_err,
+            "{id}: standard error {:?}, NCBI {:?}",
+            String::from_utf8_lossy(&actual_err),
+            String::from_utf8_lossy(&expected_err)
+        );
+    }
+}
+
 /// A random DNA sequence of `length` letters from `seed`, as FASTA (`>title`, 70 letters a line):
 /// a 64-bit linear congruential generator (Knuth's MMIX constants), one letter `ACGT[state >> 62]`
 /// after each step. The NCBI runs that froze `request1.*` read the same sequences.

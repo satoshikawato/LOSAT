@@ -1051,3 +1051,5 @@ pw0_mix_n_tx	-archive in/mix_n_tx.asn
 pw0_mix_n_tx_sorthits	-archive in/mix_n_tx.asn -sorthits 1
 qa3_mix_n_tx_html	-archive in/mix_n_tx.asn -outfmt 3 -html
 refused_pw_mix_n_tx_nodesc	-archive in/mix_n_tx.asn -num_descriptions 0
+# Row qa1_bx_multi_mask (line RG item F3 PR 4c, agent 4C9 of ad-RG-F3-22, 2026-11-30): in/bx_multi_mask.asn = blastx -query (two pieces of MelaMJNV, 26001-31000 and 56001-61600: bx_multi.fna of the line's comparison set) -subject (its bx_s.faa's records 6 and 21) -outfmt 11, the official release build of NCBI BLAST+ 2.17.0 on the local machine under unshare -rn: the second query's query-anchored rows show its own SEG masks (a writer without a query range read the first query's). Frozen by remaining-gaps-20261112/F/f3/tmp/4c9/probe.py, twice with identical bytes.
+qa1_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 1

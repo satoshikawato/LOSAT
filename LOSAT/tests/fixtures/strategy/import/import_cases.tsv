@@ -719,6 +719,7 @@ S3.a.blastp_EvalueThreshold_nan	blastp	-import_search_strategy {ss}/s3a.blastp_E
 S3.a.blastn_EvalueThreshold_nan	blastn	-import_search_strategy {ss}/s3a.blastn_EvalueThreshold_nan.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 S3.a.tblastn_EvalueThreshold_nan	tblastn	-import_search_strategy {ss}/s3a.tblastn_EvalueThreshold_nan.ss	0	d303d9f777df2630	ce435f6509352102
 S3.a.tblastx_EvalueThreshold_nan	tblastx	-import_search_strategy {ss}/s3a.tblastx_EvalueThreshold_nan.ss	0	f153bc90307b54d1	d6dbca01209bf9a6
+S3.a.blastx_EvalueThreshold_nan	blastx	-import_search_strategy {ss}/s3a.blastx_EvalueThreshold_nan.ss	0	78fcab7fd2cae7d8	570c01346c395517
 S3.a.blastn_EvalueThreshold_inf	blastn	-import_search_strategy {ss}/s3a.blastn_EvalueThreshold_inf.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 S3.a.tblastx_EvalueThreshold_inf	tblastx	-import_search_strategy {ss}/s3a.tblastx_EvalueThreshold_inf.ss	0	f153bc90307b54d1	d6dbca01209bf9a6
 S3.a.blastn_EffectiveSearchSpace_neg100	blastn	-import_search_strategy {ss}/s3a.blastn_EffectiveSearchSpace_neg100.ss	0	235beb9a07a97a96	c7d9e175b47ef7bc

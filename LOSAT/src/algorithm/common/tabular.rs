@@ -844,7 +844,7 @@ pub(crate) fn write_tax_report(
         subjects.loads(),
         names,
         program,
-        app,
+        Some(app),
         html,
         Some(&seen),
     )?;

@@ -1300,7 +1300,7 @@ pub(super) fn batch_titles(
     let utf8 = Utf8Read::post_of(
         Utf8Read::of_read(&titles, |titles| titles.utf8.as_ref()),
         &database.db,
-        &database.post_prefix(),
+        database.post_prefix().as_deref(),
     );
     if let Some(posts) = &utf8 {
         posts.write(diagnostics, None)?;

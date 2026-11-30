@@ -981,13 +981,17 @@ impl Utf8Read {
     }
 
     /// NCBI's warning of this read, with the post prefix `program` (the lower-case program
-    /// name, `[blastp]`), where the run of `db` has not posted it (`SeqDb::take_utf8_post`):
+    /// name, `[blastp]`; `None`: none), where the run of `db` has not posted it (`SeqDb::take_utf8_post`):
     /// the posts that a program writes there (`Posts::write` makes it a message of a BLAST
     /// archive), `None` once posted.
-    pub(crate) fn post(&self, db: &SeqDb, program: &str) -> Option<crate::report::diag_log::Posts> {
+    pub(crate) fn post(
+        &self,
+        db: &SeqDb,
+        program: Option<&str>,
+    ) -> Option<crate::report::diag_log::Posts> {
         db.take_utf8_post().then(|| {
             crate::report::diag_log::Posts::of_lines(crate::seqid::ber::utf8_string_warning(
-                Some(program),
+                program,
                 &self.path,
             ))
         })
@@ -1008,7 +1012,7 @@ impl Utf8Read {
     pub(crate) fn post_of(
         read: Option<&Utf8Read>,
         db: &SeqDb,
-        program: &str,
+        program: Option<&str>,
     ) -> Option<crate::report::diag_log::Posts> {
         read?.post(db, program)
     }
@@ -1101,7 +1105,7 @@ impl CallUtf8 {
     pub(crate) fn post(
         &self,
         db: Option<&SeqDb>,
-        program: &str,
+        program: Option<&str>,
         reported: usize,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         let (query, read) = self.0.get().filter(|(query, _)| *query < reported)?;
@@ -1113,7 +1117,7 @@ impl CallUtf8 {
     pub(crate) fn failed_post(
         &self,
         db: Option<&SeqDb>,
-        program: &str,
+        program: Option<&str>,
         batch: usize,
     ) -> Option<crate::report::diag_log::Posts> {
         let (_, read) = self.0.get().filter(|(query, _)| *query == batch)?;
@@ -8580,6 +8584,37 @@ pub(crate) fn prefetch_messages<'s>(
         RowLookups::None,
         program,
     )?;
+    Ok(reads.into_iter().flat_map(|read| read.text).collect())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1113
+// blast_formatter's prefetch (`BlastFormatter_PreFetchSequenceData`) loads the subject ids of every
+// Seq-align of the archive with one `LoadSequencesToScope`, the call of the searches' prefetch.
+/// NCBI's texts of the taxonomy database at blast_formatter's prefetch of the archive's database
+/// subjects `subjects` (each `(ordinal, parsed Seq-ids)` once, in the order of their first
+/// Seq-align): the loads of one batch's prefetch ([`batch_prefetch`]'s, without a failed lookup:
+/// the caller writes its reports where the prefetch reads every Seq-align), in the order of NCBI's
+/// map of their Seq-id handles ([`batch_map`], [`prefetch_slot_plan`], [`prefetch_loads`]), which
+/// decides the misses in the slot of the offset error's taxid ([`LoadsOrder::Prefetch`]). Where
+/// the prefetch is off, the reports load the subjects one by one, in the order of their reads
+/// ([`prefetch_messages`]).
+pub(crate) fn formatter_prefetch_texts<'s>(
+    db: &SeqDb,
+    run: &TaxdbRun,
+    subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
+    program: &str,
+) -> Result<Vec<u8>> {
+    let loaded: Vec<(u32, Option<&crate::report::db_subject::ParsedSubject>)> =
+        subjects.into_iter().collect();
+    let handles: Vec<PrefetchSubject<'_>> = loaded
+        .iter()
+        .map(|&(ordinal, parsed)| PrefetchSubject::unflipped(ordinal, parsed))
+        .collect();
+    let map = batch_map(db, &handles);
+    let planned = prefetch_slot_plan(db, run, &loaded, None, true, map, program)?;
+    let order = LoadsOrder::Prefetch(planned.as_ref());
+    let reads = prefetch_loads(db, run, &loaded, false, order, map, program)?;
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 

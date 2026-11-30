@@ -275,7 +275,7 @@ fn each_html_reference_reads_ncbirc_again() {
         crate::blastinput::ncbi_registry::Layer::SystemWide,
     )
     .unwrap();
-    let posts = crate::report::formatter_registry::registry_posts(&read, "blastp");
+    let posts = crate::report::formatter_registry::registry_posts(&read, Some("blastp"));
     assert!(!posts.is_empty());
     let mut out = Vec::new();
     let mut err = Vec::new();

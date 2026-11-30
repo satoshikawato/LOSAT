@@ -104,7 +104,7 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        taxdb: TaxdbRun::default(),
+        taxdb: TaxdbRun::unprefixed(),
         subject_index: std::cell::Cell::new(0),
         buf: Vec::new(),
     };

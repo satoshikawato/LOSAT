@@ -664,8 +664,8 @@ pub struct TaxLookups {
     db: Option<TaxNamesDb>,
     program: String,
     /// The running application's name in lower case, the prefix of NCBI's messages
-    /// (`SetDiagPostPrefix`).
-    lower: String,
+    /// (`SetDiagPostPrefix`); `None` for blast_formatter, which sets none.
+    lower: Option<String>,
     /// What each lookup of a taxid found (`None`: it threw) and the texts it writes.
     answers: std::collections::HashMap<i32, (Option<TaxNames>, Vec<String>)>,
     /// The texts of opening that the batch's first lookup writes.
@@ -683,11 +683,12 @@ pub struct TaxLookups {
 }
 
 impl TaxLookups {
-    /// The lookups of a batch of the application `app` through the run's database that `names` carries
+    /// The lookups of a batch of the application `app` (`None`: blast_formatter, whose posts carry
+    /// no prefix) through the run's database that `names` carries
     /// (`TabularNames::for_report`; `None`: no `taxdb.bti` on the search path), with what the
     /// reports read of `./.ncbirc`. LOSAT refuses a `./.ncbirc` that NCBI's report cannot read
     /// (it reads the file for every query) before the batch's first byte.
-    pub fn new(names: Option<&TabularNames>, program: &str, app: &str) -> Result<Self> {
+    pub fn new(names: Option<&TabularNames>, program: &str, app: Option<&str>) -> Result<Self> {
         Ok(Self::with_registry(
             names,
             program,
@@ -700,15 +701,15 @@ impl TaxLookups {
     fn with_registry(
         names: Option<&TabularNames>,
         program: &str,
-        app: &str,
+        app: Option<&str>,
         registry: Option<&crate::blastinput::ncbi_registry::RegistryRead>,
     ) -> Self {
-        let lower = app.to_ascii_lowercase();
+        let lower = app.map(str::to_ascii_lowercase);
         TaxLookups {
             db: names.and_then(TabularNames::report_db).cloned(),
             program: program.to_owned(),
             registry_posts: registry.map_or_else(Vec::new, |read| {
-                super::formatter_registry::registry_posts(read, &lower)
+                super::formatter_registry::registry_posts(read, lower.as_deref())
             }),
             browser_url: tax_browser_url(registry),
             protocol: match registry {
@@ -769,7 +770,7 @@ impl TaxLookups {
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(&self.lower, line).as_bytes(),
+                crate::seqdb::taxdb::err_post_line(self.lower.as_deref(), line).as_bytes(),
             );
             text.push(b'\n');
         };
@@ -1128,7 +1129,7 @@ pub fn write_report(
 /// `names` carries (`TaxLookups::new`) and the reports (`TaxReport::new`), all made before the
 /// batch's first byte; `loads` what the reports load of each subject (`None`: every subject).
 /// `program` names the program in LOSAT's refusals, and `app` the running application, NCBI's
-/// messages' prefix; `html`: `-html`; `seen`: the query Bioseqs that NCBI's scope finds for
+/// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the query Bioseqs that NCBI's scope finds for
 /// subjects (`TaxReport::with_seen`).
 #[allow(clippy::too_many_arguments)]
 pub fn report_batch<'a, 'q>(
@@ -1139,7 +1140,7 @@ pub fn report_batch<'a, 'q>(
     loads: Option<&crate::report::db_subject::HitLoads>,
     names: Option<&TabularNames>,
     program: &str,
-    app: &str,
+    app: Option<&str>,
     html: bool,
     seen: Option<SeenBioseqs<'_, 'q>>,
 ) -> Result<TaxReport> {

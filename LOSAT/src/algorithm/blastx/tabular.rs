@@ -1008,7 +1008,7 @@ fn write_blastx_tax_report(
         loads,
         names,
         program,
-        options.app_name(),
+        Some(options.app_name()),
         options.is_html,
         Some(&seen),
     )?;

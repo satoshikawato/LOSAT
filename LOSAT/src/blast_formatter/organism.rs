@@ -449,11 +449,9 @@ pub(super) fn print_object(
         // throw too: written where neither posts anything.
         let before = tax_queries[*q].hsps.take().unwrap_or_default();
         let registry_posts = match crate::report::formatter_registry::read_cwd_ncbirc() {
-            Ok(Some(read)) => !crate::report::formatter_registry::registry_posts(
-                &read,
-                &PROGRAM.to_ascii_lowercase(),
-            )
-            .is_empty(),
+            Ok(Some(read)) => {
+                !crate::report::formatter_registry::registry_posts(&read, None).is_empty()
+            }
             Ok(None) | Err(_) => false,
         };
         if registry_posts || (names.is_some() && !before.is_empty()) {
@@ -470,7 +468,7 @@ pub(super) fn print_object(
                 hsps: Some(before),
             }];
             report_batch(
-                &checked, &parsed, plain, protein, None, None, PROGRAM, PROGRAM, html, None,
+                &checked, &parsed, plain, protein, None, None, PROGRAM, None, html, None,
             )?;
         }
     }
@@ -482,7 +480,7 @@ pub(super) fn print_object(
         None,
         names.as_ref(),
         PROGRAM,
-        PROGRAM,
+        None,
         html,
         None,
     )?;

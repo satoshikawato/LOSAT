@@ -458,6 +458,59 @@ impl SubjectSource {
     }
 }
 
+/// The database sequences of the subjects `sources` as NCBI loads them, in their order: each
+/// `(ordinal id, parsed Seq-ids)`.
+pub(super) fn database_loads(
+    sources: &[SubjectSource],
+) -> impl Iterator<Item = (u32, Option<&crate::report::db_subject::ParsedSubject>)> + '_ {
+    sources.iter().filter_map(|source| match source {
+        SubjectSource::Database {
+            ordinal, header, ..
+        } => Some((
+            *ordinal,
+            match header {
+                ReportedHeader::Parsed(subject) => Some(&**subject),
+                ReportedHeader::Stored(_) => None,
+            },
+        )),
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+    })
+}
+
+/// Where NCBI loads the database subjects of an object ([`load_texts_of`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadsAt {
+    /// blast_formatter's prefetch, which loads every Seq-align's subject at once
+    /// (`common::database::formatter_prefetch_texts`).
+    Prefetch,
+    /// The reads of the report, one by one in their order (`common::database::prefetch_messages`),
+    /// where the prefetch is off (`PRE_FETCH_SEQS_LIMIT`).
+    Reads,
+}
+
+/// NCBI's texts of the taxonomy database at the loads of the database subjects `sources` (each
+/// once, in the order of their first Seq-align) where `at` loads them, for every format of the
+/// object (the one owner of these texts: tabular, pairwise, SAM and the organism report). Empty
+/// without a database.
+pub(super) fn load_texts_of(
+    inputs: &ObjectInputs<'_>,
+    sources: &[SubjectSource],
+    at: LoadsAt,
+) -> Result<Vec<u8>> {
+    let Some((_, db)) = inputs.database else {
+        return Ok(Vec::new());
+    };
+    match at {
+        LoadsAt::Prefetch => crate::algorithm::common::database::formatter_prefetch_texts(
+            db,
+            inputs.taxdb,
+            database_loads(sources),
+            PROGRAM,
+        ),
+        LoadsAt::Reads => prefetch_messages(db, inputs.taxdb, database_loads(sources), PROGRAM),
+    }
+}
+
 /// The object's subjects in the order of their first Seq-align, with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
 #[derive(Default)]

@@ -74,21 +74,27 @@ pub(crate) fn read_cwd_ncbirc() -> Result<Option<RegistryRead>, String> {
     Ok(Some(read))
 }
 
-/// What one read of `./.ncbirc` (`read`) posts while `program` (in lower case) runs: a warning of
+/// What one read of `./.ncbirc` (`read`) posts while `program` (in lower case; `None`:
+/// blast_formatter, whose posts carry no prefix) runs: a warning of
 /// each entry that sets an entry again, then the error of a stream that failed
 /// (`IRWRegistry::Read`, as the registry of `-window_masker_taxid` posts them,
 /// `ncbi_environment::window_masker_ncbirc`). NCBI BLAST+ 2.17.0 (probe `T/t2/probe_rc`, `rep` and
 /// `bom`): two of each per query of outfmt 18, `Warning: (110.8) [blastp] Found multiple [FOO] a
 /// settings; using the one from line 3` and `Error: (110.4) [blastp] Error reading the registry
 /// after line 1: `.
-pub(crate) fn registry_posts(read: &RegistryRead, program: &str) -> Vec<u8> {
-    use crate::blastinput::ncbi_registry::{repeated_entry_post, running_error_reading_post};
+pub(crate) fn registry_posts(read: &RegistryRead, program: Option<&str>) -> Vec<u8> {
+    use crate::blastinput::ncbi_registry::{
+        error_reading_post, repeated_entry_post, running_error_reading_post,
+    };
     let mut posts = String::new();
     for repeated in &read.repeated {
         posts.push_str(&repeated_entry_post(repeated, program));
     }
     if read.stream_failed {
-        posts.push_str(&running_error_reading_post(program));
+        match program {
+            Some(program) => posts.push_str(&running_error_reading_post(program)),
+            None => posts.push_str(error_reading_post()),
+        }
     }
     posts.into_bytes()
 }

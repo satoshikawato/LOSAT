@@ -358,6 +358,7 @@ pub(super) fn write_archive(
     database: Option<&[u8]>,
     opened: Option<(&[u8], &SeqDb)>,
     taxdb: &TaxdbRun,
+    loaders: &tabular::LoaderRun,
     believe: bool,
     psi_step: Result<u32, ()>,
     output: &mut Output<'_>,
@@ -398,6 +399,7 @@ pub(super) fn write_archive(
     let located = tabular::ScopeInputs {
         database: opened,
         taxdb,
+        loaders,
         believe,
         format: ARCHIVE_FORMATS,
     };
@@ -588,14 +590,7 @@ fn located_endpoint<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(
-        located.database,
-        &subjects,
-        located.taxdb,
-        located.believe,
-        queries,
-        ARCHIVE_FORMATS,
-    )? {
+    let entries = match located_queries(located, &subjects, queries)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }

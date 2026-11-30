@@ -724,6 +724,7 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
         num_positives: 10,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
         num: 1,
     };
     assert_eq!(hsp.take_phi_occurrence(), None);

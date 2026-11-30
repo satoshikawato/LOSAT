@@ -236,6 +236,8 @@ pub(crate) fn run_pair(
                                 None,
                                 // The queued batches are searched: the pool is free.
                                 Some(pool),
+                                // Nor a `-subject` record's description line to carry.
+                                None,
                             )?;
                             processed += queries.len();
                         }
@@ -313,6 +315,7 @@ pub(crate) fn run_pair(
                     // ABI v1 reads no `-parse_deflines` (`parse_args`).
                     None,
                     x_pool,
+                    None,
                 )?;
                 processed += queries.len();
                 Ok(())

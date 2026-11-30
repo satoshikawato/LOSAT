@@ -76,7 +76,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         // last total NCBI pads without end (`TotalScoreRefusal`, an `io::Error` of the report's
         // writes), of an organism report (outfmt 18, made before its first byte), of a tabular
         // row at which NCBI stops (`report::tabular::row_stop_end`), of a database
-        // sequence that a query-anchored report (outfmt 1 to 4) would show as a query
+        // sequence or a `-subject` record that a report (outfmt 0 to 4) would show as a query
         // (`ParsedRefusal`, `report::write_pairwise`), or of a report of an ungapped HSP of
         // length 0 in a form LOSAT does not write (`report::pairwise::EmptyRowsRefusal`): not an error
         // of NCBI's engine or of its output stream.
@@ -752,6 +752,10 @@ fn run_inner(
             parsed: &records_parsed,
         },
     };
+    // What the reports of the batches before decided of the `-subject` records' description lines
+    // (outfmt 0 to 4, `common::database::DescribedBefore`): each batch is reported on its own.
+    let described_before =
+        std::cell::RefCell::new(crate::algorithm::common::database::DescribedBefore::default());
     super::x_timing::run(XRun::Startup, x_t_run);
     let x_t = super::x_timing::lap();
     // The writer of the XML2 or JSON document (outfmt 15 and 16), which the run keeps across the
@@ -962,6 +966,7 @@ fn run_inner(
                         .as_ref()
                         .map(|scopes| scopes.numbered_from(queries_before)),
                     pool,
+                    None,
                 )
                 .map_err(refused)
             }
@@ -982,6 +987,7 @@ fn run_inner(
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
                 pool,
+                Some(&described_before),
             )
             .map_err(refused),
         }

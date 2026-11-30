@@ -4080,12 +4080,13 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     Ok(())
 }
 
-/// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`,
-/// `refuse_joined_hits`). BLASTX finds one only when it reports a
-/// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
-/// drops it on this error (`ReportedSubjects::for_batch`).
+/// LOSAT's refusal of a reported database sequence or `-subject` record with parsed Seq-ids
+/// (`parsed_refusal`, `refuse_joined_hits`, `ParsedSubject::record_refusal`). BLASTX finds one
+/// only when it reports a batch, after the start of its document: a run that holds its XML, XML2
+/// or JSON document drops it on this error (`ReportedSubjects::for_batch`), and the run ends on it
+/// as on LOSAT's refusal, not as on an error of NCBI's engine (`blastx::native::report_error`).
 #[derive(Debug)]
-pub(crate) struct ParsedRefusal(String);
+pub(crate) struct ParsedRefusal(pub(crate) String);
 
 impl std::fmt::Display for ParsedRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -4469,11 +4470,12 @@ impl<'s, 'r> RecordScopes<'s, 'r> {
 // an id that the scope resolved stays resolved)
 /// What NCBI's scope holds from the earlier report calls of a run of `-subject` records under
 /// `-parse_deflines` whose query batches several calls report, each call one batch in one format
-/// (BLASTN's `x_rpt_stream`, TBLASTX's `report_stream`): the queries of those calls, which the
-/// scope keeps with `-subject`, and the records whose description line one of them printed,
-/// whose display id the scope resolved there for the run (`refuse_display_ids_of_records`). The
-/// caller that iterates the batches owns it and passes it to each call (`RecordScopes::new`), so
-/// that the calls refuse what one call of every batch refuses.
+/// (BLASTN's `x_rpt_stream`, TBLASTX's `report_stream`, BLASTX's batches, one for each format of
+/// a library call): the queries of those calls, which the scope keeps with `-subject`, and the
+/// records whose description line one of them printed, whose display id the scope resolved there
+/// for the run (`refuse_display_ids_of_records`). The caller that iterates the batches owns it
+/// and passes it to each call (`RecordScopes::new`), so that the calls refuse what one call of
+/// every batch refuses.
 #[derive(Debug, Default)]
 pub(crate) struct DescribedBefore {
     queries: crate::blastinput::query_batch::QueryScope,

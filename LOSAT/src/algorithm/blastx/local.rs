@@ -19,7 +19,7 @@ use super::{
     runtime::BatchResults,
     subjects::Subjects,
 };
-use crate::algorithm::common::database::library_subject;
+use crate::algorithm::common::database::{library_subject, DescribedBefore};
 use crate::api::local_blast::{FormatProbe, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
@@ -697,6 +697,12 @@ fn write_run(
     // batches before (line WQA D10 round 4, 2026-11-20), in the form of every program (round 5).
     let xml = choices.iter().any(|choice| choice.number == 5);
     let strand = query_strand(resolved);
+    // What the reports of each format's batches before decided of the `-subject` records'
+    // description lines (outfmt 0 to 4, `common::database::DescribedBefore`).
+    let described_before: Vec<std::cell::RefCell<DescribedBefore>> = writers
+        .iter()
+        .map(|_| std::cell::RefCell::default())
+        .collect();
     let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| {
         crate::blastinput::query_batch::QueryScopes::of_search(
             parse_deflines,
@@ -1043,6 +1049,7 @@ fn write_run(
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
                 pool,
+                Some(&described_before[index]),
                 Some(LocalReport {
                     probe: probe.as_mut(),
                     first_hsp,

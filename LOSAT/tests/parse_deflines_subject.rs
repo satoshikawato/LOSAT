@@ -249,7 +249,9 @@ fn blastp_formats_1_to_4_refuse_a_query_with_a_subject_s_id_after_outfmt_0_s_pro
 // NCBI BLAST+ 2.17.0 on these records (probe of fix round 1 of line RG-X item X7-1w,
 // fix1/tests_probe): a subject `NP_000001` beside a query `NP_000001.1` is shown as the query
 // (BLASTN, BLASTP, TBLASTX: sseqid `ref|NP_000001.1|`); BLASTX and TBLASTN stop with a C++
-// exception (rc 255) either way.
+// exception (rc 255) either way. Every program reads the subject records before the queries, so
+// the refusal comes at the query's read and names the query's Seq-id
+// (`seqid::id_scope::IdScope::add_record`).
 #[test]
 fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
     refused(
@@ -257,7 +259,7 @@ fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
         &["NP_000001.1 a"],
         &["NP_000001 x"],
         "6",
-        "the Seq-id ref|NP_000001| of a subject record finds a query record",
+        "a subject record's Seq-id finds the query record of the Seq-id ref|NP_000001.1|",
     );
 }
 
@@ -1261,8 +1263,9 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
 // up again by the gb id, which finds the query `gb|AB000017.1|`; where that query comes in a later
 // batch than the first that shows the line (`BATCH_SIZE`), that first batch decided the subject's
 // own title for the run, and the line shows it in both batches; in one batch it shows the query's
-// title, which LOSAT refuses. BLASTN's and TBLASTX's streams write each batch's reports in a call
-// of their own, which carries the first batch's decision (`common::database::DescribedBefore`).
+// title, which LOSAT refuses. BLASTN's and TBLASTX's streams and BLASTX write each batch's
+// reports in a call of their own, which carries the first batch's decision
+// (`common::database::DescribedBefore`).
 #[test]
 fn a_subject_s_description_line_is_decided_by_the_first_batch_that_shows_it() {
     for (program, query_letters, subject_letters) in PROGRAMS {

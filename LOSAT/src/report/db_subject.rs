@@ -4244,12 +4244,13 @@ impl ParsedSubject {
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
-    /// record by its description id (`description_start`) and `program`.
+    /// record by its description id (`description_start`) and `program`: a refusal of a sequence
+    /// with parsed Seq-ids (`algorithm::common::database::ParsedRefusal`), as of a database's.
     pub fn record_refusal(&self, reason: &str, program: &str) -> anyhow::Error {
-        anyhow::anyhow!(
+        anyhow::Error::new(crate::algorithm::common::database::ParsedRefusal(format!(
             "the subject record {} {reason}, which is not supported by LOSAT's {program}",
             String::from_utf8_lossy(&self.description_start()).trim_end()
-        )
+        )))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-416

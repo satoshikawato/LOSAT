@@ -8,10 +8,11 @@ use crate::{common::GapEditOp, report::query_warnings::EMPTY_DATABASE_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
+use crate::algorithm::common::database::DescribedBefore;
 use crate::report::query_anchored::MaskSeek;
 use crate::utils::matrix::protein_display_score;
 use anyhow::{ensure, Result};
-use std::{io::Write, path::Path};
+use std::{cell::RefCell, io::Write, path::Path};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-987
 #[derive(Debug)]
 pub(crate) struct DisplayAlignment {
@@ -434,6 +435,9 @@ impl ShownSubjects<'_> {
 /// (`QueryScopesFrom::xml_show`).
 /// `pool`: the run's pool where no search runs on it while the batch is written
 /// (`native::BatchRender`), whose threads format the pairwise reports (`x_pairwise_par::write`).
+/// `described_before`: with `-subject` records read with `-parse_deflines`, what the reports of
+/// the format's earlier batches decided of the records' description lines
+/// (`common::database::DescribedBefore`, owned by the caller that iterates the batches).
 pub(crate) fn render_queries(
     writer: &mut crate::cli::NcbiOstream<'_>,
     stderr: &mut dyn Write,
@@ -448,6 +452,7 @@ pub(crate) fn render_queries(
     xml_matrix: Option<crate::blastinput::query_batch::XmlFailingQuery>,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
+    described_before: Option<&RefCell<DescribedBefore>>,
 ) -> Result<()> {
     sort_lists(batches, SubjectLoc::of(shown));
     render_queries_with(
@@ -464,6 +469,7 @@ pub(crate) fn render_queries(
         xml_matrix,
         query_scopes,
         pool,
+        described_before,
         None,
     )
 }
@@ -582,6 +588,7 @@ pub(super) fn render_queries_with(
     xml_matrix: Option<crate::blastinput::query_batch::XmlFailingQuery>,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
+    described_before: Option<&RefCell<DescribedBefore>>,
     local: Option<LocalReport<'_, '_>>,
 ) -> Result<()> {
     let (probe, first_hsp, made_hits, mut refusal, html_posts) = match local {
@@ -630,8 +637,19 @@ pub(super) fn render_queries_with(
     }
     if options.pairwise_view().is_some() {
         return write_pairwise(
-            writer, stderr, options, queries, subjects, shown, batches, made_hits, probe,
-            first_hsp, pool, html_posts,
+            writer,
+            stderr,
+            options,
+            queries,
+            subjects,
+            shown,
+            batches,
+            made_hits,
+            probe,
+            first_hsp,
+            pool,
+            described_before,
+            html_posts,
         );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1444
@@ -724,6 +742,7 @@ fn write_pairwise(
     probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
+    described_before: Option<&RefCell<DescribedBefore>>,
     (report_index, html_posts): (usize, Option<&mut dyn Write>),
 ) -> Result<()> {
     use crate::report::pairwise::{
@@ -881,7 +900,8 @@ fn write_pairwise(
             },
             records_parsed,
             Some(crate::algorithm::common::database::RecordScopes::new(
-                &scopes, None,
+                &scopes,
+                described_before,
             )),
             PROTEIN_SUBJECTS,
             options.program().refusal,

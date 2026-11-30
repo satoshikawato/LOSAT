@@ -2344,7 +2344,7 @@ fn prefetch_maps<'db, 'r>(
              reads into its sequence maps"
         ))
     };
-    let mut entries: Vec<(&ParsedSeqId, usize, u32, u32, bool)> = Vec::new();
+    let mut entries: Vec<(&ParsedSeqId, usize, u64, u64, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
@@ -2395,6 +2395,7 @@ fn prefetch_maps<'db, 'r>(
                     Some(length) => length.ok(),
                 };
                 length
+                    .map(u64::from)
                     .and_then(|length| {
                         Some((
                             length.checked_sub(to.checked_add(1)?)?,
@@ -2411,8 +2412,16 @@ fn prefetch_maps<'db, 'r>(
                 ))
             }
         };
-        total += u64::from(to - from) + 1;
-        intervals.push((key, from, to));
+        total += to - from + 1;
+        // A database sequence's interval makes no map (`resolve_maps` passes it); a Bioseq's
+        // positions are `TSeqPos` (its length is).
+        if key.is_some() {
+            let narrow = |position: u64| {
+                u32::try_from(position)
+                    .map_err(|_| unread("a Seq-align past position 2^32 - 1 of a Bioseq subject"))
+            };
+            intervals.push((key, narrow(from)?, narrow(to)?));
+        }
     }
     if total >= u64::from(u32::MAX) {
         return Err(unread("subject ranges of 2^32 - 1 letters or more"));
@@ -2464,8 +2473,9 @@ fn resolve_maps<'r>(
 /// `GetSeqRange` of the subject's row of `align` (Dense-seg `ds`) as `(from, to)`: a Dense-seg's
 /// `GetSeqStart` to `GetSeqStop` (on a minus row from the last segment with letters back to the
 /// first), the union of the Dense-diags' ranges. `None` where NCBI's range is no such interval: a
-/// first start past the last stop, a Dense-diag start of -1, no letters.
-fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
+/// first start past the last stop, a Dense-diag start of -1, no letters. The positions are 64-bit
+/// (a long database subject's, Owner 2026-11-30 Q-LS-OUT=A: they never wrap).
+fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u64, u64)> {
     let segs = || {
         ds.lens
             .iter()
@@ -2473,11 +2483,11 @@ fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
             .map(|(seg, &len)| (ds.starts[2 * seg + 1], len))
     };
     let (from, to) = if align.variant() == "dendiag" {
-        let mut range: Option<(u32, u32)> = None;
+        let mut range: Option<(u64, u64)> = None;
         for (start, len) in segs() {
-            let start = u32::try_from(start).ok()?;
+            let start = u64::try_from(start).ok()?;
             if len > 0 {
-                let stop = start.checked_add(len - 1)?;
+                let stop = start.checked_add(u64::from(len - 1))?;
                 range = Some(range.map_or((start, stop), |(a, b)| (a.min(start), b.max(stop))));
             }
         }
@@ -2490,10 +2500,10 @@ fn subject_range(align: &ReadAlign<'_>, ds: &PairDenseg) -> Option<(u32, u32)> {
         } else {
             (first, last)
         };
-        let from = u32::try_from(at_start.0).ok()?;
-        let to = u32::try_from(at_stop.0)
+        let from = u64::try_from(at_start.0).ok()?;
+        let to = u64::try_from(at_stop.0)
             .ok()?
-            .checked_add(at_stop.1)?
+            .checked_add(u64::from(at_stop.1))?
             .checked_sub(1)?;
         (from, to)
     };

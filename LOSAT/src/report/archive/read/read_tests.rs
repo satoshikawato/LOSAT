@@ -1554,3 +1554,144 @@ fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
     let overflow = format!("{:?}", read(1 << 31).expect_err("an Int4 overflow"));
     assert!(overflow.contains("overflow"), "{overflow}");
 }
+
+/// The archive text `edited` read (the archives of the text, without an error), written back as
+/// read in text, and its first archive written in binary and read back to the same value (the
+/// binary reader's `read_unsigned_position` and `Storage::Position`).
+fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
+    let (read, error) = archives(edited.as_bytes());
+    assert_eq!(error, None, "{label}");
+    let mut stream = text_stream(edited.as_bytes(), b"", Names::BLAST_ARCHIVE);
+    let mut out = Vec::new();
+    let mut first = None;
+    while !stream.end_of_data() {
+        let (value, posts) = stream.read_object(named::BLAST4_ARCHIVE);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.expect("an archive");
+        let mut enc = AsnTextEncoder::new(&mut out);
+        write_document(&mut enc, named::BLAST4_ARCHIVE, &value);
+        assert_eq!(enc.error(), None);
+        first.get_or_insert(value);
+    }
+    assert!(out == edited.as_bytes(), "{label}: written back as read");
+    let first = first.expect("an archive");
+    let mut binary = Vec::new();
+    let mut enc = crate::report::serial::asn_ber::AsnBinaryEncoder::new(&mut binary);
+    write_document(&mut enc, named::BLAST4_ARCHIVE, &first);
+    let again = crate::report::serial::asn_types::read_ber_document(
+        &binary,
+        named::BLAST4_ARCHIVE,
+        Names::BLAST_ARCHIVE,
+    );
+    assert!(again.0.as_ref() == Ok(&first), "{label}: binary read back");
+    read
+}
+
+/// The positions past 2^32 - 1 that a long subject's Seq-aligns hold (`TSeqPos`: Seq-interval
+/// `from` and `to`, Dense-diag starts), where 2^32 - 1 is NCBI's largest.
+const PAST_UINT4: [i64; 4] = [(1 << 32) - 1, 1 << 32, (1 << 33) + 5, (1 << 32) - 300];
+
+/// A Std-seg's subject interval at 2^32 - 1 and past it (TBLASTN's, TBLASTX's or RPSTBLASTN's
+/// against a long subject): LOSAT's archive holds its true INTEGERs (Owner 2026-11-30
+/// Q-LS-OUT=A), which the archive reader reads (`Storage::UnsignedPosition`), the alignment
+/// reader takes (`std_range`, the Std-seg's Dense-seg) and the writer writes back as read. The
+/// same interval in a document other than a BLAST archive overflows NCBI's `TSeqPos`, as NCBI's
+/// reader does, and no archive reads a `-`.
+#[test]
+fn a_std_seg_interval_past_uint4_is_read_from_an_archive() {
+    use crate::report::serial::seqalign_read::read_set;
+    let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let interval = |from: i64| {
+        format!(
+            "from {from},\n                to {},\n                strand unknown",
+            from + 15
+        )
+    };
+    assert!(text.contains(&interval(135)));
+    for from in PAST_UINT4 {
+        let edited = text.replacen(&interval(135), &interval(from), 1);
+        let read = round_trips(&edited, &from.to_string());
+        let aligns = search_of(&read[0]).results.alignments();
+        let align = &read_set(&aligns[..1], false)[0];
+        let range = align
+            .std_range(1)
+            .unwrap_or_else(|stop| panic!("{from}: {stop:?}"));
+        assert_eq!(range, (from as u64, from as u64 + 15), "{from}");
+        let ds = align
+            .dense_seg(false)
+            .unwrap_or_else(|stop| panic!("{from}: {stop:?}"));
+        assert_eq!(ds.starts[1], from, "{from}");
+    }
+    let (_, error) = archives(
+        text.replacen(&interval(135), "from -1, to 14", 1)
+            .as_bytes(),
+    );
+    assert!(error.is_some(), "a `-` in an archive's interval");
+    let loc =
+        |from: i64| format!("Seq-loc ::= int {{ from {from}, to {from}, id local str \"s\" }}");
+    let read = |from: i64| read_document(loc(from).as_bytes(), named::SEQ_LOC, Names::TEST).0;
+    assert!(read((1 << 32) - 1).is_ok());
+    let overflow = format!("{:?}", read(1 << 32).expect_err("a Uint4 overflow"));
+    assert!(overflow.contains("overflow"), "{overflow}");
+}
+
+/// A Dense-diag's subject start at 2^32 - 1 and past it (BLASTN's `-ungapped` against a long
+/// subject; a diagonal across 2^32, `(1 << 32) - 300`, ends at its true position, never wrapped):
+/// read from an archive (`Storage::UnsignedPosition`), taken by the alignment reader
+/// (`seq_range`) and written back as read; outside an archive NCBI's `TSeqPos` overflow.
+#[test]
+fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
+    use crate::report::serial::seqalign_read::read_set;
+    let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    // The first Seq-align's Dense-seg made a Dense-diag, in the writer's layout.
+    let denseg = "segs denseg {\n          dim 2,\n          numseg 1,\n";
+    let at = text.find(denseg).expect("a Dense-seg");
+    let lens = "          lens {\n            600\n          },\n";
+    let end = at + text[at..].find(lens).expect("its lengths");
+    let mut diag = text[..at].to_string();
+    diag.push_str("segs dendiag {\n          {\n            dim 2,\n");
+    diag.push_str(&text[at + denseg.len()..end]);
+    diag.push_str("          len 600,\n");
+    // (The strands, then the closing of the Dense-diag and of the set of them.)
+    let rest = end + lens.len();
+    let close = rest
+        + text[rest..]
+            .find("        }\n      }")
+            .expect("the Seq-align's end");
+    diag.push_str(&text[rest..close]);
+    diag.push_str("}\n");
+    diag.push_str(&text[close..]);
+    let (value, _) = read_document(diag.as_bytes(), named::BLAST4_ARCHIVE, Names::BLAST_ARCHIVE);
+    let mut base = Vec::new();
+    let mut enc = AsnTextEncoder::new(&mut base);
+    write_document(
+        &mut enc,
+        named::BLAST4_ARCHIVE,
+        &value.expect("a Dense-diag archive"),
+    );
+    let base = String::from_utf8(base).expect("text");
+    let diag_at = base.find("segs dendiag").expect("the Dense-diag");
+    let start_at = diag_at + base[diag_at..].find("50\n").expect("its subject start");
+    for start in PAST_UINT4 {
+        let edited = format!("{}{start}{}", &base[..start_at], &base[start_at + 2..]);
+        let read = round_trips(&edited, &start.to_string());
+        let aligns = search_of(&read[0]).results.alignments();
+        let align = &read_set(&aligns[..1], false)[0];
+        let ds = align
+            .pair_dense_seg()
+            .unwrap_or_else(|stop| panic!("{start}: {stop:?}"));
+        assert_eq!(ds.starts, [0, start], "{start}");
+        let range = align.seq_range(&ds, 1);
+        assert_eq!(range, (start as u64, start as u64 + 599), "{start}");
+    }
+    let align = |start: i64| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, segs dendiag {{ {{ dim 2, ids {{ local str \
+             \"q\", local str \"s\" }}, starts {{ 0, {start} }}, len 5 }} }} }}"
+        )
+    };
+    let read = |start: i64| read_document(align(start).as_bytes(), named::SEQ_ALIGN, Names::TEST).0;
+    assert!(read((1 << 32) - 1).is_ok());
+    let overflow = format!("{:?}", read(1 << 32).expect_err("a Uint4 overflow"));
+    assert!(overflow.contains("overflow"), "{overflow}");
+}

@@ -733,12 +733,21 @@ pub(crate) fn subject_scores(
     Ok(out)
 }
 
+/// `GetSeqRange` of the query's row (0) of `align` in NCBI's `TSeqPos`: the low 32 bits of
+/// `row_range`'s 64-bit positions, NCBI's own below 2^32 (`denseg_range`). Positions of 2^32 or
+/// more are a long subject's; LOSAT writes no query of 2^32 letters.
+fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
+    let (from, to) = align.row_range(0)?;
+    Ok((from as u32, to as u32))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
 /// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
-        let (from, to) = align.row_range(0)?;
+        // The query's `TSeqPos` positions (`query_row_range`).
+        let (from, to) = query_row_range(align)?;
         let (from, to) = if from > to { (to, from) } else { (from, to) };
         ranges.push((u64::from(from), u64::from(to)));
     }
@@ -757,15 +766,21 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         return Ok(0);
     };
     let variant = first.variant();
-    let range = |align: &ReadAlign<'_>, row: usize| -> Result<SeqRange, ReadStop> {
-        let (from, to) = align.row_range(row)?;
+    // The subject's ranges in 64 bits (a long subject's positions, as the search's
+    // `subject_range`), the query's in NCBI's `TSeqPos` (`query_row_range`).
+    let subject_range = |align: &ReadAlign<'_>| -> Result<SeqRange<u64>, ReadStop> {
+        let (from, to) = align.row_range(1)?;
         Ok(SeqRange::new(from, to))
     };
-    let mut subject_ranges = RangeCollection(vec![range(first, 1)?]);
-    let mut query_ranges = RangeCollection(vec![range(first, 0)?.fix_minus_strand()]);
+    let query_range = |align: &ReadAlign<'_>| -> Result<SeqRange, ReadStop> {
+        let (from, to) = query_row_range(align)?;
+        Ok(SeqRange::new(from, to).fix_minus_strand())
+    };
+    let mut subject_ranges = RangeCollection(vec![subject_range(first)?]);
+    let mut query_ranges = RangeCollection(vec![query_range(first)?]);
     let mut buffers = MapBuffers::default();
     for align in rest {
-        let align_subject = range(align, 1)?;
+        let align_subject = subject_range(align)?;
         let mut parts = RangeCollection(vec![align_subject]);
         for &covered in &subject_ranges.0 {
             parts.subtract(covered);
@@ -774,7 +789,7 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
             continue;
         }
         if parts.0[0] == align_subject {
-            query_ranges.combine_with(range(align, 0)?.fix_minus_strand());
+            query_ranges.combine_with(query_range(align)?);
             subject_ranges.combine_with(align_subject);
             continue;
         }
@@ -803,8 +818,8 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
         let map = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         for part in parts.0 {
             // `SetFrom` and `SetTo` of a `TSignedSeqPos` into the `TSeqPos` range.
-            let position = |subject: u32| {
-                let aln_pos = map.aln_pos_from_seq_pos_none(1, u64::from(subject));
+            let position = |subject: u64| {
+                let aln_pos = map.aln_pos_from_seq_pos_none(1, subject);
                 map.seq_pos_from_aln_pos(0, aln_pos as u32) as u32
             };
             let query_part = SeqRange::new(position(part.from), position(part.to()));

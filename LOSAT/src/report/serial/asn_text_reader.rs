@@ -1545,6 +1545,12 @@ impl<S: AsnSource> Reader<S> {
         self.get_number(i64::MAX as u64, true)
     }
 
+    /// `ReadUint4`'s form to 2^63 - 1 ([`get_number`](Self::get_number)): a BLAST archive's
+    /// subject position (`Input::read_unsigned_position`).
+    pub(crate) fn unsigned_position(&mut self) -> Result<i64> {
+        self.get_number(i64::MAX as u64, false)
+    }
+
     // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:739-764
     pub(crate) fn boolean(&mut self) -> Result<bool> {
         let c = self.skip_white_space()?;

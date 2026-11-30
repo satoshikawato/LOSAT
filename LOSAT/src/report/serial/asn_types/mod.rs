@@ -297,6 +297,11 @@ pub(crate) enum Storage {
     /// blast_formatter reads it back (Owner 2026-11-30 Q-LS-OUT=A; NCBI's reader throws its
     /// overflow exception, PD exception 40). The generator's `WIDENED`.
     Position,
+    /// The `TSeqPos` counterpart of `Position` (a Seq-interval's `from` and `to`, a Dense-diag's
+    /// starts: a subject position never wraps): `ReadUint4` where NCBI reads them, an unsigned
+    /// number to 2^63 - 1 (no `-`, `Input::read_unsigned_position`) in a document of a BLAST
+    /// archive. The generator's `WIDENED`.
+    UnsignedPosition,
 }
 
 /// The type `ty` of the table.

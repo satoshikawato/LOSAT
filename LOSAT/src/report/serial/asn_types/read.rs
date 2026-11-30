@@ -1664,7 +1664,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     #[inline(always)]
     fn integer_number(&mut self, storage: Storage, skip: bool) -> R<Option<i64>> {
         if skip {
-            self.inp.skip_number(storage != Storage::Uint4)?;
+            let unsigned = matches!(storage, Storage::Uint4 | Storage::UnsignedPosition);
+            self.inp.skip_number(!unsigned)?;
             return Ok(None);
         }
         self.read_integer(storage).map(Some)
@@ -1678,6 +1679,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             Storage::Position if self.root == named::BLAST4_ARCHIVE => self.inp.read_i64()?,
             Storage::Position => i64::from(self.inp.read_i32()?),
             Storage::Uint4 => i64::from(self.inp.read_u32()?),
+            Storage::UnsignedPosition if self.root == named::BLAST4_ARCHIVE => {
+                self.inp.read_unsigned_position()?
+            }
+            Storage::UnsignedPosition => i64::from(self.inp.read_u32()?),
             Storage::Int8 => self.inp.read_i64()?,
             Storage::Int2 => {
                 let value = self.inp.read_i32()?;

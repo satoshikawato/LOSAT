@@ -1209,6 +1209,10 @@ impl<S: AsnSource> Input for XmlInput<S> {
         )
     }
 
+    fn read_unsigned_position(&mut self) -> R<i64> {
+        step!(self, self.number(i64::MAX as u64, false))
+    }
+
     fn skip_number(&mut self, signed: bool) -> R<()> {
         step!(self, self.skip_digits(signed))
     }

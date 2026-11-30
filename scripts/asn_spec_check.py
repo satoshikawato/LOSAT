@@ -331,7 +331,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                 cxx = typedefs.get(typedef_name(spec.name), set())
                 if target.kind == "Integer" and not target.name:
                     got = {CXX_STORAGE.get(t, t) for t in cxx}
-                    if got and got != {target.storage}:
+                    # LOSAT's widenings: NCBI's storage is the one widened.
+                    ncbi, losat = gen.WIDENED.get((owner, spec.name),
+                                                  (target.storage, target.storage))
+                    if got and (got != {ncbi} or target.storage != losat):
                         problems.append(f"{key}.{spec.name}: storage {target.storage}, NCBI {sorted(cxx)}")
                     checked["storage"] += 1 if got else 0
                 elif target.kind == "List" and not target.name:

@@ -580,6 +580,10 @@ pub(crate) trait Input {
     fn read_i32(&mut self) -> R<i32>;
     fn read_i64(&mut self) -> R<i64>;
     fn read_u32(&mut self) -> R<u32>;
+    /// A BLAST archive's subject position of `TSeqPos` (`Storage::UnsignedPosition`): `ReadUint4`
+    /// (no `-`) to 2^63 - 1 instead of 2^32 - 1 (an unsigned number in an `Int8`; every number
+    /// that `read_u32` takes reads the same).
+    fn read_unsigned_position(&mut self) -> R<i64>;
     /// `SkipSNumber` (`signed`) / `SkipUNumber`.
     fn skip_number(&mut self, signed: bool) -> R<()>;
     fn read_bool(&mut self) -> R<bool>;
@@ -950,6 +954,10 @@ impl<S: AsnSource> Input for TextInput<S> {
     #[inline]
     fn read_u32(&mut self) -> R<u32> {
         self.r.uint4().map_err(|e| self.fail(e))
+    }
+
+    fn read_unsigned_position(&mut self) -> R<i64> {
+        self.r.unsigned_position().map_err(|e| self.fail(e))
     }
 
     /// `SkipSNumber` (`signed`) and `SkipUNumber`: an optional sign (`+` only for the unsigned)

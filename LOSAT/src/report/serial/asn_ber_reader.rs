@@ -768,6 +768,37 @@ impl<S: AsnSource> BerReader<S> {
         self.expect_integer_tag()?;
         self.read_std_unsigned32()
     }
+
+    /// `read_unsigned_position`: `read_std_unsigned32`'s form of eight bytes, where a first byte
+    /// of eight (after the zero bytes of a longer number) with its high bit set is an overflow
+    /// (the position's `Int8`).
+    #[inline(never)]
+    fn read_unsigned_position_bytes(&mut self) -> R<i64> {
+        self.expect_integer_tag()?;
+        let mut length = self.read_short_length()?;
+        if length == 0 {
+            return Err(self.throw(asnb_site(519, FORMAT_ERROR, None), "zero length of number"));
+        }
+        while length > 8 {
+            length -= 1;
+            if self.byte()? != 0 {
+                return Err(self.throw(asnb_site(527, OVERFLOW, None), "overflow error"));
+            }
+        }
+        let mut n = 0u64;
+        if length == 8 {
+            length -= 1;
+            n = u64::from(self.byte()?);
+            if n & 0x80 != 0 {
+                return Err(self.throw(asnb_site(537, OVERFLOW, None), "overflow error"));
+            }
+        }
+        while length > 0 {
+            length -= 1;
+            n = (n << 8) | u64::from(self.byte()?);
+        }
+        Ok(n as i64)
+    }
 }
 
 impl<S: AsnSource> Input for BerReader<S> {
@@ -905,6 +936,13 @@ impl<S: AsnSource> Input for BerReader<S> {
         match self.kept_integer(4, |n, length| length < 4 || n >> 31 == 0) {
             Some((n, _)) => Ok(n as u32),
             None => self.read_u32_bytes(),
+        }
+    }
+
+    fn read_unsigned_position(&mut self) -> R<i64> {
+        match self.kept_integer(8, |n, length| length < 8 || n >> 63 == 0) {
+            Some((n, _)) => Ok(n as i64),
+            None => self.read_unsigned_position_bytes(),
         }
     }
 

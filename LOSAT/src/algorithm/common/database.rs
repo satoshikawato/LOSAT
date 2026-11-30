@@ -926,6 +926,23 @@ impl AmbiguityFault {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The reports' read of the letters of database nucleotide `holder`: the sequence whose letters
+/// they show for a subject of another OID (`report::shown_bioseq::Written::ordinal`; each
+/// program checks the reads of a subject's own letters with its traceback's model of them). Where
+/// a batch prefetches or a report shows letters, NCBI's data loader reads the holder's slices up
+/// to the one that holds the subject's last aligned base, `to - 1`, and a read past ambiguity data
+/// shorter than their count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN and
+/// TBLASTN alike. Ambiguity data that no read can read are the error of the reports' read of the
+/// letters, as before.
+pub(crate) fn check_holder_read(db: &SeqDb, holder: u32, to: usize) -> Result<(), SeqDbError> {
+    match db.nucleotide_ambiguity(holder, crate::seqdb::RebuildDna::Na8) {
+        Ok(ambiguity) => db.loader_read_check(holder, to, &ambiguity),
+        Err(_) => Ok(()),
+    }
+}
+
 /// The length and the ambiguity runs of sequence `i` of `block`, with the errors of
 /// `read_nucleotide_stores` (which reads every sequence through it) for the length. NCBI's
 /// preliminary search reads the 2-bit data only; it reads the ambiguity data where it fetches a

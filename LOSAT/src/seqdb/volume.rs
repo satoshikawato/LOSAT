@@ -2265,9 +2265,8 @@ impl Volume {
     /// `loader_slices`, each rebuilt as its own region (`GetAmbigSeq` of the slice,
     /// `x_overlay_runs_in_ranges`) and read whole; where those letters are the whole sequence's
     /// (`loader_slices` gives none), `nucleotide_iupac_range_with`'s. Ambiguity data shorter than
-    /// their count fail where the slices up to the one that holds the range's last base
-    /// (`loader_end`) read past them (`AmbiguityReach::reads_past`), as NCBI's loader reads them
-    /// up to their end; the slices before give their letters.
+    /// their count fail where the slices up to the one that holds the range's last base read past
+    /// them (`loader_read_check`); the slices before give their letters.
     pub fn loader_iupac_range_with(
         &self,
         oid: u32,
@@ -2276,14 +2275,10 @@ impl Volume {
         to: usize,
         ambiguity: &NucleotideAmbiguity,
     ) -> Result<Vec<u8>, SeqDbError> {
-        let length = ambiguity.length;
-        if from < to
-            && ambiguity
-                .reach
-                .is_some_and(|reach| reach.reads_past(loader_end(length, to.min(length))))
-        {
-            return Err(self.x_overrun_error(named));
+        if from < to {
+            self.loader_read_check(named, to, ambiguity)?;
         }
+        let length = ambiguity.length;
         if !x_loader_sliced(length, || ambiguity.descend) || from >= to {
             return self.x_iupac_range(oid, named, from, to, ambiguity);
         }
@@ -2295,6 +2290,29 @@ impl Volume {
         letters.truncate(to - first);
         letters.drain(..from - first);
         Ok(letters)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+    /// NCBI's data loader's read of the bases before `to` of the nucleotide whose `ambiguity`
+    /// [`Volume::nucleotide_ambiguity`] read (`named` its OID in the database): its slices up to
+    /// the one that holds base `to - 1` (`loader_end`) read ambiguity data shorter than their
+    /// count up to their end, an error where they read past them (`AmbiguityReach::reads_past`),
+    /// as NCBI's loader does. The one test of such reads (`loader_iupac_range_with`, and the
+    /// searches' checks of the sequences their reports show).
+    pub fn loader_read_check(
+        &self,
+        named: u32,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<(), SeqDbError> {
+        let length = ambiguity.length;
+        match ambiguity.reach {
+            Some(reach) if reach.reads_past(loader_end(length, to.min(length))) => {
+                Err(self.x_overrun_error(named))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The IUPAC letters of the 2-bit bases `[from, to)` (inside the sequence) of nucleotide `oid`

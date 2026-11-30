@@ -3675,6 +3675,19 @@ impl SeqDb {
         )
     }
 
+    /// [`Volume::loader_read_check`] of nucleotide `ordinal` with the `ambiguity` that
+    /// [`SeqDb::nucleotide_ambiguity`] read for it: the error of NCBI's data loader's read of the
+    /// bases before `to` where it reads past ambiguity data shorter than their count.
+    pub fn loader_read_check(
+        &self,
+        ordinal: u32,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<(), SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_read_check(self.location_oid(&at), to, ambiguity)
+    }
+
     /// The IUPAC letters of the whole nucleotide `ordinal` as NCBI's formatters read them
     /// through its data loader (`SeqDb::loader_iupac_range_with` of `[0, length)`, the runs of
     /// NCBI's `Na8` rebuild).

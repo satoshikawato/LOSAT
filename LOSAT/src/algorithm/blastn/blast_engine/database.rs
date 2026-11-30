@@ -2703,6 +2703,15 @@ pub(super) fn reported_subjects(
                 )
             }
         };
+        // The reports read the letters of a holder up to the subject's last aligned base.
+        if read != ordinal {
+            let subject = rank(ordinal);
+            let ends = x_shown_ends(hit_lists, &prefetch, letters);
+            if let Some(to) = ends.filter(|&(oid, _)| oid == subject).map(|(_, to)| to).max() {
+                shared::check_holder_read(db, read, to)
+                    .map_err(|error| database_error(error, database.program))?;
+            }
+        }
         let store = if letters {
             Some(reported_store(db, read, database.program)?)
         } else {
@@ -2802,17 +2811,8 @@ fn check_overruns_read(
     {
         return Ok(());
     }
-    let read = hit_lists
-        .iter()
-        .enumerate()
-        .filter(|&(query, _)| letters || prefetch.prefetches(query))
-        .filter_map(|(_, hit_list)| hit_list.as_ref())
-        .flat_map(|hit_list| hit_list.hsplist_array.iter());
-    for hsp_list in read {
-        let Some(overrun) = database.overruns.get(hsp_list.oid) else {
-            continue;
-        };
-        let Some(to) = hsp_list.hsps.iter().map(|hsp| hsp.internal_s_end_0).max() else {
+    for (oid, to) in x_shown_ends(hit_lists, prefetch, letters) {
+        let Some(overrun) = database.overruns.get(oid) else {
             continue;
         };
         if overrun
@@ -2823,6 +2823,28 @@ fn check_overruns_read(
         }
     }
     Ok(())
+}
+
+/// The subjects whose aligned bases the reports read through NCBI's data loader
+/// (`check_overruns_read`, and `shared::check_holder_read` of their holders), as `hit_lists` names
+/// them, with the end of the last aligned base of each of their lists: the lists of the queries
+/// whose batch prefetches (`BatchPrefetch::prefetches`) and, where the reports show letters
+/// (`letters`), of every query.
+fn x_shown_ends<'h>(
+    hit_lists: &'h [Option<BlastnHitList>],
+    prefetch: &'h shared::BatchPrefetch,
+    letters: bool,
+) -> impl Iterator<Item = (u32, usize)> + 'h {
+    hit_lists
+        .iter()
+        .enumerate()
+        .filter(move |&(query, _)| letters || prefetch.prefetches(query))
+        .filter_map(|(_, hit_list)| hit_list.as_ref())
+        .flat_map(|hit_list| hit_list.hsplist_array.iter())
+        .filter_map(|hsp_list| {
+            let to = hsp_list.hsps.iter().map(|hsp| hsp.internal_s_end_0).max()?;
+            Some((hsp_list.oid, to))
+        })
 }
 
 // No NCBI counterpart: NCBI's formatter reads the Bioseq of its scope (the references above

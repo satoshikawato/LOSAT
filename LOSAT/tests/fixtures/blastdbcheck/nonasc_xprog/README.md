@@ -227,3 +227,33 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   at OID 0, reported as `sequence failed; oid=0: sequence data is empty` (the volume's test stops
   there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
   run directory is `<RUN>`.
+- `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
+  `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
+  three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids
+  -blastdb_version 4`; each sequence holds the codons of the query of the PSSM
+  `tests/fixtures/db_search/db.ps.asn.rnd.6.asn` (`MWWHPKQCYRWNMHFWQCPYRGWTMHKWYQ`) with 0, 1 or 2
+  letters changed, between random flanks. `psi_rows.tsv` (exit status, standard output, standard
+  error: `psi_o<N>.out`, `psi_e<N>.err`, `-` for none, `<RUN>` for the test's folder) holds NCBI's
+  rows of `psiblast` (`psi_p2_`), `psiblast -phi_pattern psi_ykn.pat` (`phi_p2_`, the pattern
+  `Y-K-N-T`) and `deltablast -rpsdb tests/db_search/delta/deltatest` (`delta_p2_`) on `p2db` under
+  the alias `p`, of `tblastn -in_pssm` (`ptn_pt3_`) on `pt3db` under the alias `n` (`DBLIST v0 v1
+  v2`), and of these programs on a database without sequences (`*_empty_whole`: a copy of
+  `tests/seqdb/db/empty`; `ptn_nempty_whole`: of `tests/db_search/aliaskeys/en`), with `-outfmt 6`
+  at 1, 2 and 4 threads; each row ran twice with the same bytes. The test names the setup of each
+  case. One thread opens only the volumes that hold an included OID: a missing sequence file of
+  another volume is never opened, also one before the included OIDs (`*_p2_lead_missingv0`: the
+  list of GI 7004 of `pv1`, `pv0.psq` missing, rows added 2026-11-30) and where the list includes
+  no OID (the list of no OID warns that the filtering left an empty database), one of such a volume is
+  `BLAST Database error: Error: File (<path>) not found.` (exit status 2). Two and four threads
+  read every OID of the iteration range from its start (OID 0 under a list, not the list's first OID)
+  up to the first negative length: a missing
+  file before it is `BLAST Database error: Database memory map file error - Database memory map
+  file error` (exit status 2), also where the list includes no OID, and a negative length before
+  it completes the search. deltablast's search is multithreaded at 2 and 4 threads also with a
+  query file of more than 200,000 bytes (`bigq`). A database without sequences is `BLAST Database
+  error: OID not found` at one thread and the memory map error at two. PHI-BLAST's round reads the
+  same volumes, and `CLocalBlast`'s catch makes each of these errors `BLAST engine error: Database
+  memory map file error` (exit status 3). LOSAT matches every row. The table leaves out NCBI's
+  `tblastn -in_pssm` rows at 2 and 4 threads that need tblastn's search to be NCBI's multithreaded
+  one (`SeqDb::mt_stop_at_negative`, which line RG-D2 item 1 sets for tblastn and which adds them):
+  `ptn_pt3_` with a missing file that the scan reaches, and `ptn_nempty_whole_t2`.

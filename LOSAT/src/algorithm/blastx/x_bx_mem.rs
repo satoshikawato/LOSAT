@@ -35,35 +35,42 @@
 //!   the batch's thread to finish. These counts are the run's: the native run attaches them to its
 //!   pool (`XCapRun`), so searches side by side in one process (lib tests, an embedding host) do
 //!   not see each other's batches; a search on a pool without them counts process-wide.
-//! - `LOSAT_X_BXCLUTCAP[=K]` (built-in K = 3; acts only with the compressed lookup table,
-//!   `-word_size` 5 to 7 and `-task blastx-fast`): `LOSAT_X_BXUNITCAP`'s K is at most this K, or
-//!   `ceil(threads / subjects)` where that is more (K units of few subjects keep the threads busy
-//!   only with K x subjects tasks). This table's search gains nothing from a unit per thread where
-//!   the subjects fill the threads, and each unit's table and buffers stay alive while it is
-//!   searched: with K = 3 instead of 8, all of Trinity x Swiss-Prot at 8 threads holds 72 MiB of
-//!   anonymous memory instead of 134 MiB in 0.99 of the time.
-//! - `LOSAT_X_BXW4CAP[=K]` (built-in K = 1; acts only with the 4-letter lookup table, the standard
-//!   table of `-word_size 4`): `LOSAT_X_BXUNITCAP`'s K is at most this K, with few subjects too
-//!   (no `ceil(threads / subjects)` clause as `LOSAT_X_BXCLUTCAP`'s: Owner, 2026-11-14, below), and
-//!   a capped unit with this table is left `ceil(threads / K)` threads also where its subjects are
-//!   one task
-//!   (`ONE_TASK_SHARE` does not bound it, `one_task_bound`): the build of its table in that many
-//!   parts (`LOSAT_X_BXBUILDPAR`) is most of its work. A 10,002-base batch's 4-letter table and
-//!   its search hold about 90 MB (K = 8 less K = 1 over 7 units at 8 and 16 threads), and NCBI
-//!   builds one table per query chunk. With the table built by stripe of cells (line NP, SC9b-3;
-//!   ws node 1, 2 rounds, reports equal in every arm), 50 cDNAs x scer_pep at 8 / 16 / 32 threads:
-//!   K = 1 0.77 / 0.47 / 0.36 s and 148 / 154 / 174 MB, K = 8 0.79 / 0.41 / 0.27 s and 764 / 803 /
-//!   730 MB, NCBI 7.73 / 7.21 / 7.05 s and 237 / 234 / 230 MB; 800 cDNAs: K = 1 16.5 / 9.9 / 7.0 s
-//!   and 325 / 421 / 495 MB, K = 8 15.4 / 7.9 / 4.9 s and 1,088 / 1,207 / 1,232 MB, NCBI 48.2 /
-//!   27.8 / 33.8 s and 1,563 / 2,338 / 4,404 MB. A rule the Owner approved as a deadline fallback
-//!   (2026-11-12, `docs/decisions/SWITCH_APPROVALS.md`) and kept at K = 1 (Owner, 2026-11-13),
-//!   until the table's memory is reduced in shape (line NP, SC9b). With few subjects the clause of
-//!   `LOSAT_X_BXCLUTCAP` had raised K to 2 at 16 threads and 4 at 32 for 8 proteins, and the tables
-//!   held side by side took the memory past NCBI's (ws node 1, 800 cDNAs x 8 yeast proteins
-//!   `-subject`, 2 rounds, reports equal: 16 / 32 threads 3.16 / 2.25 s and 520 / 795 MB with it,
-//!   4.47 / 3.38 s and 309 / 316 MB without, NCBI 140.7 s and 386 MB at one thread; 50 proteins
-//!   unchanged); the Owner chose K = 1 for this table whatever the subjects (2026-11-14,
-//!   `docs/decisions/OWNER_DECISIONS.md`).
+//! - `LOSAT_X_BXW4CAP[=K]` (built-in K = 1; acts with the 4-letter lookup table, the standard table
+//!   of `-word_size 4`, and with the compressed lookup table, `-word_size` 5 to 7 and
+//!   `-task blastx-fast`: `w4_cap_table`): `LOSAT_X_BXUNITCAP`'s K is at most this K, whatever the
+//!   threads and the subjects, and a capped unit with such a table is left `ceil(threads / K)`
+//!   threads also where its subjects are one task (`ONE_TASK_SHARE` does not bound it,
+//!   `one_task_bound`): the build of its table in that many parts (`LOSAT_X_BXBUILDPAR`) is most of
+//!   its work. With K = 1 one unit is searched at a time with all the threads inside it and its
+//!   table built in as many parts, as NCBI builds one table per query chunk and searches the chunks
+//!   one after another. The 4-letter table: a 10,002-base batch's table and its search hold about
+//!   90 MB (K = 8 less K = 1 over 7 units at 8 and 16 threads). With the table built by stripe of
+//!   cells (line NP, SC9b-3; ws node 1, 2 rounds, reports equal in every arm), 50 cDNAs x scer_pep
+//!   at 8 / 16 / 32 threads: K = 1 0.77 / 0.47 / 0.36 s and 148 / 154 / 174 MB, K = 8 0.79 / 0.41 /
+//!   0.27 s and 764 / 803 / 730 MB, NCBI 7.73 / 7.21 / 7.05 s and 237 / 234 / 230 MB; 800 cDNAs:
+//!   K = 1 16.5 / 9.9 / 7.0 s and 325 / 421 / 495 MB, K = 8 15.4 / 7.9 / 4.9 s and 1,088 / 1,207 /
+//!   1,232 MB, NCBI 48.2 / 27.8 / 33.8 s and 1,563 / 2,338 / 4,404 MB. A rule the Owner approved as
+//!   a deadline fallback (2026-11-12, `docs/decisions/SWITCH_APPROVALS.md`) and kept at K = 1
+//!   (Owner, 2026-11-13), until the table's memory is reduced in shape (line NP, SC9b). With few
+//!   subjects a clause of `ceil(threads / subjects)` had raised K to 2 at 16 threads and 4 at 32
+//!   for 8 proteins, and the tables held side by side took the memory past NCBI's (ws node 1, 800
+//!   cDNAs x 8 yeast proteins `-subject`, 2 rounds, reports equal: 16 / 32 threads 3.16 / 2.25 s
+//!   and 520 / 795 MB with it, 4.47 / 3.38 s and 309 / 316 MB without, NCBI 140.7 s and 386 MB at
+//!   one thread; 50 proteins unchanged); the Owner chose K = 1 for this table whatever the subjects
+//!   (2026-11-14, `docs/decisions/OWNER_DECISIONS.md`). The compressed table had a K of its own,
+//!   `LOSAT_X_BXCLUTCAP` (2026-10-31: built-in K = 3, or `ceil(threads / subjects)` where that is
+//!   more, and a batch of one task left `ONE_TASK_SHARE` threads), under which the tables of the
+//!   large query batches were alive side by side: 1.7 to 3.8 times NCBI's maximum RSS, as 6,410 MiB
+//!   against NCBI's 3,252 MiB for two batches of two 8,714-base queries at
+//!   `-word_size 5 -threshold 5`, 8 threads. The Owner chose the 4-letter table's form for it,
+//!   K = 1 whatever the subjects (2026-11-30, `Q-XR-K1=A`, line RG item X-bxmem-r,
+//!   `docs/decisions/OWNER_DECISIONS.md`), with the numbers of ws node 1 (8 threads, 5 rounds,
+//!   reports equal in every arm): that run 3.21 s and 3,249 MiB instead of 9.68 s and 6,410 MiB;
+//!   four such queries at `-threshold 11` x scer_pep 1.00 s and 472 MiB instead of 0.97 s and
+//!   919 MiB (NCBI 529 MiB); `-task blastx-fast` runs of many small batches under a second 1.23 to
+//!   1.33 times the time (+0.08 s) and half the memory (cDNAs x scer_pep 0.48 s and 31 MiB instead
+//!   of 0.39 s and 59 MiB, NCBI 94 MiB at one thread). `LOSAT_X_BXCLUTCAP` went with that rule:
+//!   `LOSAT_X_BXW4CAP=0` gives either table `LOSAT_X_BXUNITCAP`'s K.
 //! - `LOSAT_X_BXCAPFILL[=f]` (built-in f = 4; acts where `LOSAT_X_BXUNITCAP` caps, and for a
 //!   reader batch searched whole, below): the capped units keep the threads busy with few subjects
 //!   too. A capped unit's subjects run as tasks of
@@ -112,7 +119,7 @@
 //!   take (2.7 ms of a 3.6 ms batch at 32 threads, 800 cDNAs x 8 yeast proteins). Build alone (ws,
 //!   a 10,002-base batch's six frames): 7.8 ms on one thread, 1.8 ms in 4 parts on 4 threads.
 //!   The compressed lookup table (`-word_size` 5 to 7; line NP, SC9b (2), SC9d, SC9e) is built the
-//!   same way, with K the one the search keeps to (`LOSAT_X_BXCLUTCAP`): the build was nearly all
+//!   same way, with K the one the search keeps to (`LOSAT_X_BXW4CAP`): the build was nearly all
 //!   of such a unit's work (131 of 138 thread-seconds, 800 cDNAs x scer_pep, word 6, 8 threads).
 //!   By the bucket fill in parts (`tblastx/lookup/x_clut_direct.rs` `x_bx_buckets_with`, and
 //!   `x_buckets_with` past 2^16 letters: the query offsets cut into runs, each run's appends of its
@@ -207,10 +214,8 @@ pub(crate) fn diag_keep(options: &ResolvedOptions, subjects: Subjects<'_>) -> bo
 /// No NCBI counterpart: the built-in K of `LOSAT_X_BXUNITCAP` (units searched at a time).
 const UNIT_CAP: usize = 8;
 
-/// No NCBI counterpart: the built-in K of `LOSAT_X_BXCLUTCAP` (compressed tables' units at a time).
-const CLUT_UNIT_CAP: usize = 3;
-
-/// No NCBI counterpart: the built-in K of `LOSAT_X_BXW4CAP` (4-letter tables' units at a time).
+/// No NCBI counterpart: the built-in K of `LOSAT_X_BXW4CAP` (units at a time of the tables it
+/// holds, `w4_cap_table`).
 const W4_UNIT_CAP: usize = 1;
 
 /// No NCBI counterpart: subjects per task of a chunk searched with the pool inside under
@@ -223,59 +228,29 @@ fn cap_k() -> Option<usize> {
     *K.get_or_init(|| crate::utils::xswitch::value("LOSAT_X_BXUNITCAP", 2..=4_096, UNIT_CAP))
 }
 
-/// No NCBI counterpart: K of `LOSAT_X_BXCLUTCAP[=K]`; `None` when the switch is off.
-fn clut_cap_k() -> Option<usize> {
-    static K: OnceLock<Option<usize>> = OnceLock::new();
-    *K.get_or_init(|| crate::utils::xswitch::value("LOSAT_X_BXCLUTCAP", 2..=4_096, CLUT_UNIT_CAP))
-}
-
 /// No NCBI counterpart: K of `LOSAT_X_BXW4CAP[=K]`; `None` when the switch is off.
 fn w4_cap_k() -> Option<usize> {
     static K: OnceLock<Option<usize>> = OnceLock::new();
     *K.get_or_init(|| crate::utils::xswitch::value("LOSAT_X_BXW4CAP", 1..=4_096, W4_UNIT_CAP))
 }
 
-/// No NCBI counterpart: whether the search's lookup table is the 4-letter one (the standard table
-/// of `-word_size 4`, `seed::x_new_of`).
-fn four_letter_table(options: &ResolvedOptions) -> bool {
-    !options.compressed_lookup() && options.word_size == 4
+/// No NCBI counterpart: whether the search's lookup table is one whose units `LOSAT_X_BXW4CAP`
+/// holds to its K: the 4-letter table (the standard table of `-word_size 4`, `seed::x_new_of`) or
+/// the compressed lookup table (`-word_size` 5 to 7 and `-task blastx-fast`).
+fn w4_cap_table(options: &ResolvedOptions) -> bool {
+    options.compressed_lookup() || options.word_size == 4
 }
 
-/// No NCBI counterpart: a table whose units have a K of their own under `cap_k` (module comment).
-#[derive(Clone, Copy)]
-enum XTableCap {
-    /// `LOSAT_X_BXCLUTCAP`: the compressed lookup table (`-word_size` 5 to 7).
-    Compressed,
-    /// `LOSAT_X_BXW4CAP`: the 4-letter table.
-    FourLetter,
-}
-
-/// No NCBI counterpart: the K a search keeps to: `cap_k`, and with the compressed lookup table
-/// (`-word_size` 5 to 7) at most `LOSAT_X_BXCLUTCAP`'s K, with the 4-letter table at most
-/// `LOSAT_X_BXW4CAP`'s (module comment). `subjects` is the number of subjects: K units of few
-/// subjects need K x subjects >= threads to keep every thread busy, so that the compressed table's
-/// K rises for them; the 4-letter table's does not (Owner, 2026-11-14). Also the second value: the
-/// table's rule, and whether its own K holds.
-fn search_cap_k(
-    threads: usize,
-    options: &ResolvedOptions,
-    subjects: usize,
-) -> Option<(usize, Option<(XTableCap, bool)>)> {
+/// No NCBI counterpart: the K a search keeps to: `cap_k`, and with a table of `LOSAT_X_BXW4CAP`
+/// (`w4_cap_table`) at most that switch's K, whatever the threads and the subjects (Owner,
+/// 2026-11-14 and 2026-11-30, module comment). Also the second value: whether that switch's K
+/// holds (its table, the switch on).
+fn search_cap_k(options: &ResolvedOptions) -> Option<(usize, bool)> {
     let k = cap_k()?;
-    let table = if options.compressed_lookup() {
-        clut_cap_k().map(|own| (XTableCap::Compressed, own))
-    } else if four_letter_table(options) {
-        w4_cap_k().map(|own| (XTableCap::FourLetter, own))
-    } else {
-        None
-    };
-    Some(table.map_or((k, None), |(table, own)| match table {
-        XTableCap::Compressed => {
-            let few = threads.div_ceil(subjects.max(1));
-            (k.min(own.max(few)), Some((table, few <= own)))
-        }
-        XTableCap::FourLetter => (k.min(own), Some((table, true))),
-    }))
+    Some(match w4_cap_k().filter(|_| w4_cap_table(options)) {
+        Some(own) => (k.min(own), true),
+        None => (k, false),
+    })
 }
 
 /// No NCBI counterpart: the built-in f of `LOSAT_X_BXCAPFILL` (tasks per thread of the capped units).
@@ -305,10 +280,10 @@ fn one_task(subjects: usize) -> bool {
 
 /// No NCBI counterpart (scheduling only): whether a capped batch of `subjects` subjects is left at
 /// most `ONE_TASK_SHARE` threads (`unit_share`): a batch of one task (`one_task`), unless its table
-/// is the 4-letter one under `LOSAT_X_BXW4CAP`, whose K units at a time are left all the threads
+/// is one of `LOSAT_X_BXW4CAP` (`w4_cap_table`), whose K units at a time are left all the threads
 /// (module comment).
 fn one_task_bound(options: &ResolvedOptions, subjects: usize) -> bool {
-    one_task(subjects) && !(four_letter_table(options) && w4_cap_k().is_some())
+    one_task(subjects) && !(w4_cap_table(options) && w4_cap_k().is_some())
 }
 
 /// No NCBI counterpart (scheduling only): the threads a unit searched under the cap K with
@@ -350,15 +325,9 @@ fn unit_cap(
     subjects: Subjects<'_>,
     tasks: impl FnOnce(usize) -> usize,
 ) -> Option<usize> {
-    let (k, x_table) = search_cap_k(threads, options, subjects.len())?;
-    match x_table {
-        Some((XTableCap::Compressed, own)) => {
-            crate::utils::xreach::x_reach!("LOSAT_X_BXCLUTCAP", own)
-        }
-        Some((XTableCap::FourLetter, own)) => {
-            crate::utils::xreach::x_reach!("LOSAT_X_BXW4CAP", own)
-        }
-        None => {}
+    let (k, w4_cap) = search_cap_k(options)?;
+    if w4_cap {
+        crate::utils::xreach::x_reach!("LOSAT_X_BXW4CAP", true);
     }
     // With LOSAT_X_BXCAPFILL the cap holds wherever there are more threads than K: K units of few
     // subjects leave threads without a subject task, but those threads take the parts of the K
@@ -417,7 +386,7 @@ pub(crate) fn whole_batch_threads(
         return None;
     }
     let threads = pool.threads();
-    let one = match search_cap_k(threads, options, subjects) {
+    let one = match search_cap_k(options) {
         Some((k, _)) if in_capped_batch(pool) => {
             unit_share(threads, k, one_task_bound(options, subjects))
         }
@@ -443,7 +412,7 @@ pub(crate) fn flow_subjects_per_task(
         }
         return capped_subjects_per_task(share, subjects, most);
     }
-    match search_cap_k(pool.threads(), options, subjects) {
+    match search_cap_k(options) {
         Some((k, _)) if in_capped_batch(pool) => capped_subjects_per_task(
             unit_share(pool.threads(), k, one_task_bound(options, subjects)),
             subjects,
@@ -470,7 +439,7 @@ pub(crate) fn flow_threads(
     if let Some(share) = whole {
         return cap_fill().map_or(share, |f| share.min(subjects.div_ceil(f).max(1)));
     }
-    match search_cap_k(pool.threads(), options, subjects) {
+    match search_cap_k(options) {
         Some((k, _)) if in_capped_batch(pool) && one_task_bound(options, subjects) => {
             unit_share(pool.threads(), k, true)
         }
@@ -517,10 +486,10 @@ fn build_par_on() -> bool {
 /// `ceil(threads / K)`, at most `ONE_TASK_SHARE` for a batch of one task, `one_task_bound`) for a
 /// unit the cap K holds (`capped`: a chunk of the capped chunk waves, or any chunk inside the
 /// capped batch flow), else 1 (the build on one thread). K is the one the search keeps to
-/// (`search_cap_k`: `LOSAT_X_BXUNITCAP`'s, at most `LOSAT_X_BXCLUTCAP`'s with the compressed table
-/// and `LOSAT_X_BXW4CAP`'s with the 4-letter one). `whole_batch`: the unit is a whole batch (not a
-/// chunk of a split query's waves). `whole`: a reader batch searched whole, built on the threads
-/// it is left (`whole_batch_threads`) with the cap or without.
+/// (`search_cap_k`: `LOSAT_X_BXUNITCAP`'s, at most `LOSAT_X_BXW4CAP`'s with the compressed and
+/// the 4-letter tables, whose units its K = 1 leaves all the threads). `whole_batch`: the unit is
+/// a whole batch (not a chunk of a split query's waves). `whole`: a reader batch searched whole,
+/// built on the threads it is left (`whole_batch_threads`) with the cap or without.
 pub(crate) fn build_parts(
     pool: &crate::utils::threading::SearchPool<'_>,
     options: &ResolvedOptions,
@@ -532,7 +501,7 @@ pub(crate) fn build_parts(
     if !build_par_on() {
         return 1;
     }
-    let k = search_cap_k(pool.threads(), options, subjects)
+    let k = search_cap_k(options)
         .map(|(k, _)| k)
         .filter(|_| capped || in_capped_batch(pool));
     let parts = whole.unwrap_or_else(|| {

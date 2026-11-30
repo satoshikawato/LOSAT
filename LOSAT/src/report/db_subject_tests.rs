@@ -3288,10 +3288,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
     // A record's local id is at most 50 letters (`CFastaIdValidate::CheckIDLength`, which the
     // reader enforces), so its description id passes 65 bytes through a general id: `gnl|`, a
     // 20-letter database and a 50-letter tag label 75 bytes.
-    let long_record = record_subject(
-        &format!(">gnl|{}|{}", "d".repeat(20), "x".repeat(50)),
-        true,
-    );
+    let long_record = record_subject(&format!(">gnl|{}|{}", "d".repeat(20), "x".repeat(50)), true);
     let records = vec![None, Some(std::sync::Arc::new(long_record))];
     let refuse_records = |described: Vec<u32>| {
         refuse_described_records(

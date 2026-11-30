@@ -11,14 +11,11 @@ use super::{add_batch_scope, BatchTake, SetUpStop};
 use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
 use std::borrow::Cow;
-
-/// The earlier input records that LOSAT reads again where the batches no longer hold them
-/// (`BatchTake::with_earlier_records`): of the input records asked (ascending), those it could
-/// read, by input record.
-pub(super) type EarlierRecords<'a> = &'a dyn Fn(&[usize]) -> Result<Vec<(usize, FastaRecord)>>;
+use std::collections::BTreeMap;
 
 /// What `BatchTake::deliver_views` keeps from one reader batch to the next.
 #[derive(Default)]
@@ -26,12 +23,6 @@ pub(super) struct Delivered<'a> {
     /// The run's searched queries and its input records (every record read, those that
     /// `-query_loc` skips among them: `input::scope_records`) of the batches delivered so far.
     counts: std::cell::Cell<(usize, usize)>,
-    /// The input records of delivered batches that a later batch's repeat reads, by input record:
-    /// those that the scopes knew such a query of when the record was delivered (read ahead,
-    /// `QueryScopes::read_ahead`), every record of a scope that spans the run where the input
-    /// cannot be read again (`earlier` is `None`, `QueryScopes::repeats_unknown_ahead`: NCBI's
-    /// scope holds them all there too), and those read again (`earlier`).
-    records: std::cell::RefCell<std::collections::BTreeMap<usize, FastaRecord>>,
     /// NCBI's error of a delivered batch (by the run's searched query of its first query), which
     /// the loop's take of the batch raises after its search strategy request (`BatchTake::take`):
     /// the set-up of a batch whose score block cannot load the `-matrix` of an ungapped search,
@@ -39,12 +30,16 @@ pub(super) struct Delivered<'a> {
     /// a batch with `-export_search_strategy` whose set-up fails (`SetUpStop`).
     /// Each batch's error is kept apart: RPSTBLASTN's window delivers the batches read behind a
     /// batch before its take (finding B-F2 of review rv1 of line RG-KB item 7d).
-    pub(super) setup_error: std::cell::RefCell<std::collections::BTreeMap<usize, anyhow::Error>>,
-    /// Any other earlier input record, read again (`BatchTake::with_earlier_records`; `None` where
-    /// the input cannot be read again: standard input, a pipe, an imported search strategy's
-    /// queries), and the letters on each side of a `-query_loc` interval that the reader keeps
+    pub(super) setup_error: std::cell::RefCell<BTreeMap<usize, anyhow::Error>>,
+    /// The input records of delivered batches that a later batch's repeat reads
+    /// (`BatchTake::with_earlier_records`, the one owner of them: `EarlierRecords`): those that the
+    /// scopes knew such a query of when the record was delivered (read ahead,
+    /// `QueryScopes::read_ahead`), and where the input cannot be read again (standard input, a
+    /// pipe, an imported search strategy's queries) every record of a scope that spans the run
+    /// (`QueryScopes::repeats_unknown_ahead`: NCBI's scope holds them all there too); else read
+    /// again. And the letters on each side of a `-query_loc` interval that the reader keeps
     /// (`QueryStream::around`).
-    pub(super) earlier: Option<EarlierRecords<'a>>,
+    pub(super) earlier: Option<EarlierRecords<'a, FastaRecord>>,
     pub(super) around: usize,
 }
 
@@ -101,7 +96,7 @@ impl BatchTake<'_> {
     /// NCBI's view of the batch `queries` (the run's searched queries from `queries_before`, its
     /// input records from `input_before`): `None` where no query of the batch repeats an earlier
     /// record's ids. Each repeat is set up from its earlier record (`set_up_repeat`); the records
-    /// of the batch that the scopes' later repeats read are kept first (`Delivered::keep`).
+    /// of the batch that later repeats read are kept first (`Delivered::keep`).
     fn views(
         &self,
         queries: &[FastaRecord],
@@ -110,15 +105,10 @@ impl BatchTake<'_> {
     ) -> Result<Option<Vec<FastaRecord>>> {
         let scopes = self.query_scopes.borrow();
         let end = queries_before + queries.len();
-        let every = self.delivered.earlier.is_none()
-            && scopes
-                .as_ref()
-                .is_some_and(QueryScopes::repeats_unknown_ahead);
         self.delivered.keep(
             queries,
             input_before,
             QueryScopes::repeats_in(scopes.as_ref(), end..usize::MAX),
-            every,
         );
         let repeats = QueryScopes::repeats_in(scopes.as_ref(), queries_before..end);
         if repeats.is_empty() {
@@ -147,7 +137,7 @@ impl BatchTake<'_> {
 
     /// The batch `queries` (the run's searched queries from `queries_before`, its input records
     /// from `input_before`) with each of its repeats `repeats` set up from its earlier record
-    /// (`set_up_repeat`), which the delivery holds first (`Delivered::hold_earlier`).
+    /// (`set_up_repeat`), which the delivery finds first (`Delivered::earlier_records`).
     fn repeat_views(
         &self,
         queries: &[FastaRecord],
@@ -156,14 +146,14 @@ impl BatchTake<'_> {
         repeats: &[(usize, RepeatQuery)],
     ) -> Result<Vec<FastaRecord>> {
         let program = self.options.program().upper;
-        self.delivered
-            .hold_earlier(queries, input_before, repeats, program)?;
-        let kept = self.delivered.records.borrow();
+        let kept = self
+            .delivered
+            .earlier_records(queries, input_before, repeats, program)?;
         let mut views = queries.to_vec();
         for &(query, repeat) in repeats {
             let first = earlier_in_batch(queries, input_before, repeat.first_input)
                 .or_else(|| kept.get(&repeat.first_input))
-                .expect("hold_earlier holds every earlier record");
+                .expect("earlier_records finds every earlier record");
             set_up_repeat(
                 &mut views[query - queries_before],
                 first,
@@ -270,70 +260,58 @@ fn set_up_around(view: &mut FastaRecord, first: &FastaRecord, around: usize) {
 
 impl Delivered<'_> {
     /// Keeps the input records of the batch `queries` (from `input_before`) that the repeats
-    /// `later` of later batches read (`RepeatQuery::first_input`), or each of them (`every`);
-    /// nothing where there is none.
-    fn keep(
-        &self,
-        queries: &[FastaRecord],
-        input_before: usize,
-        later: &[(usize, RepeatQuery)],
-        every: bool,
-    ) {
-        if later.is_empty() && !every {
+    /// `later` of later batches read (`RepeatQuery::first_input`), and those that the run's
+    /// `EarlierRecords` keeps of its own (`Keep::Every`); nothing where there is none.
+    fn keep(&self, queries: &[FastaRecord], input_before: usize, later: &[(usize, RepeatQuery)]) {
+        let Some(earlier) = &self.earlier else {
+            return;
+        };
+        if later.is_empty() && earlier.keeps_named_only() {
             return;
         }
-        let mut records = self.records.borrow_mut();
-        let mut keep = |input: usize| {
-            if let (std::collections::btree_map::Entry::Vacant(entry), Some(record)) = (
-                records.entry(input),
-                earlier_in_batch(queries, input_before, input),
-            ) {
+        let record = |input: usize| {
+            earlier_in_batch(queries, input_before, input).map(|record| {
                 let mut record = record.clone();
                 record.skipped = None;
-                entry.insert(record);
-            }
+                record
+            })
         };
-        if every {
-            (input_before..input_before + scope_records(queries).len()).for_each(&mut keep);
-        } else {
-            later
-                .iter()
-                .for_each(|(_, repeat)| keep(repeat.first_input));
+        for (_, repeat) in later {
+            earlier.keep(repeat.first_input, true, || record(repeat.first_input));
+        }
+        if !earlier.keeps_named_only() {
+            for input in input_before..input_before + scope_records(queries).len() {
+                earlier.keep(input, false, || record(input));
+            }
         }
     }
 
-    /// Holds the earlier record of each repeat `repeats` of the batch `queries` (whose input
-    /// records start at `input_before`): a record of the batch, a kept one (`keep`), or one read
-    /// again (`earlier`, then kept); else LOSAT's error where the file read again no longer holds
+    /// The earlier record of each repeat `repeats` of the batch `queries` (whose input records
+    /// start at `input_before`) that the batch does not hold, by input record: kept, or read again
+    /// (`EarlierRecords::records`); else LOSAT's error where the file read again no longer holds
     /// it.
-    fn hold_earlier(
+    fn earlier_records(
         &self,
         queries: &[FastaRecord],
         input_before: usize,
         repeats: &[(usize, RepeatQuery)],
         program: &str,
-    ) -> Result<()> {
-        let mut missing: Vec<usize> = {
-            let records = self.records.borrow();
-            repeats
-                .iter()
-                .map(|(_, repeat)| repeat.first_input)
-                .filter(|&input| {
-                    earlier_in_batch(queries, input_before, input).is_none()
-                        && !records.contains_key(&input)
-                })
-                .collect()
-        };
+    ) -> Result<BTreeMap<usize, FastaRecord>> {
+        let mut missing: Vec<usize> = repeats
+            .iter()
+            .map(|(_, repeat)| repeat.first_input)
+            .filter(|&input| earlier_in_batch(queries, input_before, input).is_none())
+            .collect();
         if missing.is_empty() {
-            return Ok(());
+            return Ok(BTreeMap::new());
         }
         missing.sort_unstable();
         missing.dedup();
-        let read = match self.earlier {
-            Some(earlier) => earlier(&missing)?,
+        let found = match &self.earlier {
+            Some(earlier) => earlier.records(&missing)?,
             None => Vec::new(),
         };
-        if read.len() < missing.len() {
+        if found.len() < missing.len() || found.iter().any(Option::is_none) {
             anyhow::bail!(
                 "a query record under -parse_deflines repeats the Seq-id of an earlier record, \
                  whose title and letters NCBI BLAST+ reads for it; LOSAT's {program} read the \
@@ -341,8 +319,10 @@ impl Delivered<'_> {
                  during the search)"
             );
         }
-        self.records.borrow_mut().extend(read);
-        Ok(())
+        Ok(missing
+            .into_iter()
+            .zip(found.into_iter().flatten())
+            .collect())
     }
 }
 

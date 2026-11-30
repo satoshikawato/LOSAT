@@ -18,6 +18,9 @@ pub mod db_filter;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2342-2356, c++/src/algo/blast/api/uniform_search.cpp: the database masks of a
 // database search (`-db_soft_mask`, `-db_hard_mask`).
 pub mod db_mask;
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652: the earlier query records a later
+// record's repeat reads (line RG-KB item 7d).
+pub(crate) mod earlier_records;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp, c++/src/objtools/readers/fasta.cpp, c++/src/util/line_reader.cpp:
 // the FASTA input of BLASTN, TBLASTX, TBLASTN and BLASTP.
 pub mod fasta_reader;

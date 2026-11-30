@@ -799,7 +799,10 @@ fn write_run(
         search_error,
         database.is_none().then_some(subjects),
     )
-    .with_earlier_records(Some(&earlier), around);
+    .with_earlier_records(
+        crate::blastinput::earlier_records::EarlierRecords::read_again(Box::new(earlier)),
+        around,
+    );
     // Each batch as the loop searches and reports it (`native::BatchTake::deliver_views`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|

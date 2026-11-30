@@ -617,6 +617,36 @@ impl QueryScope {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652 (cited at
+// `RepeatQuery`)
+/// Line RG-KB item 7d: of a run's input records `records` (read before its search, in one scope
+/// that spans the run: `QueryScopeSpan::Run`; `program` as `QueryScopes::new` takes it), those
+/// whose ids a later record repeats (`Meets::Repeat`'s earlier record), ascending and distinct:
+/// the records that a later batch's repeat reads (`RepeatQuery::first_input`), which an input that
+/// cannot be read again keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated
+/// ids. The scope of the look is dropped before the search; records that LOSAT refuses
+/// (`believed::duplicate_id`) are looked at as the others, so the list may hold a record that no
+/// searched repeat reads (the run stops at the refused batch), never miss one.
+pub(crate) fn repeated_earlier(records: &[FastaRecord], program: &'static str) -> Vec<usize> {
+    let mut scope = QueryScope::default();
+    let mut earlier = Vec::new();
+    for (input, record) in records.iter().enumerate() {
+        let Some(believed) = record.believed() else {
+            continue;
+        };
+        if let Meets::Repeat {
+            first: Some((first, _)),
+        } = scope.meets(&believed.ids, program)
+        {
+            earlier.push(first);
+        }
+        scope.add_after_refusal(&believed.ids, (input, record.seq().len()));
+    }
+    earlier.sort_unstable();
+    earlier.dedup();
+    earlier
+}
+
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
 /// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`), one owner for
 /// BLASTN's and TBLASTN's reports: the scope of each batch (`spans`: the query records, by index,

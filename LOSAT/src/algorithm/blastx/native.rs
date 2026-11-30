@@ -21,6 +21,7 @@ use super::{
 };
 use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;
+use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
@@ -851,11 +852,26 @@ fn run_inner(
     // that the batches no longer hold is read again (`reread_query_records`) from a query file
     // that can be read again (`query_read_again`); else the delivery keeps the records.
     let keep_defline = archive.is_some() || strategy.is_some();
-    let reread = |inputs: &[usize]| {
-        batch_views::reread_query_records(args, &query_settings, batch_size, keep_defline, inputs)
+    let earlier = if batch_views::query_read_again(args) {
+        let query_settings = &query_settings;
+        EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
+            batch_views::reread_query_records(
+                args,
+                query_settings,
+                batch_size,
+                keep_defline,
+                inputs,
+            )
+        }))
+    } else if query_scopes
+        .borrow()
+        .as_ref()
+        .is_some_and(crate::blastinput::query_batch::QueryScopes::repeats_unknown_ahead)
+    {
+        EarlierRecords::held(Keep::Every)
+    } else {
+        EarlierRecords::held(Keep::Listed(Vec::new()))
     };
-    let reread: Option<batch_views::EarlierRecords<'_>> =
-        batch_views::query_read_again(args).then_some(&reread);
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),
@@ -866,7 +882,7 @@ fn run_inner(
         database.is_none().then_some(&subjects[..]),
     )
     .with_held(held.as_ref())
-    .with_earlier_records(reread, query_stream.around);
+    .with_earlier_records(earlier, query_stream.around);
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
@@ -2117,15 +2133,16 @@ impl<'a> BatchTake<'a> {
     }
 
     /// The earlier input records that a repeat reads where the batch being delivered does not
-    /// hold them (`deliver_views`), read again (`earlier`; `None` where the input cannot be read
-    /// again, whose delivery keeps the records: `batch_views::Delivered`), and the letters on each side of a
-    /// `-query_loc` interval that the reader keeps (`around`, `input_source::QueryStream::around`).
+    /// hold them (`deliver_views`): read again where the input can be read again, else kept as
+    /// the batches are delivered (`earlier`, `batch_views::Delivered::earlier`), and the letters
+    /// on each side of a `-query_loc` interval that the reader keeps (`around`,
+    /// `input_source::QueryStream::around`).
     pub(super) fn with_earlier_records(
         mut self,
-        earlier: Option<batch_views::EarlierRecords<'a>>,
+        earlier: EarlierRecords<'a, FastaRecord>,
         around: usize,
     ) -> Self {
-        self.delivered.earlier = earlier;
+        self.delivered.earlier = Some(earlier);
         self.delivered.around = around;
         self
     }

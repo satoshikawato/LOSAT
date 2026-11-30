@@ -102,6 +102,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
@@ -162,9 +163,9 @@ pub(super) struct Store {
     parts: Option<Mutex<PartsLeft>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
-    /// Line RG-KB item 7d: under `-parse_deflines`, the query file to read the earlier records of
-    /// repeated ids again from (`with_again`, `read_again`); `None` elsewhere.
-    again: Option<super::x_query_stream::QueryFileAgain>,
+    /// Line RG-KB item 7d: under `-parse_deflines`, the earlier records of repeated ids that a
+    /// later batch reads (`with_earlier`, `earlier_records`); `None` elsewhere.
+    earlier: Option<EarlierRecords<'static, FastaRecord>>,
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): the parts with records the loop has not taken, each with the
@@ -248,7 +249,7 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
-            again: None,
+            earlier: None,
         }
     }
 
@@ -304,28 +305,42 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
-            again: None,
+            earlier: None,
         }
     }
 
-    /// Line RG-KB item 7d: the store whose earlier records of repeated ids are read again from
-    /// `again` (`x_query_stream::Opening::again_for_repeats`: a regular query file under
-    /// `-parse_deflines`, else `None`).
-    pub(super) fn with_again(
+    /// Line RG-KB item 7d: the store whose earlier records of repeated ids a later batch reads
+    /// are `earlier` (`run`: read again from a regular query file, `x_query_stream::QueryFileAgain`;
+    /// else kept as the loop takes them, those that `query_batch::repeated_earlier` lists), `None`
+    /// without `-parse_deflines`.
+    pub(super) fn with_earlier(
         mut self,
-        again: Option<super::x_query_stream::QueryFileAgain>,
+        earlier: Option<EarlierRecords<'static, FastaRecord>>,
     ) -> Self {
-        self.again = again;
+        self.earlier = earlier;
         self
     }
 
     /// Line RG-KB item 7d: the records `wanted` (ascending and distinct) of batches the loop has
-    /// taken, read again from the query file (`QueryFileAgain::records`), for the queries of a
-    /// later batch whose ids repeat theirs: the loop dropped their letters after their batch's
-    /// encoding. `None` where the file cannot be read again.
-    pub(super) fn read_again(&self, wanted: &[usize]) -> Option<anyhow::Result<Vec<FastaRecord>>> {
-        let again = self.again.as_ref()?;
-        Some(again.records(wanted, self.lengths()))
+    /// taken, for the queries of a later batch whose ids repeat theirs (the loop dropped their
+    /// letters after their batch's encoding): kept, or read again from the query file, whose
+    /// record of another length than the first reading's is not the record (the file changed).
+    /// `None` where the store has no earlier records.
+    pub(super) fn earlier_records(
+        &self,
+        wanted: &[usize],
+    ) -> Option<anyhow::Result<Vec<Option<FastaRecord>>>> {
+        let earlier = self.earlier.as_ref()?;
+        let lengths = self.lengths();
+        Some(earlier.records(wanted).map(|records| {
+            records
+                .into_iter()
+                .zip(wanted)
+                .map(|(record, &input)| {
+                    record.filter(|record| lengths.get(input) == Some(&record.sequence.len()))
+                })
+                .collect()
+        }))
     }
 
     /// The query input (every record searched whole).
@@ -396,6 +411,17 @@ impl Store {
         }
         drop(left);
         unpack(&mut batch, stores, pool);
+        // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
+        // before the loop drops their letters; none in a run without repeated ids.
+        if let Some(earlier) = self
+            .earlier
+            .as_ref()
+            .filter(|earlier| !earlier.keeps_named_only())
+        {
+            for (index, record) in batch.iter().enumerate() {
+                earlier.keep(range.start + index, false, || Some(record.clone()));
+            }
+        }
         Ok(batch)
     }
 

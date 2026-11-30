@@ -292,10 +292,10 @@ impl Opening {
     /// `-parse_deflines` (`config`, the reader's configuration; `id_scope`, the search's scope of
     /// ids), the file to read again from where its reading starts, for the earlier records of
     /// repeated ids that the batch loop no longer holds (`QueryFileAgain`); `None` for standard
-    /// input and a file that is not regular (whose records the search then holds where a later
-    /// batch can repeat an earlier one's ids: `run`'s store does not act), and a search without
-    /// `-parse_deflines` (no query repeats another's ids there). `-parse_deflines` never reads in parts (`store_parts`), so
-    /// nothing else takes the handle.
+    /// input and a file that is not regular (whose store keeps the records that a later record
+    /// repeats instead: `run`, `query_batch::repeated_earlier`), and a search without
+    /// `-parse_deflines` (no query repeats another's ids there). `-parse_deflines` never reads in
+    /// parts (`store_parts`), so nothing else takes the handle.
     pub(super) fn again_for_repeats(
         &mut self,
         config: ReaderConfig,
@@ -316,7 +316,8 @@ impl Opening {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
 /// Line RG-KB item 7d: the query file of a search whose batch loop takes its records out of a
-/// LOSAT_X_BNQPACK store (`x_query_drop::Store`), to read again the earlier record of a query of
+/// LOSAT_X_BNQPACK store (`x_query_drop::Store`), BLASTN's reader of the one owner of the earlier
+/// records (`earlier_records::EarlierRecords::read_again`), to read again the earlier record of a query of
 /// a later batch whose ids repeat it (`query_batch::RepeatQuery`): NCBI's scope holds that
 /// record's Bioseq and its set-up reads the query there, while the loop dropped the record's
 /// letters after its batch's encoding (and, writing each batch's reports as it searches it with
@@ -334,18 +335,13 @@ pub(super) struct QueryFileAgain {
 }
 
 impl QueryFileAgain {
-    /// The input records `wanted` (ascending and distinct), read again: each the record of that
-    /// input record number from the first, whose length the first reading found `lengths`. A
-    /// record whose length changed, a file that ends early or a reader error (the file changed
-    /// after the first reading) is LOSAT's error.
-    pub(super) fn records(&self, wanted: &[usize], lengths: &[usize]) -> Result<Vec<FastaRecord>> {
+    /// The input records `wanted` (ascending and distinct), read again, by input record: each
+    /// the record of that input record number from the first (`EarlierRecords::read_again`'s
+    /// reader, `ReadAgain`). Where the file ends early or its reader fails (the file changed after
+    /// the first reading) the records not read are left out: the caller's error
+    /// (`x_query_drop::Store::earlier_records`, which also checks each record's length).
+    pub(super) fn records(&self, wanted: &[usize]) -> Result<Vec<(usize, FastaRecord)>> {
         debug_assert!(wanted.windows(2).all(|pair| pair[0] < pair[1]));
-        let changed = |input: usize| {
-            anyhow::anyhow!(
-                "LOSAT's BLASTN reads query record {} again from the query file, which has changed since it was read",
-                input + 1
-            )
-        };
         let mut handle = self
             .file
             .try_clone()
@@ -357,25 +353,21 @@ impl QueryFileAgain {
         source.set_id_scope(self.id_scope.as_ref().map(|scope| Arc::new(scope.copy())));
         let mut records = Vec::with_capacity(wanted.len());
         let mut input = 0;
-        for &next in wanted {
+        'wanted: for &next in wanted {
             // The reader's messages were written when the records were first read.
             let record = loop {
                 if source.end() {
-                    return Err(changed(input));
+                    break 'wanted;
                 }
-                let record = source
-                    .next_sequence(&mut |_: &[u8]| Ok(()))
-                    .map_err(|_| changed(input))?;
+                let Ok(record) = source.next_sequence(&mut |_: &[u8]| Ok(())) else {
+                    break 'wanted;
+                };
                 input += 1;
                 if input > next {
                     break record;
                 }
             };
-            anyhow::ensure!(
-                lengths.get(next) == Some(&record.sequence.len()),
-                changed(next)
-            );
-            records.push(record);
+            records.push((next, record));
         }
         Ok(records)
     }
@@ -1302,11 +1294,12 @@ impl<'a> Queries<'a> {
     /// input records `batch_input`, its first input record `input_start`, its first searched
     /// query `start`), whole: in the batch; else, of a batch before, among the records read
     /// before the search, or read again from the query file where the loop took that batch's
-    /// records out of a LOSAT_X_BNQPACK store (`QueryFileAgain`: the loop dropped their letters
-    /// after their batch's encoding, and keeps none of them with LOSAT_X_RPTSTREAM). The store
-    /// does not act where the file cannot be read again (standard input, a file that is not
-    /// regular) and a later batch can repeat an earlier one's ids (`-subject`): the records read
-    /// before the search are held. An error where the file read again no longer holds the record.
+    /// records out of a LOSAT_X_BNQPACK store, its earlier records (`Store::earlier_records`: the
+    /// loop dropped their letters after their batch's encoding, and keeps none of them with
+    /// LOSAT_X_RPTSTREAM), read again from a regular query file (`QueryFileAgain`) or kept as the
+    /// loop took them where the input cannot be read again (standard input, a pipe: those that
+    /// `query_batch::repeated_earlier` lists). An error where the file read again no longer holds
+    /// the record.
     /// A search read batch by batch (LOSAT_X_QSTREAM) has no such queries: it does not act under
     /// `-parse_deflines`.
     fn earlier_records(
@@ -1327,7 +1320,9 @@ impl<'a> Queries<'a> {
         wanted.sort_unstable();
         wanted.dedup();
         let again = match self {
-            Queries::Taken(store) if !wanted.is_empty() => store.read_again(&wanted).transpose()?,
+            Queries::Taken(store) if !wanted.is_empty() => {
+                store.earlier_records(&wanted).transpose()?
+            }
             _ => None,
         };
         let earlier = |past: &RepeatQuery| {
@@ -1335,7 +1330,10 @@ impl<'a> Queries<'a> {
             match (self, &again) {
                 _ if !before(past) => batch_input.get(first - input_start),
                 (Queries::Records { input, .. }, _) => input.get(first),
-                (_, Some(again)) => wanted.binary_search(&first).ok().map(|at| &again[at]),
+                (_, Some(again)) => wanted
+                    .binary_search(&first)
+                    .ok()
+                    .and_then(|at| again[at].as_ref()),
                 _ => None,
             }
         };

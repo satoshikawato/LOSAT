@@ -84,6 +84,7 @@ use crate::report::record::QueryNames;
 use super::super::x_subject_store::{
     x_blastna_into_pool, x_bnstore, x_read_subject_stores, SubjectLetters,
 };
+use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
@@ -6744,11 +6745,13 @@ fn search_cli(
         None
     };
     // Line RG-KB item 7d: under -parse_deflines with -subject, NCBI's scope holds every query
-    // record of the run (`QueryScopeSpan::Run`), so a later record's repeat reads any of them; a
-    // query input that cannot be read again (standard input, a pipe) keeps its records, as the
-    // search without the store does.
-    let x_store_acts =
-        x_store_acts && (x_again.is_some() || !args.parse_deflines || database.is_some());
+    // record of the run (`QueryScopeSpan::Run`), so a later record's repeat reads any of them. A
+    // query input that cannot be read again (standard input, a pipe) has its store keep those that
+    // a later record repeats (`query_batch::repeated_earlier`, below); the store of parts
+    // (EXPERIMENT LOSAT_X_BNQPARTS) cannot, and does not act there.
+    let x_keeps_repeated =
+        x_store_acts && x_again.is_none() && args.parse_deflines && database.is_none();
+    let x_store_acts = x_store_acts && !(x_keeps_repeated && x_query_drop::parts_on());
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {
@@ -6834,16 +6837,28 @@ fn search_cli(
     if !x_store.acts() && x_query_drop::on() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNQPACK", x_store_rule);
     }
+    // Line RG-KB item 7d: the earlier records of repeated ids that the store's later batches read:
+    // read again from a regular query file, else kept as the loop takes them (none in a run
+    // without repeated ids).
+    let x_earlier = match x_again {
+        Some(again) => Some(EarlierRecords::read_again(Box::new(
+            move |wanted: &[usize]| again.records(wanted),
+        ))),
+        None if x_keeps_repeated && x_store_acts => Some(EarlierRecords::held(Keep::Listed(
+            crate::blastinput::query_batch::repeated_earlier(&records, "BLASTN"),
+        ))),
+        None => None,
+    };
     let x_taken_store;
     let queries = if x_store.acts() {
         SearchQueries::Streamed(&x_store)
     } else if let Some(parts) = x_parts {
         x_taken_store =
             x_query_drop::Store::from_parts(parts, query_config.id_prefix, x_parts_read_in_parts)
-                .with_again(x_again);
+                .with_earlier(x_earlier);
         SearchQueries::Taken(&x_taken_store)
     } else if x_store_acts {
-        x_taken_store = x_query_drop::Store::new(records, x_packed).with_again(x_again);
+        x_taken_store = x_query_drop::Store::new(records, x_packed).with_earlier(x_earlier);
         SearchQueries::Taken(&x_taken_store)
     } else {
         SearchQueries::Records(&records)

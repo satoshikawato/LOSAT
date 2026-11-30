@@ -123,20 +123,22 @@ pub(super) fn batch_failure(
 /// query's batch, `skipped`: no valid context), whose setup's failure (`batch_failure`) comes
 /// after the reports of the batches before; 0 where the call searches no batch.
 pub(super) fn first_searched_query(batches: &[seq_range::RangedBatch], skipped: &[bool]) -> usize {
-    first_searched_batch(batches, skipped).unwrap_or(0)
+    searched_batches(batches, skipped)
+        .find(|&(_, searched)| searched)
+        .map_or(0, |(first, _)| first)
 }
 
-/// The first query of the call's first searched batch (`first_searched_query`); none where the
-/// call searches no batch (its queries are invalid only: NCBI's search makes no request of the
-/// database's OIDs, `search_start_posts`).
-pub(super) fn first_searched_batch(
-    batches: &[seq_range::RangedBatch],
-    skipped: &[bool],
-) -> Option<usize> {
-    batches
-        .iter()
-        .find(|batch| !batch.searched.is_empty() && !skipped[batch.searched.start])
-        .map(|batch| batch.searched.start)
+/// Each batch of the call (`batches`) with its first query and whether NCBI searches it (not
+/// where it skips the batch, `skipped`: no valid context), in order: the batches of the search
+/// start's posts (`common::database::first_search_start`).
+pub(super) fn searched_batches<'a>(
+    batches: &'a [seq_range::RangedBatch],
+    skipped: &'a [bool],
+) -> impl Iterator<Item = (usize, bool)> + 'a {
+    batches.iter().map(|batch| {
+        let first = batch.searched.start;
+        (first, !batch.searched.is_empty() && !skipped[first])
+    })
 }
 
 /// The text of NCBI's engine error of a failed setup check of a batch (`SplitBatchSteps`' setup

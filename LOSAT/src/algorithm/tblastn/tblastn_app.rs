@@ -3198,14 +3198,15 @@ fn search(
             // (not one of invalid queries only, `query_batch_skipped`; none where it searches
             // none): NCBI's lines of the alias files' id lists where it builds the OID list there
             // (none after).
-            database
-                .zip(query_batch_skipped.iter().position(|&skipped| !skipped))
-                .map(|(database, first)| {
-                    (
-                        first,
-                        crate::algorithm::common::database::search_start_posts(&database.db),
-                    )
-                }),
+            database.and_then(|database| {
+                crate::algorithm::common::database::first_search_start(
+                    &database.db,
+                    query_batch_skipped
+                        .iter()
+                        .enumerate()
+                        .map(|(query, &skipped)| (query, !skipped)),
+                )
+            }),
         );
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);

@@ -8871,25 +8871,14 @@ fn run_in_pool(
                 .any(|&format| prolog_with_report(format)),
             _ => stream.acting(),
         };
-        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
-        // files' id lists where it builds the OID list there (the run's first searched batch; none
-        // after), after the wait (`search_start_posts`).
-        let search_start = match source {
-            SubjectSource::Database(database) => {
-                crate::algorithm::common::database::search_start_posts(&database.db)
-            }
-            SubjectSource::Prepared(_) => Posts::new(),
-        };
         if written_before {
             crate::report::ostream::before_wait(
                 &batch_title_warnings,
                 &mut *outputs.diagnostics,
                 archive,
             )?;
-            search_start.write(&mut *outputs.diagnostics, archive)?;
         } else {
             warnings[start].append(&batch_title_warnings);
-            warnings[start].append(&search_start);
         }
         // NCBI restricts the lower-case runs of each whole record to the chunks of a split
         // batch, and of the letters outside a `-query_loc` interval the one before it reaches
@@ -8976,6 +8965,8 @@ fn run_in_pool(
             &reading,
             reading_ended,
         );
+        // The posts of the batch's search, kept apart until the search start's come before them.
+        let mut search_posts = Posts::new();
         // The batch's search, on the whole pool. EXPERIMENT (LOSAT_X_MBLUTKEEP): the loop keeps
         // its megablast table from batch to batch.
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:929
@@ -8997,7 +8988,7 @@ fn run_in_pool(
                     last,
                     setup_only: SetupOnly::No,
                 },
-                &mut warnings[start],
+                &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
             )
@@ -9018,11 +9009,30 @@ fn run_in_pool(
                     last,
                     setup_only: SetupOnly::No,
                 },
-                &mut warnings[start],
+                &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
             )
         };
+        // The search's first request of the database's OIDs: NCBI's lines of the alias files' id
+        // lists where it builds the OID list there (the run's first batch NCBI searches,
+        // `QueryBatch::searched`, a failed one too; none after), after the wait and before the
+        // posts of the batch's search (`common::database::batch_search_start`).
+        let search_start = match source {
+            SubjectSource::Database(database) => {
+                crate::algorithm::common::database::batch_search_start(
+                    &database.db,
+                    searched.as_ref().map_or(true, |batch| batch.searched),
+                )
+            }
+            SubjectSource::Prepared(_) => Posts::new(),
+        };
+        if written_before {
+            search_start.write(&mut *outputs.diagnostics, archive)?;
+        } else {
+            warnings[start].append(&search_start);
+        }
+        warnings[start].append(&search_posts);
         let batch = match searched {
             Ok(batch) => batch,
             Err(error) => {

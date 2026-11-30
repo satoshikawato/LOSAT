@@ -4232,26 +4232,36 @@ fn run_batch_loop(
             }),
             _ => reports.writes.get() == report_stream::Writes::Each,
         };
-        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
-        // files' id lists where it builds the OID list there (the run's first searched batch; none
-        // after), after the wait and before the search's errors (`search_start_posts`).
-        let search_start = subjects
-            .subjects
-            .seqdb()
-            .map(crate::algorithm::common::database::search_start_posts)
-            .unwrap_or_default();
         if written_before {
             crate::report::ostream::before_wait(
                 &std::mem::take(&mut batch_warnings),
                 &mut *outputs.diagnostics,
                 args.archive.as_ref(),
             )?;
-            search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         } else {
             warnings[start].append(&batch_warnings);
+        }
+        let taken = take(start..end);
+        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
+        // files' id lists where it builds the OID list there (the run's first batch NCBI searches,
+        // `TblastxBatch::searched`, a failed one too; none after), after the wait and before the
+        // search's errors (`common::database::batch_search_start`).
+        let search_start = subjects
+            .subjects
+            .seqdb()
+            .map(|db| {
+                crate::algorithm::common::database::batch_search_start(
+                    db,
+                    taken.as_ref().map_or(true, |batch| batch.searched),
+                )
+            })
+            .unwrap_or_default();
+        if written_before {
+            search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        } else {
             warnings[start].append(&search_start);
         }
-        let mut batch = match take(start..end) {
+        let mut batch = match taken {
             Ok(batch) => {
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe
                 // (LOSAT_X_TBXPIPE), in the batch order.

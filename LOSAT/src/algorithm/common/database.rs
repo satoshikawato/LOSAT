@@ -277,6 +277,31 @@ pub(crate) fn search_start_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
     crate::report::diag_log::Posts::cerr(db.take_search_cerr())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
+/// The search start's posts (`search_start_posts`) of a query batch whose search NCBI makes or
+/// not (`searched`): NCBI does not search a batch without a valid context (`CheckInternalData`:
+/// invalid queries only), so its search makes no request of the OIDs. The lines then wait for
+/// the first batch it searches, and none come where it searches none (probe12 of line RG-F3,
+/// item O-4: X-only or N-only queries). The one rule of every program, which knows `searched`
+/// after the batch's search: the program puts the posts where the search start's go.
+pub(crate) fn batch_search_start(db: &SeqDb, searched: bool) -> crate::report::diag_log::Posts {
+    match searched {
+        true => search_start_posts(db),
+        false => crate::report::diag_log::Posts::new(),
+    }
+}
+
+/// [`batch_search_start`] of a call that knows its batches before it writes their posts
+/// (`batches`: each batch's first query and whether NCBI searches it, in order): the first query
+/// of the first batch NCBI searches with the posts; none where it searches none.
+pub(crate) fn first_search_start(
+    db: &SeqDb,
+    batches: impl IntoIterator<Item = (usize, bool)>,
+) -> Option<(usize, crate::report::diag_log::Posts)> {
+    let (first, searched) = batches.into_iter().find(|&(_, searched)| searched)?;
+    Some((first, batch_search_start(db, searched)))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753

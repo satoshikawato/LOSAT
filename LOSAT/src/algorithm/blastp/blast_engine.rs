@@ -11562,11 +11562,9 @@ fn prefetch_call<'a>(
         blastp_seq_aligns(&hit_lists[batch.searched.clone()], !args.ungapped) > 0
     });
     // Whether NCBI searches the call's first batch (not one of invalid queries only).
-    let first_batch_searched = split_steps::first_searched_batch(
-        query_batches.get(..1).unwrap_or_default(),
-        &query_batch_skipped,
-    )
-    .is_some();
+    let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
+        .next()
+        .is_some_and(|(_, searched)| searched);
     report_prep::refuse_prefetch_environment(
         &setup,
         outputs,
@@ -12269,14 +12267,11 @@ fn report_call(
         // (none after). rpsblast's search asks no OIDs (`ReportedPrefetch::search_posts` instead).
         database
             .filter(|database| database.rps_units().is_none())
-            .zip(split_steps::first_searched_batch(
-                &query_batches,
-                &query_batch_skipped,
-            ))
-            .map(|(database, first)| {
-                let posts =
-                    crate::algorithm::common::database::search_start_posts(database.seqdb());
-                (first, posts)
+            .and_then(|database| {
+                crate::algorithm::common::database::first_search_start(
+                    database.seqdb(),
+                    split_steps::searched_batches(&query_batches, &query_batch_skipped),
+                )
             }),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {

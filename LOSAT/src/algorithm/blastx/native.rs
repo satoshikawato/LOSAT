@@ -1103,6 +1103,9 @@ fn run_inner(
             &search_error,
             &mut render,
             &mut take,
+            &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+                batch_take.search_started(diagnostics, results)
+            },
         ),
     }?;
     let x_t = super::x_timing::lap();
@@ -2146,21 +2149,16 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
         )?;
-        // The search's first request of the database's OIDs follows the batch's request, after
-        // the wait: NCBI's lines of the alias files' id lists where it builds the OID list there
-        // (the run's first batch; none after). rpstblastn's search asks none: the batch's RPS
-        // search opens the database again, its lines here where that open builds the list
+        // rpstblastn's search asks no OIDs: the batch's RPS search opens the database again, its
+        // lines follow the batch's request, after the wait, where that open builds the list
         // (`common::database::RpsBatchPosts::start`; the others after the batch's search,
-        // `rps_read_posts`).
+        // `rps_read_posts`). BLASTX's search start comes once the search tells whether NCBI
+        // searches the batch (`search_started`).
         let search_start = self
             .subjects
             .seqdb()
-            .map(|db| match self.options.rpstblastn {
-                Some(_) => {
-                    crate::algorithm::common::database::rps_batch_posts(db, false, false).start
-                }
-                None => crate::algorithm::common::database::search_start_posts(db),
-            })
+            .filter(|_| self.options.rpstblastn.is_some())
+            .map(|db| crate::algorithm::common::database::rps_batch_posts(db, false, false).start)
             .unwrap_or_default();
         let mut posts = crate::report::diag_log::Posts::new();
         if let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) {
@@ -2179,6 +2177,38 @@ impl<'a> BatchTake<'a> {
         // The batch's search follows: what NCBI wrote before it is made, with or without the
         // strategy file (`ostream::before_wait`).
         crate::report::ostream::before_wait(&posts, diagnostics, self.archive)?;
+        if search_start.is_empty()
+            || self
+                .held
+                .is_some_and(|held| held.push_posts(search_start.clone()))
+        {
+            return Ok(());
+        }
+        Ok(search_start.write(diagnostics, self.archive)?)
+    }
+
+    /// The search of a batch (or of one of its units) taken (`take`) has ended with `results`:
+    /// the search's first request of the database's OIDs, where NCBI searches the batch (a unit
+    /// with a valid context; a failed search too): NCBI's lines of the alias files' id lists
+    /// where it builds the OID list there (the run's first searched batch; none after,
+    /// `common::database::batch_search_start`), after the batch's request and the wait, before
+    /// the batch's reports or its error. rpstblastn's come with the take (`take`).
+    pub(super) fn search_started(
+        &self,
+        diagnostics: &mut dyn Write,
+        results: &Result<Vec<BatchResults>>,
+    ) -> Result<()> {
+        let Some(db) = self
+            .subjects
+            .seqdb()
+            .filter(|_| self.options.rpstblastn.is_none())
+        else {
+            return Ok(());
+        };
+        let searched = results
+            .as_ref()
+            .map_or(true, |results| results.iter().any(|results| !results.search_skipped));
+        let search_start = crate::algorithm::common::database::batch_search_start(db, searched);
         if search_start.is_empty()
             || self
                 .held
@@ -2215,7 +2245,7 @@ impl<'a> BatchTake<'a> {
 /// is read (`-parse_deflines`). Returns the number of queries reported. `take` takes each reader
 /// batch (each unit of a split one), with the number of queries reported before it, before its
 /// search's result is looked at (the command line's search strategy request of that batch,
-/// `native::run_inner`).
+/// `native::run_inner`), and `started` gets that result first (`BatchTake::search_started`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_query_batches(
     options: &super::args::ResolvedOptions,
@@ -2226,6 +2256,7 @@ pub(super) fn run_query_batches(
     search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
     render: &mut BatchRender<'_>,
     take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
+    started: &dyn Fn(&mut dyn Write, &Result<Vec<BatchResults>>) -> Result<()>,
 ) -> Result<usize> {
     use super::x_timing::Run as XRun;
     #[cfg(not(feature = "parallel"))]
@@ -2396,6 +2427,7 @@ pub(super) fn run_query_batches(
                           results: Result<Vec<BatchResults>>|
                      -> Result<()> {
                         take(&mut **diagnostics.borrow_mut(), reader_batch, processed)?;
+                        started(&mut **diagnostics.borrow_mut(), &results)?;
                         let results = match results {
                             Ok(results) => results,
                             Err(error) => {
@@ -2512,8 +2544,10 @@ pub(super) fn run_query_batches(
                             XEvent::Warn(bytes) => diagnostics.borrow_mut().write_all(bytes)?,
                             XEvent::Batch(unit) => {
                                 take(&mut **diagnostics.borrow_mut(), &unit.batch, processed)?;
+                                let results = searched.next().expect("one search per queued batch");
+                                started(&mut **diagnostics.borrow_mut(), &results)?;
                                 let results =
-                                    match searched.next().expect("one search per queued batch") {
+                                    match results {
                                         Ok(results) => results,
                                         Err(error) => {
                                             return Err(search_error(failed_batch_reads(
@@ -2607,6 +2641,7 @@ pub(super) fn run_query_batches(
                     };
                     super::x_timing::run(XRun::Search, x_t);
                     let x_t = super::x_timing::lap();
+                    started(&mut **diagnostics.borrow_mut(), &searched)?;
                     let mut results = match searched {
                         Ok(results) => results,
                         Err(error) => {

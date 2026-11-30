@@ -197,6 +197,66 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
 }
 
 #[test]
+fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_holds_it() {
+    // NCBI's `x_GetOid` reads the loader's map (1000 handles, written by every load) before the
+    // database's lookup, so the OID of the latest load is the answer, also where the lookup says
+    // another one or none, until the map may have dropped the handle.
+    let gi = |n: i64| ParsedSeqId::Gi(n);
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    let run = LoaderRun::default();
+    let (one, two) = (gi(900011), gi(900012));
+    run.note_load_in(&database, 4, [&one]);
+    // This object's load is read before it has become an earlier one.
+    assert_eq!(
+        run.resolve_in(&database, &one, Some(0), "x").ok(),
+        Some(Some(4))
+    );
+    run.next_object();
+    // The load's OID, where the lookup says another, none, or the same; no load: the lookup.
+    for found in [Some(0), None, Some(4)] {
+        assert_eq!(
+            run.resolve_in(&database, &one, found, "x").ok(),
+            Some(Some(4))
+        );
+    }
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(2), "x").ok(),
+        Some(None)
+    );
+    // Another database's loader has its own map.
+    let other: LoaderDatabase = (b"db".to_vec(), true);
+    assert_eq!(run.resolve_in(&other, &one, Some(0), "x").ok(), Some(None));
+    // Two loads of one object gave the handle two sequences: refused.
+    run.note_load_in(&database, 5, [&two]);
+    run.note_load_in(&database, 6, [&two]);
+    run.next_object();
+    assert!(run.resolve_in(&database, &two, Some(5), "x").is_err());
+    // A later object's load replaces an earlier one's.
+    run.note_load_in(&database, 7, [&two]);
+    run.next_object();
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(5), "x").ok(),
+        Some(Some(7))
+    );
+    // 1000 handles may have dropped one: the load's OID is kept only where the lookup agrees.
+    for n in 0..MAP_HANDLES as i64 {
+        run.note_load_in(&database, 9, [&gi(1_000_000 + n)]);
+    }
+    run.next_object();
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(7), "x").ok(),
+        Some(Some(7))
+    );
+    assert!(run.resolve_in(&database, &two, Some(5), "x").is_err());
+    assert!(run.resolve_in(&database, &two, None, "x").is_err());
+    // An id that no load registered is the lookup's, however many handles the map has held.
+    assert_eq!(
+        run.resolve_in(&database, &gi(5), Some(3), "x").ok(),
+        Some(None)
+    );
+}
+
+#[test]
 fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
     let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
         accession: Some(accession.to_vec()),

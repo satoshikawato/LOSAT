@@ -739,7 +739,7 @@ enum LoadedFrom {
 /// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
 /// number are one handle), another id by its handle's key (`mask_handle_key`: without case, and
 /// one for `gb|X.1|` and `emb|X.1|` where the accession packs).
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum FoundKey {
     Local(Vec<u8>),
     Other(Vec<u8>),
@@ -762,30 +762,46 @@ impl FoundKey {
     }
 }
 
-/// The handles that the loads of one database registered (`LoaderRun`), by the database's name
-/// and residue type: the OID of each, `None` where two loads gave it two sequences.
-type RegisteredIds = HashMap<(Vec<u8>, bool), BTreeMap<FoundKey, Option<u32>>>;
+/// A BLAST database as its data loader is registered: its name and whether it is a protein
+/// database (`LoaderRun`).
+type LoaderDatabase = (Vec<u8>, bool);
 
-/// The refusal of an id whose sequence an earlier object's load decides (`LoaderRun::check`).
+/// The handles that the loads of one database registered (`LoaderRun`), by the database: the OID
+/// of each, `None` where two loads gave it two sequences.
+type RegisteredIds = HashMap<LoaderDatabase, BTreeMap<FoundKey, Option<u32>>>;
+
+fn loader_database(name: &[u8], db: &SeqDb) -> LoaderDatabase {
+    (name.to_vec(), db.seqtype() == SeqType::Protein)
+}
+
+/// The refusal of an id whose sequence an earlier load decides (`LoaderRun::resolve`).
 const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequence in the \
-     database is another than the one an earlier object's load left for it, where NCBI BLAST+ \
-     keeps the earlier objects' loads for the whole run";
+     database may be another than the one an earlier load left for it, where NCBI BLAST+ \
+     keeps the loads for the whole run and its map of ids drops the least recently used past \
+     1000 of them";
+
+/// The size of the BLAST database data loader's map of ids (`m_Ids(1000)`, bdbloader.cpp:186).
+const MAP_HANDLES: usize = 1000;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:246-260
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-387
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:421
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_handle.cpp:89-92
 /// What the archive's earlier objects left in NCBI's BLAST database data loaders, which stay
 /// registered for the whole run (`RegisterOMDataLoader`, one loader for each database name):
 /// each loaded sequence's definition lines' ids by handle, with its OID (`m_Ids`, which
-/// `x_GetOid` reads before the database's lookup), and the families of GenBank, EMBL and DDBJ ids
+/// `x_GetOid` reads before the database's lookup: a hit is the OID of the latest load that
+/// registered the handle, `RegisterIds`), and the families of GenBank, EMBL and DDBJ ids
 /// (`mask_info_key`) that those loads met, whose one record (the type of the first id of the
-/// family) lives while a handle holds it. LOSAT does not model that state across objects (the
-/// map's 1000 handles in least recently used order, the data source's cache of 10 blobs): a
-/// later object is refused where its lookup of an id gives another sequence than the earlier
-/// loads registered (`check`), and the families that they met come first in an order that LOSAT
-/// does not decide (`refuse_mixed_alternatives`). An object without a database adds nothing.
+/// family) lives while a handle holds it. The map holds 1000 handles in least recently used
+/// order: while a database's loads and lookups registered fewer, nothing is dropped and a lookup
+/// of an id that a load registered gives that load's OID (`resolve`); from 1000 on, a lookup is
+/// refused where the load's OID is not the database's own answer, and LOSAT does not model the
+/// data source's cache of 10 blobs. The families that the earlier loads met come first in an
+/// order that LOSAT does not decide (`refuse_mixed_alternatives`). An object without a database
+/// adds nothing.
 #[derive(Default)]
 pub(super) struct LoaderRun {
     /// The handles that the earlier objects' loads registered.
@@ -793,6 +809,11 @@ pub(super) struct LoaderRun {
     /// The handles that this object's loads registered (`note_load`), moved to `earlier` at the
     /// next object (`next_object`).
     current: std::cell::RefCell<RegisteredIds>,
+    /// The handles that each database's map has held (`MAP_HANDLES` of them or more: an
+    /// eviction may have dropped one), by the database, and the ids that no handle keys (each a
+    /// handle of its own).
+    handles:
+        std::cell::RefCell<HashMap<(Vec<u8>, bool), (std::collections::BTreeSet<FoundKey>, usize)>>,
     /// The families of the ids of this object's loads.
     loaded: std::cell::RefCell<std::collections::BTreeSet<Vec<u8>>>,
     /// One id of each type of each family that the earlier objects' loads met.
@@ -818,29 +839,75 @@ impl LoaderRun {
         self.loaded.borrow_mut().clear();
     }
 
-    /// Refuses the lookup of `id` in the database `name` (`db`) that gave `found` (an OID, or
-    /// none) where an earlier object's load registered the id's handle for another sequence.
-    fn check(
+    /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
+    /// map holds the id's handle, whose lookup in the database gave `found` (an OID, or none):
+    /// the OID of the latest load that registered it (this object's, else an earlier one's), `None`
+    /// where no load did (the database's lookup decides). Refused where two of an object's loads
+    /// registered the handle for two sequences (their order is not modeled), and where the map
+    /// held `MAP_HANDLES` handles or more, so that it may have dropped the handle, and the
+    /// lookup gives another OID.
+    fn resolve(
         &self,
         (name, db): (&[u8], &SeqDb),
         id: &ParsedSeqId,
         found: Option<u32>,
         format: &'static str,
-    ) -> Result<()> {
+    ) -> Result<Option<u32>> {
+        self.resolve_in(&loader_database(name, db), id, found, format)
+    }
+
+    /// [`Self::resolve`] in the loader of `database`.
+    fn resolve_in(
+        &self,
+        database: &LoaderDatabase,
+        id: &ParsedSeqId,
+        found: Option<u32>,
+        format: &'static str,
+    ) -> Result<Option<u32>> {
         let Some(key) = FoundKey::of(id) else {
-            return Ok(());
+            self.note_handle(database, None);
+            return Ok(None);
         };
-        let database = (name.to_vec(), db.seqtype() == SeqType::Protein);
-        match self
-            .earlier
-            .borrow()
-            .get(&database)
-            .and_then(|ids| ids.get(&key))
-        {
-            Some(&registered) if registered.is_none() || registered != found => {
-                Err(refused_in(format, LOADED_BEFORE))
+        let registered = {
+            let current = self.current.borrow();
+            let earlier = self.earlier.borrow();
+            current
+                .get(database)
+                .and_then(|ids| ids.get(&key))
+                .or_else(|| earlier.get(database).and_then(|ids| ids.get(&key)))
+                .copied()
+        };
+        let Some(registered) = registered else {
+            // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
+            if found.is_some() {
+                self.note_handle(database, Some(key));
             }
-            _ => Ok(()),
+            return Ok(None);
+        };
+        match registered {
+            Some(oid) if Some(oid) == found || self.held(database) < MAP_HANDLES => Ok(Some(oid)),
+            _ => Err(refused_in(format, LOADED_BEFORE)),
+        }
+    }
+
+    /// The number of handles that the map of `database` has held (at least).
+    fn held(&self, database: &LoaderDatabase) -> usize {
+        self.handles
+            .borrow()
+            .get(database)
+            .map_or(0, |(keyed, unkeyed)| keyed.len() + unkeyed)
+    }
+
+    /// The map of the database `name` (`db`) has held the handle `key` (`None`: an id whose
+    /// handle no key names, each a handle of its own).
+    fn note_handle(&self, database: &LoaderDatabase, key: Option<FoundKey>) {
+        let mut handles = self.handles.borrow_mut();
+        let (keyed, unkeyed) = handles.entry(database.clone()).or_default();
+        match key {
+            Some(key) => {
+                keyed.insert(key);
+            }
+            None => *unkeyed += 1,
         }
     }
 
@@ -852,12 +919,23 @@ impl LoaderRun {
         oid: u32,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) {
-        let database = (name.to_vec(), db.seqtype() == SeqType::Protein);
+        self.note_load_in(&loader_database(name, db), oid, ids);
+    }
+
+    /// [`Self::note_load`] in the loader of `database`.
+    fn note_load_in<'i>(
+        &self,
+        database: &LoaderDatabase,
+        oid: u32,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) {
         let mut current = self.current.borrow_mut();
-        let registered = current.entry(database).or_default();
+        let registered = current.entry(database.clone()).or_default();
         let mut loaded = self.loaded.borrow_mut();
         for id in ids {
-            if let Some(key) = FoundKey::of(id) {
+            let key = FoundKey::of(id);
+            self.note_handle(database, key.clone());
+            if let Some(key) = key {
                 registered
                     .entry(key)
                     .and_modify(|before| {
@@ -1127,7 +1205,10 @@ impl<'r> QueryLookups<'r> {
         let (lookup, headers, _) = subjects.readers(db)?;
         if matches!(id, ParsedSeqId::Local(_)) {
             let found = lookup.seqid_to_oid(id).ok().flatten();
-            inputs.loaders.check((name, db), id, found, inputs.format)?;
+            let found = inputs
+                .loaders
+                .resolve((name, db), id, found, inputs.format)?
+                .or(found);
             if found.is_none() {
                 return match scope.row_ids.finds(id).as_slice() {
                     [at] if !scope.queries[*at].found() => Ok(*at),
@@ -1560,8 +1641,9 @@ const SCOPE_ELSEWHERE: &str =
 /// (`Refusal::NotInDatabase`); a lookup that throws, a header with a UTF8String, a parsed header
 /// whose Bioseq NCBI's lookup or loader may not give as it is (`ParsedSubject::found`,
 /// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
-/// does not find for `id`, `id_scope::scope_finds`), and an id whose sequence an earlier object's
-/// load decides (`LoaderRun::check`) are refused. The load's ids are kept for the objects after
+/// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
+/// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
+/// it). The load's ids are kept for the objects after
 /// it (`LoaderRun::note_load`). The scope's places ([`ScopeWalk::load`]) are asked at the load,
 /// by the caller.
 fn database_sequence(
@@ -1573,18 +1655,18 @@ fn database_sequence(
     format: &'static str,
 ) -> Result<SubjectSource> {
     let found = lookup.seqid_to_oid(id);
-    loaders.check(
+    let hit = loaders.resolve(
         (name, db),
         id,
         found.as_ref().ok().copied().flatten(),
         format,
     )?;
-    let oid = match found {
-        Ok(Some(oid)) => oid,
-        Ok(None) => {
+    let oid = match (hit, found) {
+        (Some(oid), _) | (None, Ok(Some(oid))) => oid,
+        (None, Ok(None)) => {
             return Err(Refusal::NotInDatabase(String::from_utf8_lossy(name).into_owned()).into())
         }
-        Err(_) => {
+        (None, Err(_)) => {
             return Err(refused_in(
                 format,
                 "a subject id whose lookup in the database throws, where NCBI BLAST+'s data \
@@ -2752,7 +2834,10 @@ pub(super) fn located_queries<'r>(
     for id in ids {
         let id = id?;
         let found = lookup.seqid_to_oid(id).ok().flatten();
-        inputs.loaders.check((name, db), id, found, format)?;
+        let found = inputs
+            .loaders
+            .resolve((name, db), id, found, format)?
+            .or(found);
         if found.is_none() {
             if !matches!(id, ParsedSeqId::Local(_)) {
                 return Ok(Located::Elsewhere);

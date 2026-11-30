@@ -437,7 +437,7 @@ impl BlastnDatabase {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(
                 self.db
-                    .nucleotide_ambiguity(ordinal)
+                    .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
                     .map_err(|error| database_error(error, self.program))?,
             ),
         };
@@ -1558,7 +1558,7 @@ where
             let mut blastna = stored
                 .x_nucleotide_blastna_ranges(0, &ranges)
                 .map_err(|error| {
-                    traceback_read_error(error, db.oid(ordinal), mt_threads, program)
+                    shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
                 })?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, &ranges);
@@ -1591,7 +1591,9 @@ where
             kept,
             traceback,
         )
-        .map_err(|error| traceback_read_error(error, db.oid(ordinal), mt_threads, program))?;
+        .map_err(|error| {
+            shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
+        })?;
         x_done_block(stored);
         Ok(result)
     };
@@ -1638,29 +1640,6 @@ where
         results.extend(one(&mut scratch, entry)?);
     }
     Ok(results)
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-/// Maps a traceback read error: at 2+ threads, `amb > next` (`AMBIGUITY_DATA_ERROR`) causes NCBI
-/// BLAST+ `blastn` to abort (`SIGABRT`), which LOSAT refuses; at 1 thread, NCBI reports the
-/// `BLAST Database error` with exit status 2.
-fn traceback_read_error(
-    error: SeqDbError,
-    oid: crate::seqdb::Oid,
-    mt_threads: usize,
-    program: &str,
-) -> anyhow::Error {
-    if mt_threads > 1 && error.is_ambiguity_data_error() {
-        return shared::refusal(
-            &format!(
-                "database sequence {oid} has an out-of-order ambiguity offset (amb > next), on \
-                 which NCBI BLAST+ aborts with multiple threads"
-            ),
-            program,
-        );
-    }
-    database_error(error, program)
 }
 
 /// The traceback of `traceback_listed` on the whole sequence of `stored`.
@@ -2591,12 +2570,16 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
     let holders = shared::ShownHolders::new(
         db,
         (crate::blastinput::app::Program::Blastn, Some(writers)),
         database.program,
+        lookups,
     );
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
@@ -2639,7 +2622,10 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;

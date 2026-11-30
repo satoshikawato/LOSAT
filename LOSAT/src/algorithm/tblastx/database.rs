@@ -80,6 +80,14 @@ impl TblastxDatabase {
         self
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    /// Sets whether the search's scan of the database stops at the first sequence of negative
+    /// length (NCBI's multithreaded DB-split scan, `SeqDb::set_mt_stop_at_negative`).
+    pub(crate) fn with_mt_stop_at_negative(mut self, stop: bool) -> Self {
+        self.db.set_mt_stop_at_negative(stop);
+        self
+    }
+
     /// The database of a call of the run after other calls whose loads its record does not hold
     /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
     /// run's first, `first_query_ordinal` above 0).
@@ -454,11 +462,13 @@ pub(crate) struct ReportedStore {
 }
 
 impl ReportedStore {
-    /// The letters of sequence `ordinal` of `stream`.
+    /// The letters of sequence `ordinal` of `stream` (a fetch of its ambiguity data, which the
+    /// re-evaluation of its HSPs read before: `XDbStream::fetched`).
     fn read(stream: &XDbStream<'_>, ordinal: usize) -> Result<Self> {
         let shown = stream.read_shared(ordinal)?;
         // Without a hard mask this is `shown` again (the stream shares a store while it is held).
         let engine = stream.read_stage(ordinal)?;
+        stream.fetched(ordinal, stream.traceback_fetch())?;
         Ok(Self { shown, engine })
     }
 }
@@ -1261,10 +1271,13 @@ pub(crate) fn reported_subjects(
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Tblastx, Some(writers)),
         database.program,
+        lookups,
     );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
@@ -1315,7 +1328,10 @@ pub(crate) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;

@@ -689,7 +689,8 @@ impl<'a> WrittenAlias<'a> {
     /// holding `bytes`: `None` when the run's write fails there (its folder is not a folder, or
     /// the name is one), and its reading finds what is on the disk.
     pub(crate) fn new(path: &[u8], bytes: &'a [u8], search: &SearchPath) -> Option<Self> {
-        let at = path_of_bytes(&combine_path(&search.cwd, &fix_delimiters(path)));
+        let joined = combine_path(&search.cwd, &fix_delimiters(path));
+        let at = path_of_bytes(&joined);
         if !at.parent().is_some_and(Path::is_dir) || at.is_dir() {
             return None;
         }

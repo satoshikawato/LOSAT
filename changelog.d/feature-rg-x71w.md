@@ -9,11 +9,14 @@
   `sp|P01001.1|NAMEA_HUMAN` beside the query `tr||NAMEA_HUMAN`, `sp||NAMEA_HUMAN` beside
   `tr||NAMEA_HUMAN`, or `ref|NP_000001.1|` beside the query `ref|NP_000001|`; before, LOSAT
   refused them. `blastx` and `tblastn` now run such pairs too (also `pir|ABCD|` beside
-  `gb||ABCD`, which they refused for a while), and where the search aligns the query
-  `ref|NP_000001|` with the subject `ref|NP_000001.1|` they stop with NCBI BLAST+'s error and
-  exit status 255, as NCBI BLAST+ does. Two subjects `gb||LOCUSY` and `emb||LOCUSY` are now two records, as in
-  NCBI BLAST+; a query `gb||LOCUSY` with the subject `emb||LOCUSY` (or `dbj||LOCUSY`) is still
-  refused, because NCBI BLAST+ shows the query in the subject's place.
+  `gb||ABCD`, which they refused for a while). Where the search aligns a query and a subject
+  whose ids NCBI BLAST+ takes for one sequence when it maps their alignment to the subject
+  (the query `ref|NP_000001|` with the subject `ref|NP_000001.1|`, or the query `emb|AB000005|`
+  with the subject `gb|AB000005.1|`), they stop with NCBI BLAST+'s error and exit status 255, as
+  NCBI BLAST+ does. Two subjects `gb||LOCUSY` and `emb||LOCUSY` are now two records, as in NCBI
+  BLAST+; a query `gb||LOCUSY` with the subject `emb||LOCUSY` (or `dbj||LOCUSY`) is still
+  refused, because NCBI BLAST+ shows the query in the subject's place, and so is the subject
+  `ref|NP_000001|` beside the query `ref|NP_000001.1|`.
 - Pairwise report (`-outfmt 0`) of such a pair: a query mask (`-seg yes`, `-lcase_masking`) is
   now drawn in lower case where NCBI BLAST+ draws it, also where it lies at the subject's
   places of the alignment, in `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx`. The

@@ -3185,8 +3185,8 @@ databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablas
 
 ### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
 
-Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 8, tblastn 8, tblastx 2: 45 `ncbi`
-rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 33 KB: queries
+Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 25, blastn 5, blastx 12, tblastn 12, tblastx 2: 53 `ncbi`
+rows frozen from NCBI BLAST+ 2.17.0, 3 `losat-rejection` rows of outfmt 6). The `f_*` files hold 41 KB: queries
 `f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and eight databases built from the
 subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`,
 `f_sm_r4nrel` protein), all with `-parse_deflines`.
@@ -3220,3 +3220,10 @@ subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, 
   first batch's report, then the stop), `c5pir.sub.f0` (`f_q_<program>_c5pir.fa` / `f_s_<program>_c5pir.fa`:
   `pir|ABCD|` beside `gb||ABCD`, rc 0) and `c1qmulti.sub.f6` (`f_q_<program>_c1qmulti.fa`: `gb|AB000002.1|ref|NP_000001|`
   beside `ref|NP_000001.1|`, rc 0); files of review 2's `fxtr` and fix round 2's probe `mq`.
+- Fix round 3 (review 3's D-H1; `x2/x71w/fix3/rows/add_rows.py`, frozen by `freeze.sh` one row per lock): BLASTX
+  and TBLASTN stop with rc 255 only where the remap of the pair's Seq-align to the `-subject` location takes the two
+  ids for one sequence (one is the other, or among its `CSeq_id::GetMatchingIds`), not wherever they Match.
+  `r4nrel.sub.lc.f6` (`tr||NAMEA_HUMAN` beside `sp||NAMEA_HUMAN`, rc 0), `e2pdb.sub.f0` (`f_q_<program>_e2pdb.fa` /
+  `f_s_<program>_e2pdb.fa`: `pdb|1ABC|A` beside `pdb|1ABC|`, rc 0), `n2spver.sub.f6` (`sp|P01001|` beside
+  `sp|P01001.1|`, rc 0) and `c8embver.sub.f6` (`emb|AB000005|` beside `gb|AB000005.1|`, rc 255); files of review
+  2's `fxtr` (`e2pdb`) and fix round 3's probe `fxn3` (the letters of review 2's `fxtr` C0rev under new ids).

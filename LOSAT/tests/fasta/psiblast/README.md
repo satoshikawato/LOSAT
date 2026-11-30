@@ -134,3 +134,6 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   letter and a second place of `tests/fixtures/phi/ploop.pat` (two results of one PHI query, the first with the query's
   message), and the same after a record without letters (`empty first`: each result carries the message of the
   batch's record of its index), rows `db.phi.b.o2.5` and `db.phi.b.eo2.5`.
+- `ps8b_w1.faa` and `ps8b_w2.faa` (line PS, PS8b fix round 2): the first lines of `tk.faa` with a hyphen on line 3 (`w1`), and
+  two records, a hyphen on line 3 and a digit on line 7 (`w2`), so that the FASTA reader warns once for each query: the rows
+  `db.phi.b.w1.{5,0,it2.5}` and `db.phi.b.w2.{5,6}` pin the warnings' number and order in BLAST XML (outfmt 5) of one PHI round.

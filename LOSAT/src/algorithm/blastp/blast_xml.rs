@@ -71,6 +71,12 @@ pub(crate) struct BlastpXml<'a> {
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The query whose warnings each result is, where the results are not one per query
+    /// (PHI-BLAST's: a result for each occurrence of the batch's first query). Its caller owns the
+    /// queries' warnings then: it has placed them (`QueryWarnings::before_query`, once for each
+    /// query) before these results, and the loop below only reads the subjects' texts keyed by
+    /// the query. `None`: the result's index is its query, whose warnings the loop places.
+    pub warning_queries: Option<&'a [usize]>,
 }
 
 /// Writes the document of every query of `hit_lists` (indexed by query) through `document`
@@ -155,8 +161,10 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
     writer.write_all(&buf)?;
     buf.clear();
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
+        // The query whose warnings and subject reads this result is (`BlastpXml::warning_queries`).
+        let warning_query = xml.warning_queries.map_or(q_idx, |queries| queries[q_idx]);
         // The query's warnings come before its document (`QueryWarnings`).
-        if let Some(warnings) = warnings.as_deref_mut() {
+        if let (Some(warnings), None) = (warnings.as_deref_mut(), xml.warning_queries) {
             warnings.before_query(q_idx, &mut *writer)?;
         }
         let show = shows(q_idx);
@@ -173,7 +181,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392
             // Queries whose results join the unwritten held report were still read, exported and
             // searched before the stopping batch, so their warnings and requests follow.
-            if let Some(warnings) = warnings.as_deref_mut() {
+            if let (Some(warnings), None) = (warnings.as_deref_mut(), xml.warning_queries) {
                 for later in (q_idx + 1)..hit_lists.len() {
                     warnings.before_query(later, &mut *writer)?;
                 }
@@ -205,7 +213,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         let mut posts = crate::report::query_warnings::HitPosts::new(
             warnings
                 .as_deref()
-                .is_some_and(|warnings| warnings.reads_with_texts(q_idx)),
+                .is_some_and(|warnings| warnings.reads_with_texts(warning_query)),
         );
         let posting = warnings.is_some();
         let written = document.query(&xml.run, &query, &mut buf, |sink| {
@@ -302,7 +310,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         crate::report::query_warnings::write_hit_posts(
             &buf,
             &posts,
-            q_idx,
+            warning_query,
             writer,
             warnings.as_deref_mut(),
         )?;

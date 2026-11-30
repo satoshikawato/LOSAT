@@ -729,6 +729,7 @@ fn write_xml_of<const PHI: bool>(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
+        warning_queries: None,
     };
     if PHI {
         if let Some(phi) = phi {
@@ -956,6 +957,8 @@ fn write_phi_xml(
             epilog: xml.epilog && last,
             stops: xml.stops && last,
             query_scopes: None,
+            // `write_phi_xml` placed the warnings of the batch's queries above, once each.
+            warning_queries: Some(result_queries.as_slice()),
             ..*xml
         };
         let searched = batch.searched;

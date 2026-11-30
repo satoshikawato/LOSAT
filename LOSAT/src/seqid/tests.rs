@@ -1991,3 +1991,178 @@ fn decodes_over_a_kept_set_give_each_records_own_set() {
         }
     }
 }
+
+// A query and a subject record as NCBI's scope finds them (`IdScope::add_record`): a subject's id
+// finds a query that has the id itself, else one that it matches weakly, in any of GenBank, EMBL
+// and DDBJ, with NCBI's rule of releases; a query finds itself (review 1 of line RG-X item X7-1w,
+// F2 and S2: probe cells P1e6, P1d6, P5, N1, P3, P4, R3rel, V3rel and R2rev, and the probe of
+// fix round 1, `ref|NM_000001|` with `-subject` `ref|NM_000001.1|` in BLASTN).
+#[test]
+fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
+    use super::id_scope::{IdScope, RecordMark};
+    let text = |accession: Option<&str>,
+                version: Option<i32>,
+                name: Option<&str>,
+                release: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: accession.map(|accession| accession.as_bytes().to_vec()),
+        release: release.map(|release| release.as_bytes().to_vec()),
+        version,
+    };
+    let name = |alternative: &str, name: &str, release: Option<&str>| {
+        let id = text(None, None, Some(name), release);
+        match alternative {
+            "gb" => ParsedSeqId::Genbank(id),
+            "emb" => ParsedSeqId::Embl(id),
+            "dbj" => ParsedSeqId::Ddbj(id),
+            _ => unreachable!("a GenBank, EMBL or DDBJ name"),
+        }
+    };
+    let refseq =
+        |accession: &str, version| ParsedSeqId::Other(text(Some(accession), version, None, None));
+    let swissprot = |accession: Option<&str>, version, release| {
+        ParsedSeqId::Swissprot(text(accession, version, Some("NAMEA_HUMAN"), Some(release)))
+    };
+    let mark = |letters: &[u8]| {
+        Some(RecordMark::new(
+            b">x",
+            true,
+            letters,
+            std::iter::empty(),
+            false,
+        ))
+    };
+    // Whether `subject` is refused beside `query` (other records), in both orders of reading.
+    let refused = |query: &ParsedSeqId, subject: &ParsedSeqId| {
+        let orders = [
+            [("query", query), ("subject", subject)],
+            [("subject", subject), ("query", query)],
+        ];
+        let refused = orders.map(|order| {
+            let scope = IdScope::default();
+            order.iter().enumerate().any(|(n, (role, id))| {
+                let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
+                scope
+                    .add_record(std::slice::from_ref(*id), mark(letters), role, "BLASTP")
+                    .is_err()
+            })
+        });
+        assert_eq!(refused[0], refused[1], "{query:?} / {subject:?}");
+        refused[0]
+    };
+    let rows = [
+        // The tree of GenBank, EMBL and DDBJ: one name, any letter case (P1e6, P1d6, P5, N1, P1g6).
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", None),
+            name("dbj", "locusy", None),
+            true,
+        ),
+        (
+            name("dbj", "LOCUSY", None),
+            name("gb", "LOCUSY", None),
+            true,
+        ),
+        (name("gb", "LOCUSY", None), name("gb", "LOCUSY", None), true),
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSZ", None),
+            false,
+        ),
+        // Releases: none finds any; one finds itself only.
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", Some("r1")),
+            true,
+        ),
+        (
+            name("gb", "LOCUSY", Some("r1")),
+            name("emb", "LOCUSY", Some("r2")),
+            false,
+        ),
+        (
+            name("gb", "LOCUSY", None),
+            name("emb", "LOCUSY", Some("r2")),
+            false,
+        ),
+        // A name with and without an accession, either way.
+        (
+            name("gb", "LOCUSY", None),
+            ParsedSeqId::Genbank(text(Some("AAA00001"), Some(1), Some("LOCUSY"), None)),
+            true,
+        ),
+        (
+            ParsedSeqId::Genbank(text(Some("AAA00001"), Some(1), Some("LOCUSY"), None)),
+            name("emb", "LOCUSY", None),
+            true,
+        ),
+        // Swiss-Prot's releases (R3rel, V3rel: NCBI shows the subject's own record).
+        (
+            swissprot(None, None, "unreviewed"),
+            swissprot(Some("P01001"), Some(1), "reviewed"),
+            false,
+        ),
+        (
+            swissprot(None, None, "reviewed"),
+            swissprot(Some("A0A001"), Some(1), "unreviewed"),
+            false,
+        ),
+        (
+            swissprot(None, None, "reviewed"),
+            swissprot(Some("P01001"), Some(1), "reviewed"),
+            true,
+        ),
+        // An accession without a version finds its versions, not the other way (R2rev).
+        (
+            refseq("NP_000001", None),
+            refseq("NP_000001", Some(1)),
+            false,
+        ),
+        (
+            refseq("NP_000001", Some(1)),
+            refseq("NP_000001", None),
+            true,
+        ),
+        (
+            refseq("NP_000001", Some(1)),
+            refseq("NP_000001", Some(2)),
+            false,
+        ),
+    ];
+    for (query, subject, want) in &rows {
+        assert_eq!(refused(query, subject), *want, "{query:?} / {subject:?}");
+    }
+    // Two records of one role are not this check's (P3, P4).
+    let scope = IdScope::default();
+    for (n, id) in [name("gb", "LOCUSY", None), name("emb", "LOCUSY", None)]
+        .iter()
+        .enumerate()
+    {
+        let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
+        assert!(scope
+            .add_record(std::slice::from_ref(id), mark(letters), "subject", "BLASTP")
+            .is_ok());
+    }
+    // The same record in both roles is one record.
+    let scope = IdScope::default();
+    let id = name("gb", "LOCUSY", None);
+    assert_eq!(
+        scope
+            .add_record(std::slice::from_ref(&id), mark(b"MKV"), "query", "BLASTP")
+            .unwrap(),
+        None
+    );
+    assert!(scope
+        .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
+        .unwrap()
+        .is_some());
+}

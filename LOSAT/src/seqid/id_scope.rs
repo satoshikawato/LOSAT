@@ -9,7 +9,7 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
@@ -76,13 +76,23 @@ pub struct SharedRecord {
     pub lowercase: bool,
 }
 
+/// The ids of the records of one role (`IdScope::add_record`).
+#[derive(Clone, Debug, Default)]
+struct RoleIds {
+    /// By `scope_keys`. A record without a mark is never one record with another: BLASTX's, whose
+    /// reader takes none, and a record whose id is generated or local `Subject_N`, which the
+    /// reports show another way.
+    own: HashMap<u64, Option<RecordMark>>,
+    /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
+    /// weakly where they share one.
+    weak: HashSet<u64>,
+}
+
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
 #[derive(Debug, Default)]
 pub struct IdScope {
-    /// By `scope_keys` and `version_keys`' own key: the queries, the subjects. A record without a
-    /// mark is never one record with another: BLASTX's, whose reader takes none, and a record whose
-    /// id is generated or local `Subject_N`, which the reports show another way.
-    records: Mutex<[HashMap<u64, Option<RecordMark>>; 2]>,
+    /// The queries', the subjects'.
+    records: Mutex<[RoleIds; 2]>,
 }
 
 impl IdScope {
@@ -99,9 +109,18 @@ impl IdScope {
         }
     }
 
-    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when a record of the other
-    /// role has one of the ids and is not the same record; else that record, if there is one. Adds
-    /// the ids.
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (`x_GetSeqMatch`: the
+    // id itself, else `GetMatchingHandles` with `eAllowWeakMatch`)
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:256-259 and 1355-1393 (GenBank,
+    // EMBL and DDBJ share one tree, whose match by name does not test the choice)
+    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
+    /// subject as a query and they are not the same record; else that record, if there is one. Adds
+    /// the ids. NCBI looks a subject's id up among the queries first: a query with that id itself
+    /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
+    /// accession without a version finds its versions, a name its ids by NCBI's rule of
+    /// accessions and releases, in any of GenBank, EMBL and DDBJ). So `-subject` `emb||LOCUSY` shows
+    /// as the query `gb||LOCUSY`, and `ref|NP_1.1|` as itself beside the query `ref|NP_1|` (probe
+    /// of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is found as itself.
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
@@ -114,29 +133,32 @@ impl IdScope {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let [queries, subjects] = &mut *records;
-        let (own, other) = if role == "query" {
+        let query = role == "query";
+        let (own, other) = if query {
             (queries, subjects)
         } else {
             (subjects, queries)
         };
         let mut shared = None;
-        let mut keys = Vec::new();
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
+            weak.clear();
             scope_keys(id, &mut keys);
-            let versions = version_keys(id);
-            let names = name_keys(id);
-            let found = keys.iter().find_map(|key| other.get(key));
-            // The same accession with and without a version, or name with and without an
-            // accession, is another id, whatever the record.
-            let other_kind = versions.is_some_and(|(_, kind)| other.contains_key(&kind))
-                || names.is_some_and(|(_, kind)| other.contains_key(&kind));
-            if found.is_some() || other_kind {
+            if query {
+                kind_keys(id, &mut weak);
+            } else {
+                weak_keys(id, &mut weak);
+            }
+            let found = keys.iter().find_map(|key| other.own.get(key));
+            // Found weakly, the subject shows with the query's other id, whatever the record.
+            let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
+            if found.is_some() || weakly {
                 let copy = found
                     .copied()
                     .flatten()
                     .zip(mark)
-                    .filter(|(theirs, mine)| !other_kind && theirs.digest == mine.digest);
+                    .filter(|(theirs, mine)| theirs.digest == mine.digest);
                 let Some((theirs, mine)) = copy else {
                     let mut fasta = Vec::new();
                     label::fasta(id, &mut fasta);
@@ -151,9 +173,8 @@ impl IdScope {
                     lowercase: theirs.lowercase || mine.lowercase,
                 });
             }
-            own.extend(keys.iter().map(|&key| (key, mark)));
-            own.extend(versions.map(|(kind, _)| (kind, mark)));
-            own.extend(names.map(|(kind, _)| (kind, mark)));
+            own.own.extend(keys.iter().map(|&key| (key, mark)));
+            own.weak.extend(weak.iter().copied());
         }
         Ok(shared)
     }

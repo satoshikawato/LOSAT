@@ -22,8 +22,8 @@ use super::model::ParsedSeqId;
 /// For a text Seq-id with a name, the key of its name with its kind (with or without an accession)
 /// and the key of the other kind, whatever the release: the two ids of two records that hold them
 /// in turn have one name with and without an accession, which LOSAT's checks of two records of
-/// one scope refuse (`fasta_reader::believed`, `query_batch::QueryScope`, `id_scope`'s
-/// `add_record`). NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though `scope_keys`
+/// one role refuse (`fasta_reader::believed`, `query_batch::QueryScope`; a query and a subject,
+/// `id_scope`'s `add_record`, by [`weak_keys`]). NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though `scope_keys`
 /// tells them apart and `gb|AAA00008.1|NAMEA` is another sequence (probe of the review of
 /// DECISIONS 15, 2026-11-02). The first is also the id's key of any release among its
 /// [`name_held_keys`].

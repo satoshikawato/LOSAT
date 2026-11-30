@@ -41,8 +41,10 @@ f meminfo
 f misc
 f modules
 f mounts
+l mounts self/mounts
 f mtrr
 d net
+l net self/net
 f pagetypeinfo
 f partitions
 f schedstat

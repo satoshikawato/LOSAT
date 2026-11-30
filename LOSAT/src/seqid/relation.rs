@@ -27,18 +27,31 @@ pub(crate) fn name_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
     let name = upper_part(text.name.as_ref()?, &mut buf);
-    let accession = text.accession.is_some();
-    Some((
-        name_kind_key(&name, accession),
-        name_kind_key(&name, !accession),
-    ))
+    Some(part_keys(NAME_KIND, &name, text.accession.is_some()))
 }
 
-/// The key of the name `name` (in upper case) of a text Seq-id with or without an accession
-/// (`name_keys`).
-fn name_kind_key(name: &[u8], accession: bool) -> u64 {
+/// The label of the keys of `name_keys`.
+const NAME_KIND: &[u8] = b"name kind";
+
+/// The label of the keys of `version_keys`.
+const VERSION_KIND: &[u8] = b"version kind";
+
+/// The keys of the part `part` (in upper case) of a text Seq-id under the label `label`
+/// (`NAME_KIND`, `VERSION_KIND`): of its kind `kind`, and of the other kind. The label and the
+/// part are hashed once for both (each key is `part_key`'s).
+fn part_keys(label: &[u8], part: &[u8], kind: bool) -> (u64, u64) {
+    let mut own = DefaultHasher::new();
+    (label, part).hash(&mut own);
+    let mut other = own.clone();
+    kind.hash(&mut own);
+    (!kind).hash(&mut other);
+    (own.finish(), other.finish())
+}
+
+/// One key of `part_keys`: of the kind `kind`.
+fn part_key(label: &[u8], part: &[u8], kind: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (b"name kind", accession, name).hash(&mut hasher);
+    (label, part, kind).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -66,30 +79,82 @@ fn name_kind_key(name: &[u8], accession: bool) -> u64 {
 /// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
 /// for `pir||ABCD`.
 pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    let Some(text) = id.textseq() else {
-        return;
-    };
-    if text.version.is_none() {
-        keys.extend(version_keys(id).map(|(_, versioned)| versioned));
-    }
-    keys.extend(name_keys(id).map(|(_, other)| other));
-    if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
-        (id, &text.accession, text.version, &text.name, &text.release)
-    {
-        keys.push(only_name_key(&upper_part(accession, &mut [0; KEY_PART])));
-    }
+    IdKeys::of(id).weak(keys);
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
-    keys.extend(version_keys(id).map(|(own, _)| own));
-    keys.extend(name_keys(id).map(|(own, _)| own));
-    if let Some(text) = id.textseq() {
-        if let (Some(name), None, None, None) =
-            (&text.name, &text.accession, text.version, &text.release)
-        {
-            keys.push(only_name_key(&upper_part(name, &mut [0; KEY_PART])));
+    IdKeys::of(id).kinds(keys);
+}
+
+/// The keys of the Seq-id `id` by which the scope relates it to the ids of other sequences, each
+/// built once: its `version_keys` and `name_keys`, and from them its `kind_keys` and `weak_keys`
+/// (`id_scope::IdScope::add_record` asks all of them of each id it reads).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IdKeys<'i> {
+    id: &'i ParsedSeqId,
+    /// `version_keys(id)`.
+    pub(crate) versions: Option<(u64, u64)>,
+    /// `name_keys(id)`.
+    pub(crate) names: Option<(u64, u64)>,
+}
+
+impl<'i> IdKeys<'i> {
+    /// The keys of `id`.
+    pub(crate) fn of(id: &'i ParsedSeqId) -> Self {
+        Self {
+            id,
+            versions: version_keys(id),
+            names: name_keys(id),
         }
+    }
+
+    /// Adds to `keys` the `kind_keys` of the id: the own kinds of `versions` and `names`, and
+    /// `only_name`, which it returns.
+    pub(crate) fn kinds(&self, keys: &mut Vec<u64>) -> Option<u64> {
+        keys.extend(self.versions.map(|(own, _)| own));
+        keys.extend(self.names.map(|(own, _)| own));
+        let only_name = self.only_name();
+        keys.extend(only_name);
+        only_name
+    }
+
+    /// Adds to `keys` the `weak_keys` of the id: the other kind of `versions` for an accession
+    /// without a version, the other kind of `names`, and `finds_only_name`.
+    pub(crate) fn weak(&self, keys: &mut Vec<u64>) {
+        if self.id.textseq().is_some_and(|text| text.version.is_none()) {
+            keys.extend(self.versions.map(|(_, versioned)| versioned));
+        }
+        keys.extend(self.names.map(|(_, other)| other));
+        keys.extend(self.finds_only_name());
+    }
+
+    /// For a text Seq-id with a name and nothing else, the key of `kind_keys` by which a `pir` or
+    /// `prf` accession alone finds it (`finds_only_name`).
+    pub(crate) fn only_name(&self) -> Option<u64> {
+        let text = self.id.textseq()?;
+        let (Some(name), None, None, None) =
+            (&text.name, &text.accession, text.version, &text.release)
+        else {
+            return None;
+        };
+        Some(only_name_key(&upper_part(name, &mut [0; KEY_PART])))
+    }
+
+    /// For a `pir` or `prf` Seq-id with an accession alone, the key of `weak_keys` by which it finds
+    /// that text as the name of an id with nothing else (`only_name`).
+    pub(crate) fn finds_only_name(&self) -> Option<u64> {
+        let text = self.id.textseq()?;
+        let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) = (
+            self.id,
+            &text.accession,
+            text.version,
+            &text.name,
+            &text.release,
+        ) else {
+            return None;
+        };
+        Some(only_name_key(&upper_part(accession, &mut [0; KEY_PART])))
     }
 }
 
@@ -108,11 +173,7 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
     let accession = upper_part(text.accession.as_ref()?, &mut buf);
-    let versioned = text.version.is_some();
-    Some((
-        version_kind_key(&accession, versioned),
-        version_kind_key(&accession, !versioned),
-    ))
+    Some(part_keys(VERSION_KIND, &accession, text.version.is_some()))
 }
 
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
@@ -121,15 +182,11 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
     let accession = upper_part(text.accession.as_ref()?, &mut buf);
-    Some(version_kind_key(&accession, text.version.is_some() == own))
-}
-
-/// The key of the accession `accession` (in upper case) of a text Seq-id with or without a version
-/// (`version_keys`).
-fn version_kind_key(accession: &[u8], versioned: bool) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (b"version kind", versioned, accession).hash(&mut hasher);
-    hasher.finish()
+    Some(part_key(
+        VERSION_KIND,
+        &accession,
+        text.version.is_some() == own,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156

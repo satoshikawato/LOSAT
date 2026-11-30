@@ -3460,7 +3460,8 @@ file would differ, and NCBI's programs still could not open the database).
   the 426 that reach it (160 of 160 under valgrind; its probes show an invalid read of size 8 there);
   the one native finish read a stale slot. LOSAT refuses after the reports before it (the queries
   and rounds before; fixtures `db.psp1.*`, `db.dl.psp1.6.reject`; the `-query_loc` searches that
-  finish: `db.psp1.qloc.*`). RPS-BLAST's searches (`rpsblast`, `rpstblastn`, DELTABLAST's domain
+  finish: `db.psp1.qloc.*`; a range that ends at the record's last row, where NCBI crashes:
+  `db.psp1.qloc155.114.reject`). RPS-BLAST's searches (`rpsblast`, `rpstblastn`, DELTABLAST's domain
   search) do not run this check: their preliminary stage calls the gapped start without it, and
   their profiles lie in one matrix of every profile, whose rows go on past each profile's last
   row, so they keep finishing.

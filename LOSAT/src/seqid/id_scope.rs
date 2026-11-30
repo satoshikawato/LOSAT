@@ -9,13 +9,15 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use super::relation::SeqIdKeys;
+
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
@@ -79,10 +81,22 @@ pub struct SharedRecord {
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
 #[derive(Debug, Default)]
 pub struct IdScope {
-    /// By `scope_keys` and `version_keys`' own key: the queries, the subjects. A record without a
-    /// mark is never one record with another: BLASTX's, whose reader takes none, and a record whose
-    /// id is generated or local `Subject_N`, which the reports show another way.
-    records: Mutex<[HashMap<u64, Option<RecordMark>>; 2]>,
+    records: Mutex<Records>,
+}
+
+/// What `IdScope` holds.
+#[derive(Clone, Debug, Default)]
+struct Records {
+    /// By `scope_keys` and `kind_keys` (the own keys of `version_keys` and `name_keys` among
+    /// them): the queries, the subjects. A record without a mark is never one record with another:
+    /// BLASTX's, whose reader takes none, and a record whose id is generated or local `Subject_N`,
+    /// which the reports show another way.
+    ids: [HashMap<u64, Option<RecordMark>>; 2],
+    /// The keys that the subjects' `pir` or `prf` accessions alone find (`SeqIdKeys::finds_only_name`),
+    /// for a query read after them (`pssm_search` reads the subjects first). The other `weak_keys`
+    /// need no set: they are other kinds of `version_keys` and `name_keys`, which `add_record` asks
+    /// of `ids` either way.
+    subjects_find: HashSet<u64>,
 }
 
 impl IdScope {
@@ -100,8 +114,9 @@ impl IdScope {
     }
 
     /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when a record of the other
-    /// role has one of the ids and is not the same record; else that record, if there is one. Adds
-    /// the ids.
+    /// role has one of the ids and is not the same record, or one of the other kind (`version_keys`,
+    /// `name_keys`), or when the id of a subject matches a query's weakly (`weak_keys`, as for a
+    /// database sequence); else that record, if there is one. Adds the ids.
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
@@ -113,24 +128,53 @@ impl IdScope {
             .records
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let [queries, subjects] = &mut *records;
-        let (own, other) = if role == "query" {
+        let Records {
+            ids: [queries, subjects],
+            subjects_find,
+        } = &mut *records;
+        let query = role == "query";
+        let (own, other) = if query {
             (queries, subjects)
         } else {
             (subjects, queries)
         };
         let mut shared = None;
-        let mut keys = Vec::new();
+        let (mut keys, mut kinds) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
             scope_keys(id, &mut keys);
-            let versions = version_keys(id);
-            let names = name_keys(id);
             let found = keys.iter().find_map(|key| other.get(key));
+            let id_keys = SeqIdKeys::of(id);
+            kinds.clear();
+            let only_name = id_keys.kinds(&mut kinds);
+            let finds = if query {
+                None
+            } else {
+                id_keys.finds_only_name()
+            };
+            // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+            // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1500-1507
+            // NCBI's lookup of a subject's id meets the query data source first and the query
+            // there that the id matches weakly, as a database sequence's does, and NCBI shows that
+            // query for the subject (NCBI 2.17.0: of a `pir` or `prf` accession alone, a query's
+            // name alone; line RG-XT probe x72l). Not the other way: a subject that a query's
+            // id matches weakly is written (the query's lookup finds the query itself first). The
+            // other `weak_keys` of a subject's id are other kinds of `version_keys` and
+            // `name_keys`, which find another id either way (below).
+            let found_weakly = if query {
+                only_name.is_some_and(|key| subjects_find.contains(&key))
+            } else {
+                finds.is_some_and(|key| other.contains_key(&key))
+            };
             // The same accession with and without a version, or name with and without an
-            // accession, is another id, whatever the record.
-            let other_kind = versions.is_some_and(|(_, kind)| other.contains_key(&kind))
-                || names.is_some_and(|(_, kind)| other.contains_key(&kind));
+            // accession, is another id, whatever the record, and so is an id found weakly.
+            let other_kind = id_keys
+                .versions
+                .is_some_and(|(_, kind)| other.contains_key(&kind))
+                || id_keys
+                    .names
+                    .is_some_and(|(_, kind)| other.contains_key(&kind))
+                || found_weakly;
             if found.is_some() || other_kind {
                 let copy = found
                     .copied()
@@ -151,9 +195,8 @@ impl IdScope {
                     lowercase: theirs.lowercase || mine.lowercase,
                 });
             }
-            own.extend(keys.iter().map(|&key| (key, mark)));
-            own.extend(versions.map(|(kind, _)| (kind, mark)));
-            own.extend(names.map(|(kind, _)| (kind, mark)));
+            own.extend(keys.iter().chain(&kinds).map(|&key| (key, mark)));
+            subjects_find.extend(finds);
         }
         Ok(shared)
     }

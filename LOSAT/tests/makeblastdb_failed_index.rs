@@ -389,7 +389,7 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
         if row.rc == -11 {
             // With the standard error a pipe whose reader closed it (no `-logfile`), the refusal
             // meets the closed pipe and keeps its exit status 1 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-            // exception 10, version 1.40), the log and the files as with the stream open.
+            // exception 10, version 1.41), the log and the files as with the stream open.
             std::fs::remove_dir_all(&out_dir).unwrap();
             std::fs::create_dir_all(&out_dir).unwrap();
             let closed = command()

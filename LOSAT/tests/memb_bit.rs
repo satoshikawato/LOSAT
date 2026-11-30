@@ -175,11 +175,9 @@ fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
             // it is not the 1-thread one (psiblast's conflicting bits post the multithreaded scan's
             // error, line RG-D2 item 5), checked on a host of 4 CPUs or more.
             let expected_dir = fixtures().join("expected");
-            let Some(freeze) = thread_freeze_support::freeze_dir(
-                &expected_dir,
-                &format!("{}.rc", case.name),
-                4,
-            ) else {
+            let Some(freeze) =
+                thread_freeze_support::freeze_dir(&expected_dir, &format!("{}.rc", case.name), 4)
+            else {
                 continue;
             };
             let want = expected_in(&freeze, &case.name);

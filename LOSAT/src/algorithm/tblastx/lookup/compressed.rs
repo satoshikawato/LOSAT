@@ -981,19 +981,24 @@ fn build_compressed_lookup_of<S: CompressedScores>(
 /// The number of words that `add_word_hits` adds to a table for one query offset: none when a
 /// letter of the word has no compressed letter; otherwise the word itself (`add_unencoded`) when
 /// there is no threshold or its own score is below it, and with a threshold the neighbors that
-/// `add_word_hits_core` enumerates (the same loops, counted). The enumeration bounds the
-/// positions after the current one by their row maxima, which a word reaches, so its neighbors
-/// are exactly the compressed words whose score reaches the threshold. Neither their number nor
-/// the word's own score depends on the order of its letters, so a count is kept per set of
-/// letters (`counts`, at the set's rank among the sets of `word_length` letters that have a
-/// compressed letter) and the letters of a proteome take a few tens of thousands of enumerations.
+/// `add_word_hits_core` enumerates. They are counted as a build enumerates them
+/// (`x_clut_direct::XWordTally`: the cells that `XWords::for_each_word` gives, those of the two
+/// innermost positions a group of letter pairs at a time), not by a second enumeration of the
+/// loops (item X-bxmem-r of line RG: that one walked every neighbor to the last letter). The
+/// enumeration bounds the positions after the current one by their row maxima, which a word
+/// reaches, so its neighbors are exactly the compressed words whose score reaches the threshold.
+/// Neither their number nor the word's own score depends on the order of its letters, so a count
+/// is kept per set of letters (`counts`, at the set's rank among the sets of `word_length` letters
+/// that have a compressed letter): a set is counted once however often a query repeats it, which a
+/// large query does and one of a few ten thousand letters hardly does (each offset its own set).
 /// The kept counts are shared: threads that count words with one counter keep them for each other
 /// (two threads may count a set both; they keep the same count).
 pub(crate) struct CompressedWordCount {
     threshold: i32,
     word_length: usize,
     compressed_alphabet_size: usize,
-    compress_table: [u8; BLASTAA_SIZE],
+    /// The tables' header, whose builds' enumeration counts the words (`tally`).
+    header: x_clut_direct::XWordTallyHeader,
     matrix: CompressedScoreMatrix,
     info: CompressedNeighborInfo,
     /// Each residue's index among the residues that have a compressed letter; `u8::MAX` for the
@@ -1042,7 +1047,7 @@ impl CompressedWordCount {
             threshold: scaled_threshold,
             word_length: word_size,
             compressed_alphabet_size,
-            compress_table,
+            header: x_clut_direct::XWordTallyHeader::new(word_size)?,
             info: CompressedNeighborInfo::new(&matrix, compressed_alphabet_size),
             matrix,
             letter_index,
@@ -1089,8 +1094,24 @@ impl CompressedWordCount {
         )
     }
 
+    /// The `XWords` of the counts (`x_clut_direct::XWordTally`): a build's enumeration of the
+    /// words of a query offset, counted.
+    fn tally(&self) -> x_clut_direct::XWordTally<'_> {
+        self.header.tally(self.threshold, &self.matrix, &self.info)
+    }
+
     /// The words that `add_word_hits` adds for `word` (NCBISTDAA letters, `word_length` of them).
+    #[cfg(test)]
     fn words(&self, word: &[u8]) -> u64 {
+        self.words_with(&mut None, word)
+    }
+
+    /// `words`, counted by `tally` (made at the first word whose set of letters is not counted yet).
+    fn words_with<'a>(
+        &'a self,
+        tally: &mut Option<x_clut_direct::XWordTally<'a>>,
+        word: &[u8],
+    ) -> u64 {
         use std::sync::atomic::Ordering;
         let Some(rank) = self.rank(word) else {
             return 0;
@@ -1100,7 +1121,7 @@ impl CompressedWordCount {
             0 => {}
             words_and_one => return u64::from(words_and_one - 1),
         }
-        let words = self.count(word);
+        let words = tally.get_or_insert_with(|| self.tally()).words(word);
         // At most 15^6 + 1 words (15 letters at word size 6; 15^5 + 1 at 5, 10^7 + 1 at 7).
         if let Some(words_and_one) = u32::try_from(words).ok().and_then(|w| w.checked_add(1)) {
             kept.store(words_and_one, Ordering::Relaxed);
@@ -1108,41 +1129,10 @@ impl CompressedWordCount {
         words
     }
 
-    /// `words` without the kept counts.
+    /// `words` without the kept counts (tests).
+    #[cfg(test)]
     fn count(&self, word: &[u8]) -> u64 {
-        let mut own_score = 0i32;
-        for &residue in word {
-            let compressed = self.compress_table[usize::from(residue)];
-            own_score += self.matrix[usize::from(residue)][usize::from(compressed)];
-        }
-        let own = u64::from(self.threshold == 0 || own_score < self.threshold);
-        if self.threshold == 0 {
-            return own;
-        }
-        let mut score = self.info.row_max[usize::from(word[0])];
-        for &residue in &word[1..] {
-            score += self.info.row_max[usize::from(residue)];
-        }
-        own + self.count_neighbors(word, score, 0)
-    }
-
-    /// The words that `add_word_hits_core` adds from `current_pos` on.
-    fn count_neighbors(&self, word: &[u8], mut score: i32, current_pos: usize) -> u64 {
-        let curr_query_char = usize::from(word[current_pos]);
-        score -= self.info.row_max[curr_query_char];
-        let row_sorted = &self.info.matrix_sorted[curr_query_char];
-        let mut neighbors = 0u64;
-        for &letter_score in &row_sorted[..self.compressed_alphabet_size] {
-            if score + letter_score < self.threshold {
-                break;
-            }
-            neighbors += if current_pos == self.word_length - 1 {
-                1
-            } else {
-                self.count_neighbors(word, score + letter_score, current_pos + 1)
-            };
-        }
-        neighbors
+        self.tally().words(word)
     }
 
     /// The words of `queries`' offsets (each query's NCBISTDAA letters): every word that
@@ -1150,10 +1140,11 @@ impl CompressedWordCount {
     /// them holds. A query batch's table, or the table of one of its query chunks (whose parts
     /// are pieces of the batch's queries), takes some of them.
     pub(crate) fn batch_words(&self, queries: &mut dyn Iterator<Item = &[u8]>) -> u64 {
+        let mut tally = None;
         let mut words = 0u64;
         for query in queries {
             for word in query.windows(self.word_length) {
-                words = words.saturating_add(self.words(word));
+                words = words.saturating_add(self.words_with(&mut tally, word));
             }
         }
         words

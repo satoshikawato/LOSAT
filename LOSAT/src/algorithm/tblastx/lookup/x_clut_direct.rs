@@ -624,6 +624,69 @@ impl XSink for Vec<u32> {
     }
 }
 
+// No NCBI counterpart: the count of the block plan's words (`CompressedWordCount`, `compressed.rs`);
+// it changes no value NCBI computes.
+/// The number of cells that `XWords` gives: the appends of a query offset, counted, not recorded.
+struct XCellCount(u64);
+
+impl XSink for XCellCount {
+    #[inline(always)]
+    fn one(&mut self, _index: u32) {
+        self.0 += 1;
+    }
+
+    #[inline(always)]
+    fn many(&mut self, _partial: u32, last: &[u32]) {
+        self.0 += last.len() as u64;
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, _partial: u32, _scale: u32, codes: &[u8]) {
+        self.0 += codes.len() as u64;
+    }
+}
+
+// No NCBI counterpart: the count of the block plan's words (`CompressedWordCount`, `compressed.rs`,
+// line RG item X-bxmem-r); it changes no value NCBI computes.
+/// The header of the tables of a word size (`XHeader`), for the words that `CompressedWordCount`
+/// counts with the builds' own enumeration (`XWordTally`).
+pub(super) struct XWordTallyHeader(XHeader);
+
+impl XWordTallyHeader {
+    pub(super) fn new(word_size: usize) -> Option<Self> {
+        XHeader::new(word_size).map(Self)
+    }
+
+    /// The words of the tables of `threshold` (NCBI's matrix units) with the compressed matrix
+    /// `matrix` (`info` its sorted rows), for many query offsets: the `XWords` of such a build, with
+    /// the pair table of the builds that run (`x_pair_table`, LOSAT_X_CLUTPAIRS).
+    pub(super) fn tally<'a>(
+        &'a self,
+        threshold: i32,
+        matrix: &'a CompressedScoreMatrix,
+        info: &'a CompressedNeighborInfo,
+    ) -> XWordTally<'a> {
+        XWordTally(XWords::new(&self.0, threshold, matrix, info))
+    }
+}
+
+// No NCBI counterpart: the count of the block plan's words; it changes no value NCBI computes.
+/// The appends of `add_word_hits` per query offset, as a build makes them (`XWordTallyHeader::tally`).
+pub(super) struct XWordTally<'a>(XWords<'a>);
+
+impl XWordTally<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1075-1121
+    /// The words that `add_word_hits` adds to a table for the query offset of `word` (its
+    /// `word_length` NCBISTDAA letters): the cells that `XWords::for_each_word` gives a build for it,
+    /// counted (`XCellCount`), so those of the two innermost positions a pair row's group at a time
+    /// (`XPairRow::emit`) instead of one neighbor at a time.
+    pub(super) fn words(&self, word: &[u8]) -> u64 {
+        let mut cells = XCellCount(0);
+        self.0.for_each_word(word, &mut cells);
+        cells.0
+    }
+}
+
 // No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_CLUTPAIRS): a strict-set switch, on unless it is `0`: `XWords` takes the
 /// cells of the two innermost positions it chooses from the pair table of their query letters

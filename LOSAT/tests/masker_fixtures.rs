@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 37] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -832,6 +832,81 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 255,
         ncbi_err: "GetBioseqCore",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    // A GenBank, EMBL or DDBJ id that qseqid, sseqid or the sallseqid of a -subject Bioseq shows,
+    // of a family that the run also meets under another of these types where LOSAT does not model
+    // which one NCBI meets first (the request's Bioseqs): NCBI prints the first one's type.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s1_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s1_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s2_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3_all",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of6_bl2_mixalt_s3_both",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "under another of these three types",
     },
 ];
 
@@ -1612,7 +1687,7 @@ fn blast_formatter_posts_where_ncbi_does_in_one_file() {
         example_binary("library_command_line"),
     ] {
         let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
-        assert!(ran >= 58, "{ran} rows with a merged stream");
+        assert!(ran >= 68, "{ran} rows with a merged stream");
         assert!(
             differ.is_empty(),
             "{}: rows whose merged stream differs from NCBI's: {differ:?}",

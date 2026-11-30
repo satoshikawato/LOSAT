@@ -257,7 +257,7 @@ fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
         &["NP_000001.1 a"],
         &["NP_000001 x"],
         "6",
-        "a query and a subject record have the Seq-id",
+        "the Seq-id ref|NP_000001| of a subject record finds a query record",
     );
 }
 

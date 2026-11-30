@@ -20,7 +20,9 @@ use crate::algorithm::tblastx::report::DisplayCode;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
-use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
+use crate::report::query_anchored::aln_vec::{
+    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode,
+};
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
@@ -311,22 +313,34 @@ fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
     range
 }
 
-/// NCBI's exception of a translation of `row` that fails with `error` (`AlnMap::seq_string`):
-/// `TranslateNAToAA`'s (a segment without whole codons), else `GetTransTable`'s for a code
-/// that NCBI's table does not have.
+/// NCBI's exception of a translation of the tabular row `row` that fails with `error`
+/// (`translation_failure`).
 fn translation_exception(
     error: &std::io::Error,
     row: usize,
     ctx: &RowContext<'_>,
 ) -> Result<NcbiException, ReadStop> {
+    translation_failure(error, row, ctx.codes).ok_or(ReadStop::Unsupported(
+        "an alignment row whose letters do not read",
+    ))
+}
+
+/// NCBI's exception of a translation of `row` with the codes `codes` that fails with `error`
+/// (`AlnMap::seq_string`): `TranslateNAToAA`'s (a segment without whole codons), else
+/// `GetTransTable`'s for a code that NCBI's table does not have; `None` where `error` is not a
+/// translation's. The one owner of the mapping for the tabular rows (`translation_exception`)
+/// and blast_formatter's structured reports.
+pub(crate) fn translation_failure(
+    error: &std::io::Error,
+    row: usize,
+    codes: &GeneticCodes,
+) -> Option<NcbiException> {
     if TranslateNaToAa::is(error) {
-        Ok(translate_na_to_aa_exception())
-    } else if ctx.codes.tables[row].is_none() {
-        Ok(unknown_genetic_code_exception(ctx.codes.numbers[row]))
+        Some(translate_na_to_aa_exception())
+    } else if UnknownGeneticCode::is(error) {
+        Some(unknown_genetic_code_exception(codes.numbers[row]))
     } else {
-        Err(ReadStop::Unsupported(
-            "an alignment row whose letters do not read",
-        ))
+        None
     }
 }
 

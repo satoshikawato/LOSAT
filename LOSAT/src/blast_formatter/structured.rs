@@ -844,6 +844,7 @@ impl Document {
         );
         let obj_stats = XmlStats::of_archive(&ancillary, search_stats.length_adjustment);
 
+        let codes = report_genetic_codes(inputs.options, is_xml2);
         let mut letters = LetterCache::default();
         let mut map_bufs = MapBuffers::default();
         let mut tax_printer = taxdb_notes.printer();
@@ -900,6 +901,7 @@ impl Document {
                         &scope,
                         &inputs,
                         hit_blastn(q_idx, *src_idx),
+                        &codes,
                         &mut letters,
                         &mut map_bufs,
                         &mut made,
@@ -992,6 +994,7 @@ impl Document {
                             &scope,
                             &inputs,
                             hit_blastn(q_idx, *src_idx),
+                            &codes,
                             &mut letters,
                             &mut map_bufs,
                             &mut made,
@@ -1482,6 +1485,7 @@ fn collect_group_hsps<'r>(
     scope: &ScopeBioseqs<'_, 'r>,
     inputs: &ObjectInputs<'_>,
     blastn: bool,
+    codes: &GeneticCodes,
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
     made: &mut MadeMaps,
@@ -1489,7 +1493,6 @@ fn collect_group_hsps<'r>(
     Vec<(OwnedHsp, Vec<GapEditOp>)>,
     Option<crate::ncbi_exception::NcbiException>,
 )> {
-    let codes = GeneticCodes::new(1, 0);
     let mut out = Vec::with_capacity(aligns.len());
     let Some(source) = source else {
         for align in aligns {
@@ -1521,7 +1524,7 @@ fn collect_group_hsps<'r>(
     for align in aligns {
         let mut ops = Vec::new();
         let hsp = group_hsp(
-            align, q_idx, source, scope, inputs, blastn, &codes, letters, map_bufs, made, &mut ops,
+            align, q_idx, source, scope, inputs, blastn, codes, letters, map_bufs, made, &mut ops,
         );
         match hsp {
             Ok(hsp) => out.push((hsp, ops)),
@@ -1548,11 +1551,11 @@ fn write_group_hsps<'r>(
     scope: &ScopeBioseqs<'_, 'r>,
     inputs: &ObjectInputs<'_>,
     blastn: bool,
+    codes: &GeneticCodes,
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
     made: &mut MadeMaps,
 ) -> Result<()> {
-    let codes = GeneticCodes::new(1, 0);
     let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
@@ -1570,7 +1573,7 @@ fn write_group_hsps<'r>(
     let mut ops = Vec::new();
     for align in aligns {
         let hsp = group_hsp(
-            align, q_idx, source, scope, inputs, blastn, &codes, letters, map_bufs, made, &mut ops,
+            align, q_idx, source, scope, inputs, blastn, codes, letters, map_bufs, made, &mut ops,
         )?;
         hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
     }
@@ -1589,7 +1592,7 @@ fn group_hsp<'r>(
     source: &SubjectSource,
     scope: &ScopeBioseqs<'_, 'r>,
     inputs: &ObjectInputs<'_>,
-    blastn: bool,
+    both_na: bool,
     codes: &GeneticCodes,
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
@@ -1598,7 +1601,12 @@ fn group_hsp<'r>(
 ) -> Result<OwnedHsp> {
     let scores = align.scores().map_err(read_stop)?;
     let raw_score = scores.int_score().map_err(read_stop)?;
-    let ds = align.dense_seg(false).map_err(caught_read_stop)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
+    // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
+    // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
+    let translated = align.variant() == "std";
+    let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
     let denseg = Denseg::pair(
         [SeqKey::Query, SeqKey::Subject(0)],
         &ds.starts,
@@ -1616,7 +1624,7 @@ fn group_hsp<'r>(
     let row_letters = letters
         .letters(span, Some(plus), codes, scope, inputs, source, q_idx)
         .map_err(letter_failure)?;
-    build_xml_hsp(
+    let hsp = build_xml_hsp(
         &ds,
         &aln,
         align.variant() == "dendiag",
@@ -1624,10 +1632,17 @@ fn group_hsp<'r>(
         scores.bit_score,
         scores.evalue,
         scores.int_num_ident().map_err(read_stop)?,
-        blastn,
+        both_na && !translated,
         &row_letters,
+        codes,
         ops,
-    )
+    )?;
+    if translated {
+        // A translated HSP whose rows translate (a code for each translated row): its frames,
+        // positions and counts are those of the translated programs' reports (PR 5c).
+        return Err(refused("a translated (Std-seg) Seq-align whose rows translate"));
+    }
+    Ok(hsp)
 }
 
 /// Owned row buffers + scalar fields of one `XmlHsp`.
@@ -1686,16 +1701,17 @@ fn build_xml_hsp(
     alignment_identities: i32,
     blastn: bool,
     letters: &RowLetters<'_>,
+    codes: &GeneticCodes,
     ops: &mut Vec<GapEditOp>,
 ) -> Result<OwnedHsp> {
     let qrow = aln
         .whole_aln_seq_string(0, 0, letters)
         .map(|s| s.buffer)
-        .map_err(row_string_end)?;
+        .map_err(|error| row_string_end(&error, 0, codes))?;
     let srow = aln
         .whole_aln_seq_string(1, 0, letters)
         .map(|s| s.buffer)
-        .map_err(row_string_end)?;
+        .map_err(|error| row_string_end(&error, 1, codes))?;
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
@@ -1758,13 +1774,47 @@ fn build_xml_hsp(
     })
 }
 
-/// How `GetWholeAlnSeqString` of a row ends the HSP (it ends only where it translates a row):
-/// NCBI's exception, which the XML report catches (`CaughtException`), or LOSAT's refusal.
-fn row_string_end(error: std::io::Error) -> anyhow::Error {
-    match crate::ncbi_exception::NcbiException::of_io_error(&error) {
-        Some(exception) => CaughtException(exception.clone()).into(),
-        None => refused("a translated alignment row"),
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
+/// How `GetWholeAlnSeqStrings` of the row `row` ends the HSP (it ends only where it translates
+/// a row, with the report's `codes`): NCBI's exception (`translation_failure`: TBLASTX's
+/// Seq-align of a BLASTN archive, whose database code is 0, and every translated row of the
+/// XML2 and JSON reports of a program that translates neither side), which the XML report
+/// catches (`CaughtException`).
+fn row_string_end(error: &std::io::Error, row: usize, codes: &GeneticCodes) -> anyhow::Error {
+    match crate::report::tabular_seqalign::translation_failure(error, row, codes)
+        .or_else(|| crate::ncbi_exception::NcbiException::of_io_error(error).cloned())
+    {
+        Some(exception) => CaughtException(exception).into(),
+        None => refused("an alignment row whose letters do not read"),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:233-234, 720-737
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:344-356
+/// The genetic codes that the report translates its HSPs' rows with: BLAST XML's are the
+/// formatter's (`m_QueryGenCode`, `m_DbGenCode`: `tabular::genetic_codes`); the XML2 and JSON
+/// report data's are 0 for a side that the first object's program does not translate
+/// (`Blast_QueryIsTranslated`: BLASTX, TBLASTX, RPS-TBLASTN; `Blast_SubjectIsTranslated`:
+/// TBLASTN, TBLASTX, PSI-TBLASTN).
+fn report_genetic_codes(options: &BuiltOptions, xml2: bool) -> GeneticCodes {
+    let codes = super::tabular::genetic_codes(options);
+    if !xml2 {
+        return codes;
+    }
+    let [query, db] = codes.numbers;
+    let query_translated = matches!(
+        options.program,
+        EProgram::Blastx | EProgram::Tblastx | EProgram::RpsTblastn
+    );
+    let subject_translated = matches!(
+        options.program,
+        EProgram::Tblastn | EProgram::Tblastx | EProgram::PsiTblastn
+    );
+    GeneticCodes::new(
+        if query_translated { query } else { 0 },
+        if subject_translated { db } else { 0 },
+    )
 }
 
 /// Writes the document's prolog `bytes` (`PrintProlog`) into the stream, as the search programs

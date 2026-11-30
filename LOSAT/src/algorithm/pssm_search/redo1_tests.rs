@@ -68,3 +68,80 @@ fn the_preliminary_near_identical_test_is_ncbis() {
     assert!(!preliminary_test_near_identical(100, &short, 1.0));
     assert!(preliminary_test_near_identical(20, &short, 1.0));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-116
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
+/// A significant list's scores are divided by the scaling factor and get bit scores; RPS-BLAST's
+/// list that is not (every list under an `-evalue` of NaN) keeps the redo's scaled scores and the
+/// bit score 0, as NCBI's rpsblast writes them (`0.0 bits (880)` where the significant score is
+/// 28).
+#[test]
+fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
+    use super::Kept;
+    assert_eq!(Kept::Normalized.score(880, 32.0), 28);
+    assert_eq!(Kept::Raw.score(880, 32.0), 880);
+    assert_eq!(Kept::Raw.bit_score(880, 0.267, -3.34, 32.0), 0.0);
+    let bits = Kept::Normalized.bit_score(28, 0.267 / 32.0, -3.34, 32.0);
+    assert_eq!(
+        bits,
+        (28.0 * (0.267 / 32.0) * 32.0 - -3.34) / std::f64::consts::LN_2
+    );
+    // psiblast's Smith-Waterman redo at `-comp_based_stats 0` runs at the scale 1
+    // (`RedoScale::UNADJUSTED`): the score is the redo's and the bit score is unscaled.
+    assert_eq!(Kept::Normalized.score(28, 1.0), 28);
+    assert_eq!(
+        Kept::Normalized.bit_score(28, 0.267, -3.34, 1.0),
+        (28.0 * 0.267 - -3.34) / std::f64::consts::LN_2
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733 (cited at
+// `Kept::hand_back_counts`): a significant list's identities and positives are counted, a raw
+// list's are `Blast_HSPInit`'s 0 and 0, which its Seq-aligns show, and it is marked uncounted for
+// the reports' recount; no count is made for a raw list.
+#[test]
+fn a_raw_list_hands_back_no_counts() {
+    use super::Kept;
+    let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
+        identity: 0.0,
+        length: 190,
+        mismatch: 2,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 190,
+        s_start: 1,
+        s_end: 190,
+        e_value: 1e-5,
+        bit_score: 10.0,
+        num_ident: 188,
+        query_frame: 0,
+        query_length: 190,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 20,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 190,
+    });
+    let mut normalized = hsp.clone();
+    Kept::Normalized.hand_back_counts(&mut normalized, |hsp| {
+        (hsp.num_ident - 1, hsp.num_positives - 1)
+    });
+    assert_eq!(
+        (
+            normalized.num_ident,
+            normalized.num_positives,
+            normalized.engine_uncounted
+        ),
+        (187, 189, false)
+    );
+    Kept::Raw.hand_back_counts(&mut hsp, |_| unreachable!("a raw list is not counted"));
+    assert_eq!(
+        (hsp.num_ident, hsp.num_positives, hsp.engine_uncounted),
+        (0, 0, true)
+    );
+}

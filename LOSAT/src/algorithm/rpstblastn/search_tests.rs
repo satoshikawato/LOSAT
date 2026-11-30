@@ -197,6 +197,7 @@ fn hsp(frame: i32, score: i32, q: (usize, usize), s: (usize, usize)) -> BlastpHs
         num_positives: 9,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 

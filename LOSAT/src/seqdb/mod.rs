@@ -3087,22 +3087,54 @@ impl SeqDb {
             return Ok(());
         }
         if self.seqtype == SeqType::Protein {
-            return self.x_open_reached_protein_volumes(from_oid, end);
+            return self.x_open_reached_volumes(from_oid, end);
         }
         self.x_has_negative_in_oid_range(from_oid, end).map(|_| ())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-373
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
+    // A search's scan asks for chunks of OIDs (`GetNextOIDChunk`, whose first call builds the OID
+    // list) and reads their sequences; the first read of an OID of a volume opens the volume's
+    // sequence file. One thread reads the included OIDs only, so it opens the volumes that hold
+    // one, in order, and no other. The multithreaded scan (`x_FillSeqBuffer`, where `m_NumThreads`
+    // is set: [`Self::mt_stop_at_negative`]) reads every raw OID of the iteration range from its
+    // start, so it opens each volume of the range, in order, until the first negative length
+    // stops it (`x_open_reached_volumes`, the walk of `mt_check_trailing_excluded`); under
+    // PD-LOSAT-NCBI-DEFECTS approved exception 38 no read reaches the range's end.
+    /// The error of the first read of NCBI's scan of a search that fails to open a sequence file,
+    /// in the order of the scan's reads, after the failure of the OID list's build that every read
+    /// meets ([`Self::fail_search_reads_with_oid_list`]); `None` where every file it opens opens.
+    pub fn search_scan_open_error(&self) -> Option<SeqDbError> {
+        if let Some(failure) = self.volumes.iter().find_map(Volume::sequence_read_failure) {
+            return Some(failure);
+        }
+        if self.mt_stop_at_negative {
+            let (begin, end) = self
+                .filter
+                .as_deref()
+                .map_or((0, self.num_oids()), filter::OidFilter::range);
+            return self.x_open_reached_volumes(begin, end).err();
+        }
+        let included = self.oid_map();
+        self.volumes.iter().enumerate().find_map(|(at, volume)| {
+            let start = self.volume_starts[at];
+            if !included.any_in(start, start + volume.num_oids()) {
+                return None;
+            }
+            volume.open_sequence_file().err()
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
-    /// The errors of NCBI's protein reads of the raw OIDs `from_oid..scan_end` of the
-    /// multithreaded scan (`mt_check_trailing_excluded`): the opening of the sequence file of each
-    /// volume that holds one of them, in order, where no negative length before that volume stops
-    /// the scan (`x_has_negative_in_oid_range`, walked only when a file does not open).
-    fn x_open_reached_protein_volumes(
-        &self,
-        from_oid: u32,
-        scan_end: u32,
-    ) -> Result<(), SeqDbError> {
+    /// The errors of the opening of the sequence files by NCBI's reads of the raw OIDs
+    /// `from_oid..scan_end` of the multithreaded scan (`mt_check_trailing_excluded`,
+    /// `search_scan_open_error`): the file of each volume that holds one of them, in order, where
+    /// no negative length before that volume stops the scan (`x_has_negative_in_oid_range`, walked
+    /// only when a file does not open: also a nucleotide's check of its last byte before it).
+    fn x_open_reached_volumes(&self, from_oid: u32, scan_end: u32) -> Result<(), SeqDbError> {
         if from_oid >= scan_end {
             return Ok(());
         }

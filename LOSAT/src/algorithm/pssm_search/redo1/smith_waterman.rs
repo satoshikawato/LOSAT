@@ -16,7 +16,7 @@
 //! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`).
 
 use super::{
-    blast_nint, frame_range, frame_windows, link_redone, old_test_near_identical,
+    frame_range, frame_windows, link_redone, old_test_near_identical,
     preliminary_test_near_identical, reap_contained, score_compare, window_composition, Align,
     FrameSubject, MatchStep, PssmRedo1, PssmSwOptions, RedoMatch, RedoRun, Redone,
 };
@@ -549,15 +549,16 @@ impl RedoMatch<'_> {
                 } else {
                     (self.query_length, subject_length)
                 };
-                let mut best_evalue = i32::MAX as f64;
+                // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+                let mut best_evalue = crate::common::BEST_EVALUE_START;
                 for hsp in &mut redone {
                     hsp.e_value = self.stats.e_value(hsp.align.score, &run.karlin, m, n);
-                    best_evalue = best_evalue.min(hsp.e_value);
+                    best_evalue = crate::common::ncbi_min_evalue(best_evalue, hsp.e_value);
                 }
                 best_evalue
             }
         };
-        let best_score = self.reap_by_expect(&mut redone, best_evalue)?;
+        let (best_score, kept) = self.reap_by_expect(&mut redone, best_evalue)?;
         let template = &hsps[0];
         let mut hsp_list = BlastpHspList {
             oid,
@@ -571,7 +572,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = blast_nint(align.score as f64 / scaling_factor);
+            let score = kept.score(align.score, scaling_factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -594,10 +595,10 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
+            kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = (score as f64 * run.karlin.lambda * scaling_factor - run.log_k)
-                / std::f64::consts::LN_2;
+            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, scaling_factor);
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
                 EMatrixAdjustRule::CompoScaleOldMatrix => 1,

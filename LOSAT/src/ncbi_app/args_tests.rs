@@ -1086,3 +1086,47 @@ fn scan_argv_skips_option_values_starting_with_dash() {
         ]
     );
 }
+
+// Line WQA D40: the -logfile check reads the defaults of a run (blastdbcmd's `-db nr`) and the
+// failures of its dependencies (no walk of `-list` with `-db`) as the reader does.
+#[test]
+fn checked_defaults_are_the_reader_s() {
+    for (program, line, fails) in [
+        ("blastdbcmd", &["-entry", "all"][..], false),
+        ("blastdbcmd", &["-list", "d"], false),
+        ("blastdbcmd", &["-recursive"], false),
+        ("blastdbcmd", &["-list", "d", "-db", "x"], true),
+        (
+            "blastdbcmd",
+            &["-list", "d", "-show_blastdb_search_path"],
+            true,
+        ),
+        ("blastdbcheck", &["-dir", "d"], false),
+        ("blastdbcheck", &["-dir", "d", "-db", "x"], true),
+    ] {
+        let checked = checked_defaults(program, line);
+        let parsed = parse_words(program, line);
+        assert_eq!(checked.is_none(), fails, "{program} {line:?}");
+        assert_eq!(parsed.is_err(), fails, "{program} {line:?}");
+        if let (Some(defaults), Ok(args)) = (checked, parsed) {
+            for (name, default) in defaults {
+                assert!(!args.given(name), "{program} {line:?} -{name}");
+                assert_eq!(
+                    args.bytes(name).as_deref(),
+                    Some(default.as_bytes()),
+                    "{program} {line:?} -{name}"
+                );
+            }
+        }
+    }
+    let db = |line: &[&str]| {
+        checked_defaults("blastdbcmd", line)
+            .unwrap()
+            .into_iter()
+            .find(|&(name, _)| name == "db")
+    };
+    assert_eq!(db(&["-entry", "all"]), Some(("db", "nr")));
+    // The discovery options exclude `-db`, which then takes no default.
+    assert_eq!(db(&["-recursive"]), None);
+    assert_eq!(db(&["-db", "x"]), None);
+}

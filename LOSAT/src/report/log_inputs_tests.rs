@@ -1344,3 +1344,134 @@ fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Line WQA D40 (DECISIONS 74, 79; NCBI 2.17.0 in fix-d40/probe, probe-b and probe-c):
+// `blastdbcmd -list` opens the databases that its walk finds for the `-list_outfmt` letters that
+// read them, `-remove_redundant_dbs` reads the alias files, `blastdbcheck -dir` checks each
+// database; a new `-logfile` that the walk would list is listed (NCBI creates it first). No walk
+// where NCBI's reader refuses the arguments' dependencies.
+#[test]
+fn the_walk_of_a_directory_refuses_the_files_that_it_reads() {
+    let dir = fresh_dir("d40-walk");
+    let t = dir.join("T");
+    std::fs::create_dir_all(t.join("sub")).unwrap();
+    write_volume_files(&t, "p1", &["pin", "phr", "psq"]);
+    std::fs::write(t.join("pa.pal"), "TITLE pa\nDBLIST p1\n").unwrap();
+    write_volume_files(&t.join("sub"), "s1", &["pin", "phr", "psq"]);
+    let t_name = t.to_str().unwrap();
+    let argv = |words: &[&str]| -> Vec<OsString> {
+        let words = words
+            .iter()
+            .map(|&word| if word == "T" { t_name } else { word });
+        words.map(OsString::from).collect()
+    };
+    let check = |program: &str, words: &[&str], name: &str, expected: bool| {
+        let path = t.join(name);
+        assert_eq!(
+            refused(program, &argv(words), &path),
+            expected,
+            "{program} {words:?} -logfile T/{name}"
+        );
+    };
+    for name in ["p1.pin", "pa.pal", "p1.psq", "sub/s1.pin", "new.pal"] {
+        // The default `%f %p` opens no database.
+        check("blastdbcmd", &["-list", "T"], name, false);
+        check(
+            "blastdbcmd",
+            &["-list", "T", "-list_outfmt", "%x %t"],
+            name,
+            false,
+        );
+        // `-db` and `-show_blastdb_search_path` with `-list` are usage errors: nothing is read.
+        for words in [
+            &["-list", "T", "-list_outfmt", "%t", "-db", "x"][..],
+            &[
+                "-list",
+                "T",
+                "-list_outfmt",
+                "%t",
+                "-show_blastdb_search_path",
+            ],
+            &["-dir", "T", "-db", "x"],
+        ] {
+            let program = if words[0] == "-dir" {
+                "blastdbcheck"
+            } else {
+                "blastdbcmd"
+            };
+            check(program, words, name, false);
+        }
+    }
+    for fmt in ["%t", "%f %n", "%f %t %x", "%U", "%t %"] {
+        let words = ["-list", "T", "-list_outfmt", fmt];
+        for name in ["p1.pin", "pa.pal", "new.pal", "new.pin"] {
+            check("blastdbcmd", &words, name, true);
+        }
+        // The opening reads no sequences, and sub/ is walked only with `-recursive`.
+        for name in ["p1.psq", "p1.phr", "sub/s1.pin", "sub/new.pal", "p1.pog"] {
+            check("blastdbcmd", &words, name, false);
+        }
+    }
+    let recursive = ["-list", "T", "-list_outfmt", "%t", "-recursive"];
+    check("blastdbcmd", &recursive, "sub/s1.pin", true);
+    check("blastdbcmd", &recursive, "sub/new.pal", true);
+    // `-remove_redundant_dbs` reads each alias file found, a new one too, whatever the format.
+    let redundant = [
+        "-list",
+        "T",
+        "-remove_redundant_dbs",
+        "-list_outfmt",
+        "none",
+    ];
+    check("blastdbcmd", &redundant, "pa.pal", true);
+    check("blastdbcmd", &redundant, "new.pal", true);
+    check("blastdbcmd", &redundant, "p1.pin", false);
+    // blastdbcheck checks each database found as it checks its `-db`.
+    for name in ["p1.pin", "p1.phr", "p1.psq", "pa.pal", "new.pin"] {
+        check("blastdbcheck", &["-dir", "T"], name, true);
+    }
+    check("blastdbcheck", &["-dir", "T"], "sub/s1.pin", false);
+    check(
+        "blastdbcheck",
+        &["-dir", "T", "-recursive"],
+        "sub/s1.pin",
+        true,
+    );
+    check(
+        "blastdbcheck",
+        &["-dir", "T", "-dbtype", "nucl"],
+        "p1.pin",
+        false,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D40 (DECISIONS 79, probe c n1-n6): blastdbcmd without `-db` opens its default `nr`,
+// unless a given argument excludes `-db` (the options of the lists; probe c r1-r3, r9).
+#[test]
+fn blastdbcmd_without_db_reads_its_default_database() {
+    let databases = |words: &[&str]| {
+        let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let start = ApplicationStart::of_process("blastdbcmd", &words);
+        collect_run_inputs("blastdbcmd", &words, Supplied::default(), &start).databases
+    };
+    for words in [
+        &["-entry", "all"][..],
+        &["-info"],
+        &["-metadata"],
+        &["-tax_info"],
+        &[],
+    ] {
+        assert_eq!(databases(words), [OsString::from("nr")], "{words:?}");
+    }
+    assert_eq!(databases(&["-db", "x", "-info"]), [OsString::from("x")]);
+    for words in [
+        &["-recursive"][..],
+        &["-remove_redundant_dbs"],
+        &["-list_outfmt", "%f %t"],
+        &["-list", "d"],
+        &["-show_blastdb_search_path"],
+    ] {
+        assert!(databases(words).is_empty(), "{words:?}");
+    }
+}

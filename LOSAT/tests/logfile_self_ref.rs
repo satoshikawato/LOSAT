@@ -4,7 +4,8 @@
 //! Verifies that across search programs and tools, specifying `-logfile` pointing to an input
 //! file read by the run (query, subject, `.ncbirc`, `-conffile`, `<program>.ini`, `-in`,
 //! `-ustat`, `-in_pssm`, `-in_msa`, `-seqidlist`, `-gilist`, `-taxidlist`,
-//! `-import_search_strategy`, `-mask_data`, `-entry_batch`, `-db` component, or via relative path
+//! `-import_search_strategy`, `-mask_data`, `-entry_batch`, `-db` component, blastdbcmd's default
+//! `-db`, a database that `blastdbcmd -list` or `blastdbcheck -dir` opens, or via relative path
 //! / symlink / hard link / leading space / trailing slash) is refused with exit code 1 before
 //! creating or modifying the file, leaving existing inputs' bytes and mtime unchanged, while
 //! non-self-referencing `-logfile` runs work as before.
@@ -1593,6 +1594,87 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
             .unwrap_or_default()
             .contains("Invalid input format"),
         "run.log"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D40 (DECISIONS 74, 79): `blastdbcmd -list` with a `-list_outfmt` letter that opens the
+// databases it lists, `blastdbcheck -dir` and blastdbcmd's default `-db` (`nr`) read the files of
+// the databases they find: a `-logfile` that names one is refused before the log is opened. The
+// default `%f %p` opens none: the file is then the run's log.
+#[test]
+fn a_logfile_that_a_directory_walk_or_the_default_database_reads_is_refused() {
+    let dir = fresh_dir("d40-walk");
+    fs::create_dir_all(dir.join("T")).unwrap();
+    fs::write(dir.join("prot.fa"), PROT_FASTA).unwrap();
+    let build = run_in(
+        &dir,
+        &[
+            "makeblastdb",
+            "-in",
+            "prot.fa",
+            "-dbtype",
+            "prot",
+            "-out",
+            "T/p1",
+            "-logfile",
+            "mk.log",
+        ],
+        &[],
+    );
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    fs::write(dir.join("nr.pal"), b"TITLE nr\nDBLIST T/p1\n").unwrap();
+    let pin = dir.join("T").join("p1.pin");
+    let pin_snap = snapshot(&pin);
+    let pal = dir.join("nr.pal");
+    let pal_snap = snapshot(&pal);
+    let rows: [(&[&str], &Path, &(Vec<u8>, SystemTime), &str); 3] = [
+        (
+            &[
+                "blastdbcmd",
+                "-list",
+                "T",
+                "-list_outfmt",
+                "%t",
+                "-logfile",
+                "T/p1.pin",
+            ],
+            &pin,
+            &pin_snap,
+            "blastdbcmd -list T -list_outfmt %t",
+        ),
+        (
+            &["blastdbcheck", "-dir", "T", "-logfile", "T/p1.pin"],
+            &pin,
+            &pin_snap,
+            "blastdbcheck -dir T",
+        ),
+        (
+            &["blastdbcmd", "-entry", "all", "-logfile", "nr.pal"],
+            &pal,
+            &pal_snap,
+            "blastdbcmd -entry all (default -db nr)",
+        ),
+    ];
+    for (args, path, snap, label) in rows {
+        let out = run_in(&dir, args, &[]);
+        assert_refused_and_unchanged(&out, &[(path, snap)], label);
+    }
+    let out = run_in(
+        &dir,
+        &["blastdbcmd", "-list", "T", "-logfile", "T/p1.pin"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "blastdbcmd -list T: {stderr}");
+    assert!(
+        !stderr.contains("-logfile file"),
+        "blastdbcmd -list T: {stderr}"
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -22,6 +22,7 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
+pub(crate) use list::list_outfmt_opens;
 pub(crate) use retrieve::OutputReads;
 
 use std::ffi::OsString;

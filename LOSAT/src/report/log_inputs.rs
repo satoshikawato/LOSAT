@@ -23,10 +23,11 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
 };
-use crate::ncbi_app::args::{scan_argv_kinds, Kind};
+use crate::ncbi_app::args::{checked_defaults, scan_argv_kinds, Kind};
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
+use crate::seqdb::find::walk_blast_dbs;
 use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
 use crate::utils::same_file::same_file_target;
 
@@ -59,6 +60,19 @@ pub(crate) struct RunInputs {
     pub(crate) dbtype: Option<SeqType>,
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
+    /// The walk of a directory for the databases in it that the run makes ([`DirWalk`]).
+    pub(crate) walk: Option<DirWalk>,
+}
+
+/// The walk of a directory that `blastdbcmd -list DIR` and `blastdbcheck -dir DIR` make for the
+/// databases in it (`seqdb::find::walk_blast_dbs`, line WQA D40): the run reads the alias files
+/// of `-remove_redundant_dbs` and each database that the walk finds, as [`DbUse::walked`] says,
+/// the files that its `-logfile` creates before the walk among them.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DirWalk {
+    dir: Vec<u8>,
+    recursive: bool,
+    remove_redundant: bool,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -97,6 +111,7 @@ impl RunInputs {
             mb_index: None,
             dbtype: None,
             db_use,
+            walk: None,
         }
     }
 }
@@ -675,9 +690,21 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     if let Some(database) = supplied.database {
         visit("db", Kind::Text, Some(database));
     }
+    // The default of `-db` (blastdbcmd's `nr`), which the run opens where no given argument
+    // excludes it (line WQA D40).
+    if !db_given {
+        let default = checked_defaults(program, words)
+            .into_iter()
+            .flatten()
+            .find(|&(name, _)| name == "db");
+        if let Some((name, value)) = default {
+            visit(name, Kind::Text, Some(OsStr::new(value)));
+        }
+    }
     if let Some((option, path)) = supplied.query_file {
         visit(option, Kind::InputFile, Some(path.as_os_str()));
     }
+    inputs.walk = dir_walk(program, words);
     let seqid_db_types: &'static [SeqType] = match seqid_dbtype {
         Some(seqtype) => seqtype_slice(seqtype),
         None => &[SeqType::Protein, SeqType::Nucleotide],
@@ -744,6 +771,78 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 push_file(&mut inputs.files, PathBuf::from(ncbi).join(&fmtcfg));
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1199
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1035-1178
+/// The walk that the run of `program` with `words` makes ([`DirWalk`]): `blastdbcmd -list DIR`
+/// (`""` walks the working directory) and `blastdbcheck -dir DIR` (not empty, without `-db`), once
+/// NCBI's reader has accepted the arguments' dependencies ([`checked_defaults`]: `-list` with
+/// `-db` or `-show_blastdb_search_path`, `-dir` with `-db` are usage errors, which walk nothing).
+fn dir_walk<S: AsRef<OsStr>>(program: &str, words: &[S]) -> Option<DirWalk> {
+    let dir_option = match program {
+        "blastdbcmd" => "list",
+        "blastdbcheck" => "dir",
+        _ => return None,
+    };
+    let (mut dir, mut db) = (None, Vec::new());
+    let (mut recursive, mut remove_redundant) = (false, false);
+    scan_argv_kinds(program, words, |name, _, value| match name {
+        "recursive" => recursive = true,
+        "remove_redundant_dbs" => remove_redundant = true,
+        "db" => db = value.map_or_else(Vec::new, |value| value.as_encoded_bytes().to_vec()),
+        _ if name == dir_option => dir = value.map(|value| value.as_encoded_bytes().to_vec()),
+        _ => {}
+    });
+    let dir = dir.filter(|dir| program == "blastdbcmd" || (!dir.is_empty() && db.is_empty()))?;
+    checked_defaults(program, words)?;
+    Some(DirWalk {
+        dir,
+        recursive,
+        remove_redundant,
+    })
+}
+
+impl DirWalk {
+    /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
+    /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
+    /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says.
+    fn reads_any(
+        &self,
+        candidates: &[PathBuf],
+        dbtype: Option<SeqType>,
+        db_use: DbUse,
+        search_path: &SearchPath,
+    ) -> bool {
+        let dbtype = match dbtype {
+            Some(SeqType::Protein) => "prot",
+            Some(SeqType::Nucleotide) => "nucl",
+            None => "guess",
+        };
+        let walk = walk_blast_dbs(
+            &self.dir,
+            dbtype,
+            self.recursive,
+            self.remove_redundant,
+            candidates,
+        );
+        if walk
+            .alias_reads
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+        {
+            return true;
+        }
+        let db_use = db_use.walked();
+        walk.dbs.iter().any(|db| {
+            let name = crate::utils::os_bytes::os_string_from_bytes(db.quoted.clone());
+            let (files, _) =
+                database_read_paths(&name, seqtype_slice(db.seqtype), search_path, db_use);
+            files
+                .iter()
+                .any(|file| matches_bytes_path(candidates, file))
+        })
     }
 }
 
@@ -923,7 +1022,10 @@ fn matches_any_input(
             return true;
         }
     }
-    if inputs.databases.is_empty() && inputs.named_databases.is_empty() && inputs.mb_index.is_none()
+    if inputs.databases.is_empty()
+        && inputs.named_databases.is_empty()
+        && inputs.mb_index.is_none()
+        && inputs.walk.is_none()
     {
         return false;
     }
@@ -950,6 +1052,11 @@ fn matches_any_input(
             return true;
         }
         volumes_of.push((db, volumes));
+    }
+    if let Some(walk) = &inputs.walk {
+        if walk.reads_any(candidates, inputs.dbtype, inputs.db_use, &search_path) {
+            return true;
+        }
     }
     inputs
         .mb_index

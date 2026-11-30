@@ -477,6 +477,42 @@ impl DependencyWalk<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3162-3296
+/// [`post_check`] of the arguments of `program` that `words` gives ([`scan_argv_kinds`]): `None`
+/// where it fails the run (two given arguments that exclude each other, one that a given argument
+/// requires or a mandatory one not given), else the keys whose defaults the run reads (not given,
+/// excluded by no given argument), each with its default. The `-logfile` check reads it for what
+/// a run opens that its words do not name (line WQA D40).
+pub(crate) fn checked_defaults<S: AsRef<OsStr>>(
+    program: &str,
+    words: &[S],
+) -> Option<Vec<(&'static str, &'static str)>> {
+    let arguments = arguments(program)?;
+    let mut given = BTreeSet::new();
+    scan_argv_kinds(program, words, |name, _, _| {
+        given.insert(name);
+    });
+    let walk = walk_dependencies(arguments.dependencies(), &|name| given.contains(name)).ok()?;
+    let mut defaults = Vec::new();
+    for desc in descs(arguments) {
+        if given.contains(desc.name()) {
+            continue;
+        }
+        if walk.missing(desc.name()).is_some() {
+            return None;
+        }
+        if walk.excludes(desc.name()) {
+            continue;
+        }
+        match desc.default() {
+            Some(default) => defaults.push((desc.name(), default)),
+            None if desc.mandatory => return None,
+            None => {}
+        }
+    }
+    Some(defaults)
+}
+
 /// A `CArgException` with the code name `code` (`eInvalidArg`, ...): `messages` are the
 /// messages of the exceptions it was thrown for (`NCBI_RETHROW`), oldest first, then its own.
 /// A message is bytes: NCBI's quote the bytes of the words, which need not be UTF-8.

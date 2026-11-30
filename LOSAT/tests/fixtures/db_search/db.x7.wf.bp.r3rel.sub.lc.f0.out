@@ -1,0 +1,119 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x7w/f_s_r3rel.fa).
+           1 sequences; 450 total letters
+
+
+
+Query= NAMEA_HUMAN query
+
+Length=340
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P01001.1 subject                                                      220     1e-72
+
+
+>P01001.1 subject
+Length=450
+
+ Score = 220 bits (561),  Expect = 1e-72, Method: Compositional matrix adjust.
+ Identities = 101/107 (94%), Positives = 104/107 (97%), Gaps = 0/107 (0%)
+
+Query  1    FWCMNLDGLAheimpkdwtwyadhpmhgdhhNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  60
+            FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ
+Sbjct  290  FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  349
+
+Query  61   IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQV  107
+            IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPD  ++ +
+Sbjct  350  IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNI  396
+
+
+ Score = 15.8 bits (29),  Expect = 2.7, Method: Compositional matrix adjust.
+ Identities = 5/14 (36%), Positives = 8/14 (57%), Gaps = 0/14 (0%)
+
+Query  160  QSWQKSQIVPYCIV  173
+            Q+W K  ++  C V
+Sbjct  59   QTWAKMSVLTDCTV  72
+
+
+ Score = 14.6 bits (26),  Expect = 5.1, Method: Compositional matrix adjust.
+ Identities = 7/43 (16%), Positives = 18/43 (42%), Gaps = 0/43 (0%)
+
+Query  67   YFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPM  109
+            +F H +  +     I N N+     ++ +   +  S+   +P+
+Sbjct  193  FFTHIKETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPI  235
+
+
+ Score = 14.6 bits (26),  Expect = 5.8, Method: Compositional matrix adjust.
+ Identities = 4/6 (67%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+
+Query  287  ANVMEW  292
+            +NVM+W
+Sbjct  13   SNVMQW  18
+
+
+ Score = 14.2 bits (25),  Expect = 6.3, Method: Compositional matrix adjust.
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+
+Query  285  FLANVMEWDF  294
+            F AN+ + D+
+Sbjct  400  FTANIFQCDY  409
+
+
+ Score = 14.2 bits (25),  Expect = 6.5, Method: Compositional matrix adjust.
+ Identities = 4/9 (44%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+
+Query  260  lpptwsmya  268
+            +P  W+ YA
+Sbjct  303  MPKDWTWYA  311
+
+
+ Score = 13.9 bits (24),  Expect = 9.1, Method: Compositional matrix adjust.
+ Identities = 5/15 (33%), Positives = 9/15 (60%), Gaps = 0/15 (0%)
+
+Query  326  GNVREMDTKDWIYPC  340
+            GN R  + + ++ PC
+Sbjct  167  GNNRFPNKQIFMQPC  181
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.137    0.510    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 129471
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x7w/f_s_r3rel.fa).
+    Posted date:  Unknown
+  Number of letters in database: 450
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

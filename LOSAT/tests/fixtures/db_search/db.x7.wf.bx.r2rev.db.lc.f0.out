@@ -1,0 +1,82 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: /home/kawato/losat-work/.worktrees/rg-
+x71w/LOSAT/tests/db_search/x7w/f_s_blastx_r2rev.fa
+           1 sequences; 450 total letters
+
+
+
+Query= NP_000001 query
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000001.1 subject                                                   217     3e-74
+
+
+>NP_000001.1 subject
+Length=450
+
+ Score = 217 bits (553),  Expect = 3e-74, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  1    FWCMNLDGLAHEIMPKDWTWYADHPMHGDhhndkwlkwfdykrvmflcncvrvhqgtfeq  180
+            FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ
+Sbjct  290  FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQ  349
+
+Query  181  idadpsyfkhyrmhdtlhgcifninaqkakISQRQRSNSP  300
+            IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSP
+Sbjct  350  IDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSP  389
+
+
+ Score = 15.0 bits (27),  Expect = 2.0, Method: Compositional matrix adjust.
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = -3
+
+Query  178  VQRYPDEHEH  149
+            + +Y D H+H
+Sbjct  111  ILQYKDNHKH  120
+
+
+ Score = 13.1 bits (22),  Expect = 7.8, Method: Compositional matrix adjust.
+ Identities = 5/13 (38%), Positives = 8/13 (62%), Gaps = 0/13 (0%)
+ Frame = -3
+
+Query  244  KYNHAGYHAYDNV  206
+            K NH  Y+A + +
+Sbjct  115  KDNHKHYNASNKI  127
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 57375
+
+
+  Database: /home/kawato/losat-work/.worktrees/rg-
+x71w/LOSAT/tests/db_search/x7w/f_s_blastx_r2rev.fa
+    Posted date:  Nov 30, 2026  4:14 PM
+  Number of letters in database: 450
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

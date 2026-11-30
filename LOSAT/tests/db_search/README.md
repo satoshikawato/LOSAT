@@ -3182,3 +3182,30 @@ databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablas
 - How they were made: `x2/x71w/impl1/x7w_build/build.sh` copies the probe's `fx/q_*.fa` and `fx/d_*.fa` and builds each
   database with the official NCBI 2.17.0 `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` (one run per oracle
   lock; `-taxid_map` for the `_t` databases from `fx/tax_*.txt`); logs `x2/x71w/impl1/x7w_build/*.mklog`.
+
+### `x7w/f_*`: rows `db.x7.wf.*` (fix round 1 of X7-1w, review 1's F2 and F1)
+
+Rows `db.x7.wf.{bp,bn,bx,tn,tx}.*` (the `x7` files of blastp 11, blastn 3, blastx 3, tblastn 3, tblastx 2: 17 `ncbi`
+rows frozen from NCBI BLAST+ 2.17.0, 5 `losat-rejection` rows of outfmt 6). The `f_*` files hold 24 KB: queries
+`f_q_*.fa` / `f_nq_*.fa`, subjects `f_s_*.fa` / `f_ns_*.fa` (also run as `-subject`), and seven databases built from the
+subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, `f_tx_r2rev` nucleotide; `f_bx_r2rev`
+protein), all with `-parse_deflines`.
+
+- F2 (`bp.ge`, `bp.dg`, `bn.ge`: refusals; `bp.g2`: NCBI's bytes): a query `gb||LOCUSY` (`dbj||LOCUSY`) beside the
+  `-subject` `emb||LOCUSY` (`gb||LOCUSY`), which NCBI's scope finds by the name alone and shows as the query; two
+  subjects `emb||LOCUSY` and `gb||LOCUSY` (query `ref|NP_000009.1|`), each its own record. Files of review 1's probe
+  `x2/x71w/review1/f1/fx` (`q_G`, `q_Gd`, `q_N`, `s_Ge`, `s_Gg`, `s_G2`, `nq_G`, `ns_Ge`).
+- F1 (outfmt 0, `-seg yes` or `-lcase_masking`): the query 340 aa `A(1-100) + B + a mask run (300-320) + C` against
+  the subject 450 aa `D(1-289) + A + E` (HSP q1-100 / s290-389), with the id pairs R4nrel (`tr||NAMEA_HUMAN` /
+  `sp||NAMEA_HUMAN`), R3rel (`tr||NAMEA_HUMAN` / `sp|P01001.1|NAMEA_HUMAN`), R2rev (`ref|NP_000001|` /
+  `ref|NP_000001.1|`) and V4nrel (`sp||NAMEA_HUMAN` / `tr||NAMEA_HUMAN`): NCBI draws the query's mask at the subject
+  row's places, where the HSP meets it (`showalign.cpp` `x_FillLocList`). BLASTP files from review 1's `fx`; BLASTX,
+  TBLASTN and TBLASTX files from the translated probe `x2/x71w/fix1/tr/fx` (the same layout in each program's
+  units); BLASTN `f_nq_r2rev_lc.fa` / `f_ns_r2rev.fa` (`ref|NM_000001|` / `ref|NM_000001.1|`, 340 and 450 nt) made by
+  `x2/x71w/fix1/rows/mk_bn.py` (seed 20261130).
+- `bx.r2rev.sub`, `tn.r2rev.sub` (refusals): the query `ref|NP_000001|` beside the `-subject` `ref|NP_000001.1|`, where
+  NCBI's BLASTX and TBLASTN stop with the C++ exception "Segment lengths in std-seg alignment are inconsistent with
+  sequence types" (rc 255; probe `x2/x71w/fix1/tests_probe`).
+- How they were made: `x2/x71w/fix1/rows/build.sh` (official NCBI 2.17.0 `makeblastdb -parse_seqids
+  -blastdb_version 4`, one run per oracle lock; logs `*.mklog`), rows by `add_rows.py`, frozen one row per lock
+  (`freeze.sh`).

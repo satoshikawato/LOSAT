@@ -585,8 +585,8 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 // and `chain-id` "A"; RG-KB item 12).
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`) and
 // 1099-1130 (`x_FindStrInfo`)
-// A name alone is found by its alternative (the same choice of the Seq-id), its name in any case
-// and its version and release as set: `sp||NAMEA` (release "reviewed"), `tr||NAMEA` ("unreviewed")
+// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice of
+// the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release "reviewed"), `tr||NAMEA` ("unreviewed")
 // and `gb||NAMEA` (no release) are three handles (probe of line RG-X item X7-1w, relations R4nrel
 // and R4ngb: NCBI BLAST+ 2.17.0 writes the database sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
@@ -609,15 +609,9 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             (Some(accession), _) => {
                 key(&[b"accession", &upper_part(accession, &mut buf), version]);
             }
-            (None, Some(name)) => {
-                let release = text.release.as_deref();
-                key(&[
-                    b"name",
-                    &[id.alternative(), u8::from(release.is_some())],
-                    &upper_part(name, &mut buf),
-                    version,
-                    release.unwrap_or_default(),
-                ]);
+            // The exact handle of `mask_handle_key` (`x_FindStrInfo`, the plain key).
+            (None, Some(_)) => {
+                crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"name", handle]));
             }
             (None, None) => {}
         }

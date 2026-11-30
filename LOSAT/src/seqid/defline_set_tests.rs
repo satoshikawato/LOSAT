@@ -451,13 +451,13 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                     (Some(accession), _) => {
                         want_scope.push(hash(&[b"accession", &up(accession), &version]));
                     }
-                    (None, Some(name)) => want_scope.push(hash(&[
-                        b"name",
-                        &[id.alternative(), u8::from(t.release.is_some())],
-                        &up(name),
-                        &version,
-                        t.release.as_deref().unwrap_or_default(),
-                    ])),
+                    // A name alone: its exact handle, as a PDB id's.
+                    (None, Some(_)) => {
+                        let handle = crate::seqid::mask_handle::mask_handle_key(id)
+                            .unwrap()
+                            .unwrap();
+                        want_scope.push(hash(&[b"name", &handle]));
+                    }
                     (None, None) => {}
                 }
             }
@@ -502,6 +502,21 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         crate::seqid::id_scope::name_held_keys(id, &mut held);
         if let Some((own, other)) = names {
             assert!(held.contains(&own) && !held.contains(&other), "{id:?}");
+            // `name_kind_key` with any release, hashed here: the release is the first variant of
+            // a derived `Hash`, which hashes its discriminant as an `isize` (0).
+            let t = t.unwrap();
+            let name_kind = |accession: bool| {
+                let mut hasher = std::hash::DefaultHasher::new();
+                let name = up(t.name.as_deref().unwrap());
+                (b"name kind", accession, name.as_slice(), 0isize).hash(&mut hasher);
+                hasher.finish()
+            };
+            let accession = t.accession.is_some();
+            assert_eq!(
+                (own, other),
+                (name_kind(accession), name_kind(!accession)),
+                "{id:?}"
+            );
         }
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);

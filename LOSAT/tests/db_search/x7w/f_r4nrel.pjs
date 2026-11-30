@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "f_r4nrel",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "/home/kawato/losat-work/.worktrees/rg-x71w/LOSAT/tests/db_search/x7w/f_s_r4nrel.fa",
+  "number-of-letters": 450,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T16:14:00",
+  "number-of-volumes": 1,
+  "bytes-total": 795,
+  "bytes-to-cache": 604,
+  "files": [
+    "f_r4nrel.phr",
+    "f_r4nrel.pin",
+    "f_r4nrel.pog",
+    "f_r4nrel.psd",
+    "f_r4nrel.psi",
+    "f_r4nrel.psq"
+  ]
+}

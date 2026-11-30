@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::file::{mapped_length, DbFile};
-use super::{SeqDbError, SeqType};
+use super::{SeqDbError, SeqType, VOLUMES_NOT_CONSTRUCTED};
 
 /// Parsed index file: the volume's summary values and its offset arrays.
 #[derive(Debug)]
@@ -121,33 +121,15 @@ impl From<ReadFault> for SeqDbError {
     }
 }
 
-/// Where the bytes of an index file come from while its fixed part is parsed.
+/// Where the bytes of an index file come from while its fixed part is parsed: the file as NCBI's
+/// reader maps it ([`Mapped`], [`MappedSlice`]).
 trait Source {
+    /// The length of the mapping: the file's bytes, then zeros to the end of its last 4 KiB page.
     fn len(&self) -> u64;
+    /// The length of the file itself.
+    fn file_len(&self) -> u64;
     /// Fills `buf` from `offset`; the range lies inside `len()`.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError>;
-}
-
-impl Source for [u8] {
-    fn len(&self) -> u64 {
-        <[u8]>::len(self) as u64
-    }
-
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
-        let at = offset as usize;
-        buf.copy_from_slice(&self[at..at + buf.len()]);
-        Ok(())
-    }
-}
-
-impl Source for DbFile {
-    fn len(&self) -> u64 {
-        DbFile::len(self)
-    }
-
-    fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
-        self.read_exact_at(buf, offset)
-    }
 }
 
 struct Cursor<'a, S: Source + ?Sized> {
@@ -197,8 +179,20 @@ impl<'a, S: Source + ?Sized> Cursor<'a, S> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:91-104
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:76-84
+    // NCBI copies the string with its length cast to a signed 32-bit `int`: a length of 2^31 or
+    // more is negative there, so `std::string` throws `std::length_error` before it reads a byte,
+    // and the volume set gives its own error for it (NCBI BLAST+ 2.17.0, every program: rows pg4
+    // and ng4 of line RG item T8j).
     fn string(&mut self) -> Result<Vec<u8>, ReadFault> {
-        let len = self.be_u32()? as usize;
+        let len = self.be_u32()?;
+        if i32::try_from(len).is_err() {
+            return Err(ReadFault::Error(SeqDbError::Format {
+                path: self.path.to_path_buf(),
+                message: VOLUMES_NOT_CONSTRUCTED.to_string(),
+            }));
+        }
+        let len = len as usize;
         // The length is checked before the buffer is allocated.
         let at = self.skip(len)?;
         let mut value = vec![0u8; len];
@@ -244,6 +238,10 @@ impl Source for Mapped<'_> {
         mapped_length(self.0.len())
     }
 
+    fn file_len(&self) -> u64 {
+        self.0.len()
+    }
+
     fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
         let held = self.0.len().saturating_sub(offset).min(buf.len() as u64) as usize;
         if held > 0 {
@@ -261,6 +259,10 @@ struct MappedSlice<'a>(&'a [u8]);
 impl Source for MappedSlice<'_> {
     fn len(&self) -> u64 {
         mapped_length(self.0.len() as u64)
+    }
+
+    fn file_len(&self) -> u64 {
+        self.0.len() as u64
     }
 
     fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
@@ -323,10 +325,7 @@ impl IndexFile {
     /// The header of the index file `file` of a database of `seqtype`, as NCBI's constructor
     /// reads it, whatever follows it (the arrays are not looked at).
     ///
-    /// The error is NCBI's own where NCBI throws, and where NCBI does not give a result LOSAT can
-    /// reproduce, LOSAT's refusal: [`SeqDbError::NcbiCrashes`] for a file of no bytes and
-    /// [`SeqDbError::Unsupported`] for a read that leaves the mapping of the file, where what NCBI
-    /// reads, or whether it faults, depends on its memory.
+    /// The errors are those of [`IndexFile::read_header`], and the type's.
     pub(crate) fn read_mapped_header(
         file: &DbFile,
         seqtype: SeqType,
@@ -337,21 +336,7 @@ impl IndexFile {
             pos: 0,
             path,
         };
-        let header = Self::read_header(&mut cursor, path).map_err(|fault| match fault {
-            ReadFault::PastEnd {
-                wanted, at, len, ..
-            } => SeqDbError::Unsupported {
-                path: path.to_path_buf(),
-                message: format!(
-                    "the index file ends inside its header ({wanted} bytes wanted at offset \
-                     {at}, the file has {} bytes) and NCBI BLAST+'s mapping of it ends at \
-                     {len}: NCBI reads memory past its mapping there, whose bytes, or \
-                     whether NCBI faults, depend on its memory map",
-                    file.len()
-                ),
-            },
-            ReadFault::Error(error) => error,
-        })?;
+        let header = Self::read_header(&mut cursor, path)?;
         let file_seqtype = if header.db_seqtype == 1 {
             SeqType::Protein
         } else {
@@ -375,22 +360,51 @@ impl IndexFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:171-175
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:700-753
     // The first read is the version at offset 0, through the pointer of the file's mapping. A
-    // file of no bytes has no page: its mapping is a null pointer, which that read faults on.
+    // file of no bytes has no page: its mapping is a null pointer, which that read faults on. A
+    // field that ends past the last page of the mapping is read from whatever memory follows it
+    // (NCBI BLAST+ 2.17.0 with a title of 5,000 bytes in a file of one page: SIGSEGV in most
+    // programs, values that are not in the file in `blastdbcmd -info`; with 8,192 bytes it
+    // completes: line RG item T8j).
     /// The values before the arrays: what the constructor of `CSeqDBIdxFile` reads, in its
     /// order, up to the longest sequence's length. Every reader of an index file reads it here
     /// first, so this is the one producer of the refusal of a file of no bytes
-    /// ([`SeqDbError::NcbiCrashes`]).
+    /// ([`SeqDbError::NcbiCrashes`]), of the refusal of a header that ends past the mapping of
+    /// the file ([`SeqDbError::Unsupported`]: what NCBI reads there, or whether it faults,
+    /// depends on its memory) and of NCBI's error of a string whose length has its bit 31 set
+    /// ([`VOLUMES_NOT_CONSTRUCTED`], `Cursor::string`).
     fn read_header<S: Source + ?Sized>(
         cursor: &mut Cursor<'_, S>,
         path: &Path,
-    ) -> Result<Header, ReadFault> {
+    ) -> Result<Header, SeqDbError> {
         if cursor.source.len() == 0 {
-            return Err(ReadFault::Error(SeqDbError::NcbiCrashes {
+            return Err(SeqDbError::NcbiCrashes {
                 path: path.to_path_buf(),
                 message: "the index file has no bytes, which NCBI maps as a null pointer"
                     .to_string(),
-            }));
+            });
         }
+        let file_len = cursor.source.file_len();
+        Self::read_fields(cursor, path).map_err(|fault| match fault {
+            ReadFault::PastEnd {
+                wanted, at, len, ..
+            } => SeqDbError::Unsupported {
+                path: path.to_path_buf(),
+                message: format!(
+                    "the index file ends inside its header ({wanted} bytes wanted at offset \
+                     {at}, the file has {file_len} bytes) and NCBI BLAST+'s mapping of it ends \
+                     at {len}: NCBI reads memory past its mapping there, whose bytes, or \
+                     whether NCBI faults, depend on its memory map"
+                ),
+            },
+            ReadFault::Error(error) => error,
+        })
+    }
+
+    /// The fields of [`IndexFile::read_header`], read from the cursor in NCBI's order.
+    fn read_fields<S: Source + ?Sized>(
+        cursor: &mut Cursor<'_, S>,
+        path: &Path,
+    ) -> Result<Header, ReadFault> {
         let version = cursor.be_u32()?;
         let dbv5 = version == 5;
         if !dbv5 && version != 4 {

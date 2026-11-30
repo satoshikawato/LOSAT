@@ -589,15 +589,18 @@ fn a_mapped_index_header_reads_zeros_to_the_end_of_the_page() {
     assert!(matches!(read(&long), Err(SeqDbError::Unsupported { .. })));
 }
 
-/// An index file of no bytes (line RG item T8h): NCBI maps it as a null pointer and crashes at
-/// its first read (SIGSEGV in every program that opens the database), and every reader of LOSAT's
-/// gives the one refusal (`IndexFile::read_header`): makeblastdb's open of the database it wrote
-/// (`IndexFile::read_mapped_header`), the open of a volume with its arrays held or read where
-/// they are needed (`LOSAT_X_DBIDXREAD`), and the open of the database by name of the searches,
-/// blastdbcmd and makeblastdb's `-input_type blastdb`. Both types, the other files of the volume
-/// as built or empty (the files a failed build leaves).
-#[test]
-fn an_empty_index_file_is_one_refusal_for_every_reader() {
+/// What every reader of an index file gives for the volume `stem` of `seqtype` in `dir`, whose
+/// index file is `index`: makeblastdb's open of the database it wrote
+/// (`IndexFile::read_mapped_header`), the parse of the file's bytes and its open with the arrays
+/// left in it (`IndexFile::parse`, `IndexFile::open`), the open of the volume with its arrays held
+/// or read where they are needed (`LOSAT_X_DBIDXREAD`), and the open of the database by name of
+/// the searches, blastdbcmd and makeblastdb's `-input_type blastdb`.
+fn index_readers(
+    dir: &Path,
+    stem: &str,
+    seqtype: SeqType,
+    index: &Path,
+) -> [(&'static str, Result<(), SeqDbError>); 6] {
     use super::file::DbFile;
     use super::index::IndexFile;
     use super::volume::Volume;
@@ -605,6 +608,46 @@ fn an_empty_index_file_is_one_refusal_for_every_reader() {
     fn unit<T>(result: Result<T, SeqDbError>) -> Result<(), SeqDbError> {
         result.map(|_| ())
     }
+    let bytes = std::fs::read(index).unwrap();
+    let base = dir.join(stem);
+    let search = SearchPath::new(dir, None, None);
+    [
+        (
+            "read_mapped_header",
+            unit(IndexFile::read_mapped_header(
+                &DbFile::open(index).unwrap(),
+                seqtype,
+            )),
+        ),
+        ("parse", unit(IndexFile::parse(&bytes, seqtype, index))),
+        (
+            "open",
+            unit(IndexFile::open(
+                DbFile::open(index).unwrap().zero_pad_last_page(),
+                seqtype,
+            )),
+        ),
+        (
+            "volume held",
+            unit(Volume::open_as(&base, seqtype, XDbIdxRead::Off)),
+        ),
+        (
+            "volume read",
+            unit(Volume::open_as(&base, seqtype, XDbIdxRead::On)),
+        ),
+        (
+            "database",
+            unit(SeqDb::open_in(stem.as_bytes(), seqtype, &search)),
+        ),
+    ]
+}
+
+/// An index file of no bytes (line RG item T8h): NCBI maps it as a null pointer and crashes at
+/// its first read (SIGSEGV in every program that opens the database), and every reader of LOSAT's
+/// gives the one refusal (`IndexFile::read_header`, readers as `index_readers` names them). Both
+/// types, the other files of the volume as built or empty (the files a failed build leaves).
+#[test]
+fn an_empty_index_file_is_one_refusal_for_every_reader() {
     for (stem, seqtype, ext) in [
         ("prot_v4", SeqType::Protein, "pin"),
         ("nucl_v5", SeqType::Nucleotide, "nin"),
@@ -625,38 +668,7 @@ fn an_empty_index_file_is_one_refusal_for_every_reader() {
                 index.display(),
                 super::NCBI_CRASHES_ON_IT
             );
-            let base = dir.join(stem);
-            let search = SearchPath::new(&dir, None, None);
-            let readers = [
-                (
-                    "read_mapped_header",
-                    unit(IndexFile::read_mapped_header(
-                        &DbFile::open(&index).unwrap(),
-                        seqtype,
-                    )),
-                ),
-                ("parse", unit(IndexFile::parse(&[], seqtype, &index))),
-                (
-                    "open",
-                    unit(IndexFile::open(
-                        DbFile::open(&index).unwrap().zero_pad_last_page(),
-                        seqtype,
-                    )),
-                ),
-                (
-                    "volume held",
-                    unit(Volume::open_as(&base, seqtype, XDbIdxRead::Off)),
-                ),
-                (
-                    "volume read",
-                    unit(Volume::open_as(&base, seqtype, XDbIdxRead::On)),
-                ),
-                (
-                    "database",
-                    unit(SeqDb::open_in(stem.as_bytes(), seqtype, &search)),
-                ),
-            ];
-            for (reader, result) in readers {
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
                 let error = result.expect_err(reader);
                 assert!(
                     error.ncbi_crashes(),
@@ -664,6 +676,119 @@ fn an_empty_index_file_is_one_refusal_for_every_reader() {
                 );
                 assert_eq!(error.to_string(), want, "{stem} {others_empty} {reader}");
             }
+        }
+    }
+}
+
+/// The volumes of `index_header_past_the_page`: (stem, type, extension, offset of the title's
+/// length, number of strings in the header: the title, the LMDB file's name of version 5, the
+/// date).
+const HEADER_FIXTURES: [(&str, SeqType, &str, usize, usize); 2] = [
+    ("prot_v4", SeqType::Protein, "pin", 8, 2),
+    ("nucl_v5", SeqType::Nucleotide, "nin", 12, 3),
+];
+
+/// A copy of the volume `stem` in a new directory whose index file has `value` (big-endian) at
+/// `at`; the directory, and the path of the index file.
+fn index_with_u32(stem: &str, ext: &str, at: usize, value: u32) -> (TempDir, PathBuf) {
+    let dir = TempDir::unique("damaged-indexheader");
+    copy_fixtures(&dir, &fixture_dir(), &[stem]);
+    let index = dir.join(format!("{stem}.{ext}"));
+    let mut bytes = std::fs::read(&index).unwrap();
+    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    std::fs::write(&index, bytes).unwrap();
+    (dir, index)
+}
+
+/// An index file whose header ends past the last 4 KiB page of its mapping (line RG item T8j):
+/// NCBI reads memory past the mapping there (NCBI BLAST+ 2.17.0 with a file of one page: a title
+/// of 5,000 bytes ends in SIGSEGV in most programs and `blastdbcmd -info` prints counts that are
+/// not in the file; with 8,192 bytes, or with only the last byte of the longest length past the
+/// page, the programs complete), and every reader of LOSAT's gives the one refusal
+/// (`IndexFile::read_header`, readers as `index_readers` names them): a title that passes the
+/// page, and a header of which only that last byte does (the strings after the title read as
+/// empty from the zeros of the page). Both versions.
+#[test]
+fn an_index_header_past_its_page_is_one_refusal_for_every_reader() {
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let file_len = std::fs::metadata(fixture_dir().join(format!("{stem}.{ext}")))
+            .unwrap()
+            .len();
+        assert!(file_len < 4000, "{stem}: {file_len}");
+        let title = title_at + 4;
+        // After the title: the lengths of the other (empty) strings, the count of sequences,
+        // the total length (8 bytes) and the longest length.
+        let after = 4 * (strings - 1) + 16;
+        for (title_len, wanted, at) in [(5000, 5000, title), (4097 - title - after, 4, 4093)] {
+            let (dir, index) = index_with_u32(stem, ext, title_at, title_len as u32);
+            let want = format!(
+                "{}: unsupported database: the index file ends inside its header ({wanted} bytes \
+                 wanted at offset {at}, the file has {file_len} bytes) and NCBI BLAST+'s mapping \
+                 of it ends at 4096: NCBI reads memory past its mapping there, whose bytes, or \
+                 whether NCBI faults, depend on its memory map",
+                index.display()
+            );
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                let error = result.expect_err(reader);
+                assert!(
+                    matches!(error, SeqDbError::Unsupported { .. })
+                        && error.ncbi_message().is_none(),
+                    "{stem} {title_len} {reader}: {error:?}"
+                );
+                assert_eq!(error.to_string(), want, "{stem} {title_len} {reader}");
+            }
+        }
+    }
+}
+
+/// A string of an index file whose length has its bit 31 set (line RG item T8j): NCBI copies it
+/// with the length cast to a signed 32-bit `int`, which is negative, so `std::string` throws
+/// `std::length_error` before it reads a byte, and the volume set gives its own error for it
+/// (NCBI BLAST+ 2.17.0 with a title of 2^31 bytes: `BLAST Database error: Error: Could not
+/// construct all volumes.`, exit status 2, in the searches, blastdbcmd, blastdb_aliastool and
+/// makeblastdb's `-input_type blastdb`; segmasker names seqdbvolset.cpp, line 83). Every reader of
+/// LOSAT's gives NCBI's error, for every string of the header; a length of 2^31 - 1 is a read past
+/// the page.
+#[test]
+fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader() {
+    use super::VOLUMES_NOT_CONSTRUCTED;
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let bytes = std::fs::read(fixture_dir().join(format!("{stem}.{ext}"))).unwrap();
+        let mut length_at = title_at;
+        for _ in 0..strings {
+            let len = u32::from_be_bytes(bytes[length_at..length_at + 4].try_into().unwrap());
+            for value in [1 << 31, u32::MAX, (1 << 31) - 1] {
+                let (dir, index) = index_with_u32(stem, ext, length_at, value);
+                for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                    let error = result.expect_err(reader);
+                    let case = format!("{stem} {length_at} {value} {reader}: {error:?}");
+                    if value == (1 << 31) - 1 {
+                        assert!(matches!(error, SeqDbError::Unsupported { .. }), "{case}");
+                        continue;
+                    }
+                    assert!(
+                        matches!(&error, SeqDbError::Format { message, .. }
+                            if message == VOLUMES_NOT_CONSTRUCTED),
+                        "{case}"
+                    );
+                    assert_eq!(
+                        error.ncbi_message().as_deref(),
+                        Some(VOLUMES_NOT_CONSTRUCTED.as_bytes()),
+                        "{case}"
+                    );
+                    let site = error.throw_site().unwrap();
+                    assert_eq!(
+                        (site.file, site.line, site.function),
+                        (
+                            "src/objtools/blast/seqdb_reader/seqdbvolset.cpp",
+                            83,
+                            Some("BLASTDB::ncbi::CSeqDBVolSet::CSeqDBVolSet")
+                        ),
+                        "{case}"
+                    );
+                }
+            }
+            length_at += 4 + len as usize;
         }
     }
 }

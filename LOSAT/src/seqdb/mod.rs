@@ -623,16 +623,24 @@ impl std::error::Error for SeqDbError {
 /// offset exceeds the next sequence's offset (`amb > next`).
 pub(crate) const AMBIGUITY_DATA_ERROR: &str = "File error: could not get ambiguity data.";
 
+/// seqdbvolset.cpp:83: NCBI's text when the constructor of a volume throws an error that is not
+/// the reader's own (`CSeqDBVolSet::CSeqDBVolSet`, its handler of any other exception): the
+/// `std::length_error` of a string of an index file whose length has its bit 31 set
+/// (`IndexFile::read_header`).
+pub(crate) const VOLUMES_NOT_CONSTRUCTED: &str = "Error: Could not construct all volumes.";
+
 /// The texts of `SeqDbError::Format` that are NCBI's own: the errors NCBI
 /// raises for the same file with the same words. Every other format error is
 /// LOSAT's (a damaged file that NCBI reads past the end of its mapping).
-const NCBI_FORMAT_MESSAGES: [&str; 17] = [
+const NCBI_FORMAT_MESSAGES: [&str; 18] = [
     // seqdbfile.cpp:181-185
     "Error: Not a valid version 4 or 5 database.",
     // seqdbfile.cpp:222-226
     "Error: requested sequence type does not match DB.",
     // seqdbalias.cpp:810-814
     "Illegal configuration: DB alias files are mutually recursive.",
+    // seqdbvolset.cpp:76-84
+    VOLUMES_NOT_CONSTRUCTED,
     // seqdbcol.cpp:220-238
     "Column file uses unknown format_version.",
     "Column file uses unknown data type.",
@@ -943,8 +951,12 @@ impl SeqDbError {
 // 881, with no function prefix.)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
 // (`x_GetAmbChar` throws `CSeqDBException::eFileErr` with `AMBIGUITY_DATA_ERROR` at line 2361.)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:76-84
+// (A volume constructor's error that is not a `CSeqDBException` becomes `VOLUMES_NOT_CONSTRUCTED`
+// at line 83: segmasker 2.17.0 names that line and `CSeqDBVolSet::CSeqDBVolSet`, rows pg4 and ng4
+// of line RG item T8j.)
 /// The places of NCBI's throws of a database error of the reader, by the start of its text.
-const DATABASE_ERROR_SITES: [(&str, ThrowSite); 13] = [
+const DATABASE_ERROR_SITES: [(&str, ThrowSite); 14] = [
     (
         AMBIGUITY_DATA_ERROR,
         seqdb_site(
@@ -976,6 +988,14 @@ const DATABASE_ERROR_SITES: [(&str, ThrowSite); 13] = [
             "src/objtools/blast/seqdb_reader/seqdbfile.cpp",
             182,
             "BLASTDB::ncbi::CSeqDBIdxFile::CSeqDBIdxFile",
+        ),
+    ),
+    (
+        VOLUMES_NOT_CONSTRUCTED,
+        seqdb_site(
+            "src/objtools/blast/seqdb_reader/seqdbvolset.cpp",
+            83,
+            "BLASTDB::ncbi::CSeqDBVolSet::CSeqDBVolSet",
         ),
     ),
     (

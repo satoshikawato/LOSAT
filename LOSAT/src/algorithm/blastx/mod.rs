@@ -91,6 +91,9 @@ mod tabular;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:289-291
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
 pub mod native;
+// The reading of a pooled run's query batches beside its searches (`native::run_query_batches`).
+#[cfg(feature = "parallel")]
+mod read_ahead;
 // LOSAT Web's entry (web ABI v2): one search, every requested output format.
 mod local;
 pub use local::{check_options, run_local, run_local_database};

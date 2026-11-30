@@ -45,7 +45,7 @@ fn a_reader_batch_is_split_into_units_of_10002_letters() {
         .to_vec();
     let options = super::super::stage_c_tests::options();
     let subjects: Subjects<'_> = (&batch[..1]).into();
-    let units = XUnit::split(&batch, &options, subjects, false);
+    let units = XUnit::split(batch.clone(), &options, subjects, false);
     let ranges: Vec<_> = units.iter().map(|unit| unit.range.clone()).collect();
     // 4000 + 4000 + 4000 reaches 10002 at the third record; 100 + 10002 at the fifth;
     // 5 + 20000 at the seventh; the rest is the last unit.
@@ -57,7 +57,7 @@ fn a_reader_batch_is_split_into_units_of_10002_letters() {
     assert_eq!(units[1].queries().len(), 2);
     // A reader batch whose last query is the first to bring it to 10002 letters (the default,
     // or a smaller `BATCH_SIZE`) is one unit.
-    let small = XUnit::split(&batch[..3], &options, subjects, false);
+    let small = XUnit::split(batch[..3].to_vec(), &options, subjects, false);
     assert_eq!(small.len(), 1);
     assert!(small[0].last);
     assert!(units.iter().chain(&small).all(|unit| unit.places == 1));
@@ -74,12 +74,12 @@ fn a_reader_batch_searched_whole_takes_the_places_of_its_units() {
     let mut options = super::super::stage_c_tests::options();
     options.use_sw_tback = true;
     let subjects: Subjects<'_> = (&batch[..1]).into();
-    let whole = XUnit::split(&batch, &options, subjects, false);
+    let whole = XUnit::split(batch.clone(), &options, subjects, false);
     assert_eq!(whole.len(), 1);
     assert_eq!(whole[0].range, 0..8);
     assert!(whole[0].last);
     assert_eq!(whole[0].places, 4);
-    let small = XUnit::split(&batch[..3], &options, subjects, false);
+    let small = XUnit::split(batch[..3].to_vec(), &options, subjects, false);
     assert_eq!((small.len(), small[0].places), (1, 1));
 }
 
@@ -96,7 +96,7 @@ fn a_unit_without_its_phase_1_fails_as_its_reader_batch() {
         .collect();
     let options = super::super::stage_c_tests::options();
     let subjects: Subjects<'_> = (&batch[1..2]).into();
-    let units = XUnit::split(&batch, &options, subjects, false);
+    let units = XUnit::split(batch.clone(), &options, subjects, false);
     assert_eq!(units.len(), 2);
     for unit in &units {
         let error = unit
@@ -154,10 +154,10 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     let started = (Mutex::new((Vec::<usize>::new(), 0usize)), Condvar::new());
     let written = Mutex::new(Vec::<usize>::new());
     let result = pool.install(|| {
-        let split = |queries: &[FastaRecord]| {
+        let split = |queries: Vec<FastaRecord>| {
             vec![XUnit {
-                batch: std::sync::Arc::new(queries.to_vec()),
                 range: 0..queries.len(),
+                batch: std::sync::Arc::new(queries),
                 last: true,
                 places: 4,
                 prep: None,
@@ -194,20 +194,37 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
             }
             Ok(unit_results(1, false))
         };
-        let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
-                        _: &mut dyn FnMut(&[u8]) -> Result<()>|
-         -> Result<()> {
-            for batch in &batches {
-                deliver(batch)?;
+        // The reader batches, one per call (records in memory: no read waits).
+        struct Batches<'b>(std::slice::Iter<'b, Vec<FastaRecord>>, Vec<FastaRecord>);
+        impl NextBatch for Batches<'_> {
+            fn next_batch(
+                &mut self,
+                _: usize,
+                _: &mut dyn FnMut(&[u8]) -> Result<()>,
+                _: Wait<'_>,
+            ) -> Result<Option<&[FastaRecord]>> {
+                match self.0.next() {
+                    Some(batch) => {
+                        self.1 = batch.clone();
+                        Ok(Some(&self.1))
+                    }
+                    None => Ok(None),
+                }
             }
-            Ok(())
-        };
+
+            fn take_batch(&mut self) -> Vec<FastaRecord> {
+                std::mem::take(&mut self.1)
+            }
+        }
+        let mut reader = Batches(batches.iter(), Vec::new());
         x_flow(
             2 * UNITS,
             0,
             usize::MAX,
             4,
-            &mut read,
+            QueryReader::Records(&mut reader),
+            1,
+            &mut crate::algorithm::blastx::input_source::no_wait,
             &split,
             &prepare,
             &search,

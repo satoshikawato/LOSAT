@@ -379,6 +379,20 @@ impl<R: Read> FastaReader<R> {
         }
     }
 
+    /// A copy of this reader between two records as it reads once its stream went bad
+    /// (`FastaInputSource::fork_ended`): the state that one record leaves to the next (the line
+    /// reader, the local ID counter, the subjects' ids, the search's ids); the buffers of a record
+    /// are fresh (`read_fasta_seq` clears them, or the record takes them).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn fork_ended(&self) -> FastaReader<std::io::Empty> {
+        let mut fork = FastaReader::new(self.lines.fork_ended(), self.config);
+        fork.id_counter = self.id_counter;
+        fork.believed_keys = self.believed_keys.clone();
+        fork.id_scope = self.id_scope.clone();
+        fork.x_pack = self.x_pack;
+        fork
+    }
+
     /// LOSAT_X_QSTREAM's second reading in parts (`FastaInputSource::x_from_reader_at`): a reader
     /// that has read nothing counts its lines from `lines` and its local IDs from `next_id`.
     ///

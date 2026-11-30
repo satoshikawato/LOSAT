@@ -189,14 +189,20 @@ fn check_state(case: &Case, state: &str, files: &[(&str, PathBuf)], stderr: &Pat
     );
 }
 
-fn run_case(case: &Case) {
-    let dir = temp_support::unique_dir(case.id);
+/// One run of `case` at `threads` threads with `-query -` from a pipe: before any input (state
+/// `s0`), then at each `k` of `pauses` the test writes the queries up to query `k` and the header
+/// line of query `k + 1` (state `s<k>`: the run has searched and written batch `k` and reads batch
+/// `k + 1`), then the rest (`final`).
+fn run_case(case: &Case, threads: &str, pauses: &[usize], env: &[(&str, &str)]) {
+    let id = format!("{}.t{threads}", case.id);
+    let dir = temp_support::unique_dir(&id);
     let out = dir.path().join("out");
     let ss = dir.path().join("ss");
     let so = dir.path().join("so");
     let stderr = dir.path().join("err");
     let mut command = Command::new(BIN);
     command.args(["blastx", "-query", "-", "-db", DB, "-outfmt", case.outfmt]);
+    command.args(["-num_threads", threads]);
     let mut files: Vec<(&str, PathBuf)> = Vec::new();
     if case.stdout {
         files.push(("so", so.clone()));
@@ -208,8 +214,9 @@ fn run_case(case: &Case) {
         command.arg("-export_search_strategy").arg(&ss);
         files.push(("ss", ss.clone()));
     }
-    let _run_files = temp_support::home_and_worker_log(&mut command, case.id);
+    let _run_files = temp_support::home_and_worker_log(&mut command, &id);
     let mut child = command
+        .envs(env.iter().copied())
         .env("BATCH_SIZE", "1")
         .stdin(Stdio::piped())
         .stdout(std::fs::File::create(&so).expect("standard output"))
@@ -219,28 +226,27 @@ fn run_case(case: &Case) {
     let text = std::fs::read(QUERY).expect("query");
     let records = records(&text);
     assert_eq!(records.len(), 6, "{QUERY}");
+    let lines: Vec<&[u8]> = records.iter().flatten().copied().collect();
     let mut input = child.stdin.take().expect("standard input");
-    wait_blocked(&mut child, case.id, 0);
+    wait_blocked(&mut child, &id, 0);
     check_state(case, "s0", &files, &stderr);
-    for step in 1..3 {
-        let rest = if step == 1 {
-            &records[0][..]
-        } else {
-            &records[step - 1][1..]
-        };
-        for line in rest.iter().chain(std::iter::once(&records[step][0])) {
+    let mut fed = 0;
+    for &pause in pauses {
+        let through = records[..pause].iter().map(Vec::len).sum::<usize>() + 1;
+        for line in &lines[fed..through] {
             input.write_all(line).expect("feed");
         }
+        fed = through;
         input.flush().expect("feed");
-        wait_blocked(&mut child, case.id, step);
-        check_state(case, &format!("s{step}"), &files, &stderr);
+        wait_blocked(&mut child, &id, pause);
+        check_state(case, &format!("s{pause}"), &files, &stderr);
     }
-    for line in records[2][1..].iter().chain(records[3..].iter().flatten()) {
+    for line in &lines[fed..] {
         input.write_all(line).expect("feed");
     }
     drop(input);
     let status = child.wait().expect("wait");
-    assert!(status.success(), "{}: {status}", case.id);
+    assert!(status.success(), "{id}: {status}");
     check_state(case, "final", &files, &stderr);
 }
 
@@ -326,7 +332,7 @@ enum QueryInput {
     File,
 }
 
-/// One run of `BATCH_SIZE=1 blastx -db DB -outfmt <outfmt> -num_threads 1` with standard output
+/// One run of `BATCH_SIZE=1 blastx -db DB -outfmt <outfmt> -num_threads <threads>` with standard output
 /// and standard error files at a size limit (`prlimit --fsize`, `SIGXFSZ` ignored), against NCBI
 /// BLAST+ 2.17.0's run of the same command at `ncbi_limit` (`tests/fixtures/wait_points/<id>.{so,
 /// err}`, `ncbi` its exit status or `Err(signal)`). LOSAT runs at the limit that cuts its words of
@@ -337,6 +343,7 @@ fn size_limit_run(
     query: &[u8],
     input: QueryInput,
     outfmt: &str,
+    threads: &str,
     ncbi_limit: usize,
     ncbi: Result<i32, i32>,
 ) -> Result<(), String> {
@@ -354,7 +361,8 @@ fn size_limit_run(
         ncbi_err.len() < ncbi_limit || limit == ncbi_limit,
         "{id}: NCBI's standard error is cut at its limit: freeze the row at another limit"
     );
-    let dir = temp_support::unique_dir(id);
+    let run = format!("{id}.t{threads}");
+    let dir = temp_support::unique_dir(&run);
     let query_file = dir.path().join("query.fna");
     std::fs::write(&query_file, query).expect("query file");
     let so = dir.path().join("so");
@@ -372,8 +380,8 @@ fn size_limit_run(
             QueryInput::File => query_file.as_os_str(),
             QueryInput::Redirect | QueryInput::Pipe => "-".as_ref(),
         })
-        .args(["-db", DB, "-outfmt", outfmt, "-num_threads", "1"]);
-    let _run_files = temp_support::home_and_worker_log(&mut command, id);
+        .args(["-db", DB, "-outfmt", outfmt, "-num_threads", threads]);
+    let _run_files = temp_support::home_and_worker_log(&mut command, &run);
     // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
     // the null device, which the limit does not reach (it limits regular files).
     command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
@@ -439,7 +447,7 @@ fn blastx_reads_no_query_input_after_its_last_batch() {
     // (NCBI's size limit, NCBI's exit status)
     for (ncbi_limit, ncbi_status) in [(8150, 6), (8370, 6), (8376, 0)] {
         let id = format!("tie_end.f0.fs{ncbi_limit}");
-        size_limit_run(&id, &query, Redirect, "0", ncbi_limit, Ok(ncbi_status))
+        size_limit_run(&id, &query, Redirect, "0", "1", ncbi_limit, Ok(ncbi_status))
             .unwrap_or_else(|differences| panic!("{differences}"));
     }
 }
@@ -460,14 +468,11 @@ fn blastx_reads_no_query_input_after_its_last_batch() {
 fn blastx_failed_cin_tie_ends_as_ncbi() {
     use QueryInput::{File, Pipe, Redirect};
     let archaea = std::fs::read(QUERY).expect("query");
-    // The archaea queries with a line the FASTA reader refuses after line `after`.
-    let with_error_after = |after: usize| {
-        let mut lines: Vec<&[u8]> = archaea.split_inclusive(|&byte| byte == b'\n').collect();
-        lines.insert(after, b"A@@@@@@@@@@@@@@@@@@@\n");
-        lines.concat()
-    };
     // The line in record 6 (after line 16) and in record 3 (after line 7).
-    let (bad_6, bad_3) = (with_error_after(16), with_error_after(7));
+    let (bad_6, bad_3) = (
+        with_error_after(&archaea, 16),
+        with_error_after(&archaea, 7),
+    );
     let (blank, only): (&[u8], &[u8]) = (b"\n\n  \n", b">only\n");
     // (row, query, its input, outfmt, NCBI's size limit, NCBI's exit status or Err(signal))
     let rows: [(&str, &[u8], QueryInput, &str, usize, Result<i32, i32>); 11] = [
@@ -486,7 +491,59 @@ fn blastx_failed_cin_tie_ends_as_ncbi() {
     let differences: Vec<String> = rows
         .iter()
         .filter_map(|&(row, query, input, outfmt, limit, ncbi)| {
-            size_limit_run(&format!("tie.{row}"), query, input, outfmt, limit, ncbi).err()
+            size_limit_run(
+                &format!("tie.{row}"),
+                query,
+                input,
+                outfmt,
+                "1",
+                limit,
+                ncbi,
+            )
+            .err()
+        })
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "{} of {} rows differ from NCBI's:\n{}",
+        differences.len(),
+        rows.len(),
+        differences.join("\n")
+    );
+}
+
+/// The archaea queries `archaea` with a line the FASTA reader refuses after line `after`.
+fn with_error_after(archaea: &[u8], after: usize) -> Vec<u8> {
+    let mut lines: Vec<&[u8]> = archaea.split_inclusive(|&byte| byte == b'\n').collect();
+    lines.insert(after, b"A@@@@@@@@@@@@@@@@@@@\n");
+    lines.concat()
+}
+
+/// `blastx_failed_cin_tie_ends_as_ncbi`'s rows with a refused line at 4 threads (review 2 of line
+/// RG item F1c-4, N3; stage S6a): the whole query is in the pipe, so the run reads batches ahead
+/// of their reports, the refused line among them; the reader's error waits until every batch
+/// before it is written, and where standard output fails at a batch's report the tie's failed
+/// flush ends the input after that batch as at one thread: `Sequence contains no data`, exit status
+/// 3, NCBI's standard output and standard error (NCBI BLAST+ 2.17.0's rows of one thread, which its
+/// runs at 4 threads equal: its threads search inside a batch). The limits are the frozen rows'
+/// (6,900 B and 2,900 B, the first of NCBI's ranges 6,900-7,003 B and 2,900-3,024 B where it ends
+/// so).
+#[test]
+fn blastx_failed_cin_tie_at_4_threads_ends_as_ncbi() {
+    let archaea = std::fs::read(QUERY).expect("query");
+    let (bad_6, bad_3) = (
+        with_error_after(&archaea, 16),
+        with_error_after(&archaea, 7),
+    );
+    let rows: [(&str, &[u8], usize); 2] = [
+        ("v8err.pipe.fs6900", &bad_6, 6900),
+        ("v10errmid.pipe.fs2900", &bad_3, 2900),
+    ];
+    let differences: Vec<String> = rows
+        .iter()
+        .filter_map(|&(row, query, limit)| {
+            let id = format!("tie.{row}");
+            size_limit_run(&id, query, QueryInput::Pipe, "0", "4", limit, Ok(3)).err()
         })
         .collect();
     assert!(
@@ -567,7 +624,23 @@ fn blastx_batch_size_0_waits_before_its_first_read() {
 #[test]
 fn blastx_pipe_wait_points_equal_ncbi() {
     for case in &CASES {
-        run_case(case);
+        run_case(case, "1", &[1, 2], &[]);
+    }
+}
+
+/// The pipe point at 4 threads (DECISIONS F36-1 Q2 = B; line RG item F1c-4 stage S6a): the test
+/// writes queries 1 and 2 and the header line of query 3 at once, so the run has read batch 2
+/// before batch 1 is written. The batches read are searched side by side and written in NCBI's
+/// order while the run's reader waits for batch 3 on its own thread, so where the run is blocked
+/// in that read with every thread asleep, `-out`, standard output and the strategy file are NCBI's
+/// at the same point (`s2`, the fixtures of `blastx_pipe_wait_points_equal_ncbi`), and at the end
+/// too; in the flow of the batches and in the waves (`LOSAT_X_BXFLOW=0`).
+#[test]
+fn blastx_pipe_point_at_4_threads_equals_ncbi() {
+    for env in [&[][..], &[("LOSAT_X_BXFLOW", "0")][..]] {
+        for case in &CASES {
+            run_case(case, "4", &[2], env);
+        }
     }
 }
 

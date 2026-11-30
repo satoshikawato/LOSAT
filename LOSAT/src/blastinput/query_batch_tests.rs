@@ -1636,7 +1636,7 @@ fn read_and_planned(
     );
     let query_scopes = scopes();
     let mut cutter = BatchCutter::new(CutSettings {
-        range,
+        range: range.copied(),
         keep_whole: false,
         around: 0,
         keep_skipped: true,
@@ -1650,34 +1650,24 @@ fn read_and_planned(
     let mut inputs = 0;
     for record in records {
         inputs += 1;
-        let mut given: Option<Vec<bool>> = None;
-        let reached = cutter
-            .add(from_shared_ref(record, false).unwrap(), &mut |batch| {
-                given = Some(
-                    batch
-                        .iter()
-                        .map(|query| query.sequence.is_empty())
-                        .collect(),
-                );
-                Ok(())
-            })
-            .unwrap();
-        if reached {
-            cuts.push((std::mem::take(&mut inputs), given.unwrap()));
+        let empty = |batch: &[crate::algorithm::blastx::input::FastaRecord]| -> Vec<bool> {
+            batch
+                .iter()
+                .map(|query| query.sequence.is_empty())
+                .collect()
+        };
+        if cutter.add_record(from_shared_ref(record, false).unwrap(), batch_size as usize) {
+            cuts.push((std::mem::take(&mut inputs), empty(cutter.batch())));
+            cutter.clear();
         }
     }
-    let mut last: Option<Vec<bool>> = None;
-    cutter
-        .finish(&mut |batch| {
-            last = Some(
-                batch
-                    .iter()
-                    .map(|query| query.sequence.is_empty())
-                    .collect(),
-            );
-            Ok(())
-        })
-        .unwrap();
+    let last: Option<Vec<bool>> = cutter.finish_batch().then(|| {
+        cutter
+            .batch()
+            .iter()
+            .map(|query| query.sequence.is_empty())
+            .collect()
+    });
     let end = reading();
     let reads_past = end.reads_past_records();
     match last {

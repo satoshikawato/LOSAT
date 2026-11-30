@@ -3,9 +3,11 @@
 //! gives each its BLASTX form (`from_upper` / `from_shared_ref`), and one batch cutter (`BatchCutter`) makes the
 //! reader batches of the command line (`QueryStream`, through the batch reader `BatchReader`, which
 //! gives one batch per call as NCBI's loop reads one per turn) and of the library
-//! (`local::reader_batches`). RPSTBLASTN reads its queries through the same stream.
+//! (`local::RecordBatches`), each a `NextBatch`. RPSTBLASTN reads its queries through the same
+//! stream.
 use anyhow::Result;
 use std::io::{Read, Seek};
+use std::ops::DerefMut;
 
 use super::input::{attach_skipped, FastaRecord, SkippedRecord};
 use crate::blastinput::fasta_reader::{
@@ -97,8 +99,9 @@ fn adapt(
 /// side of its interval that it keeps (`FastaRecord::keep_around`), whether the batch keeps the
 /// records that the range skips (`FastaRecord::skipped`), the letters of a batch, and under
 /// `-parse_deflines` NCBI's count of the records (`BatchCount`).
-pub(crate) struct CutSettings<'r> {
-    pub(crate) range: Option<&'r SequenceRange>,
+#[derive(Clone)]
+pub(crate) struct CutSettings {
+    pub(crate) range: Option<SequenceRange>,
     pub(crate) keep_whole: bool,
     pub(crate) around: usize,
     pub(crate) keep_skipped: bool,
@@ -125,17 +128,17 @@ pub(crate) fn no_wait() -> Result<bool> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:260-293
-/// The reader batches of BLASTX's records (`add` each record in the order it was read, `finish`
-/// at the end), given to `deliver` in order: the batch once it holds `batch_size` letters or more,
-/// the rest at the end. With a range (`-query_loc`) the batch counts the length of the whole
+/// The reader batches of BLASTX's records (`add_record` each record in the order it was read,
+/// `finish_batch` at the end), each given by `batch` once it is cut: the batch once it holds
+/// `batch_size` letters or more, the rest at the end. With a range (`-query_loc`) the batch counts the length of the whole
 /// record and cuts the record to its interval; a record whose interval starts more than one
 /// letter past its end adds nothing and is not kept (it keeps its number: the reader counted it),
 /// so the last batch can hold none (NCBI's query factory refuses it, `Empty CBlastQueryVector`).
 /// Under `-parse_deflines` a record counts as NCBI's reader counts it (`BatchCount`: a repeated
-/// id by its first record's letters). Each delivered batch is dropped: one batch is held at a time,
-/// as NCBI's loop holds one.
-pub(crate) struct BatchCutter<'r> {
-    settings: CutSettings<'r>,
+/// id by its first record's letters). Each batch given is dropped (`clear`) or taken (`take_batch`):
+/// one batch is held at a time, as NCBI's loop holds one.
+pub(crate) struct BatchCutter {
+    settings: CutSettings,
     batch: Vec<FastaRecord>,
     /// The batch's records that the range skipped, for its first record (`FastaRecord::skipped`):
     /// NCBI's reader added them to its scope.
@@ -144,12 +147,12 @@ pub(crate) struct BatchCutter<'r> {
     letters: usize,
     /// The records the batch has read, kept or not.
     read: usize,
-    /// Whether a batch has been delivered.
+    /// Whether a batch has been cut.
     delivered: bool,
 }
 
-impl<'r> BatchCutter<'r> {
-    pub(crate) fn new(settings: CutSettings<'r>) -> Self {
+impl BatchCutter {
+    pub(crate) fn new(settings: CutSettings) -> Self {
         Self {
             settings,
             batch: Vec::new(),
@@ -160,24 +163,17 @@ impl<'r> BatchCutter<'r> {
         }
     }
 
-    /// The next record read: cut to its interval and added to the batch, which is delivered when
-    /// it holds `batch_size` letters. Whether the batch was delivered.
-    pub(crate) fn add(&mut self, record: FastaRecord, deliver: Deliver<'_>) -> Result<bool> {
-        if !self.add_record(record, self.settings.batch_size) {
-            return Ok(false);
-        }
-        self.deliver_batch(deliver)?;
-        Ok(true)
-    }
-
-    /// `add` without the delivery, for a batch of `batch_size` letters: whether the batch now holds
-    /// them, so that it is cut there (`batch` gives it until the next call of `add_record` or
-    /// `clear`).
-    fn add_record(&mut self, mut record: FastaRecord, batch_size: usize) -> bool {
+    /// The next record read: cut to its interval and added to the batch, for a batch of
+    /// `batch_size` letters: whether the batch now holds them, so that it is cut there (`batch`
+    /// gives it until the next call of `add_record` or `clear`).
+    pub(crate) fn add_record(&mut self, mut record: FastaRecord, batch_size: usize) -> bool {
         let settings = &mut self.settings;
         let length = record.sequence.len();
         self.read += 1;
-        let interval = settings.range.map(|range| record_interval(range, length));
+        let interval = settings
+            .range
+            .as_ref()
+            .map(|range| record_interval(range, length));
         let skipped = matches!(interval, Some(RecordInterval::PastEnd));
         // A skipped record counts 0 and joins the scope (`BatchCount::count`).
         self.letters += match settings.count.as_mut() {
@@ -218,19 +214,11 @@ impl<'r> BatchCutter<'r> {
         false
     }
 
-    /// The end of the records: the batch being read is delivered, even when it holds none because
-    /// the range skipped its records (NCBI's query factory then refuses it). Input of no record
-    /// (blank lines alone) gives one empty batch; the caller does not call this for an input that
-    /// has nothing at all.
-    pub(crate) fn finish(&mut self, deliver: Deliver<'_>) -> Result<()> {
-        if self.finish_batch() {
-            self.deliver_batch(deliver)?;
-        }
-        Ok(())
-    }
-
-    /// `finish` without the delivery: whether a last batch is cut (`batch` gives it).
-    fn finish_batch(&mut self) -> bool {
+    /// The end of the records: whether a last batch is cut (`batch` gives it), even one that holds
+    /// none because the range skipped its records (NCBI's query factory then refuses it). Input of
+    /// no record (blank lines alone) gives one empty batch; the caller does not call this for an
+    /// input that has nothing at all.
+    pub(crate) fn finish_batch(&mut self) -> bool {
         let last = self.read > 0 || (self.settings.blank_batch && !self.delivered);
         if last {
             self.cut_batch();
@@ -245,22 +233,38 @@ impl<'r> BatchCutter<'r> {
     }
 
     /// The batch cut last (`add_record`, `finish_batch`).
-    fn batch(&self) -> &[FastaRecord] {
+    pub(crate) fn batch(&self) -> &[FastaRecord] {
         &self.batch
+    }
+
+    /// The batch cut last, taken out (its records are moved, not copied): the cutter holds no
+    /// batch until the next is cut.
+    #[cfg(feature = "parallel")]
+    pub(super) fn take_batch(&mut self) -> Vec<FastaRecord> {
+        std::mem::take(&mut self.batch)
+    }
+
+    /// A copy of this cutter between two batches (after `add_record` cut one, before the next
+    /// record), which cuts the batches after it as this one would.
+    #[cfg(feature = "parallel")]
+    fn fork(&self) -> Self {
+        debug_assert!(self.read == 0 && self.letters == 0 && self.skipped.is_empty());
+        Self {
+            settings: self.settings.clone(),
+            batch: Vec::new(),
+            skipped: Vec::new(),
+            letters: 0,
+            read: 0,
+            delivered: self.delivered,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:931-938
     /// The batch cut last is dropped: NCBI's batch is local to one turn of the loop, and the batch
     /// read for the next turn replaces it.
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.batch.clear();
-    }
-
-    fn deliver_batch(&mut self, deliver: Deliver<'_>) -> Result<()> {
-        let result = deliver(self.batch());
-        self.clear();
-        result
     }
 }
 
@@ -387,15 +391,7 @@ impl<R: Read> QueryStream<R> {
         warn: &mut dyn FnMut(&[u8]) -> Result<()>,
         wait: Wait<'_>,
     ) -> Result<()> {
-        let settings = CutSettings {
-            range,
-            keep_whole: self.keep_whole,
-            around: self.around,
-            keep_skipped: self.keep_skipped,
-            batch_size,
-            count: self.batch_count.take(),
-            blank_batch: true,
-        };
+        let settings = self.cut_settings(batch_size, range.copied());
         read_source_batches(
             &mut self.source,
             lowercase,
@@ -405,6 +401,65 @@ impl<R: Read> QueryStream<R> {
             wait,
             ReadError::into_app_error,
         )
+    }
+
+    /// The batch reader of this stream (`read_batches` one batch per call), which owns it: the
+    /// command line's reader of its query batches (`native::QueryReader::Input`).
+    pub(crate) fn into_batches(
+        mut self,
+        lowercase: bool,
+        batch_size: usize,
+        range: Option<SequenceRange>,
+    ) -> BatchReader<Box<FastaInputSource<R>>> {
+        let settings = self.cut_settings(batch_size, range);
+        BatchReader::new(
+            Box::new(self.source),
+            lowercase,
+            settings,
+            ReadError::into_app_error,
+        )
+    }
+
+    fn cut_settings(&mut self, batch_size: usize, range: Option<SequenceRange>) -> CutSettings {
+        CutSettings {
+            range,
+            keep_whole: self.keep_whole,
+            around: self.around,
+            keep_skipped: self.keep_skipped,
+            batch_size,
+            count: self.batch_count.take(),
+            blank_batch: true,
+        }
+    }
+}
+
+/// A reader of a run's query batches (`native::run_query_batches`), one batch per call: the
+/// command line's (`BatchReader`, over the query file or `cin`) or the library's
+/// (`local::RecordBatches`, over records in memory).
+pub(crate) trait NextBatch {
+    /// The next reader batch, of `batch_size` letters (the batch ends with the record that
+    /// reaches them), `None` once the reading has ended, each record's messages going to `warn`
+    /// as the record is read; the run waits (`wait`) where the read may block. The batch given
+    /// before is dropped first (one batch is held at a time); the records of the returned batch
+    /// stay until the next call or `take_batch`.
+    fn next_batch(
+        &mut self,
+        batch_size: usize,
+        warn: &mut dyn FnMut(&[u8]) -> Result<()>,
+        wait: Wait<'_>,
+    ) -> Result<Option<&[FastaRecord]>>;
+
+    /// The batch given last, taken out (its records are moved, not copied).
+    #[cfg(feature = "parallel")]
+    fn take_batch(&mut self) -> Vec<FastaRecord>;
+
+    /// Where the next call of `next_batch` waits before it reads after a batch (`wait`): a copy
+    /// of this reader that reads on as this one does where that wait finds the input unreadable,
+    /// without a wait (`FastaInputSource::fork_ended`). `None` where no such wait comes: before
+    /// the first batch, once the input's end was seen, and for records in memory.
+    #[cfg(feature = "parallel")]
+    fn if_unreadable(&self) -> Option<Box<dyn NextBatch + Send>> {
+        None
     }
 }
 
@@ -422,10 +477,11 @@ impl<R: Read> QueryStream<R> {
 /// record's defline, read with the batch's last record, has no letters). A batch size of 0 reads
 /// no record: after the wait, an input that has not ended gives one batch without a query (NCBI's
 /// query factory refuses it, `Empty CBlastQueryVector`).
-pub(crate) struct BatchReader<'s, 'r, R: Read> {
-    source: &'s mut FastaInputSource<R>,
+pub(crate) struct BatchReader<S> {
+    /// The source, borrowed (`read_source_batches`) or owned (`QueryStream::into_batches`).
+    source: S,
     lowercase: bool,
-    cutter: BatchCutter<'r>,
+    cutter: BatchCutter,
     error: fn(ReadError) -> anyhow::Error,
     /// Where the next call of `next_batch` reads.
     at: ReaderAt,
@@ -443,11 +499,11 @@ enum ReaderAt {
     End,
 }
 
-impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
+impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>> BatchReader<S> {
     pub(crate) fn new(
-        source: &'s mut FastaInputSource<R>,
+        source: S,
         lowercase: bool,
-        settings: CutSettings<'r>,
+        settings: CutSettings,
         error: fn(ReadError) -> anyhow::Error,
     ) -> Self {
         Self {
@@ -458,13 +514,11 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
             at: ReaderAt::First,
         }
     }
+}
 
-    /// The next reader batch, of `batch_size` letters (the batch ends with the record that reaches
-    /// them; the size in the reader's `CutSettings` is not read), `None` once the reading has
-    /// ended, each record's messages going to `warn` as the record is read. The batch given before
-    /// is dropped first (one batch is held at a time); the records of the returned batch stay
-    /// until the next call.
-    pub(crate) fn next_batch(
+impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>> NextBatch for BatchReader<S> {
+    /// The size in the reader's `CutSettings` is not read.
+    fn next_batch(
         &mut self,
         batch_size: usize,
         warn: &mut dyn FnMut(&[u8]) -> Result<()>,
@@ -492,7 +546,7 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
             }
         }
         while !self.source.end() {
-            match next_record(self.source, self.lowercase, warn) {
+            match next_record(&mut self.source, self.lowercase, warn) {
                 Ok(Some(record)) => {
                     if self.cutter.add_record(record, batch_size) {
                         self.at = ReaderAt::AfterBatch;
@@ -509,6 +563,28 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
         }
         Ok(Some(self.cutter.batch()))
     }
+
+    #[cfg(feature = "parallel")]
+    fn take_batch(&mut self) -> Vec<FastaRecord> {
+        self.cutter.take_batch()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+    /// The wait after a batch whose input has not ended; where it finds `cin` bad, NCBI's reader
+    /// reads the defline put back with the batch's last record and nothing more.
+    #[cfg(feature = "parallel")]
+    fn if_unreadable(&self) -> Option<Box<dyn NextBatch + Send>> {
+        if !matches!(self.at, ReaderAt::AfterBatch) || self.source.input_ended() {
+            return None;
+        }
+        Some(Box::new(BatchReader {
+            source: Box::new(self.source.fork_ended()),
+            lowercase: self.lowercase,
+            cutter: self.cutter.fork(),
+            error: self.error,
+            at: ReaderAt::AfterBatch,
+        }))
+    }
 }
 
 /// The batches of `source` (`BatchReader`), given to `deliver` in order: `next_batch` called to
@@ -516,7 +592,7 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
 pub(crate) fn read_source_batches<R: Read>(
     source: &mut FastaInputSource<R>,
     lowercase: bool,
-    settings: CutSettings<'_>,
+    settings: CutSettings,
     deliver: Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     wait: Wait<'_>,

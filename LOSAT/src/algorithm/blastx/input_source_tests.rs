@@ -32,7 +32,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
             Ok((record, masks)) => {
                 let record = from_upper(record, masks);
                 kept.push(record.clone());
-                cutter.add(record, &mut |_| Ok(()))?;
+                cutter.add_record(record, usize::MAX);
             }
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
@@ -41,7 +41,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
             Err(error) => return Err(error.into_app_error()),
         }
     }
-    cutter.finish(&mut |_| Ok(()))?;
+    cutter.finish_batch();
     Ok(kept)
 }
 
@@ -273,7 +273,7 @@ fn batches_of(
         &mut source,
         true,
         CutSettings {
-            range,
+            range: range.copied(),
             keep_whole: false,
             around: 0,
             keep_skipped,
@@ -800,20 +800,16 @@ fn read_events(
     pull: bool,
 ) -> Vec<String> {
     let mut source = FastaInputSource::from_bytes(data, config);
+    if pull {
+        let mut reader = BatchReader::new(
+            &mut source,
+            true,
+            event_settings(range, batch_size),
+            ReadError::into_app_error,
+        );
+        return pull_events(&mut reader, batch_size, readable, usize::MAX);
+    }
     let events = std::cell::RefCell::new(Vec::new());
-    let settings = CutSettings {
-        range,
-        keep_whole: false,
-        around: 0,
-        keep_skipped: true,
-        batch_size,
-        count: None,
-        blank_batch: true,
-    };
-    let batch = |records: &[FastaRecord]| {
-        let ids: Vec<String> = shown_ids(records).map(|(id, _)| id.to_owned()).collect();
-        format!("batch {:?} {ids:?}", summary(records))
-    };
     let mut warn = |message: &[u8]| -> Result<()> {
         let message = String::from_utf8_lossy(message);
         events.borrow_mut().push(format!("message {message}"));
@@ -825,37 +821,154 @@ fn read_events(
         events.borrow_mut().push(format!("wait {answer}"));
         Ok(answer)
     };
-    let read = if pull {
-        let mut reader = BatchReader::new(&mut source, true, settings, ReadError::into_app_error);
-        loop {
-            match reader.next_batch(batch_size, &mut warn, &mut wait) {
-                Ok(Some(records)) => {
-                    let records = batch(records);
-                    events.borrow_mut().push(records);
-                }
-                Ok(None) => break Ok(()),
-                Err(error) => break Err(error),
-            }
-        }
-    } else {
-        read_source_batches(
-            &mut source,
-            true,
-            settings,
-            &mut |records| {
-                let records = batch(records);
-                events.borrow_mut().push(records);
-                Ok(())
-            },
-            &mut warn,
-            &mut wait,
-            ReadError::into_app_error,
-        )
-    };
+    let read = read_source_batches(
+        &mut source,
+        true,
+        event_settings(range, batch_size),
+        &mut |records| {
+            let records = batch_event(records);
+            events.borrow_mut().push(records);
+            Ok(())
+        },
+        &mut warn,
+        &mut wait,
+        ReadError::into_app_error,
+    );
     if let Err(error) = read {
         events.borrow_mut().push(format!("error {error:#}"));
     }
     events.into_inner()
+}
+
+/// The settings of `read_events`' reader.
+fn event_settings(range: Option<&SequenceRange>, batch_size: usize) -> CutSettings {
+    CutSettings {
+        range: range.copied(),
+        keep_whole: false,
+        around: 0,
+        keep_skipped: true,
+        batch_size,
+        count: None,
+        blank_batch: true,
+    }
+}
+
+/// A batch's event in `read_events`.
+fn batch_event(records: &[FastaRecord]) -> String {
+    let ids: Vec<String> = shown_ids(records).map(|(id, _)| id.to_owned()).collect();
+    format!("batch {:?} {ids:?}", summary(records))
+}
+
+/// `read_events` of `reader`'s pull form: at most `batches` batches.
+fn pull_events(
+    reader: &mut dyn NextBatch,
+    batch_size: usize,
+    readable: &[bool],
+    batches: usize,
+) -> Vec<String> {
+    let events = std::cell::RefCell::new(Vec::new());
+    let mut warn = |message: &[u8]| -> Result<()> {
+        let message = String::from_utf8_lossy(message);
+        events.borrow_mut().push(format!("message {message}"));
+        Ok(())
+    };
+    let mut waits = readable.iter().copied();
+    let mut wait = || -> Result<bool> {
+        let answer = waits.next().unwrap_or(true);
+        events.borrow_mut().push(format!("wait {answer}"));
+        Ok(answer)
+    };
+    for _ in 0..batches {
+        match reader.next_batch(batch_size, &mut warn, &mut wait) {
+            Ok(Some(records)) => {
+                let records = batch_event(records);
+                events.borrow_mut().push(records);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                events.borrow_mut().push(format!("error {error:#}"));
+                break;
+            }
+        }
+    }
+    events.into_inner()
+}
+
+/// What the reader of `data` reads after its wait after batch `n` where that wait finds the input
+/// unreadable (`read_events` after its `wait false`), and what the copy of the reader taken at
+/// that wait (`NextBatch::if_unreadable`, every wait before it readable) reads: `None` for each
+/// where no such wait comes.
+#[cfg(feature = "parallel")]
+fn fork_events(
+    data: &[u8],
+    config: ReaderConfig,
+    range: Option<&SequenceRange>,
+    batch_size: usize,
+    n: usize,
+) -> (Option<Vec<String>>, Option<Vec<String>>) {
+    let mut readable = vec![true; n];
+    readable.push(false);
+    let read = read_events(data, config, range, batch_size, &readable, true);
+    let unreadable = read
+        .iter()
+        .position(|event| event == "wait false")
+        .map(|at| read[at + 1..].to_vec());
+    let mut source = FastaInputSource::from_bytes(data, config);
+    let mut reader = BatchReader::new(
+        &mut source,
+        true,
+        event_settings(range, batch_size),
+        ReadError::into_app_error,
+    );
+    let read = pull_events(&mut reader, batch_size, &[], n);
+    let forked = (read
+        .iter()
+        .filter(|event| event.starts_with("batch"))
+        .count()
+        == n)
+        .then(|| reader.if_unreadable())
+        .flatten()
+        .map(|mut fork| pull_events(&mut *fork, batch_size, &[], usize::MAX));
+    (unreadable, forked)
+}
+
+/// The copy of the reader taken where it waits after a batch (`NextBatch::if_unreadable`, which
+/// the run's reader that reads ahead of the writing keeps) reads what the reader reads where that
+/// wait finds the input unreadable (`cin` bad: the defline put back with the batch's last record,
+/// and then nothing), with the same messages and error; and no copy comes where no wait comes
+/// (the input's end seen with the batch). Batches of one record and of several, `-query_loc`
+/// ranges that skip records, `-parse_deflines`.
+#[cfg(feature = "parallel")]
+#[test]
+fn the_reader_copy_where_it_waits_reads_as_the_reader_whose_wait_finds_the_input_unreadable() {
+    let query = ReaderConfig::query("BLASTX", false, false);
+    let range = SequenceRange { from: 4, to: 7 };
+    let records: &[u8] = b">a\nACG\n>b\nAC-GT\n>c\nAC\n";
+    let ranged: &[u8] = b">a\nACGTACGTAC\n>b\nACG\n>c\nTTTTGGGG\n>d\nACGT\n>e\nACGTA\n";
+    let parsed: &[u8] = b">r1 x\nACGT\n>r2\n\n>r3\nAC\n";
+    let cases: [(&[u8], ReaderConfig, Option<&SequenceRange>, usize); 6] = [
+        (records, query, None, 1),
+        (records, query, None, 4),
+        (ranged, query, Some(&range), 1),
+        (ranged, query, Some(&range), 15),
+        (parsed, query.with_parse_deflines(true), None, 1),
+        (parsed, query, None, 1),
+    ];
+    let mut forks = 0;
+    for (data, config, range, batch_size) in cases {
+        for n in 1..=5 {
+            let (read, forked) = fork_events(data, config, range, batch_size, n);
+            assert_eq!(
+                forked,
+                read,
+                "{} (batch size {batch_size}, wait after batch {n})",
+                String::from_utf8_lossy(data)
+            );
+            forks += usize::from(forked.is_some());
+        }
+    }
+    // The waits after a batch whose input has not ended, among the 30 points.
+    assert_eq!(forks, 9);
 }
 
 /// The batch reader's pull form (`BatchReader::next_batch`, one batch per call) and its push form

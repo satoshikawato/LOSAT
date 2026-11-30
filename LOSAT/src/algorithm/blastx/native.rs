@@ -7,7 +7,7 @@ use super::{
     archive,
     args::BlastxArgs,
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
-    input_source::QueryStreamSettings,
+    input_source::{NextBatch, QueryStreamSettings, Wait},
     query_setup::BATCH_SIZE,
     report,
     runtime::search_internal,
@@ -990,18 +990,8 @@ fn run_inner(
     // (after the prolog) and after each batch is delivered (searched and reported, or queued with
     // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
     // reads no more (`input_source::BatchReader`).
-    let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
-                    warn: &mut dyn FnMut(&[u8]) -> Result<()>|
-     -> Result<()> {
-        query_stream.read_batches(
-            args.lcase_masking,
-            batch_size,
-            query_range.as_ref(),
-            deliver,
-            warn,
-            &mut || Ok(crate::report::ostream::before_read(from_cin)?),
-        )
-    };
+    let mut wait = || Ok(crate::report::ostream::before_read(from_cin)?);
+    let mut queries = query_stream.into_batches(args.lcase_masking, batch_size, query_range);
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1028,7 +1018,13 @@ fn run_inner(
         Some(search) => search.run_query_batches(
             &options,
             database.as_ref(),
-            &mut read,
+            &mut |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
+                  warn: &mut dyn FnMut(&[u8]) -> Result<()>| {
+                while let Some(batch) = queries.next_batch(batch_size, warn, &mut wait)? {
+                    deliver(batch)?;
+                }
+                Ok(())
+            },
             &mut *stderr,
             &search_error,
             &mut render,
@@ -1038,7 +1034,9 @@ fn run_inner(
             &options,
             search_subjects,
             args.parse_deflines,
-            &mut read,
+            QueryReader::Input(Box::new(queries)),
+            batch_size,
+            &mut wait,
             &mut *stderr,
             &search_error,
             &mut render,
@@ -1914,10 +1912,29 @@ pub(super) fn write_empty_subject_warnings(
     Ok(())
 }
 
-/// A reader of a run's query batches (`run_query_batches`): it delivers each reader batch and
-/// writes the bytes of each reader warning, in the reader's order, and keeps no record (the search
-/// holds the batches it searches). The command line reads the query file
-/// (`input_source::QueryStream::read_batches`); LOSAT Web's `run_local` delivers the records its host registered.
+/// The reader of a run's query batches (`run_query_batches`), one batch per call (`NextBatch`).
+pub(crate) enum QueryReader<'r> {
+    /// The command line's query file or `cin` (`input_source::QueryStream::into_batches`), owned:
+    /// a read may wait for the input's writer (a pipe).
+    Input(Box<dyn NextBatch + Send>),
+    /// Records in memory (`local::RecordBatches`; LOSAT Web's `run_local` gives the records its
+    /// host registered): no read waits.
+    Records(&'r mut dyn NextBatch),
+}
+
+impl QueryReader<'_> {
+    fn reader(&mut self) -> &mut dyn NextBatch {
+        match self {
+            QueryReader::Input(reader) => &mut **reader,
+            QueryReader::Records(reader) => &mut **reader,
+        }
+    }
+}
+
+/// A reader of RPSTBLASTN's query batches (`args::RpsTblastnSearch::run_query_batches`): it
+/// delivers each reader batch and writes the bytes of each reader warning, in the reader's order,
+/// and keeps no record (the search holds the batches it searches): the command line's reader of
+/// the query file (`input_source::BatchReader`) called to its end.
 pub(crate) type QueryBatchReader<'r> = dyn FnMut(
         &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
         &mut dyn FnMut(&[u8]) -> Result<()>,
@@ -2119,7 +2136,8 @@ impl<'a> BatchTake<'a> {
     }
 }
 
-/// The query batches of a run: each reader batch from `read` is searched with `options` against
+/// The query batches of a run: each reader batch of `batch_size` letters from `reader`, which
+/// waits with `wait` where its read may block, is searched with `options` against
 /// `search_subjects` (with 2+ threads, on one pool for the whole run) and handed to `render` with
 /// the number of queries reported before it, in the reader's order; the reader's warnings go to
 /// `diagnostics` in that order. `serial_batches` searches and reports each batch before the next
@@ -2132,7 +2150,9 @@ pub(super) fn run_query_batches(
     options: &super::args::ResolvedOptions,
     search_subjects: Subjects<'_>,
     serial_batches: bool,
-    read: &mut QueryBatchReader<'_>,
+    reader: QueryReader<'_>,
+    batch_size: usize,
+    wait: Wait<'_>,
     diagnostics: &mut dyn Write,
     search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
     render: &mut BatchRender<'_>,
@@ -2156,7 +2176,7 @@ pub(super) fn run_query_batches(
         // x_run_batches is the same loop (the code below the batched branch is the original loop
         // body) as a closure over the pool its searches run on, so that one pool can serve all
         // batches.
-        let mut x_run_batches = |x_pool: Option<&crate::utils::threading::SearchPool<'_>>| {
+        let x_run_batches = |x_pool: Option<&crate::utils::threading::SearchPool<'_>>| {
             // With a pool of 2+ threads: search several query batches at a time.
             //
             // A batch (`BATCH_SIZE` bases of queries) is searched on its own:
@@ -2196,13 +2216,23 @@ pub(super) fn run_query_batches(
             // is reported) and the reader's refusals keep the order of the one-batch loop. The
             // queued batches below have not been checked with them (line RG, Q1c).
             if let Some(pool) = x_pool.filter(|pool| pool.enabled() && !serial_batches) {
+                use super::read_ahead::{ReadAhead, ReadEvent};
                 use rayon::prelude::*;
                 enum XEvent {
                     Warn(Vec<u8>),
                     Batch(XUnit),
+                    // The run's wait for its input before the reader's next read
+                    // (`ReadEvent::Wait`), and the end of the reading.
+                    Wait(Box<dyn NextBatch + Send>),
+                    End(Result<()>),
                 }
-                let x_events = std::cell::RefCell::new(Vec::<XEvent>::new());
-                let x_failed = std::cell::Cell::new(false);
+                // What a flush of the queued events ended at: the reader's copy that reads on
+                // where the run's wait found the input unreadable, or the end of the reading.
+                enum XFlushed {
+                    Written,
+                    Cut(Box<dyn NextBatch + Send>),
+                    Ended(Result<()>),
+                }
                 let mut pending = ReaderBatchResults::default();
                 let x_wave = pool.threads() * 4;
                 // A unit of more than two search units' letters (one long query, a reader batch
@@ -2218,7 +2248,7 @@ pub(super) fn run_query_batches(
                 };
                 // A reader batch becomes its units; a batch of several is prepared first (phase
                 // 1, `reader_batch.rs`): by the waves at once, on the pool, by the flow as tasks.
-                let x_split = |queries: &[super::input::FastaRecord]| {
+                let x_split = |queries: Vec<super::input::FastaRecord>| {
                     let units = XUnit::split(queries, options, search_subjects, false);
                     XUnit::prepare_now(&units, &|batch, ranges| {
                         prepare_reader_batch(batch, ranges, options, search_subjects, pool)
@@ -2264,11 +2294,13 @@ pub(super) fn run_query_batches(
                     x_lookahead,
                     x_max_live,
                     x_max_places,
-                    &mut *read,
+                    reader,
+                    batch_size,
+                    &mut *wait,
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
                     // its search, outside the K searched at a time (blastx/x_bx_mem.rs).
-                    &|queries: &[super::input::FastaRecord]| {
+                    &|queries: Vec<super::input::FastaRecord>| {
                         XUnit::split(queries, options, search_subjects, x_ahead)
                     },
                     &|queries: &[super::input::FastaRecord],
@@ -2343,12 +2375,17 @@ pub(super) fn run_query_batches(
                 // x_flush searches the queued batches (side by side, or one after another with the
                 // whole pool inside each) and then writes warnings and results in the order the
                 // reader produced them, which is the order of the loop above.
-                let mut x_flush = |events: Vec<XEvent>| -> Result<()> {
+                // The run's wait before the reader's first read (its prolog's flush).
+                let x_first = wait()?;
+                let (x_sender, x_receiver) = std::sync::mpsc::channel::<ReadEvent>();
+                let mut x_reader =
+                    ReadAhead::new(reader, batch_size, x_first, &x_sender, |event| event)?;
+                let mut x_flush = |events: Vec<XEvent>| -> Result<XFlushed> {
                     let batches: Vec<&XUnit> = events
                         .iter()
                         .filter_map(|event| match event {
                             XEvent::Batch(unit) => Some(unit),
-                            XEvent::Warn(_) => None,
+                            _ => None,
                         })
                         .collect();
                     // Fewer batches than threads (the end of the input): each one
@@ -2418,9 +2455,10 @@ pub(super) fn run_query_batches(
                     super::x_timing::run_add(x_wall_stage, x_wall);
                     let x_t = super::x_timing::lap();
                     let mut searched = searched.into_iter();
-                    for event in &events {
+                    let mut flushed = XFlushed::Written;
+                    for event in events {
                         match event {
-                            XEvent::Warn(bytes) => diagnostics.borrow_mut().write_all(bytes)?,
+                            XEvent::Warn(bytes) => diagnostics.borrow_mut().write_all(&bytes)?,
                             XEvent::Batch(unit) => {
                                 take(&mut **diagnostics.borrow_mut(), &unit.batch, processed)?;
                                 let results =
@@ -2449,100 +2487,160 @@ pub(super) fn run_query_batches(
                                     processed += unit.batch.len();
                                 }
                             }
-                        }
-                    }
-                    super::x_timing::run(XRun::Render, x_t);
-                    Ok(())
-                };
-                let parsed = read(
-                    &mut |queries| {
-                        if queries.is_empty() {
-                            return Err(engine("Empty CBlastQueryVector"));
-                        }
-                        // The reader batch is queued as its units (`XUnit::split`), which are
-                        // searched as the batches of a run without
-                        // `BATCH_SIZE` are; its report is written at its last unit.
-                        for unit in x_split(queries) {
-                            let large = unit.places > 1 || x_large(unit.queries());
-                            let events = {
-                                let mut events = x_events.borrow_mut();
-                                events.push(XEvent::Batch(unit));
-                                let queued = events
-                                    .iter()
-                                    .filter(|event| matches!(event, XEvent::Batch(_)))
-                                    .count();
-                                if !large && queued < x_wave {
-                                    continue;
+                            // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+                            // Every batch before is written: the run waits for its input before
+                            // the reader's next read (`ostream::before_read`).
+                            XEvent::Wait(fork) => {
+                                if !wait()? {
+                                    flushed = XFlushed::Cut(fork);
+                                    break;
                                 }
-                                std::mem::take(&mut *events)
-                            };
-                            let flushed = x_flush(events);
-                            if flushed.is_err() {
-                                x_failed.set(true);
-                                return flushed;
+                            }
+                            XEvent::End(result) => {
+                                flushed = XFlushed::Ended(result);
+                                break;
                             }
                         }
-                        Ok(())
-                    },
-                    &mut |bytes: &[u8]| {
-                        x_events.borrow_mut().push(XEvent::Warn(bytes.to_vec()));
-                        Ok(())
-                    },
-                );
-                if !x_failed.get() {
-                    x_flush(x_events.take())?;
-                }
-                return parsed;
-            }
-            read(
-                &mut |queries| {
-                    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-262
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
-                    if queries.is_empty() {
-                        return Err(engine("Empty CBlastQueryVector"));
                     }
-                    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-                    // Dispatch point: with a kept pool the batch is searched on it; without one,
-                    // search_internal runs as before. Both searches compute the same result (the
-                    // pool only changes who runs the work).
-                    take(&mut **diagnostics.borrow_mut(), queries, processed)?;
-                    let x_t = super::x_timing::lap();
-                    let searched = match x_pool {
-                        Some(pool) => super::runtime::x_search_internal_in_pool(
-                            queries,
-                            search_subjects,
-                            options,
-                            pool,
-                        ),
-                        None => search_internal(queries, search_subjects, options),
-                    };
-                    super::x_timing::run(XRun::Search, x_t);
-                    let x_t = super::x_timing::lap();
-                    let mut results = match searched {
-                        Ok(results) => results,
-                        Err(error) => {
-                            return Err(search_error(failed_batch_reads(
-                                error,
-                                options,
-                                search_subjects,
-                                &mut **diagnostics.borrow_mut(),
-                            )?))
+                    super::x_timing::run(XRun::Render, x_t);
+                    Ok(flushed)
+                };
+                // The reader's events, queued; with `x_wave` units queued, a long unit, the end
+                // of the reading, or nothing more come from the reader while it reads on (it may
+                // wait on its input), they are flushed. The reader reads ahead while at most
+                // `2 * x_wave` batches are read and not written: one wave is read while one is
+                // searched.
+                let mut x_events = Vec::<XEvent>::new();
+                let mut x_queued = 0usize;
+                // The events of the reader's last event not yet queued (a batch's units).
+                let mut x_staged = std::collections::VecDeque::<XEvent>::new();
+                loop {
+                    let flush = match x_staged.pop_front() {
+                        Some(event) => {
+                            // The reader batch is queued as its units (`XUnit::split`), which
+                            // are searched as the batches of a run without `BATCH_SIZE` are; its
+                            // report is written at its last unit.
+                            let flush = match &event {
+                                XEvent::Batch(unit) => {
+                                    x_queued += 1;
+                                    unit.places > 1 || x_large(unit.queries()) || x_queued >= x_wave
+                                }
+                                XEvent::End(_) => true,
+                                XEvent::Warn(_) | XEvent::Wait(_) => false,
+                            };
+                            x_events.push(event);
+                            flush
+                        }
+                        None => {
+                            x_reader.ask(x_queued, 2 * x_wave);
+                            let read = match x_reader.take() {
+                                Some(event) => Some(event),
+                                None => match x_receiver.try_recv() {
+                                    Ok(event) => x_reader.received(event),
+                                    Err(_) if x_events.is_empty() => x_reader.received(
+                                        x_receiver.recv().expect("this loop keeps a sender"),
+                                    ),
+                                    Err(_) => None,
+                                },
+                            };
+                            let idle = read.is_none() && !x_events.is_empty();
+                            match read {
+                                Some(ReadEvent::Message(bytes)) => {
+                                    x_staged.push_back(XEvent::Warn(bytes))
+                                }
+                                Some(ReadEvent::Wait(fork)) => {
+                                    x_staged.push_back(XEvent::Wait(fork))
+                                }
+                                Some(ReadEvent::End(result)) => {
+                                    x_staged.push_back(XEvent::End(result))
+                                }
+                                Some(ReadEvent::Panicked(panic)) => {
+                                    std::panic::resume_unwind(panic)
+                                }
+                                Some(ReadEvent::Batch(queries)) if queries.is_empty() => {
+                                    x_reader.stop();
+                                    x_staged.push_back(XEvent::End(Err(engine(
+                                        "Empty CBlastQueryVector",
+                                    ))));
+                                }
+                                Some(ReadEvent::Batch(queries)) => {
+                                    x_staged.extend(x_split(queries).into_iter().map(XEvent::Batch))
+                                }
+                                // Nothing came while the reader reads on: what is queued is
+                                // searched and written (or the event came from a reading that
+                                // was cut, and is dropped).
+                                None => {}
+                            }
+                            idle
                         }
                     };
-                    reader_batch_skipped(&mut results);
-                    render(
-                        &mut **diagnostics.borrow_mut(),
-                        queries,
-                        &mut results,
-                        processed,
-                        x_pool,
-                    )?;
-                    super::x_timing::run(XRun::Render, x_t);
-                    processed += queries.len();
-                    Ok(())
-                },
+                    if !flush {
+                        continue;
+                    }
+                    x_queued = 0;
+                    match x_flush(std::mem::take(&mut x_events))? {
+                        XFlushed::Written => {}
+                        XFlushed::Cut(fork) => {
+                            x_reader.cut(fork);
+                            x_staged.clear();
+                        }
+                        XFlushed::Ended(result) => return result,
+                    }
+                }
+            }
+            // One batch is read, searched and reported at a time, on this thread.
+            let mut reader = reader;
+            let reader = reader.reader();
+            while let Some(queries) = reader.next_batch(
+                batch_size,
                 &mut |bytes: &[u8]| Ok(diagnostics.borrow_mut().write_all(bytes)?),
-            )
+                &mut *wait,
+            )? {
+                // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-262
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+                if queries.is_empty() {
+                    return Err(engine("Empty CBlastQueryVector"));
+                }
+                // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
+                // Dispatch point: with a kept pool the batch is searched on it; without one,
+                // search_internal runs as before. Both searches compute the same result (the
+                // pool only changes who runs the work).
+                take(&mut **diagnostics.borrow_mut(), queries, processed)?;
+                let x_t = super::x_timing::lap();
+                let searched = match x_pool {
+                    Some(pool) => super::runtime::x_search_internal_in_pool(
+                        queries,
+                        search_subjects,
+                        options,
+                        pool,
+                    ),
+                    None => search_internal(queries, search_subjects, options),
+                };
+                super::x_timing::run(XRun::Search, x_t);
+                let x_t = super::x_timing::lap();
+                let mut results = match searched {
+                    Ok(results) => results,
+                    Err(error) => {
+                        return Err(search_error(failed_batch_reads(
+                            error,
+                            options,
+                            search_subjects,
+                            &mut **diagnostics.borrow_mut(),
+                        )?))
+                    }
+                };
+                reader_batch_skipped(&mut results);
+                render(
+                    &mut **diagnostics.borrow_mut(),
+                    queries,
+                    &mut results,
+                    processed,
+                    x_pool,
+                )?;
+                super::x_timing::run(XRun::Render, x_t);
+                processed += queries.len();
+            }
+            Ok(())
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
         // Dispatch point: NCBI builds a CLocalBlast, and so its worker threads, for every batch.
@@ -2774,20 +2872,19 @@ impl XReaderPrep {
 
 #[cfg(feature = "parallel")]
 impl XUnit {
-    /// The units of a reader batch, in order (the last one marked); a copy of the batch is
-    /// shared by them. A batch of several units gets its phase 1 (`prepare_now`, or the flow's
+    /// The units of a reader batch, in order (the last one marked); the batch is shared by them. A batch of several units gets its phase 1 (`prepare_now`, or the flow's
     /// tasks), which its units' searches take; with `ahead` (the capped batch flow,
     /// `LOSAT_X_BXCAPFILL`) a batch of one unit of at most two search units' letters gets one too
     /// (the flow's task, without a shape). A longer batch (one long query, or a reader batch
     /// searched whole) prepares itself when it is searched, as before: preparations held ahead are
     /// bounded by letters, not only by the flow's count of unwritten batches.
     fn split(
-        queries: &[FastaRecord],
+        queries: Vec<FastaRecord>,
         options: &super::args::ResolvedOptions,
         subjects: Subjects<'_>,
         ahead: bool,
     ) -> Vec<XUnit> {
-        let batch = std::sync::Arc::new(queries.to_vec());
+        let batch = std::sync::Arc::new(queries);
         let db = subjects.seqdb();
         let ranges = super::query_setup::unit_ranges(&batch, options, db);
         let count = ranges.len();
@@ -2957,18 +3054,21 @@ impl ReaderBatchResults {
 type XSearched = std::thread::Result<Result<Vec<BatchResults>>>;
 
 // EXPERIMENT (LOSAT_X_BXFLOW): the reading loop of `run` with every query batch searched as a task
-// of its own (see the call in `run`). `search` searches one batch (the waves' function; `alone`:
+// of its own (see the call in `run`). The batches of `reader` (`batch_size` letters) are read ahead
+// (`read_ahead::ReadAhead`); the run waits for its input (`wait`) before the reader's first read and
+// where each `ReadEvent::Wait` comes to be written. `search` searches one batch (the waves' function; `alone`:
 // with the pool inside), and calls its third argument when the batch's scan has ended (before its
 // redo and traceback, `runtime::x_search_unit_in_pool`), `write_batch` writes one batch's reports
 // (or ends the run at its error),
 // `write_warning` writes the bytes of one reader warning. A batch is spawned once `lookahead`
 // batches follow it and while fewer than `max_live` are spawned and not yet searched (by the
 // reading thread or by a search that ends); the batches still held when the input ends are
-// searched alone. At most `bound` batches are read and not yet written. `split` makes a reader
+// searched alone, and so are they while nothing is to be written and the reader reads on (it may
+// wait on its input: no timer). At most `bound` batches are read and not yet written. `split` makes a reader
 // batch its units (the flow's batches); a reader batch of several units (in the capped flow with
 // `LOSAT_X_BXCAPFILL`, every reader batch) is prepared by `prepare` (phase 1, one task per unit)
-// before any of its units is searched. Returns the reader's error, if any (the reading stops at
-// the first batch whose search or write fails).
+// before any of its units is searched. Returns the reader's error, if any, once every batch before
+// it is written (the run stops at the first batch whose search or write fails).
 // No NCBI counterpart: scheduling of the batch searches only (NCBI's -mt_mode 1 runs batches as
 // nodes and prints them in order, blastx_app.cpp:345-357, cited in `run`); every value written
 // is computed by the same calls as without the switch, in the same order of writing.
@@ -2979,8 +3079,10 @@ fn x_flow(
     lookahead: usize,
     max_live: usize,
     max_places: usize,
-    read: &mut QueryBatchReader<'_>,
-    split: &dyn Fn(&[FastaRecord]) -> Vec<XUnit>,
+    reader: QueryReader<'_>,
+    batch_size: usize,
+    wait: Wait<'_>,
+    split: &dyn Fn(Vec<FastaRecord>) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
           + Sync),
     search: &(dyn Fn(&XUnit, bool, &dyn Fn()) -> Result<Vec<BatchResults>> + Sync),
@@ -2992,14 +3094,22 @@ fn x_flow(
     ) -> Result<()>,
     write_warning: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
+    use super::read_ahead::{ReadAhead, ReadEvent};
     use super::x_timing::Run as XRun;
-    use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, VecDeque};
     use std::sync::mpsc;
-    // A reader event, written in the reader's order: a warning's bytes, or a unit by its number.
+    // A reader event, written in the reader's order: a warning's bytes, a unit by its number, the
+    // run's wait for its input before the reader's next read, or the end of the reading.
     enum XEvent {
         Warn(Vec<u8>),
         Batch(usize, XUnit),
+        Wait(Box<dyn NextBatch + Send>),
+        End(Result<()>),
+    }
+    // What comes to this thread: a unit's search, or the reader's event (read ahead).
+    enum XMsg {
+        Searched(usize, XSearched),
+        Read(ReadEvent),
     }
     struct XState {
         events: VecDeque<XEvent>,
@@ -3016,6 +3126,9 @@ fn x_flow(
         live: usize,
         places: usize,
         ended: bool,
+        // Nothing is to be written and the reader reads on: the held units are searched alone, as
+        // at the end of the input, until the reader's next batch.
+        idle: bool,
         // The writing ended (at the end, at an error, or at a panic it raises again): spawn no more.
         stopped: bool,
     }
@@ -3046,15 +3159,15 @@ fn x_flow(
         // the traceback) holds none of those tables, and leaves the threads it does not use to
         // the next unit's scan (`spawn_search`). A unit of a reader batch whose phase 1 has not
         // ended is searched when it ends.
-        fn release<'s>(
-            &'s self,
-            scope: &rayon::Scope<'s>,
-            sender: &mpsc::Sender<(usize, XSearched)>,
-        ) {
+        fn release<'s>(&'s self, scope: &rayon::Scope<'s>, sender: &mpsc::Sender<XMsg>) {
             loop {
                 let next = {
                     let mut held = self.held();
-                    let keep = if held.ended { 0 } else { self.lookahead };
+                    let keep = if held.ended || held.idle {
+                        0
+                    } else {
+                        self.lookahead
+                    };
                     let fits = held.batches.front().is_some_and(|(_, unit)| {
                         unit.places <= 1
                             || held.places == 0
@@ -3068,7 +3181,7 @@ fn x_flow(
                         held.live += 1;
                         let places = held.batches.front().map_or(1, |(_, unit)| unit.places);
                         held.places += places;
-                        let alone = held.ended;
+                        let alone = held.ended || held.idle;
                         held.batches
                             .pop_front()
                             .map(|(index, unit)| (index, unit, alone))
@@ -3096,7 +3209,7 @@ fn x_flow(
         fn spawn_search<'s>(
             &'s self,
             scope: &rayon::Scope<'s>,
-            sender: &mpsc::Sender<(usize, XSearched)>,
+            sender: &mpsc::Sender<XMsg>,
             index: usize,
             unit: XUnit,
             alone: bool,
@@ -3131,7 +3244,7 @@ fn x_flow(
                     }
                 }
                 // The receiver is gone only when the run already ended at an error.
-                let _ = sender.send((index, searched));
+                let _ = sender.send(XMsg::Searched(index, searched));
                 self.release(scope, &sender);
             });
         }
@@ -3144,6 +3257,7 @@ fn x_flow(
             live: 0,
             places: 0,
             ended: false,
+            idle: false,
             stopped: false,
         }),
         lookahead,
@@ -3161,149 +3275,199 @@ fn x_flow(
     }
     rayon::in_place_scope(|scope| {
         let _stop = XStop(&launch);
-        let (sender, receiver) = mpsc::channel::<(usize, XSearched)>();
-        let state = RefCell::new(XState {
+        let (sender, receiver) = mpsc::channel::<XMsg>();
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+        // The run's wait before the reader's first read (its prolog's flush).
+        let first = wait()?;
+        let mut reader = ReadAhead::new(reader, batch_size, first, &sender, XMsg::Read)?;
+        let mut state = XState {
             events: VecDeque::new(),
             searched: BTreeMap::new(),
             read: 0,
             unwritten: 0,
-        });
-        let failed = Cell::new(false);
+        };
+        // The units read after a wait that found the input unreadable: their searches are dropped.
+        let mut cut = 0..0;
         let release = || launch.release(scope, &sender);
-        // Writes the events at the front whose batches are searched; then, until fewer than
-        // `bound` batches are unwritten (or, with `all`, until every event is written), runs a
-        // pending task or waits for a result, and writes again.
-        let mut write = |all: bool| -> Result<()> {
-            loop {
-                {
-                    let mut state = state.borrow_mut();
-                    while let Ok((index, searched)) = receiver.try_recv() {
-                        state.searched.insert(index, searched);
-                    }
+        // Queues a reader event; returns whether the reading stops there (a batch without a
+        // query: NCBI's query factory refuses it).
+        let queue = |state: &mut XState, event: ReadEvent| -> bool {
+            let queries = match event {
+                ReadEvent::Message(bytes) => {
+                    state.events.push_back(XEvent::Warn(bytes));
+                    return false;
                 }
-                loop {
-                    let event = {
-                        let mut state = state.borrow_mut();
-                        let ready = match state.events.front() {
-                            Some(XEvent::Warn(_)) => true,
-                            Some(XEvent::Batch(index, _)) => state.searched.contains_key(index),
-                            None => false,
-                        };
-                        if ready {
-                            state.events.pop_front()
-                        } else {
-                            None
-                        }
-                    };
-                    let x_t = super::x_timing::lap();
-                    match event {
-                        None => break,
-                        Some(XEvent::Warn(bytes)) => write_warning(&bytes)?,
-                        Some(XEvent::Batch(index, unit)) => {
-                            let searched = {
-                                let mut state = state.borrow_mut();
-                                state.unwritten -= 1;
-                                state.searched.remove(&index).expect("a searched batch")
-                            };
-                            match searched {
-                                Ok(results) => {
-                                    write_unit(&unit.batch, unit.range.start, unit.last, results)?
-                                }
-                                Err(panic) => std::panic::resume_unwind(panic),
-                            }
-                        }
-                    }
-                    super::x_timing::run(XRun::Render, x_t);
+                ReadEvent::Wait(fork) => {
+                    state.events.push_back(XEvent::Wait(fork));
+                    return false;
                 }
-                {
-                    let state = state.borrow();
-                    if (all && state.events.is_empty()) || (!all && state.unwritten < bound) {
-                        return Ok(());
-                    }
+                ReadEvent::Panicked(panic) => std::panic::resume_unwind(panic),
+                ReadEvent::End(result) => {
+                    // The end of the input: the held batches (the last of the input) are searched
+                    // alone, side by side.
+                    state.events.push_back(XEvent::End(result));
+                    launch.held().ended = true;
+                    release();
+                    return false;
                 }
-                let x_t = super::x_timing::lap();
-                if let Some(rayon::Yield::Executed) = rayon::yield_now() {
-                    let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
-                    super::x_timing::run_add(XRun::FlowJobs, 1);
-                    super::x_timing::run_add(XRun::Search, x_ns);
-                } else {
-                    // No task is pending now: the unwritten batches are searched on other
-                    // threads (each sends its result once). Wait for a result, but look for
-                    // pending work again soon: a batch searched alone hands out parts of its
-                    // search as it goes.
-                    match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
-                        Ok((index, searched)) => {
-                            state.borrow_mut().searched.insert(index, searched);
+                ReadEvent::Batch(queries) if queries.is_empty() => {
+                    state
+                        .events
+                        .push_back(XEvent::End(Err(engine("Empty CBlastQueryVector"))));
+                    launch.held().ended = true;
+                    release();
+                    return true;
+                }
+                ReadEvent::Batch(queries) => queries,
+            };
+            // The reader batch enters the flow as its units (`XUnit::split`), each as a
+            // batch of a run without `BATCH_SIZE` does; the bound counts units. A
+            // reader batch of several units (in the capped flow with LOSAT_X_BXCAPFILL, every
+            // reader batch) is prepared first (phase 1) by one task per unit,
+            // beside the searches of the batches before it, while this thread reads on: the
+            // last task ends phase 1 and starts the searches that were due before it ended
+            // (no thread waits for phase 1).
+            let units = split(queries);
+            if units.first().is_some_and(|unit| unit.prep.is_some()) {
+                for unit in &units {
+                    let (unit, sender, launch) = (unit.clone(), sender.clone(), &launch);
+                    scope.spawn(move |scope| {
+                        for (index, unit, alone) in unit.prepare_task(prepare) {
+                            launch.spawn_search(scope, &sender, index, unit, alone);
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            unreachable!("the reading thread keeps a sender")
-                        }
-                    }
-                    let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
-                    super::x_timing::run_add(XRun::Search, x_ns);
+                    });
                 }
             }
+            launch.held().idle = false;
+            for unit in units {
+                {
+                    let index = state.read;
+                    state.read += 1;
+                    state.unwritten += 1;
+                    state.events.push_back(XEvent::Batch(index, unit.clone()));
+                    let mut held = launch.held();
+                    held.batches.push_back((index, unit));
+                }
+                super::x_timing::run_add(XRun::FlowBatches, 1);
+                release();
+            }
+            false
         };
-        let parsed = read(
-            &mut |queries| {
-                if queries.is_empty() {
-                    return Err(engine("Empty CBlastQueryVector"));
+        // A message taken while this thread waited, not yet handled.
+        let mut got = None;
+        loop {
+            // The reader reads on while fewer than `bound` units are read and not yet written.
+            reader.ask(state.unwritten, bound);
+            while let Some(event) = reader.take() {
+                if queue(&mut state, event) {
+                    reader.stop();
                 }
-                // The reader batch enters the flow as its units (`XUnit::split`), each as a
-                // batch of a run without `BATCH_SIZE` does; the bound counts units. A
-                // reader batch of several units (in the capped flow with LOSAT_X_BXCAPFILL, every
-                // reader batch) is prepared first (phase 1) by one task per unit,
-                // beside the searches of the batches before it, while this thread reads on: the
-                // last task ends phase 1 and starts the searches that were due before it ended
-                // (no thread waits for phase 1).
-                let units = split(queries);
-                if units.first().is_some_and(|unit| unit.prep.is_some()) {
-                    for unit in &units {
-                        let (unit, sender, launch) = (unit.clone(), sender.clone(), &launch);
-                        scope.spawn(move |scope| {
-                            for (index, unit, alone) in unit.prepare_task(prepare) {
-                                launch.spawn_search(scope, &sender, index, unit, alone);
+            }
+            while let Some(message) = got.take().or_else(|| receiver.try_recv().ok()) {
+                match message {
+                    XMsg::Searched(index, searched) => {
+                        if !cut.contains(&index) {
+                            state.searched.insert(index, searched);
+                        }
+                    }
+                    XMsg::Read(event) => {
+                        if let Some(event) = reader.received(event) {
+                            if queue(&mut state, event) {
+                                reader.stop();
                             }
-                        });
+                        }
                     }
                 }
-                for unit in units {
-                    {
-                        let mut state = state.borrow_mut();
-                        let index = state.read;
-                        state.read += 1;
-                        state.unwritten += 1;
-                        state.events.push_back(XEvent::Batch(index, unit.clone()));
-                        let mut held = launch.held();
-                        held.batches.push_back((index, unit));
+            }
+            // Writes the events at the front whose batches are searched.
+            loop {
+                let ready = match state.events.front() {
+                    Some(XEvent::Batch(index, _)) => state.searched.contains_key(index),
+                    Some(_) => true,
+                    None => false,
+                };
+                let Some(event) = ready.then(|| state.events.pop_front()).flatten() else {
+                    break;
+                };
+                let x_t = super::x_timing::lap();
+                match event {
+                    XEvent::Warn(bytes) => write_warning(&bytes)?,
+                    XEvent::Batch(index, unit) => {
+                        state.unwritten -= 1;
+                        match state.searched.remove(&index).expect("a searched batch") {
+                            Ok(results) => {
+                                write_unit(&unit.batch, unit.range.start, unit.last, results)?
+                            }
+                            Err(panic) => std::panic::resume_unwind(panic),
+                        }
                     }
-                    super::x_timing::run_add(XRun::FlowBatches, 1);
+                    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+                    // Every batch before is written: the run waits for its input before the
+                    // reader's next read (`ostream::before_read`). Where the input is unreadable,
+                    // it ends there: what the reader read after this point is dropped, and its
+                    // copy taken here reads on.
+                    XEvent::Wait(fork) => {
+                        if !wait()? {
+                            cut = state.read - state.unwritten..state.read;
+                            state.events.clear();
+                            state.searched.clear();
+                            state.unwritten = 0;
+                            let mut held = launch.held();
+                            held.batches.clear();
+                            held.ended = false;
+                            held.idle = false;
+                            drop(held);
+                            reader.cut(fork);
+                        }
+                    }
+                    XEvent::End(result) => return result,
+                }
+                super::x_timing::run(XRun::Render, x_t);
+            }
+            // Nothing is to be written while the first unit to write is held and the reader reads
+            // on (it may wait on its input): the held units are searched alone.
+            if reader.pending() {
+                let front = match state.events.front() {
+                    Some(XEvent::Batch(index, _)) => Some(*index),
+                    _ => None,
+                };
+                let mut held = launch.held();
+                if front.is_some() && held.batches.front().map(|(index, _)| *index) == front {
+                    held.idle = true;
+                    drop(held);
                     release();
-                    let written = write(false);
-                    if written.is_err() {
-                        failed.set(true);
-                        return written;
+                }
+            }
+            // Records in memory are read on at once.
+            if reader.in_place() && state.unwritten < bound {
+                continue;
+            }
+            // No search runs and the reader reads: this thread sleeps until its next event.
+            if reader.pending() && launch.held().live == 0 {
+                got = receiver.recv().ok();
+                continue;
+            }
+            let x_t = super::x_timing::lap();
+            if let Some(rayon::Yield::Executed) = rayon::yield_now() {
+                let x_ns = super::x_timing::run(XRun::FlowJobTime, x_t);
+                super::x_timing::run_add(XRun::FlowJobs, 1);
+                super::x_timing::run_add(XRun::Search, x_ns);
+            } else {
+                // No task is pending now: the unwritten batches are searched on other
+                // threads (each sends its result once). Wait for a result, but look for
+                // pending work again soon: a batch searched alone hands out parts of its
+                // search as it goes.
+                match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
+                    Ok(message) => got = Some(message),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        unreachable!("this thread keeps a sender")
                     }
                 }
-                Ok(())
-            },
-            &mut |bytes: &[u8]| {
-                state
-                    .borrow_mut()
-                    .events
-                    .push_back(XEvent::Warn(bytes.to_vec()));
-                Ok(())
-            },
-        );
-        if !failed.get() {
-            // The end of the input: the held batches (the last of the input) are searched alone,
-            // side by side.
-            launch.held().ended = true;
-            release();
-            write(true)?;
+                let x_ns = super::x_timing::run(XRun::FlowBlocked, x_t);
+                super::x_timing::run_add(XRun::Search, x_ns);
+            }
         }
-        parsed
     })
 }
 

@@ -9,7 +9,7 @@ use super::{
     database::{BlastxDatabase, ReportedSubjects},
     empty_rows::SubjectLoc,
     input::FastaRecord,
-    input_source::{from_shared_ref, BatchCutter, CutSettings},
+    input_source::{from_shared_ref, no_wait, BatchCutter, CutSettings, NextBatch, Wait},
     native::{
         archive_error, database_search_error, engine, options_error, report_error, reported_batch,
         run_query_batches, write_empty_subject_warnings, ReportedAsks,
@@ -155,7 +155,7 @@ fn search_records(
     subject_taxonomy(&mut resolved, args.taxdb_setting.as_ref());
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:213-217
     // Records of an input read to its end; an end that reads past them (blank lines, a reader
-    // error) is met in the first batch (`reader_batches`).
+    // error) is met in the first batch (`RecordBatches`).
     if query_records.is_empty() && query_end.is_input() {
         diagnostics
             .write_all(format!("Warning: [{}] Query is Empty!\n", args.app_name()).as_bytes())?;
@@ -273,7 +273,7 @@ struct RunReports<'a> {
     /// `-lcase_masking`.
     lowercase: bool,
     query_records: &'a [fasta_reader::FastaRecord],
-    /// How the reading of the records ended (`reader_batches`).
+    /// How the reading of the records ended (`RecordBatches`).
     query_end: &'a QueryEnd,
     query_range: Option<SequenceRange>,
     /// The letters of a reader batch.
@@ -383,7 +383,7 @@ fn scan_xml_titles(
         xml_matrix.is_none(),
         query_scopes,
         &mut |deliver| {
-            reader_batches(
+            let mut batches = RecordBatches::new(
                 query_records,
                 query_end,
                 lowercase,
@@ -393,9 +393,8 @@ fn scan_xml_titles(
                 0,
                 parse_deflines,
                 count.clone(),
-                deliver,
-                &mut |_| Ok(()),
-            )
+            );
+            deliver_record_batches(&mut batches, batch_size, deliver, &mut |_| Ok(()))
         },
     )
     .map_err(report_error)
@@ -419,7 +418,7 @@ fn batch_shown<'a>(
 }
 
 /// The reader batches of `query_records` as BLASTX's reader makes them (`input_source::BatchCutter`,
-/// the command line's too), given to `deliver` in order: a record's messages (`warn`), then the
+/// the command line's too), one per call (`NextBatch`): a record's messages (`warn`), then the
 /// record. `query_range` (`-query_loc`) cuts each record to its interval (its whole letters kept
 /// with `keep_whole`, the archive's); the skipped records are kept for the batch's scope
 /// (`FastaRecord::skipped`) with `keep_skipped` (`input_source::QueryStream::keep_skipped`). Under
@@ -427,49 +426,105 @@ fn batch_shown<'a>(
 /// (`query_batch::BatchCount`). After the records comes `end`, as BLASTX's reader meets it after
 /// the last record it read (`input_source::QueryStream::read_batches`): a reader error stops the
 /// reading in the batch being read, after the messages of its records and of the record the
-/// reader failed on, so that batch is never delivered (line WQA's D10, 2026-11-19); blank lines
+/// reader failed on, so that batch is never given (line WQA's D10, 2026-11-19); blank lines
 /// alone, an input without a record, are a batch without a query (NCBI's `Empty
-/// CBlastQueryVector`).
-fn reader_batches(
-    query_records: &[fasta_reader::FastaRecord],
-    end: &QueryEnd,
+/// CBlastQueryVector`). The records are in memory: no read waits.
+pub(super) struct RecordBatches<'q> {
+    records: std::slice::Iter<'q, fasta_reader::FastaRecord>,
+    end: &'q QueryEnd,
     lowercase: bool,
-    query_range: Option<SequenceRange>,
+    cutter: BatchCutter,
+    /// Whether the input has no record.
+    empty: bool,
+    /// Whether the reading ended.
+    ended: bool,
+}
+
+impl<'q> RecordBatches<'q> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        query_records: &'q [fasta_reader::FastaRecord],
+        end: &'q QueryEnd,
+        lowercase: bool,
+        query_range: Option<SequenceRange>,
+        batch_size: usize,
+        keep_whole: bool,
+        around: usize,
+        keep_skipped: bool,
+        count: Option<crate::blastinput::query_batch::BatchCount>,
+    ) -> Self {
+        Self {
+            records: query_records.iter(),
+            end,
+            lowercase,
+            cutter: BatchCutter::new(CutSettings {
+                range: query_range,
+                keep_whole,
+                around,
+                keep_skipped,
+                batch_size,
+                count,
+                blank_batch: true,
+            }),
+            empty: query_records.is_empty(),
+            ended: false,
+        }
+    }
+}
+
+impl NextBatch for RecordBatches<'_> {
+    fn next_batch(
+        &mut self,
+        batch_size: usize,
+        warn: &mut dyn FnMut(&[u8]) -> Result<()>,
+        _: Wait<'_>,
+    ) -> Result<Option<&[FastaRecord]>> {
+        self.cutter.clear();
+        if self.ended {
+            return Ok(None);
+        }
+        for record in self.records.by_ref() {
+            let query = from_shared_ref(record, self.lowercase)?;
+            if !record.warnings.is_empty() {
+                warn(&record.warnings)?;
+            }
+            if self.cutter.add_record(query, batch_size) {
+                return Ok(Some(self.cutter.batch()));
+            }
+        }
+        self.ended = true;
+        if let QueryEnd::Error(error) = self.end {
+            if !error.warnings().is_empty() {
+                warn(error.warnings())?;
+            }
+            return Err(error.app_error());
+        }
+        // An input without a line gives no batch; blank lines alone give one without a query.
+        if (self.empty && !matches!(self.end, QueryEnd::BlankLines)) || !self.cutter.finish_batch()
+        {
+            return Ok(None);
+        }
+        Ok(Some(self.cutter.batch()))
+    }
+
+    #[cfg(feature = "parallel")]
+    fn take_batch(&mut self) -> Vec<FastaRecord> {
+        self.cutter.take_batch()
+    }
+}
+
+/// The batches of `batches` (`RecordBatches`) given to `deliver` in order, the messages of their
+/// records to `warn`.
+fn deliver_record_batches(
+    batches: &mut RecordBatches<'_>,
     batch_size: usize,
-    keep_whole: bool,
-    around: usize,
-    keep_skipped: bool,
-    count: Option<crate::blastinput::query_batch::BatchCount>,
     deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
-    let mut cutter = BatchCutter::new(CutSettings {
-        range: query_range.as_ref(),
-        keep_whole,
-        around,
-        keep_skipped,
-        batch_size,
-        count,
-        blank_batch: true,
-    });
-    for record in query_records {
-        let query = from_shared_ref(record, lowercase)?;
-        if !record.warnings.is_empty() {
-            warn(&record.warnings)?;
-        }
-        cutter.add(query, deliver)?;
+    while let Some(batch) = batches.next_batch(batch_size, warn, &mut no_wait)? {
+        deliver(batch)?;
     }
-    if let QueryEnd::Error(error) = end {
-        if !error.warnings().is_empty() {
-            warn(error.warnings())?;
-        }
-        return Err(error.app_error());
-    }
-    // An input without a line gives no batch; blank lines alone give one without a query.
-    if query_records.is_empty() && !matches!(end, QueryEnd::BlankLines) {
-        return Ok(());
-    }
-    cutter.finish(deliver)
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -770,28 +825,22 @@ fn write_run(
             || database
                 .as_ref()
                 .is_some_and(|run| run.database.prefetch_can_stop()));
-    let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
-                    warn: &mut dyn FnMut(&[u8]) -> Result<()>|
-     -> Result<()> {
-        reader_batches(
-            query_records,
-            query_end,
-            lowercase,
-            query_range,
-            batch_size,
-            keep_whole,
-            around,
-            keep_skipped,
-            crate::blastinput::query_batch::BatchCount::of_search(
-                parse_deflines,
-                database.is_none(),
-                xml,
-                "BLASTX",
-            ),
-            deliver,
-            warn,
-        )
-    };
+    let mut batches = RecordBatches::new(
+        query_records,
+        query_end,
+        lowercase,
+        query_range,
+        batch_size,
+        keep_whole,
+        around,
+        keep_skipped,
+        crate::blastinput::query_batch::BatchCount::of_search(
+            parse_deflines,
+            database.is_none(),
+            xml,
+            "BLASTX",
+        ),
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
     // What the run writes before its query batches ends here.
     if let Some(observer) = observer.as_deref_mut() {
@@ -1097,7 +1146,9 @@ fn write_run(
         search_options,
         search_subjects,
         serial_batches,
-        &mut read,
+        super::native::QueryReader::Records(&mut batches),
+        batch_size,
+        &mut no_wait,
         &mut **diagnostics,
         search_error,
         &mut render,

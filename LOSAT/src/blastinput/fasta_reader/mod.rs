@@ -708,6 +708,17 @@ impl<R: Read> FastaInputSource<R> {
         self.reader.lines.end_stream();
     }
 
+    /// A copy of this source between two records as it reads once its input went bad
+    /// (`end_input`): the line read and put back is still read, and then nothing. The run's
+    /// reader that reads ahead of the writing keeps one where the run waits before its next read
+    /// (`algorithm::blastx::input_source::NextBatch::if_unreadable`).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn fork_ended(&self) -> FastaInputSource<std::io::Empty> {
+        FastaInputSource {
+            reader: self.reader.fork_ended(),
+        }
+    }
+
     /// The input this source reads, given back: the bytes its stream buffered are dropped, so the
     /// caller puts the input's position where its next reading starts
     /// (`algorithm::blastx::blast_xml::prescan_queries`, which reads the query file before the

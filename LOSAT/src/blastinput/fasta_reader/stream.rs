@@ -95,6 +95,22 @@ impl<R: Read> FastaStream<R> {
     pub(crate) fn into_input(self) -> R {
         self.input.into_inner()
     }
+
+    /// This stream as it reads once it went bad (`LineReader::fork_ended`): nothing, over no
+    /// input (no buffer).
+    #[cfg(feature = "parallel")]
+    fn ended(&self) -> FastaStream<std::io::Empty> {
+        FastaStream {
+            input: BufReader::with_capacity(0, std::io::empty()),
+            failed: true,
+            eol: self.eol,
+            pushback: Vec::new(),
+            backend_available: None,
+            get_area: self.get_area,
+            bulk: self.bulk,
+            no_position: self.no_position,
+        }
+    }
     // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:224-236
     // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:306-358
     fn raw_peek(&mut self) -> Option<u8> {
@@ -609,6 +625,22 @@ impl<R: Read> LineReader<R> {
     /// The input under the reader, given back (`FastaStream::into_input`).
     pub(crate) fn into_input(self) -> R {
         self.stream.into_input()
+    }
+
+    /// A copy of this reader as it reads once its stream went bad (`end_stream`): the line put
+    /// back, if any, and then nothing (`FastaInputSource::fork_ended`).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn fork_ended(&self) -> LineReader<std::io::Empty> {
+        LineReader {
+            stream: self.stream.ended(),
+            line: if self.unget_line {
+                self.line.clone()
+            } else {
+                Vec::new()
+            },
+            line_number: self.line_number,
+            unget_line: self.unget_line,
+        }
     }
 
     /// The first byte of the next line, `0` for an empty line (`None` at the end).

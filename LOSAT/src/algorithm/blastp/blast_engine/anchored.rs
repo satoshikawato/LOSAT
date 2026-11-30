@@ -22,7 +22,8 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::query_anchored::{
-    database_label, record_label, subject_is_query_record, Mask, ReportSequences,
+    alignment_keys_match, database_label, record_label, subject_is_query_record, Mask,
+    ReportSequences, SeqKey,
 };
 
 /// What the sections of a BLASTP report read (module doc).
@@ -128,5 +129,18 @@ impl ReportSequences for AnchoredSequences<'_> {
         if let Some(masks) = self.subject_masks.get(&(q_idx as u32, s_idx)) {
             push_masks(masks, out);
         }
+    }
+
+    /// The query's and the subjects' Seq-align ids, as outfmt 0's rows compare them
+    /// (`set_row_masks`): a database sequence's of its parsed deflines.
+    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
+        alignment_keys_match(
+            self.queries.records,
+            self.subject_records,
+            self.listed_ordinals.is_some().then_some(self.parsed),
+            q_idx as u32,
+            a,
+            b,
+        )
     }
 }

@@ -322,6 +322,25 @@ impl Rows<'_> {
         }
     }
 
+    /// Whether the Seq-align ids of `a` and `b`, two sequences of query `q_idx`'s section,
+    /// `CSeq_id::Match` (`query_anchored::alignment_keys_match` of these rows' records): the
+    /// query-anchored reports' `fill_loc_list` (`algorithm::blastn::anchored`).
+    pub(crate) fn ids_match(
+        &self,
+        q_idx: usize,
+        a: crate::report::query_anchored::SeqKey,
+        b: crate::report::query_anchored::SeqKey,
+    ) -> bool {
+        crate::report::query_anchored::alignment_keys_match(
+            self.queries.searched(),
+            self.subjects.records(),
+            self.database_ids,
+            q_idx as u32,
+            a,
+            b,
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4329
     /// Sets both rows of `masks` for the HSP `hsp` (of the list `hsps`) with the rows
     /// `query_row` and `subject_row` where the Seq-align ids of its query and subject

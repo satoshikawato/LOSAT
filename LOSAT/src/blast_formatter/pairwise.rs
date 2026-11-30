@@ -1372,6 +1372,17 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+
+    /// Only a sequence's own: `query_masks` refused a mask that names a subject of the query's
+    /// Seq-aligns, and the subjects have no masks here (as outfmt 0's `set_row_masks`).
+    fn ids_match(
+        &self,
+        _q_idx: usize,
+        a: crate::report::query_anchored::SeqKey,
+        b: crate::report::query_anchored::SeqKey,
+    ) -> bool {
+        a == b
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040

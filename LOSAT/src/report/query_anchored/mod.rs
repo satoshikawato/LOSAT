@@ -612,6 +612,13 @@ pub(crate) trait Sequences {
     /// Appends the masks of `seq`: the query's `TMaskedQueryRegions`, a subject's of
     /// `GetSubjectMasks` (inclusive, 0-based, in the records), each with its frame (`Mask`).
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>);
+
+    /// Whether the Seq-align ids of `a` and `b` `CSeq_id::Match` (`ReportSequences::ids_match`),
+    /// which `fill_loc_list` asks of a mask's sequence and a row's: a sequence's own id matches
+    /// itself.
+    fn ids_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 /// A mask (`CSeqLocInfo`): its first and last position (inclusive, 0-based, in the record) and its
@@ -634,6 +641,9 @@ pub(crate) trait ReportSequences: Sync {
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
+    /// Whether the Seq-align ids of `a` and `b`, two sequences of query `q_idx`'s section,
+    /// `CSeq_id::Match` (`alignment_keys_match`).
+    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool;
 
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
     fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
@@ -673,6 +683,10 @@ impl Sequences for OfQuery<'_> {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_masks(self.q_idx, s_idx, out),
         }
+    }
+
+    fn ids_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b || self.sequences.ids_match(self.q_idx, a, b)
     }
 
     fn genetic_code(&self, master: bool) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
@@ -1223,8 +1237,13 @@ fn prepare_rows(
         let index = *lists.entry(key).or_insert_with(|| {
             intervals.clear();
             sequences.masks(key, &mut intervals);
-            data.masks
-                .push(fill_loc_list(map, key, query_bioseq, &intervals));
+            data.masks.push(fill_loc_list(
+                map,
+                key,
+                query_bioseq,
+                &|a, b| sequences.ids_match(a, b),
+                &intervals,
+            ));
             data.masks.len() - 1
         });
         let frame = if row == 0 {
@@ -1238,24 +1257,31 @@ fn prepare_rows(
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4291-4338
-/// A mask goes to the columns of the first row of its sequence whose letters it meets (on a
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1250
+/// A mask of sequence `key` goes to the columns of the first row, 0 to the last, whose Seq-id
+/// `CSeq_id::Match`es the mask's (`ids_match`: the rows of its sequence, and those of a sequence
+/// whose Seq-align id matches its own, `alignment_keys_match`) and whose letters it meets (on a
 /// minus-strand row its end is the first column), and `x_OutputSeq` puts those columns in lower
 /// case in every row of that sequence of frame 0: a subject's mask spreads to the same columns of
 /// its other HSPs' rows, also of the other strand (PD-LOSAT-NCBI-DEFECTS rule 2, DECISIONS
-/// T3-6). The rows of a subject that is the query's own Bioseq (`query_bioseq`) have the query's
-/// id, so the query's row, the first, takes its masks.
+/// T3-6); a query mask that misses the query's row takes a matching subject's row's columns
+/// (`tr||N` and `sp||N`, `ref|NP_1|` and `ref|NP_1.1|`: review 2 of line RG-X item X7-1w, D1), a
+/// subject's mask the query row's where the ids match. The rows of a subject that is the query's
+/// own Bioseq (`query_bioseq`) have the query's id, so the query's row, the first, takes its
+/// masks.
 fn fill_loc_list(
     map: &AlnMap<'_>,
     key: SeqKey,
     query_bioseq: Option<u32>,
+    ids_match: &dyn Fn(SeqKey, SeqKey) -> bool,
     masks: &[Mask],
 ) -> Vec<(i64, i64, i8)> {
     let own = |row_key: SeqKey| match query_bioseq {
         Some(subject) => {
             let one = |key: SeqKey| key == SeqKey::Query || key == SeqKey::Subject(subject);
-            row_key == key || (one(row_key) && one(key))
+            row_key == key || (one(row_key) && one(key)) || ids_match(key, row_key)
         }
-        None => row_key == key,
+        None => row_key == key || ids_match(key, row_key),
     };
     let mut list = Vec::new();
     for &(from, to, frame) in masks {
@@ -1523,9 +1549,8 @@ impl<P: Copy + Ord> MaskSeek<P> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
 /// Whether the Seq-align ids of the query `q_idx` (of `query_records`) and the subject `s_idx` (of
 /// a database search, its parsed deflines `listed`; else of `subject_records`) `CSeq_id::Match`
-/// (`defline_set::compare`), as `x_FillLocList` asks of a mask and a row (`mask_row`; BLASTP's `set_row_masks`, BLASTN's
-/// `pairwise::Rows`). A
-/// record read without `-parse_deflines` has a generated id, which matches no subject's.
+/// (`alignment_keys_match` of the query and the subject), as `x_FillLocList` asks of a mask and a
+/// row (`mask_row`; BLASTP's `set_row_masks`, BLASTN's `pairwise::Rows`).
 pub(crate) fn alignment_ids_match<R: crate::blastinput::fasta_reader::NamedRecord>(
     query_records: &[R],
     subject_records: &[R],
@@ -1533,26 +1558,57 @@ pub(crate) fn alignment_ids_match<R: crate::blastinput::fasta_reader::NamedRecor
     q_idx: u32,
     s_idx: u32,
 ) -> bool {
-    let Some(query) = query_records
-        .get(q_idx as usize)
-        .and_then(|record| record.names().believed)
-    else {
-        return false;
-    };
-    let subject = match listed {
-        Some(listed) => listed
-            .get(s_idx as usize)
-            .and_then(Option::as_deref)
-            .map(crate::report::db_subject::ParsedSubject::alignment_id),
-        None => subject_records
-            .get(s_idx as usize)
+    alignment_keys_match(
+        query_records,
+        subject_records,
+        listed,
+        q_idx,
+        SeqKey::Query,
+        SeqKey::Subject(s_idx),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:411-430
+/// Whether the Seq-align ids of `a` and `b`, two sequences of query `q_idx`'s section, `CSeq_id::
+/// Match` (`defline_set::compare` is `Sic::Yes`), as `x_FillLocList` asks of a mask (whose Seq-id
+/// is its sequence's) and a row: the query's id is its record's best id, a subject's that of its
+/// parsed deflines in a database search (`listed`, by rank), else its record's best id. A record
+/// read without `-parse_deflines` has a generated id, which matches no other sequence's; a
+/// sequence's own id matches itself.
+pub(crate) fn alignment_keys_match<R: crate::blastinput::fasta_reader::NamedRecord>(
+    query_records: &[R],
+    subject_records: &[R],
+    listed: Option<&[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>]>,
+    q_idx: u32,
+    a: SeqKey,
+    b: SeqKey,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let id = |key: SeqKey| match key {
+        SeqKey::Query => query_records
+            .get(q_idx as usize)
             .and_then(|record| record.names().believed)
             .map(|ids| &ids.best),
+        SeqKey::Subject(s_idx) => match listed {
+            Some(listed) => listed
+                .get(s_idx as usize)
+                .and_then(Option::as_deref)
+                .map(crate::report::db_subject::ParsedSubject::alignment_id),
+            None => subject_records
+                .get(s_idx as usize)
+                .and_then(|record| record.names().believed)
+                .map(|ids| &ids.best),
+        },
     };
-    subject.is_some_and(|subject| {
-        crate::seqid::defline_set::compare(&query.best, subject)
-            == crate::seqid::defline_set::Sic::Yes
-    })
+    match (id(a), id(b)) {
+        (Some(a), Some(b)) => {
+            crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
+        }
+        _ => false,
+    }
 }
 
 /// One row of an HSP's own alignment of two rows as `fill_row_loc_list` reads it: its columns,

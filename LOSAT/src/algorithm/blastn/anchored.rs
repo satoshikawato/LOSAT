@@ -21,7 +21,7 @@ use crate::blastinput::seq_range::Placements;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, subject_is_query_record, Mask,
-    ReportSequences,
+    ReportSequences, SeqKey,
 };
 
 /// What the sections of a BLASTN report read (module doc).
@@ -131,5 +131,10 @@ impl ReportSequences for AnchoredSequences<'_> {
         {
             push_masks(&self.rows.subject_masks(&hsp_list.hsps), out);
         }
+    }
+
+    /// The Seq-align ids of outfmt 0's rows (`pairwise::Rows::ids_match`).
+    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
+        self.rows.ids_match(q_idx, a, b)
     }
 }

@@ -117,7 +117,7 @@ fn row_loc_list_matches_fill_loc_list() {
                 &mut gaps,
                 &mut list,
             );
-            let expected = fill_loc_list(&map, map.seq_key(row), None, &masks);
+            let expected = fill_loc_list(&map, map.seq_key(row), None, &|a, b| a == b, &masks);
             assert_eq!(list, expected, "case {case} row {row} {masks:?}");
         }
     }

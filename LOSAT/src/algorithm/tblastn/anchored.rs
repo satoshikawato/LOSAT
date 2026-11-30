@@ -21,7 +21,8 @@ use crate::algorithm::tblastx::report::DisplayCode;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
-    database_label, query_record_letters, record_label, Mask, ReportSequences,
+    alignment_keys_match, database_label, query_record_letters, record_label, Mask,
+    ReportSequences, SeqKey,
 };
 use crate::report::row_letters::QueryLetters;
 
@@ -94,6 +95,20 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+
+    /// The query's and the subjects' Seq-align ids, as the query rows of outfmt 0 compare them
+    /// (`stage_e_report`): a database sequence's of its parsed deflines.
+    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
+        alignment_keys_match(
+            self.queries,
+            self.subject_records,
+            matches!(self.shown, ShownSubjects::Database { .. })
+                .then(|| self.shown.parsed_subjects()),
+            q_idx as u32,
+            a,
+            b,
+        )
+    }
 
     fn subject_genetic_code(&self) -> Option<DisplayCode> {
         Some(self.code)

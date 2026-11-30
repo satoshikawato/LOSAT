@@ -28,7 +28,9 @@ use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use crate::algorithm::tblastx::report::DisplayCode;
 use crate::report::db_subject::ParsedSubject;
-use crate::report::query_anchored::{database_label, seq_id_label, Mask, ReportSequences};
+use crate::report::query_anchored::{
+    alignment_keys_match, database_label, seq_id_label, Mask, ReportSequences, SeqKey,
+};
 
 /// What the sections of a BLASTX report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
@@ -135,6 +137,19 @@ impl ReportSequences for AnchoredSequences<'_> {
                     .map(|&(from, to)| (from.max(0) as u32, to.max(0) as u32, 0)),
             );
         }
+    }
+
+    /// The query's and the subjects' Seq-align ids, as outfmt 0's rows compare them
+    /// (`report::pairwise_hits`): a database sequence's of its parsed deflines.
+    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
+        alignment_keys_match(
+            self.queries,
+            self.subjects,
+            self.database.map(|(parsed, _)| parsed),
+            q_idx as u32,
+            a,
+            b,
+        )
     }
 
     fn query_genetic_code(&self) -> Option<DisplayCode> {

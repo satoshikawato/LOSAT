@@ -1138,6 +1138,58 @@ fn a_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1250
+// `x_FillLocList` of the query-anchored sections (`fill_loc_list`; review 2 of line RG-X item
+// X7-1w, D1: outfmt 1 to 4 of `tr||NAMEA_HUMAN` against `sp||NAMEA_HUMAN` draw the query mask
+// that misses the query's row at the subject row's columns): a mask takes the columns of the
+// first row, 0 to the last, whose Seq-id `Match`es the mask's and whose range meets it. Three rows
+// of one segment of 30 columns: the query at 0..=29, Subject_1 at 40..=69, Subject_2 at 55..=84.
+#[test]
+fn a_query_anchored_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1)],
+        lens: vec![30],
+        starts: vec![0, 40, 55],
+        plus: vec![true; 3],
+        widths: Vec::new(),
+    };
+    let mut buffers = aln_vec::MapBuffers::default();
+    let map = aln_vec::AlnMap::new_in(&ds, &mut buffers).expect("a Dense-seg with a segment");
+    // The list of `key`'s masks where the ids of `matching` (and `key`'s own) match `key`'s.
+    let placed = |key: SeqKey, matching: &[SeqKey], masks: &[Mask]| {
+        fill_loc_list(
+            &map,
+            key,
+            None,
+            &|a, b| a == b || (a == key && matching.contains(&b)),
+            masks,
+        )
+    };
+    let (query, first, second) = (SeqKey::Query, SeqKey::Subject(0), SeqKey::Subject(1));
+    // A query mask that misses the query's row: on no row without a match; at the columns of the
+    // matching later row only (Subject_2: 60 - 55 = 5), though Subject_1's row meets it too; at
+    // Subject_1's where both match (the first row).
+    let masks = [(60, 64, 0)];
+    assert!(placed(query, &[], &masks).is_empty());
+    assert_eq!(placed(query, &[second], &masks), [(5, 9, 0)]);
+    assert_eq!(placed(query, &[first], &masks), [(20, 24, 0)]);
+    assert_eq!(placed(query, &[first, second], &masks), [(20, 24, 0)]);
+    // In the masks' order: one on the query's own row first, one past Subject_2's last position
+    // (its last residue's column), one on no row.
+    assert_eq!(
+        placed(query, &[second], &[(10, 12, 0), (70, 90, 0), (85, 90, 0)]),
+        [(10, 12, 0), (15, 29, 0)]
+    );
+    // A subject's mask that misses its own row: at the query row's columns where the query's id
+    // matches; at an earlier matching subject's row before its own.
+    assert!(placed(first, &[], &[(5, 9, 0)]).is_empty());
+    assert_eq!(placed(first, &[query], &[(5, 9, 0)]), [(5, 9, 0)]);
+    assert_eq!(placed(second, &[first], &[(45, 50, 0)]), [(5, 10, 0)]);
+    assert_eq!(placed(second, &[first], &[(60, 62, 0)]), [(20, 22, 0)]);
+    assert_eq!(placed(second, &[], &[(60, 62, 0)]), [(5, 7, 0)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
 // The translated programs' rows (fix round 1 of line RG-X item X7-1w, probe fix1/tr): a BLASTX
 // query row of 100 residues on nucleotides 0..=299 (width 3) and a subject row of 100 residues at
 // 289..=388. A mask's positions go as they are to the row that meets them first.

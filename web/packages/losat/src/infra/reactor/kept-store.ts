@@ -31,17 +31,17 @@
 // instance's store has none.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
-// blocks under it. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as being
-// filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
-// changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
-// its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and reads
-// the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports its own
-// error. A piece being filled is never taken for another; where no room can be had (the others are all being filled), a
-// read takes its bytes without keeping them. An own piece is written in the table only once its read has its bytes, so
-// that a failed read leaves nothing. Every wait, for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every
-// wait of the package does: WebKit ends a worker whose thread waits only once the wait returns (thread-host.ts,
-// shared-memory.ts `endWaits`), and a cancel ends the run's workers while one may be inside a fill. The serial instance
-// never waits: it has no piece being filled.
+// blocks under it. A read of the Blob happens outside the lock: for a shared piece, on a piece that it reserved as
+// being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the
+// filler changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece
+// however its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it
+// and reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports
+// its own error. A piece being filled is never taken for another; a read ahead that finds no room among the shared
+// pieces (they are all being filled) is the thread's own, read ahead as before WW4m, and nothing goes for it before. An
+// own piece is written in the table only once its read has its bytes, so that a failed read leaves nothing. Every wait,
+// for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every wait of the package does: WebKit ends a
+// worker whose thread waits only once the wait returns (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends
+// the run's workers while one may be inside a fill. The serial instance never waits: it has no piece being filled.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
 // files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are
@@ -358,16 +358,15 @@ export class KeptStore {
           }
           ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
           stop = Math.min(size, Math.max(end, at + ahead));
+          // A read ahead is for the run's other threads too (at most AHEAD_BYTES), where the run's shared pieces have room
+          // for it (not where they are all being filled).
           if (stop > end && this.threads > 1) {
-            // A read ahead, for the run's other threads too (at most AHEAD_BYTES): one that finds no room (the shared
-            // pieces are being filled) takes only its own bytes, which are not kept.
             reserved = this.reserve(file, at, stop - at, ahead, use);
             if (reserved >= 0) reservedSeq = Atomics.load(this.ints, this.piecesAt + reserved * PIECE_INTS + SEQ);
-            else stop = end;
-          } else {
-            // The thread's own; a piece of more than KEEP_BYTES is not kept, and reads as it did before WW4m.
-            keep = stop - at <= KEEP_BYTES;
           }
+          // Else the thread's own, with its read-ahead; a piece of more than KEEP_BYTES is not kept, and reads as it did
+          // before WW4m.
+          keep = reserved < 0 && stop - at <= KEEP_BYTES;
         }
       } finally {
         this.unlock();
@@ -429,17 +428,18 @@ export class KeptStore {
 
   /**
    * Under the lock: a shared piece for `length` (at most AHEAD_BYTES) bytes of the file from `start`, being filled, with its
-   * blocks, charged to this thread; -1 where no room can be had. This thread's pieces used longest ago go to make room
-   * within its charge, then the shared pieces used longest ago, whichever thread read them, within the run's KEEP_BYTES
-   * and KEEP_PIECES of shared pieces.
+   * blocks, charged to this thread; -1 where the run's shared pieces have no room (they are all being filled), before
+   * anything goes. This thread's pieces used longest ago go to make room within its charge, then the shared pieces used
+   * longest ago, whichever thread read them, within the run's KEEP_BYTES and KEEP_PIECES of shared pieces.
    */
   private reserve(file: number, start: number, length: number, ahead: number, use: number): number {
     const need = Math.ceil(length / BLOCK_BYTES);
     const charge = need * BLOCK_BYTES;
-    if (!this.makeRoom(charge)) return -1;
+    // Nothing goes for a piece that then finds no room.
+    if (!this.sharedRoom(charge) || !this.makeRoom(charge)) return -1;
     while (this.ints[SHARED_BYTES]! + charge > KEEP_BYTES || this.ints[SHARED_PIECES]! >= KEEP_PIECES) {
       const oldest = this.oldest(0, KEEP_PIECES, -1);
-      if (oldest < 0) return -1;
+      if (oldest < 0) throw new Error('the kept store has fewer ready shared pieces than its room for them counted');
       this.drop(oldest);
     }
     let piece = 0;
@@ -468,6 +468,22 @@ export class KeptStore {
     this.ints[SHARED_PIECES] = this.ints[SHARED_PIECES]! + 1;
     this.made(piece, file, start, length, ahead, use, FILLING);
     return piece;
+  }
+
+  /**
+   * Under the lock: whether the run's shared pieces have room for `charge` more bytes and a piece more once the ready ones
+   * go (those being filled stay).
+   */
+  private sharedRoom(charge: number): boolean {
+    if (this.ints[SHARED_BYTES]! + charge <= KEEP_BYTES && this.ints[SHARED_PIECES]! < KEEP_PIECES) return true;
+    let bytes = charge;
+    let pieces = 1;
+    for (let piece = 0; piece < KEEP_PIECES; piece++) {
+      if (this.ints[this.piecesAt + piece * PIECE_INTS + STATE] !== FILLING) continue;
+      bytes += this.chargeOf(piece);
+      pieces++;
+    }
+    return bytes <= KEEP_BYTES && pieces <= KEEP_PIECES;
   }
 
   /**

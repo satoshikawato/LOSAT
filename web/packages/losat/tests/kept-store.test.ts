@@ -290,35 +290,69 @@ describe("the kept bytes of a run's files", () => {
     expect(a!.store.sharedBytes).toBe(4 * BLOCK_BYTES);
   });
 
-  it('takes only its own bytes, without keeping them, in a read ahead that finds the shared pieces all being filled; the S pieces used longest ago go first, whichever thread read them', () => {
-    const [a, b] = threadsOf(2);
+  it("keeps a read ahead that finds the shared pieces all being filled as the thread's own, read ahead, and lets go of nothing for it before; then the S pieces used longest ago go first, whichever thread read them", () => {
+    // The review of R3 (should-fix 1): 12 threads each read ahead in a chain, each inside the read of the one before (its
+    // piece being filled), until the 12th (at 8128 KiB) finds the run's room for shared pieces taken by those being filled.
+    // Its thread held 7 MiB of its own before: 7 MiB and the 1 MiB ahead fit its charge, so both stay.
+    const threads = threadsOf(13);
     const size = 16 * AHEAD_BYTES;
     const starts = chainStarts(12);
+    const last = threads[11]!;
+    last.get(1, size, 5_000_000, 5_000_000 + 7 * AHEAD_BYTES);
     const inner: Array<[number, number, number]> = [];
-    // Reads ahead in a chain, A and B in turn, each inside the read of the one before (its piece being filled), until
-    // the 12th (B's, at 8128 KiB) finds the run's room for shared pieces taken by those being filled.
     const nest = (k: number): void => {
-      const thread = k % 2 === 0 ? a! : b!;
-      const bytes = readOf(thread.store, 0, size, starts[k]!, starts[k]! + 10, (at, stop) => {
-        inner.push([k % 2, at, stop]);
+      const bytes = readOf(threads[k]!.store, 0, size, starts[k]!, starts[k]! + 10, (at, stop) => {
+        inner.push([k, at, stop]);
         if (k < 11) nest(k + 1);
         return bytesOf(0, at, stop);
       });
       expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, starts[k]!, starts[k]! + 10)))).toBe(true);
     };
     nest(0);
-    expect(inner.length).toBe(12);
     expect(inner.slice(0, 11).map(([, at, stop]) => [at, stop])).toEqual(starts.slice(0, 11).map((at, k) => [at, starts[k + 1]!]));
-    expect(inner[11]).toEqual([1, starts[11]!, starts[11]! + 10]);
-    expect(a!.store.sharedBytes).toBe(starts[11]!);
-    // The next read ahead from there finds room: the run's oldest shared pieces go (A's 64 KiB and 256 KiB, B's 128 KiB and
-    // 512 KiB), their makers' charges falling.
-    b!.get(0, size, starts[11]!, starts[11]! + 10);
-    expect(b!.reads).toEqual([[0, starts[11]!, starts[11]! + AHEAD_BYTES]]);
-    expect(a!.store.sharedBytes).toBe(KEEP_BYTES);
-    expect(a!.store.chargedBytes).toBe(4 * AHEAD_BYTES);
-    expect(b!.store.chargedBytes).toBe(4 * AHEAD_BYTES);
-    expect(a!.store.keptBytes).toBe(KEEP_BYTES);
+    expect(inner[11]).toEqual([11, starts[11]!, starts[11]! + AHEAD_BYTES]);
+    expect(last.store.sharedBytes).toBe(starts[11]!);
+    expect(last.store.chargedBytes).toBe(KEEP_BYTES);
+    // Its next reads in order take the bytes that it read ahead, and its 7 MiB are still kept: no read of the Blob.
+    for (let k = 1; k < 6; k++) last.get(0, size, starts[11]! + 10 * k, starts[11]! + 10 * (k + 1));
+    last.get(1, size, 5_000_000, 5_000_100);
+    expect(last.reads).toEqual([[1, 5_000_000, 5_000_000 + 7 * AHEAD_BYTES]]);
+    // The next read ahead from there, of another thread, finds room: the run's oldest shared pieces go (those of the
+    // threads 0-3, 64 KiB to 512 KiB), their makers' charges falling.
+    const next = threads[12]!;
+    next.get(0, size, starts[11]! + AHEAD_BYTES, starts[11]! + AHEAD_BYTES + 10);
+    expect(next.reads).toEqual([[0, starts[11]! + AHEAD_BYTES, starts[11]! + 2 * AHEAD_BYTES]]);
+    expect(next.store.sharedBytes).toBe(KEEP_BYTES);
+    expect(threads.slice(0, 5).map((thread) => thread.store.chargedBytes)).toEqual([0, 0, 0, 0, AHEAD_BYTES]);
+    expect(next.store.keptBytes).toBe(2 * KEEP_BYTES);
+  });
+
+  it("lets its own piece used longest ago go for a read ahead kept as its own where the shared pieces are all being filled, as before WW4m", () => {
+    // The review of R3 (should-fix 1, its 7.5 MiB case): 7.5 MiB of its own and the 1 MiB ahead do not fit its charge.
+    const threads = threadsOf(10);
+    const size = 100 * AHEAD_BYTES;
+    const last = threads[9]!;
+    last.get(1, size, 5_000_000, 5_000_000 + 7.5 * AHEAD_BYTES);
+    // Thread 0 reads ahead from the file's start to 1984 KiB; threads 1-8 each fill 1 MiB from there at once, and thread 9
+    // goes on from the last of them, 10 bytes at a time.
+    const starts = chainStarts(6);
+    for (const start of starts.slice(0, 5)) threads[0]!.get(0, size, start, start + 10);
+    const from = (k: number) => starts[5]! + (k - 1) * AHEAD_BYTES;
+    const nest = (k: number): void => {
+      if (k === 9) {
+        for (let j = 0; j < 6; j++) last.get(0, size, from(9) + 10 * j, from(9) + 10 * (j + 1));
+        return;
+      }
+      readOf(threads[k]!.store, 0, size, from(k), from(k) + 10, (at, stop) => {
+        nest(k + 1);
+        return bytesOf(0, at, stop);
+      });
+    };
+    nest(1);
+    expect(last.reads.slice(1)).toEqual([[0, from(9), from(9) + AHEAD_BYTES]]);
+    expect(last.store.chargedBytes).toBe(AHEAD_BYTES);
+    last.get(1, size, 5_000_000, 5_000_100);
+    expect(last.reads.length).toBe(3);
   });
 
   for (const threads of [1, 2]) {

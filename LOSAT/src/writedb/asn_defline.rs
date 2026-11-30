@@ -2498,19 +2498,15 @@ impl TseFeatureIndex {
         total
     }
 
-    /// The total range on Bioseq `bio_idx` of the pieces of `loc` whose Seq-id `on` takes.
-    fn loc_total_range_by(
-        &self,
-        loc: &CompactLoc,
-        bio_idx: usize,
-        on: impl Fn(IdRef) -> bool,
-    ) -> Option<(u64, u64)> {
+    /// The total range of a feature location `loc` among the features of Bioseq `bio_idx`
+    /// (`CFeat_CI`): its pieces under that Bioseq's Seq-ids.
+    fn loc_total_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
         let mut min_from = u64::MAX;
         let mut max_to = 0u64;
         let mut any = false;
         for p in &loc.pieces {
             let Some(r) = p.id else { continue };
-            if !on(r) {
+            if !self.attached(r).contains(&(bio_idx as u32)) {
                 continue;
             }
             let (from, to_open) = if p.is_whole {
@@ -2529,19 +2525,6 @@ impl TseFeatureIndex {
             any = true;
         }
         any.then_some((min_from, max_to))
-    }
-
-    /// The total range of a feature location `loc` among the features of Bioseq `bio_idx`
-    /// (`CFeat_CI`): its pieces under that Bioseq's Seq-ids.
-    fn loc_total_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
-        self.loc_total_range_by(loc, bio_idx, |r| {
-            self.attached(r).contains(&(bio_idx as u32))
-        })
-    }
-
-    /// The total range of `loc` on Bioseq `bio_idx` as the scope finds its pieces' Seq-ids.
-    fn loc_total_range_found(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
-        self.loc_total_range_by(loc, bio_idx, |r| self.bio_of(r) == Some(bio_idx))
     }
 
     /// The ranges of `loc` by sequence (`seq_key`) and orientation for `TestForOverlap64`; all on
@@ -2688,34 +2671,74 @@ impl TseFeatureIndex {
         self.sorted_bioseq_intervals(a) == self.sorted_bioseq_intervals(b)
     }
 
-    /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` into
-    /// `CFeatTree`'s `m_InfoMap` (shared Bioseq with intersecting total range and intersecting
-    /// `CHandleRange::GetStrandsFlag`).
+    /// Whether a feature iterator whose map of ranges is `query` collects the feature at `feat`.
+    /// The feature is indexed under each Seq-id of its own map of ranges with that handle
+    /// range's keys (`HandleRange::keys`); the iterator looks, for each Seq-id of `query` the
+    /// scope finds, at the features indexed under the Seq-ids of that Bioseq whose key meets
+    /// one of the Seq-id's ranges, and takes one whose strands match: with `intervals`
+    /// (`SetOverlapIntervals`) the feature's handle range meets the query's (`has_gaps`), else
+    /// the query's ranges meet its key on the strand its strands flag gives (unknown for both);
+    /// without (`SetOverlapTotalRange`) their strands flags share a strand.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2737-2740
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2124-2130,3171-3207
-    fn total_range_and_strand_intersects(
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-784
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2745,3132-3137,3294-3296,3432-3445
+    fn feat_ci_collects(
         &self,
-        cds_loc: &CompactLoc,
-        cand_loc: &CompactLoc,
+        query: &[(IdRef, HandleRange)],
+        feat: &CompactLoc,
+        intervals: bool,
     ) -> bool {
-        if (handle_range_strands_flag(cds_loc) & handle_range_strands_flag(cand_loc)) == 0 {
-            return false;
-        }
-        for p in &cds_loc.pieces {
-            let Some(bi) = p.id.and_then(|r| self.bio_of(r)) else {
-                continue;
+        let feat_map = handle_range_map(feat);
+        query.iter().any(|(q, hr)| {
+            let Some(bi) = self.bio_of(*q) else {
+                return false;
             };
-            if let (Some((cf, ct)), Some((gf, gt))) = (
-                self.loc_total_range_found(cds_loc, bi),
-                self.loc_total_range_on(cand_loc, bi),
-            ) {
-                if gf < ct && cf < gt {
-                    return true;
-                }
+            feat_map
+                .iter()
+                .filter(|(f, _)| self.attached(*f).contains(&(bi as u32)))
+                .any(|(_, fhr)| {
+                    fhr.keys().into_iter().any(|key| {
+                        let meets = hr.ranges.iter().any(|&(r, _)| ranges_meet(r, key));
+                        meets
+                            && if !intervals {
+                                hr.strands_flag() & fhr.strands_flag() != 0
+                            } else if fhr.has_gaps() {
+                                hr.intersecting_with(fhr)
+                            } else {
+                                let strand = match fhr.strands_flag() {
+                                    1 => 1,
+                                    2 => 2,
+                                    _ => 0,
+                                };
+                                hr.intersecting_range(key, strand)
+                            }
+                    })
+                })
+        })
+    }
+
+    /// The map of ranges of the feature iterator `GetOverlappingFeatures` makes for `loc`: on
+    /// one Seq-id the scope finds (`CSeq_loc::GetId`), one range from its start to its stop on
+    /// the location's strand (the whole range on the unknown strand for `whole`), else the
+    /// location's own map (`handle_range_map`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+    fn overlap_query(&self, loc: &CompactLoc) -> Vec<(IdRef, HandleRange)> {
+        let one = loc
+            .first_id
+            .filter(|&r| loc.exact && self.bio_of(r).is_some());
+        let Some(r) = one else {
+            return handle_range_map(loc);
+        };
+        let mut hr = HandleRange::new();
+        match loc.pieces.as_slice() {
+            [p] if p.is_whole => hr.add(RANGE_WHOLE, 0),
+            _ => {
+                let span = ranges_span_on(&self.loc_ranges_by_rev(loc, true), 0);
+                hr.add(span.unwrap_or(RANGE_EMPTY), self.loc_strand(loc));
             }
         }
-        false
+        vec![(r, hr)]
     }
 
     /// `s_GetCdregionLabel` + `feature::GetLabel` (`fFGL_Content`) for a `Cdregion` feature: the
@@ -2799,12 +2822,14 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1749-1759,2106-2142,2234-2250,2601-2700,3127-3143,3250-3256,3321-3337
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
     fn best_gene_for_cds(&self, cds: &CdsFeature) -> Option<&GeneFeature> {
-        // Explicit Feat-id xref only matches a gene that `AddGenesForCds` collected into `m_InfoMap`.
+        // `AddGenesForCds` collects the genes a feature iterator on the CDS's location finds
+        // into `m_InfoMap`; an explicit Feat-id xref only matches one of them.
+        let cds_map = handle_range_map(&cds.loc);
         for fid in &cds.feat_id_xrefs {
             if let Some(gis) = self.gene_by_feat_id.get(fid) {
                 for &gi in gis {
                     let g = &self.genes[gi];
-                    if self.total_range_and_strand_intersects(&cds.loc, &g.loc) {
+                    if self.feat_ci_collects(&cds_map, &g.loc, false) {
                         return Some(g);
                     }
                 }
@@ -2814,12 +2839,11 @@ impl TseFeatureIndex {
         let cds_bio = self.first_found_bio(&cds_ranges)?;
         let gene_index = self.genes_by_bioseq.get(&cds_bio)?;
         let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
-        let cds_sflag = handle_range_strands_flag(&cds.loc);
 
         let mut best: Option<(i8, u64, u64, u64, GeneAnnotTieKey, usize)> = None;
         gene_index.for_each_covering(cds_from, cds_to, |gi| {
             let g = &self.genes[gi];
-            if (cds_sflag & handle_range_strands_flag(&g.loc)) == 0 {
+            if !self.feat_ci_collects(&cds_map, &g.loc, false) {
                 return;
             }
             let (neg_quality, diff) =
@@ -2887,11 +2911,12 @@ impl TseFeatureIndex {
         let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
 
         let find_for = |target: &CompactLoc| -> Option<&BiosrcFeature> {
+            let query = self.overlap_query(target);
             let mut best: Option<(u64, u64, std::cmp::Reverse<u64>, BiosrcAnnotTieKey, usize)> =
                 None;
             src_index.for_each_covering(cds_from, cds_to, |si| {
                 let src = &self.biosrcs[si];
-                if !cfeat_ci_intervals_strand_match(self.loc_strand(target), &src.loc) {
+                if !self.feat_ci_collects(&query, &src.loc, true) {
                     return;
                 }
                 let Some(diff) = self.test_for_overlap_subset(&src.loc, target) else {
@@ -2930,12 +2955,12 @@ impl TseFeatureIndex {
         let cds_bio = self.first_found_bio(&cds_ranges)?;
         let gene_index = self.genes_by_bioseq.get(&cds_bio)?;
         let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
-        let cds_sflag = handle_range_strands_flag(&cds.loc);
+        let query = self.overlap_query(&cds.loc);
 
         let mut cands: Vec<(u64, u64, std::cmp::Reverse<u64>, GeneAnnotTieKey, usize)> = Vec::new();
         gene_index.for_each_covering(cds_from, cds_to, |gi| {
             let g = &self.genes[gi];
-            if (cds_sflag & handle_range_strands_flag(&g.loc)) == 0 {
+            if !self.feat_ci_collects(&query, &g.loc, false) {
                 return;
             }
             let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc) else {
@@ -3059,43 +3084,6 @@ fn test_strands(s1: i32, s2: i32) -> bool {
         return false;
     }
     s1 == s2 || s1 == 3 || s2 == 3 || (s1 == 0 && s2 != 2) || (s2 == 0 && s1 != 2)
-}
-
-/// `CHandleRange::GetStrandsFlag`: bit 1 (`eStrandPlus`) when any piece is not `minus`,
-/// bit 2 (`eStrandMinus`) when any piece is `unknown`/`minus`/`both`/`both-rev`.
-///
-/// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:185-199
-/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:81-106
-fn handle_range_strands_flag(loc: &CompactLoc) -> u8 {
-    let mut flags = 0u8;
-    for p in &loc.pieces {
-        if p.strand != 2 {
-            flags |= 1;
-        }
-        if matches!(p.strand, 0 | 2 | 3 | 4) {
-            flags |= 2;
-        }
-    }
-    flags
-}
-
-/// `CAnnot_Collector::x_MatchRange` strand check for `eOverlap_Intervals` (`GetBestOverlappingFeat`
-/// with `eOverlap_SubsetRev`).
-///
-/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2700-2735
-/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:219-228
-fn cfeat_ci_intervals_strand_match(q_strand: i32, cand: &CompactLoc) -> bool {
-    if cand.pieces.len() <= 1 {
-        let cand_s = match handle_range_strands_flag(cand) {
-            1 => 1,
-            2 => 2,
-            _ => 0,
-        };
-        return q_strand == 0 || cand_s == 0 || q_strand == cand_s;
-    }
-    cand.pieces
-        .iter()
-        .any(|p| q_strand == 0 || p.strand == 0 || q_strand == p.strand)
 }
 
 /// `SeqLocRevCmpl` on a `CompactLoc`: flips every piece's strand via `Reverse` and reverses order.
@@ -4607,6 +4595,151 @@ impl HandleRange {
         }
         ret
     }
+
+    /// The strands of the ranges (`GetStrandsFlag`): bit 1 for plus, bit 2 for minus, from the
+    /// first range's strand and, unless `circular`, from the totals (the strands of the
+    /// non-empty ranges); none without ranges.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:81-106
+    fn strands_flag(&self) -> u8 {
+        let Some(&(_, first)) = self.ranges.first() else {
+            return 0;
+        };
+        let totals = !self.circular;
+        let mut ret = 0;
+        if (totals && self.plus.0 < self.plus.1) || Self::includes_plus(first) {
+            ret |= 1;
+        }
+        if (totals && self.minus.0 < self.minus.1) || Self::includes_minus(first) {
+            ret |= 2;
+        }
+        ret
+    }
+
+    /// Whether the ranges are more than one or the location goes on to or comes from another
+    /// Seq-id (`HasGaps`): a feature indexed with such a handle range is matched by its ranges.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:445-448
+    fn has_gaps(&self) -> bool {
+        self.ranges.len() > 1 || self.more_before || self.more_after
+    }
+
+    /// The ranges a feature is indexed under for this Seq-id: `overlapping`, or for a
+    /// `circular` one the plus total on to the end and the minus total from the start (the
+    /// other way round when the first range is on a reverse strand); none when `overlapping`
+    /// is empty (NCBI posts an empty region and indexes nothing).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-784
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:377-414
+    fn keys(&self) -> Vec<(u64, u64)> {
+        let all = self.overlapping();
+        if all.1 <= all.0 {
+            return Vec::new();
+        }
+        if !(self.circular && self.has_gaps()) {
+            return vec![all];
+        }
+        let (mut start, mut end) = (self.plus, self.minus);
+        if self
+            .ranges
+            .first()
+            .is_some_and(|&(_, s)| is_reverse_strand(s))
+        {
+            start.0 = RANGE_WHOLE.0;
+            end.1 = RANGE_WHOLE.1;
+        } else {
+            start.1 = RANGE_WHOLE.1;
+            end.0 = RANGE_WHOLE.0;
+        }
+        vec![start, end]
+    }
+
+    /// Whether the ranges meet those of `other` (`IntersectingWith`): the plus totals or the
+    /// minus totals meet (or either is `circular`), and a range of each meets on strands that
+    /// meet.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:219-258
+    fn intersecting_with(&self, other: &HandleRange) -> bool {
+        let totals = self.circular
+            || other.circular
+            || ranges_meet(self.plus, other.plus)
+            || ranges_meet(self.minus, other.minus);
+        totals
+            && self.ranges.iter().any(|&(a, s)| {
+                other
+                    .ranges
+                    .iter()
+                    .any(|&(b, t)| ranges_meet(a, b) && strands_meet(s, t))
+            })
+    }
+
+    /// Whether a range meets `range` on a strand that meets `strand` (`IntersectingWith` with
+    /// a range and a strand).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:430-442
+    fn intersecting_range(&self, range: (u64, u64), strand: i32) -> bool {
+        self.ranges
+            .iter()
+            .any(|&(r, s)| ranges_meet(range, r) && strands_meet(strand, s))
+    }
+}
+
+/// Whether two ranges (`CRange`) meet: neither is empty and they share a position.
+fn ranges_meet(a: (u64, u64), b: (u64, u64)) -> bool {
+    a.0.max(b.0) < a.1.min(b.1)
+}
+
+/// Whether two strands meet in a handle range (`x_IntersectingStrands`): either is unknown,
+/// or they are the same.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:219-228
+fn strands_meet(a: i32, b: i32) -> bool {
+    a == 0 || b == 0 || a == b
+}
+
+/// The feature iterator's map of ranges for a location (NCBI's `CHandleRangeMap::AddLocation`
+/// with no master sequence and no trans-splicing), in the order its Seq-ids first come: each
+/// piece or `empty` sub-location (`CompactLoc::adds`) adds its range (the empty one for
+/// `empty`, the whole one on the unknown strand for `whole`) to its Seq-id's `HandleRange`,
+/// and where the location goes from one Seq-id to another, the first goes on to
+/// (`more_after`) and the second comes from (`more_before`) another one; the start of an
+/// `equiv` member after the first is no such step.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208,246-281
+fn handle_range_map(loc: &CompactLoc) -> Vec<(IdRef, HandleRange)> {
+    let mut handles: Vec<(IdRef, HandleRange)> = Vec::new();
+    // The Seq-id of the last range added.
+    let mut prev: Option<IdRef> = None;
+    for add in loc.adds() {
+        let (id, range, strand) = match add {
+            LocAdd::Member => {
+                prev = None;
+                continue;
+            }
+            LocAdd::Empty(r) => (Some(r), RANGE_EMPTY, 0),
+            LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, 0),
+            LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
+        };
+        let Some(r) = id else {
+            prev = None;
+            continue;
+        };
+        let i = match handles.iter().position(|h| h.0 == r) {
+            Some(i) => i,
+            None => {
+                handles.push((r, HandleRange::new()));
+                handles.len() - 1
+            }
+        };
+        let from = prev.filter(|&q| q != r);
+        if let Some(j) = from.and_then(|q| handles.iter().position(|h| h.0 == q)) {
+            handles[j].1.more_after = true;
+            handles[i].1.more_before = true;
+        }
+        handles[i].1.add(range, strand);
+        prev = Some(r);
+    }
+    handles
 }
 
 /// A map being walked (`BioseqFeatureView::walk_map`): its Bioseq, the range of it the walk
@@ -5174,11 +5307,8 @@ impl BioseqFeatureView<'_> {
 
     /// The walk of a feature iterator on a location (`CFeat_CI` with the scope, or on the one
     /// Bioseq of the location over its range). The location makes the iterator's map of ranges
-    /// in `CSeq_loc_CI` order (`CompactLoc::adds`): each piece or `empty` sub-location adds its
-    /// range (the empty one for `empty`) to its Seq-id's `HandleRange` (when `note`, the Seq-id is
-    /// looked up with the scope), and where the location goes from one Seq-id to another, the
-    /// first goes on to (`more_after`) and the second comes from (`more_before`) another one; the
-    /// start of an `equiv` member after the first is no such step. Then the walk (`walk`) starts
+    /// (`handle_range_map`; when `note`, each Seq-id is looked up with the scope in
+    /// `CSeq_loc_CI` order). Then the walk (`walk`) starts
     /// from the Bioseq of each Seq-id whose map has a reference or cannot be built (`seq_map`),
     /// over its handle's range (`HandleRange::overlapping`); more than one such Bioseq is walked
     /// in the order of the Seq-id handles in memory, which LOSAT does not model. Gives `None`
@@ -5187,7 +5317,6 @@ impl BioseqFeatureView<'_> {
     /// then.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_types_ci.cpp:121-151
-    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208,246-281
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2430,3432-3445
     /// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:142-146
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
@@ -5197,42 +5326,20 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
-        let mut handles: Vec<(IdRef, HandleRange)> = Vec::new();
-        // The Seq-id of the last range added.
-        let mut prev: Option<IdRef> = None;
-        for add in loc.adds() {
-            let (id, range, strand) = match add {
-                LocAdd::Member => {
-                    prev = None;
-                    continue;
+        if note {
+            for add in loc.adds() {
+                let id = match add {
+                    LocAdd::Member => None,
+                    LocAdd::Empty(r) => Some(r),
+                    LocAdd::Piece(p) => p.id,
+                };
+                if let Some(r) = id {
+                    index.note_made(r);
+                    scope.keep(r);
                 }
-                LocAdd::Empty(r) => (Some(r), RANGE_EMPTY, 0),
-                LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, p.strand),
-                LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
-            };
-            let Some(r) = id else {
-                prev = None;
-                continue;
-            };
-            if note {
-                index.note_made(r);
-                scope.keep(r);
             }
-            let i = match handles.iter().position(|h| h.0 == r) {
-                Some(i) => i,
-                None => {
-                    handles.push((r, HandleRange::new()));
-                    handles.len() - 1
-                }
-            };
-            let from = prev.filter(|&q| q != r);
-            if let Some(j) = from.and_then(|q| handles.iter().position(|h| h.0 == q)) {
-                handles[j].1.more_after = true;
-                handles[i].1.more_before = true;
-            }
-            handles[i].1.add(range, strand);
-            prev = Some(r);
         }
+        let handles = handle_range_map(loc);
         // Each Bioseq's map is asked for a reference, and one that cannot be built throws there
         // (`walk_levels` asks again), in the order of the handles.
         let starts: Vec<WalkStart> = handles

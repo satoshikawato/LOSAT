@@ -9182,9 +9182,11 @@ fn run_in_pool(
                 // so read the query length from `lengths` (set before the search).
                 let record = searched.get(query.checked_sub(start)?)?;
                 Some(crate::report::query_bioseq::QueryRecordRef {
-                    believed: record.believed()?,
+                    believed: Some(record.believed()?),
+                    local_id: &record.local_id,
                     title: &record.title,
                     length: *lengths.get(query)?,
+                    letters: &[],
                 })
             };
             let writers = found_writers(&output_formats);

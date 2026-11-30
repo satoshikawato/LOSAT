@@ -255,9 +255,11 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
     let record = |h: usize| {
         (h == 0).then_some(QueryRecordRef {
-            believed: &query,
+            believed: Some(&query),
+            local_id: "",
             title: b"query",
             length: 10,
+            letters: &[],
         })
     };
     let mut seen = FoundShown::default();

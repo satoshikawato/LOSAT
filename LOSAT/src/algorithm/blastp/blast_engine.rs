@@ -10355,7 +10355,7 @@ fn resolve_seen_queries(
             Some(all) => all.get(query)?,
             None => query_records.get(query.checked_sub(scopes.first())?)?,
         };
-        crate::report::query_bioseq::QueryRecordRef::of(found)
+        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
     };
     let known = if all_queries.is_some() {
         0..usize::MAX

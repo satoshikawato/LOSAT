@@ -4180,7 +4180,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
         .expect("the dual record");
     let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
     let mut seen = crate::report::query_bioseq::FoundShown::default();
-    seen.note_generated(1, ordinal);
+    seen.note_generated((1, ordinal), None, true);
     let none = crate::seqid::relation::QueryIndex::default;
     let plain = PrefetchQueries::new(1, &none);
     assert!(!plain.finds(ordinal));

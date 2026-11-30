@@ -76,3 +76,48 @@ fn a_plus_row_of_a_held_subject_reads_up_to_the_holders_end() {
     assert_eq!(subject_row(true, Some(6)), b"AACC-GG--");
     assert_eq!(subject_row(true, None), b"AACC-GG--");
 }
+
+/// One segment of length 0 at position 0 of both rows (a BLASTX HSP of length 0,
+/// `serial::seqalign::empty_row_segments`), the subject on the strand `plus`: the subject row's
+/// letters where its vector has `size` letters.
+fn empty_subject_row(plus: bool, size: Option<u32>) -> Vec<u8> {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![0],
+        starts: vec![0, 0],
+        plus: vec![true, plus],
+        widths: Vec::new(),
+    };
+    let mut buffers = MapBuffers::default();
+    let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
+    let held = Held {
+        query: b"ACGTACGTA",
+        holder: b"AACCGG",
+        size,
+    };
+    let mut out = Vec::new();
+    let mut reads = Vec::new();
+    // `GetWholeAlnSeqString`'s `stop = start + len - 1` of the segment: `u32::MAX` at 0.
+    map.seq_string_reads(1, |from, to| {
+        reads.push((from, to));
+        map.seq_string(1, from, to, &held, &mut out)
+    })
+    .unwrap();
+    assert_eq!(reads, [(0, u32::MAX)]);
+    out
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+#[test]
+fn a_segment_of_length_0_at_position_0_reads_nothing_with_or_without_a_size() {
+    // `GetSeqData(0, 0)` on the plus strand, `GetSeqData(size, size)` on the minus strand.
+    for plus in [true, false] {
+        for size in [Some(6), Some(0), None] {
+            assert_eq!(
+                empty_subject_row(plus, size),
+                b"",
+                "plus {plus} size {size:?}"
+            );
+        }
+    }
+}

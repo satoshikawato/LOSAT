@@ -203,12 +203,14 @@ pub(crate) fn display_positives(
 /// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
 /// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
 /// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`.
+/// which wraps past `size` and returns none whenever `to >= size`. A segment of length 0 reads
+/// `from` to `from - 1`: `to + 1` is `from` in the unsigned `TSeqPos` (`GetSeqData(0, 0)` at
+/// position 0, where `to` is `u32::MAX`), so it reads none on either strand.
 pub(crate) fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
     if minus && to >= size {
         return None;
     }
-    let end = to.saturating_add(1).min(size);
+    let end = to.wrapping_add(1).min(size);
     (from < end).then_some((from, end))
 }
 

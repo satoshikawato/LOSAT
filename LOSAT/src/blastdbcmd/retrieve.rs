@@ -224,14 +224,14 @@ impl<'a> Source<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-323
-    /// `GetSeqLength` of `oid`: signed 32-bit `int` as returned by NCBI's `GetSeqLengthProt`
-    /// and `GetSeqLengthExact`.
+    /// `GetSeqLength` of `oid`: NCBI's signed 32-bit `GetSeqLengthProt`, or `GetSeqLengthExact`
+    /// without the overflow of its 32-bit product (approved exception 40).
     pub fn length(&self, oid: u32) -> Result<i64, Stop> {
         let at = self.at(oid)?;
         if self.protein {
             Ok(i64::from(self.db.protein_length_i32_at(at)?))
         } else {
-            Ok(i64::from(self.db.nucleotide_length_i32_at(at)?))
+            Ok(self.db.nucleotide_length_i64_at(at)?)
         }
     }
 
@@ -240,14 +240,14 @@ impl<'a> Source<'a> {
     /// The length that `GetBioseq` takes from `x_GetSequence` for `oid`: a protein's from the
     /// index (`GetSeqLengthProt`), a nucleotide's from the last byte of its packed bases, or -1
     /// for one at offset 0 of a sequence file of no bytes
-    /// (`SeqDb::nucleotide_sequence_len_i32_at`), where [`Source::length`] (`GetSeqLengthExact`)
-    /// crashes NCBI.
+    /// (`SeqDb::nucleotide_letters_len_at`, which refuses one past NCBI's `int`), where
+    /// [`Source::length`] (`GetSeqLengthExact`) crashes NCBI.
     pub fn sequence_length(&self, oid: u32) -> Result<i64, Stop> {
         let at = self.at(oid)?;
         if self.protein {
             Ok(i64::from(self.db.protein_length_i32_at(at)?))
         } else {
-            Ok(i64::from(self.db.nucleotide_sequence_len_i32_at(at)?))
+            Ok(self.db.nucleotide_letters_len_at(at)?)
         }
     }
 
@@ -404,7 +404,7 @@ impl<'a> Source<'a> {
         let at = self.at(oid)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1627-1628
         // `x_GetAmbigSeq` takes the length of `x_GetSequence`.
-        if self.db.nucleotide_sequence_len_i32_at(at)? < 1 {
+        if self.db.nucleotide_letters_len_at(at)? < 1 {
             return if error_when_empty {
                 Err(Stop::Ncbi(
                     "Error: could not get sequence or range.".to_string(),

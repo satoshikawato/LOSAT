@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
 use super::volume::SequenceBlock;
-use super::{SeqDb, SeqDbError, SeqType};
+use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::utils::test_dir::TempDir;
 
 /// Seeded rounds of damage per target file, after the cuts.
@@ -264,9 +264,13 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
                         (length, length + 1),
                     ];
                     for (from, to) in ranges {
-                        tally.check(db.nucleotide_iupac_range(ordinal, from, to));
+                        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                            tally.check(db.nucleotide_iupac_range(ordinal, from, to, rebuild));
+                        }
                     }
-                    if let Some(ambiguity) = tally.check(db.nucleotide_ambiguity(ordinal)) {
+                    if let Some(ambiguity) =
+                        tally.check(db.nucleotide_ambiguity(ordinal, RebuildDna::Na8))
+                    {
                         tally.check(db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity));
                     }
                 }
@@ -362,7 +366,10 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                 tally.mix(block.nucleotide_packed(i));
                 tally.mix(block.ambiguity_bytes(i));
                 tally.check(block.nucleotide_len(i));
-                tally.check(block.ambiguity_runs(i));
+                if let Ok(length) = block.nucleotide_len(i) {
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na8, length));
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
+                }
                 tally.check(block.nucleotide_blastna(i));
                 tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));

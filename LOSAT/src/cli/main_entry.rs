@@ -124,11 +124,19 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1920-1923
     // `losat makeprofiledb` too.
     if let Some(start) = started("makeprofiledb") {
+        // The command line's process (`cli::is_command_line_run`): a write of makeprofiledb's
+        // that meets a closed pipe ends it where SIGPIPE ends NCBI's, its database files losing
+        // what their buffers hold (`writedb::ofstream::end_at_closed_pipe`, line RG item T8c).
+        crate::cli::post_errors_in_run();
         std::process::exit(crate::makeprofiledb::run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-707
     // `losat blastdb_aliastool` too.
     if let Some(start) = started("blastdb_aliastool") {
+        // The command line's process (`cli::is_command_line_run`): a post that meets a closed
+        // pipe ends it where SIGPIPE ends NCBI's, the GI list that its file stream holds unwritten
+        // (`writedb::ofstream::end_at_closed_pipe`, line RG item T8c round 3).
+        crate::cli::post_errors_in_run();
         std::process::exit(crate::blastdb_aliastool::run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1555-1559
@@ -213,8 +221,28 @@ fn run_main_entry() -> Result<()> {
     // `ncbi_environment::ApplicationStart`). Its messages go where the diagnostics go, and a
     // `<program>.ini` that NCBI reports as malformed ends the program with exit status 2, `-h`
     // included.
+    // A program of exception 10 on the reader (makeblastdb, `Tool::closed_pipe_ends_run`) posts
+    // them as its reader's posts (`ncbi_app::Diag::write_text`): the first that meets a closed
+    // pipe ends the run there with exit status 0, as SIGPIPE ends NCBI's process (NCBI BLAST+
+    // 2.17.0 makeblastdb with a malformed `.ncbirc`, a missing or malformed `-conffile`, its
+    // standard error or `-logfile /dev/stdout` a pipe whose reader has closed; line RG item T8c
+    // round 4).
     if let Some(start) = &start {
-        match start.write_config_load(&mut target, &mut std::io::stderr()) {
+        let ends_at_closed_pipe =
+            crate::cli::reader::tool(start.program()).filter(|tool| tool.closed_pipe_ends_run);
+        let loaded = match ends_at_closed_pipe {
+            Some(tool) => {
+                let mut stderr = std::io::stderr();
+                let mut diag = crate::ncbi_app::Diag::new(&target, &mut stderr, tool);
+                let loaded = start.config_load(&mut |text, _| diag.write_text(text));
+                if diag.closed() {
+                    std::process::exit(0);
+                }
+                loaded
+            }
+            None => start.write_config_load(&mut target, &mut std::io::stderr()),
+        };
+        match loaded {
             Ok(None) => {}
             Ok(Some(status)) => std::process::exit(status),
             Err(reason) => return Err(anyhow::Error::msg(reason)),
@@ -256,6 +284,8 @@ fn run_main_entry() -> Result<()> {
         &crate::report::run_files::OpenFiles::disk(),
     );
     let args = match read {
+        // A post of the reader that met a closed pipe ended the run (`Diag::closed`; makeblastdb).
+        Ok(_) if diag.closed() => std::process::exit(0),
         Ok(args) => args,
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => std::process::exit(status),
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => std::process::exit(diag.refuse(&reason)),

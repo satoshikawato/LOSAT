@@ -231,6 +231,49 @@ host_c = { package = "libc", version = "0.2" }
             {finding.key for finding in report.findings},
         )
 
+    def test_reviewed_libc_call_admits_only_its_call_file_and_dependency(self) -> None:
+        path, call, dependency = boundary.REVIEWED_LIBC_CALL
+        manifest = """[package]
+name = "losat"
+version = "0.1.0"
+edition = "2021"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+"""
+        native = ("cargo.native_dependency", "LOSAT/Cargo.toml", dependency)
+
+        def audit(sources: dict[str, str]) -> boundary.AuditReport:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_fixture(root, "")
+                (root / "LOSAT" / "Cargo.toml").write_text(manifest, encoding="utf-8")
+                for rel, source in sources.items():
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(source, encoding="utf-8")
+                return boundary.audit_repository(root, metadata=empty_metadata())
+
+        reviewed = f"fn start() {{\n    unsafe {{\n        {call};\n    }}\n}}\n"
+        report = audit({path: reviewed})
+        self.assertEqual([], report.findings)
+        self.assertIn(
+            ("rust.reviewed_libc_call", path, call),
+            {(o.kind, o.path, o.symbol) for o in report.observations},
+        )
+        # Another libc call in the reviewed file, the call twice, the call in another file, or
+        # the dependency without the call stays a finding.
+        extra = audit({path: reviewed + "fn more() { unsafe { libc::raise(libc::SIGXFSZ); } }\n"})
+        self.assertEqual(
+            {("rust.libc_call", path, "raise"), ("rust.libc_call", path, "SIGXFSZ")},
+            {finding.key for finding in extra.findings},
+        )
+        with self.assertRaisesRegex(RuntimeError, "not exact"):
+            audit({path: reviewed + reviewed.replace("start", "again")})
+        moved = audit({"LOSAT/src/other.rs": reviewed})
+        self.assertIn(native, {finding.key for finding in moved.findings})
+        self.assertIn(("rust.libc_call", "LOSAT/src/other.rs", "signal"), {f.key for f in moved.findings})
+        self.assertEqual([native], [finding.key for finding in audit({}).findings])
+
     def test_unknown_and_stale_entries_fail_exact_production_inventory(self) -> None:
         finding = boundary.Finding(
             "rust.imported_abi",

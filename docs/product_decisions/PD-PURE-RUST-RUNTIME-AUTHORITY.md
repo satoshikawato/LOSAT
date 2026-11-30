@@ -113,6 +113,8 @@ Changing this ownership boundary, equal-element policy, or exception scope
 requires a new explicit Product Decision. A production fallback or a new
 platform-specific sort path may not be introduced as an incidental bug fix.
 
+Approved exception 1, one process signal setting that is not BLAST behavior (Owner 2026-11-30 20:55 JST `Q-D2-XFSZ=A`): on Unix, `cleanup-blastdb-volumes.py` calls libc's `signal(SIGXFSZ, SIG_IGN)` once at its start (`ignore_file_size_signal` in `LOSAT/src/cleanup_blastdb_volumes/mod.rs`), as Python's interpreter does when it starts, so a write past the file size limit fails with EFBIG as in NCBI's script; `libc` is a direct dependency for `cfg(unix)` for this call only, and the checker admits only this call in this file (`REVIEWED_LIBC_CALL`).
+
 ## Non-goals
 
 - No production algorithm, comparator, pruning, linking, formatting, or output

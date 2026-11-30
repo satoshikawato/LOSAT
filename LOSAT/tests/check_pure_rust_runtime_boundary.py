@@ -86,6 +86,9 @@ NATIVE_BUILD_RE = re.compile(
     r'["\'](?:cc|gcc|clang|cl|cmake)["\'])'
 )
 NATIVE_DEPENDENCY_NAMES = {"bindgen", "cc", "cmake", "libc", "libloading"}
+# The one reviewed direct libc call: its file, its exact call, and the dependency entry it needs
+# (PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner 2026-11-30 20:55 JST `Q-D2-XFSZ=A`).
+REVIEWED_LIBC_CALL = ("LOSAT/src/cleanup_blastdb_volumes/mod.rs", "libc::signal(libc::SIGXFSZ, libc::SIG_IGN)", "libc@target.cfg(unix).dependencies")
 
 
 @dataclass(frozen=True, order=True)
@@ -348,7 +351,23 @@ def _scan_rust_file(path: Path, root: Path) -> tuple[list[Finding], list[Observa
             )
         )
 
+    reviewed_path, reviewed_call, _ = REVIEWED_LIBC_CALL
+    reviewed_start = text.find(reviewed_call) if rel == reviewed_path else -1
+    if reviewed_start >= 0 and text.count(reviewed_call) == 1:
+        observations.append(
+            Observation(
+                "rust.reviewed_libc_call",
+                rel,
+                reviewed_call,
+                _line_number(text, reviewed_start),
+                "reviewed_process_signal_setup",
+            )
+        )
+    else:
+        reviewed_start = -1
     for match in LIBC_CALL_RE.finditer(text):
+        if 0 <= reviewed_start <= match.start() < reviewed_start + len(reviewed_call):
+            continue
         findings.append(
             Finding(
                 "rust.libc_call",
@@ -599,7 +618,11 @@ def audit_repository(
         findings.extend(file_findings)
         observations.extend(file_observations)
 
-    findings.extend(_scan_manifest(root / "LOSAT" / "Cargo.toml", root))
+    manifest_findings = _scan_manifest(root / "LOSAT" / "Cargo.toml", root)
+    if any(observation.kind == "rust.reviewed_libc_call" for observation in observations):
+        reviewed_dependency = ("cargo.native_dependency", "LOSAT/Cargo.toml", REVIEWED_LIBC_CALL[2])
+        manifest_findings = [f for f in manifest_findings if f.key != reviewed_dependency]
+    findings.extend(manifest_findings)
     findings.extend(_scan_build_scripts(root))
     if _is_reviewed_wasi_crt(root / "LOSAT/build.rs", root):
         observations.append(Observation("build.rust_wasi_crt", "LOSAT/build.rs", "crt1-reactor.o", 1, "reviewed_rust_toolchain_startup"))

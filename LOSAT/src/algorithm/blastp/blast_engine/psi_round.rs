@@ -265,10 +265,10 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
 /// NCBI's second `SetOptions` of a PHI-BLAST search with rounds (`PhiRounds`), for the query of
 /// batch `batch`, after its reader's messages `reader_warnings` and its search strategy request
 /// (written before): the reader's messages and the posts of the bytes replaced in the request
-/// come first (round 1's call writes neither then); a `-subject` set fails first, read again from
-/// the stream that round 1 read to its end (`Empty CBlastQueryVector`, exit status 3); then the
-/// handlers' writes again (the database handler's each as its kind: its standard error lines stay
-/// out of the archive, `DiagnosticWrites::write_again`), and the options' error. Both errors come after the prolog. NCBI crashes
+/// come first (round 1's call writes neither then); then the handlers' writes again (the
+/// database handler's each as its kind: its standard error lines stay out of the archive,
+/// `DiagnosticWrites::write_again`), and the options' error, after the prolog. A `-subject` set
+/// never gets here: its batches fail first (`PsiblastPhi::SubjectRounds`). NCBI crashes
 /// at the second query's (probes `q.tk_tk.it3.*`, `fi.export.tktk.it3`: SIGSEGV after the second
 /// request is written, before its posts): LOSAT refuses it there (DESIGN_ps8 §3.2).
 #[cold]
@@ -289,20 +289,16 @@ fn phi_second_set_options(
     }
     outputs.diagnostics.write_all(reader_warnings)?;
     super::write_request_posts(args, &mut *outputs.diagnostics)?;
-    let error = if subject_source.database().is_none() {
-        crate::blastinput::app::engine_error("Empty CBlastQueryVector")
-    } else {
-        rounds
-            .db_handler
-            .write_again(&mut crate::report::archive::RunDiagnostics::new(
-                &mut *outputs.diagnostics,
-                args.archive.as_ref(),
-            ))?;
-        outputs.diagnostics.write_all(&rounds.posts)?;
-        match &rounds.later {
-            Ok(_) => return Ok(()),
-            Err(error) => error.to_error(),
-        }
+    rounds
+        .db_handler
+        .write_again(&mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ))?;
+    outputs.diagnostics.write_all(&rounds.posts)?;
+    let error = match &rounds.later {
+        Ok(_) => return Ok(()),
+        Err(error) => error.to_error(),
     };
     write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
     Err(error)

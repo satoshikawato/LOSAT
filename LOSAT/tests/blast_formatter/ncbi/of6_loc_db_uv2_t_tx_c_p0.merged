@@ -1,0 +1,4 @@
+gb|AB000011.1|	AB000011.1	AB000011.1	400	N/A	N/A
+gb|AB000011.1|	AB000011.1	AB000012.1	400	N/A	N/A
+gb|AB000011.1|	AB000011.1	AB000013.2	400	N/A	N/A
+Error: SeqDB: Taxid metadata indicates (8) entries but file has room for (7).

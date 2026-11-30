@@ -1813,7 +1813,7 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
     // The texts of the taxonomy database in NCBI's order of what asks it (the prefetch's loads,
     // then each block's query, then at each row its query that the database's loader gives,
-    // its name lookups and its subjects that the prefetch does not load): the texts of opening
+    // its subject that the prefetch does not load and its name lookups): the texts of opening
     // go to the first of them (`CSeqDBVol::x_GetTaxonomy` at a load, `GetTaxNames` at a row's
     // name), and a load writes the lookups that the run has not made before.
     let db_subjects = |range: std::ops::Range<usize>| {
@@ -1837,23 +1837,11 @@ pub(super) fn print_object(
         Some(db) => prefetch_messages(db, inputs.taxdb, db_subjects(range), PROGRAM),
         None => Ok(Vec::new()),
     };
-    // The rows load subjects that the prefetch does not: texts at those loads are refused.
-    let rows_load = !prefetched || subjects.sources.len() != prefetched_subjects;
-    let loads_at_rows = || {
-        refused(
-            "texts of the taxonomy database at the loads of the subjects, which the rows make \
-             where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that \
-             NCBI BLAST+'s prefetch cannot read)",
-        )
-    };
-    let load_texts = subject_texts(if rows_load {
-        0..prefetched_subjects
-    } else {
-        0..subjects.sources.len()
-    })?;
-    if !load_texts.is_empty() && rows_load {
-        return Err(loads_at_rows());
-    }
+    // The prefetch's loads; the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or
+    // Seq-aligns that NCBI BLAST+'s prefetch cannot read) load where a block's query or a row
+    // finds them first (`QueryPlan::found`), and their texts are written there.
+    let load_texts = subject_texts(0..prefetched_subjects)?;
+    let mut found = prefetched_subjects;
     // The first row that looks a name up, before which no load opened the database, opens it
     // (`TaxdbRun::open_for_rows`).
     let mut names_open = db.filter(|_| spec.needs().taxonomy_names);
@@ -1861,15 +1849,22 @@ pub(super) fn print_object(
     let mut row_load_texts: Vec<Vec<(usize, Vec<u8>)>> = Vec::with_capacity(plans.len());
     for (q, plan) in plans.iter().enumerate() {
         let block = checks.lookups.block(&queries, q);
-        query_texts.extend(query_load_texts(inputs.database, inputs.taxdb, [block])?);
+        let mut text = query_load_texts(inputs.database, inputs.taxdb, [block])?.concat();
+        text.extend(subject_texts(found..plan.found[0])?);
+        query_texts.push(text);
         let mut texts = Vec::new();
         for n in 0..plan.found.len() - 1 {
+            let mut text = Vec::new();
             for &(_, at) in plan.loads.iter().filter(|(row, _)| *row == n) {
                 let query = checks.lookups.entry(&queries, at);
-                let text = query_load_texts(inputs.database, inputs.taxdb, [query])?.concat();
-                if !text.is_empty() {
-                    texts.push((n, text));
-                }
+                text.extend(query_load_texts(inputs.database, inputs.taxdb, [query])?.concat());
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-854
+            // Then its subject's load where the row finds it first (the subject id's
+            // `GetBioseqHandle`, after the query's and before the names' lookups).
+            text.extend(subject_texts(plan.found[n]..plan.found[n + 1])?);
+            if !text.is_empty() {
+                texts.push((n, text));
             }
             // The row's subject, or the subject of NCBI's exception at the row whose letters
             // throw (its values are read first).
@@ -1887,10 +1882,8 @@ pub(super) fn print_object(
                     names_open = None;
                 }
             }
-            if rows_load && !subject_texts(plan.found[n]..plan.found[n + 1])?.is_empty() {
-                return Err(loads_at_rows());
-            }
         }
+        found = plan.found[plan.found.len() - 1];
         row_load_texts.push(texts);
     }
     let names: Option<TabularNames> = match inputs.database {

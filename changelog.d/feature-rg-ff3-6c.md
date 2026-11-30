@@ -22,13 +22,19 @@
   query id at that row (with the taxonomy database's messages of its load there), and each
   query's header (outfmt 7) the sequence that NCBI BLAST+ gives
   for its location's id when it writes that query (with an id without a version, the latest
-  version that the archive's subjects loaded before). Before, such an archive was refused.
+  version loaded before it: by a subject, an earlier query or a row). Before, such an archive
+  was refused.
 - `losat blast_formatter` writes the taxonomy database's messages (a damaged `taxdb.bti` or
   `taxdb.btd`) as NCBI BLAST+ 2.17.0's blast_formatter writes them, without a `[blast_formatter]`
   prefix, and in the tabular formats where NCBI BLAST+ opens the database: at the first load of
-  a sequence with a taxid (the subjects' prefetch, a query, or a row's query) where it comes
-  before the first row that looks a taxonomy name up. Before, the messages of opening always
-  came before that row.
+  a sequence with a taxid (the subjects' prefetch, a query, a row's query, or a row's subject
+  that the prefetch does not load) where it comes before the first row that looks a taxonomy
+  name up. Before, the messages of opening always came before that row.
+- `losat blast_formatter -outfmt 6`, `7`, `10` and `20` now also write archives on a database
+  whose subjects have taxids where the prefetch does not load them (`PRE_FETCH_SEQS_LIMIT=0`, or
+  Seq-aligns that NCBI BLAST+'s prefetch cannot read) and the taxonomy database writes a
+  message: as NCBI BLAST+ 2.17.0, each message at the row that loads its subject. Before, such
+  an archive was refused.
 - `losat blast_formatter -outfmt 6`, `7`, `10` and `20`, and for archives of query sequences also
   `-outfmt 0` to `4` (with or without `-html`), now also write archives of `-subject` sequences
   where one sequence has a local id among other ids (or several local ids), as NCBI BLAST+ 2.17.0

@@ -392,21 +392,43 @@ fn a_cerr_text_reaches_the_stream_but_not_the_archive() {
         diagnostics
             .cerr(b"WARNING:  \x0c\x0c is not a valid seqid string.\n")
             .unwrap();
-        diagnostics.post(b"Warning: [blastp] a post\n").unwrap();
+        diagnostics
+            .post(WARNING, b"Warning: [blastp] a post\n")
+            .unwrap();
+        // A post of several lines (`STD_CATCH_ALL` of an exception's `what()`) is one message
+        // of its severity, as NCBI's handler saves one `CBlast4_error` per post.
+        diagnostics
+            .post(ERROR, b"Error: [blastp] first\n    T0 second\n\n")
+            .unwrap();
     }
     assert_eq!(
         seen,
-        b"WARNING:  \x0c\x0c is not a valid seqid string.\nWarning: [blastp] a post\n"
+        b"WARNING:  \x0c\x0c is not a valid seqid string.\nWarning: [blastp] a post\n\
+          Error: [blastp] first\n    T0 second\n\n"
     );
     assert_eq!(
         handle.take_messages(),
-        vec![(1, b"Warning: [blastp] a post".to_vec())]
+        vec![
+            (WARNING, b"Warning: [blastp] a post".to_vec()),
+            (ERROR, b"Error: [blastp] first T0 second".to_vec()),
+        ]
     );
+    // A handle muted before the write stays muted after it, and saves neither text.
+    handle.set_muted(true);
+    {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+        diagnostics.cerr(b"c\n").unwrap();
+        diagnostics.post(WARNING, b"p\n").unwrap();
+        diagnostics.post(ERROR, b"e\n").unwrap();
+    }
+    assert!(handle.with_state(|state| state.muted));
+    assert!(handle.take_messages().is_empty());
     // Without an archive both are written as they come.
     let mut plain: Vec<u8> = Vec::new();
     let mut diagnostics = RunDiagnostics::new(&mut plain, None);
     diagnostics.cerr(b"c\n").unwrap();
-    diagnostics.post(b"p\n").unwrap();
+    diagnostics.post(WARNING, b"p\n").unwrap();
     assert_eq!(plain, b"c\np\n");
 }
 

@@ -1179,10 +1179,12 @@ impl Volume {
         }
         // For `amb <= start`, NCBI reads byte `start - 1` (inside the mapping when `amb >= 1`,
         // before the mapping when `amb == 0`); for `amb > next`, NCBI reads into the next
-        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` (used
-        // by `tblastn` and `tblastx`) refuses any `!(start < amb <= next)` (see `refusals.md`);
-        // `blastn`, `blastdbcmd`, and `blastdbcheck` use `read_nucleotide_search_block` /
-        // `nucleotide_length_i64`.
+        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` refuses
+        // any `!(start < amb <= next)` (see `refusals.md`); of its callers `SeqDb::read_block` and
+        // `SeqDb::read_sequence_at`, only `makeblastdb -input_type blastdb`
+        // (`writedb::raw_source`) reads nucleotides. `blastn`, `tblastn`, `tblastx`, `blastdbcmd`,
+        // and `blastdbcheck` use `read_nucleotide_search_block` /
+        // `read_nucleotide_search_sequence` / `nucleotide_length_i64`.
         if !amb_offsets
             .iter()
             .enumerate()

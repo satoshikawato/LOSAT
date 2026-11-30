@@ -245,13 +245,21 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
     4294967638); `blastn -db g` crashes at 1 thread (`SIGSEGV`: OID 2's last byte lies past the
     file) and at 2 and 4 threads stops at OID 1 with E-values of the database length 342;
     `ev_dbsize_t<T>` is the same search with `-dbsize 4294967638`.
+  - `ev_tbn_t<T>`, `ev_tbn_dbsize_t<T>`, `ev_tbx_t<T>`, `ev_tbx_dbsize_t<T>` (RG-D2 tt review
+    finding F2, frozen 2026-11-30, probe `D/d2/tt/probe_f2/freeze_f2.py`): the same searches on
+    the `ev` layout with `tblastn -seg no` (the query `qp` of `write_translated_queries`) and
+    `tblastx` (`qn`), `-outfmt 6`: at 1 thread NCBI crashes (`SIGSEGV`; with `-dbsize` too, not
+    frozen); at 2 and 4 threads its scan stops at OID 1 and writes OID 0's hits with E-values of
+    the length 342 (3 lines of `tblastn`, 13 of `tblastx`), or of 4294967638 with `-dbsize` (2
+    and 1). Every row ran twice and gave the same bytes.
   - `hm_info`, `hm2_info`: `-db n -info` with the index's longest length set to 2^31 + 5 or
     0xF0000000: `Longest sequence: 0 bases` (NCBI's `int` of the stored `Uint4`, negative, and the
     volume set's maximum from 0).
   LOSAT gives the 64-bit lengths' totals, longest lengths and `%l`, the E-values of
-  `ev_dbsize_t<T>` at 2 and 4 threads, the `xs_pos29_neg_t1` rows at every thread count, NCBI's
-  `hm*_info` bytes, and refuses where NCBI crashes; where the letters of a sequence of 2^31 bases or
-  more are read (`aps_pos29_f`, `aps_pos30_f`, `xs_pos29_none_t<T>`) see the test.
+  `ev_dbsize_t<T>`, `ev_tbn_dbsize_t<T>` and `ev_tbx_dbsize_t<T>` at 2 and 4 threads, the
+  `xs_pos29_neg_t1` rows at every thread count, NCBI's `hm*_info` bytes, and refuses where NCBI
+  crashes; where the letters of a sequence of 2^31 bases or more are read (`aps_pos29_f`,
+  `aps_pos30_f`, `xs_pos29_none_t<T>`) see the test.
 - `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` (RG-D2 tail R6, test
   `nonasc_masker_entry_without_bioseq_parity`): NCBI BLAST+ 2.17.0 windowmasker `-mk_counts`
   (also with `-checkdup true`) and dustmasker `-outfmt interval` of `-infmt blastdb` over an OID

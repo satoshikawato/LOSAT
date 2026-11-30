@@ -3695,9 +3695,11 @@ fn mv3_v0_run(root: &Path, name: &str, pokes: &[(usize, u64)], sparse: bool) -> 
 ///   2^31 + 20 bases, which LOSAT refuses (NCBI skips it at one thread and stops before it at more).
 /// - `ev_*`: the list `g` over OID 1 of length -3 (`amb == start`, NCBI's negative length, kept)
 ///   and OID 2 at its start plus 2^30 + 6 (not sparse): `-info` totals 2^32 + 342 bases (NCBI's
-///   wrapped 342), and `blastn` at 2 and 4 threads (where both scans stop at OID 1) computes its
-///   E-values with that database length: NCBI's rows of `-dbsize 4294967638` (`ev_dbsize_t<T>`).
-///   At one thread NCBI crashes reading OID 2's last byte past the file, which LOSAT refuses.
+///   wrapped 342), and `blastn` (`ev_t<T>`), `tblastn -seg no` (`ev_tbn_t<T>`) and `tblastx`
+///   (`ev_tbx_t<T>`), with the queries of `write_translated_queries`, at 2 and 4 threads (where
+///   both scans stop at OID 1) compute their E-values with that database length: NCBI's rows of
+///   `-dbsize 4294967638` (`ev_dbsize_t<T>`, `ev_tbn_dbsize_t<T>`, `ev_tbx_dbsize_t<T>`). At one
+///   thread NCBI crashes reading OID 2's last byte past the file, which LOSAT refuses.
 /// - `hm_info`, `hm2_info`: `-info` of `n` whose index stores the longest length 2^31 + 5 or
 ///   0xF0000000: NCBI's `int` of it is negative and its maximum from 0 stays 0, as LOSAT's (the
 ///   stored value is no product of NCBI's, so no 64-bit value).
@@ -3710,12 +3712,9 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let cpus = usable_cpus();
-    let query = root.join("qn.fna");
-    fs::write(
-        &query,
-        b">qn\nAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG\n",
-    )
-    .unwrap();
+    // blastn's query is TBLASTX's `qn`.
+    write_translated_queries(&root);
+    let query = translated_query(&root, "blastn");
     let query = query.to_str().unwrap().to_string();
     let mut results = BTreeMap::new();
     // 1. The four shapes of `ap_*`, sparse.
@@ -3872,35 +3871,41 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
         "\t5 sequences; 342 total bases"
     );
     for t in [1i64, 2, 4] {
-        let label = format!("ev_t{t}");
-        let ncbi = frozen_tail_row(&label);
-        threads.push(t);
-        if t > cpus {
-            continue;
+        for (program, tag) in [("blastn", ""), ("tblastn", "tbn_"), ("tblastx", "tbx_")] {
+            let label = format!("ev_{tag}t{t}");
+            let ncbi = frozen_tail_row(&label);
+            threads.push(t);
+            if t > cpus {
+                continue;
+            }
+            let t_arg = t.to_string();
+            let program_query = translated_query(&root, program);
+            let mut args = vec![
+                "-db",
+                "g",
+                "-query",
+                program_query.to_str().unwrap(),
+                "-outfmt",
+                "6",
+                "-num_threads",
+                &t_arg,
+            ];
+            if program == "tblastn" {
+                args.extend(["-seg", "no"]);
+            }
+            let got = run_losat_sub(&root, &dir, program, &args);
+            if t == 1 {
+                assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+            } else {
+                let want = frozen_tail_row(&format!("ev_{tag}dbsize_t{t}"));
+                assert_ne!(
+                    want.1, ncbi.1,
+                    "{label}: NCBI's E-values of its wrapped length"
+                );
+                assert_tail_row(&label, &got, (want.0, &want.1, &want.2));
+            }
+            results.insert(label, losat_status(&got));
         }
-        let t_arg = t.to_string();
-        let args = [
-            "-db",
-            "g",
-            "-query",
-            &query,
-            "-outfmt",
-            "6",
-            "-num_threads",
-            &t_arg,
-        ];
-        let got = run_losat_sub(&root, &dir, "blastn", &args);
-        if t == 1 {
-            assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
-        } else {
-            let want = frozen_tail_row(&format!("ev_dbsize_t{t}"));
-            assert_ne!(
-                want.1, ncbi.1,
-                "{label}: NCBI's E-values of its wrapped length"
-            );
-            assert_tail_row(&label, &got, (want.0, &want.1, &want.2));
-        }
-        results.insert(label, losat_status(&got));
     }
     fs::remove_dir_all(&dir).unwrap();
     // 4. `hm`: the index's longest length past `int`.
@@ -3926,13 +3931,16 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
         .count();
     assert_rows_ran("nonasc_long_nucleotide_lengths_in_64_bits", ran, &threads);
     // LOSAT's results: the totals and lengths of the 64-bit lengths, every list row at one
-    // thread's 20 rows, and the E-value rows at 2 threads OID 0's 5.
+    // thread's 20 rows, and the E-value rows at 2 threads OID 0's: blastn's 5, tblastn's 2 and
+    // tblastx's 1 (NCBI's 3 and 13 of the wrapped length).
     assert_eq!(results["aps_pos29_l"], (0, 1));
     assert_eq!(results["aps_pos30_f"], (1, 0));
     assert_eq!(results["xs_pos29_neg_t1"], (0, 20));
     if cpus >= 2 {
         assert_eq!(results["xs_pos29_neg_t2"], (0, 20));
         assert_eq!(results["ev_t2"], (0, 5));
+        assert_eq!(results["ev_tbn_t2"], (0, 2));
+        assert_eq!(results["ev_tbx_t2"], (0, 1));
     }
     let _ = fs::remove_dir_all(&root);
 }

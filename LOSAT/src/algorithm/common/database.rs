@@ -2302,7 +2302,7 @@ impl PrefetchFormat {
 
     /// Whether the prefetch of a batch of `seq_aligns` Seq-aligns runs at the limit `limit`
     /// (`s_PreFetchSeqs`): the one rule.
-    fn runs_at(self, limit: Option<i32>, seq_aligns: usize) -> bool {
+    pub(crate) fn runs_at(self, limit: Option<i32>, seq_aligns: usize) -> bool {
         self.reads_at(limit) && !prefetch_off_at(limit, seq_aligns)
     }
 

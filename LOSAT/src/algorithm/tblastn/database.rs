@@ -986,8 +986,8 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 
 /// The first of the query batches `batches` (the searched queries of each) of the final hit lists
 /// `hitlists` (subjects named by ordinal id, before `reported_subjects`) whose prefetch is on in a
-/// run of the first format `format` (its Seq-aligns of a nonzero score do not outnumber a positive
-/// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`) and loads a subject whose lookup fails on a file with NCBI's exception
+/// run of the prefetch `prefetch` (its Seq-aligns of a nonzero score do not outnumber a positive
+/// `PRE_FETCH_SEQS_LIMIT`, `RunPrefetch::off`) and loads a subject whose lookup fails on a file with NCBI's exception
 /// (`ParsedSubject::prefetch_stops`), with the subjects that batch reports (ordinal id, and the
 /// definition lines of one with parsed Seq-ids, `titles`): NCBI's prefetch stops the run there
 /// (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`, of the sequences of
@@ -997,7 +997,7 @@ pub(super) fn prefetch_stop(
     titles: &DatabaseTitles,
     hitlists: &[KappaResultHitList],
     batches: &[std::ops::Range<usize>],
-    (format, gapped, has_pssm): (shared::PrefetchFormat, bool, bool),
+    (prefetch, gapped, has_pssm): (RunPrefetch, bool, bool),
     batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
 ) -> Option<(
     std::ops::Range<usize>,
@@ -1022,7 +1022,7 @@ pub(super) fn prefetch_stop(
         let seq_aligns = lists()
             .map(|list| shared::subject_seq_aligns(scored(list), gapped))
             .sum();
-        if shared::prefetch_off(format, seq_aligns)
+        if prefetch.off(seq_aligns)
             || (has_pssm
                 && hitlists
                     .get(span.clone())
@@ -1283,9 +1283,11 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
 /// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
-/// subjects, at the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`RunPrefetch`, which reads it once).
+/// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
+/// (`RunPrefetch`, which makes both once).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
+    format: shared::PrefetchFormat,
     limit: Option<i32>,
 ) -> crate::algorithm::common::database::ParsedShown {
     let pairwise = formats
@@ -1351,8 +1353,8 @@ fn parsed_shown(
             ),
         // NCBI's `s_IsPrefetchFormat` prefetches for every tabular format (cited in
         // `tblastn_app::search`).
-        prefetched: shared::prefetches_subjects_at(Some(prefetch_format(formats)), limit)
-            && !shared::prefetch_always_off_at(prefetch_format(formats), limit),
+        prefetched: shared::prefetches_subjects_at(Some(format), limit)
+            && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastn,
             formats
@@ -1384,7 +1386,8 @@ fn prefetch_format(
 
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
-/// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`), and what the reports
+/// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`; the run's one reader
+/// of it: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1), and what the reports
 /// show of the reported sequences at it (`parsed_shown`), for every batch and the reported
 /// sequences (`reported_subjects`).
 #[derive(Clone, Copy)]
@@ -1405,11 +1408,24 @@ impl RunPrefetch {
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
     ) -> Self {
+        let format = prefetch_format(formats);
         Self {
-            format: prefetch_format(formats),
+            format,
             limit,
-            shown: parsed_shown(formats, limit),
+            shown: parsed_shown(formats, format, limit),
         }
+    }
+
+    /// Whether the first format prefetches the subjects of each batch at the run's limit
+    /// (`shared::prefetches_subjects_at`).
+    pub(super) fn prefetches_subjects(self) -> bool {
+        shared::prefetches_subjects_at(Some(self.format), self.limit)
+    }
+
+    /// Whether the prefetch of a batch of `seq_aligns` Seq-aligns is off at the run's limit
+    /// (`shared::prefetch_off`; `shared::PrefetchFormat::runs_at`, the one rule).
+    pub(super) fn off(self, seq_aligns: usize) -> bool {
+        !self.format.runs_at(self.limit, seq_aligns)
     }
 
     /// With the run's formats `all`, as the batches' checks and the reports read them.

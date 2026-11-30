@@ -14,9 +14,7 @@ use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{render, ShownSubjects};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::blastn::blast_engine::QueryReading;
-use crate::algorithm::common::database::{
-    prefetch_off, prefetch_warning, PrefetchQueries, PreliminaryReadError,
-};
+use crate::algorithm::common::database::{prefetch_warning, PrefetchQueries, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
@@ -2576,8 +2574,7 @@ fn search(
             .formats
             .first()
             .map(|format| super::stage_e_report::format_number(format.outfmt));
-        let first_prefetches = first_number.is_some()
-            && crate::algorithm::common::database::prefetches_subjects(Some(prefetch.format));
+        let first_prefetches = first_number.is_some() && prefetch.prefetches_subjects();
         // The query records that NCBI's scope holds at the prefetch of the batch of the searched
         // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): the PSSM's
         // query of `-in_pssm` (`PsiSearch::query_scope`), else the input records that NCBI's
@@ -2612,7 +2609,7 @@ fn search(
                 &titles,
                 &results,
                 &spans,
-                (prefetch.format, resolved.gapped, pssm.is_some()),
+                (prefetch, resolved.gapped, pssm.is_some()),
                 &batch_scope,
             )
             .filter(|(span, _)| {
@@ -2905,7 +2902,7 @@ fn search(
                         // subject of an ungapped one (`database::seq_aligns_of`).
                         let seq_aligns = super::database::seq_aligns_of(hitlists, resolved.gapped);
                         // Where `PRE_FETCH_SEQS_LIMIT` turns the batch's prefetch off
-                        // (`shared::prefetch_off`), each query's report fetches the subjects it
+                        // (`database::RunPrefetch::off`), each query's report fetches the subjects it
                         // shows, after the query's own warnings, where the first format's rows read
                         // their Bioseqs (`TabularSpec::subject_fetch`; for `nident` alone the rows
                         // with identities, `database::reads_subject`). NCBI looks the taxonomy up
@@ -2922,7 +2919,7 @@ fn search(
                         let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.
-                        if !prefetch_off(prefetch.format, seq_aligns) && seq_aligns > 0 {
+                        if !prefetch.off(seq_aligns) && seq_aligns > 0 {
                             if has_nullb
                                 && super::nullb_report::hitlists_have_empty_subject_row_db(hitlists)
                             {

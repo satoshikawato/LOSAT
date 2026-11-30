@@ -122,13 +122,17 @@ fn run_body(
         };
         write_alias_cerr(&db, diag);
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-        // The metadata read the database's OID list (`GetDBMetaData`): a database whose
-        // constructor did not build it builds it here (probe O4-20, row `-metadata` of a lazy
-        // v5 alias).
-        if let Err(error) = db.build_oid_list() {
-            return database_error(diag, error);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
+        // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
+        // `GetDBTaxIds`): a database whose constructor did not build it builds it here; a version
+        // 4 database's metadata read no list (probes O4-20 and O4-21, rows `-metadata` of lazy
+        // v5 and v4 aliases).
+        if db.is_version5() {
+            if let Err(error) = db.build_oid_list() {
+                return database_error(diag, error);
+            }
+            write_alias_cerr(&db, diag);
         }
-        write_alias_cerr(&db, diag);
         return metadata::metadata(&db, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {

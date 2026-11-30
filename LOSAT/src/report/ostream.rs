@@ -3405,6 +3405,27 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The terminal's `cerr` where the run's messages follow `-logfile`
+/// (`ncbi_environment::terminal_stderr`): its own state, as the posts to that file are no writes
+/// of `cerr`.
+static TERMINAL_CERR: Cerr = Cerr::new();
+
+/// A text that NCBI inserts into `cerr` itself (the lines of an alias file's id list,
+/// `SeqDb::take_cerr`), where the run's messages follow `-logfile` and the process's standard
+/// error is that file (`ncbi_environment::terminal_stderr`, tblastx's, rpsblast's and
+/// rpstblastn's run): on the terminal's standard error, which `cerr` still is, after the tie
+/// (`tie_standard_output`), nothing on a bad `cerr` (`TERMINAL_CERR`); not in the file, which
+/// takes only the posts of NCBI's diagnostics handler (probes `l3`-`l5`, `l9` of line RG-F3,
+/// review R-O4-1b H4). `None` where the standard error was not replaced: the caller writes `text`
+/// on its own stream.
+pub fn terminal_cerr(text: &[u8]) -> Option<std::io::Result<()>> {
+    let mut terminal = crate::blastinput::ncbi_environment::terminal_stderr()?;
+    if text.is_empty() || TERMINAL_CERR.failed() {
+        return Some(Ok(()));
+    }
+    Some(tie_standard_output().map(|()| TERMINAL_CERR.write(&mut terminal, text)))
+}
+
 /// The command line's standard error (`cerr_post`), tied to the report's standard output
 /// (`tie_standard_output`): what standard output writes before a text is written before it where
 /// the text is made. A whole message is written with one `write_all` of the stream, which

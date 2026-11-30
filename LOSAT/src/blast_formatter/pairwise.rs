@@ -490,28 +490,23 @@ pub(super) fn print_object(
     };
     let counts = &formatting.counts;
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
-    // Where the prefetch does not run, NCBI's first look-up of a subject by its Seq-id is the
-    // first description's, inside the table: its line of the OID list's build (an alias file's
-    // id list with a token NCBI's reader drops, whose database did not build the list at its
-    // open) has no place in LOSAT's description writers (probe O4-20, `PRE_FETCH_SEQS_LIMIT=0`).
-    if let (false, Some((_, db))) = (prefetched, inputs.database) {
-        if db.cerr_pending() {
-            return Err(refused(
-                "a database whose alias file lists Seq-ids that NCBI BLAST+'s reader drops and \
-                 whose OID list is built at the first description, where the prefetch does not \
-                 load the subjects (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI BLAST+'s \
-                 prefetch cannot read)",
-            ));
-        }
-    }
     let cell = SinkCell {
         sink: RefCell::new(sink),
         failed: RefCell::new(None),
     };
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
-    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    // Where the prefetch does not run, the report's first look-up of a subject by its Seq-id is
+    // its first load: the first description line or, without one, the first alignment's heading
+    // (probe O4-21, `PRE_FETCH_SEQS_LIMIT=0`, outfmt 0 to 4 and `-html`).
+    let mut first_load = || {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result)
+    };
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts).with_first_load(
+        (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
+    );
     let loads = HitLoads::default();
     let gapped_karlin = ancillary.gapped.unwrap_or(KarlinParams {
         lambda: 0.0,

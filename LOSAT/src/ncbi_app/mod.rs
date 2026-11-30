@@ -269,9 +269,13 @@ impl Diag<'_> {
     }
 
     /// Writes `text` to the standard error stream itself (an insertion into `cerr`), not to the
-    /// target of `-logfile`: segmasker's report of an exception its `Run` catches.
+    /// target of `-logfile`: segmasker's report of an exception its `Run` catches; the terminal's
+    /// where the standard error is the file of `-logfile` (`ostream::terminal_cerr`).
     pub(crate) fn cerr(&mut self, text: &[u8]) {
         if !self.before_text(TextPlace::StandardError) {
+            return;
+        }
+        if crate::report::ostream::terminal_cerr(text).is_some() {
             return;
         }
         let mut stderr = self.noted();

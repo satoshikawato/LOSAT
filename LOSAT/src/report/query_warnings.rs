@@ -35,6 +35,9 @@ pub struct QueryWarnings<'a> {
     /// The report's place among its search's formats (`for_report`), which keeps the first call
     /// of each report's id links (`formatter_registry::InitConfig::call_posts`).
     report: usize,
+    /// The report's first load of a subject (`with_first_load`), made once, at the first
+    /// `subject_read`.
+    first_load: Option<&'a mut dyn FnMut() -> io::Result<()>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
@@ -1158,6 +1161,10 @@ impl<'a> QueryWarnings<'a> {
         subject: u32,
         report: &mut dyn Write,
     ) -> io::Result<()> {
+        if let Some(load) = self.first_load.take() {
+            report.flush()?;
+            load()?;
+        }
         match self.reads.as_mut() {
             Some(cursor) => cursor.subject_read(query, subject, report, &mut *self.sink),
             None => Ok(()),
@@ -1179,6 +1186,7 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             html_posts: None,
             report: 0,
+            first_load: None,
         }
     }
 
@@ -1203,6 +1211,20 @@ impl<'a> QueryWarnings<'a> {
         if posts.is_some() {
             self.html_posts = posts;
         }
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1388-1390
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    /// These warnings with `load` (`Some`) made at the report's first read of a subject
+    /// (`subject_read`), after the report written so far (flushed first), before that read's
+    /// text: where no prefetch looked the subjects up first,
+    /// NCBI's formatter looks a subject up by its Seq-id there (`SeqidToOids`), which builds the
+    /// OID list of a database whose constructor did not (blast_formatter's lines of that build,
+    /// `SeqDb::take_cerr`, at the first description line or, without one, at the first
+    /// alignment's heading).
+    pub fn with_first_load(mut self, load: Option<&'a mut dyn FnMut() -> io::Result<()>>) -> Self {
+        self.first_load = load;
         self
     }
 

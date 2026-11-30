@@ -812,6 +812,11 @@ OUT_PSSM_NAMES = [
     "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
     "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
 ]
+# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
+# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
+# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
+OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
 
 
 def out_pssm_names() -> list[dict]:
@@ -819,7 +824,8 @@ def out_pssm_names() -> list[dict]:
     2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
     (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
     (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
-    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
+    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
+    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
     searches = []
     for mode, options in (("rounds", ["-num_iterations", "2"]),
                           ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
@@ -827,7 +833,8 @@ def out_pssm_names() -> list[dict]:
             searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
                              "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
                                       "-out_pssm", name],
-                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure"})
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
+                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
     return searches
 
 

@@ -333,13 +333,21 @@ pub(crate) fn write_stderr(text: &str) {
 /// on `/dev/full`, line RG item T8b); a write, or the tie's write, that meets a pipe whose reader
 /// has closed ends the run there (`closed_end`).
 pub(crate) fn write_stderr_bytes(bytes: &[u8]) {
+    write_stderr_pieces([bytes]);
+}
+
+/// NCBI's insertions `pieces` on rpsbproc's `cerr`, one after another (`write_stderr_bytes`): the
+/// first makes `cerr`'s tie; after it the tie has nothing to write, so the pieces go to standard
+/// error as one write from where they are (`report::ostream::write_pieces`, one `writev`), the
+/// bytes of NCBI's writes in their order with standard output, no piece copied for it.
+fn write_stderr_pieces<const N: usize>(pieces: [&[u8]; N]) {
     use std::sync::atomic::Ordering;
-    if bytes.is_empty() || CERR_BAD.load(Ordering::Relaxed) {
+    if pieces.iter().all(|piece| piece.is_empty()) || CERR_BAD.load(Ordering::Relaxed) {
         return;
     }
     ended(crate::report::ostream::tie_standard_output());
     let mut stderr = std::io::stderr().lock();
-    if let Err(error) = stderr.write_all(bytes) {
+    if let Err(error) = crate::report::ostream::write_pieces(&mut stderr, &mut 0, pieces) {
         if crate::report::ostream::ends_like_sigpipe(&error) {
             closed_end();
         }
@@ -1266,20 +1274,17 @@ fn print_dom_query(
     }
     report.line(&[b"ENDQUERY"]);
     if !report.quiet {
-        end_processing_query(&query.title, write_stderr_bytes);
+        end_processing_query(&query.title, write_stderr_pieces);
     }
     Ok(())
 }
 
 /// The line `End processing Query <title>` that NCBI's rpsbproc writes on `cerr` after a query's
-/// report: its three insertions (the text, the title, `endl`'s line feed), each handed to `write`
-/// (`write_stderr_bytes`) from where it is, so a long title (a 64 MiB one) is not copied for it.
-/// Each insertion makes `cerr`'s tie and bad-bit check; after the first the tie has nothing to
-/// write, so the bytes and their order with standard output are those of one write.
-fn end_processing_query(title: &[u8], mut write: impl FnMut(&[u8])) {
-    for piece in [&b"End processing Query "[..], title, b"\n"] {
-        write(piece);
-    }
+/// report: its three insertions (the text, the title, `endl`'s line feed) handed to `write`
+/// (`write_stderr_pieces`) together, each from where it is, so a long title (a 64 MiB one) is not
+/// copied for it and the line is one write, as dev's line built in one buffer was.
+fn end_processing_query(title: &[u8], write: impl FnOnce([&[u8]; 3])) {
+    write([&b"End processing Query "[..], title, b"\n"]);
 }
 
 /// The DOMAINS, SUPERFAMILIES, SITES and MOTIFS parts of a protein query.

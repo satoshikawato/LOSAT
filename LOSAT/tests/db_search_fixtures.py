@@ -1362,6 +1362,25 @@ def refuse_engine_ncbirc() -> None:
                          "the directory of its cwd= token)")
 
 
+def no_core_dumps() -> None:
+    """Sets the soft `RLIMIT_CORE` of the harness to 1 byte, which every run it starts inherits: a run that a
+    signal ends (the rows of exit status -6: NCBI's aborts, and LOSAT's, which end as NCBI's do) ends at once,
+    without a core dump. Linux gives the core to the program of a `core_pattern` that starts with `|` whatever
+    the limit, 0 included, but for the limit 1, which it takes as no dump (core(5)); 1 byte is also below
+    every core file. On WSL the pattern is `|/wsl-capture-crash`, which sends the core to Windows: on
+    2026-11-30 a run of db.device.rps.q40outfull.6 took 0.13 s with it and 0.02 s without it (medians of 100),
+    up to 20 s under load, and one run did not end in the 600 s of `TIMEOUT` after its abort (line PS item
+    PS-RPSFULL). The run's exit status and output do not change. Nothing to do off POSIX, or where the hard
+    limit is 0 (the soft limit stays 0)."""
+    if os.name != "posix":
+        return
+    import resource  # POSIX
+
+    _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    if hard == resource.RLIM_INFINITY or hard >= 1:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, hard))
+
+
 def freeze(args: argparse.Namespace) -> int:
     refuse_engine_ncbirc()
     comments, rows = read_manifest()
@@ -1977,6 +1996,7 @@ def main() -> int:
     ck.add_argument("--library", action="store_true",
                     help="--losat is examples/library_command_line (the search through the library API)")
     args = parser.parse_args()
+    no_core_dumps()
     return freeze(args) if args.command == "freeze" else check(args)
 
 

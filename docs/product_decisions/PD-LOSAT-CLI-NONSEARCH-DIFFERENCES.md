@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.39 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.40 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -97,7 +97,9 @@
   Owner-delegated, the same standing instruction; exception 5's closed standard error also for
   blast_formatter, the Owner's answer Q-T8b-N2=A of 2026-11-28);
   1.39 2026-11-29 (exception 16, `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and
-  `SERIAL_VERIFY_DATA_WRITE` ignored; Owner instruction of 2026-11-28)
+  `SERIAL_VERIFY_DATA_WRITE` ignored; Owner instruction of 2026-11-28);
+  1.40 2026-11-30 (exception 10: a `maskinfo_*` object that NCBI's buffer still holds at the serial
+  stream's `Close` on a failed output is NCBI's; line WW item WW4f; the Owner's answer of 2026-11-30)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -369,7 +371,16 @@ BLAST+.
    `maskinfo_*`: exit status 3, 0 or 134 by the case; segmasker's: 1 or 134, the local official
    release with `-out /dev/full`; windowmasker's: 3 for `seqloc_*`, 134 for `maskinfo_*`, NCBI
    2.17.0 with `-out /dev/full` on ws, 2026-11-21; convert2blastmask's `maskinfo_*`), LOSAT refuses it (exit
-   status 1). blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
+   status 1). Since version 1.40 (line WW item WW4f) a `maskinfo_*` object that NCBI's buffer of
+   the output still holds at the serial stream's `Close` is NCBI's: the `Close` posts its failed
+   flush (four posts) and the run goes on to its end, exit status 0 or the error of the input that
+   follows (NCBI 2.17.0 on /dev/full, ws, 2026-11-29: an -out file below 8,191 bytes; standard
+   output below its buffer, 4,096 bytes on /dev/full and in a library or LOSAT Web run, 4,097 for
+   ASN.1 text). A larger object fails a write of NCBI's serial buffer before the `Close` and NCBI
+   aborts (exit status 134): LOSAT refuses it, also where the input then fails. The Owner,
+   2026-11-30 20:05 JST, answered line WW's report of 20:03 JST, which offered this text as the
+   recommended wording of exception 10 for version 1.40, with 「推奨通り」 (as recommended).
+   blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers
    still hold fails, else 0; 300 runs of NCBI 2.17.0 on a full device and under file size limits,

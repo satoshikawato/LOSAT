@@ -290,11 +290,12 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
             _ => {
                 assert_eq!(status, 255, "{program}: {stderr}");
                 assert!(stdout.is_empty(), "{program}: stdout");
-                assert!(
-                    stderr.starts_with("Error: NCBI C++ Exception:\n")
-                        && stderr.contains("(CAnnotMapperException::eBadAlignment)")
-                        && stderr.contains("inconsistent with sequence types"),
-                    "{program}: {stderr}"
+                // NCBI's `CAnnotMapperException::eBadAlignment` report in LOSAT's words.
+                assert_eq!(
+                    stderr,
+                    "Error: Segment lengths in std-seg alignment are inconsistent with sequence \
+                     types\n\n",
+                    "{program}"
                 );
                 continue;
             }

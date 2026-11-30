@@ -1802,13 +1802,12 @@ fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
         .downcast_ref::<crate::cli::NativeError>()
         .expect("NCBI's error");
     assert_eq!(native.exit, 255);
+    // NCBI's `CAnnotMapperException::eBadAlignment` report (seq_align_mapper_base.cpp:478) in
+    // LOSAT's words.
     let text = String::from_utf8_lossy(&native.message);
-    assert!(
-        text.contains("line 478: Error: (CAnnotMapperException::eBadAlignment)")
-            && text.contains(
-                "Segment lengths in std-seg alignment are inconsistent with sequence types"
-            ),
-        "{text}"
+    assert_eq!(
+        text.trim_end(),
+        "Error: Segment lengths in std-seg alignment are inconsistent with sequence types"
     );
     assert!(stop(&[(0, 0), (2, 0)]).is_none());
     assert!(stop(&[(3, 1), (1, 1)]).is_none());

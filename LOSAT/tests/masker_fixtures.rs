@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 27] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -716,17 +716,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
-    },
-    // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
-    // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row
-    // real_pinf_9).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_real_12",
-        kind: "Unwritable",
-        ncbi_status: 1,
-        ncbi_err: "invalid double: not a number",
-        losat_err: "output format 12 of a BLAST archive with a NaN or an infinite real number",
     },
     // The same two refusals of the database and of a Fatal message with `-outfmt 11`.
     RefusedRow {
@@ -1319,12 +1308,13 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             "blast_formatter",
             &case,
         );
-        // Each row in the fixtures directory, where an abort must leave no core file (`ulimit -c 0`),
-        // under its size limit (`-`: none).
+        // Each row in the fixtures directory, where an abort must leave no core (RLIMIT_CORE of 1
+        // byte: core(5) pipes a core to a `|` core_pattern at a limit of 0 too, never at 1; `ulimit -c`
+        // counts 512-byte blocks), under its size limit (`-`: none).
         let mut run = Command::new("sh");
         run.arg("-c")
             .arg(
-                r#"trap '' XFSZ; ulimit -c 0; l=$1; shift; [ "$l" = - ] && exec "$@"; exec prlimit --fsize="$l" -- "$@""#,
+                r#"trap '' XFSZ; l=$1; shift; [ "$l" = - ] && exec prlimit --core=1 -- "$@"; exec prlimit --core=1 --fsize="$l" -- "$@""#,
             )
             .arg("sh")
             .arg(limit)

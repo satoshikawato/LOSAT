@@ -967,7 +967,14 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
             fs::write(dir.join(format!("d.{v:04}.pin")), b"").unwrap();
         }
         let fsize = format!("--fsize={limit}");
-        let wrapper = ["env", "--default-signal=XFSZ", "prlimit", "--core=1", fsize.as_str(), "--"];
+        let wrapper = [
+            "env",
+            "--default-signal=XFSZ",
+            "prlimit",
+            "--core=1",
+            fsize.as_str(),
+            "--",
+        ];
         let mut cmd = command_through(&wrapper, &dir, &root);
         cmd.args(words);
         if stdin_dir {

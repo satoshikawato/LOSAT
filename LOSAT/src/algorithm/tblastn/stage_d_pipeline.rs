@@ -1926,7 +1926,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // the list's HSPs) and counts the identities on a fetch of the same ranges; its redo's
         // windows lie inside the slices. Only where the slices can have other letters than the
         // subject (`XStageSubjects::damaged`) are they made (`slices`); the reports' counts read
-        // the letters of the formatter's fetch.
+        // the letters of the formatter's fetch (`XStageSubjects::shown`, else the subject whole).
         let slices = x_stage.slices(oid, |length| {
             crate::algorithm::common::database::x_partial_ranges(
                 list.hsps.iter().map(|linked| {
@@ -2013,7 +2013,12 @@ fn run_local_search_with_redo<R: MatchRedo>(
         };
         let bits = normalize_postredo_scores(&mut postredo, scaled.lambda, log_k, scale);
         let mut target = TargetTranslation::of(subject, &code);
-        let mut report_target = slices.as_ref().map(|_| TargetTranslation::of(whole, &code));
+        let shown = x_stage.shown(oid, &held);
+        let mut report_target = match (&shown, &slices) {
+            (Some(shown), _) => Some(TargetTranslation::of(SubjectNt::Packed(shown), &code)),
+            (None, Some(_)) => Some(TargetTranslation::of(whole, &code)),
+            (None, None) => None,
+        };
         let mut owned: Vec<_> = survivors.into_iter().map(Some).collect();
         let payloads = postredo
             .hsps
@@ -4530,6 +4535,13 @@ fn finish_local_ungapped(
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
         let mut target = TargetTranslation::of(held.nt(), steps.code);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+        // The engine's counts read the re-evaluation's fetch of the whole subject; the reports'
+        // read the letters of the formatter's fetch (`XStageSubjects::shown`).
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), steps.code));
         let payloads = list
             .hsps
             .iter()
@@ -4543,15 +4555,21 @@ fn finish_local_ungapped(
                     )?)],
                     matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
                 };
-                let (
-                    (ident, positives, length, mismatches, gap_opens, gap_letters),
-                    (report_ident, report_mismatches),
-                ) = report_converted_stats(
+                let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &steps.query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     steps.matrix,
                 )?;
+                if shown_target.is_some() {
+                    stats = postredo_converted_stats_with_matrix(
+                        &converted,
+                        &steps.query_nomask[context],
+                        &mut target,
+                        steps.matrix,
+                    )?;
+                }
+                let (ident, positives, length, mismatches, gap_opens, gap_letters) = stats;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1918-1928
                 // The bit score of the context's ungapped block: (score * Lambda - ln K) / ln 2.
                 Ok(KappaHspPayload {
@@ -4817,11 +4835,16 @@ fn finish_local_mode0_no_sum_stats(
         let mut target = TargetTranslation::of(subject, code);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:583-605,1640-1688
         // The engine's counts read the letters the list was traced on (the slices unless an
-        // alignment met a fence); the reports' counts read the letters of the formatter's fetch.
+        // alignment met a fence); the reports' counts read the letters of the formatter's fetch
+        // (`XStageSubjects::shown`, else the subject whole).
         let mut engine_target = match first {
             Some(store) if !fenced => Some(TargetTranslation::of(SubjectNt::Packed(store), code)),
             _ => None,
         };
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), code));
         let mut owned: Vec<Option<TracebackOwnedHsp>> = traced.into_iter().map(Some).collect();
         let payloads = post
             .hsps
@@ -4839,10 +4862,14 @@ fn finish_local_mode0_no_sum_stats(
                 let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     scoring.matrix,
                 )?;
-                if let Some(engine_target) = engine_target.as_mut() {
+                let engine = match engine_target.as_mut() {
+                    Some(engine) => Some(engine),
+                    None => shown_target.is_some().then_some(&mut target),
+                };
+                if let Some(engine_target) = engine {
                     stats = postredo_converted_stats_with_matrix(
                         &converted,
                         &query_nomask[context],

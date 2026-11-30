@@ -1551,7 +1551,8 @@ where
 /// 'B' (`mask_hard_letters`; NCBI's fetch with `check_oid_exclusion` applies the masks,
 /// seqsrc_seqdb.cpp:324-353), the masks read with the sequence (`BlastnDatabase::sequence_masks`).
 ///
-/// Where NCBI fetches parts of a sequence (`SeqDb::supports_partial_fetching`) and the slices'
+/// Where NCBI fetches parts of a sequence (`gapped`: a search with a traceback, whose fetch alone
+/// NCBI makes in parts; `SeqDb::supports_partial_fetching`) and the slices'
 /// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
 /// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
 /// fences, and its lists (`lists`: NCBI's batch of the sequence, one list per query, in the
@@ -1566,6 +1567,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,
+    gapped: bool,
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
     parallel: bool,
@@ -1599,7 +1601,9 @@ where
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
-    let partial = db.supports_partial_fetching();
+    // NCBI fetches in parts for the traceback alone: an ungapped search (`-ungapped`, no
+    // traceback) re-evaluates its HSPs on the whole sequence.
+    let partial = gapped && db.supports_partial_fetching();
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),

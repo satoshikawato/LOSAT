@@ -2179,7 +2179,12 @@ impl Volume {
         let file = self.seq_file()?;
         let seq = self.index.sequence_offsets(oid, oid + 1)?;
         if length < 1 {
-            return Ok(NucleotideAmbiguity::new(0, u64::from(seq[0]), Vec::new()));
+            return Ok(NucleotideAmbiguity::new(
+                0,
+                u64::from(seq[0]),
+                Vec::new(),
+                None,
+            ));
         }
         let length = length as usize;
         let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
@@ -2190,7 +2195,7 @@ impl Volume {
                 message: super::AMBIGUITY_DATA_ERROR.to_string(),
             });
         }
-        let mut runs = Vec::new();
+        let (mut runs, mut reach) = (Vec::new(), None);
         if u64::from(amb_start) < u64::from(next) {
             let words: Vec<u32> =
                 file.with_range(u64::from(amb_start), u64::from(next), |data| {
@@ -2199,24 +2204,47 @@ impl Volume {
                         .collect()
                 })?;
             let end = region_end.map_or(length, |end| end.min(length));
-            runs = decode_ambiguity_runs(&words, rebuild, end).map_err(|message| {
-                SeqDbError::Format {
-                    path: file.path().to_path_buf(),
-                    message: format!("sequence {named}: {message}"),
-                }
-            })?;
+            (runs, reach) = x_decode_ambiguity_runs(&words, rebuild, end)
+                .map_err(|message| x_sequence_format_error(file.path(), named, message))?;
         }
         Ok(NucleotideAmbiguity::new(
             length,
             u64::from(packed_start),
             runs,
+            reach,
         ))
+    }
+
+    /// The error of a read of nucleotide `oid` (`named` its OID in the database) whose rebuild
+    /// reads past its ambiguity data (`NucleotideAmbiguity::reach`), the error of
+    /// `decode_ambiguity_runs` there.
+    fn x_overrun_error(&self, named: u32) -> SeqDbError {
+        match self.seq_file() {
+            Ok(file) => x_sequence_format_error(file.path(), named, AMBIGUITY_OVERRUN),
+            Err(error) => error,
+        }
     }
 
     /// [`Volume::nucleotide_iupac_range`] with the length and the ambiguity runs that
     /// [`Volume::nucleotide_ambiguity`] read for the same `oid`: one read of the range's packed
     /// bytes, and a binary search for the first run that can overlap the range.
     pub fn nucleotide_iupac_range_with(
+        &self,
+        oid: u32,
+        named: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        // The rebuild of the region that `ambiguity` was read for reads past the data.
+        if ambiguity.reach.is_some() {
+            return Err(self.x_overrun_error(named));
+        }
+        self.x_iupac_range(oid, named, from, to, ambiguity)
+    }
+
+    /// The letters `[from, to)` of `ambiguity`'s rebuild, without the test of its reach.
+    fn x_iupac_range(
         &self,
         oid: u32,
         named: u32,
@@ -2236,7 +2264,10 @@ impl Volume {
     /// (its data loader, `CCachedSequence::SplitSeqData` with fixed slices): in the slices of
     /// `loader_slices`, each rebuilt as its own region (`GetAmbigSeq` of the slice,
     /// `x_overlay_runs_in_ranges`) and read whole; where those letters are the whole sequence's
-    /// (`loader_slices` gives none), `nucleotide_iupac_range_with`.
+    /// (`loader_slices` gives none), `nucleotide_iupac_range_with`'s. Ambiguity data shorter than
+    /// their count fail where the slices up to the one that holds the range's last base
+    /// (`loader_end`) read past them (`AmbiguityReach::reads_past`), as NCBI's loader reads them
+    /// up to their end; the slices before give their letters.
     pub fn loader_iupac_range_with(
         &self,
         oid: u32,
@@ -2246,8 +2277,15 @@ impl Volume {
         ambiguity: &NucleotideAmbiguity,
     ) -> Result<Vec<u8>, SeqDbError> {
         let length = ambiguity.length;
+        if from < to
+            && ambiguity
+                .reach
+                .is_some_and(|reach| reach.reads_past(loader_end(length, to.min(length))))
+        {
+            return Err(self.x_overrun_error(named));
+        }
         if !x_loader_sliced(length, || ambiguity.descend) || from >= to {
-            return self.nucleotide_iupac_range_with(oid, named, from, to, ambiguity);
+            return self.x_iupac_range(oid, named, from, to, ambiguity);
         }
         x_check_letters(named, from, to, length)?;
         // The slices that hold the range, read whole: each is its own region.
@@ -2628,16 +2666,27 @@ pub struct NucleotideAmbiguity {
     /// Whether some run starts before an earlier one (`na8_runs_descend`): only then can a
     /// region's rebuild leave out a run (`Volume::loader_iupac_range_with`).
     descend: bool,
+    /// Where `Na8`'s rebuild reads past ambiguity data shorter than their count, when the
+    /// rebuild of the region read (the whole sequence, or up to the end of a range) does
+    /// (`x_decode_ambiguity_runs`; `runs` are then every entry the data hold): the readers of
+    /// that region fail (`Volume::nucleotide_iupac_range_with`), those of NCBI's data loader where
+    /// their slices read past them (`Volume::loader_iupac_range_with`).
+    reach: Option<AmbiguityReach>,
 }
 
 impl NucleotideAmbiguity {
     /// The ambiguity of a sequence without letters, which nothing reads (`seqmasks_io`'s record of
     /// a sequence that NCBI's `GetBioseq` gives no Bioseq for).
     pub(crate) fn none() -> Self {
-        Self::new(0, 0, Vec::new())
+        Self::new(0, 0, Vec::new(), None)
     }
 
-    fn new(length: usize, packed_start: u64, runs: Vec<AmbiguityRun>) -> Self {
+    fn new(
+        length: usize,
+        packed_start: u64,
+        runs: Vec<AmbiguityRun>,
+        reach: Option<AmbiguityReach>,
+    ) -> Self {
         let ordered = runs.windows(2).all(|pair| {
             u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
         });
@@ -2648,6 +2697,7 @@ impl NucleotideAmbiguity {
             runs,
             ordered,
             descend,
+            reach,
         }
     }
 
@@ -3049,6 +3099,15 @@ pub enum RebuildDna {
 
 /// The text of the error of ambiguity data that NCBI's rebuild reads past (`decode_ambiguity_runs`).
 const AMBIGUITY_OVERRUN: &str = "the ambiguity data are shorter than their count";
+
+/// The error `message` of the ambiguity data of nucleotide `named` (its OID in the database) of
+/// the sequence file `path` (`Volume::nucleotide_ambiguity`).
+fn x_sequence_format_error(path: &Path, named: u32, message: &str) -> SeqDbError {
+    SeqDbError::Format {
+        path: path.to_path_buf(),
+        message: format!("sequence {named}: {message}"),
+    }
+}
 
 /// Where NCBI's `Na8` rebuild of a sequence whose ambiguity data are shorter than their count
 /// reads past the data (`x_decode_ambiguity_runs`): the rebuild of a region that ends at `end`

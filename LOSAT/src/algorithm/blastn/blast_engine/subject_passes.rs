@@ -791,6 +791,7 @@ impl SubjectPasses<'_> {
                 }
                 let found = database::traceback_listed(
                     database,
+                    !UNGAPPED,
                     self.db_hard_mask,
                     parallel_pool,
                     use_parallel,

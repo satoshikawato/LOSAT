@@ -178,6 +178,20 @@ impl<'a> XStageSubjects<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+    /// Subject `oid`, held as `held`, with the letters that the reports count their identities
+    /// and mismatches on (the rows of the subject's Bioseq, NCBI's data loader's letters,
+    /// `XDbStream::loader_of`: the stored letters, without `-db_hard_mask`'s `B`) where they
+    /// differ from the store's; `None` otherwise (the search's own subjects, a sequence of at most
+    /// one loader slice, or runs whose offsets do not decrease). The stages' report counts read
+    /// these letters, as the reports' rows do (`database::reported_subjects`).
+    pub(super) fn shown(&self, oid: usize, held: &XHeld<'_>) -> Option<PackedNucleotide> {
+        match (self, held) {
+            (Self::Read { stream, .. }, XHeld::Store(store)) => stream.loader_of(oid, store),
+            _ => None,
+        }
+    }
+
     /// Whether the slices of NCBI's partial fetch of subject `oid` can have other letters than its
     /// store (`XDbStream::x_descending`: only a damaged database). Valid once `held(oid)` has read it.
     /// Its ambiguity data are read by its slices (`slices`) and its fetch whole (`whole`).

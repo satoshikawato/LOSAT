@@ -5250,6 +5250,12 @@ impl ParsedSubject {
         }
     }
 
+    /// The Seq-ids of every definition line, in list order: the handles that a load of the
+    /// sequence makes (`RegisterIds`), and the ids of a `-subject` record (item 6g).
+    pub fn load_ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
+        self.set.deflines.iter().flat_map(|defline| defline.ids.iter())
+    }
+
     /// The Seq-align id (outfmt 8, 9, 11, 12; `DeflineSet::alignment_id`).
     pub fn alignment_id(&self) -> &ParsedSeqId {
         &self.alignment_id
@@ -5514,10 +5520,24 @@ impl ParsedSubject {
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
     /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
+        self.tabular_ids_in(protein, None)
+    }
+
+    /// [`ParsedSubject::tabular_ids`] where the handles of the run hold `family` (item 6g): the
+    /// ids print as the handles' Seq-ids (`CSeq_id_Handle::GetSeqId`).
+    pub fn tabular_ids_in(
+        &self,
+        protein: bool,
+        family: Option<&crate::seqid::family::FamilyRun>,
+    ) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
         let ids = seq_id_list(&self.target().ids, &word);
+        let ids = match family.and_then(|family| family.retyped_list(&ids)) {
+            Some(retyped) => std::borrow::Cow::Owned(retyped),
+            None => ids,
+        };
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -5600,6 +5620,18 @@ impl ParsedSubject {
     /// the ids of the lines before the first line with an id to replace, which `x_SetSubjectIds`
     /// pushed before it threw (`AllTabularIds::failed`). `Err` as `tabular_ids`'.
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
+        self.all_tabular_ids_in(protein, None)
+    }
+
+    /// [`ParsedSubject::all_tabular_ids`] where the handles of the run hold `family` (item 6g): the
+    /// ids of a `-subject` record print as its handle's (`DeflineIds::of_record`); those of a
+    /// database sequence's definition lines are the lines' own.
+    pub fn all_tabular_ids_in(
+        &self,
+        protein: bool,
+        family: Option<&crate::seqid::family::FamilyRun>,
+    ) -> Result<AllTabularIds, &'static str> {
+        let family = family.filter(|_| self.record);
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
         let replaced = !self.record && self.has_replaced_id();
@@ -5614,7 +5646,7 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .take_while(|defline| !replaces_an_id(&defline.ids))
-                .map(|defline| defline_tabular_ids(defline, b""))
+                .map(|defline| defline_tabular_ids(defline, b"", family))
                 .collect();
             return Ok(AllTabularIds {
                 ids: before,
@@ -5626,7 +5658,7 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| defline_tabular_ids(defline, &word))
+                .map(|defline| defline_tabular_ids(defline, &word, family))
                 .collect(),
             failed: false,
         })
@@ -6315,8 +6347,16 @@ fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
 }
 
 /// The tabular ids of one definition line after `seq_id_list` with `word`.
-fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
+fn defline_tabular_ids(
+    defline: &BlastDefline,
+    word: &[u8],
+    family: Option<&crate::seqid::family::FamilyRun>,
+) -> super::tabular::DeflineIds {
     let ids = seq_id_list(&defline.ids, word);
+    let ids = match family.and_then(|family| family.retyped_list(&ids)) {
+        Some(retyped) => std::borrow::Cow::Owned(retyped),
+        None => ids,
+    };
     let field = |kind| {
         let mut out = Vec::new();
         tabular_id(&ids, kind, &mut out);

@@ -5918,6 +5918,7 @@ fn post_process_hits_and_write(
                     subject_title,
                     &subject_ids,
                     &unsearched,
+                    output_format.prefetch_format(),
                     &mut writer,
                     format_warnings.as_mut(),
                     probe.as_mut(),
@@ -6007,6 +6008,66 @@ fn post_process_hits_and_write(
     Ok(())
 }
 
+/// The record of GenBank, EMBL and DDBJ families that the run's handles hold, for the tabular
+/// report of `hit_lists` (`seqid::family`, item 6g): `None` where the run met two types of no
+/// family, which builds nothing.
+fn blastn_family_plan(
+    report: &BlastnReportInputs<'_>,
+    hit_lists: &[Option<BlastnHitList>],
+    prefetch: crate::algorithm::common::database::PrefetchFormat,
+) -> Result<Option<crate::seqid::family::FamilyPlan>> {
+    use crate::seqid::family::{BatchFill, FamilyPlan};
+    let parsed = || report.database_parsed.iter().flatten().map(|subject| &**subject);
+    let query_ids = |q_idx: usize| {
+        report
+            .queries
+            .get(q_idx)
+            .and_then(FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let queries = hit_lists.len();
+    if !FamilyPlan::mixed(queries, &query_ids, parsed()) {
+        return Ok(None);
+    }
+    let refused = |problem: &str| {
+        anyhow::anyhow!(
+            "{problem}, which is not supported by LOSAT's {}",
+            report.app.name()
+        )
+    };
+    if report.database_reader.is_none() {
+        let records: Vec<&crate::report::db_subject::ParsedSubject> = parsed().collect();
+        return FamilyPlan::build(queries, &query_ids, Some(&records), &[]).map_err(refused);
+    }
+    let subject = |hsp_list: &BlastnHspList| {
+        let first = hsp_list.hsps.first()?;
+        report
+            .database_parsed
+            .get(first.s_idx as usize)?
+            .as_deref()
+    };
+    let batches: Vec<BatchFill<'_>> = report
+        .batch_spans
+        .iter()
+        .map(|span| {
+            let lists = &hit_lists[span.clone()];
+            let seq_aligns = database::seq_aligns_of(lists, !report.ungapped);
+            BatchFill {
+                queries: span.clone(),
+                hits: lists
+                    .iter()
+                    .flatten()
+                    .flat_map(|list| &list.hsplist_array)
+                    .filter_map(subject)
+                    .collect(),
+                prefetch: seq_aligns != 0
+                    && !crate::algorithm::common::database::prefetch_off(prefetch, seq_aligns),
+            }
+        })
+        .collect();
+    FamilyPlan::build(queries, &query_ids, None, &batches).map_err(refused)
+}
+
 /// The custom tabular report of the queries of `hit_lists` (`algorithm::blastn::tabular`): the
 /// subjects' values as the report shows them (a database's stored lengths and, where a field
 /// shows them, its taxids), outfmt 20's header line with the run's first report and outfmt 7's
@@ -6027,6 +6088,7 @@ fn write_custom_tabular(
     subject_title: &[u8],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     unsearched: &[bool],
+    prefetch: crate::algorithm::common::database::PrefetchFormat,
     writer: &mut crate::cli::NcbiOstream<'_>,
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
@@ -6068,6 +6130,8 @@ fn write_custom_tabular(
             .subject_taxdb
             .map(|taxdb| taxdb.report_names(report.app.ncbi_name())),
     };
+    let family = blastn_family_plan(report, hit_lists, prefetch)?;
+    let family = family.as_ref();
     let subjects = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(reader)) => TabularSubjects::Database {
             ids: subject_ids,
@@ -6080,12 +6144,14 @@ fn write_custom_tabular(
             taxonomy: &taxonomy,
             loads: report.database_loads,
             seen: report.database_seen,
+            family,
         },
         _ => TabularSubjects::Records {
             ids: subject_ids,
             length: &record_length,
             parsed: report.database_parsed,
             records: report.subjects.records(),
+            family,
         },
     };
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
@@ -6150,6 +6216,7 @@ fn write_custom_tabular(
         taxdb_found: report.tabular_taxdb_found,
         app: report.app,
         names: names.as_ref(),
+        family,
     };
     write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
 }

@@ -74,6 +74,9 @@ pub(crate) enum TabularSubjects<'a> {
         /// The records, by subject index: the Seq-align id (`FastaRecord::local_id`) of one whose
         /// lookup fails (`None` in `ids`) and the first word of the title that `sall*` print.
         records: &'a [FastaRecord],
+        /// The type of each gb/emb/dbj family that the run's handles hold, where a run met two of
+        /// them (item 6g; `None` for a run that did not).
+        family: Option<&'a crate::seqid::family::FamilyPlan>,
     },
     /// The reported sequences of a database: their tabular ids (`saccver`,
     /// `common::database::tabular_subject_ids`), ordinal ids, records (with
@@ -98,6 +101,8 @@ pub(crate) enum TabularSubjects<'a> {
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
         seen: crate::report::query_bioseq::SeenFrom<'a>,
+        /// As `Records::family`.
+        family: Option<&'a crate::seqid::family::FamilyPlan>,
     },
 }
 
@@ -258,10 +263,11 @@ impl<'a> SubjectValues<'a> {
         titles: bool,
         index: usize,
         refused: impl Fn(&str) -> anyhow::Error,
+        family: Option<&crate::seqid::family::FamilyRun>,
     ) -> Result<Self> {
-        let ids = subject.tabular_ids(protein).map_err(&refused)?;
+        let ids = subject.tabular_ids_in(protein, family).map_err(&refused)?;
         let all = if spec.needs().all_deflines {
-            subject.all_tabular_ids(protein).map_err(&refused)?
+            subject.all_tabular_ids_in(protein, family).map_err(&refused)?
         } else {
             Default::default()
         };
@@ -596,7 +602,17 @@ impl<'a> TabularSubjects<'a> {
                 spec.needs().all_deflines,
                 s_idx,
             )),
-            None => self.values(s_idx, spec, program),
+            None => self.values_in(s_idx, spec, program, self.family_at(q_idx)),
+        }
+    }
+
+    /// The run's record of gb/emb/dbj families as the handles of the query `q_idx`'s batch hold it
+    /// (`FamilyPlan::run_for`).
+    pub(crate) fn family_at(&self, q_idx: usize) -> Option<&'a crate::seqid::family::FamilyRun> {
+        match *self {
+            TabularSubjects::Records { family, .. } | TabularSubjects::Database { family, .. } => {
+                family.and_then(|plan| plan.run_for(q_idx))
+            }
         }
     }
 
@@ -607,6 +623,17 @@ impl<'a> TabularSubjects<'a> {
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
+    ) -> Result<SubjectValues<'a>> {
+        self.values_in(s_idx, spec, program, None)
+    }
+
+    /// [`TabularSubjects::values`] where the handles of the run hold `family`.
+    fn values_in(
+        &self,
+        s_idx: usize,
+        spec: &TabularSpec,
+        program: &str,
+        family: Option<&crate::seqid::family::FamilyRun>,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         match *self {
@@ -619,6 +646,7 @@ impl<'a> TabularSubjects<'a> {
                 length,
                 parsed,
                 records,
+                ..
             } => {
                 let length = if spec.has(TabularField::SubjectLength) {
                     length(s_idx)
@@ -642,6 +670,7 @@ impl<'a> TabularSubjects<'a> {
                         false,
                         s_idx,
                         refused,
+                        family,
                     );
                 }
                 let found = ids.get(s_idx).map(Option::as_deref);
@@ -693,6 +722,7 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 seen: _,
+                ..
             } => {
                 if let (Some(exception), Some(subject)) = (
                     loads.thrown(s_idx),
@@ -718,7 +748,7 @@ impl<'a> TabularSubjects<'a> {
                             )
                         };
                         SubjectValues::of_parsed(
-                            subject, spec, length, taxonomy, false, true, s_idx, refused,
+                            subject, spec, length, taxonomy, false, true, s_idx, refused, family,
                         )
                     }
                     // A sequence without parsed Seq-ids (`SubjectValues::stored`).

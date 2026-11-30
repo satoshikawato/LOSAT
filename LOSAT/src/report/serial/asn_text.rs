@@ -29,6 +29,8 @@ pub struct AsnTextEncoder<'b> {
     start: usize,
     /// `COStreamBuffer::m_IndentLevel`.
     indent: usize,
+    /// The deepest `indent` so far (`Encoder::ncbi_buffer_capacity`).
+    deepest: usize,
     /// `COStreamBuffer::m_LineLength`: the bytes written since the last end of line.
     line_length: usize,
     /// `CObjectOStreamAsn::m_BlockStart`.
@@ -53,6 +55,7 @@ impl<'b> AsnTextEncoder<'b> {
             out,
             start,
             indent: 0,
+            deepest: 0,
             line_length: 0,
             block_start: false,
             error: None,
@@ -128,6 +131,7 @@ impl<'b> AsnTextEncoder<'b> {
     fn start_block(&mut self) {
         self.put(b"{");
         self.indent += 2;
+        self.deepest = self.deepest.max(self.indent);
         self.block_start = true;
     }
 
@@ -401,6 +405,10 @@ impl Encoder for AsnTextEncoder<'_> {
 
     fn buffered(&self) -> usize {
         self.out.len() - self.start
+    }
+
+    fn ncbi_buffer_capacity(&self) -> usize {
+        super::encoder::Stream::AsnText.capacity_bound(self.deepest)
     }
 
     /// Keeps the last end of line and the line after it: `put_eol_at_word_end` looks back to

@@ -5,11 +5,15 @@
 
 use super::read::read_document;
 use super::table::named;
-use super::write::{write_document, write_value};
+use super::type_info;
+use super::write::{write_document, write_value, ValueWriter};
 use super::Value;
+use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::encoder::{Encoder, SerialError};
+use crate::report::serial::json::JsonEncoder;
+use crate::report::serial::xml::XmlEncoder;
 
 fn read(root: u16, text: &str) -> Value {
     let (value, posts) = read_document(text.as_bytes(), root, Names::TEST);
@@ -329,6 +333,75 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
         .expect("thread")
         .join()
         .expect("written");
+}
+
+/// The bytes from which `written_handing_on` hands an encoder's final bytes on.
+const HAND_ON_BYTES: usize = 4096;
+
+/// The document of `value` (of the named type `ty`) written through `enc` by `ValueWriter::write`,
+/// whose hook hands the encoder's final bytes on to `out` once it holds `HAND_ON_BYTES` (as the
+/// archive's `Spill` does), then the rest: the most bytes that the encoder held at a step.
+fn written_handing_on<E: Encoder>(mut enc: E, ty: u16, value: &Value, out: &mut Vec<u8>) -> usize {
+    let mut most = 0;
+    enc.begin_document(type_info(ty).name());
+    ValueWriter::new().write(&mut enc, ty, value, |enc| {
+        most = most.max(enc.buffered());
+        if enc.buffered() >= HAND_ON_BYTES {
+            enc.flush_to(out, false).expect("a Vec takes the bytes");
+        }
+    });
+    enc.end_document();
+    assert_eq!(enc.error(), None);
+    most = most.max(enc.buffered());
+    enc.flush_to(out, true).expect("a Vec takes the bytes");
+    most
+}
+
+/// The writer's hook hands bytes on inside a value: a nest of 2,000 Seq-loc mixes (some 8 MB of
+/// ASN.1 text, whose deepest line has 4,000 bytes of indentation) is written by the ASN.1 text,
+/// binary, XML and JSON encoders with the same bytes as written whole, the encoder holding no more
+/// than `HAND_ON_BYTES` and two of its longest lines at any step (O(depth), not O(depth^2)).
+#[test]
+fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
+    let depth = 2_000;
+    let mut text = String::from("Seq-loc ::= ");
+    text.push_str(&"mix { ".repeat(depth));
+    text.push_str("int { from 0, to 1, id local id 1 }");
+    text.push_str(&" }".repeat(depth));
+    let value = read(named::SEQ_LOC, &text);
+    // `lines`: the format's text keeps its current line and the end of line before it
+    // (`Encoder::flush_to`), whose indentation grows with the depth; the binary encoder keeps
+    // nothing and writes O(depth) bytes in all.
+    let check = |whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool| {
+        let bound = if lines {
+            let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
+            let bound = HAND_ON_BYTES + 2 * (longest.unwrap_or(0) + 1);
+            assert!(whole.len() > 100 * bound, "{format}: {} bytes", whole.len());
+            bound
+        } else {
+            HAND_ON_BYTES + 64
+        };
+        assert!(most <= bound, "{format}: held {most} > {bound}");
+        assert!(handed == whole, "{format}: the bytes handed on differ");
+    };
+    macro_rules! each_format {
+        ($($format:literal, $lines:literal => $new:expr),*) => {$({
+            let mut whole = Vec::new();
+            let mut enc = $new(&mut whole);
+            write_document(&mut enc, named::SEQ_LOC, &value);
+            drop(enc);
+            let mut buf = Vec::new();
+            let mut handed = Vec::new();
+            let most = written_handing_on($new(&mut buf), named::SEQ_LOC, &value, &mut handed);
+            check(&whole, &handed, most, $format, $lines);
+        })*};
+    }
+    each_format!(
+        "ASN.1 text", true => AsnTextEncoder::new,
+        "ASN.1 binary", false => AsnBinaryEncoder::new,
+        "XML", true => XmlEncoder::archive,
+        "JSON", true => JsonEncoder::new
+    );
 }
 
 /// The binary stream writes NULL and copies a delay buffer of its own format (the bytes after the

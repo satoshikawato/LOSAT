@@ -315,7 +315,8 @@ pub(crate) trait RequestSource {
 /// archive, as NCBI's `s_BuildArchiveAll` is): the search programs' results of a batch
 /// (`BatchResults`) and blast_formatter's results read from the archive.
 pub(crate) trait ResultsSource {
-    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each.
+    /// The Seq-aligns, each an element of the `alignments` list, `flush` after each (or, for
+    /// blast_formatter's Seq-aligns as read, before each step of their writer: inside one too).
     fn write_alignments<E: Encoder>(
         &mut self,
         enc: &mut E,

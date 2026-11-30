@@ -579,6 +579,12 @@ pub trait Encoder {
     fn buffered(&self) -> usize {
         0
     }
+    /// The most bytes that NCBI's buffer of the document can hold so far (`Stream::capacity_bound`):
+    /// it has written all the bytes put into it but those. The ASN.1 text and XML encoders count
+    /// their deepest indentation; the default is the buffer's first size.
+    fn ncbi_buffer_capacity(&self) -> usize {
+        super::out_buffer::INITIAL_CAPACITY
+    }
     /// Hands the bytes that are final to `sink` and drops them from the encoder's buffer, so
     /// that a document of any size is written element by element: the ASN.1 text encoder keeps
     /// the line that it is writing and the end of line before it (the string wrap looks back
@@ -1389,6 +1395,9 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     }
     fn buffered(&self) -> usize {
         self.inner.buffered()
+    }
+    fn ncbi_buffer_capacity(&self) -> usize {
+        self.inner.ncbi_buffer_capacity()
     }
     /// Hands on what NCBI's buffer has written to its output so far, and with `all` (the
     /// document is complete) everything; with a post function first each byte that waits, after

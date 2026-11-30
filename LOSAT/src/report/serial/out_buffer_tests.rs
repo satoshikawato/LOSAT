@@ -191,3 +191,30 @@ fn an_xml_value_attribute_takes_the_tag_end_back() {
     );
     assert_eq!(buffer.used, 22);
 }
+
+/// `Stream::capacity_bound` is the most that NCBI's buffer grows to for an end of line and an
+/// indentation of `indent` bytes (`PutEol`, one `Skip` of the indentation) after any number of
+/// bytes, and that size is reached: 4096 up to 4016 bytes of ASN.1 text indentation (the back limit
+/// of 80 kept), then doubled.
+#[test]
+fn the_capacity_bound_is_the_most_the_buffer_grows_to() {
+    for indent in [0, 4015, 4016, 4017, 8112, 8113, 16_304, 16_305, 40_000] {
+        let bound = Stream::AsnText.capacity_bound(indent);
+        let mut markup = vec![b'\n'];
+        markup.resize(1 + indent, b' ');
+        // Up to 4096 bytes before (one `Skip` that fits the buffer of 4096).
+        let grown = [0, 1, 79, 80, 81, 2000, 4095, 4096]
+            .into_iter()
+            .map(|before| after(Stream::AsnText, before, Piece::Markup, &markup).capacity)
+            .max();
+        assert_eq!(grown, Some(bound), "indent {indent}");
+    }
+    assert_eq!(
+        [0, 4015, 4016, 4017, 16_305].map(|indent| Stream::AsnText.capacity_bound(indent)),
+        [4096, 4096, 4096, 8192, 32_768]
+    );
+    assert_eq!(
+        [4095, 4096, 16_383, 16_384].map(|indent| Stream::Xml.capacity_bound(indent)),
+        [4096, 8192, 16_384, 32_768]
+    );
+}

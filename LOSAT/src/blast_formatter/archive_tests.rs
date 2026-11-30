@@ -7,6 +7,10 @@ use std::ffi::OsString;
 
 use super::*;
 use crate::ncbi_exception::ThrowSite;
+use crate::report::serial::asn_input::Names;
+use crate::report::serial::asn_types::read::read_document;
+use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::Value;
 
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
 fn exception(kind: &'static str, msg: &str) -> NcbiException {
@@ -370,4 +374,142 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
     // XML archive with trailing `<junk/>` formats object 1 then reports invalid input (P3.092).
     let (status, out, err) = run_bytes(&[&xml[..], b"<junk/>"].concat(), "8");
     assert_eq!((status, out, err), (1, run_bytes(&text, "8").1, invalid));
+}
+
+/// A Seq-align nested `depth` deep: a `disc` of one Seq-align at each level, a Dense-seg inside
+/// (the nest of the deep archives of the D42 survey, whose ASN.1 text grows with depth^2).
+fn deep_seq_align(depth: usize) -> Value {
+    let mut text = String::from("Seq-align ::= ");
+    text.push_str(&"{ type partial, segs disc { ".repeat(depth));
+    text.push_str(
+        "{ type partial, dim 2, segs denseg { dim 2, numseg 1, \
+         ids { local id 1, local id 2 }, starts { 0, 0 }, lens { 10 } } }",
+    );
+    text.push_str(&" } }".repeat(depth));
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    value.expect("a Seq-align")
+}
+
+/// A writer that keeps what it is given and the largest single write.
+#[derive(Default)]
+struct Chunks {
+    bytes: Vec<u8>,
+    largest: usize,
+}
+
+impl Write for Chunks {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.largest = self.largest.max(data.len());
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One Seq-align of a Seq-annot is handed on as it is written (`Spill` before each step of its
+/// writer, `ArchiveDocument::write_aligns`), not held whole: a Seq-align nested 1,000 deep (some
+/// 12 MB of ASN.1 text, 24 MB of JSON) reaches the output in pieces of at most `FLUSH_BYTES` and
+/// a few of its longest lines, the encoder holding as little, with the bytes of the document
+/// written whole. Before, the Seq-align went in one piece of all its bytes.
+#[test]
+fn a_deep_seq_align_is_handed_on_while_it_is_written() {
+    let value = deep_seq_align(1_000);
+    let aligns = [V::new(named::SEQ_ALIGN, &value)];
+    let desc = AnnotDesc {
+        task: "blastn",
+        program: 1,
+        database: DatabaseDesc::None,
+    };
+    for format in [
+        SerialFormat::AsnText,
+        SerialFormat::AsnBinary,
+        SerialFormat::Json,
+    ] {
+        let mut whole = Vec::new();
+        let document = ArchiveDocument {
+            desc,
+            aligns: &aligns,
+            spill: None,
+        };
+        write_document(format, &document, &mut whole).expect("written");
+        let mut chunks = Chunks::default();
+        let mut buf = Vec::new();
+        let lag = if format == SerialFormat::Json {
+            0
+        } else {
+            SPILL_LAG
+        };
+        let spill = RefCell::new(Spill::new(&mut chunks, lag));
+        let document = ArchiveDocument {
+            desc,
+            aligns: &aligns,
+            spill: Some(&spill),
+        };
+        write_document(format, &document, &mut buf).expect("written");
+        let (held, written, error) = {
+            let mut spill = spill.borrow_mut();
+            (
+                std::mem::take(&mut spill.held),
+                spill.written,
+                spill.error.take(),
+            )
+        };
+        assert!(error.is_none(), "{format:?}");
+        assert_eq!(written, chunks.bytes.len(), "{format:?}");
+        let longest = whole
+            .split(|&byte| byte == b'\n')
+            .map(<[u8]>::len)
+            .max()
+            .unwrap_or(0);
+        let bound = FLUSH_BYTES + 2 * (longest + 1) + 64;
+        if format != SerialFormat::AsnBinary {
+            assert!(
+                whole.len() > 100 * bound,
+                "{format:?}: {} bytes",
+                whole.len()
+            );
+        }
+        assert!(chunks.largest <= bound, "{format:?}: {}", chunks.largest);
+        assert!(held.len() <= lag && buf.len() <= bound, "{format:?}");
+        chunks.bytes.extend_from_slice(&held);
+        chunks.bytes.extend_from_slice(&buf);
+        assert!(
+            chunks.bytes == whole,
+            "{format:?}: the bytes handed on differ"
+        );
+    }
+}
+
+/// `Spill` keeps back as many bytes as NCBI's buffer can hold (`Encoder::ncbi_buffer_capacity`),
+/// not only `SPILL_LAG`: at 8,200 levels of ASN.1 text the indentation (16,400 bytes) has grown
+/// NCBI's buffer to 32,768 bytes, all of which may still be unwritten by NCBI when it posts a byte
+/// that it replaced. A document stopped there is written again behind the bytes handed on
+/// (`write_streamed`), so handing on more would put more output before the post than NCBI did.
+#[test]
+fn the_spill_keeps_back_what_ncbi_s_buffer_can_hold() {
+    let mut out = Vec::new();
+    let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut out);
+    assert_eq!(enc.ncbi_buffer_capacity(), 4096);
+    for _ in 0..8_200 {
+        enc.begin_sequence("Seq-align");
+    }
+    for _ in 0..4 {
+        enc.member("type", 0);
+        enc.null();
+    }
+    assert_eq!(enc.ncbi_buffer_capacity(), 32_768);
+    assert!(enc.buffered() >= FLUSH_BYTES);
+    let total = enc.buffered();
+    let mut handed = Vec::new();
+    let mut spill = Spill::new(&mut handed, SPILL_LAG);
+    spill.after_step(&mut enc);
+    let (held, written, error) = spill.into_parts();
+    assert!(error.is_none());
+    assert!(written > 0);
+    assert_eq!(held.len(), 32_768);
+    assert_eq!(written + held.len() + enc.buffered(), total);
 }

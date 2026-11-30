@@ -10,3 +10,23 @@
   for the traceback and the 65,536-base parts read for the reports); it was refused at its first
   alignment. Reads that pass the stored entries, where NCBI reads past its data, are still
   refused with the same message.
+- `tblastn` with `-db`: the identities of a table or a pairwise report (`-comp_based_stats` 0 to 3,
+  `-ungapped`, and PSI-TBLASTN with `-in_pssm`) are counted on the letters that NCBI BLAST+
+  2.17.0's data loader reads for a nucleotide sequence of more than 65,536 bases whose ambiguity
+  runs are stored with decreasing offsets, as NCBI counts them. They were counted on the letters
+  of the whole sequence's rebuild.
+- `blastn -ungapped` with `-db` fetches the subject sequence whole, as NCBI does, and no longer
+  reads it in the slices of the gapped search: a sequence with decreasing ambiguity runs is aligned
+  and reported with the letters of its whole rebuild.
+- `blast_formatter` on an archive, and `blastn -outfmt 17`, read a nucleotide database sequence
+  whose ambiguity data hold fewer entries than their count as NCBI reads it where the loader's
+  slices end before the last stored entry; both were refused.
+- `blastn` and `tblastn` with `-db` and `-parse_seqids`: a sequence that another sequence holds
+  under the same Seq-id (a holder) is checked by one rule in both programs. NCBI's data loader
+  reads the holder in slices up to the last aligned base of the subject; LOSAT refuses where those
+  slices read past the holder's ambiguity data (also for a table that only fetches ahead, such as
+  `blastn -outfmt 6`) and prints elsewhere. A `tblastn` holder is no longer refused whole.
+- `tblastn` with `-db` and `-parse_seqids`: a holder whose whole letters NCBI's loader cannot read
+  no longer stops a table with identities with an ambiguity-data refusal where NCBI's reads stop
+  before those data. It gets the holder-identities refusal that an undamaged database gets, and a
+  pairwise report counts its identities on the holder's own letters.

@@ -317,6 +317,30 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   Rows: every damaged-database search cell of the question-3 probe (`q3_probe.py`, 980 cells) where
   NCBI's three runs were equal, LOSAT before the change refused and LOSAT after it matches NCBI
   (124 rows); 1 and 4 threads.
+- `pf_r15_*` to `pf_r18_*` (RG-D2 item 6 "pf", rounds 15-18, frozen 2026-12-01; rows in
+  `pf_rows.tsv`, 62 rows, in `pf_r<N>_<shape>/`; test `descending_ambiguity_runs_parity`): NCBI's
+  results (each row ran twice with the same bytes) on the databases above, for the readers that
+  the first rounds left out. `pf_r15_w1_*` and `pf_r15_w2_*`: `tblastn` (`-comp_based_stats` 0 and
+  the default 2; `-outfmt` 6, `6 std sseq qseq` and 0; `-ungapped -comp_based_stats 0` at one
+  thread) and `blastn -ungapped` (megablast; `-outfmt` 6 and `6 std sseq qseq`) on `swap`, a
+  sequence of 70,000 bases (`w1`) or 8,000 (`w2`) with decreasing runs, at 1 and 4 threads: the
+  report's identities count on the data loader's letters and `-ungapped` fetches the sequence
+  whole. `pf_r15_ov70k_bf_*` (`blast_formatter -archive <db>.blastn.asn`, `-outfmt` `6 std sseq
+  qseq` and 0) and `pf_r16_a1_bf_*` (`<db>.e10.asn`, `6 std sseq qseq`): NCBI's archives of the
+  count-overrun databases `dm0` (count + 1) and `dm1` (the runs reversed, count + 1).
+  `pf_r16_w9_*` and `pf_r16_w11_*`: `-db dm/ab`, an alias of two volumes that hold the same Seq-id
+  (`ref|NM_999999.1|`) with `-parse_seqids`, so that the sequence of volume `a` (OID 0, its ambiguity
+  count + 1; `w9` 70,000 bases with an `N` at 66000, blastn; `w11` 70,000 bases of `A` with the
+  `N`, tblastn) is the holder whose letters the table of OID 1 shows; `-outfmt` `6 std sseq qseq`,
+  6 and 8 (`w11`: `6 std sseq qseq` and 8). `pf_r18_pssm_*`: `tblastn -in_pssm q.pssm` on `swap`
+  (70,000 bases), `-comp_based_stats` default and 0, `-outfmt` 6, `6 std sseq qseq` and 0.
+  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, `pf_r18_refuse_*`, 12 of the 62) have no
+  NCBI results: LOSAT refuses there with the text of `<label>.refusal`, because NCBI reads past
+  its ambiguity data (valgrind: an invalid read in `x_GetAmbigSeq` for `w6`, a holder of 8,000
+  bases in `blastn`) or LOSAT does not write the holder's record (`w11` `-outfmt 6`, where NCBI
+  counts the identities on the holder's letters and prints; the refusal is the one an undamaged
+  database gets too). Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6
+  and `6 std sseq qseq`, 1 and 4 threads; `ov70k` `tblastn` archives `dm0` and `dm1`; `w11` `-outfmt` 6.
 - `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
   `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
   three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids

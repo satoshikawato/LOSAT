@@ -2707,7 +2707,11 @@ pub(super) fn reported_subjects(
         if read != ordinal {
             let subject = rank(ordinal);
             let ends = x_shown_ends(hit_lists, &prefetch, letters);
-            if let Some(to) = ends.filter(|&(oid, _)| oid == subject).map(|(_, to)| to).max() {
+            if let Some(to) = ends
+                .filter(|&(oid, _)| oid == subject)
+                .map(|(_, to)| to)
+                .max()
+            {
                 shared::check_holder_read(db, read, to)
                     .map_err(|error| database_error(error, database.program))?;
             }

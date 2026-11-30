@@ -295,3 +295,24 @@ fn a_set_of_more_than_32767_hsps_takes_the_wrapped_int2_count() {
     let out = linked(&hsps[..32_767], ctx, 100 * n + 100, &params);
     assert!(out.iter().all(|l| l.num == 32_767), "{:?}", &out[..2]);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1726-1730
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1805-1809
+// The linked list's best e-value is the first HSP's, lowered by `<` (a NaN first stays, a later
+// NaN never wins), and a candidate set passes when its e-value is below `MIN(best_evalue,
+// candidate)`: under a NaN best e-value no candidate does (`f64::min` would compare it with the
+// candidate's alone), and a NaN candidate e-value leaves the best.
+#[test]
+fn the_link_forms_keep_ncbis_comparisons_of_a_nan() {
+    assert_eq!(linked_best_evalue([]), None);
+    assert_eq!(linked_best_evalue([3.0, 1e-5, 2.0]), Some(1e-5));
+    assert!(linked_best_evalue([f64::NAN, 1e-5]).unwrap().is_nan());
+    assert_eq!(linked_best_evalue([1e-5, f64::NAN]), Some(1e-5));
+    assert!(link_candidate_wins(1.0, 2.0, 3.0));
+    assert!(!link_candidate_wins(2.5, 2.0, 3.0));
+    assert!(!link_candidate_wins(2.5, 3.0, 2.0));
+    assert!(!link_candidate_wins(1.0, f64::NAN, 3.0));
+    // A NaN candidate e-value: `MIN(3.0, NaN)` is 3.0.
+    assert!(link_candidate_wins(1.0, 3.0, f64::NAN));
+    assert!(!link_candidate_wins(f64::NAN, 3.0, 4.0));
+}

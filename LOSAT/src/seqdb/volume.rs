@@ -93,6 +93,35 @@ pub(crate) const fn ncbi_protein_length(residues: u32) -> i32 {
     residues as i32
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+/// The whole bytes of the packed bases of a nucleotide whose bases start at offset `start` and
+/// whose ambiguity data start at offset `amb`, as NCBI's `GetSeqLengthApprox`,
+/// `GetSeqLengthExact` and `x_GetSequence` take them: the offsets' 64-bit difference less one,
+/// narrowed to a signed 32-bit `int` (a defined conversion, kept as a protein's length keeps it:
+/// `ncbi_protein_length`). It is negative where `amb <= start` and where the offsets lie `2^31`
+/// bytes or more apart.
+#[inline]
+pub(crate) const fn ncbi_whole_bytes(start: u32, amb: u32) -> i32 {
+    (amb as i32).wrapping_sub(start as i32).wrapping_sub(1)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+/// The length of a nucleotide of NCBI's `whole_bytes` (`ncbi_whole_bytes`) whose last byte holds
+/// `remainder` more bases (its two low bits; `oid & 3` in `GetSeqLengthApprox`): four bases a
+/// whole byte plus the remainder, in 64 bits. NCBI multiplies in its 32-bit `int`, which
+/// overflows (undefined in C++; NCBI's build wraps) from `2^29` whole bytes on, the sequences of
+/// `2^31` bases or more; LOSAT keeps the value (PD-LOSAT-NCBI-DEFECTS approved exception 40,
+/// Owner 2026-11-28, Q-D2T-APPROX=B). Every nucleotide length of the database readers is this
+/// one: the approximate length of the list scan's totals, the exact one, `x_GetSequence`'s and
+/// the multithreaded scan's stop. It is negative exactly where `whole_bytes` is (a remainder
+/// adds at most 3), which keeps NCBI's rules for a negative length.
+#[inline]
+pub(crate) const fn ncbi_nucleotide_length(whole_bytes: i32, remainder: u8) -> i64 {
+    whole_bytes as i64 * 4 + (remainder & 3) as i64
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323 (cited at
 // `Volume::nucleotide_length_bounds`)
 /// `GetSeqLengthExact`'s length of a nucleotide whose packed bases start at `start` and whose
@@ -234,6 +263,14 @@ impl Volume {
         self.seq_file().map(|_| ())
     }
 
+    /// The failure of NCBI's OID list that every read of a sequence of the volume meets
+    /// (`set_sequence_read_failure`), none where the list is built.
+    pub(super) fn sequence_read_failure(&self) -> Option<SeqDbError> {
+        self.read_failure
+            .as_ref()
+            .map(super::oid_list::OidListError::to_error)
+    }
+
     pub(super) fn hdr_file(&self) -> Result<&DbFile, SeqDbError> {
         self.lazy_file(&self.hdr, "hr")
     }
@@ -373,11 +410,13 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
-    /// Relative index of the first nucleotide in `first..end` whose NCBI `x_GetSequence` length is
-    /// negative, or `None`. Checks that the byte NCBI reads (`file[start + whole_bytes]`) lies
-    /// within the mapped readable length for every scanned OID, reading the byte only when
-    /// `whole_bytes >= 2^29` can overflow 32-bit `whole_bytes * 4`. A sequence file of no bytes
-    /// maps a null pointer, which decides at the first OID (`x_empty_file_nucleotide`).
+    /// Relative index of the first nucleotide in `first..end` whose `x_GetSequence` length
+    /// (`ncbi_nucleotide_length`) is negative, or `None`. Checks that the byte NCBI reads
+    /// (`file[start + whole_bytes]`) lies within the mapped readable length for every scanned OID;
+    /// the byte's value never decides, as the length is negative exactly where the whole bytes
+    /// are (NCBI's 32-bit product, which wraps from `2^29` whole bytes on, is not kept: approved
+    /// exception 40). A sequence file of no bytes maps a null pointer, which decides at the first
+    /// OID (`x_empty_file_nucleotide`).
     pub(super) fn x_first_negative_nucleotide_in(
         &self,
         first: u32,
@@ -399,7 +438,7 @@ impl Volume {
         let readable = file.readable_len();
         for (i, &amb) in amb_offsets.iter().enumerate() {
             let start = seq_offsets[i];
-            let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+            let whole_bytes = ncbi_whole_bytes(start, amb);
             let last_pos = i64::from(start) + i64::from(whole_bytes);
             if last_pos < 0 {
                 return Err(SeqDbError::NcbiCrashes {
@@ -414,17 +453,8 @@ impl Volume {
             if (last_pos as u64) >= readable {
                 file.x_check_range(last_pos as u64, last_pos as u64 + 1)?;
             }
-            if !(0..(1 << 29)).contains(&whole_bytes) {
-                if whole_bytes < 0 {
-                    return Ok(Some(i as u32));
-                }
-                let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
-                let len_i32 = whole_bytes
-                    .wrapping_mul(4)
-                    .wrapping_add(i32::from(last & 3));
-                if len_i32 < 0 {
-                    return Ok(Some(i as u32));
-                }
+            if whole_bytes < 0 {
+                return Ok(Some(i as u32));
             }
         }
         Ok(None)
@@ -1048,7 +1078,7 @@ impl Volume {
                 self.x_empty_file_nucleotide(start)?;
                 -1
             } else {
-                let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+                let whole_bytes = ncbi_whole_bytes(start, amb);
                 let last_pos = i64::from(start) + i64::from(whole_bytes);
                 if last_pos < 0 {
                     return Err(SeqDbError::NcbiCrashes {
@@ -1149,10 +1179,12 @@ impl Volume {
         }
         // For `amb <= start`, NCBI reads byte `start - 1` (inside the mapping when `amb >= 1`,
         // before the mapping when `amb == 0`); for `amb > next`, NCBI reads into the next
-        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` (used
-        // by `tblastn` and `tblastx`) refuses any `!(start < amb <= next)` (see `refusals.md`);
-        // `blastn`, `blastdbcmd`, and `blastdbcheck` use `read_nucleotide_search_block` /
-        // `nucleotide_length_i32`.
+        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` refuses
+        // any `!(start < amb <= next)` (see `refusals.md`); of its callers `SeqDb::read_block` and
+        // `SeqDb::read_sequence_at`, only `makeblastdb -input_type blastdb`
+        // (`writedb::raw_source`) reads nucleotides. `blastn`, `tblastn`, `tblastx`, `blastdbcmd`,
+        // and `blastdbcheck` use `read_nucleotide_search_block` /
+        // `read_nucleotide_search_sequence` / `nucleotide_length_i64`.
         if !amb_offsets
             .iter()
             .enumerate()
@@ -1949,50 +1981,60 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
-    /// Signed 32-bit exact length of nucleotide `oid` (volume-relative; `named` its OID in the
-    /// database) as NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's
-    /// `-outfmt %l` and `-exact_length`, the first OID's length of a search). It copies the last
-    /// byte of the packed bases out of the file, which crashes NCBI on a file of no bytes at any
-    /// offset (`x_empty_file_crash`); otherwise [`Self::x_nucleotide_length_from_last_byte`].
-    pub fn nucleotide_length_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
+    /// The exact length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
+    /// NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's `-outfmt %l` and
+    /// `-exact_length`, the first OID's length of a search), without the overflow of its 32-bit
+    /// product (`ncbi_nucleotide_length`). It copies the byte before the ambiguity offset
+    /// (`end_offset - 1`) out of the file, which crashes NCBI on a file of no bytes at any offset
+    /// (`x_empty_file_crash`) and for an ambiguity offset of 0.
+    pub fn nucleotide_length_i64(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
         let file = self.seq_file()?;
         if file.is_empty() {
             return Err(self.x_empty_file_crash());
         }
-        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+        let at = i64::from(amb_start) - 1;
+        self.x_nucleotide_length_from_byte(file, start, amb_start, at, named)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
-    /// Signed 32-bit length of nucleotide `oid` (volume-relative; `named` its OID in the
-    /// database) as NCBI's `x_GetSequence` gives it to the readers of the letters (`GetBioseq`,
-    /// `x_GetAmbigSeq`): [`Self::nucleotide_sequence_or_null_i32`], with NCBI's null pointer
-    /// as its length of -1.
-    pub fn nucleotide_sequence_len_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
-        Ok(self
-            .nucleotide_sequence_or_null_i32(oid, named)?
-            .unwrap_or(-1))
+    /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
+    /// NCBI's `x_GetSequence` gives it to the readers of the letters (`GetBioseq`,
+    /// `x_GetAmbigSeq`, the maskers' and SAM's IUPAC readers): [`Self::nucleotide_sequence_or_null_i64`],
+    /// with NCBI's null pointer as its length of -1. A positive length past NCBI's signed 32-bit
+    /// `int` is refused: LOSAT's readers of the letters, as NCBI's, hold a position in 32 bits
+    /// (NCBI's own length wraps there, `ncbi_nucleotide_length`).
+    pub fn nucleotide_letters_len(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
+        let length = self
+            .nucleotide_sequence_or_null_i64(oid, named)?
+            .unwrap_or(-1);
+        if length > i64::from(i32::MAX) {
+            return Err(self.x_longer_than_int(named));
+        }
+        Ok(length)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
     /// NCBI's `x_GetSequence` of nucleotide `oid` (volume-relative; `named` its OID in the
     /// database): `None` where it returns the null pointer (with a length of -1), which a file of
     /// no bytes maps at offset 0, the crash at any other offset of that file
-    /// (`x_empty_file_nucleotide`); otherwise the signed 32-bit length
-    /// ([`Self::x_nucleotide_length_from_last_byte`]). The one owner of the reader, for the callers
-    /// that test the pointer itself (`GetSequence` in blastdbcheck).
-    pub fn nucleotide_sequence_or_null_i32(
+    /// (`x_empty_file_nucleotide`); otherwise the length of [`ncbi_nucleotide_length`] from the
+    /// byte NCBI reads, `file[start + whole_bytes]` (before the sequence's start where its offsets
+    /// lie `2^31` bytes or more apart, so NCBI crashes there). The one owner of the reader, for
+    /// the callers that test the pointer itself (`GetSequence` in blastdbcheck).
+    pub fn nucleotide_sequence_or_null_i64(
         &self,
         oid: u32,
         named: u32,
-    ) -> Result<Option<i32>, SeqDbError> {
+    ) -> Result<Option<i64>, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
         let file = self.seq_file()?;
         if file.is_empty() {
             self.x_empty_file_nucleotide(start)?;
             return Ok(None);
         }
-        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+        let at = i64::from(start) + i64::from(ncbi_whole_bytes(start, amb_start));
+        self.x_nucleotide_length_from_byte(file, start, amb_start, at, named)
             .map(Some)
     }
 
@@ -2006,23 +2048,20 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
-    /// The signed 32-bit length of a nucleotide that starts at `start` of the non-empty `file`
-    /// and whose ambiguity data starts at `amb_start`:
-    /// `whole_bytes * 4 + (file[start + whole_bytes] & 3)` where `whole_bytes = int(amb - start - 1)`.
-    /// Refuses offsets whose `start + whole_bytes < 0` (e.g. `amb == 0`), where NCBI reads before
-    /// the sequence file mapping and crashes.
-    fn x_nucleotide_length_from_last_byte(
+    /// The length of a nucleotide that starts at `start` of the non-empty `file` and whose
+    /// ambiguity data starts at `amb_start`, where NCBI reads the byte of the bases' count at
+    /// `at` (`GetSeqLengthExact`: `amb_start - 1`; `x_GetSequence`: `start + whole_bytes`):
+    /// [`ncbi_nucleotide_length`] of the whole bytes and that byte. Refuses an `at` before the
+    /// sequence file mapping (e.g. `amb_start == 0`) or past its end, where NCBI crashes.
+    fn x_nucleotide_length_from_byte(
         &self,
         file: &DbFile,
         start: u32,
         amb_start: u32,
+        at: i64,
         named: u32,
-    ) -> Result<i32, SeqDbError> {
-        let whole_bytes = (amb_start as i32)
-            .wrapping_sub(start as i32)
-            .wrapping_sub(1);
-        let last_pos = i64::from(start) + i64::from(whole_bytes);
-        if last_pos < 0 {
+    ) -> Result<i64, SeqDbError> {
+        if at < 0 {
             return Err(SeqDbError::NcbiCrashes {
                 path: file.path().to_path_buf(),
                 message: format!(
@@ -2031,24 +2070,22 @@ impl Volume {
                 ),
             });
         }
-        // NCBI's `GetSeqLengthExact` and `x_GetSequence` do pointer arithmetic on `start` and
-        // dereference only `file[start + whole_bytes]`.
-        let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
-        if whole_bytes >= 0 {
-            let length = (whole_bytes as u64) * 4 + u64::from(last & 3);
-            if length > i32::MAX as u64 {
-                return Err(SeqDbError::Format {
-                    path: file.path().to_path_buf(),
-                    message: format!(
-                        "sequence {named}: the sequence is longer than a signed 32-bit length"
-                    ),
-                });
-            }
-            return Ok(length as i32);
+        let last = file.with_range(at as u64, at as u64 + 1, |b| b[0])?;
+        Ok(ncbi_nucleotide_length(
+            ncbi_whole_bytes(start, amb_start),
+            last,
+        ))
+    }
+
+    /// The refusal of a nucleotide (`named`: its OID in the database) whose length passes NCBI's
+    /// signed 32-bit `int`, which LOSAT's readers of a nucleotide's letters hold (as NCBI's do).
+    fn x_longer_than_int(&self, named: u32) -> SeqDbError {
+        SeqDbError::Format {
+            path: with_extension(&self.base, self.index.seqtype, "sq"),
+            message: format!(
+                "sequence {named}: the sequence is longer than a signed 32-bit length"
+            ),
         }
-        Ok(whole_bytes
-            .wrapping_mul(4)
-            .wrapping_add(i32::from(last & 3)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323 (quoted
@@ -2070,12 +2107,7 @@ impl Volume {
         let last = file.with_range(amb_start - 1, amb_start, |last| last[0])?;
         let length = packed_length(start, amb_start, last);
         if length > i32::MAX as u64 {
-            return Err(SeqDbError::Format {
-                path: file.path().to_path_buf(),
-                message: format!(
-                    "sequence {named}: the sequence is longer than a signed 32-bit length"
-                ),
-            });
+            return Err(self.x_longer_than_int(named));
         }
         Ok(length as usize)
     }
@@ -2121,9 +2153,10 @@ impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647,2350-2386
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:652-662
     /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database), as
-    /// `x_GetSequence` gives it ([`Volume::nucleotide_sequence_len_i32`]), and the ambiguity runs
-    /// that NCBI's `rebuild` of the whole sequence writes (`decode_ambiguity_runs`), read once for
-    /// any number of [`Volume::nucleotide_iupac_range_with`] calls on the same sequence.
+    /// `x_GetSequence` gives it to the readers of the letters ([`Volume::nucleotide_letters_len`]),
+    /// and the ambiguity runs that NCBI's `rebuild` of the whole sequence writes
+    /// (`decode_ambiguity_runs`), read once for any number of
+    /// [`Volume::nucleotide_iupac_range_with`] calls on the same sequence.
     pub fn nucleotide_ambiguity(
         &self,
         oid: u32,
@@ -2142,13 +2175,13 @@ impl Volume {
         rebuild: RebuildDna,
         region_end: Option<usize>,
     ) -> Result<NucleotideAmbiguity, SeqDbError> {
-        let length_i32 = self.nucleotide_sequence_len_i32(oid, named)?;
+        let length = self.nucleotide_letters_len(oid, named)?;
         let file = self.seq_file()?;
         let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        if length_i32 < 1 {
+        if length < 1 {
             return Ok(NucleotideAmbiguity::new(0, u64::from(seq[0]), Vec::new()));
         }
-        let length = length_i32 as usize;
+        let length = length as usize;
         let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
         let (packed_start, amb_start, next) = (seq[0], amb[0], seq[1]);
         if amb_start > next {

@@ -396,7 +396,7 @@ fn the_index_gives_a_length_near_the_stored_one_for_every_sequence() {
     // An index read that fails after `visited` sequences: the grid's blocks give the rest,
     // a whole block's bases at the first sequence of each.
     let db = nucleotides("nucl_mv");
-    let whole = (PLAN_BLOCK_BYTES * 4) as u32;
+    let whole = PLAN_BLOCK_BYTES * 4;
     for max_bytes in [0, 64, u64::MAX] {
         let stream = stream_of(&db, 1, max_bytes);
         let count = stream.count() as u32;
@@ -646,7 +646,8 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
 /// start): with threads (`SeqDb::set_mt_stop_at_negative`, NCBI's multithreaded scan) the stream
 /// ends before it (`count`); at one thread it is a sequence of no bases. The other sequences read
 /// as without the damage, in blocks of several sequences and of one. An ambiguity offset past
-/// the next sequence stays the check's error.
+/// the next sequence passes the check; the read keeps its error for the fetch of the sequence's
+/// letters (`XDbStream::fetched`).
 #[test]
 fn a_negative_length_ends_the_stream_with_threads_and_is_empty_without() {
     let intact = nucleotides("nucl_v4");

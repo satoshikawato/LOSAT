@@ -5,8 +5,9 @@
 // synchronous call into the engine before that. The page therefore did not wait for the lock during that search, so a
 // worker ended then left the run "Searching" for good, and an error then read as a worker that could not start. The
 // worker's searches run in the browsers in tests/e2e/unavailable.spec.ts and tests/e2e/engine.spec.ts.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LifeLocks } from 'losat';
+import type { ReactorArtifact } from '../../../packages/losat/src/infra/reactor/artifact';
 import type { EngineCommand, EngineEvent, EngineInit, WorkerPrepare, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
 
 /** What the worker did, in order: the type of each message that it posted, and each call into its runtime. */
@@ -46,7 +47,7 @@ class LateLocks implements LifeLocks {
 const INIT: EngineInit = {
   type: 'init',
   generation: 1,
-  modules: { serial: { asset: { url: '/engine/serial.wasm', sha256: '' } }, threads: { asset: { url: '/engine/threads.wasm', sha256: '' } } },
+  serial: { asset: { url: '/engine/serial.wasm', sha256: '' } },
   builds: { serial: 'serial', threads: 'threads' },
   lifeLock: 'losat-web:engine-life:1',
 } as unknown as EngineInit;
@@ -87,6 +88,14 @@ afterEach(() => {
   done.length = 0;
   vi.unstubAllGlobals();
 });
+
+// The first import transforms the worker's module graph, which took 5 s once under load (line NP WW4k R5): it is done here,
+// with a timeout of its own, so that no test's timeout counts it.
+beforeAll(async () => {
+  await startWorker(undefined);
+  done.length = 0;
+  vi.unstubAllGlobals();
+}, 60_000);
 
 describe('Engine worker', () => {
   it('says at once that it started, and starts no search before it holds its lock and has said so', async () => {
@@ -152,5 +161,21 @@ describe('Engine worker', () => {
     linked.port.close();
     main.fault({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
     expect(events.at(-1)).toEqual({ type: 'fault', generation: 3, tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
+  });
+
+  // Line NP WW4k (2026-11-29): `init` carries the serial module only; the Gateway posts the threaded one (`threads`) before
+  // the first search or preparation of more than one thread. Its runtime's loader of the threaded module takes that one.
+  it("gives its runtime the threaded module that `threads` brought, and none before it came", async () => {
+    const { post } = await startWorker(undefined);
+    post(INIT);
+    const { threads } = made.options as { threads: () => Promise<{ readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }> };
+    // Without it the runtime runs serially and says why (runtime.ts, run: the reason of a fallback).
+    await expect(threads()).rejects.toThrow('the Engine worker was not given the threaded module');
+    const compiled = { module: {} as WebAssembly.Module, artifact: { memory: {} } as unknown as ReactorArtifact };
+    post({ type: 'threads', generation: 1, module: compiled });
+    // A second one changes nothing: a generation gets it once (posted before the runtime asks, so the first is kept, not cached).
+    post({ type: 'threads', generation: 1, module: { module: {} as WebAssembly.Module, artifact: compiled.artifact } });
+    expect(await threads()).toBe(compiled);
+    expect(await threads()).toBe(compiled);
   });
 });

@@ -20,3 +20,9 @@
   (also `%f` and with `-range`), `blastdbcheck` and the `-infmt blastdb` input of `windowmasker`,
   `dustmasker` and `makembindex` refuse an entry that NCBI writes outside its buffer of the
   sequence (NCBI crashes there; LOSAT wrote letters before).
+- `tblastn -in_pssm` (PSI-TBLASTN) `-db` at `-num_threads` above 1 reads the database as NCBI BLAST+
+  2.17.0's multithreaded search does, as `psiblast` does: a volume whose sequence file is missing or
+  cannot be read is opened wherever the scan reaches it, also outside the list of `-gilist` or
+  `-negative_gilist`, and a database without sequences stops in the threads, with NCBI's
+  `Database memory map file error - Database memory map file error` (exit status 2). Before, it read
+  the database as at one thread at every thread count, and could complete where NCBI stops.

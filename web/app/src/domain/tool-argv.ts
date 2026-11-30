@@ -6,6 +6,7 @@
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
 import { splitOptions } from './argv';
 import { primaryBlastDb } from './blast-db';
+import { isSeqdbList } from './list-flags';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -32,10 +33,14 @@ export interface WindowMaskerArgvInput {
   readonly stage: WindowMaskerStage;
   /**
    * Value for `-in` (FASTA file name, combined_input.fa, counts file for Convert, or blastdb name), written as it is: a
-   * file's name as the run directory holds it (the draft trims a name that the user types).
+   * file's name as the run directory holds it (the draft trims a name that the user types); omitted when undefined, and
+   * for Mask when `-` (the default). The empty name is written (`-in ''`): the check's name of counts not chosen yet.
    */
   readonly inputName?: string;
-  /** Value for `-ustat` (Mask stage only): the counts file's name as the run directory holds it, written as it is. */
+  /**
+   * Value for `-ustat` (Mask stage only): the counts file's name as the run directory holds it, written as it is; omitted
+   * when undefined. The empty name is written (`-ustat ''`): the check's name of counts not chosen yet.
+   */
   readonly ustatName?: string;
   /**
    * Value for `-out`: undefined uses the stage default (`wmasker.<sformat>` for `mk_counts`/`convert`,
@@ -155,12 +160,11 @@ export function buildWindowMaskerArgv(input: WindowMaskerArgvInput): readonly st
   } else if (stage === 'convert') {
     argv.push('-convert');
   } else {
-    const ustat = input.ustatName ?? '';
-    if (ustat !== '') argv.push('-ustat', ustat);
+    if (input.ustatName !== undefined) argv.push('-ustat', input.ustatName);
   }
 
-  const inputName = input.inputName ?? '';
-  if (inputName !== '' && (stage !== 'mask' || inputName !== '-')) {
+  const inputName = input.inputName;
+  if (inputName !== undefined && (stage !== 'mask' || inputName !== '-')) {
     argv.push('-in', inputName);
   }
 
@@ -359,6 +363,33 @@ export function changedToolOptionsCount(
  */
 export function namesOption(words: readonly string[], flag: string): boolean {
   return words.some((word) => word === flag || word.startsWith(`${flag}=`));
+}
+
+/**
+ * The argv of the check of a tool tab whose form gives no `-in` yet (line NP WW4f R2, D-WW4f-R2-1): `argv` itself where
+ * it names `-in` (the form's input or words of Additional options: `namesOption`), else `argv` without the `-infmt` that
+ * would make the tool's default `-in` (`-`, its standard input, which is empty in the check) a SeqDB name list
+ * (`isSeqdbList`: `-infmt blastdb`, from the form or typed in Additional options, as `-infmt blastdb` or
+ * `-infmt=blastdb`; the value exactly, as the engine compares it: ` blastdb` is its error, which the check shows as the
+ * run's). Such a form starts no run (Run LOSAT asks for the input), so the check reads its empty standard
+ * input as FASTA, `-infmt`'s default, and reports the form's other errors, not a database `-` that the user never named.
+ * An `-infmt` given twice stays: the argument reader refuses it first, as it refuses the run's.
+ */
+export function checkArgvWithoutInput(argv: readonly string[]): readonly string[] {
+  if (namesOption(argv.slice(1), '-in')) return argv;
+  const found: Array<{ readonly at: number; readonly words: number; readonly value: string | undefined }> = [];
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (word === '-infmt') {
+      found.push({ at: i, words: 2, value: argv[i + 1] });
+      i++;
+    } else if (word.startsWith('-infmt=')) {
+      found.push({ at: i, words: 1, value: word.slice('-infmt='.length) });
+    }
+  }
+  const infmt = found.length === 1 ? found[0]! : undefined;
+  if (infmt?.value !== 'blastdb' || !isSeqdbList({ command: argv[0]!, flag: '-in', inputFormat: infmt.value })) return argv;
+  return Object.freeze([...argv.slice(0, infmt.at), ...argv.slice(infmt.at + infmt.words)]);
 }
 
 /** Reads the last value of `flag` in `argv` (supporting both `-flag val` and `-flag=val`). */

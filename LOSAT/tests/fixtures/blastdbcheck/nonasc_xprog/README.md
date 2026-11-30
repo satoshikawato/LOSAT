@@ -214,7 +214,52 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   start plus 2^29 + 6 (`pos29`), 2^30 + 6 (`pos30`), 2^31 + 2^30 (`neg30`), 2^31 + 6 (`neg31`) or
   0 (`eq`): the totals are those of NCBI's 32-bit `int` approximate lengths (454, 430, or near
   2^64 for `pos29`, printed with NCBI's lost digit); `-exact_length` crashes (`SIGSEGV`) except
-  for `eq`. The run directory is `<RUN>`.
+  for `eq`. The run directory is `<RUN>`. Since approved exception 40 (Owner 2026-11-28 21:46 JST,
+  「Q-D2T-APPROX:B」) LOSAT counts each length without the overflow of NCBI's 32-bit product
+  `4 x whole bytes + remainder` and prints NCBI's lines with the totals and the longest length of
+  those lengths (the test's table); `-exact_length` and `eq` stay NCBI's bytes.
+- `aps_<row>_{info,info_t,l,f}`, `aps_pos29_{meta,bn_neg_f0}`, `xs_pos29_{neg,none}_t<T>`, `ev_info`, `ev_t<T>`, `ev_dbsize_t<T>`,
+  `hm_info`, `hm2_info` (line RG-D2 item i64, Q-D2T-APPROX=B, frozen 2026-11-29; test
+  `nonasc_long_nucleotide_lengths_in_64_bits`): NCBI BLAST+ 2.17.0 over `mv3db/v0` (GIs 601-605)
+  under the aliases `g` (as for `ap_*`) and `n` (`DBLIST v0`), with the GI list `x.gil` (602) and
+  the query `qn` (60 bases, in the test). The repeats at 2 and 4 threads gave the same bytes.
+  - `aps_<row>_*`: OID 2's ambiguity offset at its start plus the `delta` of `ap_<row>`, with
+    `v0.nsq` sparse up to it (so every byte NCBI reads lies in the file). `-db g -info` (`info`)
+    and `-info -exact_length` (`info_t`) print the totals of NCBI's 32-bit lengths (`pos29`: near
+    2^64 with NCBI's lost digit; `pos30` and `neg31`: 454 and 455; `neg30`: 430 and 431);
+    `-entry 603 -outfmt %l` (`l`) prints -2147483628, 20, -4 and 20; the FASTA of `-entry 603`
+    (`f`) is empty with exit status 0 (`pos29`), `could not get ambiguity data` with exit status 1
+    (`pos30`), or a crash (`SIGSEGV`; `neg30`, `neg31`).
+  - `aps_pos29_meta`, `aps_pos29_bn_neg_f0` (review 1 finding 4, 2026-11-30): on the `aps_pos29` layout,
+    `blastdbcmd -db g -metadata` (`number-of-letters` 18446744071562068422) and `blastn -db g -outfmt 0`
+    at 1 thread with `-negative_gilist` of GI 603 (`z.gil`; header `5 sequences; -2,147,483,194 total
+    letters`, footer `Number of letters in database: -2,147,483,194`). LOSAT prints NCBI's bytes with the
+    list's total in 64 bits, 2147484102 (2,147,484,102 in the report).
+  - `xs_pos29_*`: OID 1 (GI 602) at its start plus 2^29 + 6 (2^31 + 20 bases or more), sparse;
+    `blastn -db n -outfmt 6` with `-negative_gilist x.gil` (`neg`) or without (`none`) at 1, 2 and
+    4 threads. At 1 thread NCBI skips OID 1 (its wrapped length is negative) and writes 20 lines;
+    at 2 and 4 threads its scan stops at OID 1 and writes OID 0's 5 lines, with the list or
+    without.
+  - `ev_*`: OID 1's ambiguity offset at its start (length -3) and OID 2's at its start plus
+    2^30 + 6 (not sparse). `-db g -info` prints 342 total bases (the true total is 2^32 + 342 =
+    4294967638); `blastn -db g` crashes at 1 thread (`SIGSEGV`: OID 2's last byte lies past the
+    file) and at 2 and 4 threads stops at OID 1 with E-values of the database length 342;
+    `ev_dbsize_t<T>` is the same search with `-dbsize 4294967638`.
+  - `ev_tbn_t<T>`, `ev_tbn_dbsize_t<T>`, `ev_tbx_t<T>`, `ev_tbx_dbsize_t<T>` (RG-D2 tt review
+    finding F2, frozen 2026-11-30, probe `D/d2/tt/probe_f2/freeze_f2.py`): the same searches on
+    the `ev` layout with `tblastn -seg no` (the query `qp` of `write_translated_queries`) and
+    `tblastx` (`qn`), `-outfmt 6`: at 1 thread NCBI crashes (`SIGSEGV`; with `-dbsize` too, not
+    frozen); at 2 and 4 threads its scan stops at OID 1 and writes OID 0's hits with E-values of
+    the length 342 (3 lines of `tblastn`, 13 of `tblastx`), or of 4294967638 with `-dbsize` (2
+    and 1). Every row ran twice and gave the same bytes.
+  - `hm_info`, `hm2_info`: `-db n -info` with the index's longest length set to 2^31 + 5 or
+    0xF0000000: `Longest sequence: 0 bases` (NCBI's `int` of the stored `Uint4`, negative, and the
+    volume set's maximum from 0).
+  LOSAT gives the 64-bit lengths' totals, longest lengths and `%l`, the E-values of
+  `ev_dbsize_t<T>`, `ev_tbn_dbsize_t<T>` and `ev_tbx_dbsize_t<T>` at 2 and 4 threads, the
+  `xs_pos29_neg_t1` rows at every thread count, NCBI's `hm*_info` bytes, and refuses where NCBI
+  crashes; where the letters of a sequence of 2^31 bases or more are read (`aps_pos29_f`,
+  `aps_pos30_f`, `xs_pos29_none_t<T>`) see the test.
 - `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` (RG-D2 tail R6, test
   `nonasc_masker_entry_without_bioseq_parity`): NCBI BLAST+ 2.17.0 windowmasker `-mk_counts`
   (also with `-checkdup true`) and dustmasker `-outfmt interval` of `-infmt blastdb` over an OID
@@ -272,3 +317,31 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   Rows: every damaged-database search cell of the question-3 probe (`q3_probe.py`, 980 cells) where
   NCBI's three runs were equal, LOSAT before the change refused and LOSAT after it matches NCBI
   (124 rows); 1 and 4 threads.
+- `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
+  `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
+  three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids
+  -blastdb_version 4`; each sequence holds the codons of the query of the PSSM
+  `tests/fixtures/db_search/db.ps.asn.rnd.6.asn` (`MWWHPKQCYRWNMHFWQCPYRGWTMHKWYQ`) with 0, 1 or 2
+  letters changed, between random flanks. `psi_rows.tsv` (exit status, standard output, standard
+  error: `psi_o<N>.out`, `psi_e<N>.err`, `-` for none, `<RUN>` for the test's folder) holds NCBI's
+  rows of `psiblast` (`psi_p2_`), `psiblast -phi_pattern psi_ykn.pat` (`phi_p2_`, the pattern
+  `Y-K-N-T`) and `deltablast -rpsdb tests/db_search/delta/deltatest` (`delta_p2_`) on `p2db` under
+  the alias `p`, of `tblastn -in_pssm` (`ptn_pt3_`) on `pt3db` under the alias `n` (`DBLIST v0 v1
+  v2`), and of these programs on a database without sequences (`*_empty_whole`: a copy of
+  `tests/seqdb/db/empty`; `ptn_nempty_whole`: of `tests/db_search/aliaskeys/en`), with `-outfmt 6`
+  at 1, 2 and 4 threads; each row ran twice with the same bytes. The test names the setup of each
+  case. One thread opens only the volumes that hold an included OID: a missing sequence file of
+  another volume is never opened, also one before the included OIDs (`*_p2_lead_missingv0`: the
+  list of GI 7004 of `pv1`, `pv0.psq` missing, rows added 2026-11-30) and where the list includes
+  no OID (the list of no OID warns that the filtering left an empty database), one of such a volume is
+  `BLAST Database error: Error: File (<path>) not found.` (exit status 2). Two and four threads
+  read every OID of the iteration range from its start (OID 0 under a list, not the list's first OID)
+  up to the first negative length: a missing
+  file before it is `BLAST Database error: Database memory map file error - Database memory map
+  file error` (exit status 2), also where the list includes no OID, and a negative length before
+  it completes the search. deltablast's search is multithreaded at 2 and 4 threads also with a
+  query file of more than 200,000 bytes (`bigq`). A database without sequences is `BLAST Database
+  error: OID not found` at one thread and the memory map error at two. PHI-BLAST's round reads the
+  same volumes, and `CLocalBlast`'s catch makes each of these errors `BLAST engine error: Database
+  memory map file error` (exit status 3). `tblastn -in_pssm` at 2 and 4 threads reads as psiblast
+  does (tblastn's search is NCBI's multithreaded one there). LOSAT matches every row.

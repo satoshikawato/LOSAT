@@ -1082,3 +1082,57 @@ fn html_spans_cover_a_query_mask_and_its_gaps() {
     );
     assert_eq!(got.matches(OPEN).count(), 1);
 }
+
+// `x_FillLocList`'s row for a mask (`mask_row`, `HspMasks::set_row_across`): the first row, 0
+// then 1, whose id matches the mask's and whose range meets it (review 1 of line RG-X item
+// X7-1w, F1: the query mask at 300-320 of an HSP q1-107 / s290-396 is drawn at the subject row's
+// columns 11-31; a subject mask inside the query row's range at the query row's).
+#[test]
+fn a_mask_takes_the_first_row_whose_id_matches_and_range_meets_it() {
+    let ranges = [(0, 106), (289, 395)];
+    // A query mask (row 0's list).
+    assert_eq!(mask_row(0, false, ranges, (299, 319)), None);
+    assert_eq!(mask_row(0, true, ranges, (299, 319)), Some(1));
+    assert_eq!(mask_row(0, true, ranges, (10, 20)), Some(0));
+    assert_eq!(mask_row(0, false, ranges, (10, 20)), Some(0));
+    assert_eq!(mask_row(0, true, ranges, (500, 520)), None);
+    // A subject mask (row 1's list): row 0 is tried first.
+    assert_eq!(mask_row(1, false, ranges, (80, 99)), None);
+    assert_eq!(mask_row(1, true, ranges, (80, 99)), Some(0));
+    assert_eq!(mask_row(1, true, ranges, (300, 310)), Some(1));
+    assert_eq!(mask_row(1, false, ranges, (300, 310)), Some(1));
+    // Both ends of a range meet it.
+    assert_eq!(mask_row(0, true, ranges, (106, 200)), Some(0));
+    assert_eq!(mask_row(0, true, ranges, (200, 289)), Some(1));
+
+    // The columns: a query row of 10 residues at 0..=9 with a gap column after its 5th, a subject
+    // row of 11 residues at 20..=30.
+    let q_letters = b"ABCDE-FGHIJ";
+    let s_letters = b"KLMNOPQRSTU";
+    let q_residue = |column: usize| q_letters[column] != b'-';
+    let s_residue = |column: usize| s_letters[column] != b'-';
+    let rows = [
+        RowPlace {
+            letters: q_letters,
+            residue: &q_residue,
+            seq_range: (0, 9),
+            plus: true,
+            width: 1,
+        },
+        RowPlace {
+            letters: s_letters,
+            residue: &s_residue,
+            seq_range: (20, 30),
+            plus: true,
+            width: 1,
+        },
+    ];
+    let mut masks = HspMasks::default();
+    // Row 0's list in its order: 22-23 at the subject row's columns 2-3, 4-6 at the query row's
+    // 4 and 7 (past the gap), 40-50 on no row.
+    masks.set_row_across(0, 0, rows, [(22, 23, 0), (40, 50, 0), (4, 6, 0)]);
+    assert_eq!(masks.row(0), Some((&[(2, 3, 0), (4, 7, 0)][..], 0)));
+    // Row 1's list: 8-25 meets row 0 first (columns of 8 and of its last residue, 9).
+    masks.set_row_across(1, 0, rows, [(8, 25, 0), (29, 30, 0)]);
+    assert_eq!(masks.row(1), Some((&[(9, 10, 0), (9, 10, 0)][..], 0)));
+}

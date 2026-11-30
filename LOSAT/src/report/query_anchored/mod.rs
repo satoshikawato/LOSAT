@@ -1364,6 +1364,38 @@ impl HspMasks {
         self.frames[row] = frame;
     }
 
+    /// `set_row` of row `row`'s masks `masks` (whose Seq-id is that row's) where the other row's
+    /// Seq-id `CSeq_id::Match`es theirs: each mask takes the columns of the row that `mask_row`
+    /// finds for it, of `rows`, in the masks' order (`x_FillLocList`).
+    pub(crate) fn set_row_across(
+        &mut self,
+        row: usize,
+        frame: i8,
+        rows: [RowPlace<'_>; 2],
+        masks: impl IntoIterator<Item = Mask>,
+    ) {
+        let list = &mut self.lists[row];
+        list.clear();
+        let ranges = rows.each_ref().map(|place| place.seq_range);
+        for mask in masks {
+            let Some(on) = mask_row(row, true, ranges, (mask.0, mask.1)) else {
+                continue;
+            };
+            let place = &rows[on];
+            fill_row_loc_list(
+                place.letters,
+                place.residue,
+                place.seq_range,
+                place.plus,
+                place.width,
+                std::iter::once(mask),
+                &mut self.gaps,
+                list,
+            );
+        }
+        self.frames[row] = frame;
+    }
+
     /// Adds the masks of `seek` that meet `low..=high`, as `mask(from, to)`, to the masks of the
     /// next `set_row_met`, after those added before, in the order of `seek`'s list.
     pub(crate) fn add_meeting<P: Copy + Ord>(
@@ -1473,6 +1505,74 @@ impl<P: Copy + Ord> MaskSeek<P> {
     pub(crate) fn ranges(&self) -> &[(P, P, u32)] {
         &self.ranges
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
+/// Whether the Seq-align ids of the query `q_idx` (of `query_records`) and the subject `s_idx` (of
+/// a database search, its parsed deflines `listed`; else of `subject_records`) `CSeq_id::Match`
+/// (`defline_set::compare`), as `x_FillLocList` asks of a mask and a row (`mask_row`; BLASTP's `set_row_masks`, BLASTN's
+/// `pairwise::Rows`). A
+/// record read without `-parse_deflines` has a generated id, which matches no subject's.
+pub(crate) fn alignment_ids_match(
+    query_records: &[crate::blastinput::fasta_reader::FastaRecord],
+    subject_records: &[crate::blastinput::fasta_reader::FastaRecord],
+    listed: Option<&[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>]>,
+    q_idx: u32,
+    s_idx: u32,
+) -> bool {
+    let Some(query) = query_records
+        .get(q_idx as usize)
+        .and_then(crate::blastinput::fasta_reader::FastaRecord::believed)
+    else {
+        return false;
+    };
+    let subject = match listed {
+        Some(listed) => listed
+            .get(s_idx as usize)
+            .and_then(Option::as_deref)
+            .map(crate::report::db_subject::ParsedSubject::alignment_id),
+        None => subject_records
+            .get(s_idx as usize)
+            .and_then(crate::blastinput::fasta_reader::FastaRecord::believed)
+            .map(|ids| &ids.best),
+    };
+    subject.is_some_and(|subject| {
+        crate::seqid::defline_set::compare(&query.best, subject)
+            == crate::seqid::defline_set::Sic::Yes
+    })
+}
+
+/// One row of an HSP's own alignment of two rows as `fill_row_loc_list` reads it: its columns,
+/// whether a column holds a residue, its first and last position, its strand and its width.
+#[derive(Clone, Copy)]
+pub(crate) struct RowPlace<'r> {
+    pub(crate) letters: &'r [u8],
+    pub(crate) residue: &'r dyn Fn(usize) -> bool,
+    pub(crate) seq_range: (u32, u32),
+    pub(crate) plus: bool,
+    pub(crate) width: u32,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4329
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1250
+/// The row whose columns `x_FillLocList` gives a mask `from..=to` of row `own`'s list (the query's
+/// masks are row 0's, a subject's row 1's; the mask's Seq-id is that row's): the first row, 0 then
+/// 1, whose Seq-id `CSeq_id::Match`es the mask's (row `own`; the other row where `ids_match`) and
+/// whose range (`ranges`, 0-based first and last position) meets the mask; `None` where no row
+/// does, and the mask is left out. So a query mask outside the query row's range is drawn at the
+/// subject row's columns when the subject's id `Match`es the query's (`tr||N` and `sp||N`,
+/// `ref|NP_1|` and `ref|NP_1.1|`: review 1 of line RG-X item X7-1w, F1), and a subject mask in
+/// the query row's range at the query row's.
+pub(crate) fn mask_row(
+    own: usize,
+    ids_match: bool,
+    ranges: [(u32, u32); 2],
+    (from, to): (u32, u32),
+) -> Option<usize> {
+    (0..2).find(|&row| {
+        let (lo, hi) = ranges[row];
+        (row == own || ids_match) && to >= lo && from <= hi
+    })
 }
 
 /// `x_FillLocList` (`fill_loc_list`) of one row of an HSP's own alignment of two rows (outfmt 0,

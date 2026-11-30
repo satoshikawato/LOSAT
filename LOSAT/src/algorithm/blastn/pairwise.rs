@@ -141,6 +141,19 @@ impl<'a> Rows<'a> {
             query_masks,
             subject_masks,
             ungapped,
+            database_ids: None,
+        }
+    }
+
+    /// The rows of a database search, whose reported sequences' parsed deflines by rank are
+    /// `parsed`.
+    pub(crate) fn with_database_ids(
+        self,
+        parsed: &'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    ) -> Self {
+        Self {
+            database_ids: Some(parsed),
+            ..self
         }
     }
 }
@@ -284,6 +297,9 @@ pub(crate) struct Rows<'a> {
     subject_masks: Option<Vec<Vec<MaskedInterval>>>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
     ungapped: bool,
+    /// Of a database search, the reported sequences' parsed deflines by rank, whose Seq-align ids
+    /// `query_anchored::alignment_ids_match` reads (`with_database_ids`).
+    database_ids: Option<&'a [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>]>,
 }
 
 impl Rows<'_> {
@@ -304,6 +320,74 @@ impl Rows<'_> {
             }
             _ => Vec::new(),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4329
+    /// Sets both rows of `masks` for the HSP `hsp` (of the list `hsps`) with the rows
+    /// `query_row` and `subject_row` where the Seq-align ids of its query and subject
+    /// `CSeq_id::Match` (`query_anchored::alignment_ids_match`) and a row has masks: each mask of
+    /// either row's list takes the columns of the first row that meets it
+    /// (`HspMasks::set_row_across`). `false`, with `masks` as they were, where the ids do not
+    /// match or a row has no residue.
+    fn set_rows_across(
+        &self,
+        masks: &mut crate::report::query_anchored::HspMasks,
+        hsp: &BlastnHsp,
+        hsps: &[BlastnHsp],
+        query_row: &[u8],
+        subject_row: &[u8],
+    ) -> bool {
+        use crate::report::query_anchored::RowPlace;
+        let query_masks = &self.query_masks[hsp.q_idx as usize];
+        let subject_masks = self.subject_masks(hsps);
+        if query_masks.is_empty() && subject_masks.is_empty() {
+            return false;
+        }
+        if !crate::report::query_anchored::alignment_ids_match(
+            self.queries.searched(),
+            self.subjects.records(),
+            self.database_ids,
+            hsp.q_idx,
+            hsp.s_idx,
+        ) {
+            return false;
+        }
+        let step = if hsp.s_start > hsp.s_end { -1 } else { 1 };
+        let (Some(query_range), Some(subject_range)) = (
+            row_range(query_row, hsp.q_start, 1),
+            row_range(subject_row, hsp.s_start, step),
+        ) else {
+            return false;
+        };
+        let query_residue = |column: usize| query_row[column] != b'-';
+        let subject_residue = |column: usize| subject_row[column] != b'-';
+        let rows = [
+            RowPlace {
+                letters: query_row,
+                residue: &query_residue,
+                seq_range: (query_range.0 as u32, query_range.1 as u32),
+                plus: true,
+                width: 1,
+            },
+            RowPlace {
+                letters: subject_row,
+                residue: &subject_residue,
+                seq_range: (subject_range.0 as u32, subject_range.1 as u32),
+                plus: step > 0,
+                width: 1,
+            },
+        ];
+        masks.set_row_across(0, 0, rows, super::anchored::shown_masks(query_masks));
+        masks.set_row_across(
+            1,
+            0,
+            rows,
+            subject_masks
+                .iter()
+                .filter(|mask| mask.start < mask.end)
+                .map(|mask| (mask.start as u32, mask.end as u32 - 1, 0)),
+        );
+        true
     }
 
     /// The rows of every HSP of one subject's list, appended to `hits` in the list's order;
@@ -398,15 +482,17 @@ impl Rows<'_> {
             // API and the Web adapter; the lists are left to the next HSP
             // (`query_anchored::output_seq`).
             masks.clear();
-            set_query_row_masks(
-                masks,
-                &query_row,
-                hsp.q_start,
-                &self.query_masks[hsp.q_idx as usize],
-            );
-            if let Some(subject_masks) = &list_subject_masks {
-                let step = if hsp.s_start > hsp.s_end { -1 } else { 1 };
-                set_subject_row_masks(masks, &subject_row, hsp.s_start, step, subject_masks);
+            if !self.set_rows_across(masks, hsp, &hsp_list.hsps, &query_row, &subject_row) {
+                set_query_row_masks(
+                    masks,
+                    &query_row,
+                    hsp.q_start,
+                    &self.query_masks[hsp.q_idx as usize],
+                );
+                if let Some(subject_masks) = &list_subject_masks {
+                    let step = if hsp.s_start > hsp.s_end { -1 } else { 1 };
+                    set_subject_row_masks(masks, &subject_row, hsp.s_start, step, subject_masks);
+                }
             }
             masks.lower_row(0, &mut query_row);
             masks.lower_row(1, &mut subject_row);

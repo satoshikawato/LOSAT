@@ -5535,7 +5535,7 @@ fn post_process_hits_and_write(
     };
     // The shown masks of every query and subject, made once for every window of queries.
     let rows = wants_rows.then(|| {
-        PairwiseRows::new(
+        let rows = PairwiseRows::new(
             report.query_records,
             report.subjects,
             &DisplayMasks {
@@ -5545,7 +5545,11 @@ fn post_process_hits_and_write(
                 database: database_masks.as_deref(),
             },
             report.ungapped,
-        )
+        );
+        match report.database_reader {
+            Some(_) => rows.with_database_ids(report.database_parsed),
+            None => rows,
+        }
     });
     // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
     // `html_masks` (`pairwise_hits`).

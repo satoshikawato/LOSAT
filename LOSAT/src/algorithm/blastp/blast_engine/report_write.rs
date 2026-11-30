@@ -1121,6 +1121,15 @@ pub(super) fn write_pairwise(
                                 Some(query_masks),
                                 [&no_masks, &no_masks],
                                 None,
+                                |q_idx, s_idx| {
+                                    crate::report::query_anchored::alignment_ids_match(
+                                        query_records,
+                                        subject_records,
+                                        database.is_some().then_some(listed_parsed),
+                                        q_idx,
+                                        s_idx,
+                                    )
+                                },
                             );
                         }
                     }
@@ -1241,6 +1250,15 @@ pub(super) fn write_pairwise(
                 query_masks.as_deref(),
                 [&lcase_masks, db_subject_masks.as_ref().unwrap_or(&no_masks)],
                 html_masks.as_mut(),
+                |q_idx, s_idx| {
+                    crate::report::query_anchored::alignment_ids_match(
+                        query_records,
+                        subject_records,
+                        database.is_some().then_some(listed_parsed),
+                        q_idx,
+                        s_idx,
+                    )
+                },
             );
         }
         // psiblast's rounds: the round's report (`psiblast_round`), without the

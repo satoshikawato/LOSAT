@@ -2985,12 +2985,15 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 /// is the row's first or last residue), which `x_OutputSeq` puts in lower case when it writes the
 /// row. The lists are not kept (`query_anchored::output_seq`): one `HspMasks` serves every row,
 /// except under `-html`, where each HSP's go to `html_masks` in the order of `hits`
-/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans).
+/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans). `ids_match(q_idx,
+/// s_idx)`: whether the Seq-align ids of the query and the subject `CSeq_id::Match`, so that
+/// `x_FillLocList` may draw a mask of one row at the other's columns (`query_anchored::mask_row`).
 pub(crate) fn set_row_masks(
     hits: &mut [PairwiseHit],
     query_masks: Option<&[Vec<(i32, i32)>]>,
     subject_masks: [&std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>; 2],
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+    ids_match: impl Fn(u32, u32) -> bool,
 ) {
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
@@ -2998,6 +3001,17 @@ pub(crate) fn set_row_masks(
             masks.clear();
         }
         let query = query_masks.map_or(&[][..], |masks| &masks[hit.hit.q_idx as usize][..]);
+        let key = (hit.hit.q_idx, hit.hit.s_idx);
+        let has_runs = subject_masks.iter().any(|masks| masks.contains_key(&key));
+        if (!query.is_empty() || has_runs)
+            && ids_match(hit.hit.q_idx, hit.hit.s_idx)
+            && set_rows_across(hit, query, subject_masks, &mut masks)
+        {
+            if let Some(table) = html_masks.as_deref_mut() {
+                table.push(masks.copy_rows());
+            }
+            continue;
+        }
         // A row without letters (`-ungapped`'s HSP of length 0, whose range ends before it
         // starts) has no mask.
         if let Some(shown) = hit
@@ -3028,7 +3042,6 @@ pub(crate) fn set_row_masks(
             masks.lower_row(0, &mut letters);
             *shown = String::from_utf8(letters).expect("ASCII alignment row");
         }
-        let key = (hit.hit.q_idx, hit.hit.s_idx);
         let mut runs = subject_masks
             .iter()
             .filter_map(|masks| masks.get(&key))
@@ -3060,6 +3073,82 @@ pub(crate) fn set_row_masks(
             table.push(masks.copy_rows());
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4329
+/// `set_row_masks` of the HSP `hit` whose query's and subject's Seq-align ids `CSeq_id::Match`:
+/// each mask of either row's list takes the columns of the first row that meets it
+/// (`HspMasks::set_row_across`). `false`, with the rows as they were, where a row has no letters.
+fn set_rows_across(
+    hit: &mut PairwiseHit,
+    query: &[(i32, i32)],
+    subject_masks: [&std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>; 2],
+    masks: &mut crate::report::query_anchored::HspMasks,
+) -> bool {
+    use crate::report::query_anchored::RowPlace;
+    let (Some(q_shown), Some(s_shown)) = (hit.query_seq.as_mut(), hit.subject_seq.as_mut()) else {
+        return false;
+    };
+    if q_shown.is_empty() || s_shown.is_empty() {
+        return false;
+    }
+    let mut q_letters = std::mem::take(q_shown).into_bytes();
+    let mut s_letters = std::mem::take(s_shown).into_bytes();
+    {
+        let (q_row, s_row) = (&q_letters, &s_letters);
+        // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap residue) or
+        // of `subject_stored_gaps`.
+        let q_residue = |column: usize| {
+            q_row[column] != b'-'
+                || hit
+                    .query_stored_gaps
+                    .binary_search(&(column as u32))
+                    .is_ok()
+        };
+        let s_residue = |column: usize| {
+            s_row[column] != b'-' || hit.subject_stored_gaps.contains(&(column as u32))
+        };
+        let rows = [
+            RowPlace {
+                letters: q_row,
+                residue: &q_residue,
+                seq_range: (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
+                plus: true,
+                width: 1,
+            },
+            RowPlace {
+                letters: s_row,
+                residue: &s_residue,
+                seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                plus: true,
+                width: 1,
+            },
+        ];
+        let key = (hit.hit.q_idx, hit.hit.s_idx);
+        masks.set_row_across(
+            0,
+            0,
+            rows,
+            query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
+        );
+        masks.set_row_across(
+            1,
+            0,
+            rows,
+            subject_masks
+                .iter()
+                .filter_map(|masks| masks.get(&key))
+                .flatten()
+                .map(|&(from, to)| (from as u32, to as u32, 0)),
+        );
+    }
+    masks.lower_row(0, &mut q_letters);
+    masks.lower_row(1, &mut s_letters);
+    *hit.query_seq.as_mut().expect("the query row") =
+        String::from_utf8(q_letters).expect("ASCII alignment row");
+    *hit.subject_seq.as_mut().expect("the subject row") =
+        String::from_utf8(s_letters).expect("ASCII alignment row");
+    true
 }
 
 /// The query masks of the search's results, which every report of the call reads (outfmt 0's

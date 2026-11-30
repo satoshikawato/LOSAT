@@ -729,6 +729,8 @@ pub(super) fn print_object(
                 Some(query_masks.as_slice()),
                 [&empty_subject_masks[0], &empty_subject_masks[1]],
                 q_html_masks.as_mut(),
+                // `query_masks` refused a mask that names a subject of the query's Seq-aligns.
+                |_, _| false,
             );
         }
 

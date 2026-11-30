@@ -230,12 +230,13 @@ pub(super) fn print_object(
     };
     let prefetched = prefetches && prefetch_reads(sets, alignments, PAIRWISE_FORMATS)?;
     if prefetched {
+        let mut ids = Vec::new();
         for set in sets {
             for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
+                ids.push(seq_align_id(align, 1).map_err(super::archive::stop_error)?);
             }
         }
+        subjects.prefetch(inputs, &scope, ids)?;
     }
     let prefetched_subjects = subjects.sources.len();
 

@@ -652,7 +652,8 @@ pub(super) struct QueryLookups<'r> {
     found: BTreeMap<FoundKey, usize>,
     /// The database sequences loaded, in order, with where their ids are.
     loaded: Vec<LoadedFrom>,
-    held: std::collections::HashSet<ScopeSequence>,
+    /// The position in `loaded` of each sequence loaded.
+    loaded_at: HashMap<ScopeSequence, usize>,
     /// The ids of the sequences of `loaded`, by their position there.
     loaded_ids: ScopeIndex,
     /// How many of the object's subjects (`Subjects::sources`) `loaded` has seen.
@@ -672,7 +673,7 @@ impl<'r> QueryLookups<'r> {
         QueryLookups {
             found: BTreeMap::new(),
             loaded: Vec::new(),
-            held: std::collections::HashSet::new(),
+            loaded_at: HashMap::new(),
             loaded_ids: ScopeIndex::default(),
             subjects: 0,
             rows: Vec::new(),
@@ -717,10 +718,12 @@ impl<'r> QueryLookups<'r> {
 
     /// The load of the sequence `sequence` of the ids `ids` (nothing where it is loaded).
     fn load(&mut self, ids: &[ParsedSeqId], sequence: ScopeSequence, from: LoadedFrom) {
-        if !self.held.insert(sequence) {
+        let at = self.loaded.len();
+        if let std::collections::hash_map::Entry::Vacant(vacant) = self.loaded_at.entry(sequence) {
+            vacant.insert(at);
+        } else {
             return;
         }
-        let at = self.loaded.len();
         for id in ids {
             self.loaded_ids.add(at, id);
         }
@@ -984,24 +987,109 @@ pub(super) struct Subjects<'db> {
 }
 
 impl<'db> Subjects<'db> {
+    /// The subject index of the Seq-align subject id `id` where an id equal to it was found
+    /// before.
+    fn known(&mut self, id: &ParsedSeqId) -> Option<usize> {
+        if let Some(at) = self.last {
+            if self.keys[at].0 == *id {
+                return Some(self.keys[at].1);
+            }
+        }
+        let &at = self.key_at.get(id)?;
+        self.last = Some(at);
+        Some(self.keys[at].1)
+    }
+
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
-    /// it.
+    /// it: one that a row reads, which loads it where it is (`ScopeWalk::load`).
     pub(super) fn index_of(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if let Some(at) = self.last {
-            if self.keys[at].0 == *id {
-                return Ok(self.keys[at].1);
+        if let Some(index) = self.known(id) {
+            return Ok(index);
+        }
+        let source = self.source_of(inputs, scope, id)?;
+        if let (
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            },
+            Some((_, db)),
+        ) = (&source, inputs.database)
+        {
+            let (_, _, walk) = self.readers(db)?;
+            if !matches!(walk.load(subject), HitLoad::Loaded) {
+                return Err(refused(SCOPE_ELSEWHERE));
             }
         }
-        if let Some(&at) = self.key_at.get(id) {
-            self.last = Some(at);
-            return Ok(self.keys[at].1);
+        self.admit(inputs, scope, id, source)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1115
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
+    /// The subjects of the prefetch (`LoadSequencesToScope`: `GetBioseqHandles` of the ids of
+    /// every Seq-align, `ids`, each resolved once by the loader in NCBI's pass order and not by
+    /// what its loads before hold): where an id's sequence is another than the one that its lookup
+    /// gives (`ScopeWalk::bulk`), the object is refused. The subjects come in the order of that
+    /// pass, the order of their loads (`QueryLookups::load_subjects`), those of the request's
+    /// Bioseqs before them.
+    pub(super) fn prefetch<'i>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Result<()> {
+        let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
+        let mut seen: std::collections::BTreeSet<&ParsedSeqId> = std::collections::BTreeSet::new();
+        for id in ids {
+            if self.known(id).is_none() && seen.insert(id) {
+                pending.push((id, self.source_of(inputs, scope, id)?));
+            }
         }
-        let source = match scope.queries_holding(id).as_slice() {
+        let mut order = Vec::new();
+        if let Some((_, db)) = inputs.database {
+            let parsed = pending
+                .iter()
+                .enumerate()
+                .filter_map(|(at, (_, source))| match source {
+                    SubjectSource::Database {
+                        header: ReportedHeader::Parsed(subject),
+                        ..
+                    } => Some((at, &**subject)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let (_, _, walk) = self.readers(db)?;
+            let answers;
+            (order, answers) = walk.bulk_in_order(parsed);
+            if answers.values().any(|load| !matches!(load, HitLoad::Loaded)) {
+                return Err(refused(SCOPE_ELSEWHERE));
+            }
+        }
+        let mut slots: Vec<Option<(&ParsedSeqId, SubjectSource)>> =
+            pending.into_iter().map(Some).collect();
+        let loaded: std::collections::HashSet<usize> = order.iter().copied().collect();
+        let others = (0..slots.len()).filter(|at| !loaded.contains(at));
+        for at in others.chain(order.iter().copied()).collect::<Vec<_>>() {
+            if let Some((id, source)) = slots[at].take() {
+                self.admit(inputs, scope, id, source)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a
+    /// `-subject` Bioseq, or the database's loader's answer for the id (not yet loaded).
+    fn source_of(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<SubjectSource> {
+        Ok(match scope.queries_holding(id).as_slice() {
             [query] => SubjectSource::Query(*query),
             [_, _, ..] => {
                 return Err(refused(
@@ -1019,28 +1107,28 @@ impl<'db> Subjects<'db> {
                     }
                 },
                 Some((name, db)) => {
-                    let (lookup, headers, walk) = self.readers(db)?;
-                    let source = database_sequence(
+                    let (lookup, headers, _) = self.readers(db)?;
+                    database_sequence(
                         name,
                         db,
                         lookup,
                         headers,
                         id,
                         super::refusals::TABULAR_FORMATS,
-                    )?;
-                    if let SubjectSource::Database {
-                        header: ReportedHeader::Parsed(subject),
-                        ..
-                    } = &source
-                    {
-                        if !matches!(walk.load(subject), HitLoad::Loaded) {
-                            return Err(refused(SCOPE_ELSEWHERE));
-                        }
-                    }
-                    source
+                    )?
                 }
             },
-        };
+        })
+    }
+
+    /// The subject index of the sequence `source` that the Seq-align subject id `id` found.
+    fn admit(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        source: SubjectSource,
+    ) -> Result<usize> {
         let sequence = source.sequence(scope);
         let index = match self.by_sequence.get(&sequence) {
             Some(&index) => index,
@@ -1711,12 +1799,13 @@ pub(super) fn print_object(
     let prefetched =
         prefetches && prefetch_reads(sets, alignments, super::refusals::TABULAR_FORMATS)?;
     if prefetched {
+        let mut ids = Vec::new();
         for set in sets {
             for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
+                ids.push(seq_align_id(align, 1).map_err(super::archive::stop_error)?);
             }
         }
+        subjects.prefetch(inputs, &scope, ids)?;
     }
     let prefetched_subjects = subjects.sources.len();
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in

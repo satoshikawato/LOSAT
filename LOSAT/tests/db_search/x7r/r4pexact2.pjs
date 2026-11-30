@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "r4pexact2",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "r4pexact2.fa",
+  "number-of-letters": 330,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-29T21:04:00",
+  "number-of-volumes": 1,
+  "bytes-total": 686,
+  "bytes-to-cache": 429,
+  "files": [
+    "r4pexact2.phr",
+    "r4pexact2.pin",
+    "r4pexact2.pog",
+    "r4pexact2.psd",
+    "r4pexact2.psi",
+    "r4pexact2.psq"
+  ]
+}

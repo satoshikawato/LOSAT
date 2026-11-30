@@ -1443,6 +1443,22 @@ fn the_walk_of_a_directory_refuses_the_files_that_it_reads() {
         "p1.pin",
         false,
     );
+    // An alias file that is a dangling link to the new -logfile is the log once NCBI has made
+    // it, which `-remove_redundant_dbs` reads whatever the format (review r1 M1,
+    // fix-d40/probe-rv1/L2.log).
+    #[cfg(unix)]
+    {
+        let l = dir.join("L");
+        std::fs::create_dir_all(&l).unwrap();
+        write_volume_files(&l, "p1", &["pin", "phr", "psq"]);
+        std::os::unix::fs::symlink("log", l.join("x.pal")).unwrap();
+        let words: Vec<OsString> = ["-list", l.to_str().unwrap(), "-remove_redundant_dbs"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert!(refused("blastdbcmd", &words, &l.join("log")));
+        assert!(!refused("blastdbcmd", &words, &l.join("other.log")));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1471,13 +1487,65 @@ fn blastdbcmd_without_db_reads_its_default_database() {
         &["-list_outfmt", "%f %t"],
         &["-list", "d"],
         &["-show_blastdb_search_path"],
+        // The reader ends the run before it opens `nr` (review r1 M2).
+        &["-entry", "all", "-dbtype", "bogus"],
+        &["-entry", "all", "-bogus_option"],
+        &["-h"],
+        &["-help"],
     ] {
         assert!(databases(words).is_empty(), "{words:?}");
     }
 }
 
-// deltablast's default `-rpsdb` (`cdd_delta`) comes from the argument table as blastdbcmd's `nr`
-// ([`checked_defaults`]): counted without `-rpsdb`, not where `-rpsdb` names another database.
+// Line WQA D40 review r1 M2 and pre-existing P2 (WQA DECISIONS 87; NCBI 2.17.0 in
+// fix-d40/probe-rv1, L3a-L3c and P2.log): a command line that the program's reader does not
+// accept (an argument error, `-h`, `-help`) ends the run before it reads an input, so the check
+// counts none (NCBI appends its error, or nothing, to the file), for every program.
+#[test]
+fn a_command_line_that_the_reader_ends_reads_no_input() {
+    let dir = fresh_dir("d40-reader");
+    let t = dir.join("T");
+    std::fs::create_dir_all(&t).unwrap();
+    write_volume_files(&t, "p1", &["pin", "phr", "psq"]);
+    let q = dir.join("q.fa");
+    std::fs::write(&q, ">q\nMKV\n").unwrap();
+    let (t_name, q_name) = (t.to_str().unwrap(), q.to_str().unwrap());
+    let argv = |words: &[&str]| -> Vec<OsString> {
+        let named = words.iter().map(|&word| match word {
+            "T" => t_name,
+            "Q" => q_name,
+            _ => word,
+        });
+        named.map(OsString::from).collect()
+    };
+    let pin = t.join("p1.pin");
+    let rows: [(&str, &[&str], &std::path::Path); 4] = [
+        ("blastdbcmd", &["-list", "T", "-list_outfmt", "%t"], &pin),
+        ("blastdbcheck", &["-dir", "T"], &pin),
+        ("blastp", &["-query", "Q"], &q),
+        ("makeblastdb", &["-in", "Q", "-dbtype", "prot"], &q),
+    ];
+    for (program, words, path) in rows {
+        assert!(refused(program, &argv(words), path), "{program} {words:?}");
+        for ends in [
+            &["-dbtype", "bogus"][..],
+            &["-bogus_option"],
+            &["-h"],
+            &["-help"],
+        ] {
+            let mut line = argv(words);
+            line.extend(ends.iter().map(OsString::from));
+            assert!(!refused(program, &line, path), "{program} {line:?}");
+            let mut line = argv(ends);
+            line.extend(argv(words));
+            assert!(!refused(program, &line, path), "{program} {line:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// deltablast's default `-rpsdb` (`cdd_delta`) comes from the reader's arguments as blastdbcmd's
+// `nr` (`Args::defaults`): counted without `-rpsdb`, not where `-rpsdb` names another database.
 #[test]
 fn deltablast_without_rpsdb_reads_its_default_cdd_delta() {
     let rps_databases = |words: &[&str]| -> Vec<OsString> {

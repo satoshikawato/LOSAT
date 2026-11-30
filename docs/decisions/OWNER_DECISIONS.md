@@ -204,8 +204,8 @@ entry's number in that log. 137 entries: 22 Owner, 3 Owner in part,
 
 | Entry | Date | Kind | Owner's words | Decision | Scope | Cited in |
 | --- | --- | --- | --- | --- | --- | --- |
-| 3 | 2026-10-29 | Owner-delegated |  | With taxdb found and a name field asked for a subject with nonzero taxid, PR 1 and 2 refuse; PR 3 adds the XML2-style reader. Without taxdb, write N/A and NCBI's warning. | custom tabular taxonomy fields | `LOSAT/src/algorithm/tblastx/report_stream.rs:199` |
-| 5 | 2026-10-29 | Owner-delegated |  | Runs with a custom field list (6, 7, 10, 20) do not stream by batch; the report is written once after the search so refusals come before the first byte. | report streaming with custom tabular | `LOSAT/src/algorithm/tblastx/report_stream.rs:90` |
+| 3 | 2026-10-29 | Owner-delegated |  | With taxdb found and a name field asked for a subject with nonzero taxid, PR 1 and 2 refuse; PR 3 adds the XML2-style reader. Without taxdb, write N/A and NCBI's warning. | custom tabular taxonomy fields | `LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs:3491` |
+| 5 | 2026-10-29 | Owner-delegated |  | Runs with a custom field list (6, 7, 10, 20) do not stream by batch; the report is written once after the search so refusals come before the first byte. | report streaming with custom tabular | `LOSAT/src/algorithm/common/report_stream.rs:101` |
 | 6 | 2026-10-29 | Owner-delegated |  | Outfmt 20: write the taxdb warning before the search and the field-name line with the first report, so byte streams match NCBI. | outfmt 20 header and warning | `LOSAT/src/algorithm/common/tabular.rs:7` |
 | 7 | 2026-10-29 | Owner-delegated |  | run_local (Web/ABI) has no taxdb search path and treats taxdb as not found; the CLI searches the same path as NCBI; refusal applies only to nonzero looked-up taxids. | custom tabular taxdb path | `LOSAT/src/algorithm/tblastn/args.rs:283`, `LOSAT/src/algorithm/blastx/args.rs:801` and 3 more |
 

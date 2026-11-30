@@ -1909,20 +1909,6 @@ fn search(
     } = search_settings(&resolved)?;
     // `-in_pssm` (PSI-TBLASTN): the query's PSSM, which the batch's search and reports read.
     let pssm = resolved.pssm.clone();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_memento_priv.hpp:64-74
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289
-    // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
-    // that every query batch reuses: the first batch resets the mode and warns its queries, and
-    // the later batches start in mode 0 without the warning. These are the searched queries of
-    // the first batch.
-    let identity_warned = if identity_cbs_reset {
-        query_input
-            .batches(batch_size)
-            .first()
-            .map_or(0, |batch| batch.searched.end)
-    } else {
-        0
-    };
     // LOSAT's refusals of the masked search (`-db_hard_mask`; series NP, M4b PR 2 and M4b-3c part
     // 2) come where NCBI starts the search, after its checks.
     if let (Some(database), Some(mask)) = (database, resolved.db_mask.as_ref()) {
@@ -2132,6 +2118,20 @@ fn search(
         batches.query_scopes.as_ref(),
         query_input,
     );
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_memento_priv.hpp:64-74
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289
+    // IDENTITY's reset (`search_settings`) writes through the memento's pointers into the options
+    // that every query batch reuses: the first batch resets the mode and warns its queries, and
+    // the later batches start in mode 0 without the warning. These are the searched queries of
+    // the reader's first batch (a repeat counts its earlier record's letters).
+    let identity_warned = if identity_cbs_reset {
+        batches
+            .starts
+            .get(1)
+            .map_or(batches.searched_done, |&(_, searched)| searched)
+    } else {
+        0
+    };
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.

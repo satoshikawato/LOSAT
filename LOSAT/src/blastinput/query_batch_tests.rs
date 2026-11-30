@@ -1062,6 +1062,39 @@ fn a_psiblast_batch_holds_one_query() {
     assert_eq!(blastp.starts, vec![(0, 0), (1, 1)]);
 }
 
+// NCBI BLAST+ 2.17.0 (probe 5 of line RG-KB item 7d, `psiblast.sub.mE.b0.es`): the batch that
+// `CPsiBlast` refuses (a record without letters and the next) joined NCBI's scope before its
+// search strategy request, which holds the earlier record's Bioseq for the repeat of its ids: the
+// repeat joins the scopes' (`repeat_views`), and the XML family's notes stay the batches' before.
+#[test]
+fn a_stopped_psiblast_batch_views_its_repeats() {
+    use super::{QueryReading, QueryScopes, RepeatQuery};
+    use crate::blastinput::seq_range::QueryInput;
+    let records = parsed_records(b">q1 a\nMKVL\n>q5 e\n>q1 b\nMKVLMKVL\n");
+    let input = QueryInput::whole(&records);
+    let batches = super::read_psiblast_query_batches(
+        &records,
+        &records,
+        &input,
+        QueryReading::Records,
+        Some(QueryScopes::new(super::QueryScopeSpan::Run, "PSIBLAST")),
+        false,
+    );
+    assert_eq!(batches.starts, vec![(0, 0)]);
+    assert_eq!(batches.stop_batch, Some(1..3));
+    let scopes = batches.query_scopes.as_ref();
+    assert_eq!(
+        QueryScopes::repeat(scopes, 2),
+        Some(RepeatQuery {
+            past_end: Some(4),
+            first_input: 0,
+            first_length: 4,
+        })
+    );
+    assert_eq!(QueryScopes::repeat(scopes, 1), None);
+    assert_eq!(QueryScopes::xml_show(scopes, 2), super::XmlShow::default());
+}
+
 // psiblast `-phi_pattern` with one round (CLocalBlast): a record without letters joins the next
 // query's batch, and a last record without letters stops the run with blastp's error (NCBI 2.17.0
 // `PS/tmp/rev8a/ncbi3/er.first.0`, rc 0, and `er.last.0`, `Sequence contains no data`, rc 3).
@@ -1327,6 +1360,20 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     let call = scopes.numbered_from(2);
     let show = call.xml_show(1);
     assert_eq!((show.label, show.joins_held), (Some(0), true));
+    assert_eq!(call.xml_shown(1), super::XmlShown::Call(0));
+    assert_eq!(call.xml_shown(0), super::XmlShown::Call(0));
+    // A call of part of the batch (psiblast's and deltablast's rounds, one query per call) does
+    // not hold the label: the result shows the run's query (NCBI BLAST+ 2.17.0, probe 5 of line
+    // RG-KB item 7d: deltablast `-num_iterations 1 -outfmt 5`), and its own names are unshown.
+    let part = scopes.numbered_from(3);
+    assert_eq!(part.xml_shown(0), super::XmlShown::Run(2));
+    let shown = part.xml_shown(0).record_in(&records[3..], Some(&records));
+    assert!(shown.is_some_and(|record| std::ptr::eq(record, &records[2])));
+    assert!(super::XmlShown::Run(2).record_in(&records, None).is_none());
+    assert!(part.joins_held(0));
+    assert!(super::names_unshown_in(Some(part), 1, false, 0));
+    assert_eq!(super::held_start_of(Some(part), 1), 0);
+    assert_eq!(super::xml_shown_in(None, 3), super::XmlShown::Call(3));
     assert_eq!(super::held_start_of(Some(call), 2), 0);
     assert_eq!(super::held_start_of(Some(scopes.numbered_from(0)), 4), 2);
     assert_eq!(super::held_start_of(None, 4), 3);

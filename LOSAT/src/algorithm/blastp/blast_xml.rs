@@ -16,6 +16,8 @@ use anyhow::{bail, Context, Result};
 
 use super::blast_engine::query_rows::QueryRows;
 use super::hsp::BlastpHitList;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::XmlShown;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,
@@ -64,8 +66,12 @@ pub(crate) struct BlastpXml<'a> {
     /// for deltablast's CDD PSSM whose query Bioseq has no title).
     pub warning_title: Option<&'a [u8]>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
-    /// query's result (`query_batch::QueryScopesFrom::xml_show`).
+    /// query's result (`query_batch::QueryScopesFrom::xml_shown`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The run's searched queries where the call searches part of a batch (psiblast's and
+    /// deltablast's rounds, `BlastpReports::all_searched_queries`), whose earlier queries a result
+    /// may show (`query_batch::XmlShown::Run`); `None` where the call holds whole batches.
+    pub run_queries: Option<&'a [FastaRecord]>,
 }
 
 /// Writes the document of every query of `hit_lists` (indexed by query) through `document`
@@ -86,7 +92,10 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
     // names of the subjects with hits. A run that stops never writes the
     // `-subject` report of its last query, which NCBI holds back, unless another format of the
     // call (outfmt 5) writes it (`written_queries`).
-    let shows = |q_idx: usize| crate::blastinput::query_batch::xml_show_of(xml.query_scopes, q_idx);
+    let joins_held = |q_idx: usize| {
+        xml.query_scopes
+            .is_some_and(|scopes| scopes.joins_held(q_idx))
+    };
     let holds_back = xml.only_xml2 && document.holds_back();
     let reports = written_queries(
         hit_lists.len(),
@@ -140,10 +149,9 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         if let Some(warnings) = warnings.as_deref_mut() {
             warnings.before_query(q_idx, &mut *writer)?;
         }
-        let show = shows(q_idx);
         if q_idx == reports {
             // The held report that is never written (`written_queries`).
-            document.unwritten(&mut buf, show.joins_held)?;
+            document.unwritten(&mut buf, joins_held(q_idx))?;
             crate::report::query_warnings::write_document_posts(
                 &buf,
                 document.take_posts(),
@@ -161,18 +169,32 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
             }
             break;
         }
-        // The query whose id, title and length the result shows (`XmlShow::label`).
-        let label = show.label.unwrap_or(q_idx);
-        let text = &texts[label];
+        // The query whose id, title and length the result shows (`XmlShown`).
+        let shown = crate::blastinput::query_batch::xml_shown_in(xml.query_scopes, q_idx);
+        let run_text;
+        let (text, record, len) = match shown {
+            XmlShown::Call(label) => (
+                &texts[label],
+                &xml.queries.records[label],
+                xml.queries.searched_lengths[label],
+            ),
+            XmlShown::Run(_) => {
+                let record = shown
+                    .record_in(xml.queries.records, xml.run_queries)
+                    .context("BLASTP's XML shows a query of the run that the call does not have")?;
+                run_text = run_query_text(program, record)?;
+                (&run_text, record, record.seq().len())
+            }
+        };
         let query = XmlQuery {
-            id: text.query_id(xml.queries.records[label].local_id.as_bytes()),
+            id: text.query_id(record.local_id.as_bytes()),
             title: &text.title,
-            len: xml.queries.searched_lengths[label] as i32,
+            len: len as i32,
             stats: xml.stats[q_idx],
             message: texts[q_idx].message.as_deref(),
             searched: xml.searched[q_idx],
             masks: &xml.masks[q_idx],
-            joins_held: show.joins_held,
+            joins_held: joins_held(q_idx),
         };
         let hit_rows: &[PairwiseHit] = match hit_list {
             Some(_) => rows.query(q_idx)?,
@@ -299,4 +321,20 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         )?;
     }
     Ok(())
+}
+
+/// The `QueryText` of the run's searched query `record` that a result of the call shows
+/// (`XmlShown::Run`; `names::query_text`, of which the document reads the id and title): the
+/// query's own result generated and checked them in its call, so a refusal there came first.
+fn run_query_text(program: &str, record: &FastaRecord) -> Result<names::QueryText> {
+    names::query_text(
+        program,
+        record.local_id.as_bytes(),
+        record.warning_id(),
+        record.believed(),
+        &record.title,
+        true,
+        &[],
+        false,
+    )
 }

@@ -70,6 +70,8 @@ impl Iterator for PyChars<'_> {
     }
 }
 
+/// Iterates the characters of `bytes` as Python's `surrogateescape` decoding gives them, without
+/// building a string.
 fn py_chars(bytes: &[u8]) -> PyChars<'_> {
     PyChars { bytes, pos: 0 }
 }
@@ -94,7 +96,7 @@ const BANG: u32 = b'!' as u32;
 const DASH: u32 = b'-' as u32;
 
 /// One element of a compiled glob pattern; every element but `Star` takes exactly one character.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Token {
     /// `*`: any run of characters, the empty one included.
     Star,
@@ -157,7 +159,7 @@ fn parse_class(pat: &[u32], p: usize) -> Option<(Token, usize)> {
 /// A glob pattern for one path component, compiled once and matched against every name of a
 /// directory, as Python's `fnmatch.filter` compiles its pattern once (`_compile_pattern`) for
 /// `glob.glob`'s whole listing.
-pub(crate) struct Pattern {
+struct Pattern {
     tokens: Vec<Token>,
     fold_case: bool,
 }
@@ -165,7 +167,7 @@ pub(crate) struct Pattern {
 impl Pattern {
     /// Compiles `pattern`; with `fold_case` (`true` on Windows for `ntpath.normcase`, `false` on
     /// Unix) the pattern and every name are lowercased before they are matched.
-    pub(crate) fn new(pattern: &[u8], fold_case: bool) -> Self {
+    fn new(pattern: &[u8], fold_case: bool) -> Self {
         let mut folded = Vec::new();
         let pat: Vec<u32> = if fold_case {
             fold_case_into(pattern, &mut folded);
@@ -190,7 +192,7 @@ impl Pattern {
 
     /// Whether the path component `name` matches the whole pattern. `scratch` holds the folded name
     /// when the pattern folds case (pass the same buffer for every name of a listing).
-    pub(crate) fn matches(&self, name: &[u8], scratch: &mut Vec<u8>) -> bool {
+    fn matches(&self, name: &[u8], scratch: &mut Vec<u8>) -> bool {
         if self.fold_case {
             scratch.clear();
             fold_case_into(name, scratch);
@@ -233,7 +235,7 @@ impl Pattern {
             p = after_star;
             t = next;
         }
-        tokens[p..].iter().all(|token| *token == Token::Star)
+        tokens[p..].iter().all(|token| matches!(token, Token::Star))
     }
 }
 
@@ -253,6 +255,7 @@ pub(crate) fn glob_sorted(pattern: &[u8]) -> Vec<Vec<u8>> {
 
 /// Expands `pattern` as Python's `glob.glob(pattern)` does, preserving filesystem directory
 /// (`read_dir`) iteration order.
+// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:126,132-133
 pub(crate) fn glob(pattern: &[u8]) -> Vec<Vec<u8>> {
     if pattern.is_empty() {
         return Vec::new();

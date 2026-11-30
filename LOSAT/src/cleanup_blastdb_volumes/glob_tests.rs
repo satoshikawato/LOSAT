@@ -311,6 +311,7 @@ const PIECES: &[&[u8]] = &[
     "\u{130}".as_bytes(), "\u{3a3}".as_bytes(), "\u{3c3}".as_bytes(), "\u{3c2}".as_bytes(),
     "\u{212a}".as_bytes(), "\u{ff21}".as_bytes(), "\u{1f600}".as_bytes(), b"\x80", b"\xbf",
     b"\xc3", b"\xe1\x80", b"\xf0\x9f\x98", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf5", b"\xff",
+    "\u{10ffff}".as_bytes(), b"\xf4\x90\x80\x80",
 ];
 
 /// Metacharacters are rarer in names than in patterns; pieces `0..NAME_FROM` are left out of most

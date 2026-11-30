@@ -816,6 +816,9 @@ pub(super) struct LoaderRun {
         std::cell::RefCell<HashMap<LoaderDatabase, (std::collections::BTreeSet<FoundKey>, usize)>>,
     /// The families of the ids of this object's loads.
     loaded: std::cell::RefCell<std::collections::BTreeSet<Vec<u8>>>,
+    /// The database sequences that this object loaded, by database and OID: the scope loads a
+    /// sequence once, and only that load registers its ids (`note_load`).
+    loaded_oids: std::cell::RefCell<std::collections::HashSet<(LoaderDatabase, u32)>>,
     /// One id of each type of each family that the earlier objects' loads met.
     families: std::cell::RefCell<BTreeMap<Vec<u8>, Vec<ParsedSeqId>>>,
     /// The same of this object (`note_met`).
@@ -837,6 +840,7 @@ impl LoaderRun {
             }
         }
         self.loaded.borrow_mut().clear();
+        self.loaded_oids.borrow_mut().clear();
     }
 
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
@@ -910,8 +914,29 @@ impl LoaderRun {
         }
     }
 
+    /// The load of the database sequence `source` (one that `database_sequence` gave) of the
+    /// database `name` (`db`) into this object's scope, in the order of NCBI's loads: a subject
+    /// that the prefetch or a row admits (`Subjects::admit`), a query that a block or a row
+    /// looks up (`QueryLookups::database`). Nothing for a sequence without a parsed definition
+    /// line, or one that the object loaded before.
+    fn note_source(&self, (name, db): (&[u8], &SeqDb), source: &SubjectSource) {
+        if let SubjectSource::Database {
+            oid,
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } = source
+        {
+            self.note_load(
+                (name, db),
+                *oid,
+                subject.deflines().iter().flat_map(|line| &line.ids),
+            );
+        }
+    }
+
     /// The load of the database sequence `oid` of the database `name` (`db`), whose definition
-    /// lines hold the ids `ids`.
+    /// lines hold the ids `ids` (`RegisterIds` of `x_LoadData`): nothing where this object loaded
+    /// it before.
     fn note_load<'i>(
         &self,
         (name, db): (&[u8], &SeqDb),
@@ -928,6 +953,13 @@ impl LoaderRun {
         oid: u32,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) {
+        if !self
+            .loaded_oids
+            .borrow_mut()
+            .insert((database.clone(), oid))
+        {
+            return;
+        }
         let mut current = self.current.borrow_mut();
         let registered = current.entry(database.clone()).or_default();
         let mut loaded = self.loaded.borrow_mut();
@@ -1219,6 +1251,7 @@ impl<'r> QueryLookups<'r> {
             inputs.loaders,
             inputs.format,
         )?;
+        inputs.loaders.note_source((name, db), &source);
         let sequence = source.sequence(scope);
         if let Some(&q) = scope.query_of.get(&sequence) {
             self.load(
@@ -1514,7 +1547,9 @@ impl<'db> Subjects<'db> {
         })
     }
 
-    /// The subject index of the sequence `source` that the Seq-align subject id `id` found.
+    /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a
+    /// database sequence that no subject is yet is a load of the object, in the order of NCBI's
+    /// loads (`LoaderRun::note_source`).
     fn admit(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -1527,6 +1562,9 @@ impl<'db> Subjects<'db> {
             Some(&index) => index,
             None => {
                 let facts = source_facts(inputs, scope, &source)?;
+                if let Some(database) = inputs.database {
+                    inputs.loaders.note_source(database, &source);
+                }
                 self.by_sequence.insert(sequence, self.sources.len());
                 self.sources.push(source);
                 self.facts.push(facts);
@@ -1635,9 +1673,8 @@ const SCOPE_ELSEWHERE: &str =
 /// `unfetchable`, `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope
 /// does not find for `id`, `id_scope::scope_finds`) are refused; an id that an earlier load
 /// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
-/// it). The load's ids are kept for the objects after
-/// it (`LoaderRun::note_load`). The scope's places ([`ScopeWalk::load`]) are asked at the load,
-/// by the caller.
+/// it). The scope's places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
+/// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
     lookup: &SeqidLookup<'_>,
@@ -1687,11 +1724,6 @@ fn database_sequence(
         {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
-        loaders.note_load(
-            (name, db),
-            oid,
-            subject.deflines().iter().flat_map(|line| &line.ids),
-        );
     }
     Ok(SubjectSource::Database {
         oid,

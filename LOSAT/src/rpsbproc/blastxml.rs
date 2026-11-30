@@ -235,8 +235,9 @@ fn read_iteration<S: AsnSource>(
             Ok(())
         }
         2 => {
-            let mut def = Vec::new();
-            reader.string(&mut def)?;
+            let mut def = b"End processing Query ".to_vec();
+            reader.string_after(&mut def)?;
+            def.push(b'\n');
             query.set_title(def);
             Ok(())
         }

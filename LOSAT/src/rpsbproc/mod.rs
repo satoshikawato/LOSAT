@@ -1239,7 +1239,7 @@ fn print_dom_query(
         kind,
         length.as_bytes(),
         b"\t",
-        &query.title,
+        held_title(&query.title),
     ]);
     if query.is_na {
         nucleotide::print_frames(
@@ -1266,9 +1266,22 @@ fn print_dom_query(
     }
     report.line(&[b"ENDQUERY"]);
     if !report.quiet {
-        write_stderr_bytes(&[&b"End processing Query "[..], &query.title, b"\n"].concat());
+        if query.title.is_empty() {
+            write_stderr_bytes(b"End processing Query \n");
+        } else {
+            write_stderr_bytes(&query.title);
+        }
     }
     Ok(())
+}
+
+/// MEASURE ONLY (RG-KB 9a-2 r6 arm hx): the title held inside its `End processing Query` line.
+fn held_title(line: &[u8]) -> &[u8] {
+    if line.is_empty() {
+        line
+    } else {
+        &line[b"End processing Query ".len()..line.len() - 1]
+    }
 }
 
 /// The DOMAINS, SUPERFAMILIES, SITES and MOTIFS parts of a protein query.

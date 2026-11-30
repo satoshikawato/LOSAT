@@ -523,7 +523,9 @@ pub(crate) fn process_blast_results(
         let SeqEntry::Seq(query) = entry else {
             return Err(choice_selection("NCBI-Seqset", "Seq-entry", "seq", "set"));
         };
-        let (accession, title, length, residues) = fill_sequence(query)?;
+        let (accession, plain, length, residues) = fill_sequence(query)?;
+        let title = [&b"End processing Query "[..], &plain, b"\n"].concat();
+        drop(plain);
         let mut dom_query = DomQuery {
             accession,
             title,

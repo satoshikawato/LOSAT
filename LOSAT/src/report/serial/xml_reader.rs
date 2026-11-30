@@ -1203,6 +1203,11 @@ impl<S: AsnSource> XmlReader<S> {
     // NCBI reference (598d8ae6): c++/src/serial/objistrxml.cpp:1233-1258
     pub(crate) fn string(&mut self, out: &mut Vec<u8>) -> Result<()> {
         out.clear();
+        self.string_after(out)
+    }
+
+    /// MEASURE ONLY (RG-KB 9a-2 r6 arm hx): `string` appended to `out`.
+    pub(crate) fn string_after(&mut self, out: &mut Vec<u8>) -> Result<()> {
         if self.end_opening_tag_self_closed()? {
             return Ok(());
         }

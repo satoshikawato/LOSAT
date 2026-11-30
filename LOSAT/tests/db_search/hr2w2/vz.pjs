@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "vz",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "vz.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T17:06:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49659,
+  "bytes-to-cache": 240,
+  "files": [
+    "vz.pdb",
+    "vz.phr",
+    "vz.pin",
+    "vz.pnd",
+    "vz.pni",
+    "vz.pog",
+    "vz.pos",
+    "vz.pot",
+    "vz.psq",
+    "vz.ptf",
+    "vz.pto"
+  ]
+}

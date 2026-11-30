@@ -425,14 +425,13 @@ fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
 /// `CollectSynonyms` gives `b`'s handle and those of its [`matching_ids`] to `b`, so `a` is `b`
 /// where `a`'s handle is among them; else `a` gets its own handle and those of its matching ids,
 /// even where `b` had one of them, so `b` is `a` where `b`'s handle is one of `a`'s matching ids.
-/// Symmetric. So `ref|NP_1|` and `ref|NP_1.1|`, `emb|AB1|` and `gb|AB1.1|` (an accession alone
-/// that packs is one handle in GenBank, EMBL and DDBJ), `sp||N` and `sp|P1.1|N` are one; `tr||N`
-/// and `sp||N` (the releases "unreviewed" and "reviewed", whose matching ids meet only in `sp||N`
+/// Symmetric. So `ref|NP_1|` and `ref|NP_1.1|`, `emb|AB000005|` and `gb|AB000005.1|` (an accession
+/// alone that packs is one handle in GenBank, EMBL and DDBJ), `sp||N` and `sp|P1.1|N` are one;
+/// `tr||N` and `sp||N` (the releases "unreviewed" and "reviewed", whose matching ids meet only in `sp||N`
 /// without a release), `sp|P1|` and `sp|P1.1|` (FASTA's `sp|` sets the release, which the matching
 /// accession drops) and `gb|X1.1|` and `tpg|X1.1|` (two trees) are not, though `CSeq_id::Match`
-/// takes each pair for one. A `giim` id, whose handle depends on those made before it, is not taken
-/// for another here: two `giim` ids of one number are a pair that NCBI's scope finds, which
-/// `id_scope` refuses first.
+/// takes each pair for one. A `giim` id is not taken for another here; none reaches this: a record
+/// with one is refused when it is read (`blastinput::fasta_reader::believed::refused_id`).
 pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     let handle = |id: &ParsedSeqId| mask_handle_key(id).ok().flatten();
     let (Some(a_handle), Some(b_handle)) = (handle(a), handle(b)) else {

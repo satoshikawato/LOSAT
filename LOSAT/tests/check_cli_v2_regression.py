@@ -96,19 +96,28 @@ def main():
                     "sha256": digest, "baseline_equal": digest == expected})
     if digest != expected:
         raise SystemExit("explicit ordinary blastp task changed output")
-    for name, extra in [("short-hidden", ["-task", "blastp-short"]),
-                        ("fast-hidden", ["-task", "blastp-fast"]),
-                        ("sw-removed", ["-use_sw_tback"])]:
+    # These options were refused at the parser in v0.1.0; they are public since they were
+    # implemented, and each now has to give NCBI's bytes: LOSAT and the NCBI oracle both exit 0 with
+    # equal stdout. NCBI's bytes are also pinned by manifest rows (blastp.oseed.tsv,
+    # blastp.pmask.tsv) and by tests/blastp_sw_tback.rs.
+    oracle = str(args.ncbi_dir / "blastp") if args.ncbi_dir else "blastp"
+    for name, extra in [("blastp-task-short", ["-task", "blastp-short"]),
+                        ("blastp-task-fast", ["-task", "blastp-fast"]),
+                        ("blastp-use-sw-tback", ["-use_sw_tback"])]:
         command = common + extra
         result = subprocess.run([str(args.losat_bin.resolve()), *command], cwd=root,
                                 env=environment, capture_output=True)
+        reference = subprocess.run([oracle, *command[1:]], cwd=root, capture_output=True)
+        (args.output_dir / f"{name}.raw").write_bytes(result.stdout)
+        (args.output_dir / f"{name}.ncbi.raw").write_bytes(reference.stdout)
         (args.output_dir / f"{name}.stderr").write_bytes(result.stderr)
-        rejected = result.returncode == 2 and result.stdout == b"" and extra[-1].encode() in result.stderr
-        records.append({"case": name, "argv": command, "rejected_at_parser": rejected,
-                        "exit_code": result.returncode})
-        if not rejected:
-            raise SystemExit(f"public capability was not rejected at parsing: {name}")
-        print(f"{name}: rejected at parser", flush=True)
+        equal = (result.returncode == 0 and reference.returncode == 0
+                 and result.stdout == reference.stdout)
+        records.append({"case": name, "argv": command, "exit_code": result.returncode,
+                        "ncbi_exit_code": reference.returncode, "ncbi_equal": equal})
+        if not equal:
+            raise SystemExit(f"raw-byte regression: {name}; see {args.output_dir}")
+        print(f"{name}: exact", flush=True)
     (args.output_dir / "results.json").write_text(json.dumps(records, indent=2) + "\n")
 
 

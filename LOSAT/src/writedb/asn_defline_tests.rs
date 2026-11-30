@@ -1009,3 +1009,158 @@ fn cfeat_tree_splits_locations_over_the_origin_of_circular_bioseqs() {
     assert_eq!(entries(&equiv, true, Some(30)), refused);
     assert_eq!(entries(&equiv, false, Some(30)), Ok(vec![(5, 25)]));
 }
+
+/// Features with equal ranges follow the order of `CFeat_CI` (`AnnotView::cfeat_ci_cmp`): of two
+/// `mix` locations, `CompareSubLoc` puts first the one whose first sub-location is longer (0-19
+/// before 0-4, in either declaration order), and a minus location goes after a plus one. So
+/// orders the gene and the source of a CDS, the first gene of an `NR_` title and the longest
+/// protein of a protein title (NCBI BLAST+ 2.17.0, the titles of impl/fix7/tie4/gen `t5a_csl_*`
+/// and `t5c_*` of PR #1675's records).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1086,1360-1383
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:722-858
+#[test]
+fn equal_range_features_follow_the_cfeat_ci_order() {
+    let int = |from: u32, to: u32, strand: &str, id: &str| {
+        format!("int {{ from {from}, to {to}, strand {strand}, id {id} }}")
+    };
+    let mix = |a: (u32, u32), b: (u32, u32), id: &str| {
+        format!(
+            "mix {{ {}, {} }}",
+            int(a.0, a.1, "plus", id),
+            int(b.0, b.1, "plus", id)
+        )
+    };
+    let gene =
+        |name: &str, loc: &str| format!("{{ data gene {{ locus \"{name}\" }}, location {loc} }}");
+
+    let n = "local str \"N\"";
+    let (n_a, n_b) = (mix((0, 4), (10, 29), n), mix((0, 19), (25, 29), n));
+    let src = |name: &str, loc: &str| {
+        format!("{{ data biosrc {{ org {{ taxname \"{name}\" }} }}, location {loc} }}")
+    };
+    let cds = format!(
+        "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {} }}",
+        int(10, 14, "plus", n)
+    );
+    let cds_probes = [
+        (
+            "t5a_csl_gene",
+            gene("Ga", &n_a),
+            gene("Gb", &n_b),
+            "Gb gene product",
+        ),
+        (
+            "t5a_csl_gene_ctl",
+            gene("Gb", &n_a),
+            gene("Ga", &n_b),
+            "Ga gene product",
+        ),
+        (
+            "t5a_csl_src",
+            src("Xa", &n_a),
+            src("Xb", &n_b),
+            "unnamed protein product [Xb]",
+        ),
+        (
+            "t5a_csl_src_ctl",
+            src("Xb", &n_b),
+            src("Xa", &n_a),
+            "unnamed protein product [Xb]",
+        ),
+    ];
+    for (name, first, second, want) in cds_probes {
+        let input = tie_probe_in(true, &format!("{{ {first}, {second}, {cds} }}"));
+        let titles = titles_of(&input).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles.len(), 4, "{name}: {titles:?}");
+        assert_eq!(titles[2], want, "{name}");
+    }
+
+    let then_d = |first: &str, d: &str| {
+        format!("Bioseq-set ::= {{ class genbank, seq-set {{\n{first},\n{d} }} }}\n")
+    };
+    let nr = "other { accession \"NR_000001\", version 1 }";
+    let nr_probe = |genes: &str| {
+        then_d(
+            &format!(
+                "seq {{ id {{ {nr} }}, descr {{ source {{ org {{ taxname \"Tx\" }} }}, molinfo {{ \
+                 biomol ncRNA }} }}, inst {{ repr raw, mol rna, length 30, seq-data iupacna \
+                 \"ACGTACGTACGTACGTACGTACGTACGTAC\" }}, annot {{ {{ data ftable {{ {genes} }} }} }} }}"
+            ),
+            "seq { id { local str \"D\" }, descr { title \"after dna\" }, inst { repr raw, mol dna, \
+             length 10, seq-data iupacna \"ACGTACGTAC\" } }",
+        )
+    };
+    let (nr_a, nr_b) = (mix((0, 4), (10, 29), nr), mix((0, 19), (25, 29), nr));
+    let (nr_plus, nr_minus) = (int(0, 29, "plus", nr), int(0, 29, "minus", nr));
+    let nr_probes = [
+        (
+            "t5c_nr_csl_ab",
+            gene("Ga", &nr_a),
+            gene("Gb", &nr_b),
+            "Tx Gb, ncRNA",
+        ),
+        (
+            "t5c_nr_csl_ba",
+            gene("Gb", &nr_b),
+            gene("Ga", &nr_a),
+            "Tx Gb, ncRNA",
+        ),
+        (
+            "t5c_nr_strand_ab",
+            gene("Ga", &nr_plus),
+            gene("Gb", &nr_minus),
+            "Tx Ga, ncRNA",
+        ),
+        (
+            "t5c_nr_strand_ba",
+            gene("Gb", &nr_minus),
+            gene("Ga", &nr_plus),
+            "Tx Ga, ncRNA",
+        ),
+    ];
+    for (name, first, second, want) in nr_probes {
+        let titles = titles_of(&nr_probe(&format!("{first}, {second}")))
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles, [want, "after dna"], "{name}");
+    }
+
+    let p = "local str \"P\"";
+    let pr_probe = |prots: &str| {
+        then_d(
+            &format!(
+                "seq {{ id {{ {p} }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, \
+                 mol aa, length 5, seq-data ncbieaa \"MKLVA\" }}, annot {{ {{ data ftable {{ \
+                 {prots} }} }} }} }}"
+            ),
+            "seq { id { local str \"D\" }, descr { title \"after prot\" }, inst { repr raw, mol aa, \
+             length 5, seq-data ncbieaa \"MKLVA\" } }",
+        )
+    };
+    let prot = |name: &str, loc: &str| {
+        format!("{{ data prot {{ name {{ \"{name}\" }} }}, location {loc} }}")
+    };
+    let (p_a, p_b) = (mix((0, 0), (2, 4), p), mix((0, 1), (3, 4), p));
+    let (p_plus, p_minus) = (int(0, 4, "plus", p), int(0, 4, "minus", p));
+    let pr_probes = [
+        ("t5c_pr_csl_ab", prot("pa", &p_a), prot("pb", &p_b), "pb"),
+        ("t5c_pr_csl_ba", prot("pb", &p_b), prot("pa", &p_a), "pb"),
+        (
+            "t5c_pr_strand_ab",
+            prot("pa", &p_plus),
+            prot("pb", &p_minus),
+            "pa",
+        ),
+        (
+            "t5c_pr_strand_ba",
+            prot("pb", &p_minus),
+            prot("pa", &p_plus),
+            "pa",
+        ),
+    ];
+    for (name, first, second, want) in pr_probes {
+        let titles = titles_of(&pr_probe(&format!("{first}, {second}")))
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles, [want, "after prot"], "{name}");
+    }
+}

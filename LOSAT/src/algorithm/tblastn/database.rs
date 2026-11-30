@@ -1142,11 +1142,15 @@ fn cut_check(
     let (_, reads, loads) = report_loads(database, titles, &cut, reading, &batches, has_nullb)?;
     let shown = reading.shown;
     let taxdb = shown.pairwise && database.db.taxdb_found();
-    let facts = (ordinal, taxdb, scope_seen(reading.seen, &cut, ordinal));
+    let facts = (
+        ordinal,
+        taxdb,
+        scope_finds(reading.seen, &cut, ordinal).every,
+    );
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
-        loads.load(ordinal as usize)
+        loads.load_seen(ordinal as usize, facts.2)
     });
     let refusal = check_parsed(database, written, shown, &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
@@ -1374,8 +1378,8 @@ pub(super) fn reported_subjects(
         report_loads(database, titles, hitlists, reading, batches, has_nullb)?;
     ordinals.sort_unstable();
     ordinals.dedup();
-    // The subjects for which the scope of every query that reports them finds a query, read
-    // while the hit lists name them by ordinal id, then the lists by rank (`rank_hit_lists`).
+    // How the scopes of the queries that report each subject find a query for it, read while the
+    // hit lists name them by ordinal id, then the lists by rank (`rank_hit_lists`).
     let seen_all = rank_hit_lists(hitlists, &ordinals, reading.seen)?;
     let mut records = Vec::with_capacity(ordinals.len());
     let mut lengths = Vec::with_capacity(ordinals.len());
@@ -1385,10 +1389,14 @@ pub(super) fn reported_subjects(
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let mut taxdb_found: Option<bool> = None;
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`), with
+    // the reports as line RG item X7 sorts them.
+    let found_formats =
+        super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
+    let writers = super::stage_e_report::found_writers(&found_formats);
     let holders = shared::ShownHolders::new(
         &database.db,
-        crate::blastinput::app::Program::Tblastn,
+        (crate::blastinput::app::Program::Tblastn, Some(&writers)),
         PROGRAM,
     );
     let mut recounted = Vec::new();
@@ -1419,18 +1427,18 @@ pub(super) fn reported_subjects(
             ReportedHeader::Parsed(subject) => {
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
+                let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let shown_bioseq = holders.shown(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    0,
-                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    (shown.holder_tables, finds),
                     reading.seen,
                 )?;
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
                 // The tables print the search's identities (`HolderTables::search_identities`);
@@ -1440,7 +1448,7 @@ pub(super) fn reported_subjects(
                         recounted.push(rank);
                     }
                 }
-                let facts = (ordinal, taxdb, seen_all.contains(&ordinal));
+                let facts = (ordinal, taxdb, finds.every);
                 check_parsed(database, written, shown, &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
@@ -1532,7 +1540,7 @@ pub(super) struct ReportReading<'a, 'f> {
     pub(super) pairwise: Option<crate::report::pairwise::PairwiseReading>,
     /// Whether the search is gapped (`shared::subject_seq_aligns`).
     pub(super) gapped: bool,
-    /// The queries' scopes that find a query for a subject (`scope_seen`).
+    /// The queries' scopes that find a query for a subject (`scope_finds`).
     pub(super) seen: crate::report::query_bioseq::SeenFrom<'a>,
     /// The run's `PRE_FETCH_SEQS_LIMIT`, read once by the run (`shared::prefetch_seqs_limit`;
     /// review 3 of line RG-KB item 9b-2, R3-L2): the batches' prefetch (`report_loads`).
@@ -1639,27 +1647,26 @@ fn report_loads(
     Ok((prefetch, reads, loads))
 }
 
-/// Whether the scope of every query of the final hit lists `hitlists` (subjects named by ordinal
-/// id) that reports the sequence `ordinal` finds a query for it (`SeenFrom::hides_ordinal`; none
-/// where `seen` asks nothing).
-fn scope_seen(
+/// How the scopes of the queries of the final hit lists `hitlists` (subjects named by ordinal id)
+/// that report the sequence `ordinal` find a query for it (`SeenFrom::scope_finds`; none where
+/// `seen` asks nothing).
+fn scope_finds(
     seen: crate::report::query_bioseq::SeenFrom<'_>,
     hitlists: &[KappaResultHitList],
     ordinal: u32,
-) -> bool {
-    seen.any()
-        && seen.hides_ordinal(
-            hitlists.iter().enumerate().filter_map(|(query, hitlist)| {
-                hitlist
-                    .lists()
-                    .iter()
-                    .any(|list| {
-                        !list.hsps.hsps.is_empty() && u32::try_from(list.oid).ok() == Some(ordinal)
-                    })
-                    .then_some(query)
-            }),
-            ordinal,
-        )
+) -> crate::report::query_bioseq::ScopeFinds {
+    seen.scope_finds(
+        hitlists.iter().enumerate().filter_map(|(query, hitlist)| {
+            hitlist
+                .lists()
+                .iter()
+                .any(|list| {
+                    !list.hsps.hsps.is_empty() && u32::try_from(list.oid).ok() == Some(ordinal)
+                })
+                .then_some(query)
+        }),
+        ordinal,
+    )
 }
 
 /// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids in the reports that
@@ -1667,7 +1674,7 @@ fn scope_seen(
 /// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
 /// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
 /// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`) and whether the scopes of the queries
-/// that report it find a query for it (`seen`, `scope_seen`). The one check of
+/// that report it find a query for it (`seen`, `scope_finds`). The one check of
 /// `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
@@ -1765,20 +1772,21 @@ impl ReportedSubjects {
 }
 
 /// Renames the hit lists `hitlists`, whose lists name their sequences by ordinal id, to ranks
-/// (their index in `ordinals`, the sorted ordinal ids of every list), and gives the ordinal ids of
-/// the sequences for which the scope of every query that reports them finds a query (`seen`,
-/// `scope_seen`): asked of the lists by ordinal id, before they are renamed (where they named
+/// (their index in `ordinals`, the sorted ordinal ids of every list), and gives, by ordinal id,
+/// how the scopes of the queries that report each sequence find a query for it, for those that
+/// some scope finds (`seen`, `scope_finds`): asked of the lists by ordinal id, before they are
+/// renamed (where they named
 /// ranks, a sequence matched the queries of another; review 1 of line DBID pfoff-9, L5, and line
 /// DBID item rf-2).
 fn rank_hit_lists(
     hitlists: &mut [KappaResultHitList],
     ordinals: &[u32],
     seen: crate::report::query_bioseq::SeenFrom<'_>,
-) -> Result<std::collections::HashSet<u32>> {
+) -> Result<std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds>> {
     let hidden = ordinals
         .iter()
-        .copied()
-        .filter(|&ordinal| scope_seen(seen, hitlists, ordinal))
+        .map(|&ordinal| (ordinal, scope_finds(seen, hitlists, ordinal)))
+        .filter(|(_, finds)| *finds != Default::default())
         .collect();
     for hitlist in hitlists.iter_mut() {
         for list in hitlist.lists_mut() {

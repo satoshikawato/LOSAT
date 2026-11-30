@@ -38,6 +38,8 @@ let previous: Promise<unknown> = Promise.resolve();
 // The latest preparation that waits for its turn: newer ones replace it, and a search drops
 // it (the search prepares for itself).
 let pending: WorkerPrepare | undefined;
+// The threaded module, once the Gateway gave it (`threads`, before the first search or preparation of more than one thread).
+let threadsSource: ModuleSource | undefined;
 
 function inTurn(work: () => Promise<unknown>): void {
   const turn = previous.then(work);
@@ -54,6 +56,9 @@ function queuePrepare(command: WorkerPrepare): void {
     if (latest !== undefined) await prepare(latest.threads, latest.argv);
   });
 }
+
+/** Why a threaded instance cannot start in a worker that the Gateway gave no threaded module (it always gives one first). */
+const NO_THREADED_MODULE = 'the Engine worker was not given the threaded module';
 
 async function moduleOf(source: ModuleSource) {
   return 'module' in source ? source : loadReactor(source.asset);
@@ -116,8 +121,9 @@ function init(command: EngineInit): void {
   let threads: ReturnType<typeof moduleOf> | undefined;
   const use = command.use === undefined ? undefined : new InstanceUse(command.use);
   runtime = new EngineRuntime({
-    serial: async () => (await (serial ??= moduleOf(command.modules.serial))).module,
-    threads: () => (threads ??= moduleOf(command.modules.threads)),
+    serial: async () => (await (serial ??= moduleOf(command.serial))).module,
+    // The Gateway posts the threaded module before any command that needs it; without it the runtime runs serially and says why.
+    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= moduleOf(threadsSource))),
     builds: command.builds,
     main: {
       // One end to the main thread, the other to the thread worker or the keeper (link.ts).
@@ -235,6 +241,7 @@ function test(command: WorkerTestCommand): void {
 scope.onmessage = (event) => {
   const command = event.data;
   if (command.type === 'init') init(command);
+  else if (command.type === 'threads') threadsSource ??= command.module;
   else if (command.type === 'run') {
     pending = undefined;
     inTurn(() => run(command));

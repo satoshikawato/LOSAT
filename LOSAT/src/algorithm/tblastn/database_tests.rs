@@ -267,7 +267,11 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
     let hidden = rank_hit_lists(&mut hitlists, &[5, 9], seen.numbered_from(0)).unwrap();
-    assert_eq!(hidden, std::collections::HashSet::from([5]));
+    let every = crate::report::query_bioseq::ScopeFinds {
+        every: true,
+        generated: false,
+    };
+    assert_eq!(hidden, std::collections::HashMap::from([(5, every)]));
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);

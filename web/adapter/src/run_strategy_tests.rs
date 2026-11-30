@@ -527,6 +527,164 @@ fn a_file_that_two_options_name_is_the_command_lines_file() {
     );
 }
 
+/// The strategy files of line RG item F1w-r3's probes (NCBI BLAST+ 2.17.0's and LOSAT's command
+/// line's, size and SHA-256): blastp of `tests/fasta/psiblast/q1b_gi.faa` against
+/// `q1_subj_ids.faa`; tblastx `-max_target_seqs 1` of the first 6,000 bytes of
+/// `tests/fasta/LC738868.fasta` against those of `LC738869.fasta` (`tblastx_inputs`).
+const STRATEGY_BLASTP: (usize, &str) = (
+    8_919,
+    "679aa21890ad9e448b5aaf39bdd8ca7cafd544c42537cc3021d6368e2cae8197",
+);
+const STRATEGY_TBLASTX: (usize, &str) = (
+    8_221,
+    "d9fec1c1d7c453c0a2d8b4acbb7abcc4cb0174bf21dfae85a9615532a828ca22",
+);
+/// tblastx `-evalue 0`'s file: NCBI's error that ends the run, written after the strategy file
+/// emptied the log's file (NCBI's 122 bytes, in LOSAT's words: LOSAT's command line's 121).
+const TBLASTX_EVALUE_0: (usize, &str) = (
+    121,
+    "e2486618dc6391256614e57ca4745a2ccb83ac89975d40c48a3d5b28b1904986",
+);
+/// What psiblast's PSSM probes (`psiblast_argv`) write to the standard error: the command line's two warnings (the
+/// second ends with NCBI's space), and the Web's own third, as its runs write outfmt 6 and 7 too.
+const PSIBLAST_WARNINGS: &str = "Warning: [psiblast] Examining 5 or more matches is recommended\n\
+    Warning: [psiblast] Query_1 gi|4504347|ref|NP.. : Composition-based score adjustment conditioned \
+    on sequence properties and unconditional composition-based score adjustment is not supported \
+    with PSSMs, resetting to default value of standard composition-based statistics \n\
+    Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . Use \
+    -max_target_seqs to control output\n";
+/// NCBI's error of tblastx `-evalue 0`, in LOSAT's words, as the run ends with it.
+const EVALUE_0: &str =
+    "LOSAT query/options error: expect value or cutoff score must be greater than zero\n\
+    Please refer to the LOSAT user manual.\n";
+
+/// The query and the subject of the tblastx probes: the first 6,000 bytes of
+/// `tests/fasta/LC738868.fasta` and of `LC738869.fasta`.
+fn tblastx_inputs() -> (Vec<u8>, Vec<u8>) {
+    let head = |name: &str| fasta(name)[..6_000].to_vec();
+    (head("LC738868.fasta"), head("LC738869.fasta"))
+}
+
+/// `-export_search_strategy` on the file of `-logfile`, `-out_pssm` or `-out_ascii_pssm` (line WQA
+/// D37, line RG item F1w-r3's probes): one file of the run, the command line's (NCBI BLAST+
+/// 2.17.0's, in LOSAT's words), labeled by the option whose opening made it or last emptied it,
+/// with the command line's standard error on stream 3 and its error as the run's. The log, opened
+/// first, appends; the strategy file empties it and writes from its start (a tblastx warning
+/// appended before the strategy's first write is written over; NCBI's error of `-evalue 0`, after
+/// it, is the file's only bytes, which the strategy file still labels); a PSSM file of version 0
+/// removes the strategy's file and makes another, a numbered PSSM file empties it. Before, LOSAT
+/// Web refused each of them as the file of the other option.
+#[test]
+fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
+    let row = |name: &str, option: &str, (size, sha): (usize, &str)| {
+        (name.to_string(), option.to_string(), size, sha.to_string())
+    };
+    let (n1, n2) = tblastx_inputs();
+    let protein = |words: &[&'static str]| {
+        let mut argv = vec![
+            "blastp",
+            "-query",
+            "q1b_gi.faa",
+            "-subject",
+            "q1_subj_ids.faa",
+        ];
+        argv.extend_from_slice(words);
+        argv.extend(["-num_threads", "1"]);
+        argv
+    };
+    let nucleotide = |words: &[&'static str]| {
+        let mut argv = vec!["tblastx", "-query", "n1.fna", "-subject", "n2.fna"];
+        argv.extend_from_slice(words);
+        argv.extend(["-num_threads", "1"]);
+        argv
+    };
+    let cases: Vec<(Vec<&str>, Option<&str>, Vec<_>, &str)> = vec![
+        (
+            protein(&["-logfile", "L", "-export_search_strategy", "L"]),
+            None,
+            vec![row("L", "export_search_strategy", STRATEGY_BLASTP)],
+            "",
+        ),
+        (
+            nucleotide(&[
+                "-max_target_seqs",
+                "1",
+                "-logfile",
+                "L",
+                "-export_search_strategy",
+                "L",
+            ]),
+            None,
+            vec![row("L", "export_search_strategy", STRATEGY_TBLASTX)],
+            "",
+        ),
+        (
+            nucleotide(&[
+                "-evalue",
+                "0",
+                "-logfile",
+                "L",
+                "-export_search_strategy",
+                "L",
+            ]),
+            Some(EVALUE_0),
+            vec![row("L", "export_search_strategy", TBLASTX_EVALUE_0)],
+            "",
+        ),
+        (
+            psiblast_argv(false, &["-export_search_strategy", "S", "-out_pssm", "S"]),
+            None,
+            vec![row("S", "out_pssm", PSSM)],
+            PSIBLAST_WARNINGS,
+        ),
+        (
+            psiblast_argv(
+                false,
+                &["-export_search_strategy", "S", "-out_ascii_pssm", "S"],
+            ),
+            None,
+            vec![row("S", "out_ascii_pssm", ASCII_ROUND_2)],
+            PSIBLAST_WARNINGS,
+        ),
+        (
+            psiblast_argv(
+                false,
+                &[
+                    "-export_search_strategy",
+                    "E.1",
+                    "-out_pssm",
+                    "E",
+                    "-save_each_pssm",
+                ],
+            ),
+            None,
+            vec![row("E.1", "out_pssm", PSSM), row("E.2", "out_pssm", PSSM)],
+            PSIBLAST_WARNINGS,
+        ),
+    ];
+    for (argv, error, expected, diagnostics) in cases {
+        // The checks of the words come before NCBI writes its first request: an argv that the run
+        // ends with an error fails its check with it.
+        assert_eq!(validate(&argv).err().as_deref(), error, "{argv:?}");
+        let (query, subject) = match argv[0] {
+            "tblastx" => (n1.clone(), n2.clone()),
+            _ => (psiblast_query(false), fasta("psiblast/q1_subj_ids.faa")),
+        };
+        let (result, streams) = run_inputs_of(&argv, &query, &subject);
+        assert_eq!(result.err().as_deref(), error, "{argv:?}");
+        assert_eq!(labeled_files(&streams), expected, "{argv:?}");
+        assert_eq!(
+            String::from_utf8_lossy(
+                streams
+                    .get(&STREAM_DIAGNOSTICS)
+                    .map_or(&[][..], Vec::as_slice)
+            ),
+            diagnostics,
+            "{argv:?}"
+        );
+    }
+}
+
 /// The names that the command line cannot open are NCBI's error, at once (no file): also, read
 /// against the run's files as `-logfile` is (line RG item F1w-r2), a name in a folder that they do
 /// not have (`out/s.asn`, `a/b/../s.asn`) or in a file of them, and a folder of them (the query's
@@ -573,7 +731,7 @@ fn the_names_the_run_has_no_file_for() {
         ("-", "-export_search_strategy - (the search strategy on the standard output, between the parts of the report) is not supported by LOSAT's BLASTP; give a file name"),
         ("/dev/stdout", "an -export_search_strategy file that is also the output (-out or the standard output) is not supported by LOSAT's BLASTP: NCBI writes both through separate streams and the file's bytes follow the order of their flushes"),
         ("/dev/stderr", "-export_search_strategy /dev/stderr (a device or a file of the system, where the run has no file) is not supported in the browser; give a file name of the run's own"),
-        ("outfmt11/arch_bp_q.faa", "-export_search_strategy outfmt11/arch_bp_q.faa (the file of -query too, whose bytes the command line's strategy file replaces or mixes with its own) is not supported in the browser; give a file name of the run's own"),
+        ("outfmt11/arch_bp_q.faa", "-export_search_strategy outfmt11/arch_bp_q.faa (the file of -query too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"),
         ("Cargo.toml", "-export_search_strategy Cargo.toml (a file of the run's directory: LOSAT Web reads the run's files and writes none of them) is not supported in the browser; give a file name of the run's own"),
     ] {
         let words = row_argv(row, name);
@@ -1203,7 +1361,7 @@ fn the_files_of_a_database_search_are_no_strategy_file() {
         assert_eq!(
             result.unwrap_err(),
             format!(
-                "-export_search_strategy {DB_ROOT}/{name} (the file of -{option} too, whose bytes the command line's strategy file replaces or mixes with its own) is not supported in the browser; give a file name of the run's own"
+                "-export_search_strategy {DB_ROOT}/{name} (the file of -{option} too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"
             ),
             "{name}"
         );
@@ -1231,7 +1389,7 @@ fn the_files_of_a_database_search_are_no_strategy_file() {
     assert_eq!(
         result.unwrap_err(),
         format!(
-            "-export_search_strategy {name} (the file of -filtering_db too, whose bytes the command line's strategy file replaces or mixes with its own) is not supported in the browser; give a file name of the run's own"
+            "-export_search_strategy {name} (the file of -filtering_db too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"
         )
     );
     assert!(files(&streams).is_empty());

@@ -186,4 +186,32 @@ write('h4_bn.fna', [('q1', g2_nt[:180]), ('q2', g2_nt[180:300]), ('q1', g2_nt[30
 # alone get IDENTITY's warning (own letters, 100 + 50 + 120, would take q3 too).
 tq = recs('tslice_q.faa')
 write('idrep_tn.faa', [('q1', tq[0][1][:100]), ('q1', tq[1][1][:50]), ('q2', tq[2][1][:120]), ('q3', tq[5][1][:120])])
+# Line RG-KB item 7d, rows db.kb7d.* (review B-F3, B-F2/A-F1; 2026-11-30): a MIXED batch whose second q1 repeats the first
+# q1's id with letters past the first's end (pf1: q1 of 30 letters, then q1 of 80; 90 and 240 nucleotides; for blastn and
+# tblastx 100 and 400), and its in-first converse (pf1r: q1 of 80, then q1 of 30). The first record has hits against the
+# database of its own program's slice (the rows' `-subject` is that database's FASTA file), so NCBI writes its report
+# for the first q1 and posts "CSeqVector_CI: cannot locate segment at <pos>" for the repeat (exit 0; blastn under DUST
+# exit 3). rpsblast and rpstblastn use the letters p1 of item 7d's probe inputs (rps_mini).
+P1 = ('MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLH'
+      'SVYVDQWDWERVMGDGERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVGIGGKLSDGHRHDVRAPDYDD'
+      'WAEPGADGLGYTKSLEEALSYAQPQSAYLDPEFRAKG')
+CODON = dict(A='GCT', R='CGT', N='AAT', D='GAT', C='TGT', Q='CAA', E='GAA', G='GGT', H='CAT', I='ATT', L='CTG', K='AAA', M='ATG',
+             F='TTT', P='CCG', S='TCT', T='ACC', W='TGG', Y='TAT', V='GTT')
+
+
+def nt_of(p):
+    return ''.join(CODON[c] for c in p)
+
+
+bpr, bxr = recs('bslice.faa')[0][1], recs('bslice_q.fna')[0][1]
+tnr, txr, bnr = recs('tslice_q.faa')[0][1], recs('xslice.fna')[0][1], recs('nslice.fna')[0][1]
+write('pf1_bp.faa', [('q1 a', bpr[:30]), ('q1 b', bpr[:80])])
+write('pf1_bx.fna', [('q1 a', bxr[:90]), ('q1 b', bxr[:240])])
+write('pf1_tn.faa', [('q1 a', tnr[:30]), ('q1 b', tnr[:80])])
+write('pf1_tx.fna', [('q1 a', txr[1000:1100]), ('q1 b', txr[1000:1400])])
+write('pf1_bn.fna', [('q1 a', bnr[1000:1100]), ('q1 b', bnr[1000:1400])])
+write('pf1r_bn.fna', [('q1 a', bnr[1000:1400]), ('q1 b', bnr[1000:1100])])
+write('pf1r_bx.fna', [('q1 a', bxr[:240]), ('q1 b', bxr[:90])])
+write('pf1_rp.faa', [('q1 a', P1[:30]), ('q1 b', P1[:80])])
+write('pf1_rt.fna', [('q1 a', nt_of(P1[:30])), ('q1 b', nt_of(P1[:80]))])
 print(sorted(os.listdir(out)))

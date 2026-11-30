@@ -695,3 +695,6 @@ tblastx.sub.qlocrev.fx	tblastx	-	-query tests/fasta/outfmt11/arch_tbx_q.fna -sub
 tblastx.sub.qlocrev.fx.plain	tblastx	-	-query tests/fasta/outfmt11/arch_tbx_q.fna -subject tests/fasta/outfmt11/arch_tbx_s.fna -query_loc 10-5 -outfmt x	ncbi	1	-	-
 tblastx.sub.qlocrev.f99	tblastx	-	-query tests/fasta/outfmt11/arch_tbx_q.fna -subject tests/fasta/outfmt11/arch_tbx_s.fna -query_loc 10-5 -outfmt 99 -export_search_strategy {ss}	ncbi	3	-	-
 tblastx.sub.qlocrev.f99.plain	tblastx	-	-query tests/fasta/outfmt11/arch_tbx_q.fna -subject tests/fasta/outfmt11/arch_tbx_s.fna -query_loc 10-5 -outfmt 99	ncbi	255	-	-
+# Cases rpstblastn.db.kb7d.f2.b4.f* (line RG-KB item 7d, review B-F2, 2026-11-30): two query batches (BATCH_SIZE=4) of a q1 of 2 letters and its id again with 50 letters (a repeat past the first's end, no valid context in the first), -parse_deflines: NCBI exits 3 and writes one search request.
+rpstblastn.db.kb7d.f2.b4.f6	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=4	-query tests/fasta/strategy/rps_f2.fna -db rps_mini -parse_deflines -outfmt 6 -export_search_strategy {ss}	ncbi	3	-	-
+rpstblastn.db.kb7d.f2.b4.f0	rpstblastn	BLASTDB={rps:rps_mini},BATCH_SIZE=4	-query tests/fasta/strategy/rps_f2.fna -db rps_mini -parse_deflines -outfmt 0 -export_search_strategy {ss}	ncbi	3	-	-

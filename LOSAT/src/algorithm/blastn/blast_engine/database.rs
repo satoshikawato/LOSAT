@@ -2472,14 +2472,19 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// of the batches before that the run recorded, `BlastnDatabase::before_batch`, and of the
 /// calls before, `shared::TaxdbRun::unrecorded_calls`; the stream's batch is recorded after this
 /// walk of its loads, `BlastnDatabase::note_written`). The records are made on `pool`
-/// (`x_reported_records`).
+/// (`x_reported_records`). `writers`: the reports as line RG item X7 sorts them
+/// (`shared::ShownHolders`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reported_subjects(
     database: &BlastnDatabase,
     titles: &DatabaseTitles,
     hit_lists: &mut [Option<BlastnHitList>],
     letters: bool,
-    (shown, format): (ParsedShown, shared::PrefetchFormat),
+    (shown, format, writers): (
+        ParsedShown,
+        shared::PrefetchFormat,
+        &crate::report::query_bioseq::FoundWriters<'_>,
+    ),
     (after, pairwise): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
@@ -2537,32 +2542,35 @@ pub(super) fn reported_subjects(
     // The stream's batch is noted after this walk of its loads, which tells their order; the
     // walk's `m_Ids` goes with the note.
     database.note_written(titles, hit_lists, walk, (gapped, format));
-    let seen_all: std::collections::HashSet<u32> = if seen.any() {
-        ordinals
-            .iter()
-            .copied()
-            .filter(|&ordinal| {
-                seen.hides_ordinal(
-                    hit_lists
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(query, hit_list)| {
-                            hit_list
-                                .as_ref()?
-                                .hsplist_array
-                                .iter()
-                                .any(|hsp_list| {
-                                    !hsp_list.hsps.is_empty() && hsp_list.oid == ordinal
-                                })
-                                .then_some(query)
-                        }),
-                    ordinal,
-                )
-            })
-            .collect()
-    } else {
-        std::collections::HashSet::new()
-    };
+    // How the scopes of the queries that report each subject find a query for it (by ordinal id;
+    // `SeenFrom::scope_finds`).
+    let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
+        if seen.any() {
+            ordinals
+                .iter()
+                .map(|&ordinal| {
+                    let finds = seen.scope_finds(
+                        hit_lists
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(query, hit_list)| {
+                                hit_list
+                                    .as_ref()?
+                                    .hsplist_array
+                                    .iter()
+                                    .any(|hsp_list| {
+                                        !hsp_list.hsps.is_empty() && hsp_list.oid == ordinal
+                                    })
+                                    .then_some(query)
+                            }),
+                        ordinal,
+                    );
+                    (ordinal, finds)
+                })
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
     let rank = |ordinal: u32| -> u32 {
         ordinals
             .binary_search(&ordinal)
@@ -2583,12 +2591,16 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
     let holders = shared::ShownHolders::new(
         db,
-        crate::blastinput::app::Program::Blastn,
+        (crate::blastinput::app::Program::Blastn, Some(writers)),
         database.program,
+        lookups,
     );
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
@@ -2611,18 +2623,18 @@ pub(super) fn reported_subjects(
             ReportedHeader::Parsed(subject) => {
                 let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
                 let shown = reads.shown(shown, ordinal);
+                let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let shown_bioseq = holders.shown(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    0,
-                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    (shown.holder_tables, finds),
                     seen,
                 )?;
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, finds.every),
                 );
                 shared::check_reported_parsed(
                     db,
@@ -2631,8 +2643,11 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
-                    written.seen_by_scope(seen_all.contains(&ordinal)),
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
+                    written.seen_by_scope(finds.every),
                     database.program,
                 )?;
                 (

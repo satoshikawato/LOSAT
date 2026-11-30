@@ -1,5 +1,6 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
-// thread workers (thread-worker.ts) and the keeper of their shared memory (memory-keeper.ts).
+// thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
+// the module loader (module-loader.ts).
 // Every message of the Engine worker carries the runtime generation it belongs to; the main
 // thread drops messages of an older one.
 import type { RecordKey, ShownIds } from '../../domain/dataset.js';
@@ -14,17 +15,35 @@ import type { ReactorAsset } from '../reactor/assets.js';
 export type RuntimePath = 'serial' | 'threaded';
 
 /**
- * A module for the worker: compiled once by the main thread and posted, or, where a
- * browser cannot post a compiled module, fetched and compiled by the worker.
+ * A module for the worker: compiled once by the module loader (module-loader.ts) and posted, or,
+ * where a browser cannot post a compiled module, fetched and compiled by the worker.
  */
 export type ModuleSource =
   | { readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly asset: ReactorAsset };
 
+/** What the Gateway asks a module loader (module-loader-worker.ts): one module. */
+export interface LoaderCommand {
+  readonly asset: ReactorAsset;
+}
+
+/**
+ * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
+ * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ */
+export type LoaderAnswer =
+  | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
+  | { readonly type: 'checked' }
+  | { readonly type: 'failed'; readonly name: string; readonly message: string };
+
 export interface EngineInit {
   readonly type: 'init';
   readonly generation: number;
-  readonly modules: { readonly serial: ModuleSource; readonly threads: ModuleSource };
+  /**
+   * The serial module: a generation starts on it alone. The threaded module comes with `threads` (WorkerThreads) before the
+   * first search or preparation of more than one thread (gateway.ts, giveThreads; line NP WW4k).
+   */
+  readonly serial: ModuleSource;
   /** Engine build names for the run records. */
   readonly builds: { readonly serial: string; readonly threads: string };
   /**
@@ -38,6 +57,17 @@ export interface EngineInit {
    * where the page cannot share memory with a worker: no threaded instance starts then.
    */
   readonly use?: SharedArrayBuffer;
+}
+
+/**
+ * The threaded module, posted to a generation once, before its first search or preparation of more than one thread (the
+ * runtime's threaded instance starts then: runtime.ts, `load`). The worker takes it when it arrives, before any command
+ * posted after it takes its turn.
+ */
+export interface WorkerThreads {
+  readonly type: 'threads';
+  readonly generation: number;
+  readonly module: ModuleSource;
 }
 
 export interface WorkerInput {
@@ -80,6 +110,8 @@ export interface WorkerRun {
   readonly subject?: WorkerInput;
   /** The files of the run's working directory (EngineRunRequest.files); Files are shared, not copied. */
   readonly files?: readonly DirectoryFile[];
+  /** The `BLASTDB` of the run's command line (EngineRunRequest.blastdb). */
+  readonly blastdb?: string;
   readonly windowMasker?: WorkerCounts;
   /**
    * The registry file of `-conffile` (EngineRunRequest.conffile): registered before the argv is
@@ -158,7 +190,7 @@ export type WorkerTestCommand =
   | { readonly type: 'test-end'; readonly id: number; readonly writer: number }
   | { readonly type: 'test-post'; readonly id: number; readonly writer: number; readonly message: unknown };
 
-export type EngineCommand = EngineInit | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
+export type EngineCommand = EngineInit | WorkerThreads | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
 
 export interface MemoryRecord {
   /** Linear memory of the instance before and after the search, in bytes. */

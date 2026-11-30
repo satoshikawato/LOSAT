@@ -268,7 +268,7 @@ fn ncbi_frame_matches_get_frame_formula() {
 fn hides_ordinal_requires_every_reporting_query() {
     let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
     let mut seen = QueryBioseqs::default();
-    assert!(!seen.hides_ordinal([0], 3));
+    assert!(!seen.scope_finds([0], 3).every);
     seen.note(
         0,
         3,
@@ -279,9 +279,9 @@ fn hides_ordinal_requires_every_reporting_query() {
         true,
     )
     .unwrap();
-    assert!(seen.hides_ordinal([0], 3));
-    assert!(!seen.hides_ordinal([0, 1], 3));
-    assert!(!seen.hides_ordinal(std::iter::empty(), 3));
+    assert!(seen.scope_finds([0], 3).every);
+    assert!(!seen.scope_finds([0, 1], 3).every);
+    assert!(!seen.scope_finds(std::iter::empty(), 3).every);
     assert!(seen.numbered_from(0).hides_ordinal([0], 3));
     assert!(!seen.numbered_from(1).hides_ordinal([0], 3));
 }
@@ -627,6 +627,194 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     assert!(!batch.spells(&subject("lcl|QUERY_2")));
     assert!(kept.spells(&subject("lcl|Query_4")));
     assert!(!kept.spells(&subject("lcl|query_4")));
+}
+
+/// A sequence that a batch's scope finds by a generated id (`note_generated_find`): the scope
+/// answers its id with the query in that batch (`hides_ordinal` with the other kind's notes, one
+/// predicate), no Bioseq is kept for it (`of`), and the holders see it (`finds`,
+/// `scope_finds`; line DBID hr-2a, review 2 of phase B, H1: `BATCH_SIZE=1 blastp -db
+/// "pQg4 zQg4" -query gq_hq.faa`, rows `db.hr2.*.gmi.*`).
+#[test]
+fn a_generated_id_find_is_noted_for_the_holders() {
+    use crate::blastinput::query_batch::{GeneratedQueries, QueryScope};
+    let make = || QueryScope::of_generated_ids(["Query_2"]);
+    let batch = GeneratedQueries::new(&make, None);
+    let mut seen = QueryBioseqs::default();
+    assert!(seen.is_empty());
+    assert!(!note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (0, 4),
+        &batch
+    ));
+    assert!(seen.is_empty());
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_2"),
+        (1, 3),
+        &batch
+    ));
+    assert!(!seen.is_empty());
+    assert!(seen.of(1, 3).is_none());
+    assert!(seen.scope_finds([1], 3).every);
+    // Query 0 (another batch, whose scope does not hold `Query_2`) reports it too: partial.
+    assert!(!seen.scope_finds([0, 1], 3).every);
+    // The holders ask the call's reporting queries (`scope_finds`): query 1's scope finds it by a
+    // generated id, query 0's does not; a call whose reporting queries do not include query 1
+    // sees no find (review 3 of phase B, M1: per call, not of the run).
+    let partial = ScopeFinds {
+        every: false,
+        generated: true,
+    };
+    assert_eq!(seen.scope_finds([0, 1], 3), partial);
+    assert_eq!(seen.scope_finds([0], 3), ScopeFinds::default());
+    assert_eq!(seen.scope_finds([0, 1], 4), ScopeFinds::default());
+    let every = ScopeFinds {
+        every: true,
+        generated: true,
+    };
+    assert_eq!(seen.scope_finds([1], 3), every);
+    assert!(seen.finds(3));
+    assert!(seen.numbered_from(0).any());
+    assert!(seen.numbered_from(0).hides_ordinal([1], 3));
+    assert!(seen.numbered_from(1).hides_ordinal([0], 3));
+    assert_eq!(seen.numbered_from(1).scope_finds([0], 3), every);
+    assert_eq!(seen.numbered_from(1).scope_finds([0, 1], 3), partial);
+    assert_eq!(seen.numbered_from(0).scope_finds([0, 1], 3), partial);
+    assert_eq!(
+        SeenFrom::default().scope_finds([0], 3),
+        ScopeFinds::default()
+    );
+    // A `-parse_deflines` note of query 0 and the generated one of query 1: every reporting query's
+    // scope finds a query for the sequence.
+    let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
+    seen.note(
+        0,
+        3,
+        &keys("pdb|1AB1|A"),
+        0..1,
+        0..1,
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    assert!(seen.scope_finds([0, 1], 3).every);
+}
+
+/// A database record of the lines `lines` (ids in FASTA form, title, taxid).
+fn db_record(lines: &[(&str, &str, Option<i32>)]) -> ParsedSubject {
+    let deflines = lines
+        .iter()
+        .map(|&(ids, title, taxid)| crate::seqid::BlastDefline {
+            title: Some(title.as_bytes().to_vec()),
+            ids: believed(ids).ids,
+            taxid,
+            ..Default::default()
+        })
+        .collect();
+    ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines,
+        utf8: false,
+    })
+    .unwrap()
+}
+
+// Line DBID hr-2a, review 3 of phase B, M1: the holder's record (`zQgn4`'s `lcl|hx7 ^A
+// lcl|Query_2`, read by its second line) in the place of the subject's own (`pQgn4`'s
+// `lcl|Query_2`), for a subject that one reporting query's scope finds by a generated id and
+// another's does not: written where every report writes the two alike (rows
+// `db.hr2.{bn,mb,bp}.gmi3.*`), refused where one writes a value that differs
+// (`db.hr2.bp.gmi3.b1.6.reject`).
+#[test]
+fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastn,
+        )
+        .expect("a field list")
+    };
+    let own = db_record(&[("lcl|Query_2", "sx subject named Query_2", None)]);
+    let holder = |second: &str, taxid| {
+        let record = db_record(&[
+            ("lcl|hx7", "hx holder own line", taxid),
+            (second, "hx line holding Query_2", taxid),
+        ]);
+        ParsedSubject::shown_by(&record, 1, own.alignment_id()).unwrap()
+    };
+    let held = holder("lcl|Query_2", None);
+    let apart = FoundMatch::default();
+    let alike = FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let effect = |program, writer, held: &ParsedSubject, found| {
+        FoundWriters {
+            program,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+        }
+        .held_effect((&own, held), (program == Program::Blastp, false), found)
+    };
+    // BLASTN's default fields read the id alone (`gn3.mi2.b1.7`, `.mb.6`); BLASTP's read the
+    // letters (`g3.mi2.b1.6`).
+    assert_eq!(
+        effect(Program::Blastn, FoundWriter::Table(None), &held, apart),
+        None
+    );
+    assert_eq!(
+        effect(Program::Blastp, FoundWriter::Table(None), &held, apart),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(
+        effect(Program::Blastp, FoundWriter::Table(None), &held, alike),
+        None
+    );
+    let ids = spec("6 qseqid sseqid evalue bitscore");
+    for program in [Program::Blastn, Program::Blastp] {
+        assert_eq!(
+            effect(program, FoundWriter::Table(Some(&ids)), &held, apart),
+            None
+        );
+    }
+    // The length, the names and titles, the pairwise and structured reports.
+    let slen = spec("6 qseqid sseqid slen");
+    fn table(fields: &crate::report::tabular::TabularSpec) -> FoundWriter<'_> {
+        FoundWriter::Table(Some(fields))
+    }
+    assert_eq!(
+        effect(Program::Blastn, table(&slen), &held, apart),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(effect(Program::Blastn, table(&slen), &held, alike), None);
+    let names = [spec("6 qseqid stitle"), spec("6 qseqid sallseqid")];
+    for fields in &names {
+        assert!(effect(Program::Blastn, table(fields), &held, alike).is_some());
+    }
+    for writer in [FoundWriter::Pairwise, FoundWriter::Structured] {
+        assert!(effect(Program::Blastn, writer, &held, alike).is_some());
+    }
+    assert_eq!(
+        effect(Program::Blastn, FoundWriter::Annots, &held, apart),
+        None
+    );
+    // A GI of the holder's line, and a taxid of its lines, where a table prints them.
+    let gi = holder("gi|77|lcl|Query_2", None);
+    let sgi = spec("6 qseqid sgi");
+    assert!(effect(Program::Blastn, table(&sgi), &gi, alike).is_some());
+    assert_eq!(effect(Program::Blastn, table(&sgi), &held, alike), None);
+    // `sallgi` lists the GI of each of the holder's two lines (`0;0`), the subject's one (`0`).
+    let sallgi = spec("6 qseqid sallgi");
+    assert!(effect(Program::Blastn, table(&sallgi), &held, alike).is_some());
+    let taxid = holder("lcl|Query_2", Some(9606));
+    let staxid = spec("6 qseqid staxid");
+    assert!(effect(Program::Blastn, table(&staxid), &taxid, alike).is_some());
+    assert_eq!(effect(Program::Blastn, table(&staxid), &held, alike), None);
+    assert_eq!(effect(Program::Blastn, table(&ids), &taxid, alike), None);
 }
 
 /// `compare_found`: a query record has the database sequence's length where it is as long, and

@@ -365,6 +365,12 @@ and ambiguity codes come from a seeded generator):
   `tblastn -subject tslice.fna` prints 36 (D1: a database answers 3 as the shortest subject length, a FASTA
   set its real shortest; the extra row is BDT62092.1 against `m_plus`, E value 0.11).
 - `tslice_q_lc.faa`: LvMJNV BDT62095.1 with residues 41-100 and 191-230 in lower case.
+- `tbnunr/tslice_cut` (rows `db.tbnunr.*`, line RG series D, item tbn-unr-fold): copies of `tslice.nhr` and
+  `tslice.nin` with the first half of `tslice.nsq` (4,322 of 8,644 bytes), so that the index names bytes past the
+  last 4 KiB page of the cut file: LOSAT refuses the database at the first query batch with a valid context, after
+  the reports of the batches before; NCBI BLAST+ 2.17.0 searches it (exit status 0). `tbnunr/xq.faa`: `xx all X`
+  (32 `X`, no valid context: a batch that does not read the database) and BDT61857.1 of `tslice_q.faa`, two query
+  batches under `BATCH_SIZE=1`.
 - `tslice_nohit.faa`: a random protein of 40 residues with no hit in `tslice` or `tgc4`;
   `tslice_nohit_masked.faa`: a 72-residue glycine/serine sequence that SEG masks completely (NCBI warns that it
   cannot calculate Karlin-Altschul parameters).
@@ -1032,7 +1038,8 @@ query batches). NCBI orders tied hits by the later ordinal id first: r1 of c, r6
 5 and 13 to 16 show in one hit (r3 of b and a too), as LOSAT does; `-num_descriptions`, `-num_alignments` and
 psiblast's cut to `-max_target_seqs` count them as one subject, the tabular `qcovs` and `qcovus` take the group's
 coverage. `ids/pjoin_x` and `ids/njoin_x` hold the definition lines of r1 and r3 with other letters (no copies,
-refused; aliases `ids/pjoin_ax.pal`, `ids/njoin_ax.nal`); `ids/njoin_ta` and `ids/njoin_tb` (alias `ids/njoin_tab.nal`)
+refused until line DBID hr-2, which writes the holder that the lookup gives first as NCBI does: rows
+`db.id.join.*.letters.*`; aliases `ids/pjoin_ax.pal`, `ids/njoin_ax.nal`); `ids/njoin_ta` and `ids/njoin_tb` (alias `ids/njoin_tab.nal`)
 hold r10 with taxid 9606 and a second definition line `lcl|loc10`, which the outfmt 0 heading under `-taxids 9606
 -no_taxid_expansion` hides where each copy has one HSP.
 
@@ -3092,7 +3099,7 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   negative-pair gaps (`q_neg_gap*`, `q_first`), valid letters only in a gap (`q_gapvalid`),
   unsearchable batch (`q_alln310`), and split duplicate-id batches (`q_dup300`, `q_dup_lc_both`,
   `q_dup_lc_first`, `q_dup_alln`).
-- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qs,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{txbm0,txoe}.6`, `db.hr2.bx.{L1e.*,qsh.reject}`,
+- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{qs,txbm0,txoe}.6`, `db.hr2.*.qs.*`, `db.hr2.bx.{L1e.*,qsh.reject}`,
   line DBID hr-2): `pP4` and `zpApP4` are `-blastdb_version 4` copies of `multidb/pP` and `multidb/zpApP` (the prefetch's bulk
   pass gives `zpApP`'s `ref|XP_000050.1| ^A ref|NP_100001.1|` for `pP`'s `ref|NP_100001.1|`), `pPt4` and `zpApPt4` the
   same with tax ids (`-taxid 100001`; `-taxid_map` XP_000050.1 100002, NP_100001.1 100003), `u8/` the copies whose
@@ -3100,10 +3107,42 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   list of both ids, `pq_self.faa` and `pq_self_xp.faa` the query `multidb/pq_2.faa` whose `-parse_deflines` id is the
   subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
   (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
-  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`; `gnnF` (`gnl|TDB|TAG1`) and
-  `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID pfoff-4's fixtures) with
-  `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give TBLASTX's second query batch a
-  holder that only the first reported.
+  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`; `spP` (from `spP.fa`:
+  `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 150, which the prefetch's bulk pass gives for `pP`'s
+  `ref|NP_100001.1|`) with `nq_12x.fna` (two proteins back-translated) gives BLASTX's holder shorter than the subject's
+  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `la_pq_r1.faa` (two
+  proteins, the first with the `-parse_deflines` id `ref|NP_100001.1|`, with `spP pP`), `la_nq_r1.fna` and
+  `la_nq_r2.fna` (seven queries: letters 0-150 of `multidb/slnH`'s holder, then letters 120-400 of `multidb/nP`'s
+  `ref|NM_100001.1|` on either strand with a deletion, an insertion or both; the first or the second has the id
+  `ref|NM_100001.1|`; with `multidb/nP multidb/slnH`) and `la_tq_r2.faa` (the frame 1 translations of `la_nq_r2.fna`, `*` as `X`) give a held subject whose Seq-align id a query of the batch has (rows `db.hr2.*.qs.*` and
+  `db.hr2.bp.zpA.qs.6`, probe L-a of line DBID hr-2a: NCBI writes the query's record). `aHg` (from `aHg.fa`:
+  `gi|7003|ref|XP_700013.1| ^A ref|NP_100001.1|`, `aH3` (`ref|XP_700003.1| ^A ref|NP_100001.1|`) and `aH2`
+  (`ref|XP_700001.1| ^A ref|NP_100001.1|`) hold `multidb/pP`'s `ref|NP_100001.1|` on their second line and sort before it,
+  so its lookup gives them first: `aHg` and `aH3` are `pP`'s letters with 30 more, `aH2` other letters; `llnH2`
+  (`ref|XM_700001.1| ^A ref|NM_100001.1|`, the letters of `multidb/slnH`) holds `multidb/nP`'s `ref|NM_100001.1|`;
+  `nqh_2.fna` is `aH2`'s letters and `multidb/pq_2.faa` back-translated, `nq_LG.fna` five queries on `nP` and `llnH2`'s letters. They give a
+  holder that the lookup gives first and that `m_Ids` already holds for the subject's id (rows `db.hr2.*.aH*.*`,
+  `db.hr2.mb.lnH2.b1.6`, `db.hr2.ps.aHg.6`; review hr2br of line DBID hr-2a, H1: NCBI writes the holder's line that holds
+  the id). Rows `db.hr2.{bp,ps,bn}.gmi.*`
+  (line DBID hr-2a, review 2 of phase B, H1; `makeblastdb -parse_seqids -blastdb_version 4`): `pQg4` holds `lcl|Query_2`
+  (S, 140 letters) and `lcl|sq0`, `zQg4` the holder `lcl|hq7 ^A lcl|Query_2` (150 other letters); `gq_hq.faa` is two
+  queries read without `-parse_deflines`, the holder's letters (`Query_1`, whose report loads `zQg4` by `lcl|hq7`) and
+  S's (`Query_2`, whose batch's scope finds `pQg4`'s `lcl|Query_2` as its generated id); `pQgn4`, `zQgn4` and
+  `gq_hqx.fna` are the same for nucleotides (S and the holder back-translated, 420 and 450 bases; `pQgn4`'s
+  `lcl|sx0` 420 random bases). Rows `db.hr2.{bn,mb,bp}.gmi3.*` (review 3 of phase B, M1): `gq3_hq.faa` and `gq3_hqx.fna`
+  add a third query of S's letters (`Query_3`, whose batch's scope does not find `lcl|Query_2`, so NCBI writes the
+  holder's line that holds it there). Row `db.hr2.ps.d5.lk.S.i2.pssm` (review 3 of phase B, L1): `d5_qS.faa` is a query
+  read without `-parse_deflines` that reports `multidb/pP`'s `ref|NP_100001.1|`, whose own lookup gives `aH2` first; the
+  round's ASCII PSSM is made from `aH2`'s letters, as NCBI's. Rows `db.hr2.*.glk.*` (M1) list `zQg4` (`zQgn4`) first, so
+  that the lookup of `lcl|Query_2` gives the holder first. Rows `db.hr2.{bp,mb,tx,tn}.lk.*` (M1): `la_pq_SX.faa` is a query with the id `ref|NP_100001.1|`
+  and a query `qx`, `la_nq_S.fna` a nucleotide query and `la_tq_S.faa` a protein query with the id `ref|NM_100001.1|`,
+  searched with `aH2` or `llnH2` first, whose lookup gives the holder first (review hr2br's `qSX.faa`, `nS.fna`, `tS.faa`).
+  `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
+  pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
+  TBLASTX's second query batch a holder that only the first reported.
+- `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
+  query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
+  no taxonomy database; `pcnc/README.md` says how they were built.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

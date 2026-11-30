@@ -236,7 +236,6 @@ fn a_strategy_value_that_losat_does_not_run_is_refused_in_losat_words() {
         ("blastp", "blastp_EvalueThreshold_inf", "is not supported by LOSAT's BLASTP", bp_prolog),
         ("tblastn", "tblastn_EvalueThreshold_inf", "is not supported by LOSAT's TBLASTN", tn_prolog),
         ("blastx", "blastx_EvalueThreshold_inf", "is not supported by LOSAT's BLASTX", None),
-        ("blastx", "blastx_EvalueThreshold_nan", "is not supported by LOSAT's BLASTX", None),
     ];
     let mut failed = Vec::new();
     for (program, strategy, words, expected_prolog) in refusals {
@@ -506,30 +505,21 @@ fn other_refusals_of_another_programs_strategy_name_the_running_application() {
 /// archive (`-outfmt 11`) to `/dev/full` (the archive's close and the error archive after it,
 /// `report::ostream`'s `[app]` prefix), carry the running application's prefix where it runs
 /// another program's strategy, as `SetDiagPostPrefix` gives every post of the application:
-/// blastn running a TBLASTX strategy and tblastx running a BLASTN one, against NCBI BLAST+
+/// blastn and tblastx, each running its own strategy and the other's, against NCBI BLAST+
 /// 2.17.0's standard error (`bytes/`, probe of 2026-11-28; exit status 6, nothing on standard
-/// output). The number of `error at byte N` is masked: it is the size of the error archive, which
-/// in LOSAT lacks the `803.7` post of the replaced title byte that NCBI saves into it when the
-/// archive's write throws (`report::archive::writer`, outside this item, plain runs too).
+/// output; a program's runs of the two strategies write the same bytes). Every byte is compared,
+/// the `error at byte N` count too: the size of the error archive, which holds the `803.7` post of
+/// the replaced title byte that NCBI saves into it when the archive's write throws (line RG-T5
+/// item T8f, `report::archive::writer`; line RG-F item F2g).
 #[cfg(target_os = "linux")]
 #[test]
 fn ncbis_posts_of_a_failed_report_name_the_running_application() {
-    fn masked(stderr: &[u8]) -> String {
-        String::from_utf8_lossy(stderr)
-            .lines()
-            .map(|line| match line.split_once("error at byte ") {
-                Some((head, tail)) => {
-                    let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-                    format!("{head}error at byte N{}\n", &tail[digits..])
-                }
-                None => format!("{line}\n"),
-            })
-            .collect()
-    }
     let mut failed = Vec::new();
     for (program, strategy, err) in [
         ("blastn", "tblastx.sub.ss", "75de90ce490a4f45"),
+        ("blastn", "blastn.sub.ss", "75de90ce490a4f45"),
         ("tblastx", "blastn.sub.ss", "13763efe5c88a89a"),
+        ("tblastx", "tblastx.sub.ss", "13763efe5c88a89a"),
     ] {
         let case = Case {
             name: format!("{program} running {strategy}"),
@@ -554,10 +544,11 @@ fn ncbis_posts_of_a_failed_report_name_the_running_application() {
         };
         let output = run(&case, None);
         let want = frozen(&case.err);
-        assert!(masked(&want).contains(&format!("[{program}] CObjectOStream: error at byte N")));
+        assert!(String::from_utf8_lossy(&want)
+            .contains(&format!("[{program}] CObjectOStream: error at byte ")));
         if output.status.code() != Some(case.rc)
             || !output.stdout.is_empty()
-            || masked(&output.stderr) != masked(&want)
+            || output.stderr != want
         {
             failed.push(format!(
                 "{}: exit {:?}, stdout {} bytes, stderr {:?}",

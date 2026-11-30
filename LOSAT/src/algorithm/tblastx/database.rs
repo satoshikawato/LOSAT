@@ -1186,7 +1186,8 @@ fn written_letters(
 /// the pairwise reports read the subjects, for the one answer of what the reports load,
 /// `hit_loads`, after the loads `before`, `batch_loads_before`, with the hits' engine
 /// `identities`, `hit_identities`; `base`: the call's first query in the run, `queries` its
-/// number of queries).
+/// number of queries; `writers`: the reports as line RG item X7 sorts them,
+/// `shared::ShownHolders`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1197,7 +1198,11 @@ pub(crate) fn reported_subjects(
         &ReportedLengths,
         Option<&XDbStream<'_>>,
     ),
-    (shown, format): (ParsedShown, shared::PrefetchFormat),
+    (shown, format, writers): (
+        ParsedShown,
+        shared::PrefetchFormat,
+        &crate::report::query_bioseq::FoundWriters<'_>,
+    ),
     (after, pairwise): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
@@ -1224,23 +1229,26 @@ pub(crate) fn reported_subjects(
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     let after = (after, pairwise, before, base);
     let loads = hit_loads(ordered, &prefetch, after, titles, identities);
-    let seen_all: std::collections::HashSet<u32> = if seen.any() {
-        ordinals
-            .iter()
-            .copied()
-            .filter(|&ordinal| {
-                seen.hides_ordinal(
-                    ordered
-                        .iter()
-                        .filter(|hsp| hsp.hit.s_idx == ordinal)
-                        .map(|hsp| hsp.hit.q_idx as usize),
-                    ordinal,
-                )
-            })
-            .collect()
-    } else {
-        std::collections::HashSet::new()
-    };
+    // How the scopes of the queries that report each subject find a query for it (by ordinal id;
+    // `SeenFrom::scope_finds`).
+    let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
+        if seen.any() {
+            ordinals
+                .iter()
+                .map(|&ordinal| {
+                    let finds = seen.scope_finds(
+                        ordered
+                            .iter()
+                            .filter(|hsp| hsp.hit.s_idx == ordinal)
+                            .map(|hsp| hsp.hit.q_idx as usize),
+                        ordinal,
+                    );
+                    (ordinal, finds)
+                })
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
     for hsp in ordered.iter_mut() {
         let rank = ordinals
             .binary_search(&hsp.hit.s_idx)
@@ -1253,10 +1261,13 @@ pub(crate) fn reported_subjects(
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     let holders = shared::ShownHolders::new(
         &database.db,
-        crate::blastinput::app::Program::Tblastx,
+        (crate::blastinput::app::Program::Tblastx, Some(writers)),
         database.program,
+        lookups,
     );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
@@ -1286,18 +1297,18 @@ pub(crate) fn reported_subjects(
                 // Whether `taxdb.bti` is on the search path, looked up at the first sequence
                 // with parsed Seq-ids that outfmt 0 shows (once for the run, `taxdb_found`).
                 let taxdb = shown.pairwise && database.taxdb_found();
+                let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let shown_bioseq = holders.shown(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    0,
-                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    (shown.holder_tables, finds),
                     seen,
                 )?;
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
                 shared::check_reported_parsed(
@@ -1307,8 +1318,11 @@ pub(crate) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
-                    written.seen_by_scope(seen_all.contains(&ordinal)),
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
+                    written.seen_by_scope(finds.every),
                     database.program,
                 )?;
                 if parsed.is_empty() {

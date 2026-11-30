@@ -3,6 +3,15 @@ use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
 use crate::cli::NativeError;
 
+/// No report as line RG item X7 sorts them (`reported_subjects`' `writers`).
+fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
+    crate::report::query_bioseq::FoundWriters {
+        program: crate::blastinput::app::Program::Blastn,
+        writers: Vec::new(),
+        search_reads: crate::report::query_bioseq::SearchReads::None,
+    }
+}
+
 fn fixture(name: &str) -> String {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/seqdb/db")
@@ -1029,7 +1038,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &titles,
         &mut hit_lists,
         true,
-        (ParsedShown::default(), prefetch_format(&[])),
+        (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
         (crate::report::db_subject::FormatThrow::Unread, None),
         &placements,
         &[],
@@ -1088,7 +1097,7 @@ fn reported_subjects_are_renamed_to_ranks_with_their_stored_records() {
         &titles,
         &mut hit_lists,
         false,
-        (ParsedShown::default(), prefetch_format(&[])),
+        (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
         (crate::report::db_subject::FormatThrow::Unread, None),
         &placements,
         &[],
@@ -1130,7 +1139,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         &titles,
         &mut clean,
         false,
-        (ParsedShown::default(), prefetch_format(&[])),
+        (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
         (crate::report::db_subject::FormatThrow::Unread, None),
         &placements,
         &[],
@@ -1148,7 +1157,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         &titles,
         &mut bad,
         false,
-        (ParsedShown::default(), prefetch_format(&[])),
+        (ParsedShown::default(), prefetch_format(&[]), &no_writers()),
         (crate::report::db_subject::FormatThrow::Unread, None),
         &placements,
         &[],

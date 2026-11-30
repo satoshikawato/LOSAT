@@ -21,6 +21,7 @@ import type { DatabaseResult, DatabaseSearch } from './harness/engine';
 import { buildHarness } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, REPOSITORY, startHarnessServer, type HarnessServer } from './support/harness-server';
+import { watched } from './support/harness-watch';
 import { test } from './support/test';
 
 test.skip(ENGINE === undefined, NO_ENGINE_REASON);
@@ -98,7 +99,7 @@ test('-db searches read the database in place and write NCBI frozen outfmt 6, on
     ...[1, 4].flatMap((threads) => rows.map((row) => searchOf(row, threads))),
     ...[...again, ...again].map((row) => searchOf(row, 1)),
   ];
-  const results: DatabaseResult[] = await page.evaluate((searches) => window.losatHarness!.engine.databaseSearches(searches), list);
+  const results: DatabaseResult[] = await watched(page, (searches) => window.losatHarness!.engine.databaseSearches(searches), list, { total: list.length });
   for (const [i, result] of results.entries()) {
     const label = `${browserName} ${result.id} n=${result.threads}`;
     expect.soft(result.error, label).toBeUndefined();
@@ -131,7 +132,7 @@ test("-db searches read the user's picked Files from the disk, in the Engine wor
   // Each name once: the harness finds a picked File by its name.
   expect(new Set(files.map((path) => path.slice(path.lastIndexOf('/') + 1))).size).toBe(files.length);
   await pick(page, files.map((path) => join(LOSAT, path)));
-  const results: DatabaseResult[] = await page.evaluate((searches) => window.losatHarness!.engine.databaseSearches(searches, '#db-pick'), list);
+  const results: DatabaseResult[] = await watched(page, (searches) => window.losatHarness!.engine.databaseSearches(searches, '#db-pick'), list, { total: list.length });
   for (const [i, result] of results.entries()) {
     const label = `${browserName} picked ${result.id} n=${result.threads}`;
     expect.soft(result.error, label).toBeUndefined();
@@ -149,7 +150,7 @@ test('a database file changed after its pick fails the run as a file that cannot
   const copy = mkdtempSync(join(tmpdir(), 'losat-e2e-pick-'));
   const sequences = join(copy, `${row.db}.psq`);
   const run = async () => {
-    const [result] = await page.evaluate((searches) => window.losatHarness!.engine.databaseSearches(searches, '#db-pick'), [search]);
+    const [result] = await watched(page, (searches) => window.losatHarness!.engine.databaseSearches(searches, '#db-pick'), [search]);
     return result!;
   };
   try {

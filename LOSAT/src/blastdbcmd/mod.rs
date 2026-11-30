@@ -283,7 +283,7 @@ fn open_database(
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u32)>) {
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u64)>) {
     let (total, longest) = exact.unwrap_or((db.printed_total_length(), db.max_length()));
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
@@ -303,8 +303,10 @@ fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u32)>) {
     out.insertion(b"Date: ");
     out.insertion(db.date().as_bytes());
     out.insertion(b"\tLongest sequence: ");
-    // `GetMaxLength` is NCBI's `int` of the index files' longest length (of the scan's).
-    out.insertion(int_with_commas(longest as i32).as_bytes());
+    // `GetMaxLength` is NCBI's `int` of the index files' longest length (0 for one of 2^31 or
+    // more, `SeqDb::max_length`), or of the scan's, which a nucleotide of 2^31 bases or more
+    // passes (approved exception 40): its digits as NCBI's `IntToString` prints them.
+    out.insertion(with_commas(longest).as_bytes());
     out.insertion(b" ");
     out.insertion(letters);
     out.endl();

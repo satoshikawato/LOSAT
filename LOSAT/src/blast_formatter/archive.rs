@@ -61,8 +61,8 @@ use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::seqalign::{
-    document_pieces, write_document, write_document_posting, AnnotDesc, DatabaseDesc,
-    SeqAlignError, SeqAnnotDocument, SerialFormat,
+    document_pieces, write_document, write_document_posting, write_document_thrown, AnnotDesc,
+    DatabaseDesc, SeqAlignError, SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
@@ -370,7 +370,7 @@ impl<'o> Output<'o> {
     pub(super) fn write_object(
         &mut self,
         diag: &mut Diag,
-        write: impl FnOnce(&mut dyn Write, &mut dyn Write) -> anyhow::Result<()>,
+        write: impl FnOnce(&mut dyn ReportWrite, &mut dyn Write) -> anyhow::Result<()>,
         pieces: impl FnOnce() -> Vec<usize>,
     ) -> anyhow::Result<()> {
         let report = self.report(diag);
@@ -647,12 +647,15 @@ impl<'r, 'o> Run<'r, 'o> {
                 .matrix_name = Some(matrix);
         }
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
-            let database = self.database.as_ref().map(|(name, _)| name.as_slice());
+            let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 search,
                 search_options,
                 algo,
-                database,
+                name,
+                database.map(|database| (database.name.as_slice(), &database.db)),
+                &self.taxdb,
+                self.options.parse_deflines,
                 self.psi_step,
                 &mut self.output,
                 &mut self.buf,
@@ -799,7 +802,7 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
 /// Posts `text` (whole diagnostic lines, none when empty) after the stream's own posts before it
 /// (`Output::drain_posts`); on the command line `Diag` makes the stream's writes before the text
 /// (`cerr`'s tie to standard output, `report::ostream::tie_standard_output`).
-fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     if text.is_empty() {
         return;
     }
@@ -946,13 +949,22 @@ impl Write for SkipWriter<'_> {
 /// (`Spill`): the plain encoder of `format`, then what it holds; a Seq-annot with a string byte
 /// that NCBI's ASN.1 text or binary stream writes as `#` with an error message is written again
 /// through `Traced` (`write_document_posting`, no prefix: blast_formatter sets none), the bytes
-/// already handed on dropped. On another error of the encoder the bytes handed on stay written.
+/// already handed on dropped. Where NCBI's JSON stream throws at a NaN or an infinity (outfmt 12),
+/// the document is written again whole (`write_document_thrown`, whose stack and line need its
+/// bytes from the start): the bytes before the value reach the output behind those handed on,
+/// then the stream's post (`JsonThrow::post`, 802.5, no prefix), and the loop's `catch` of the
+/// `CSerialException` ends the run (`invalid_archive`, exit status 1), as the search programs end
+/// theirs (`report::serial::seqalign::write_query_to`). On another error of the encoder the bytes
+/// handed on stay written.
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
 fn write_streamed(
     format: SerialFormat,
     desc: AnnotDesc<'_>,
     aligns: &[V<'_>],
     buf: &mut Vec<u8>,
-    out: &mut dyn Write,
+    out: &mut dyn ReportWrite,
     diagnostics: &mut dyn Write,
 ) -> anyhow::Result<()> {
     buf.clear();
@@ -1002,6 +1014,22 @@ fn write_streamed(
                 skip: written,
             };
             write_document_posting(format, byte, &document, None, buf, &mut skip, diagnostics)
+        }
+        Err(error @ SerialError::JsonDouble(_)) => {
+            let document = ArchiveDocument {
+                desc,
+                aligns,
+                spill: None,
+            };
+            buf.clear();
+            let Ok(Some(thrown)) = write_document_thrown(format, &document, buf) else {
+                return Err(unwritable(error, format));
+            };
+            out.site(Site::Serial { whole: false })?;
+            out.write_all(buf.get(written..).unwrap_or_default())?;
+            out.ncbi_flush()?;
+            diagnostics.write_all(&thrown.post(None))?;
+            Err(invalid_archive())
         }
         Err(error) => Err(unwritable(error, format)),
     }

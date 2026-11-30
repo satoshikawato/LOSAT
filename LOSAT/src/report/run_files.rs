@@ -2831,7 +2831,8 @@ fn takes_any_length(folder: &[u8]) -> bool {
 
 /// The mount points of `PROCFS_FIXED`'s `s` rows: the file systems mounted in sysfs on every
 /// measured host that refuse a name longer than `NAME_MAX` (`takes_any_length`), directories that
-/// the model knows (`directory_at`).
+/// the model knows (`directory_at`). Read only for a path in `/sys`, so that no other name pays for
+/// the list.
 fn sysfs_mounts() -> impl Iterator<Item = &'static [u8]> {
     PROCFS_FIXED
         .lines()
@@ -2926,7 +2927,7 @@ fn directory_at(directory: &[u8]) -> Directory {
         || ROOT_DIRECTORIES.contains(&directory)
         || NO_FREE_SPACE.contains(&directory)
         || holds_known_file(directory)
-        || sysfs_mounts().any(|point| point == directory)
+        || (within(directory, b"/sys") && sysfs_mounts().any(|point| point == directory))
     {
         Directory::Known
     } else if is_known_file(directory)

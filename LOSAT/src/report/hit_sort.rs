@@ -10,6 +10,8 @@
 //! elements in the same order (as observed with g++ 13), and the comparators keep their side
 //! effects on the hits' HSP orders.
 
+use std::cell::Cell;
+
 use super::pairwise::PairwiseHit;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2910-2988
@@ -69,6 +71,10 @@ pub(crate) struct HspScores {
     pub(crate) query_to: u64,
     pub(crate) query_sort_start: i64,
     pub(crate) subject_from: u64,
+    /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
+    /// (`PairwiseEdge::Unconverted`): `GetAlignmentLength` of it throws, which the sorts that
+    /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything.
+    pub(crate) unconverted: bool,
 }
 
 impl HspScores {
@@ -76,6 +82,12 @@ impl HspScores {
     /// <= to after `GetSeqRange`'s swap of a minus strand, or the `TSeqPos` range of a BLASTN
     /// `-db` HSP whose Seq-align query start is below 0).
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
+        if matches!(hit.edge, super::pairwise::PairwiseEdge::Unconverted) {
+            return Self {
+                unconverted: true,
+                ..Self::of_hit(&hit.hit, hit.seqalign_num_ident)
+            };
+        }
         if let Some(left) = hit.left_of_record() {
             return Self::of_left_of_record(
                 hit.hit.bit_score,
@@ -121,6 +133,7 @@ impl HspScores {
             query_to,
             query_sort_start: i64::from(from.min(to) as i32),
             subject_from: zero_based(subject.0.min(subject.1)),
+            unconverted: false,
         }
     }
 
@@ -164,6 +177,7 @@ impl HspScores {
             query_to: zero_based(query.0.max(query.1)),
             query_sort_start: zero_based(query.0.min(query.1)) as i64,
             subject_from: zero_based(subject.0.min(subject.1)),
+            unconverted: false,
         }
     }
 
@@ -388,6 +402,10 @@ pub(crate) fn query_coverage<'a>(hsps: impl IntoIterator<Item = &'a HspScores>) 
 pub(crate) struct SortedHits {
     pub(crate) hits: Vec<usize>,
     pub(crate) hsps: Vec<Vec<usize>>,
+    /// The first HSP (its hit, its index among the hit's HSPs) whose `GetAlignmentLength` a
+    /// comparator read while the HSP is unconverted (`HspScores::unconverted`): NCBI's sort throws
+    /// that HSP's conversion error there, so the order is then never used.
+    pub(crate) unconverted_read: Option<(usize, usize)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
@@ -411,6 +429,7 @@ pub(crate) fn sort_query_hits(
         return None;
     }
     let translation = tblastx && sort.hits == Some(3);
+    let read = Cell::new(None);
     let mut orders: Vec<Vec<usize>> = hits.iter().map(|hsps| (0..hsps.len()).collect()).collect();
     let mut order: Vec<usize> = (0..hits.len()).collect();
     match sort.hits {
@@ -421,19 +440,31 @@ pub(crate) fn sort_query_hits(
             hit_by_score_descending(hits, &mut orders, a, b)
         }),
         Some(3) => list_sort(&mut order, |&a, &b| {
-            hit_by_percent_identity_descending(hits, &mut orders, a, b, tblastx, translation)
+            hit_by_percent_identity_descending(
+                hits,
+                &mut orders,
+                (a, b),
+                &read,
+                tblastx,
+                translation,
+            )
         }),
         Some(4) => list_sort(&mut order, |&a, &b| {
             hit_by_query_coverage_descending(hits, &orders, a, b)
         }),
         _ => {}
     }
-    for (hsps, hsp_order) in hits.iter().zip(orders.iter_mut()) {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+    // The HSPs of each hit are sorted in the sorted order of the hits.
+    for &hit in &order {
+        let (hsps, hsp_order) = (&hits[hit], &mut orders[hit]);
         match sort.hsps {
             Some(2) => list_sort(hsp_order, |&x, &y| {
                 hsp_by_query_start_ascending(&hsps[x], &hsps[y])
             }),
             Some(3) => list_sort(hsp_order, |&x, &y| {
+                read_length(&read, hits, hit, x);
+                read_length(&read, hits, hit, y);
                 hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
             }),
             Some(1) => list_sort(hsp_order, |&x, &y| {
@@ -448,7 +479,20 @@ pub(crate) fn sort_query_hits(
     Some(SortedHits {
         hits: order,
         hsps: orders,
+        unconverted_read: read.get(),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1272
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4334-4336
+/// Notes that a comparator reads `GetAlignmentLength` of HSP `k` of hit `hit` (the percent
+/// identity sorts: `SortHspByPercentIdentityDescending` reads `info1`'s, then `info2`'s;
+/// `GetSeqAlignSetCalcPercentIdent` every HSP's, in the hit's order): `read` keeps the first read
+/// of an unconverted HSP (`SortedHits::unconverted_read`).
+fn read_length(read: &Cell<Option<(usize, usize)>>, hits: &[Vec<HspScores>], hit: usize, k: usize) {
+    if read.get().is_none() && hits[hit][k].unconverted {
+        read.set(Some((hit, k)));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1597-1622
@@ -486,8 +530,8 @@ fn hit_by_score_descending(
 fn hit_by_percent_identity_descending(
     hits: &[Vec<HspScores>],
     orders: &mut [Vec<usize>],
-    a: usize,
-    b: usize,
+    (a, b): (usize, usize),
+    read: &Cell<Option<(usize, usize)>>,
     tblastx: bool,
     translation: bool,
 ) -> bool {
@@ -495,8 +539,15 @@ fn hit_by_percent_identity_descending(
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {
+            read_length(read, hits, hit, x);
+            read_length(read, hits, hit, y);
             hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
         });
+    }
+    for hit in [a, b] {
+        for &k in &orders[hit] {
+            read_length(read, hits, hit, k);
+        }
     }
     let percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);
     let percent2 = set_percent_identity(&hits[b], &orders[b], tblastx, translation);

@@ -330,6 +330,48 @@ impl<'h> QueryGroup<'h> {
         first(&self.subject_order, num_alignments)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3097
+    /// The order in which one query's pairwise report reads its HSPs, for the models made before
+    /// the rows exist (`blast_formatter`'s Std-seg Seq-aligns that do not convert): the HSPs
+    /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
+    /// as [`Self::new`] groups the rows (`joins`) and sorted as [`Self::sort`] sorts them (`sort`,
+    /// `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
+    /// their order, and the first HSP whose alignment length the sort read while it is
+    /// unconverted (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    pub(crate) fn sorted_reads(
+        s_idxs: &[u32],
+        scores: &[super::hit_sort::HspScores],
+        joins: impl Fn(u32, u32) -> bool,
+        sort: super::hit_sort::ReportSort,
+        tblastx: bool,
+    ) -> Option<(Vec<Vec<usize>>, Option<usize>)> {
+        let mut order: Vec<u32> = Vec::new();
+        let mut grouped: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (at, shown) in shown_subjects(s_idxs.iter().copied(), joins)
+            .into_iter()
+            .enumerate()
+        {
+            grouped
+                .entry(shown)
+                .or_insert_with(|| {
+                    order.push(shown);
+                    Vec::new()
+                })
+                .push(at);
+        }
+        let sorted = sort_group(&order, &grouped, |&at| scores[at], sort, tblastx)?;
+        let hsp = |group: usize, k: usize| grouped[&order[group]][k];
+        let groups = sorted
+            .hits
+            .iter()
+            .map(|&group| sorted.hsps[group].iter().map(|&k| hsp(group, k)).collect())
+            .collect();
+        Some((
+            groups,
+            sorted.unconverted_read.map(|(group, k)| hsp(group, k)),
+        ))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     /// What one query's pairwise report reads, for the models of the reads that are made before
     /// the rows exist (the loads, `report::db_subject::HitLoads::of`; the texts of the reads,

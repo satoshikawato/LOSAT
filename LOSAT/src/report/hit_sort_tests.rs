@@ -22,6 +22,7 @@ fn hsp(
         query_to: query.1,
         query_sort_start: query.0.min(query.1) as i64,
         subject_from: subject,
+        unconverted: false,
     }
 }
 
@@ -182,7 +183,8 @@ fn the_score_sort_orders_the_hsps_of_compared_hits_only() {
         order,
         SortedHits {
             hits: vec![0],
-            hsps: vec![vec![0, 1]]
+            hsps: vec![vec![0, 1]],
+            unconverted_read: None,
         }
     );
     // Two hits: the comparison sorts both hits' HSPs by score.
@@ -477,5 +479,61 @@ fn hsp_cycles_take_the_order_of_the_list_sort_s_calls() {
     assert_eq!(
         sorted(by(None, Some(3)), false, &[first, second]).hsps,
         vec![vec![2, 0, 1], vec![2, 1, 0]]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
+/// The first unconverted HSP whose alignment length a sort reads (`SortedHits::unconverted_read`),
+/// as NCBI BLAST+ 2.17.0 throws its conversion error (crafted TBLASTX archives, line RG-F3 4C12):
+/// the hit sort by percent identity first compares the second hit with the first one, sorting the
+/// second hit's HSPs first; the HSP sort by percent identity reads `info1` (the later HSP) first;
+/// the sorts by score, total score and query coverage read no length.
+#[test]
+fn sort_reads_unconverted_lengths_in_ncbis_call_order() {
+    let unconverted = |bits: f64, from: u64| HspScores {
+        unconverted: true,
+        ..hsp(bits, 1e-5, 10, 0, (from, from + 30), 0)
+    };
+    let three = vec![
+        vec![unconverted(96.8, 0)],
+        vec![unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    for hits in [Some(1), Some(2), Some(4)] {
+        assert_eq!(sorted(by(hits, None), true, &three).unconverted_read, None);
+    }
+    assert_eq!(
+        sorted(by(Some(3), None), true, &three).unconverted_read,
+        Some((1, 0))
+    );
+    assert_eq!(
+        sorted(by(Some(3), Some(3)), true, &three).unconverted_read,
+        Some((1, 0))
+    );
+    // One HSP per hit: the HSP sort compares nothing.
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &three).unconverted_read,
+        None
+    );
+    let two_hsps = vec![
+        vec![unconverted(96.8, 0), unconverted(93.2, 40)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(None, Some(3)), true, &two_hsps).unconverted_read,
+        Some((0, 1))
+    );
+    // The hit sort by score puts the HSPs by score first; the HSP sort then reads the later one.
+    let swapped = vec![
+        vec![unconverted(93.2, 40), unconverted(96.8, 0)],
+        vec![unconverted(18.0, 80)],
+    ];
+    assert_eq!(
+        sorted(by(Some(1), Some(3)), true, &swapped).unconverted_read,
+        Some((0, 0))
+    );
+    assert_eq!(
+        sorted(by(None, Some(1)), true, &swapped).unconverted_read,
+        None
     );
 }

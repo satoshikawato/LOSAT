@@ -1,0 +1,95 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 8,000 total letters
+
+
+
+Query= qn
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              429     2e-123
+
+
+>s1 probe
+Length=8000
+
+ Score = 429 bits (475),  Expect = 2e-123
+ Identities = 239/240 (99%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTAGAACGAAACTATTTTTAAAGGAGAATTTAACGGTAGGGGCCGATCTCGCATGCGAGG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TTAGAACGAAACTATTTTTAAAGGAGAATTTAACGGTAGGGGCCGATCTCGCATGCGAGG  120
+
+Query  61   ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  180
+
+Query  121  GCCAAAATGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  180
+            |||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GCCAAARTGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  240
+
+Query  181  GACGAACCTTTCTTAGGATCCCATAAAGGATATACAGCGGCGTAGCTAACCGGATGCTCT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GACGAACCTTTCTTAGGATCCCATAAAGGATATACAGCGGCGTAGCTAACCGGATGCTCT  300
+
+
+ Score = 39.2 bits (42),  Expect = 3e-06
+ Identities = 32/38 (84%), Gaps = 6/38 (16%)
+ Strand=Plus/Plus
+
+Query  131  TGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCG  168
+            |||||||||   |||||||||||   ||||||||||||
+Sbjct  131  TGTATCATT---TTTGCGAAGAT---CAGAACCGTCCG  162
+
+
+ Score = 39.2 bits (42),  Expect = 3e-06
+ Identities = 32/38 (84%), Gaps = 6/38 (16%)
+ Strand=Plus/Plus
+
+Query  71   TGTATCATT---TTTGCGAAGAT---CAGAACCGTCCG  102
+            |||||||||   |||||||||||   ||||||||||||
+Sbjct  191  TGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCG  228
+
+
+ Score = 22.9 bits (24),  Expect = 0.23
+ Identities = 12/12 (100%), Gaps = 0/12 (0%)
+ Strand=Plus/Minus
+
+Query  48   CTCGCATGCGAG  59
+            ||||||||||||
+Sbjct  119  CTCGCATGCGAG  108
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 1796625
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:04 AM
+  Number of letters in database: 8,000
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

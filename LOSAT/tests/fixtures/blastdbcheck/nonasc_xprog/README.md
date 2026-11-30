@@ -241,3 +241,17 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   at OID 0, reported as `sequence failed; oid=0: sequence data is empty` (the volume's test stops
   there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
   run directory is `<RUN>`.
+- `pf_<shape>_<row>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", frozen 2026-11-30; rows listed in
+  `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  `-task blastn`), `tblastn` (`-comp_based_stats` 0 and 2, batches of several queries) and
+  `tblastx` with `-db swap` in `pf_<shape>/`, a one-sequence database (`makeblastdb
+  -blastdb_version 4`) whose ambiguity runs were reversed in `swap.nsq`, so their offsets
+  decrease. NCBI rebuilds each slice of its partial fetch after the preliminary stage and each
+  65,536-base slice of its data loader as its own region, and such a slice leaves out a run that
+  the whole sequence's rebuild writes there: the alignments, `sseq` and the pairwise letters show
+  the slice's letters (`big70k`: an `R` at 1000 stored after an `N` at 66000; `big70k_c1`: both in
+  the second slice; `base8k`, `fence`, `quiet`, `stops`, `batch`, `nbatch`: the slices of the
+  partial fetch). Each row's arguments are in `pf_rows.tsv` (label, directory, threads, program,
+  then one argument per field); NCBI's two runs of each row gave the same bytes. Rows: every
+  cell of the round-8 probe (`pf_probe.py`, 776 cells) where LOSAT before the change differed
+  from NCBI, at outfmt 0 with 1 thread and at `6 std sseq qseq` with 1 and 4 threads.

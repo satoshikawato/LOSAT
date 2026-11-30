@@ -3507,3 +3507,48 @@ fn nonasc_alias_range_past_end_exception_parity() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// RG-D2 item 6 (`pf_<shape>/`, rows `pf_rows.tsv`): nucleotide databases whose one sequence has
+/// its ambiguity runs stored with decreasing offsets (`swap.nsq`: makeblastdb's runs reversed).
+/// NCBI rebuilds each slice of its partial fetch after the preliminary stage, and each slice of
+/// 65,536 bases of its data loader, as its own region, so a slice can leave out a run that the
+/// whole sequence's rebuild writes there: blastn, tblastn and tblastx search, trace back and
+/// report those letters. LOSAT is byte-identical to NCBI's frozen results
+/// (`pf_<row>.{out,err,rc}`; NCBI's two runs of each were equal when frozen on 2026-11-30). A row
+/// at more threads than the host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn descending_ambiguity_runs_parity() {
+    let base = fixtures().join("nonasc_xprog");
+    let root = scratch("pf-descend");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let table = fs::read_to_string(base.join("pf_rows.tsv")).unwrap();
+    let cpus = usable_cpus();
+    let mut threads = Vec::new();
+    let mut ran = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [label, directory, count, program, args @ ..] = fields.as_slice() else {
+            panic!("pf_rows.tsv: {line}");
+        };
+        let count: i64 = count.parse().unwrap();
+        threads.push(count);
+        let ncbi = frozen_tail_row(label);
+        if count > cpus {
+            continue;
+        }
+        let run = root.join(directory);
+        if !run.exists() {
+            copy_tree(&base.join(directory), &run);
+        }
+        let got = run_losat_sub(&root, &run, program, args);
+        assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        ran += 1;
+    }
+    assert_eq!(threads.len(), 109, "pf_rows.tsv rows");
+    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
+    let _ = fs::remove_dir_all(&root);
+}

@@ -470,14 +470,20 @@ fn the_loader_store_reads_each_slice_as_its_own_rebuild() {
             .unwrap()
             .packed()
             .to_vec();
-        let runs = vec![run(66_000, 15), run(1000, 5), run(131_100.min(length as u32 - 1), 10)];
+        let runs = vec![
+            run(66_000, 15),
+            run(1000, 5),
+            run(131_100.min(length as u32 - 1), 10),
+        ];
         let store = PackedNucleotide::from_stored(&packed, length, &runs);
         let mut sorted = runs.clone();
         sorted.sort_by_key(|run| run.offset);
         assert!(PackedNucleotide::from_stored(&packed, length, &sorted)
             .loader(&sorted)
             .is_none());
-        let shown = store.loader(&runs).expect("runs that descend over two slices");
+        let shown = store
+            .loader(&runs)
+            .expect("runs that descend over two slices");
         assert_eq!(shown.packed(), &packed[..]);
         let mut codes = Vec::new();
         shown.ncbi4na_into(&mut codes);
@@ -488,7 +494,11 @@ fn the_loader_store_reads_each_slice_as_its_own_rebuild() {
         }
         let mut row = Vec::new();
         shown.letters_into(999, 1002, &mut row);
-        assert_eq!(row[1], letters[1000].to_ascii_uppercase(), "{length}: the stored base");
+        assert_eq!(
+            row[1],
+            letters[1000].to_ascii_uppercase(),
+            "{length}: the stored base"
+        );
         shown.letters_into(66_000, 66_001, &mut row);
         assert_eq!(row, b"N");
     }

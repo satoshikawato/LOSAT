@@ -65,7 +65,8 @@ enum Score {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:279-294
 /// `x_WrapOutputLine` of `text` at `width` with HTML on: `text` HTML-encoded and wrapped by
-/// `NStr::Wrap` with `fWrap_HTMLPre` (`wrap_html_pre`), each line followed by `\n`.
+/// `NStr::Wrap` with `fWrap_HTMLPre` (`wrap_html_pre`), each line followed by `\n`: the line and
+/// its line feed are two insertions.
 pub(crate) fn write_html_wrapped<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     text: &[u8],
@@ -74,7 +75,14 @@ pub(crate) fn write_html_wrapped<W: crate::report::ostream::ReportWrite + ?Sized
     let encoded = html_encode(text);
     let mut out = Vec::with_capacity(encoded.len() + 8);
     wrap_html_pre(&encoded, width, &mut out);
-    crate::cli::insert(writer, &out)
+    for line in out.split_inclusive(|&byte| byte == b'\n') {
+        let (text, line_feed) = line.split_at(line.len() - usize::from(line.ends_with(b"\n")));
+        writer.insertion(text)?;
+        if !line_feed.is_empty() {
+            writer.insertion(line_feed)?;
+        }
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:5127-5339 (`NStr::WrapIt`), the branches

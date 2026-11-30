@@ -1396,7 +1396,7 @@ fn write_heading_lines<W: ReportWrite + ?Sized>(
 /// again: with `-html` the next one's attempt is `retry` with the heading's `-html` data (its id
 /// links, whose reads of the registries `place` writes before the line, `place_heading_posts`).
 #[allow(clippy::too_many_arguments)]
-fn write_hsps_or_skips<W: Write>(
+fn write_hsps_or_skips<W: ReportWrite>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
     hits: &[&PairwiseHit],
@@ -1645,10 +1645,11 @@ fn write_subject_with_skips<W: ReportWrite>(
 /// NCBI's line in place of an alignment whose heading it cannot make (c++/src/objtools/align_format/showalign.cpp:1976-1981,
 /// cited at `write_subject_alignments_part`): of a database subject (`DatabaseHeading::skipped_id`)
 /// and of a `-subject` record (`Subject_N`), `id` the Seq-id text of the Seq-align's subject.
-fn write_skipped_alignment<W: Write>(writer: &mut W, id: &[u8]) -> io::Result<()> {
-    writer.write_all(b"Sequence with id ")?;
-    writer.write_all(id)?;
-    writer.write_all(b" no longer exists in database...alignment skipped\n")
+/// NCBI's three insertions: the label, the id text, the rest of the line.
+fn write_skipped_alignment<W: ReportWrite + ?Sized>(writer: &mut W, id: &[u8]) -> io::Result<()> {
+    writer.insertion(b"Sequence with id ")?;
+    writer.insertion(id)?;
+    writer.insertion(b" no longer exists in database...alignment skipped\n")
 }
 
 /// The definition lines of a database sequence's alignment heading: the stored title of a
@@ -3122,17 +3123,22 @@ pub(crate) fn write_prolog<W: ReportWrite + ?Sized>(
     html: Option<(&super::html_ids::HtmlLinks, &mut dyn Write)>,
 ) -> io::Result<()> {
     if html.is_some() {
-        writer.write_all(HTML_PREFIX)?;
+        // `kHTML_Prefix`, then its line feed: two insertions.
+        let (prefix, line_feed) = HTML_PREFIX.split_at(HTML_PREFIX.len() - 1);
+        writer.insertion(prefix)?;
+        writer.insertion(line_feed)?;
     }
     if disable_ka_stats && program.eq_ignore_ascii_case("blastn") {
         super::reference::write_version_line(writer, html.is_some(), "rmblastn", version)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:381-384
+        // Four string literals: four insertions.
         for insertion in [
             &b"\n\n"[..],
             b"Reference: Robert M. Hubley, Arian Smit\n",
             b"RMBlast - RepeatMasker Search Engine\n",
             b"2010 <http://www.repeatmasker.org>",
         ] {
-            writer.write_all(insertion)?;
+            writer.insertion(insertion)?;
         }
     } else {
         super::reference::write_version_line(writer, html.is_some(), program, version)?;
@@ -5135,12 +5141,13 @@ impl DescriptionLabel {
         if id > 0 {
             writer.insertion(&self.id[..id])?;
         }
-        writer.write_all(&self.title[..title])?;
         if cut {
+            writer.write_all(&self.title[..title])?;
             writer.write_all(b"...")?;
             writer.end_insertion()
         } else {
-            writer.end_insertion()?;
+            // One insertion, an empty title's too (showdefline.cpp:928).
+            writer.insertion(&self.title[..title])?;
             writer.spaces(68 - id - title)
         }
     }
@@ -5165,20 +5172,27 @@ impl DescriptionLabel {
         // NCBI's insertions: the link, the id text, `</a>`, the `HTMLEncode`d cut title with its
         // `...` (one string), then `AddSpace` to the column.
         let (id, title, cut) = self.cut();
+        // The link and `</a>` only where the line has a link, the id text only where it is shown
+        // (no empty insertions: showdefline.cpp:883, 893-909); the title always, an empty one too.
         writer.end_insertion()?;
-        writer.insertion(link)?;
-        writer.insertion(&self.id[..id])?;
+        if !link.is_empty() {
+            writer.insertion(link)?;
+        }
+        if id > 0 {
+            writer.insertion(&self.id[..id])?;
+        }
         if !link.is_empty() {
             writer.insertion(b"</a>")?;
         }
         let mut encoded = Vec::new();
         super::html::html_encode_into(&self.title[..title], &mut encoded);
-        writer.write_all(&encoded)?;
         if cut {
-            writer.write_all(b"...")?;
-            writer.end_insertion()
+            encoded.extend_from_slice(b"...");
+        }
+        writer.insertion(&encoded)?;
+        if cut {
+            Ok(())
         } else {
-            writer.end_insertion()?;
             writer.spaces(68 - id - title)
         }
     }

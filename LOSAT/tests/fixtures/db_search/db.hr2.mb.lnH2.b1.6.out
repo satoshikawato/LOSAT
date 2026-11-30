@@ -1,0 +1,9 @@
+qnE	ref|XM_700001.1|	ref|XM_700001.1|;ref|NM_100001.1|	XM_700001	hA nuc holder own line	630	481	630	150	4.11e-79
+qnP	ref|NM_100001.1|	ref|XM_700001.1|;ref|NM_100001.1|	NM_100001	hA nuc holder own line	630	121	400	280	4.28e-151
+qnP	ref|XM_700001.1|	ref|XM_700001.1|;ref|NM_100001.1|	XM_700001	hA nuc holder own line	630	121	400	274	4.34e-141
+qnM	ref|NM_100001.1|	ref|XM_700001.1|;ref|NM_100001.1|	NM_100001	hA nuc holder own line	630	400	121	280	4.28e-151
+qnM	ref|XM_700001.1|	ref|XM_700001.1|;ref|NM_100001.1|	XM_700001	hA nuc holder own line	630	400	121	274	4.34e-141
+qnT	ref|NM_100001.1|	ref|XM_700001.1|;ref|NM_100001.1|	NM_100001	hA nuc holder own line	630	351	480	130	4.61e-68
+qnT	ref|XM_700001.1|	ref|XM_700001.1|;ref|NM_100001.1|	XM_700001	hA nuc holder own line	630	352	480	128	7.72e-66
+qnU	ref|NM_100001.1|	ref|XM_700001.1|;ref|NM_100001.1|	NM_100001	hA nuc holder own line	630	480	351	130	4.61e-68
+qnU	ref|XM_700001.1|	ref|XM_700001.1|;ref|NM_100001.1|	XM_700001	hA nuc holder own line	630	480	352	128	7.72e-66

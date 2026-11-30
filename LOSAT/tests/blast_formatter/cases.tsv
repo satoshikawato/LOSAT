@@ -122,7 +122,9 @@ out_full_rtn_12	-archive in/rtn.asn -outfmt 12 -out /dev/full
 real_pinf_8	-archive in/real_pinf.asn -outfmt 8
 real_nan_8	-archive in/real_nan.asn -outfmt 8
 real_pinf_9	-archive in/real_pinf.asn -outfmt 9
-refused_real_12	-archive in/real_nan.asn -outfmt 12
+# Rows real_nan_12 and real_pinf_12 (line RG, X-evalue-nan fix round 2, 2026-11-29; real_nan_12 was refused_real_12, NCBI's record unchanged): NCBI's JSON stream throws at the NaN or the infinity of the Seq-annot (objostrjson.cpp:210-217): the bytes before the value, its 802.5 post, then the loop's catch of the CSerialException, `Invalid input format for BLAST Archive.` (exit status 1). real_pinf_12 frozen by NCBI BLAST+ 2.17.0 (official build, local, under unshare -rn), remaining-gaps-20261112/X/xt/evnan/fix5/bf12/freeze_bf12.py.
+real_nan_12	-archive in/real_nan.asn -outfmt 12
+real_pinf_12	-archive in/real_pinf.asn -outfmt 12
 opt_bho09_8	-archive in/opt_bho09.asn -outfmt 8
 opt_bhse_neg_8	-archive in/opt_bhse_neg.asn -outfmt 8
 opt_cull_besthit_8	-archive in/opt_cull_besthit.asn -outfmt 8
@@ -974,3 +976,42 @@ of6_bx_qlen274	-archive in/bx_qlen274.asn -outfmt '6 qseqid sseqid qstart qend s
 of6_bx_qlen275	-archive in/bx_qlen275.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_bx_qlen270	-archive in/bx_qlen270.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_tn_slen396	-archive in/tn_slen396.asn -outfmt '6 qseqid sseqid qstart qend sstart send sframe frames qseq sseq btop'
+# Rows from of11_loc_bn on (line RG item F3 PR 6b, agent 6B of ad-RG-F3-16, 2026-11-29): -outfmt 11 of archives whose queries are a seq-loc-list. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs (NCBI's search programs, -parse_deflines -outfmt 11): in/loc_subj.asn (blastn -query in/qgb.fa -subject in/s3gb.fa: the query's id is the first subject's), in/loc_subjl.asn (-subject in/s3.fa: no subject holds it), in/loc_qloc.asn and in/loc_qloc_subj.asn (-query_loc 11-200 on in/db/s3gb and on -subject in/s3gb.fa), in/loc_ps1.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb, one round), in/loc_bn.asnb and in/loc_bn.xml (in/loc_bn.asn's search with ARCHIVE_FORMAT=bin and xml); in/db/s3l (makeblastdb -parse_seqids -blastdb_version 5 of in/s3.fa: local ids). Edited by fix6b.py: in/loc_subjl_lcl.asn (in/loc_subjl.asn with the location's id local s1, the first subject's), in/loc_ord.asn, in/loc_lcl.asn and in/loc_db_lcl.asn (in/loc_bn.asn with the location's id gnl|BL_ORD_ID|0, local s1, and local s1 on in/db/s3l). refused_located_11_*: a location that neither the database nor the subjects hold (NCBI asks its servers; for a local id it follows a null Bioseq handle), and a local id that the database holds (NCBI writes its database loader's Bioseq, which no BLAST program puts in an archive). Rows of6_loc_subj on: the tabular formats of such archives, whose located queries are now also read from the -subject sequences (of6_loc_subj, of7_loc_subj), with -query_loc (of6_loc_qloc, of7_loc_qloc) and of a PSI-BLAST round (of6_loc_ps1). refused_tabular_locations_ord (agent 6B2, 2026-11-29; NCBI's bytes of fix6b.py's row of6_loc_ord): a location gnl|BL_ORD_ID|0 that the database does not hold under that id (NCBI asks its servers). refused_tabular_locations_lcl and _lcl7 (agent 6B2, by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b2.py, run as fix6b.py runs NCBI): in/loc_lcl_c.asn (in/loc_lcl.asn with the Seq-aligns' query ids local s1 too), a local id that neither the database nor the subjects hold: NCBI writes its rows in outfmt 6 without the query's sequence (zero in the fields of the alignment's extent) and follows the null Bioseq handle in outfmt 7's header.
+of11_loc_bn	-archive in/loc_bn.asn -outfmt 11
+of11_loc_bn2	-archive in/loc_bn2.asn -outfmt 11
+of11_loc_tx	-archive in/loc_tx.asn -outfmt 11
+of11_loc_bp	-archive in/loc_bp.asn -outfmt 11
+of11_tn_gb	-archive in/tn_gb.asn -outfmt 11
+of11_loc_md	-archive in/loc_md.asn -outfmt 11
+of11_loc_md2	-archive in/loc_md2.asn -outfmt 11
+of11_loc_tx9606	-archive in/loc_tx9606.asn -outfmt 11
+of11_loc_sl2	-archive in/loc_sl2.asn -outfmt 11
+of11_loc_sl12	-archive in/loc_sl12.asn -outfmt 11
+of11_loc_subj	-archive in/loc_subj.asn -outfmt 11
+of11_loc_subjl_lcl	-archive in/loc_subjl_lcl.asn -outfmt 11
+of11_loc_qloc	-archive in/loc_qloc.asn -outfmt 11
+of11_loc_qloc_subj	-archive in/loc_qloc_subj.asn -outfmt 11
+of11_loc_ps1	-archive in/loc_ps1.asn -outfmt 11
+refused_located_11_ord	-archive in/loc_ord.asn -outfmt 11
+of11_loc_bn_xml	ARCHIVE_FORMAT=xml -archive in/loc_bn.asn -outfmt 11
+of11_loc_bn_bin	ARCHIVE_FORMAT=bin -archive in/loc_bn.asn -outfmt 11
+of11_loc_qloc_xml	ARCHIVE_FORMAT=xml -archive in/loc_qloc.asn -outfmt 11
+of11_loc_subj_bin	ARCHIVE_FORMAT=bin -archive in/loc_subj.asn -outfmt 11
+of11_loc_subj_legacy	BL2SEQ_LEGACY=1 -archive in/loc_subj.asn -outfmt 11
+of11_loc_bn_from_bin	-archive in/loc_bn.asnb -outfmt 11
+of11_loc_bn_from_xml	-archive in/loc_bn.xml -outfmt 11
+of11_loc_bn_af_other	ARCHIVE_FORMAT=none -archive in/loc_bn.asn -outfmt 11
+refused_located_11_tn	-archive in/loc_tn.asn -outfmt 11
+refused_located_11_bx	-archive in/loc_bx.asn -outfmt 11
+refused_located_11_subj	-archive in/loc_subjl.asn -outfmt 11
+refused_located_11_lcl	-archive in/loc_lcl.asn -outfmt 11
+refused_located_11_af_other	ARCHIVE_FORMAT=none -archive in/loc_tn.asn -outfmt 11
+refused_located_11_db_lcl	-archive in/loc_db_lcl.asn -outfmt 11
+of6_loc_subj	-archive in/loc_subj.asn -outfmt 6
+of7_loc_subj	-archive in/loc_subj.asn -outfmt 7
+of6_loc_qloc	-archive in/loc_qloc.asn -outfmt 6
+of7_loc_qloc	-archive in/loc_qloc.asn -outfmt 7
+of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
+refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
+refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
+refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7

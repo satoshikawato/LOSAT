@@ -3,15 +3,15 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:67-142
 
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::Read;
 
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_of_bytes};
 
 use super::args::ParsedArgs;
 use super::config::{get_blastdb_from_ncbi_config, py_split_whitespace};
 use super::glob::{glob, glob_sorted};
+use super::py_stdio::{write_failed, PyStdStream};
 use super::unicode::py_stderr_escape;
-use super::{write_failed, PyStdout};
 
 /// Chunk size used by Python 3.13's `TextIOWrapper` when decoding the alias file (`8 KiB`).
 const ALIAS_CHUNK_SIZE: usize = 8192;
@@ -440,14 +440,14 @@ impl<R: Read> AliasLineReader<R> {
     }
 }
 
-/// Processes a single `DBLIST` line from the alias file; returns `Some(rc)` to exit early.
+/// Processes a single `DBLIST` line from the alias file; `Err` is the failure that ends the run
+/// (LOSAT's line where Python raises).
 fn process_dblist_line(
     line: &str,
     vol_glob: &[u8],
     args: &ParsedArgs,
-    out: &mut PyStdout<'_>,
-    err: &mut dyn Write,
-) -> Option<i32> {
+    out: &mut PyStdStream<'_>,
+) -> Result<(), String> {
     let vols: Vec<String> = py_split_whitespace(line)
         .skip(1)
         .map(|token| token.replace('"', ""))
@@ -464,9 +464,8 @@ fn process_dblist_line(
         }
         let vol_stem = &existing_vol[..existing_vol.len() - 4];
         if args.dry_run {
-            if let Err(e) = out.print_line(b"Will remove extra volume ", vol_stem) {
-                return Some(write_failed(err, &e));
-            }
+            out.print_line(b"Will remove extra volume ", vol_stem)
+                .map_err(|e| write_failed(&e))?;
         }
 
         let mut ext_glob = Vec::with_capacity(existing_vol.len());
@@ -483,68 +482,70 @@ fn process_dblist_line(
 
         for f in to_rm {
             if !args.dry_run {
-                if let Err(e) = std::fs::remove_file(path_of_bytes(&f)) {
-                    out.flush_before_error();
-                    let _ = writeln!(err, "Error: cannot remove {}: {e}", py_stderr_escape(&f));
-                    let _ = err.flush();
-                    return Some(1);
-                }
-                if let Err(e) = out.print_line(b"Removed ", &f) {
-                    return Some(write_failed(err, &e));
-                }
+                std::fs::remove_file(path_of_bytes(&f))
+                    .map_err(|e| format!("Error: cannot remove {}: {e}", py_stderr_escape(&f)))?;
+                out.print_line(b"Removed ", &f)
+                    .map_err(|e| write_failed(&e))?;
             } else if args.verbose > 0 {
-                if let Err(e) = out.print_line(b"Will remove ", &f) {
-                    return Some(write_failed(err, &e));
-                }
+                out.print_line(b"Will remove ", &f)
+                    .map_err(|e| write_failed(&e))?;
             }
         }
     }
-    None
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-142
-/// Executes the cleanup logic after argument parsing.
+/// Executes the cleanup logic after argument parsing: the exit status of `main`, or the failure
+/// that ends the run (LOSAT's line where Python raises; `py_stdio::end` writes it).
 pub(crate) fn run(
     args: &ParsedArgs,
     env: &Env,
-    out: &mut PyStdout<'_>,
-    err: &mut dyn Write,
-) -> i32 {
+    out: &mut PyStdStream<'_>,
+    err: &mut PyStdStream<'_>,
+) -> Result<i32, String> {
     let ext = args.dbtype.ext_letter();
     let db = match find_blastdb(&args.db, args.dbtype.is_prot(), env) {
         Ok(Some(db)) => db,
         Ok(None) => {
-            let _ = writeln!(
-                err,
+            // `print` to `sys.stderr`: standard output where standard error is `None`, with
+            // the name's bytes as standard output writes them.
+            if err.is_none() {
+                let line = [
+                    b"Cannot find ".as_slice(),
+                    args.dbtype.label().as_bytes(),
+                    b" ".as_slice(),
+                    args.db.as_slice(),
+                    b" BLAST database".as_slice(),
+                ]
+                .concat();
+                out.print_line(b"", &line).map_err(|e| write_failed(&e))?;
+                return Ok(1);
+            }
+            let line = format!(
                 "Cannot find {} {} BLAST database",
                 args.dbtype.label(),
                 py_stderr_escape(&args.db)
             );
-            let _ = err.flush();
-            return 1;
+            err.print_line(b"", line.as_bytes())
+                .map_err(|e| write_failed(&e))?;
+            return Ok(1);
         }
-        Err(msg) => {
-            let _ = writeln!(err, "Error: {msg}");
-            let _ = err.flush();
-            return 1;
-        }
+        Err(msg) => return Err(format!("Error: {msg}")),
     };
 
     let alias_file = with_ext(&db, ext, b"al");
     if !exists(&alias_file) {
-        return 1;
+        return Ok(1);
     }
 
     let file = match std::fs::File::open(path_of_bytes(&alias_file)) {
         Ok(file) => file,
         Err(e) => {
-            let _ = writeln!(
-                err,
+            return Err(format!(
                 "Error: cannot read {}: {e}",
                 py_stderr_escape(&alias_file)
-            );
-            let _ = err.flush();
-            return 1;
+            ))
         }
     };
 
@@ -560,35 +561,25 @@ pub(crate) fn run(
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(AliasReadError::Io(e)) => {
-                out.flush_before_error();
-                let _ = writeln!(
-                    err,
+                return Err(format!(
                     "Error: cannot read {}: {e}",
                     py_stderr_escape(&alias_file)
-                );
-                let _ = err.flush();
-                return 1;
+                ))
             }
             Err(AliasReadError::Utf8(e)) => {
-                out.flush_before_error();
-                let _ = writeln!(
-                    err,
+                return Err(format!(
                     "Error: {}: invalid UTF-8: {e}",
                     py_stderr_escape(&alias_file)
-                );
-                let _ = err.flush();
-                return 1;
+                ))
             }
         };
         if !line.starts_with("DBLIST") {
             continue;
         }
-        if let Some(rc) = process_dblist_line(&line, &vol_glob, args, out, err) {
-            return rc;
-        }
+        process_dblist_line(&line, &vol_glob, args, out)?;
     }
 
-    0
+    Ok(0)
 }
 
 #[cfg(test)]

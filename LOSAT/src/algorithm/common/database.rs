@@ -14,6 +14,7 @@
 
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
+use std::sync::Arc;
 
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -703,31 +704,45 @@ const STORE_BLOCK_BYTES: u64 = 1 << 20;
 /// (`PackedNucleotide::from_stored`): the stored 2-bit data, which a translated search's
 /// preliminary stage translates as NCBI does (makeblastdb's bases for the ambiguous ones),
 /// and the stored ambiguity runs, from which the traceback and the reports read the real
-/// codes. The file is read in blocks of at most `STORE_BLOCK_BYTES`, each dropped once its
-/// sequences are packed, so the database is held packed only. NCBI reads every sequence's
-/// 2-bit data in the first query batch's preliminary search, so a block that cannot be read
-/// is that search's error (`search_read_error`). The searches read their sequences where they
-/// search them (`common::x_db_stream`); this copy is the reference of the unit tests.
+/// codes. The file is read in blocks of at most `STORE_BLOCK_BYTES` as the search reads them
+/// (`SeqDb::read_nucleotide_search_block`: up to NCBI's multithreaded scan's stop, a sequence of
+/// negative length as one of no bases), each dropped once its sequences are packed, so the
+/// database is held packed only. NCBI reads every sequence's 2-bit data in the first query
+/// batch's preliminary search, so a block that cannot be read is that search's error
+/// (`search_read_error`). Ambiguity data that cannot be read are not an error of the copy: the
+/// sequence is stored without runs and the error is given by ordinal id with the stores, for the
+/// fetch of its letters (`StoredRuns`, `AmbiguityFetch`). The searches read their sequences where
+/// they search them (`common::x_db_stream`); this copy is the reference of the unit tests.
 #[cfg(test)]
-pub(crate) fn read_nucleotide_stores(db: &SeqDb, program: &str) -> Result<Vec<PackedNucleotide>> {
+pub(crate) fn read_nucleotide_stores(
+    db: &SeqDb,
+    program: &str,
+) -> Result<(Vec<PackedNucleotide>, Vec<(usize, Arc<SeqDbError>)>)> {
     let mut stores = Vec::with_capacity(db.num_seqs() as usize);
+    let mut faults = Vec::new();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, STORE_BLOCK_BYTES) {
         let block = db
-            .read_block(range)
+            .read_nucleotide_search_block(range)
             .map_err(|error| search_read_error(error, program))?;
         for i in 0..block.len() {
-            let ordinal = range.first_ordinal + i as u32;
-            let (length, runs) = stored_parts(&block, i, || db.oid(ordinal), program)?;
+            let (length, runs) = stored_parts(&block, i, program)?;
+            let runs = runs.unwrap_or_else(|fault| {
+                faults.push((stores.len(), fault));
+                Vec::new()
+            });
             stores.push(PackedNucleotide::from_stored(
                 block.nucleotide_packed(i),
                 length,
                 &runs,
             ));
         }
+        if block.stopped_at_negative() {
+            break;
+        }
         next_ordinal = range.end_ordinal();
     }
-    Ok(stores)
+    Ok((stores, faults))
 }
 
 /// What `x_check_nucleotide_stores` keeps of the lengths it reads: the number of sequences and
@@ -752,126 +767,216 @@ impl XChecked {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
 /// The checks of `read_nucleotide_stores` without the copy (the `-db` searches of TBLASTN and
 /// TBLASTX, which read their subjects where they search them, `x_read_nucleotide_store`). The
-/// database is read in the same blocks, and every sequence's length and ambiguity runs are read
-/// with the same errors in the same order (a length that does not fit a signed 32-bit integer is
-/// an error of the read); the lengths are summed up (`XChecked`), not kept. The search
-/// fails the query batch that the copy would fail, with the same text. A block of one sequence (one longer than
-/// a block, or the last of its volume) is checked without its 2-bit data
-/// (`SeqDb::x_nucleotide_check`): a human chromosome is not read here only to be dropped.
+/// database is read in the same blocks as the search reads them (`SeqDb::
+/// read_nucleotide_search_block`, NCBI's scan: with [`SeqDb::mt_stop_at_negative`] it stops at
+/// the first sequence of negative length, else that sequence is one of no bases, which the search
+/// skips as NCBI's does), and every sequence's length is read with the same errors in the same
+/// order (a length that does not fit a signed 32-bit integer is an error of the read); the
+/// ambiguity data are not decoded, as NCBI reads them only where it fetches a sequence with hits
+/// (`AmbiguityFetch`). The lengths are summed up (`XChecked`), not kept, and the count is that of the sequences
+/// before the scan's stop, the subjects the search reads. The search fails the query batch that
+/// the copy would fail, with the same text. A block of one sequence (one longer than a block, or
+/// the last of its volume) is checked without its 2-bit data where its offsets are in order
+/// (`SeqDb::x_nucleotide_search_check`): a human chromosome is not read here only to be dropped.
 pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XChecked> {
+    // A list that includes no OID leaves no block, but NCBI's multithreaded scan still reads the
+    // raw OIDs of the iteration range (`SeqDb::mt_check_scan_without_blocks`).
+    db.mt_check_scan_without_blocks()
+        .map_err(|error| search_read_error(error, program))?;
     let mut checked = XChecked::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, STORE_BLOCK_BYTES) {
         if range.len() == 1 {
-            let (length, ambiguity) = db
-                .x_nucleotide_check(range)
-                .map_err(|error| search_read_error(error, program))?;
-            // The error of `stored_parts`.
-            ambiguity.ambiguity_runs(0).map_err(|error| {
-                refusal(
-                    &format!(
-                        "the ambiguity data of database sequence {} cannot be read ({error})",
-                        db.oid(range.first_ordinal)
-                    ),
-                    program,
-                )
-            })?;
+            let Some((length, _)) = db
+                .x_nucleotide_search_check(range)
+                .map_err(|error| search_read_error(error, program))?
+            else {
+                break;
+            };
             checked.add(length as u32);
             next_ordinal = range.end_ordinal();
             continue;
         }
         let block = db
-            .read_block(range)
+            .read_nucleotide_search_block(range)
             .map_err(|error| search_read_error(error, program))?;
         for i in 0..block.len() {
-            let ordinal = range.first_ordinal + i as u32;
-            let (length, _) = stored_parts(&block, i, || db.oid(ordinal), program)?;
+            let length = block
+                .nucleotide_len(i)
+                .map_err(|error| search_read_error(error, program))?;
             checked.add(length as u32);
+        }
+        if block.stopped_at_negative() {
+            break;
         }
         next_ordinal = range.end_ordinal();
     }
     Ok(checked)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-322
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
 /// The length of nucleotide `ordinal` of `db`, read from the index and the last byte of its 2-bit
-/// data (`SeqDb::nucleotide_length`), as NCBI reads the length of a sequence it does not fetch:
-/// the length of the sequence's store, with the error of its read (`search_read_error`).
+/// data as NCBI's `x_GetSequence` gives it (`SeqDb::nucleotide_letters_len`, NCBI's signed
+/// length), without the sequence: the length of the sequence's store (`x_read_nucleotide_store`;
+/// a negative length, and the null pointer that a sequence file of no bytes maps at offset 0, is
+/// a store of no bases), with the error of its read (`search_read_error`).
 pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Result<usize> {
-    db.nucleotide_length(ordinal)
+    db.nucleotide_letters_len(ordinal)
+        .map(|length| length.max(0) as usize)
         .map_err(|error| search_read_error(error, program))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
 /// Sequence `ordinal` of `db` as `read_nucleotide_stores` packs
 /// it (`PackedNucleotide::from_stored` of the stored 2-bit data, length and ambiguity runs), read
-/// with one read of the sequence file. The errors are those of `read_nucleotide_stores` for the
-/// same sequence. With `mapped`, the bytes are read into a buffer that glibc maps from 1 MiB on,
-/// taken from `utils::x_mapped::X_BYTES` when it holds one (`SeqDb::x_read_sequence_mapped`), and
-/// the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
+/// with one read of the sequence file, and the error of its ambiguity runs (`StoredRuns`), for
+/// which the store holds none: the search reads its 2-bit data, and its fetch of the sequence's
+/// letters meets the error (`AmbiguityFetch`). The other errors are those of
+/// `read_nucleotide_stores` for the same sequence: the search's read of one sequence
+/// (`SeqDb::read_nucleotide_search_sequence`, a negative length a store of no bases). With
+/// `mapped`, the bytes are read into a buffer that glibc maps from 1 MiB on, taken from
+/// `utils::x_mapped::X_BYTES` when it holds one (`SeqDb::x_read_nucleotide_search_sequence_mapped`),
+/// and the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
 /// long sequence read for a while and dropped gives its pages back (a store is not given to the
-/// pool, which forgets the buffer). Without it they are read as `SeqDb::read_sequence` reads
-/// them (the heap of the thread), where a dropped store's pages serve the next read.
+/// pool, which forgets the buffer). Without it they are read into the heap of the thread, where a
+/// dropped store's pages serve the next read.
 pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
     mapped: bool,
-) -> Result<PackedNucleotide> {
+) -> Result<(PackedNucleotide, Option<Arc<SeqDbError>>)> {
     let block = if mapped {
-        db.x_read_sequence_mapped(ordinal)
+        db.x_read_nucleotide_search_sequence_mapped(ordinal)
     } else {
-        db.read_sequence(ordinal)
+        db.read_nucleotide_search_sequence(ordinal)
     }
     .map_err(|error| search_read_error(error, program))?;
-    let (length, runs) = stored_parts(&block, 0, || db.oid(ordinal), program)?;
+    let (length, runs) = stored_parts(&block, 0, program)?;
+    let (runs, fault) = match runs {
+        Ok(runs) => (runs, None),
+        Err(fault) => (Vec::new(), Some(fault)),
+    };
     let packed = block.x_into_nucleotide_packed();
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    Ok(PackedNucleotide::x_from_stored_buffer(
-        packed, length, &runs,
+    Ok((
+        PackedNucleotide::x_from_stored_buffer(packed, length, &runs),
+        fault,
     ))
 }
 
-/// The length and the ambiguity runs (as stored) of sequence `i` of `block` (`oid` gives its
-/// OID, which a refusal names), with the errors of the sequence's store
-/// (`x_read_nucleotide_store`), without the store.
+/// The length and the ambiguity runs (as stored, or the error of their read) of sequence `i` of
+/// `block`, with the errors of the sequence's store (`x_read_nucleotide_store`), without the
+/// store.
 pub(crate) fn x_nucleotide_parts_in(
     block: &crate::seqdb::SequenceBlock,
     i: usize,
-    oid: impl Fn() -> crate::seqdb::Oid,
     program: &str,
-) -> Result<(usize, Vec<crate::seqdb::AmbiguityRun>)> {
-    stored_parts(block, i, oid, program)
+) -> Result<(usize, StoredRuns)> {
+    stored_parts(block, i, program)
 }
 
-/// The length and the ambiguity runs of sequence `i` of `block` (`oid` gives its OID, which a
-/// refusal names), with the errors of `read_nucleotide_stores` (which reads every sequence
-/// through it). NCBI's preliminary
-/// search reads the 2-bit data only; it reads the ambiguity data in the traceback, of the
-/// reported sequences. LOSAT reads them for every sequence, so data it cannot read are LOSAT's
-/// refusal, not an NCBI error.
+/// The ambiguity runs of a stored nucleotide as NCBI's searches rebuild its letters
+/// (`RebuildDna::Na8`), or the error of their read (`stored_parts`).
+pub(crate) type StoredRuns = std::result::Result<Vec<crate::seqdb::AmbiguityRun>, Arc<SeqDbError>>;
+
+/// The length and the ambiguity runs of sequence `i` of `block`, with the errors of
+/// `read_nucleotide_stores` (which reads every sequence through it) for the length. NCBI's
+/// preliminary search reads the 2-bit data only; it reads the ambiguity data where it fetches a
+/// sequence with hits (`AmbiguityFetch`), so the error of the runs is kept for that fetch.
 fn stored_parts(
     block: &crate::seqdb::SequenceBlock,
     i: usize,
-    oid: impl Fn() -> crate::seqdb::Oid,
     program: &str,
-) -> Result<(usize, Vec<crate::seqdb::AmbiguityRun>)> {
+) -> Result<(usize, StoredRuns)> {
     let length = block
         .nucleotide_len(i)
         .map_err(|error| search_read_error(error, program))?;
-    let runs = block.ambiguity_runs(i).map_err(|error| {
-        refusal(
+    let runs = block
+        .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
+        .map_err(Arc::new);
+    Ok((length, runs))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1404-1405
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2642-2660
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:819-828
+/// Where a nucleotide search fetches a subject's letters, the only reads of its ambiguity data
+/// (the preliminary stage reads the 2-bit data): the error of data that cannot be read
+/// (`ambiguity_fetch_error`) is the stage's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AmbiguityFetch {
+    /// The ungapped re-evaluation of a subject with HSPs, in the preliminary stage (TBLASTX, and
+    /// TBLASTN with `-ungapped`): the preliminary search's error (`search_read_error_of`).
+    Preliminary,
+    /// The traceback's and the composition-based redo's fetch, by NCBI's `mt_threads` threads
+    /// (`traceback_read_error`).
+    Traceback { mt_threads: usize },
+}
+
+/// The error of `fetch`'s read of the ambiguity data of database sequence `oid` that cannot be
+/// read (`error`, kept from `StoredRuns`): NCBI's own where its reader gives one (an ambiguity
+/// offset past the next sequence's start, `could not get ambiguity data`), else LOSAT's refusal
+/// (`ambiguity_refusal`: NCBI's rebuild reads past its data).
+pub(crate) fn ambiguity_fetch_error(
+    error: &SeqDbError,
+    oid: crate::seqdb::Oid,
+    fetch: AmbiguityFetch,
+    program: &str,
+) -> anyhow::Error {
+    if !error.is_ambiguity_data_error() {
+        return ambiguity_refusal(error, oid, program);
+    }
+    match fetch {
+        AmbiguityFetch::Preliminary => search_read_error_of(error, program),
+        AmbiguityFetch::Traceback { mt_threads } => {
+            traceback_read_error(error, oid, mt_threads, program)
+        }
+    }
+}
+
+/// LOSAT's refusal of the ambiguity data of database sequence `oid` that its rebuild cannot read
+/// (`error`).
+pub(crate) fn ambiguity_refusal(
+    error: &SeqDbError,
+    oid: crate::seqdb::Oid,
+    program: &str,
+) -> anyhow::Error {
+    refusal(
+        &format!("the ambiguity data of database sequence {oid} cannot be read ({error})"),
+        program,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3431
+/// A read error of the traceback's fetch of a subject (BLASTN's, TBLASTN's; the redo's): at 2+
+/// threads, `amb > next` (`AMBIGUITY_DATA_ERROR`) is thrown inside NCBI's traceback threads, where
+/// NCBI BLAST+ aborts (`SIGABRT`) or crashes, or gives its error, from one run to the next; LOSAT
+/// refuses it. At 1 thread, NCBI reports the `BLAST Database error` with exit status 2.
+pub(crate) fn traceback_read_error(
+    error: &SeqDbError,
+    oid: crate::seqdb::Oid,
+    mt_threads: usize,
+    program: &str,
+) -> anyhow::Error {
+    if mt_threads > 1 && error.is_ambiguity_data_error() {
+        return refusal(
             &format!(
-                "the ambiguity data of database sequence {} cannot be read ({error})",
-                oid()
+                "database sequence {oid} has an out-of-order ambiguity offset (amb > next), on \
+                 which NCBI BLAST+ aborts with multiple threads"
             ),
             program,
-        )
-    })?;
-    Ok((length, runs))
+        );
+    }
+    database_error_of(error, program)
 }
 
 /// NCBI's error of a database file that cannot be read during the preliminary search
@@ -3865,15 +3970,19 @@ impl<'a> HeaderReader<'a> {
                 return RecordCopy::Differs;
             }
         }
-        let (Ok(block_a), Ok(block_b)) = (self.db.read_sequence(a), self.db.read_sequence(b))
-        else {
-            return RecordCopy::Differs;
-        };
         let same_letters = if protein {
+            let (Ok(block_a), Ok(block_b)) = (self.db.read_sequence(a), self.db.read_sequence(b))
+            else {
+                return RecordCopy::Differs;
+            };
             block_a.protein(0) == block_b.protein(0)
         } else {
+            // The letters of the formatters' fetch (the data loader's `GetAmbigSeq`).
             matches!(
-                (block_a.nucleotide_iupac(0), block_b.nucleotide_iupac(0)),
+                (
+                    self.db.nucleotide_iupac(a, crate::seqdb::RebuildDna::Na8),
+                    self.db.nucleotide_iupac(b, crate::seqdb::RebuildDna::Na8),
+                ),
                 (Ok(letters_a), Ok(letters_b)) if letters_a == letters_b
             )
         };
@@ -5210,7 +5319,8 @@ impl<'d> ShownHolders<'d> {
                     .read_sequence(ordinal)
                     .map(|block| block.protein(0).to_vec())
             } else {
-                self.db.nucleotide_iupac(ordinal)
+                self.db
+                    .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
             }
             .map_err(|error| database_error(error, self.program))
         };

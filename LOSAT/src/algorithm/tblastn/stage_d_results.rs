@@ -366,6 +366,16 @@ impl KappaResultHitList {
         &self.lists
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:672-674
+    /// The subjects (ordinal ids) of the lists that get a Seq-align: those with an HSP of a score
+    /// other than 0 (`drop_zero_score_hsps`' rule), in the lists' order.
+    pub(super) fn aligned_subjects(&self) -> impl Iterator<Item = usize> + '_ {
+        self.lists
+            .iter()
+            .filter(|list| list.hsps.hsps.iter().any(|linked| linked.hsp.score != 0))
+            .filter_map(|list| usize::try_from(list.oid).ok())
+    }
+
     /// The lists, for a caller that renames their subjects (`database::reported_subjects`:
     /// ordinal ids to ranks, in the same order).
     pub(super) fn lists_mut(&mut self) -> &mut [KappaResultList] {

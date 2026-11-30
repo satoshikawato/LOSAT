@@ -1762,3 +1762,51 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
         .to_string()
         .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 0 contains gaps only."));
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478 (cited at
+// `subject_remap_exception`)
+// Probes of fix round 2 of line RG-X item X7-1w (fix2/probe/fw_ncbi, mq_ncbi): BLASTX and TBLASTN
+// against `-subject` stop (rc 255) where a Seq-align's query and subject ids, each record's best
+// id, `CSeq_id::Match`: the query `ref|NP_000001|` beside the subject `ref|NP_000001.1|`; not where
+// the query's best id is another (`gb|AB000002.1|` of `gb|AB000002.1|ref|NP_000001.1|`), nor
+// where the pair has no Seq-align (`-evalue 1e-200`).
+#[test]
+fn a_subject_remap_stops_where_a_seq_align_s_ids_match() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ReaderConfig};
+    let record = |defline: &str, config: ReaderConfig| -> FastaRecord {
+        let fasta = format!(">{defline}\nMKVLAAGIVALLLAAGCSSSKEE\n");
+        FastaInputSource::from_bytes(fasta.as_bytes(), config.with_parse_deflines(true))
+            .next_sequence(&mut |_| Ok(()))
+            .expect("a record")
+    };
+    let query = |defline: &str| record(defline, ReaderConfig::query("TBLASTN", true, false));
+    let subject = |defline: &str| record(defline, ReaderConfig::subject("TBLASTN", true, false));
+    let queries = [
+        query("lcl|other a"),
+        query("ref|NP_000001| b"),
+        query("gb|AB000002.1|ref|NP_000001.1| c"),
+    ];
+    let subjects = [subject("ref|NP_000001.1| s")];
+    let stop = |aligned: &[(usize, usize)]| {
+        crate::report::serial::seqalign::subject_remap_stop(
+            &queries,
+            &subjects,
+            aligned.iter().copied(),
+        )
+    };
+    let error = stop(&[(0, 0), (1, 0)]).expect("the stop");
+    let native = error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's error");
+    assert_eq!(native.exit, 255);
+    let text = String::from_utf8_lossy(&native.message);
+    assert!(
+        text.contains("line 478: Error: (CAnnotMapperException::eBadAlignment)")
+            && text.contains(
+                "Segment lengths in std-seg alignment are inconsistent with sequence types"
+            ),
+        "{text}"
+    );
+    assert!(stop(&[(0, 0), (2, 0)]).is_none());
+    assert!(stop(&[]).is_none());
+}

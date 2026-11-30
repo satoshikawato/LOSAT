@@ -262,7 +262,8 @@ fn a_subject_without_a_version_beside_the_query_s_version_is_refused() {
 }
 
 // The other way, a subject `NP_000001.1` beside a query `NP_000001` is shown as itself: NCBI's
-// bytes in BLASTN, BLASTP and TBLASTX, LOSAT's refusal in BLASTX and TBLASTN (NCBI: rc 255).
+// bytes in BLASTN, BLASTP and TBLASTX; in BLASTX and TBLASTN NCBI's stop where it makes the
+// Seq-align of two ids that match (rc 255, nothing on stdout; fix round 2 of X7-1w, probe mq).
 #[test]
 fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
     for (program, query_letters, subject_letters) in PROGRAMS {
@@ -287,12 +288,12 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
                 "NP_000001\tNP_000001.1\t100.000\t8\t0\t0\t3\t26\t3\t26\t9.14e-05\t23.1\n",
             ),
             _ => {
-                assert_eq!(status, 1, "{program}: {stderr}");
+                assert_eq!(status, 255, "{program}: {stderr}");
                 assert!(stdout.is_empty(), "{program}: stdout");
                 assert!(
-                    stderr.contains("a query and a subject record have the Seq-id ref|NP_000001")
-                        && stderr.contains("one matching the other's")
-                        && stderr.contains("not supported by LOSAT"),
+                    stderr.starts_with("Error: NCBI C++ Exception:\n")
+                        && stderr.contains("(CAnnotMapperException::eBadAlignment)")
+                        && stderr.contains("inconsistent with sequence types"),
                     "{program}: {stderr}"
                 );
                 continue;

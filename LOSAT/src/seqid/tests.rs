@@ -2167,13 +2167,14 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
         .is_some());
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:478
-// Fix round 1 of line RG-X item X7-1w (probe fix1/tr): NCBI's BLASTX and TBLASTN stop with a C++
-// exception where a query's id matches a subject's weakly (`ref|NP_000001|` beside `-subject`
-// `ref|NP_000001.1|`, and the reverse); BLASTP, BLASTN and TBLASTX show the first pair's subject
-// as itself.
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`)
+// Fix round 2 of line RG-X item X7-1w (probes fw and fs): NCBI's scope finds a `-subject`
+// `ref|NP_000001|` as the query `ref|NP_000001.1|` (refused in every program; BLASTX and TBLASTN
+// with their own text), not a `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which
+// every program runs (BLASTX and TBLASTN stop at the report, `serial::seqalign::subject_remap_stop`).
 #[test]
-fn blastx_and_tblastn_refuse_a_query_whose_id_matches_a_subjects_weakly() {
+fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_query_runs() {
     use super::id_scope::{IdScope, RecordMark};
     let refseq = |version| {
         ParsedSeqId::Other(TextseqId {
@@ -2196,24 +2197,27 @@ fn blastx_and_tblastn_refuse_a_query_whose_id_matches_a_subjects_weakly() {
         };
         scope
             .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
-            .is_err()
-            || scope
-                .add_record(
+            .and_then(|_| {
+                scope.add_record(
                     std::slice::from_ref(subject),
                     mark(b"MKW"),
                     "subject",
                     program,
                 )
-                .is_err()
+            })
+            .err()
+            .map(|error| error.to_string())
     };
     let (bare, versioned) = (refseq(None), refseq(Some(1)));
-    for program in ["BLASTX", "TBLASTN"] {
-        assert!(refused(&bare, &versioned, program), "{program}");
-        assert!(refused(&versioned, &bare, program), "{program}");
-    }
-    for program in ["BLASTP", "BLASTN", "TBLASTX"] {
-        assert!(!refused(&bare, &versioned, program), "{program}");
-        assert!(refused(&versioned, &bare, program), "{program}");
+    for program in ["BLASTX", "TBLASTN", "BLASTP", "BLASTN", "TBLASTX"] {
+        assert_eq!(refused(&bare, &versioned, program), None, "{program}");
+        let text = refused(&versioned, &bare, program).expect(program);
+        let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
+            "(NCBI BLAST+ finds the subject as the query, of the other molecule type)"
+        } else {
+            "(NCBI BLAST+ shows them as one sequence)"
+        };
+        assert!(text.contains(ncbi), "{program}: {text}");
     }
     // Another accession is no match.
     let other = ParsedSeqId::Other(TextseqId {
@@ -2222,5 +2226,5 @@ fn blastx_and_tblastn_refuse_a_query_whose_id_matches_a_subjects_weakly() {
         release: None,
         version: Some(1),
     });
-    assert!(!refused(&bare, &other, "BLASTX"));
+    assert_eq!(refused(&bare, &other, "BLASTX"), None);
 }

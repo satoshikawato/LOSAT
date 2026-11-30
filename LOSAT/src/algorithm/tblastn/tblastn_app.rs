@@ -1862,6 +1862,29 @@ fn tblastn_query_scopes(
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+/// `-subject` (and `-in_pssm` with it): NCBI's stop of the query batch whose first query is
+/// `first` (of `queries`) and whose final hit lists are `batch_results`, where the remap of its
+/// Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after the reports
+/// of the batches before, before any byte of the batch's. A list gets a Seq-align where it has an
+/// HSP of a score other than 0 (`KappaResultHitList::aligned_subjects`).
+fn subject_remap_stop(
+    queries: &[FastaRecord],
+    subjects: &[FastaRecord],
+    first: usize,
+    batch_results: &[super::stage_d_results::KappaResultHitList],
+) -> Option<anyhow::Error> {
+    let aligned = batch_results
+        .iter()
+        .enumerate()
+        .flat_map(|(index, hitlist)| {
+            hitlist
+                .aligned_subjects()
+                .map(move |subject| (first + index, subject))
+        });
+    crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned)
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2478,14 +2501,15 @@ fn search(
                 compo_adjust_mode,
                 subject_set.sorts_results(),
             )?;
-            // `-db`: the definition lines of the batch's final hit lists are read where NCBI
-            // makes the batch's Seq-aligns (`database::read_titles`); a header file that NCBI
-            // cannot read fails this batch, after the reports of the batches before.
-            if database.is_some() {
-                if let Some(error) = reads.titles(&mut batch_results, &range, &mut titles)? {
-                    failed = Some((range, error));
-                    break;
-                }
+            // Where NCBI makes the batch's Seq-aligns, `-db` reads their titles (`read_titles`) and
+            // `-subject` remaps them (`subject_remap_stop`): either may fail the batch (no report).
+            let stop = match database {
+                Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
+                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
+            };
+            if let Some(error) = stop {
+                failed = Some((range, error));
+                break;
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-299
             // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the

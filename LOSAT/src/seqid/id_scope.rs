@@ -86,9 +86,6 @@ struct RoleIds {
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
     weak: HashSet<u64>,
-    /// The queries' `weak_keys`, the subjects' `kind_keys`: a query's id matches a subject's
-    /// weakly where they share one (`IdScope::add_record`, BLASTX and TBLASTN).
-    back: HashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -124,11 +121,12 @@ impl IdScope {
     /// accessions and releases, in any of GenBank, EMBL and DDBJ). So `-subject` `emb||LOCUSY` shows
     /// as the query `gb||LOCUSY`, and `ref|NP_1.1|` as itself beside the query `ref|NP_1|` (probe
     /// of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is found as itself.
-    /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, also stop where a
-    /// query's id matches a subject's weakly: NCBI BLAST+ 2.17.0 ends `ref|NP_1|` beside
-    /// `-subject` `ref|NP_1.1|` (and the reverse) with the C++ exception "Segment lengths in
-    /// std-seg alignment are inconsistent with sequence types" (rc 255; probe of fix round 1 of
-    /// X7-1w, fix1/tr), where BLASTN and TBLASTX show each record as itself.
+    /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
+    /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
+    /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
+    /// fs of fix round 2 of X7-1w). A pair that the scope does not find, of ids that match
+    /// (`ref|NP_1|` beside `-subject` `ref|NP_1.1|`, and the reverse), runs: its report-time stop
+    /// is `serial::seqalign::subject_remap_stop`'s.
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
@@ -147,38 +145,20 @@ impl IdScope {
         } else {
             (subjects, queries)
         };
-        let two_molecules = matches!(program, "BLASTX" | "TBLASTN");
         let mut shared = None;
-        let (mut keys, mut weak, mut back) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
             weak.clear();
-            back.clear();
             scope_keys(id, &mut keys);
             if query {
                 kind_keys(id, &mut weak);
-                weak_keys(id, &mut back);
             } else {
                 weak_keys(id, &mut weak);
-                kind_keys(id, &mut back);
             }
             let found = keys.iter().find_map(|key| other.own.get(key));
             // Found weakly, the subject shows with the query's other id, whatever the record.
             let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
-            if two_molecules
-                && found.is_none()
-                && !weakly
-                && back.iter().any(|key| other.back.contains(key))
-            {
-                let mut fasta = Vec::new();
-                label::fasta(id, &mut fasta);
-                anyhow::bail!(
-                    "a query and a subject record have the Seq-id {} under -parse_deflines, one \
-                     matching the other's (NCBI BLAST+ stops with an error); this is not \
-                     supported by LOSAT's {program}",
-                    String::from_utf8_lossy(&fasta)
-                );
-            }
             if found.is_some() || weakly {
                 let copy = found
                     .copied()
@@ -188,10 +168,14 @@ impl IdScope {
                 let Some((theirs, mine)) = copy else {
                     let mut fasta = Vec::new();
                     label::fasta(id, &mut fasta);
+                    let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
+                        "NCBI BLAST+ finds the subject as the query, of the other molecule type"
+                    } else {
+                        "NCBI BLAST+ shows them as one sequence"
+                    };
                     anyhow::bail!(
                         "a query and a subject record have the Seq-id {} under -parse_deflines \
-                         (NCBI BLAST+ shows them as one sequence); this is not supported by \
-                         LOSAT's {program}",
+                         ({ncbi}); this is not supported by LOSAT's {program}",
                         String::from_utf8_lossy(&fasta)
                     );
                 };
@@ -201,7 +185,6 @@ impl IdScope {
             }
             own.own.extend(keys.iter().map(|&key| (key, mark)));
             own.weak.extend(weak.iter().copied());
-            own.back.extend(back.iter().copied());
         }
         Ok(shared)
     }

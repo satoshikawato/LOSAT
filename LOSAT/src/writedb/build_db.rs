@@ -1556,6 +1556,9 @@ impl<'a> BuildDatabase<'a> {
     /// Hands the diagnostics that the writer posted since the last call to
     /// `warn`, the sink of the standard error stream, and flushes any writer stdout (`ib=...`).
     fn post_diagnostics(&mut self, warn: Warn<'_>) {
+        if !self.output_db.has_posts() {
+            return;
+        }
         let diagnostics = self.output_db.take_diagnostics();
         if !diagnostics.is_empty() {
             warn(diagnostics.strip_suffix(b"\n").unwrap_or(&diagnostics));

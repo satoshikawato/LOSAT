@@ -4641,7 +4641,8 @@ fn x_batch_traced<'l>(
         let (context, _, list) = &lists[at];
         let (result, fenced) = item(*context, oid, list, first)?
             .context("LOSAT internal error: a list of a batch was deferred")?;
-        if fenced {
+        if fenced && first.is_some() {
+            stage.whole(oid)?;
             first = None;
         }
         traced.insert(at, result);

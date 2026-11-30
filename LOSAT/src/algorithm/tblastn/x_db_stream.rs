@@ -167,8 +167,11 @@ impl<'a> XStageSubjects<'a> {
                 drop(slot);
                 let store = stream.read_stage(oid)?;
                 // NCBI reads the subject's ambiguity data here (the traceback's and the redo's
-                // fetch, `AmbiguityFetch::Traceback`).
-                stream.fetched(oid, stream.traceback_fetch())?;
+                // fetch, `AmbiguityFetch::Traceback`): of the subject whole, or where its slices
+                // are read (`damaged`) of those (`slices`), and at a fence of the whole (`whole`).
+                if !stream.x_descending(oid) {
+                    stream.fetched(oid, stream.traceback_fetch())?;
+                }
                 slot = stores[at].lock().unwrap_or_else(|e| e.into_inner());
                 Ok(XHeld::Store(Arc::clone(slot.get_or_insert(store))))
             }
@@ -177,6 +180,7 @@ impl<'a> XStageSubjects<'a> {
 
     /// Whether the slices of NCBI's partial fetch of subject `oid` can have other letters than its
     /// store (`XDbStream::x_descending`: only a damaged database). Valid once `held(oid)` has read it.
+    /// Its ambiguity data are read by its slices (`slices`) and its fetch whole (`whole`).
     pub(super) fn damaged(&self, oid: usize) -> bool {
         match self {
             Self::All(_) => false,
@@ -201,6 +205,16 @@ impl<'a> XStageSubjects<'a> {
                 let length = stream.read_shared(oid)?.len();
                 stream.slices(oid, &ranges_of(length))
             }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+    /// The fetch of subject `oid` whole after an alignment of its slices met a fence: the error of
+    /// its ambiguity data (`XDbStream::fetched`). Valid once `held(oid)` has read it.
+    pub(super) fn whole(&self, oid: usize) -> Result<()> {
+        match self {
+            Self::All(_) => Ok(()),
+            Self::Read { stream, .. } => stream.fetched(oid, stream.traceback_fetch()),
         }
     }
 

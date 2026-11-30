@@ -777,8 +777,9 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// Sequence `ordinal` of `db` as `read_nucleotide_stores` packs
 /// it (`PackedNucleotide::from_stored` of the stored 2-bit data, length and ambiguity runs), read
 /// with one read of the sequence file, and the error of its ambiguity runs (`StoredRuns`), for
-/// which the store holds none: the search reads its 2-bit data, and its fetch of the sequence's
-/// letters meets the error (`AmbiguityFetch`). The other errors are those of
+/// which the store holds none (every entry the data hold where only NCBI's reads past them fail,
+/// `AmbiguityFault::reach`): the search reads its 2-bit data, and its fetch of the sequence's
+/// letters meets the error (`AmbiguityFetch`, `AmbiguityFault::meets`). The other errors are those of
 /// `read_nucleotide_stores` for the same sequence: the search's read of one sequence
 /// (`SeqDb::read_nucleotide_search_sequence`, a negative length a store of no bases). With
 /// `mapped`, the bytes are read into a buffer that glibc maps from 1 MiB on, taken from
@@ -813,9 +814,9 @@ pub(crate) fn x_read_nucleotide_store(
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    let store_runs: &[crate::seqdb::AmbiguityRun] = match fault {
-        None => &runs,
-        Some(_) => &[],
+    let store_runs: &[crate::seqdb::AmbiguityRun] = match &fault {
+        Some(fault) if fault.reach.is_none() => &[],
+        _ => &runs,
     };
     let store = PackedNucleotide::x_from_stored_buffer(packed, length, store_runs);
     let sliced = match &fault {
@@ -854,6 +855,15 @@ pub(crate) struct StoredRuns {
 pub(crate) struct AmbiguityFault {
     pub(crate) error: Arc<SeqDbError>,
     pub(crate) reach: Option<crate::seqdb::AmbiguityReach>,
+}
+
+impl AmbiguityFault {
+    /// Whether NCBI's read of the bases before `end` (a region's end; the sequence's length for
+    /// its whole rebuild) meets the error: every read where the data cannot be read, one that
+    /// reads past them (`AmbiguityReach::reads_past`) where the rebuild of the whole sequence does.
+    pub(crate) fn meets(&self, end: usize) -> bool {
+        self.reach.is_none_or(|reach| reach.reads_past(end))
+    }
 }
 
 /// The length and the ambiguity runs of sequence `i` of `block`, with the errors of

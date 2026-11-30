@@ -1357,6 +1357,9 @@ pub(super) fn reported_subjects(
     // (the one model, `report_loads`).
     let (prefetch, reads, loads) =
         report_loads(database, titles, hitlists, reading, batches, has_nullb)?;
+    if let SubjectLetters::Stream(stream) = stores {
+        check_loads_read(stream, hitlists, &prefetch, letters)?;
+    }
     ordinals.sort_unstable();
     ordinals.dedup();
     // How the scopes of the queries that report each subject find a query for it, read while the
@@ -1464,7 +1467,11 @@ pub(super) fn reported_subjects(
             let store = match stores {
                 SubjectLetters::Stream(stream) => {
                     let store = stream.read(read_ordinal as usize)?;
-                    stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
+                    // The subject's own reads are those of `check_loads_read`; the letters of a
+                    // holder (another sequence) are its fetch whole.
+                    if read_ordinal != ordinal {
+                        stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
+                    }
                     // The letters of NCBI's data loader (`XDbStream::loader_of`).
                     stream
                         .loader_of(read_ordinal as usize, &store)
@@ -1512,6 +1519,48 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The reports' reads of the subjects of `hitlists` (by ordinal id) whose ambiguity data cannot be
+/// read, which NCBI's traceback read on slices before the data's reach (`AmbiguityFault::reach`;
+/// the others met the error there): a query whose batch prefetches
+/// (`BatchPrefetch::prefetches`), and every query where the reports show letters (`letters`),
+/// reads each subject's aligned bases (`stage_e_report::subject_endpoints`) through NCBI's data
+/// loader, whose slices up to the one that holds the last aligned base (`seqdb::loader_end`) read
+/// the data up to their end: a read that meets the error (`XDbStream::fetched_to`) gives the
+/// traceback's fetch's.
+fn check_loads_read(
+    stream: &XDbStream<'_>,
+    hitlists: &[KappaResultHitList],
+    prefetch: &shared::BatchPrefetch,
+    letters: bool,
+) -> Result<()> {
+    let read = hitlists
+        .iter()
+        .enumerate()
+        .filter(|&(query, _)| letters || prefetch.prefetches(query))
+        .flat_map(|(_, hitlist)| hitlist.lists());
+    for list in read {
+        let ordinal = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
+        if !stream.ambiguity_unread(ordinal) {
+            continue;
+        }
+        let length = stream.read_length(ordinal)?;
+        let subject_len = i32::try_from(length)?;
+        let last = list.hsps.hsps.iter().map(|linked| {
+            let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
+            start.max(end)
+        });
+        let Some(last) = last.max() else {
+            continue;
+        };
+        let end = crate::seqdb::loader_end(length, usize::try_from(last)?);
+        stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
+    }
+    Ok(())
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads

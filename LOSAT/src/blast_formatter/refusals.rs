@@ -20,6 +20,10 @@ pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 2
 /// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
 pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
 
+/// The archive formats' name in `Refusal::NotCovered`: `-outfmt 11` in each encoding of
+/// `ARCHIVE_FORMAT`.
+pub(crate) const ARCHIVE_FORMATS: &str = "archive output formats (11 in ASN.1 text, binary or XML)";
+
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
 #[cfg(test)]
@@ -60,19 +64,21 @@ pub(crate) enum Refusal {
     /// A value that LOSAT's encoder of the output format does not write yet
     /// (`report::serial::SerialError`), in an archive's results (`-outfmt 12`) or in its request
     /// or results (`-outfmt 11`, which writes the archive again), what it is and the format (a
-    /// limit of LOSAT's writers, not of the input): a NaN or an infinite real
-    /// number in `-outfmt 12`, at which NCBI stops with an error of its JSON stream (agent C6 of
-    /// line RG item F3, 2026-11-23, `remaining-gaps-20261112/F/f3/tmp/c6/pd`; in 9 NCBI writes
-    /// its one special octet, as LOSAT's ASN.1 binary encoder does), and the values the encoders
-    /// leave unwritten (in 12 a UTF8String, a NULL value and an OCTET STRING; a member read into
-    /// a delay buffer). The bytes of the Seq-annot that went to the output before it stay
-    /// written.
+    /// limit of LOSAT's writers, not of the input): the values the encoders leave unwritten (in 12
+    /// a UTF8String, a NULL value and an OCTET STRING; a member read into a delay buffer). The
+    /// bytes of the Seq-annot that went to the output before it stay written. A NaN or an infinite
+    /// real number in `-outfmt 12` is not refused: NCBI's JSON stream throws there
+    /// (`archive::write_streamed`, line RG X-evalue-nan, 2026-11-29).
     Unwritable(&'static str, i32),
     /// A form of a BLAST archive that a group of output formats (`format`: the tabular formats
-    /// 6, 7, 10 and 20, or the pairwise and query-anchored formats 0 to 4) refuses by name
-    /// (decisions F3-13 and F3-19 of line RG, O9): translated programs in pairwise/query-anchored
-    /// formats, queries given as locations (in pairwise formats, or in tabular formats when the
-    /// database does not hold them or their definition line is repaired or taxonomy lookups throw),
+    /// 6, 7, 10 and 20, the pairwise and query-anchored formats 0 to 4, or the archive formats of
+    /// 11) refuses by name
+    /// (decisions F3-13 and F3-19 of line RG, O9; the archive formats of `-outfmt 11`, PR 6b):
+    /// translated programs in pairwise/query-anchored formats, queries given as locations (in
+    /// pairwise formats, in tabular formats when neither the database nor the subjects hold them
+    /// (a local id's rows, which NCBI writes without the query's sequence, among them), and in
+    /// tabular and archive formats when their definition line is repaired or taxonomy lookups
+    /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
     /// ids NCBI's scope may find otherwise than LOSAT. What it is.
     NotCovered { format: &'static str, what: String },
@@ -80,8 +86,10 @@ pub(crate) enum Refusal {
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce
     /// (`archive::setup_subjects`): what it holds.
     SubjectSetup(String),
-    /// `-outfmt 11` of an archive whose queries are a `seq-loc-list`: NCBI's `CObjMgr_QueryFactory`
-    /// resolves the locations through its data loaders (the database or NCBI's servers).
+    /// `-outfmt 11` of an archive whose queries are a `seq-loc-list` with a location whose Seq-id
+    /// neither the archive's database nor its `-subject` sequences hold: NCBI's scope then asks
+    /// NCBI's servers for it (`tabular::Located::Elsewhere`; the queries that they hold are
+    /// written as NCBI writes them).
     SeqLocQuery,
 }
 
@@ -138,8 +146,9 @@ impl Refusal {
             ),
             Refusal::SeqLocQuery => format!(
                 "output format 11 of a BLAST archive whose queries are a list of sequence \
-                 locations (seq-loc-list), for which NCBI BLAST+ fetches sequences from its data \
-                 loaders, is not supported by LOSAT's {}",
+                 locations (seq-loc-list), when the id of a location is not in the local \
+                 database or the subjects (NCBI BLAST+ then asks NCBI's servers for its \
+                 sequence), is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::NotCovered { format, what } => format!(
@@ -232,6 +241,10 @@ pub(crate) fn documented() -> Vec<Refusal> {
         },
         Refusal::NotCovered {
             format: PAIRWISE_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: ARCHIVE_FORMATS,
             what: String::new(),
         },
         Refusal::SubjectSetup(String::new()),

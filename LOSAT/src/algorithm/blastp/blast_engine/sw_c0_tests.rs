@@ -31,6 +31,7 @@ fn dummy_hsp(oid: u32, q_idx: usize, score: i32, evalue: f64) -> BlastpHsp {
         num_positives: 12,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 

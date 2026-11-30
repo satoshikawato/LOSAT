@@ -1224,7 +1224,8 @@
   with the posts of the formatter's reads of the definition line after those of the Seq-aligns and
   of the prefetch's loads: two at each description line (with `-html` the links' registry between
   the two) and one at each alignment heading of outfmt 0, one at each Hit of outfmt 5 and 13 to 16
-  before its taxonomy lookups, two at each Seq-align of outfmt 18, the second at its first shown
+  before its taxonomy lookups, two at each Seq-align that the organism report (outfmt 18) does not
+  skip (one of the subject of the Seq-align before it), the second at its first shown
   definition line before its taxonomy lookup (a sequence whose walk meets a definition line without
   a Seq-id is read again at each of its next Seq-aligns, as NCBI reads it, while 1.137's exception
   keeps its rows once and covers the rows only; such a sequence is one of a database with

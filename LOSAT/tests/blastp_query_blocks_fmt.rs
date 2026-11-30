@@ -854,9 +854,10 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
 }
 
 // `-db`: one stored title with a Latin-1 byte, on a subject with hits (outfmt 5, 15 and 16 write
-// NCBI's 803.7 posts of the prefetch's load and of the Hit's read, line RG-KB 9b-2; outfmt 8 those
-// of its Seq-aligns, 9(b)) and on one without (all complete): the block search is not used, and the
-// run ends as the search of all queries does.
+// NCBI's 803.7 posts of the prefetch's load and of the Hit's read, line RG-KB 9b-2, which
+// `the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on` checks
+// against NCBI's bytes; outfmt 8 those of its Seq-aligns, 9(b)) and on one without (all complete):
+// the block search is not used, and the run ends as the search of all queries does.
 // One case per path (CI time): with hits outfmt 5 and 8 (one check, `x_titles_read_allow_blocks`)
 // and 15 (the titles with the taxids, `x_titles_taxids_allow_blocks`), without hits 8 and 16; both
 // checks are unit tests at one and four threads (`database.rs`).
@@ -958,6 +959,86 @@ fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The NCBI-frozen rows `db.tchar.blastp.{5,15,16}` (`tests/db_search_manifest/blastp.tchar.tsv`,
+// line RG-KB 9b-2): titles with bytes outside the printable range, whose 803.7 posts NCBI writes at
+// the prefetch's loads and at each `Hit`'s read. With `LOSAT_X_BPQBLOCK=1` LOSAT must write NCBI's
+// bytes, standard error included, at one and four threads (review 5 of 9b-2, R5b-N3: the posts are
+// checked against NCBI's, not against LOSAT's search of all queries).
+#[test]
+fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on() {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest =
+        std::fs::read_to_string(engine.join("tests/db_search_manifest/blastp.tchar.tsv")).unwrap();
+    let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
+    let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
+    let (id, db, query, extra, format) = (
+        column("row_id"),
+        column("db"),
+        column("query"),
+        column("extra_args"),
+        column("outfmt"),
+    );
+    let frozen = engine.join("tests/fixtures/db_search");
+    let mut rows = 0;
+    for line in lines {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let row = cells[id];
+        if !matches!(
+            row,
+            "db.tchar.blastp.5" | "db.tchar.blastp.15" | "db.tchar.blastp.16"
+        ) {
+            continue;
+        }
+        assert_eq!(
+            cells[extra], "",
+            "{row}: no variable or argument of its own"
+        );
+        let expected_err = std::fs::read_to_string(frozen.join(format!("{row}.err")))
+            .unwrap()
+            .in_losat_words();
+        assert!(expected_err.contains("Error: (803.7) [blastp] "), "{row}");
+        let expected_out = temp_support::expected_losat_bytes(
+            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
+        );
+        for threads in THREADS {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+            for (name, _) in std::env::vars_os() {
+                let text = name.to_string_lossy();
+                if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
+                    || text == "BATCH_SIZE"
+                    || text == "PRE_FETCH_SEQS_LIMIT"
+                    || text.starts_with("NCBI")
+                    || text.starts_with("BLAST")
+                {
+                    command.env_remove(name);
+                }
+            }
+            // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
+            let _files = run_files(&mut command);
+            let output = command
+                .current_dir(engine)
+                .arg("blastp")
+                .args(["-db", cells[db], "-query", cells[query]])
+                .args(["-outfmt", cells[format]])
+                .args(["-num_threads", &threads.to_string()])
+                .env("LOSAT_X_BPQBLOCK", "1")
+                .output()
+                .expect("run LOSAT");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let what = format!("{row} threads {threads}");
+            assert!(output.status.success(), "{what}: {stderr}");
+            assert!(
+                output.stdout == expected_out,
+                "{what}: the bytes of NCBI differ"
+            );
+            assert_eq!(stderr, expected_err, "{what}: standard error differs");
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 3);
 }
 
 // outfmt 5, 16 and 8 with a `-db` path in a directory whose name is outside US-ASCII: the database

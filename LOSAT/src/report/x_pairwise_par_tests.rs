@@ -165,6 +165,36 @@ fn titles() -> Vec<Arc<[u8]>> {
         .collect()
 }
 
+// A piece marked for its texts or its `-html` posts alone (`marks` without `titles`) marks no read
+// of a definition line, so that a report whose reads post nothing makes no call for them
+// (`ReportHooks`; review 5 of line RG-KB item 9b-2, R5b-N1); with `titles` it marks them.
+#[test]
+fn a_piece_marks_the_title_reads_only_where_they_post() {
+    let hits = report_hits();
+    let by_query = by_query(&hits);
+    let titles = titles();
+    let marks = Marks {
+        num_alignments: 10,
+        fail_at: None,
+        joined: None,
+        merged: false,
+    };
+    let groups: Vec<_> = by_query
+        .iter()
+        .map(|query_hits| QueryGroup::new(query_hits, &titles, |_, _| false))
+        .collect();
+    let title_places = |titled: bool| {
+        pieces(&marks, 0, &groups, usize::MAX)
+            .into_iter()
+            .map(|piece| format_piece(&marks, groups[piece.query].as_ref(), piece, (true, titled)))
+            .flat_map(|formatted| formatted.places)
+            .filter(|(_, place)| matches!(place, ReportPlace::Titles(..)))
+            .count()
+    };
+    assert_eq!(title_places(false), 0);
+    assert!(title_places(true) > 0);
+}
+
 #[test]
 fn pieces_of_any_size_concatenate_to_the_serial_report() {
     let hits = report_hits();
@@ -187,7 +217,8 @@ fn pieces_of_any_size_concatenate_to_the_serial_report() {
             let planned = pieces(&marks, 0, &groups, piece_bytes);
             let mut joined = Vec::new();
             for &piece in &planned {
-                let formatted = format_piece(&marks, groups[piece.query].as_ref(), piece, false);
+                let formatted =
+                    format_piece(&marks, groups[piece.query].as_ref(), piece, (false, false));
                 formatted.result.unwrap();
                 assert!(formatted.places.is_empty());
                 joined.extend_from_slice(&formatted.buffer.bytes);

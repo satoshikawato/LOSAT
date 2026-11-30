@@ -1242,13 +1242,13 @@ fn pieces<S: QuerySections>(
 
 /// One piece into its own buffer, by the serial writer's calls; with the places in the buffer
 /// where the serial writer writes to the diagnostics (`ReportPlace`, `at_place`; only when
-/// `marks`), what a failed call left in the buffer (the serial writer has written it before the
-/// error) and the error.
+/// `marks`, those of the reads of the definition lines only when `titles` too), what a failed
+/// call left in the buffer (the serial writer has written it before the error) and the error.
 fn format_piece<S: QuerySections>(
     sections: &S,
     group: Option<&QueryGroup<'_>>,
     piece: Piece,
-    marks: bool,
+    (marks, titles): (bool, bool),
 ) -> Formatted {
     let mut buffer = crate::report::ostream::CutBuffer::default();
     let mut places: Vec<(usize, ReportPlace)> = Vec::new();
@@ -1258,9 +1258,10 @@ fn format_piece<S: QuerySections>(
         }
         Ok(())
     };
-    // The reads of the definition lines are marked where the piece's places are (`marks`: also
-    // where some subject's read posts, `QueryWarnings::reads_titles`).
-    let mut mark = ReportHooks::new(&mut at, marks);
+    // The reads of the definition lines are marked only where some subject's read posts
+    // (`titles`, `QueryWarnings::reads_titles`): a piece marked for its texts or its `-html`
+    // posts alone makes no call for them (`ReportHooks`; review 5 of line RG-KB item 9b-2, R5b-N1).
+    let mut mark = ReportHooks::new(&mut at, marks && titles);
     let result = (|| match piece.part {
         Part::Head => sections.head(&mut buffer, piece.query, group, &mut mark),
         Part::Alignments((first, first_hsp), (last, end_hsp)) => {
@@ -1441,18 +1442,21 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
             // the serial writer writes to the diagnostics; the texts are written there
             // (`at_place`).
             let links = sections.html_links();
+            let titles = warnings.as_deref().is_some_and(QueryWarnings::reads_titles);
             let marked: Vec<bool> = chunk
                 .iter()
                 .map(|piece| {
                     links.is_some()
-                        || warnings.as_deref().is_some_and(|warnings| {
-                            warnings.reads_with_texts(piece.query) || warnings.reads_titles()
-                        })
+                        || titles
+                        || warnings
+                            .as_deref()
+                            .is_some_and(|warnings| warnings.reads_with_texts(piece.query))
                 })
                 .collect();
             let indexed: Vec<(Piece, bool)> = chunk.iter().copied().zip(marked).collect();
             let buffers = map(pool, &indexed, |&(piece, marks)| {
-                format_piece(sections, groups[piece.query - first].as_ref(), piece, marks)
+                let group = groups[piece.query - first].as_ref();
+                format_piece(sections, group, piece, (marks, titles))
             });
             for (piece, formatted) in chunk.iter().zip(buffers) {
                 match piece.part {

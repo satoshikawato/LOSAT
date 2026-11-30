@@ -539,7 +539,7 @@ describe("the run's working directory", () => {
     const main = new RunDirectory(table, syncReader(contents).read);
     main.open(list);
     const thread = new RunDirectory(table, syncReader(contents).read);
-    thread.take(list);
+    thread.take(list, main.kept);
     const a = guest(main);
     const b = guest(thread);
     const { fd } = a.open('nt.00.nsq');
@@ -599,7 +599,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const main = new RunDirectory(table, mainReader.read);
     main.open(list);
     const thread = new RunDirectory(table, threadReader.read);
-    thread.take(list);
+    thread.take(list, main.kept);
     return { table, list, contents, main, thread, mainReader, threadReader, a: guest(main), b: guest(thread) };
   }
 
@@ -700,9 +700,9 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const { list, main, thread, a, b, mainReader, threadReader, contents } = threadsOf({ 'db.pin': first });
     const { fd } = a.open('db.pin');
     preadChecked(b, fd, first, 0, 9);
-    // The thread returns (`take([])`) and another starts with the run's files: the bytes stay the run's.
-    thread.take([]);
-    thread.take(list);
+    // The thread returns (`take([], undefined)`) and another starts with the run's files and store: the bytes stay the run's.
+    thread.take([], undefined);
+    thread.take(list, main.kept);
     preadChecked(a, fd, first, 0, 9);
     expect(mainReader.reads).toEqual([]);
     expect(threadReader.reads).toEqual([[0, 9]]);
@@ -711,7 +711,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const next = [{ name: 'db.pin', file: new Blob([other as BlobPart]) }];
     contents.set(next[0]!.file, other);
     main.open(next);
-    thread.take(next);
+    thread.take(next, main.kept);
     expect(main.keptBytes).toBe(0);
     const again = a.open('db.pin').fd;
     preadChecked(b, again, other, 0, 9);
@@ -720,6 +720,38 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
       [0, 9],
       [0, 9],
     ]);
+  });
+
+  it("gives each run a store of its own, which goes with the run; a thread of a run that starts late reads through that run's", () => {
+    // Before R1 of WW4m a thread took the store's run number as it took the files: a thread of the first run that started
+    // after the next run's files were opened kept the first run's bytes as the next run's, which the next run then read.
+    const first = new TextEncoder().encode('first run');
+    const { list, main, thread, a, b, mainReader, threadReader, contents } = threadsOf({ 'db.pin': first });
+    const firstKept = main.kept;
+    expect(firstKept).toBeInstanceOf(SharedArrayBuffer);
+    const other = new TextEncoder().encode('other run');
+    const next = [{ name: 'db.pin', file: new Blob([other as BlobPart]) }];
+    contents.set(next[0]!.file, other);
+    main.open(next);
+    expect(main.kept).toBeInstanceOf(SharedArrayBuffer);
+    expect(main.kept).not.toBe(firstKept);
+    // The first run's thread takes its start only now: the first run's files and store.
+    thread.take(list, firstKept);
+    const { fd } = a.open('db.pin');
+    preadChecked(b, fd, first, 0, 9);
+    preadChecked(a, fd, other, 0, 9);
+    expect(threadReader.reads).toEqual([[0, 9]]);
+    expect(mainReader.reads).toEqual([[0, 9]]);
+    // The runs end: no store is held, as no piece was before WW4m once a run ended.
+    main.open([]);
+    thread.take([], undefined);
+    expect(main.kept).toBeUndefined();
+    expect(thread.kept).toBeUndefined();
+    expect(main.keptBytes).toBe(0);
+    // A serial directory's store is an ArrayBuffer of the run's own.
+    const serial = binaryDirectoryOf({ a: new Uint8Array(10) }).directory;
+    expect(serial.kept).toBeInstanceOf(ArrayBuffer);
+    expect(serial.kept).not.toBeInstanceOf(SharedArrayBuffer);
   });
 
   it("lets go of a removed user's file's bytes once no descriptor has it open", () => {

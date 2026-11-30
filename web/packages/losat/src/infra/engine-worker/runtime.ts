@@ -617,7 +617,7 @@ export class EngineRuntime {
     // The maximum that the module declares, or a smaller one where the browser cannot
     // reserve it; never a larger one (plan TD-7).
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
-    // The table of the directory's descriptors and of the bytes that a run's reads keep, which every thread of the instance shares.
+    // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
     const threads = new ThreadHost({ module, memory, maximumPages, main: this.options.main, use, directory });
     try {

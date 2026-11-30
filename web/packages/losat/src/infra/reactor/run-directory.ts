@@ -20,10 +20,10 @@
 // sequences and the last offset, again for every block), begins a block of protein letters one byte before where the
 // last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
 // place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
-// 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store in the directory's table
-// (kept-store.ts), which the run's threads share as they share its descriptors (line NP WW4m, 2026-11-30): the threads
-// of a search take a database's blocks in turn, and each finds the bytes that any of them read, so that the blocks are
-// read ahead as one stream. The Node hosts of LOSAT's tests give the engine the same
+// 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store for the run (kept-store.ts),
+// a buffer that `open` makes for the run's files and that each thread of the run gets with them (line NP WW4m,
+// 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them read,
+// so that the blocks are read ahead as one stream; the store goes with the run. The Node hosts of LOSAT's tests give the engine the same
 // view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
@@ -53,12 +53,12 @@
 // reads it from the search's threads. A descriptor that one thread opened must therefore be read on another: each
 // thread worker has a WASI shim of its own, so the descriptors live in a table in memory that every thread of the instance shares (`table`, a
 // SharedArrayBuffer for the threaded module), each entry the number of the file in the run's list (for a
-// folder, its place in the run's list of folders) and its position; the same table holds the run's kept bytes.
+// folder, its place in the run's list of folders) and its position.
 // The list itself is the same on every thread: the Engine worker gives it to each thread that the run starts
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
 import type { DirectoryFile } from '../../domain/run-files.js';
-import { KeptStore, STORE_BYTES } from './kept-store.js';
+import { KeptStore, STORE_BYTES, type PieceRead } from './kept-store.js';
 
 export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
 
@@ -77,15 +77,10 @@ export const FILE_FD_BASE = 0x40000000;
 /** How many files of the directory may be open at once. */
 export const OPEN_FILES = 1024;
 /**
- * The bytes of the descriptors in the table (`RunDirectory.table`): per slot the file (Int32) and the position (BigInt64).
- * A slot is 0 when free, the file's number plus 1 for a file, and minus the folder's number plus 1 for a folder.
+ * The bytes of the table of descriptors (`RunDirectory.table`): per slot the file (Int32) and the position (BigInt64). A
+ * slot is 0 when free, the file's number plus 1 for a file, and minus the folder's number plus 1 for a folder.
  */
-const DESCRIPTOR_BYTES = 12 * OPEN_FILES;
-/**
- * The bytes of the directory's table (`RunDirectory.table`): the descriptors, then the store of the bytes that the run's
- * reads keep (kept-store.ts, `STORE_BYTES`: at most KEEP_BYTES of them, and blocks that no read took are never written).
- */
-export const TABLE_BYTES = DESCRIPTOR_BYTES + STORE_BYTES;
+export const TABLE_BYTES = 12 * OPEN_FILES;
 /** The most bytes that one read takes from a Blob, so that a large read does not hold a second copy of its bytes. */
 const READ_LIMIT = 16 * 1024 * 1024;
 /** The bytes of a chunk of what a run writes (a frame of a tool's file holds one chunk at most). */
@@ -303,14 +298,13 @@ export class RunDirectory {
   private readonly modes = new Uint8Array(OPEN_FILES);
   /** Per slot of a folder that is being listed, the entries as the listing began (`fd_readdir`). */
   private readonly listings = new Map<number, readonly ListEntry[]>();
-  /** The bytes that the run's reads took from the user's files (`readBase`), in the table: one store for its threads. */
-  private readonly store: KeptStore;
-  /** The number of the run whose files the directory holds, in the store (`take`). */
-  private storeRun = 0;
+  /** The bytes that the run's reads took from the user's files (`readBase`): the run's store, one for its threads (`take`). */
+  private store: KeptStore | undefined;
+  private storeBuffer: ArrayBuffer | SharedArrayBuffer | undefined;
 
   /**
-   * @param table the table of descriptors and kept bytes (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the
-   *   threaded instance shares, or an ArrayBuffer of the serial instance's own
+   * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
+   *   instance shares, or an ArrayBuffer of the serial instance's own
    * @param read the read of a Blob (`fileReaderSync` in a worker); undefined where there is none, and a read then
    *   fails with EIO
    */
@@ -320,8 +314,7 @@ export class RunDirectory {
   ) {
     this.slots = new Int32Array(table, 0, OPEN_FILES);
     this.positions = new BigInt64Array(table, 4 * OPEN_FILES, OPEN_FILES);
-    this.store = new KeptStore(table, DESCRIPTOR_BYTES);
-    this.take([]);
+    this.take([], undefined);
   }
 
   /** The files that the user gave the directory. */
@@ -337,9 +330,17 @@ export class RunDirectory {
     return this.searchFolders;
   }
 
+  /**
+   * The run's store of the bytes that its reads keep (kept-store.ts), which a thread of the run takes with the run's files
+   * (`take`); none while the directory has no files.
+   */
+  get kept(): ArrayBuffer | SharedArrayBuffer | undefined {
+    return this.storeBuffer;
+  }
+
   /** The bytes of the blocks that hold the user's bytes that the run's reads keep (`readBase`; at most KEEP_BYTES). */
   get keptBytes(): number {
-    return this.store.keptBytes;
+    return this.store?.keptBytes ?? 0;
   }
 
   /** The bytes that the run's writes hold in this worker's memory (its chunks, also those of removed files still open). */
@@ -350,19 +351,19 @@ export class RunDirectory {
   }
 
   /**
-   * Gives the directory the files of a run, and ends the descriptors, drops the files and lets go of the kept bytes that
-   * an earlier run left (the Engine worker, before a run's first call into the instance, while no thread of the instance
-   * runs). Two files of
-   * one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
+   * Gives the directory the files of a run, with a store of its own for the bytes that its reads keep (a SharedArrayBuffer
+   * when the table is one, which the run's threads then share), and ends the descriptors and drops the files and the
+   * kept bytes that an earlier run left (the Engine worker, before a run's first call into the instance, while no thread
+   * of the instance runs; `open([])` once the run has ended keeps nothing). Two files of one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
    * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
    */
   open(files: readonly DirectoryFile[], options: { readonly writable?: boolean; readonly blastdb?: string } = {}): void {
     const writable = options.writable === true;
-    if (writable && typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer) {
+    const shared = typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer;
+    if (writable && shared) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
-    this.store.empty();
-    this.take(files);
+    this.take(files, files.length === 0 ? undefined : shared ? new SharedArrayBuffer(STORE_BYTES) : new ArrayBuffer(STORE_BYTES));
     this.searchFolders = options.blastdb;
     this.writable = writable;
     this.slots.fill(0);
@@ -372,10 +373,11 @@ export class RunDirectory {
   }
 
   /**
-   * Gives the directory the files of a run that the Engine worker opened (`open`): a thread worker's, as a thread of the
-   * run starts and once it has returned. The kept bytes are the run's, which its other threads go on reading.
+   * Gives the directory the files of a run that the Engine worker opened (`open`) and the run's store (`kept`): a thread
+   * worker's, as a thread of the run starts (both come with its start), and once it has returned (none: the worker then
+   * holds nothing of the run).
    */
-  take(files: readonly DirectoryFile[]): void {
+  take(files: readonly DirectoryFile[], kept: ArrayBuffer | SharedArrayBuffer | undefined): void {
     const root: DirNode = { kind: 'dir', id: 0, ino: 1n, children: new Map(), parent: undefined, name: '', removed: false, mtime: 0n };
     const outside: DirNode = { kind: 'dir', id: OUTSIDE_ID, ino: BigInt(files.length + 1 + OUTSIDE_ID), children: new Map(), parent: undefined, name: '', removed: false, mtime: 0n };
     const fileNodes: FileNode[] = [];
@@ -426,7 +428,8 @@ export class RunDirectory {
     this.files = files;
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
-    this.storeRun = this.store.run;
+    this.storeBuffer = kept;
+    this.store = kept === undefined ? undefined : new KeptStore(kept);
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);
   }
 
@@ -476,7 +479,7 @@ export class RunDirectory {
 
   /**
    * The user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob, the caller's own. The bytes that the run's reads
-   * took from the Blobs are kept in one store for the run, which its threads share (kept-store.ts `KeptStore.read`: at
+   * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: at
    * most KEEP_BYTES in blocks, in KEEP_PIECES pieces, those used longest ago going first), as an OS keeps them in its
    * cache: a read of bytes that are kept, by any thread of the run, takes them from there, also when they lie in several
    * pieces, and waits for those that another thread is reading. Where the bytes are not all kept, the rest is read from
@@ -490,13 +493,15 @@ export class RunDirectory {
   private readBase(node: FileNode, start: number, end: number): Uint8Array {
     const read = this.read;
     if (read === undefined) throw new Error('this thread cannot read a file synchronously');
+    if (this.store === undefined) throw new Error("this thread has the run's files without the run's store");
     const blob = node.base!;
-    return this.store.read(this.storeRun, node.id, node.baseSize, start, end, (at, stop) => read(blob, at, stop));
+    const fromBlob: PieceRead = (at, stop) => read(blob, at, stop);
+    return this.store.read(node.id, node.baseSize, start, end, fromBlob);
   }
 
   /** `node`'s kept bytes go (a file that the run removed and that no descriptor has open). */
   private forget(node: FileNode): void {
-    this.store.forget(this.storeRun, node.id);
+    this.store?.forget(node.id);
   }
 
   /** `length` bytes of `node` from `start` (within its size): its chunks, the user's bytes below them, zeros in a hole. */

@@ -79,7 +79,7 @@ describe("a thread worker where the site's data is blocked", () => {
     Atomics.store(slot, 0, SLOT_RUNNING);
     use.startThread();
     const started = new Int32Array(new SharedArrayBuffer(4));
-    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [] };
+    const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept: undefined };
     scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
     await until(() => received.length === 2);
     expect(received[1]).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });

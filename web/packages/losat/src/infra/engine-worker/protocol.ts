@@ -311,7 +311,7 @@ export interface ThreadPrepare {
   readonly faults: MessagePort;
   /** The use count of the instance (instance-use.ts): a thread counts itself off when it returns. */
   readonly use: SharedArrayBuffer;
-  /** The table of the descriptors and kept bytes of the run's working directory that the instance's threads share (run-directory.ts). */
+  /** The table of the descriptors of the run's working directory that the instance's threads share (run-directory.ts). */
   readonly directory: SharedArrayBuffer;
 }
 
@@ -329,6 +329,11 @@ export interface ThreadStart {
   readonly started: SharedArrayBuffer;
   /** The files of the run's working directory (run-directory.ts), which the thread reads as the run's other threads do. */
   readonly files: readonly DirectoryFile[];
+  /**
+   * The run's store of the bytes that its reads keep (run-directory.ts `kept`, kept-store.ts), which the run's threads
+   * share; none for a run of no files.
+   */
+  readonly kept: SharedArrayBuffer | undefined;
 }
 
 export type ThreadCommand = ThreadPrepare | ThreadStart;

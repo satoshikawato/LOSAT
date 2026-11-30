@@ -51,10 +51,9 @@ export interface ThreadHostOptions {
    */
   readonly use: InstanceUse;
   /**
-   * The run's working directory of the instance (run-directory.ts), on a table of descriptors and kept bytes in a
-   * SharedArrayBuffer: each thread worker shares the table, and each thread starts with the directory's files of the run
-   * that spawns it.
-   * An empty one of its own by default (an instance without files).
+   * The run's working directory of the instance (run-directory.ts), on a table of descriptors in a SharedArrayBuffer:
+   * each thread worker shares the table, and each thread starts with the directory's files of the run that spawns it and
+   * the run's store of the bytes that its reads keep (`kept`). An empty one of its own by default (an instance without files).
    */
   readonly directory?: RunDirectory;
   readonly createWorker?: () => Worker;
@@ -167,6 +166,7 @@ export class ThreadHost {
       startArg,
       started: started.buffer as SharedArrayBuffer,
       files: this.directory.list,
+      kept: this.directory.kept as SharedArrayBuffer | undefined,
     };
     slot.worker.postMessage(command);
     // In slices: in WebKit a worker whose thread waits ends only when the wait returns, and keeps

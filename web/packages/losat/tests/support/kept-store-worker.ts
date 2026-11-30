@@ -16,7 +16,7 @@ interface Ask {
 }
 
 const { buffer, gate } = workerData as { buffer: SharedArrayBuffer; gate: SharedArrayBuffer };
-const store = new KeptStore(buffer, 0);
+const store = new KeptStore(buffer);
 // gate[0]: set to 1 once a held read has begun; gate[1]: set to 1 by the test to let it go.
 const words = new Int32Array(gate);
 const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at / 251)) % 256;
@@ -24,7 +24,7 @@ const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at
 parentPort!.on('message', (ask: Ask) => {
   const reads: Array<[number, number]> = [];
   try {
-    const bytes = store.read(store.run, ask.file, ask.size, ask.start, ask.end, (start, end) => {
+    const bytes = store.read(ask.file, ask.size, ask.start, ask.end, (start, end) => {
       reads.push([start, end]);
       if (ask.hold === true) {
         Atomics.store(words, 0, 1);

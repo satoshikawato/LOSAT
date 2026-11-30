@@ -13,10 +13,10 @@ const bytesOf = (file: number, start: number, end: number) => Uint8Array.from({ 
 
 /** A store of its own (the serial instance's) and its reads, each checked against the file's bytes; the reads of the "Blobs". */
 function storeOf(buffer: ArrayBuffer | SharedArrayBuffer = new ArrayBuffer(STORE_BYTES)) {
-  const store = new KeptStore(buffer, 0);
+  const store = new KeptStore(buffer);
   const reads: Array<[number, number, number]> = [];
   const get = (file: number, size: number, start: number, end: number) => {
-    const bytes = store.read(store.run, file, size, start, end, (at, stop) => {
+    const bytes = store.read(file, size, start, end, (at, stop) => {
       reads.push([file, at, stop]);
       return bytesOf(file, at, stop);
     });
@@ -90,9 +90,9 @@ describe("the kept bytes of a run's files", () => {
     const { store, reads, get } = storeOf();
     const inner: Array<[number, number]> = [];
     // A read of KEEP_BYTES elsewhere takes every block, and while it is filled, two reads of another file find none.
-    const bytes = store.read(store.run, 0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
+    const bytes = store.read(0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
       for (let i = 0; i < 2; i++) {
-        const got = store.read(store.run, 1, 1000, 5, 10, (start, end) => {
+        const got = store.read(1, 1000, 5, 10, (start, end) => {
           inner.push([start, end]);
           return bytesOf(1, start, end);
         });
@@ -113,23 +113,15 @@ describe("the kept bytes of a run's files", () => {
     expect(store.keptBytes).toBe(BLOCK_BYTES);
   });
 
-  it('lets go of every piece and counts the run on when it is emptied, and of a file of the run when it forgets it', () => {
+  it('lets go of the pieces of a file of the run when it forgets it', () => {
     const { store, reads, get } = storeOf();
     get(0, 1000, 0, 10);
     get(1, 1000, 0, 10);
-    store.forget(store.run, 0);
+    store.forget(0);
     expect(store.keptBytes).toBe(BLOCK_BYTES);
     get(1, 1000, 0, 10);
-    // A file of another run's number is another file.
-    store.forget(store.run + 1, 1);
-    get(1, 1000, 0, 10);
-    expect(reads.map(([file]) => file)).toEqual([0, 1]);
-    const run = store.run;
-    store.empty();
-    expect(store.run).toBe(run + 1);
-    expect(store.keptBytes).toBe(0);
-    get(1, 1000, 0, 10);
-    expect(reads.map(([file]) => file)).toEqual([0, 1, 1]);
+    get(0, 1000, 0, 10);
+    expect(reads.map(([file]) => file)).toEqual([0, 1, 0]);
   });
 });
 
@@ -156,7 +148,7 @@ describe("two threads of a run on the store that they share (Node worker threads
     const buffer = new SharedArrayBuffer(STORE_BYTES);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
-    const store = new KeptStore(buffer, 0);
+    const store = new KeptStore(buffer);
     const a = thread(buffer, gate);
     const b = thread(buffer, gate);
     // A reads from the file's start (64 KiB ahead) and holds inside its read, on the piece being filled.
@@ -181,7 +173,7 @@ describe("two threads of a run on the store that they share (Node worker threads
     const buffer = new SharedArrayBuffer(STORE_BYTES);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
-    const store = new KeptStore(buffer, 0);
+    const store = new KeptStore(buffer);
     const a = thread(buffer, gate);
     const b = thread(buffer, gate);
     a.worker.postMessage({ file: 3, size: 1_000_000, start: 0, end: 1000, hold: true, fail: true });

@@ -1,8 +1,10 @@
 // The bytes that the reads of a run took from the user's files (their Blobs), kept for the run's next reads, as an OS
-// keeps them in its cache (`KeptStore`; line NP WW4m, 2026-11-30). There is one store per run directory, in the
-// directory's table (run-directory.ts `TABLE_BYTES`): a SharedArrayBuffer that every thread of the threaded instance
-// shares, so that each thread finds the bytes that any thread of the run read, or an ArrayBuffer that the serial
-// instance has of its own; one code path for both. A search's threads take a database's blocks in turn, so that no
+// keeps them in its cache (`KeptStore`; line NP WW4m, 2026-11-30). There is one store per run, a buffer of its own
+// that the run's directory makes when the run's files are opened (run-directory.ts `open`): a SharedArrayBuffer in the
+// threaded instance, which every thread of the run gets with its start, beside the run's files (thread-host.ts
+// `spawn`), so that each thread finds the bytes that any thread of the run read, or an ArrayBuffer in the serial
+// instance; one code path for both. The kept bytes go with the run: no one holds its store once the run's directory has
+// the next run's files and its threads have returned. A search's threads take a database's blocks in turn, so that no
 // thread's next block follows its own last one: with the bytes kept per thread, each block was a read of its own, and in
 // one store the blocks form one stream again, read ahead as a file read in order (WW4m's replay of the reads that
 // blastp of 5 proteins against 600,000 with 4 threads made in Chromium: 604 reads of the Blobs, 98 with one store).
@@ -21,8 +23,8 @@
 // its one thread fills a piece only within a read of its own, after it looked up its bytes.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
-// files, run-directory.ts) with the number of the run (`run`, which `empty` counts on when a run's files are opened), so
-// that a run never takes the bytes of another's files. Positions are kept in Float64Array, exact for every size of file.
+// files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are
+// kept in Float64Array, exact for every size of file.
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
 /** The most bytes that a read of a file in order takes beyond what it asks for (`KeptStore.read`); the first time, 64 KiB. */
@@ -44,26 +46,22 @@ const BLOCKS = KEEP_BYTES / BLOCK_BYTES;
 // The Int32 words of the store: first its own.
 /** 0 when free, 1 when a thread holds it, 2 when a thread holds it and another waits for it. */
 const LOCK = 0;
-/** The number of the run whose files the store holds (`empty` counts it on). */
-const RUN = 1;
-/** The blocks handed out since the store was emptied: those from here on were not used since. */
-const HIGH = 2;
+/** The blocks handed out so far: those from here on were never used (never written). */
+const HIGH = 1;
 /** The first block of the chain of blocks that pieces gave back, plus 1 (0: none). */
-const FREE = 3;
+const FREE = 2;
 /** The blocks of that chain. */
-const FREE_BLOCKS = 4;
+const FREE_BLOCKS = 3;
 /** The threads that wait for bytes being read (`waiting`). */
-const WAITING = 5;
+const WAITING = 4;
 const HEAD_INTS = 8;
-// Then each piece's: what it is, its run and file, its first block plus 1 (the next ones follow in the chain), how many
-// bytes its read took beyond those it asked for, and the word that its waiters wait on, which changes at each change of
-// the piece.
+// Then each piece's: what it is, its file, its first block plus 1 (the next ones follow in the chain), how many bytes its
+// read took beyond those it asked for, and the word that its waiters wait on, which changes at each change of the piece.
 const STATE = 0;
-const PIECE_RUN = 1;
-const FILE = 2;
-const FIRST_BLOCK = 3;
-const AHEAD = 4;
-const SEQ = 5;
+const FILE = 1;
+const FIRST_BLOCK = 2;
+const AHEAD = 3;
+const SEQ = 4;
 const PIECE_INTS = 8;
 /** Then per block, the block after it in its piece or in the free chain, plus 1 (0: none). */
 const NEXT = HEAD_INTS + KEEP_PIECES * PIECE_INTS;
@@ -86,13 +84,13 @@ const READY = 2;
 
 const FLOATS_AT = Math.ceil((4 * INTS) / 8) * 8;
 const BLOCKS_AT = Math.ceil((FLOATS_AT + 8 * FLOATS) / BLOCK_BYTES) * BLOCK_BYTES;
-/** The bytes of a store (its table of pieces, then its blocks); its place in a buffer is a multiple of BLOCK_BYTES. */
+/** The bytes of a run's store (its table of pieces, then its blocks). */
 export const STORE_BYTES = BLOCKS_AT + KEEP_BYTES;
 
 /** Reads the bytes `start` to `end` of the file from its Blob. */
 export type PieceRead = (start: number, end: number) => Uint8Array;
 
-/** The kept bytes of the user's files of a run, in `STORE_BYTES` of a buffer that the run's threads share (above). */
+/** The kept bytes of the user's files of a run, in its buffer of STORE_BYTES, which the run's threads share (above). */
 export class KeptStore {
   private readonly ints: Int32Array;
   private readonly floats: Float64Array;
@@ -101,21 +99,15 @@ export class KeptStore {
   private readonly shared: boolean;
 
   /**
-   * @param buffer the directory's table, a SharedArrayBuffer that every thread of the threaded instance shares, or an
-   *   ArrayBuffer of the serial instance's own; all zeros (an empty store) when made
-   * @param at where the store begins in it, a multiple of BLOCK_BYTES
+   * @param buffer the run's store, of STORE_BYTES: a SharedArrayBuffer that every thread of the run of the threaded
+   *   instance gets with its start, or an ArrayBuffer of the serial instance's run; all zeros (an empty store) when made
    */
-  constructor(buffer: ArrayBuffer | SharedArrayBuffer, at: number) {
-    if (at % BLOCK_BYTES !== 0) throw new Error(`a store begins at a multiple of ${BLOCK_BYTES} bytes, not at ${at}`);
-    this.ints = new Int32Array(buffer, at, INTS);
-    this.floats = new Float64Array(buffer, at + FLOATS_AT, FLOATS);
-    this.blocks = new Uint8Array(buffer, at + BLOCKS_AT, KEEP_BYTES);
+  constructor(buffer: ArrayBuffer | SharedArrayBuffer) {
+    if (buffer.byteLength !== STORE_BYTES) throw new Error(`a store has ${STORE_BYTES} bytes, not ${buffer.byteLength}`);
+    this.ints = new Int32Array(buffer, 0, INTS);
+    this.floats = new Float64Array(buffer, FLOATS_AT, FLOATS);
+    this.blocks = new Uint8Array(buffer, BLOCKS_AT, KEEP_BYTES);
     this.shared = typeof SharedArrayBuffer === 'function' && buffer instanceof SharedArrayBuffer;
-  }
-
-  /** The number of the run whose files the store holds: a thread of the run takes it with the run's files. */
-  get run(): number {
-    return Atomics.load(this.ints, RUN);
   }
 
   /** The bytes of the blocks that the kept pieces take (at most KEEP_BYTES). */
@@ -133,36 +125,14 @@ export class KeptStore {
     return Atomics.load(this.ints, WAITING);
   }
 
-  /** Lets go of every piece, and counts the run on: the Engine worker, when a run's files are opened (no thread runs). */
-  empty(): void {
-    const dropped: number[] = [];
-    this.lock();
-    try {
-      for (let piece = 0; piece < KEEP_PIECES; piece++) {
-        if (this.ints[HEAD_INTS + piece * PIECE_INTS + STATE] === EMPTY) continue;
-        this.ints[HEAD_INTS + piece * PIECE_INTS + STATE] = EMPTY;
-        Atomics.add(this.ints, HEAD_INTS + piece * PIECE_INTS + SEQ, 1);
-        dropped.push(piece);
-      }
-      // The blocks are all free again, those that were used too: none is written until a piece takes it.
-      this.ints[HIGH] = 0;
-      this.ints[FREE] = 0;
-      this.ints[FREE_BLOCKS] = 0;
-      Atomics.add(this.ints, RUN, 1);
-    } finally {
-      this.unlock();
-    }
-    for (const piece of dropped) this.wake(piece);
-  }
-
-  /** Lets go of the pieces of the file `file` of the run `run` (a file that the run removed). */
-  forget(run: number, file: number): void {
+  /** Lets go of the pieces of the file `file` (a file that the run removed). */
+  forget(file: number): void {
     const dropped: number[] = [];
     this.lock();
     try {
       for (let piece = 0; piece < KEEP_PIECES; piece++) {
         const i = HEAD_INTS + piece * PIECE_INTS;
-        if (this.ints[i + STATE] === EMPTY || this.ints[i + PIECE_RUN] !== run || this.ints[i + FILE] !== file) continue;
+        if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
         this.drop(piece);
         dropped.push(piece);
       }
@@ -173,7 +143,7 @@ export class KeptStore {
   }
 
   /**
-   * The bytes `start` to `end` (within `size`) of the file `file` of the run `run`, the caller's own. Bytes that a read of
+   * The bytes `start` to `end` (within `size`) of the file `file`, the caller's own. Bytes that a read of
    * the run took from the file are taken from the pieces that keep them, also when they lie in several. Where they are not
    * all kept, the rest is read with `read`, and as an OS reads ahead: a read that goes on from kept bytes (its first bytes
    * are kept, or it begins where kept bytes end, whichever thread read them) or begins at the file's start goes on in
@@ -184,7 +154,7 @@ export class KeptStore {
    * sequences that it found) read no more than they ask for; a read that goes on from there reads ahead from
    * FIRST_AHEAD_BYTES. What a read took is kept (unless it is more than KEEP_BYTES), the pieces used longest ago going.
    */
-  read(run: number, file: number, size: number, start: number, end: number, read: PieceRead): Uint8Array {
+  read(file: number, size: number, start: number, end: number, read: PieceRead): Uint8Array {
     if (end <= start) return new Uint8Array(0);
     let out: Uint8Array | undefined;
     let at = start;
@@ -202,7 +172,7 @@ export class KeptStore {
         const use = this.floats[CLOCK]! + 1;
         this.floats[CLOCK] = use;
         while (at < end) {
-          const piece = this.find(run, file, at);
+          const piece = this.find(file, at);
           if (piece < 0) break;
           const i = HEAD_INTS + piece * PIECE_INTS;
           if (this.ints[i + STATE] === FILLING) {
@@ -220,12 +190,12 @@ export class KeptStore {
         }
         if (waitOn < 0 && at < end) {
           if (fromAhead === undefined) {
-            const before = this.endingAt(run, file, at);
+            const before = this.endingAt(file, at);
             if (before >= 0) fromAhead = this.ints[HEAD_INTS + before * PIECE_INTS + AHEAD]!;
           }
           const ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
           stop = Math.min(size, Math.max(end, at + ahead));
-          reserved = this.reserve(run, file, at, stop - at, ahead, use);
+          reserved = this.reserve(file, at, stop - at, ahead, use);
           if (reserved >= 0) reservedSeq = Atomics.load(this.ints, HEAD_INTS + reserved * PIECE_INTS + SEQ);
         }
       } finally {
@@ -256,7 +226,7 @@ export class KeptStore {
     const i = HEAD_INTS + piece * PIECE_INTS;
     this.lock();
     try {
-      // The store was emptied meanwhile (`empty`, `forget`): the piece is no longer this read's.
+      // The run forgot the file meanwhile (`forget`): the piece is no longer this read's.
       if (Atomics.load(this.ints, i + SEQ) !== seq) return;
       if (data === undefined) this.drop(piece);
       else {
@@ -271,7 +241,7 @@ export class KeptStore {
   }
 
   /** Under the lock: the piece of the file that holds its byte `at` (a ready one first, the one made first), or -1. */
-  private find(run: number, file: number, at: number): number {
+  private find(file: number, at: number): number {
     let ready = -1;
     let readyBorn = Infinity;
     let filling = -1;
@@ -279,7 +249,7 @@ export class KeptStore {
     for (let piece = 0; piece < KEEP_PIECES; piece++) {
       const i = HEAD_INTS + piece * PIECE_INTS;
       const state = this.ints[i + STATE];
-      if (state === EMPTY || this.ints[i + PIECE_RUN] !== run || this.ints[i + FILE] !== file) continue;
+      if (state === EMPTY || this.ints[i + FILE] !== file) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
       const pieceStart = this.floats[f + START]!;
       if (at < pieceStart || at >= pieceStart + this.floats[f + LENGTH]!) continue;
@@ -296,12 +266,12 @@ export class KeptStore {
   }
 
   /** Under the lock: the piece of the file that ends where `at` begins (the one made first), or -1. */
-  private endingAt(run: number, file: number, at: number): number {
+  private endingAt(file: number, at: number): number {
     let found = -1;
     let foundBorn = Infinity;
     for (let piece = 0; piece < KEEP_PIECES; piece++) {
       const i = HEAD_INTS + piece * PIECE_INTS;
-      if (this.ints[i + STATE] === EMPTY || this.ints[i + PIECE_RUN] !== run || this.ints[i + FILE] !== file) continue;
+      if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
       if (this.floats[f + START]! + this.floats[f + LENGTH]! !== at) continue;
       const born = this.floats[f + PIECE_BORN]!;
@@ -316,7 +286,7 @@ export class KeptStore {
    * Under the lock: a piece for `length` bytes of the file from `start`, being filled, with its blocks (the ready pieces
    * used longest ago go to make room); -1 where it is more than KEEP_BYTES or no room can be had.
    */
-  private reserve(run: number, file: number, start: number, length: number, ahead: number, use: number): number {
+  private reserve(file: number, start: number, length: number, ahead: number, use: number): number {
     const need = Math.ceil(length / BLOCK_BYTES);
     if (need > BLOCKS) return -1;
     let piece = -1;
@@ -349,7 +319,6 @@ export class KeptStore {
     const i = HEAD_INTS + piece * PIECE_INTS;
     const f = HEAD_FLOATS + piece * PIECE_FLOATS;
     this.ints[i + STATE] = FILLING;
-    this.ints[i + PIECE_RUN] = run;
     this.ints[i + FILE] = file;
     this.ints[i + FIRST_BLOCK] = first;
     this.ints[i + AHEAD] = ahead;

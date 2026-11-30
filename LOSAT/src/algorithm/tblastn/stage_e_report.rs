@@ -309,12 +309,15 @@ pub(super) fn xml_matrix_failure(
 /// query and subject lie in its record (`-query_loc`, `-subject_loc`), whether the
 /// reports end with the epilog (a search that stops at a query batch writes none), and under
 /// `-parse_deflines` the scopes of the queries, whose Seq-ids place the XML failure of a held
-/// report (`query_batch::QueryScopes::xml_failing_query`).
+/// report (`query_batch::QueryScopes::xml_failing_query`), and the number of the run's queries
+/// reported before these (`queries_before`: where each batch's reports are a call of their own,
+/// outfmt 7's epilog counts them too).
 pub(super) struct ReportRanges<'a> {
     pub queries: &'a crate::blastinput::seq_range::Placements,
     pub subjects: &'a crate::blastinput::seq_range::Placements,
     pub epilog: bool,
     pub query_scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
+    pub queries_before: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1041,6 +1044,7 @@ fn write_mapped_empty_prologs(
         subjects: ranges.subjects,
         epilog: false,
         query_scopes: ranges.query_scopes,
+        queries_before: ranges.queries_before,
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
@@ -1347,7 +1351,11 @@ fn write_tabular(
     // A search that stops at a query batch (`Empty CBlastQueryVector` with `-query_loc`)
     // writes no epilog.
     if comments && ranges.epilog {
-        writeln!(writer, "# BLAST processed {} queries", query_records.len())?;
+        writeln!(
+            writer,
+            "# BLAST processed {} queries",
+            ranges.queries_before + query_records.len()
+        )?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }

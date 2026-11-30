@@ -2403,6 +2403,52 @@ fn search(
         // reports: its error is made after the prefetches of the batches before (below the loop),
         // which look the taxonomy up first.
         let mut prefetch_stop = None;
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-301
+        // NCBI formats each batch's results before it reads the next: the loop writes each
+        // batch's reports when it takes the batch where one format of the kind that NCBI writes
+        // per batch is written (`report_stream::check`, `stream_family`); otherwise after the
+        // loop, in one call (`report_stream::Writes::Whole`).
+        let per_batch = crate::algorithm::common::report_stream::Writes::of(
+            crate::algorithm::common::report_stream::check(
+                outputs,
+                &query_input,
+                batch_size,
+                stream_family,
+                crate::utils::threading::diagnostics_enabled,
+            ),
+        ) == crate::algorithm::common::report_stream::Writes::Each;
+        // The first searched query of the batches whose values the loop holds (`results` and
+        // the other values by query, `batch_spans`, numbered from it): 0 where one call reports
+        // every batch, else the batch the loop takes (the reports of each batch drop its values).
+        let mut base = 0;
+        // The posts of the prefetch of a batch whose loads stop the run in its own report call,
+        // which follow its reading messages (below the loop).
+        let mut batch_stop_posts = Vec::new();
+        let run = ReportRun {
+            args,
+            resolved: &resolved,
+            database,
+            pssm: &pssm,
+            batches: &batches,
+            query_input: &query_input,
+            queries,
+            subjects,
+            subject_path,
+            subject_placements,
+            subject_letters,
+            search_letters,
+            pairwise_database: &pairwise_database,
+            subject_set,
+            seg: &seg,
+            scoring,
+            identity_cbs_reset,
+            identity_warned,
+            filtered_empty,
+            reads: &reads,
+            prefetch_format,
+            first_prefetches,
+            batch_scope: &batch_scope,
+        };
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -2422,6 +2468,25 @@ fn search(
                     range.start,
                     &queries[range.clone()],
                     query_input.placements.get(range.start),
+                )?;
+            }
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-291
+            // The batch's search follows (or its search ahead is taken, in the batch order): where
+            // the loop writes each batch's reports (`per_batch`; the reports of the batches before
+            // are written), what NCBI wrote before the search is made now, the batch's reader
+            // messages and NCBI's posts of the bytes replaced in its request
+            // (`ostream::before_wait`), which its reports and its error then do not write again.
+            if per_batch {
+                let mut posts = crate::report::diag_log::Posts::of_lines(
+                    batches.warnings[range.clone()].concat(),
+                );
+                if let Some(strategy) = args.strategy.as_ref() {
+                    posts.append(&strategy.take_all_posts());
+                }
+                crate::report::ostream::before_wait(
+                    &posts,
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
                 )?;
             }
             let (mut batch_results, batch_lengths, batch_karlin, batch_validity) = {
@@ -2579,7 +2644,7 @@ fn search(
             let skipped = batch_validity.iter().all(|&valid| !valid);
             query_batch_skipped.extend(std::iter::repeat_n(skipped, batch_validity.len()));
             query_validity.extend(batch_validity);
-            batch_spans.push(range.clone());
+            batch_spans.push(range.start - base..range.end - base);
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:294-301
             // NCBI prefetches the batch's subjects, then formats its results, before it reads the
             // next batch: a stop of the batch there ends the run, after the reports of the batches
@@ -2593,7 +2658,7 @@ fn search(
                 prefetch_stop = super::database::prefetch_stop(
                     &database.db,
                     &titles,
-                    &results,
+                    &results[range.start - base..],
                     &range,
                     (prefetch_format, resolved.gapped, pssm.is_some()),
                     &batch_scope,
@@ -2610,7 +2675,8 @@ fn search(
                         call: (outputs.other_outfmts, resolved.html.is_some()),
                         pairwise: pairwise_reading(&resolved, &outputs.formats),
                         gapped: resolved.gapped,
-                        seen: query_bioseqs.numbered_from(0),
+                        seen: query_bioseqs.numbered_from(base),
+                        batch: per_batch.then_some(range.start),
                     };
                     let titled = (database, &titles, reading, pssm.is_some());
                     super::database::title_stop(titled, &results, &batch_spans)?
@@ -2619,7 +2685,7 @@ fn search(
             };
             if let Some(error) = stop {
                 cut_queries(
-                    range.start,
+                    range.start - base,
                     &mut results,
                     lengths
                         .as_mut()
@@ -2634,7 +2700,11 @@ fn search(
             }
             // The warnings of the batch's queries (above the loop).
             for index in range.clone() {
-                let mut lines = batches.warnings[index].clone();
+                // The reader's messages of a batch were written before its search (`per_batch`).
+                let mut lines = match per_batch {
+                    true => Vec::new(),
+                    false => batches.warnings[index].clone(),
+                };
                 if !result_warnings && !later {
                     query_warning_lines.push(lines);
                     continue;
@@ -2642,9 +2712,9 @@ fn search(
                 let query = &queries[index];
                 let messages = crate::report::query_warnings::query_messages(
                     query.seq(),
-                    query_validity[index],
+                    query_validity[index - base],
                     index < identity_warned,
-                    filtered_empty && !query_batch_skipped[index],
+                    filtered_empty && !query_batch_skipped[index - base],
                 );
                 let text = match pssm.as_deref() {
                     // A PSSM query's label is its Seq-id and the title of NCBI's query source of
@@ -2669,35 +2739,46 @@ fn search(
                 }
                 query_warning_lines.push(lines);
             }
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:298-301
+            // The batch's reports, written now (`per_batch`), from its values numbered from its
+            // first query, which are then dropped: a batch whose loads or prefetch stop ends the
+            // run there, after the reports of the batches before.
+            if per_batch {
+                let (stopped, posts) = report_batches(
+                    &run,
+                    outputs,
+                    BatchesDone {
+                        results: std::mem::take(&mut results),
+                        lengths: lengths.take(),
+                        ungapped_karlin: std::mem::take(&mut ungapped_karlin),
+                        query_validity: std::mem::take(&mut query_validity),
+                        query_batch_skipped: std::mem::take(&mut query_batch_skipped),
+                        failed: None,
+                        batch_spans: std::mem::take(&mut batch_spans),
+                        prefetch_stop: None,
+                        query_warning_lines: std::mem::take(&mut query_warning_lines),
+                        later_lines: std::mem::take(&mut later_lines),
+                        calls: BatchCalls {
+                            first: base,
+                            per_batch,
+                            last: false,
+                        },
+                    },
+                    &titles,
+                    &query_bioseqs,
+                )?;
+                base = range.end;
+                if stopped.is_some() {
+                    failed = stopped;
+                    batch_stop_posts = posts;
+                    break;
+                }
+            }
         }
-        // The reports of the batches taken above (`report_batches`), then the failed batch's
-        // messages and error.
-        let (failed, mut stop_posts) = report_batches(
-            &ReportRun {
-                args,
-                resolved: &resolved,
-                database,
-                pssm: &pssm,
-                batches: &batches,
-                query_input: &query_input,
-                queries,
-                subjects,
-                subject_path,
-                subject_placements,
-                subject_letters,
-                search_letters,
-                pairwise_database: &pairwise_database,
-                subject_set,
-                seg: &seg,
-                scoring,
-                identity_cbs_reset,
-                identity_warned,
-                filtered_empty,
-                reads: &reads,
-                prefetch_format,
-                first_prefetches,
-                batch_scope: &batch_scope,
-            },
+        // The reports of the batches taken above (`report_batches`; where each batch's were
+        // written in the loop, the epilog), then the failed batch's messages and error.
+        let (failed, stop_posts) = report_batches(
+            &run,
             outputs,
             BatchesDone {
                 results,
@@ -2710,16 +2791,25 @@ fn search(
                 prefetch_stop,
                 query_warning_lines,
                 later_lines,
+                calls: BatchCalls {
+                    first: base,
+                    per_batch,
+                    last: true,
+                },
             },
             &titles,
             &query_bioseqs,
         )?;
+        let mut stop_posts = [batch_stop_posts, stop_posts].concat();
         drop(database_stores);
         // The failed batch's reading messages, NCBI's posts of the bytes replaced in its search
         // strategy request (written before its search), then its error.
         if let Some((range, error)) = failed {
-            for warnings in &batches.warnings[range.clone()] {
-                outputs.diagnostics.write_all(warnings)?;
+            // Written before the batch's search where the loop writes each batch's reports.
+            if !per_batch {
+                for warnings in &batches.warnings[range.clone()] {
+                    outputs.diagnostics.write_all(warnings)?;
+                }
             }
             if let Some(strategy) = args.strategy.as_ref() {
                 strategy.write_posts(&mut *outputs.diagnostics, args.archive.as_ref())?;
@@ -2806,6 +2896,35 @@ struct BatchesDone {
     )>,
     query_warning_lines: Vec<Vec<u8>>,
     later_lines: Vec<Vec<u8>>,
+    calls: BatchCalls,
+}
+
+/// Which call of the reports a `BatchesDone` is (`report_batches`): its values are numbered from
+/// the run's searched query `first` (its batches' spans too; `failed` and `prefetch_stop` name
+/// the run's queries), whether each batch's reports are a call of their own (`per_batch`:
+/// `report_stream::Writes::Each`, whose reader messages and request posts were written before the
+/// batch's search) and whether the call is the run's last (its epilog and outfmt 7's count of the
+/// queries).
+#[derive(Clone, Copy)]
+struct BatchCalls {
+    first: usize,
+    per_batch: bool,
+    last: bool,
+}
+
+/// How the loop writes the reports of TBLASTN's format `outfmt` (`report_stream::check`): outfmt
+/// 0 to 4 and the default tabular reports 6 and 7 per batch, as NCBI formats each batch; the
+/// custom tabular reports (a field list of 6 or 7, 10, 20; DECISIONS 3/5 of line CLI C2, as
+/// TBLASTX's `stream_family`) and the other formats in one call after the loop until their
+/// stages (F1-F5 of line RG-F's step 3 plan).
+fn stream_family(outfmt: &[u8]) -> crate::algorithm::common::report_stream::Family {
+    use crate::algorithm::common::report_stream::Family;
+    match super::stage_e_report::format_number(outfmt) {
+        0..=4 => Family::PerBatch,
+        6 | 7 if super::tabular::tabular_spec(outfmt).is_none() => Family::PerBatch,
+        6 | 7 | 10 | 20 => Family::CustomTabular,
+        _ => Family::Other,
+    }
 }
 
 /// The reports of the batches `done` took: the prefetches of their subjects, the refusals of the
@@ -2858,7 +2977,16 @@ fn report_batches(
         prefetch_stop,
         mut query_warning_lines,
         mut later_lines,
+        calls,
     } = done;
+    let BatchCalls {
+        first,
+        per_batch,
+        last,
+    } = calls;
+    // A span of the values here, as the run numbers its queries (`reads`, `batch_scope`, the
+    // prefetch's error, `failed`).
+    let in_run = |span: &std::ops::Range<usize>| span.start + first..span.end + first;
     // A run without a searched query has no parameters of a query set.
     let mut lengths = lengths.unwrap_or(LocalSubjectParameters {
         lengths: Vec::new(),
@@ -2874,14 +3002,12 @@ fn report_batches(
         call: (outputs.other_outfmts, resolved.html.is_some()),
         pairwise: pairwise_reading(resolved, &outputs.formats),
         gapped: resolved.gapped,
-        seen: query_bioseqs.numbered_from(0),
+        seen: query_bioseqs.numbered_from(first),
+        batch: per_batch.then_some(first),
     };
     // The batch that ends the run (`failed`) is not reported, nor are the batches after it,
-    // which the loop did not reach (it cut that batch's values).
-    let queries = match &failed {
-        Some((range, _)) => &queries[..range.start],
-        None => queries,
-    };
+    // which the loop did not reach (it cut that batch's values): the queries of the values here.
+    let queries = &queries[first..first + results.len()];
     // The texts of the subjects that the reports of the queries whose batch's prefetch is
     // off read one by one, by query, where the first format places them (`places_reads`).
     let mut subject_reads = crate::report::query_warnings::SubjectReads::default();
@@ -2896,7 +3022,10 @@ fn report_batches(
         .and_then(crate::api::local_blast::FormatOutput::report_format)
         == Some(crate::blastinput::app::ReportFormat::Xml);
     // The record that the report shows (`query_batch::xml_shown_of`).
-    let shown_scopes = batches.query_scopes.as_ref().map(|s| s.numbered_from(0));
+    let shown_scopes = batches
+        .query_scopes
+        .as_ref()
+        .map(|s| s.numbered_from(first));
     let xml_cut = |query: usize| {
         let shown = crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
         queries.get(shown).is_some_and(|record| {
@@ -2967,7 +3096,7 @@ fn report_batches(
             .as_ref()
             .is_none_or(|reported| reported.loads.reaches(query))
     };
-    let prefetch_stop = prefetch_stop.filter(|(span, _)| reaches(span.start));
+    let prefetch_stop = prefetch_stop.filter(|(span, _)| reaches(span.start - first));
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:298-302
     // Before the reports of a batch NCBI fetches every subject that the batch reports, and
     // with `taxdb.bti` on the search path the taxonomy database writes its messages there
@@ -3034,7 +3163,7 @@ fn report_batches(
                     if !reaches(span.start) {
                         break;
                     }
-                    reads.reach(span);
+                    reads.reach(&in_run(span));
                     let hitlists = &results[span.clone()];
                     // The batch's Seq-aligns, one for each HSP of a gapped search, one for each
                     // subject of an ungapped one (`database::seq_aligns_of`).
@@ -3080,7 +3209,8 @@ fn report_batches(
                             };
                             let xml_before =
                                 xml_cuts.reports_before(subject_reads.queries(), &prefetched);
-                            let scope = || batch_scope(span);
+                            let run_span = in_run(span);
+                            let scope = || batch_scope(&run_span);
                             // The batches before (`results`): what NCBI's data loader loaded for them
                             // (`super::database::LoadedBefore`), read only where this batch stops; a call
                             // of the library's batches after the first (`api::run_batches`) has those of
@@ -3095,7 +3225,7 @@ fn report_batches(
                                     cuts: xml_cuts,
                                 },
                                 hitlists,
-                                &PrefetchQueries::new(span.start, &scope)
+                                &PrefetchQueries::new(run_span.start, &scope)
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3169,6 +3299,17 @@ fn report_batches(
                 load_stop = Some(batch_loads_failure(loading.take(), error)?);
             }
         }
+        // The record of the batch's loads for the batches after it (`database::note_loaded`),
+        // where its reports are a call of their own and they do not stop.
+        if per_batch && load_stop.is_none() {
+            super::database::note_loaded(
+                database,
+                reported,
+                &results,
+                first,
+                (prefetch_format, first_rows),
+            );
+        }
     }
     // A batch whose loads NCBI crashes in ends the run there, as a batch that a database file
     // failed (`failed`): it is not reported, nor are the batches after it, whose prefetch
@@ -3187,7 +3328,7 @@ fn report_batches(
             query_warning_lines.truncate(at);
             later_lines.truncate(at);
             batch_spans.retain(|batch| batch.end <= at);
-            failed = Some((span, error));
+            failed = Some((in_run(&span), error));
             let (before, after) = prefetch_posts
                 .into_iter()
                 .partition(|(first, _)| *first < at);
@@ -3344,24 +3485,45 @@ fn report_batches(
     // its first query (`query_warnings::query_posts`).
     let query_posts = crate::report::query_warnings::query_posts(
         query_warning_lines,
-        args.strategy
-            .as_ref()
-            .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
+        args.strategy.as_ref().map_or_else(Vec::new, |strategy| {
+            let posts = strategy.take_posts(first + queries.len());
+            posts
+                .into_iter()
+                .map(|(query, posts)| (query.saturating_sub(first), posts))
+                .collect()
+        }),
         // The posts of the titles that the batches' Seq-aligns read come before their
         // prefetches' (a stable sort by the batch's first query).
         reads
             .take_title_posts()
             .into_iter()
+            .map(|(query, posts)| (query.saturating_sub(first), posts))
             .chain(prefetch_posts)
             .collect(),
-        |query| batches.warnings[query].len(),
-        reads.header_read(queries.len()),
+        // The reader's messages that lead each query's lines (written before the batch's search
+        // where `per_batch`).
+        |query| match per_batch {
+            true => 0,
+            false => batches.warnings[first + query].len(),
+        },
+        reads
+            .header_read(first + queries.len())
+            .map(|(query, posts)| (query.saturating_sub(first), posts)),
     );
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);
     // Diagnostic (LOSAT_TIMING): the report for the common line (utils/xtiming.rs); it is
     // written after all batches are searched. No NCBI counterpart.
     let t_output = crate::utils::xtiming::clock();
+    // Where the searched letters of the queries here lie in their records (`-query_loc`).
+    let placements = match first {
+        0 => std::borrow::Cow::Borrowed(&query_input.placements),
+        _ => std::borrow::Cow::Owned(
+            query_input
+                .of_batch(first..first + queries.len())
+                .placements,
+        ),
+    };
     render(
         outputs,
         queries,
@@ -3389,12 +3551,13 @@ fn report_batches(
         &query_posts,
         subject_reads.queries(),
         &super::stage_e_report::ReportRanges {
-            queries: &query_input.placements,
+            queries: &placements,
             subjects: subject_placements,
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342
-            // A run that stops at a query batch writes no epilog.
-            epilog: batches.stop.is_none() && failed.is_none(),
+            // A run that stops at a query batch writes no epilog; the run's last call writes it.
+            epilog: last && batches.stop.is_none() && failed.is_none(),
             query_scopes: batches.query_scopes.as_ref(),
+            queries_before: first,
         },
         super::blast_xml::XmlValues {
             expect: resolved.evalue,
@@ -3407,7 +3570,7 @@ fn report_batches(
                 resolved.composition_mode as i32
             },
             db_gencode: i32::from(resolved.db_gencode),
-            identity_warned,
+            identity_warned: identity_warned.saturating_sub(first),
             filtered_empty,
             pssm: pssm.is_some(),
         },
@@ -3420,7 +3583,8 @@ fn report_batches(
         &batches
             .starts
             .iter()
-            .map(|&(_, searched)| searched)
+            .filter(|&&(_, searched)| searched >= first)
+            .map(|&(_, searched)| searched - first)
             .collect::<Vec<_>>(),
     )?;
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, t_output);

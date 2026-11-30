@@ -212,6 +212,7 @@ fn initial_tabular_oracle_bytes() {
                 subjects: &Default::default(),
                 epilog: true,
                 query_scopes: None,
+                queries_before: 0,
             },
             super::super::blast_xml::XmlValues {
                 expect: 10.0,

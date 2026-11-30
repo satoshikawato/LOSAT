@@ -953,8 +953,8 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
         .map(|list| list.oid as usize)
 }
 
-/// The query batch of the searched queries `span` of the final hit lists `hitlists` (by the run's
-/// searched query; subjects named by ordinal id, before `reported_subjects`), where its prefetch
+/// The query batch of the searched queries `span` of the run whose final hit lists are `hitlists`
+/// (the batch's own; subjects named by ordinal id, before `reported_subjects`), where its prefetch
 /// is on in a run of the first format `format` (its Seq-aligns of a nonzero score do not
 /// outnumber a positive `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`) and loads a subject whose
 /// lookup fails on a file with NCBI's exception (`ParsedSubject::prefetch_stops`), with the
@@ -981,21 +981,12 @@ pub(super) fn prefetch_stop(
             .filter(|linked| linked.hsp.score != 0)
             .count()
     };
-    let lists = || {
-        hitlists
-            .get(span.clone())
-            .into_iter()
-            .flatten()
-            .flat_map(KappaResultHitList::lists)
-    };
+    let lists = || hitlists.iter().flat_map(KappaResultHitList::lists);
     let seq_aligns = lists()
         .map(|list| shared::subject_seq_aligns(scored(list), gapped))
         .sum();
     if shared::prefetch_off(format, seq_aligns)
-        || (has_pssm
-            && hitlists
-                .get(span.clone())
-                .is_some_and(super::nullb_report::hitlists_have_empty_subject_row_db))
+        || (has_pssm && super::nullb_report::hitlists_have_empty_subject_row_db(hitlists))
     {
         return None;
     }
@@ -1505,6 +1496,63 @@ pub(super) struct ReportReading<'a, 'f> {
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_seen`).
     pub(super) seen: crate::report::query_bioseq::SeenFrom<'a>,
+    /// The query batch whose reports are a call of their own (`tblastn_app::search`'s
+    /// `report_stream::Writes::Each`), by its first searched query of the run: the walk of the
+    /// reports' loads starts from the run's record of the batches before (`loads_before`); `None`
+    /// where one call reports every batch.
+    pub(super) batch: Option<usize>,
+}
+
+/// The loads before the walk of the reports' loads of a call whose batch is `batch`
+/// (`ReportReading::batch`): where each batch's reports are a call of their own, the run's record
+/// of the batches before (`shared::TaxdbRun::loads_before` of the batch, which `note_loaded`
+/// filled), as TBLASTX's and BLASTX's reports of a batch start from it; the run's first batch, a
+/// database without parsed Seq-ids (which loads nothing that a later load finds) and the one call
+/// of every batch start from the calls before (`shared::TaxdbRun::calls_before`: the one call's
+/// walk holds the loads of all its batches).
+fn loads_before(
+    database: &TblastnDatabase,
+    batch: Option<usize>,
+) -> crate::report::db_subject::LoadsBefore {
+    match batch {
+        Some(first) if first > 0 && database.parsed_seqids() => {
+            database.taxdb.loads_before(Some(first))
+        }
+        _ => database.taxdb.calls_before(),
+    }
+}
+
+/// The run's record of the sequences that NCBI's BLAST database data loader loaded for the query
+/// batch whose final hit lists are `hitlists` (subjects named by rank, `reported`; the batch's
+/// queries from 0, `first` its first searched query of the run, the record's name of the batch),
+/// where each batch's reports are a call of their own (`ReportReading::batch`): the later
+/// batches' walks (`loads_before`) and stops read it, as the call drops the batch's hit lists.
+/// Those calls never write outfmt 5 (`report_stream::Off::Format`), so no report of the batch is
+/// cut (`shared::XmlCuts::NONE`); `format` and `rows` are the first format's. Only with parsed
+/// Seq-ids (`shared::TaxdbRun::note_loaded`), as TBLASTX's `note_loaded`.
+pub(super) fn note_loaded(
+    database: &TblastnDatabase,
+    reported: &ReportedSubjects,
+    hitlists: &[KappaResultHitList],
+    first: usize,
+    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+) {
+    if database.parsed_seqids() {
+        let batch = [0..hitlists.len()];
+        database.taxdb.note_loaded(first, || {
+            TblastnDatabase::loaded_subjects(
+                reported,
+                LoadedBefore {
+                    hits: hitlists,
+                    spans: &batch,
+                    format,
+                    rows,
+                    cuts: shared::XmlCuts::NONE,
+                },
+            )
+            .map(|(_, subject)| subject)
+        });
+    }
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal
@@ -1591,7 +1639,7 @@ fn report_loads(
     let loads = hit_loads(
         hitlists,
         &prefetch,
-        (after, database.taxdb.calls_before()),
+        (after, loads_before(database, reading.batch)),
         pairwise_order,
         titled,
     );

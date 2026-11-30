@@ -6,10 +6,11 @@
 //! with a database that has no accession table (`multidb/lda`). NCBI BLAST+ 2.17.0 does not look
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
-//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP
-//! and TBLASTN, which hold their batches, and in BLASTN both as it streams its reports and with
-//! `LOSAT_X_RPTSTREAM=0`, which holds them (`common::database::TaxdbRun::loads_at_stop`: each held
-//! batch a note of its own, as the stream records them).
+//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP,
+//! which holds its batches, in TBLASTN, which writes each batch's reports in its loop (line RG item
+//! F1c-4 PR 2, S2b), and in BLASTN both as it streams its reports and with `LOSAT_X_RPTSTREAM=0`,
+//! which holds them (`common::database::TaxdbRun::loads_at_stop`: each held batch a note of its
+//! own, as the stream records them).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -194,14 +195,14 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
             ),
             "{case}: {stderr}"
         );
-        // BLASTN's stream writes the two batches before; the programs that hold them refuse
-        // before the first byte.
+        // BLASTN's stream and TBLASTN write the reports of the two batches before, as NCBI does
+        // (D-SO-5); the runs that hold them refuse before the first byte.
         let rows: Vec<String> = String::from_utf8_lossy(&output.stdout)
             .lines()
             .map(|line| line.split('\t').take(2).collect::<Vec<_>>().join(" "))
             .collect();
         let want: &[&str] = match (program, stream) {
-            ("blastn", true) => &["q1 NM_000002.1", "q2 NM_000002.1"],
+            ("blastn" | "tblastn", true) => &["q1 NM_000002.1", "q2 NM_000002.1"],
             _ => &[],
         };
         assert_eq!(rows, want, "{case}");

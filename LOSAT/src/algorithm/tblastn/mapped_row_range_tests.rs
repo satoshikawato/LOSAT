@@ -170,6 +170,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
                 subjects: &Default::default(),
                 epilog: true,
                 query_scopes: None,
+                queries_before: 0,
             },
             XmlValues {
                 expect: 10.0,

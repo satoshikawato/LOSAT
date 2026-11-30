@@ -1086,23 +1086,24 @@ impl<E: Encoder, P> Traced<E, P> {
         let before = self.inner.held().len();
         let last = self.inner.held().last().copied();
         write(&mut self.inner);
-        self.follow(piece, before, last, &[]);
+        self.follow(piece, before, last, &[], &mut Vec::new());
     }
 
     /// The buffer calls of the bytes that `inner` wrote after `before` held bytes, whose last
     /// was `last` (`out_buffer::OutBuffer::put`); what NCBI had written at each of `posts` (the
-    /// offsets of `held` where NCBI posts).
+    /// offsets of `held` where NCBI posts) in `written`.
+    #[inline]
     fn follow(
         &mut self,
         piece: Piece,
         before: usize,
         last: Option<u8>,
         posts: &[usize],
-    ) -> Vec<u64> {
-        let mut written = Vec::new();
+        written: &mut Vec<u64>,
+    ) {
         let Some(buffer) = self.buffer.as_mut() else {
             written.resize(posts.len(), 0);
-            return written;
+            return;
         };
         let held = self.inner.held();
         // XML's `value` attribute replaces the `>` that ended the bytes before the call
@@ -1112,19 +1113,28 @@ impl<E: Encoder, P> Traced<E, P> {
         } else {
             before
         };
-        let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
-        buffer.put(piece, &held[start..], &offsets, &mut written);
+        if posts.is_empty() {
+            buffer.put(piece, &held[start..], &[], written);
+        } else {
+            let offsets: Vec<usize> = posts.iter().map(|&at| at - start).collect();
+            buffer.put(piece, &held[start..], &offsets, written);
+        }
         let byte_block_from = buffer.byte_block_from();
-        let has_byte_block = byte_block_from < buffer.pieces().len();
-        if has_byte_block {
-            let trace = self.stack_trace();
-            if let Some(buffer) = self.buffer.as_mut() {
-                for bp in &mut buffer.pieces_mut()[byte_block_from..] {
-                    bp.byte_block_trace = Some(trace.clone());
-                }
+        if byte_block_from < buffer.pieces().len() {
+            self.trace_byte_block(byte_block_from);
+        }
+    }
+
+    /// The stack trace on the pieces from `from` on, which NCBI's buffer wrote inside a
+    /// constructed `ByteBlock` (`BufferPiece::byte_block_trace`).
+    #[cold]
+    fn trace_byte_block(&mut self, from: usize) {
+        let trace = self.stack_trace();
+        if let Some(buffer) = self.buffer.as_mut() {
+            for bp in &mut buffer.pieces_mut()[from..] {
+                bp.byte_block_trace = Some(trace.clone());
             }
         }
-        written
     }
 
     /// A string written by `write`: the bytes that `inner` replaced in it, with the stack trace,
@@ -1138,7 +1148,8 @@ impl<E: Encoder, P> Traced<E, P> {
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
         let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
-        let written = self.follow(Piece::Str, before, last, &posts);
+        let mut written = Vec::new();
+        self.follow(Piece::Str, before, last, &posts, &mut written);
         if replaced.is_empty() {
             return;
         }

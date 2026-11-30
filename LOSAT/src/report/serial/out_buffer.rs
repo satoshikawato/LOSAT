@@ -303,7 +303,16 @@ impl OutBuffer {
     /// gets `written()` at each of them. The end of a document writes everything (the ASN.1
     /// text separator after it, objostrasn.cpp:941-945).
     ///
+    /// A call whose bytes end before the end of the buffer's room makes no write: NCBI's buffer
+    /// writes to its output only in `DoReserve` (a `Skip` or `Reserve` that does not fit), in a
+    /// `PutChar` or `Write` at a full buffer, and in the reader's last `Read` when the bytes end
+    /// exactly at the buffer's end (`write_reader`), and the calls of every piece of this model
+    /// but those of `puts_its_bytes` put no more than the call's bytes at any point. Such a call
+    /// adds its bytes, and its calls one by one (`put_calls`) would give the same buffer.
+    ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:559-564
+    /// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:871-947
+    #[inline]
     pub(super) fn put(
         &mut self,
         piece: Piece,
@@ -312,6 +321,58 @@ impl OutBuffer {
         written: &mut Vec<u64>,
     ) {
         self.byte_block_from = usize::MAX;
+        if posts.is_empty()
+            && self.used + bytes.len() < self.capacity
+            && Self::puts_its_bytes(self.stream, piece)
+        {
+            #[cfg(debug_assertions)]
+            self.check_room(piece, bytes);
+            self.used += bytes.len();
+            return;
+        }
+        self.put_calls(piece, bytes, posts, written);
+    }
+
+    /// Whether the calls of `piece` on `stream` put exactly the bytes of the `Encoder` call: all
+    /// but the end of a document (`EndOfWrite`), and on the XML stream the value attribute
+    /// (`OpenTagEndBack` takes a byte back, which the bytes of the call may hold again) and the
+    /// text of a delay buffer (of which the model counts only the leading tags).
+    #[inline(always)]
+    fn puts_its_bytes(stream: Stream, piece: Piece) -> bool {
+        !matches!(
+            (stream, piece),
+            (_, Piece::End) | (Stream::Xml, Piece::Raw | Piece::Bool | Piece::Enum)
+        )
+    }
+
+    /// The guard of `put`'s room check: the calls one by one on a copy of the buffer without its
+    /// writes make no write, leave the capacity and put exactly the call's bytes.
+    #[cfg(debug_assertions)]
+    fn check_room(&self, piece: Piece, bytes: &[u8]) {
+        let mut calls = OutBuffer {
+            pieces: Vec::new(),
+            ..*self
+        };
+        calls.put_calls(piece, bytes, &[], &mut Vec::new());
+        assert!(
+            calls.pieces.is_empty()
+                && calls.written == self.written
+                && calls.capacity == self.capacity
+                && calls.used == self.used + bytes.len(),
+            "{:?} {piece:?} of {} bytes at {} of {}: the calls give {} used, {} written, {} pieces",
+            self.stream,
+            bytes.len(),
+            self.used,
+            self.capacity,
+            calls.used,
+            calls.written,
+            calls.pieces.len()
+        );
+    }
+
+    /// `put`'s calls one by one.
+    #[inline(never)]
+    fn put_calls(&mut self, piece: Piece, bytes: &[u8], posts: &[usize], written: &mut Vec<u64>) {
         if piece == Piece::End && self.stream == Stream::Json {
             // `EndBlock` and `PutEol`, then `EndOfWrite`'s `FlushBuffer()`.
             self.json_markup(bytes);

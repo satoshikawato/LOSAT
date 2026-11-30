@@ -215,10 +215,7 @@ fn the_run_writes_to_the_callers_outputs_and_the_errors_are_the_command_lines() 
     let empty: Vec<FastaRecord> = Vec::new();
     let error = run_collect(&search, Inputs::new(&query, &empty), &["6"]).unwrap_err();
     assert!(matches!(error, Error::Search(_)), "{error}");
-    assert!(
-        error.to_string().contains("Empty sequence list"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("Empty sequence list"), "{error}");
 }
 
 /// `PROTEIN` back-translated, one codon per residue: a nucleotide sequence for the programs whose

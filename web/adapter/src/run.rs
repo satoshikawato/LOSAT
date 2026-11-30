@@ -7506,7 +7506,8 @@ mod tests {
         // leaves out, in LOSAT's words), then what outfmt 6 adds (the warning and its refusal;
         // outfmt 7 adds the same two lines, which stream 3 holds) and what outfmt 0 adds (its
         // refusal).
-        let own = "Error: [blastx] Cannot write a query to the XML report: CreateDensegFromStdseg(): \
+        let own =
+            "Error: [blastx] Cannot write a query to the XML report: CreateDensegFromStdseg(): \
                    Std-seg segment lengths not accurate!\n\n";
         let tabular = "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n";
         let pairwise = "Error: CSeq_align::GetSeqRange(): Row is empty\n\n";

@@ -108,3 +108,127 @@ pf_stops_qf_cbs2_of6_t4	pf_stops	4	tblastn	-query	qf.faa	-seg	no	-db	swap	-num_t
 pf_stops_qf_g112_cbs2_of0_t1	pf_stops	1	tblastn	-query	qf.faa	-seg	no	-gapopen	11	-gapextend	2	-db	swap	-num_threads	1	-outfmt	0
 pf_stops_qf_g112_cbs2_of6_t1	pf_stops	1	tblastn	-query	qf.faa	-seg	no	-gapopen	11	-gapextend	2	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
 pf_stops_qf_g112_cbs2_of6_t4	pf_stops	4	tblastn	-query	qf.faa	-seg	no	-gapopen	11	-gapextend	2	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_mega_dm0_of0_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	0
+pf_q3_ov70k_blastn_mega_dm0_of0_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	0
+pf_q3_ov70k_blastn_mega_dm0_of11_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov70k_blastn_mega_dm0_of11_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov70k_blastn_mega_dm0_of6_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	6
+pf_q3_ov70k_blastn_mega_dm0_of6_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	6
+pf_q3_ov70k_blastn_mega_dm0_of6s_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_mega_dm0_of6s_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_mega_dm0_of8_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov70k_blastn_mega_dm0_of8_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov70k_blastn_mega_dm1_of0_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	0
+pf_q3_ov70k_blastn_mega_dm1_of0_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	0
+pf_q3_ov70k_blastn_mega_dm1_of11_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov70k_blastn_mega_dm1_of11_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov70k_blastn_mega_dm1_of6_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	6
+pf_q3_ov70k_blastn_mega_dm1_of6_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	6
+pf_q3_ov70k_blastn_mega_dm1_of6s_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_mega_dm1_of6s_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_mega_dm1_of8_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov70k_blastn_mega_dm1_of8_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov70k_blastn_task_dm0_of0_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	0
+pf_q3_ov70k_blastn_task_dm0_of0_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	0
+pf_q3_ov70k_blastn_task_dm0_of11_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov70k_blastn_task_dm0_of11_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov70k_blastn_task_dm0_of6_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	6
+pf_q3_ov70k_blastn_task_dm0_of6_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	6
+pf_q3_ov70k_blastn_task_dm0_of6s_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_task_dm0_of6s_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_task_dm0_of8_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov70k_blastn_task_dm0_of8_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov70k_blastn_task_dm1_of0_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	0
+pf_q3_ov70k_blastn_task_dm1_of0_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	0
+pf_q3_ov70k_blastn_task_dm1_of11_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov70k_blastn_task_dm1_of11_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov70k_blastn_task_dm1_of6_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	6
+pf_q3_ov70k_blastn_task_dm1_of6_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	6
+pf_q3_ov70k_blastn_task_dm1_of6s_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_task_dm1_of6s_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_ov70k_blastn_task_dm1_of8_t1	pf_q3_ov70k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov70k_blastn_task_dm1_of8_t4	pf_q3_ov70k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm0_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm0_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm0_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm0_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm1_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm1_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm1_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm1_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm2_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm2_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_mega_dm2_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_mega_dm2_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_task_dm0_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_task_dm0_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_task_dm0_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_task_dm0_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_task_dm1_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_task_dm1_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_task_dm1_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_task_dm1_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov8k_blastn_task_dm2_of11_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	1	-outfmt	11
+pf_q3_ov8k_blastn_task_dm2_of11_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	4	-outfmt	11
+pf_q3_ov8k_blastn_task_dm2_of8_t1	pf_q3_ov8k	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	1	-outfmt	8
+pf_q3_ov8k_blastn_task_dm2_of8_t4	pf_q3_ov8k	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm0_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm0_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm0_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm0_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm1_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm1_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm1_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm1_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm2_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm2_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_mega_dm2_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_mega_dm2_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-db	dm2	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm0_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm0_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm0_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm0_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm1_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm1_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm1_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm1_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm2_of11_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	1	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm2_of11_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	4	-outfmt	11
+pf_q3_ov8k_long_blastn_task_dm2_of8_t1	pf_q3_ov8k_long	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	1	-outfmt	8
+pf_q3_ov8k_long_blastn_task_dm2_of8_t4	pf_q3_ov8k_long	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm2	-num_threads	4	-outfmt	8
+pf_q3_ovmulti_blastn_mega_dm0_of11_t1	pf_q3_ovmulti	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ovmulti_blastn_mega_dm0_of11_t4	pf_q3_ovmulti	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ovmulti_blastn_mega_dm0_of8_t1	pf_q3_ovmulti	1	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ovmulti_blastn_mega_dm0_of8_t4	pf_q3_ovmulti	4	blastn	-query	qn.fna	-dust	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_ovmulti_blastn_task_dm0_of11_t1	pf_q3_ovmulti	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_ovmulti_blastn_task_dm0_of11_t4	pf_q3_ovmulti	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_ovmulti_blastn_task_dm0_of8_t1	pf_q3_ovmulti	1	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_ovmulti_blastn_task_dm0_of8_t4	pf_q3_ovmulti	4	blastn	-query	qn.fna	-dust	no	-task	blastn	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_q70k_tblastn_cbs2_dm0_of0_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	0
+pf_q3_q70k_tblastn_cbs2_dm0_of0_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	0
+pf_q3_q70k_tblastn_cbs2_dm0_of11_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_q70k_tblastn_cbs2_dm0_of11_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_q70k_tblastn_cbs2_dm0_of6_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	6
+pf_q3_q70k_tblastn_cbs2_dm0_of6_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	6
+pf_q3_q70k_tblastn_cbs2_dm0_of6s_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_q70k_tblastn_cbs2_dm0_of6s_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_q70k_tblastn_cbs2_dm0_of8_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_q70k_tblastn_cbs2_dm0_of8_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_q70k_tblastn_cbs2_dm1_of0_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	0
+pf_q3_q70k_tblastn_cbs2_dm1_of0_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	0
+pf_q3_q70k_tblastn_cbs2_dm1_of11_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_q70k_tblastn_cbs2_dm1_of11_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_q70k_tblastn_cbs2_dm1_of6_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	6
+pf_q3_q70k_tblastn_cbs2_dm1_of6_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	6
+pf_q3_q70k_tblastn_cbs2_dm1_of6s_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	6 std sseq qseq
+pf_q3_q70k_tblastn_cbs2_dm1_of6s_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	6 std sseq qseq
+pf_q3_q70k_tblastn_cbs2_dm1_of8_t1	pf_q3_q70k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_q70k_tblastn_cbs2_dm1_of8_t4	pf_q3_q70k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	8
+pf_q3_q8k_tblastn_cbs2_dm0_of11_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	11
+pf_q3_q8k_tblastn_cbs2_dm0_of11_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	11
+pf_q3_q8k_tblastn_cbs2_dm0_of8_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	1	-outfmt	8
+pf_q3_q8k_tblastn_cbs2_dm0_of8_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm0	-num_threads	4	-outfmt	8
+pf_q3_q8k_tblastn_cbs2_dm1_of11_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	11
+pf_q3_q8k_tblastn_cbs2_dm1_of11_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	11
+pf_q3_q8k_tblastn_cbs2_dm1_of8_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	8
+pf_q3_q8k_tblastn_cbs2_dm1_of8_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	8

@@ -3510,6 +3510,7 @@ fn nonasc_alias_range_past_end_exception_parity() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:804-838
 /// RG-D2 item 6 (`pf_<shape>/`, rows `pf_rows.tsv`): nucleotide databases whose one sequence has
 /// its ambiguity runs stored with decreasing offsets (`swap.nsq`: makeblastdb's runs reversed).
 /// NCBI rebuilds each slice of its partial fetch after the preliminary stage, and each slice of
@@ -3518,6 +3519,14 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// report those letters. LOSAT is byte-identical to NCBI's frozen results
 /// (`pf_<row>.{out,err,rc}`; NCBI's two runs of each were equal when frozen on 2026-11-30). A row
 /// at more threads than the host's CPUs is skipped (`usable_cpus`).
+///
+/// Rows `pf_q3_*` (`pf_q3_<shape>/`, databases `dmK`): the header of the first sequence's ambiguity
+/// data counts more runs than it stores. NCBI's rebuild of a region stops at the first stored run
+/// that starts at or past the region's end, so a region that ends at or before the last stored
+/// run's offset reads only stored runs: blastn on a sequence of 70,000 bases (`-outfmt` 0, 6, 8
+/// and 11), blastn on one of 8,000 bases with `-outfmt` 8 or 11 (no prefetch), and tblastn
+/// (`-comp_based_stats 2`) in the same shapes. LOSAT prints NCBI's results there and keeps its
+/// refusal where NCBI reads past the stored runs (NCBI's three runs of each row were equal).
 #[test]
 fn descending_ambiguity_runs_parity() {
     let base = fixtures().join("nonasc_xprog");
@@ -3548,7 +3557,7 @@ fn descending_ambiguity_runs_parity() {
         assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
         ran += 1;
     }
-    assert_eq!(threads.len(), 109, "pf_rows.tsv rows");
+    assert_eq!(threads.len(), 233, "pf_rows.tsv rows");
     assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
 }

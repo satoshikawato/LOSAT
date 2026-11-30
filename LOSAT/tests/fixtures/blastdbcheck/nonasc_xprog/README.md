@@ -255,3 +255,20 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   then one argument per field); NCBI's two runs of each row gave the same bytes. Rows: every
   cell of the round-8 probe (`pf_probe.py`, 776 cells) where LOSAT before the change differed
   from NCBI, at outfmt 0 with 1 thread and at `6 std sseq qseq` with 1 and 4 threads.
+- `pf_q3_<shape>_<row>_dm<K>_<outfmt>_t<threads>` (RG-D2 item 6 "pf", question 3, frozen 2026-11-30;
+  rows in `pf_rows.tsv`; test `descending_ambiguity_runs_parity`): NCBI `blastn` (megablast and
+  `-task blastn`) and `tblastn` (`-comp_based_stats 2`, the default) with `-db dm<K>` in
+  `pf_q3_<shape>/`, a database (`makeblastdb -blastdb_version 4`) whose first sequence's ambiguity
+  data count more runs than they store: `dm0` count + 1, `dm1` the runs reversed and count + 1,
+  `ov8k`'s `dm2` count 0x7FFFFFF0; `ov8k_long` (the long format, whose count is in words): `dm0`
+  count + 1 word, `dm1` count + 2 words, `dm2` the runs reversed and count + 2 words. NCBI's rebuild
+  of a region stops at the first stored run at or past the region's end, so it reads only stored
+  runs where every region it rebuilds ends at or before the last stored run's offset: `ov70k`
+  (70,000 bases, an `R` at 1000, an `N` at 66000) and `q70k` (tblastn, a coding stretch at 1000 in
+  poly-A, an `N` at 66000) at `-outfmt` 0, 6, `6 std sseq qseq`, 8 and 11; `ov8k`, `ov8k_long` and
+  `ovmulti` (8,000 bases, an `R` near 150 and an `N` at 7040, `ov8k_long` 20 `N` there; `ovmulti`:
+  three sequences) and `q8k` (as `q70k` in 8,000 bases, the `N` at 7040) at `-outfmt` 8 and 11,
+  which do not prefetch the reported sequences.
+  Rows: every damaged-database search cell of the question-3 probe (`q3_probe.py`, 980 cells) where
+  NCBI's three runs were equal, LOSAT before the change refused and LOSAT after it matches NCBI
+  (124 rows); 1 and 4 threads.

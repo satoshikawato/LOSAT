@@ -541,15 +541,19 @@ impl FoundWriters<'_> {
     /// [`FoundShown`] holds it, by the query's own, weak or generated id): the tables (outfmt 6,
     /// 7, 10 and 20) and the organism report (outfmt 18) write the query's record, length and the
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
-    /// archive the Seq-align id, in a program whose rows read the found query's letters
-    /// ([`rows_read_found`]). The pairwise, query-anchored and structured reports (X7-2c, X7-3)
-    /// and SAM keep LOSAT's refusal.
+    /// archive the Seq-align id, BLAST XML, XML2 and JSON (outfmt 5, 13 to 16, line RG item
+    /// X7-2c) the query's names, `Hit_len` and the rows (`blast_xml::SubjectNameCache::hit`), in
+    /// a program whose rows read the found query's letters ([`rows_read_found`]). The pairwise
+    /// and query-anchored reports (X7-3) and SAM keep LOSAT's refusal.
     pub(crate) fn writes_found(&self) -> bool {
         rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
                 matches!(
                     writer,
-                    FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::Table(_)
+                    FoundWriter::Annots
+                        | FoundWriter::TaxReport
+                        | FoundWriter::Table(_)
+                        | FoundWriter::Structured
                 )
             })
     }

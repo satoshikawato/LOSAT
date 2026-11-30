@@ -203,3 +203,102 @@ fn xml2_descriptions_stop_at_a_definition_line_without_a_seq_id() {
     assert_eq!(names.descriptions.len(), 3, "untitled lineless line");
     assert!(!names.defline_thrown);
 }
+
+// Line RG item X7-2c: the `Hit` of a database sequence that the scope of the call's query finds
+// as a query by a generated id has the query Bioseq's names (`Hit_id` and `Hit_accession` the
+// local id, `Hit_def` the query's title, an empty protein title NCBI's generated one), one XML2
+// `HitDescr` without an accession (a local best id) and the query's length as `Hit_len`
+// (NCBI 2.17.0, `x72c/ncbi/bp.qid.f5`, `.f15`: `Query_1`, `anything sg6 letters`, 148); in the
+// report of another query, and for the other sequences, the sequence's own.
+#[test]
+fn the_hit_of_a_found_query_has_the_query_bioseqs_names_and_length() {
+    use crate::report::db_subject::{HitLoads, LoadsBefore};
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let defline = crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"db title".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Local(
+                crate::seqid::model::ObjectId::Str(b"Query_1".to_vec()),
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let parsed = vec![
+        Some(Arc::new(ParsedSubject::new(defline.clone()).unwrap())),
+        Some(Arc::new(ParsedSubject::new(defline).unwrap())),
+    ];
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        None,
+        [(true, vec![Some(0), Some(1)])],
+        |rank: usize| parsed[rank].as_deref(),
+        |_, _| 0,
+    );
+    let mut seen = FoundShown::default();
+    let record = |local_id, title| QueryRecordRef {
+        believed: None,
+        local_id,
+        title,
+        length: 148,
+        letters: b"HMF",
+    };
+    seen.note_generated(
+        (0, 7),
+        Some(record("Query_1", b"anything sg6 letters")),
+        true,
+    );
+    seen.note_generated((1, 7), Some(record("Query_2", b"")), true);
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"db title"[..]); 2];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[3, 7],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 200,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+        found: FoundHits {
+            queries: seen.numbered_from(0),
+            protein: true,
+        },
+    };
+    let mut cache = SubjectNameCache::new(&subjects);
+    let (names, length) = cache.hit(0, 1, "BLASTP").unwrap();
+    assert_eq!(
+        (
+            &names.id[..],
+            &names.accession[..],
+            &names.title[..],
+            length
+        ),
+        (
+            &b"Query_1"[..],
+            &b"Query_1"[..],
+            &b"anything sg6 letters"[..],
+            148
+        )
+    );
+    assert_eq!(names.taxid, 0);
+    assert_eq!(names.descriptions.len(), 1);
+    let description = &names.descriptions[0];
+    assert_eq!(
+        (&description.id[..], &description.accession[..]),
+        (&b"Query_1"[..], &b""[..])
+    );
+    assert_eq!(
+        description.title.as_deref(),
+        Some(&b"anything sg6 letters"[..])
+    );
+    // An empty protein title is NCBI's generated one.
+    let (names, _) = cache.hit(1, 1, "BLASTP").unwrap();
+    assert_eq!(&names.id[..], b"Query_2");
+    assert_eq!(&names.title[..], b"unnamed protein product");
+    // The sequence that no scope finds, and a query whose scope finds none: the sequence's own.
+    let (names, length) = cache.hit(0, 0, "BLASTP").unwrap();
+    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
+    let (names, length) = cache.hit(2, 1, "BLASTP").unwrap();
+    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
+}

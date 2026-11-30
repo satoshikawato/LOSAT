@@ -16,10 +16,10 @@
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
-use crate::core::subject_pos::SubjectPos;
 use super::pairwise::xml_rows_into;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::names;
 use crate::report::blast_xml::{
     hit_ranges, written_queries, QueryMask, StructuredXml, SubjectNameCache, XmlHit, XmlHsp,

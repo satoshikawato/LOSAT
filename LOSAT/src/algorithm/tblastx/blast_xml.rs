@@ -32,8 +32,8 @@ use super::blast_engine::{TblastxHsp, TblastxQueryStats, TblastxReportRun};
 #[cfg(test)]
 use super::ncbi_cutoffs::try_compute_eff_lengths_tblastx;
 use super::subjects::SubjectSetNumbers;
-use crate::core::subject_pos::SubjectPos;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::names;

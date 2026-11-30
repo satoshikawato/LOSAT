@@ -12,8 +12,7 @@ use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
     count_hsp, int_member, real_member, replaced_posts, string_member, subject_pos_member,
-    DocumentPost, HitSink,
-    HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    DocumentPost, HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::record::ProgramType;
 use crate::report::serial::encoder::{Encoder, SerialError};

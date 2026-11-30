@@ -570,8 +570,8 @@ fn blastp_ungapped_documents(format: SerialFormat, db_title: Option<&[u8]>) -> V
                     q_offset: q_start,
                     q_end: q_start + len,
                     q_left_out: 0,
-                    s_offset: s_start,
-                    s_end: s_start + len,
+                    s_offset: i64::from(s_start),
+                    s_end: i64::from(s_start + len),
                     q_frame: 0,
                     s_frame: 0,
                     score,
@@ -741,8 +741,8 @@ fn blastn_ungapped_dendiag_documents_equal_ncbi() {
                 q_offset: q_start,
                 q_end: q_start + len,
                 q_left_out: 0,
-                s_offset: s_start,
-                s_end: s_start + len,
+                s_offset: i64::from(s_start),
+                s_end: i64::from(s_start + len),
                 q_frame: if minus { -1 } else { 1 },
                 s_frame: 1,
                 score,
@@ -1501,7 +1501,7 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
         .map(|i| {
             subject(
                 SeqId::BlOrdId(crate::seqdb::Oid::of_unrestricted(i)),
-                137 + i as i32,
+                137 + i as i64,
             )
         })
         .collect();
@@ -1509,7 +1509,7 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
         .map(|i| {
             hsp(
                 i,
-                (i as i32, i as i32),
+                (i as i32, i as i64),
                 (0, 0),
                 652,
                 5.30325651018409e-94,
@@ -1848,7 +1848,11 @@ fn subject_starts_past_int4_are_written_as_their_values() {
         [&document[..at[0]], to, &document[at[0] + from.len()..]].concat()
     };
     for gapped in [true, false] {
-        for format in [SerialFormat::AsnText, SerialFormat::Json, SerialFormat::AsnBinary] {
+        for format in [
+            SerialFormat::AsnText,
+            SerialFormat::Json,
+            SerialFormat::AsnBinary,
+        ] {
             let short = document(format, gapped, SHORT);
             for start in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
                 let expected = match format {

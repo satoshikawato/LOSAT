@@ -26,10 +26,10 @@ use anyhow::Result;
 
 use super::args::TblastxMatrix;
 use super::blast_engine::{TblastxHsp, TblastxReportRun};
-use crate::core::subject_pos::SubjectPos;
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::config::ScoringMatrix;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{

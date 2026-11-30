@@ -120,8 +120,8 @@ pub(super) fn push_btop(hsps: &mut Hsps, subject: u32, qstart: u32, sstart: u32,
             .iter()
             .take_while(|&&column| column == kind)
             .count() as u32;
-        starts.push(if kind.0 { q as i32 } else { -1 });
-        starts.push(if kind.1 { s as i32 } else { -1 });
+        starts.push(if kind.0 { i64::from(q as i32) } else { -1 });
+        starts.push(if kind.1 { i64::from(s as i32) } else { -1 });
         lens.push(run as i32);
         if kind.0 {
             q += run;

@@ -132,7 +132,8 @@ pub(crate) fn add_blastn_sam(
             index: q_idx,
             length: queries
                 .placements
-                .length(q_idx, query_record.searched_length as usize) as SubjectPos,
+                .length(q_idx, query_record.searched_length as usize)
+                as SubjectPos,
         };
         document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
     }

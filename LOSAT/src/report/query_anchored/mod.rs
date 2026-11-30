@@ -188,8 +188,7 @@ impl Hsps {
         subject_offset: u32,
         strands: HspStrands,
     ) {
-        let position =
-            |start: SubjectPos, offset: u32| (start >= 0).then(|| start as u32 + offset);
+        let position = |start: SubjectPos, offset: u32| (start >= 0).then(|| start as u32 + offset);
         self.segments.extend(
             starts
                 .chunks_exact(2)

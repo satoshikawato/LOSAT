@@ -2,8 +2,8 @@
 //! six-digit scores, the masked query row and the recount of identities and positives.
 
 use super::matrix::FormattingMatrix;
-use crate::core::subject_pos::SubjectPos;
 use super::records::QueryMask;
+use crate::core::subject_pos::SubjectPos;
 
 /// `sprintf` with the format "%.*g" and the precision 6, then `atof` (blastxml_format.cpp:131-136):
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:119-124

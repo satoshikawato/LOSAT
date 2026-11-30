@@ -34,11 +34,11 @@ use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
-use crate::core::subject_pos::SubjectPos;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
 
@@ -355,7 +355,9 @@ pub(crate) fn nucleotide_left_of_record_segments(
     segments.starts.clear();
     segments.lens.clear();
     segments.strands.clear();
-    segments.starts.extend([SubjectPos::from(query_start), s_low]);
+    segments
+        .starts
+        .extend([SubjectPos::from(query_start), s_low]);
     segments.lens.push(query_len as i32);
     segments.strands.extend([
         if minus { Strand::Minus } else { Strand::Plus },
@@ -452,10 +454,7 @@ pub(crate) fn translated_row_segments(
     // the minus strand, where `length - 3 * offset + frame + 1` is its end; an untranslated row's
     // positions are its residues.
     let row = |start: usize, end: usize, translated: Option<(i8, usize)>| {
-        let (low, high) = (
-            start.min(end) as SubjectPos,
-            start.max(end) as SubjectPos,
-        );
+        let (low, high) = (start.min(end) as SubjectPos, start.max(end) as SubjectPos);
         match translated {
             Some((frame, length)) => {
                 let (frame, length) = (SubjectPos::from(frame), length as SubjectPos);
@@ -1880,7 +1879,10 @@ fn write_seq_align_diags<E: Encoder>(
                 subject,
                 hsp,
                 remaps,
-                (q_from + SubjectPos::from(query.offset), s_from + subject.offset),
+                (
+                    q_from + SubjectPos::from(query.offset),
+                    s_from + subject.offset,
+                ),
             );
         } else {
             enc.element();
@@ -1976,7 +1978,10 @@ fn write_seq_align_dendiag<E: Encoder>(
         // `Dense-diag.starts` stores unsigned `TSeqPos` (`u32`): a start below 0 after
         // `OffsetRow` wraps modulo 2^32. A start of 2^32 or more (a subject that long) is
         // written as it is (Owner 2026-11-30 Q-LS-OUT=A: every output gives the real value).
-        for pos in [q_start + SubjectPos::from(query.offset), s_start + subject.offset] {
+        for pos in [
+            q_start + SubjectPos::from(query.offset),
+            s_start + subject.offset,
+        ] {
             enc.element();
             enc.big_int(if pos < 0 { i64::from(pos as u32) } else { pos });
         }

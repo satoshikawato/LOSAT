@@ -1084,7 +1084,7 @@ fn the_first_line_ends_at_ncbi_s_first_screen() {
         let (mut starts, mut lens, mut strands) = (Vec::new(), Vec::new(), Vec::new());
         let mut query = 0;
         for &(subject, len) in &segments {
-            starts.extend([query, subject as i32]);
+            starts.extend([i64::from(query), i64::from(subject as i32)]);
             lens.push(len as i32);
             strands.extend([
                 Strand::Plus,

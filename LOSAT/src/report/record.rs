@@ -10,11 +10,11 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:126-148
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:96-101
 
-use crate::core::subject_pos::SubjectPos;
 use crate::blastinput::app::{Program, ReportFormat};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::common::GapEditOp;
+use crate::core::subject_pos::SubjectPos;
 
 use super::seqid::SeqId;
 

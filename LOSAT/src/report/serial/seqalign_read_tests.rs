@@ -200,3 +200,67 @@ fn a_std_segs_strand_comes_from_its_first_segment() {
         Err(ReadStop::Unsupported(_))
     ));
 }
+
+/// Discontinuous segments of the Seq-aligns `aligns` (each `{ ... }`).
+fn disc_align(aligns: &str) -> Value {
+    value(&format!(
+        "Seq-align ::= {{ type partial, dim 2, segs disc {{ {aligns} }} }}"
+    ))
+}
+
+/// A Dense-seg Seq-align of one segment: query letters 30-33 on the minus strand over subject
+/// letters 40-43.
+const DENSEG_MINUS: &str =
+    "{ type partial, dim 2, segs denseg { dim 2, numseg 1, ids { local str \"q1\", \
+    local str \"s1\" }, starts { 30, 40 }, lens { 4 }, strands { minus, plus } } }";
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240, 294-316
+// Of discontinuous segments, `GetSeqRange` combines the sub-alignments' ranges (nested ones
+// too; an empty set has the empty range), `GetSeqStrand` is the first sub-alignment's, and
+// `GetDenseg()` throws NCBI's `CInvalidChoiceSelection`.
+#[test]
+fn discontinuous_segments_combine_their_ranges_and_take_the_first_strand() {
+    let dense = &DENSEG["Seq-align ::= ".len()..];
+    let nested = disc_align(&format!(
+        "{dense}, {{ type partial, dim 2, segs disc {{ {DENSEG_MINUS} }} }}"
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &nested)], false);
+    // DENSEG's query 0-9 and subject 10-19 with 30-33 and 40-43.
+    assert_eq!(read[0].row_range(0).unwrap(), (0, 33));
+    assert_eq!(read[0].row_range(1).unwrap(), (10, 43));
+    assert_eq!(read[0].row_strand(0).unwrap(), Strand::Plus);
+    assert_eq!(read[0].row_strand(1).unwrap(), Strand::Minus);
+    assert!(matches!(
+        read[0].dense_seg(false),
+        Err(ReadStop::Stop(Stop::InvalidSelection {
+            module: "NCBI-Seqalign",
+            type_name: "Seq-align.segs",
+            required: "denseg",
+            current: "disc",
+        }))
+    ));
+    // The first strand of a nested first sub-alignment.
+    let first_nested = disc_align(&format!(
+        "{{ type partial, dim 2, segs disc {{ {DENSEG_MINUS} }} }}, {dense}"
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &first_nested)], false);
+    assert_eq!(read[0].row_strand(0).unwrap(), Strand::Minus);
+    // An empty set: the empty range (from 4294967295 to 4294967294); its strand is `front()`
+    // of an empty list, which NCBI does not decide. An empty nested set adds no letters.
+    let empty = disc_align("");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &empty)], false);
+    assert_eq!(read[0].row_range(0).unwrap(), (u32::MAX, u32::MAX - 1));
+    assert!(matches!(
+        read[0].row_strand(0),
+        Err(ReadStop::Stop(Stop::Undefined(_)))
+    ));
+    let empty_first = disc_align(&format!(
+        "{{ type partial, dim 2, segs disc {{ }} }}, {DENSEG_MINUS}"
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &empty_first)], false);
+    assert_eq!(read[0].row_range(1).unwrap(), (40, 43));
+    assert!(matches!(
+        read[0].row_strand(1),
+        Err(ReadStop::Stop(Stop::Undefined(_)))
+    ));
+}

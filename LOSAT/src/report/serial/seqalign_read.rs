@@ -274,13 +274,22 @@ impl<'a> ReadAlign<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:913-941
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
     /// The Dense-seg that the tabular formats read of this Seq-align: a Std-seg Seq-align's
     /// (`std_dense_seg`; of two nucleotide rows, `both_nucleotide`, TBLASTX's, translated by
     /// `CreateTranslatedDensegFromNADenseg`), a Dense-diag Seq-align's or the Dense-seg
-    /// (`pair_dense_seg`).
+    /// (`pair_dense_seg`). Of discontinuous segments, `GetDenseg()` of the segments' CHOICE
+    /// throws NCBI's `CInvalidChoiceSelection` (also in `GetAlignmentLength`, which the
+    /// pairwise report's description table reads).
     pub(crate) fn dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         match self.variant() {
             "std" => self.std_dense_seg(both_nucleotide),
+            "disc" => Err(ReadStop::Stop(Stop::InvalidSelection {
+                module: "NCBI-Seqalign",
+                type_name: "Seq-align.segs",
+                required: "denseg",
+                current: "disc",
+            })),
             _ => self.pair_dense_seg(),
         }
     }
@@ -799,17 +808,98 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u32, u32) {
     (start, stop)
 }
 
-impl ReadAlign<'_> {
-    /// `GetSeqRange` of `row` (`TSeqPos` from and to): a Std-seg Seq-align's (`std_range`), else
-    /// that of its Dense-seg (`seq_range`).
+/// `CRange<TSeqPos>`'s empty range as `seq_range` gives it: from 4294967295 to 4294967294
+/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1).
+const EMPTY_RANGE: (u32, u32) = (u32::MAX, u32::MAX - 1);
+
+impl<'a> ReadAlign<'a> {
+    /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
+    /// segments).
+    fn of(align: V<'a>) -> Self {
+        ReadAlign {
+            align,
+            piece: None,
+            segs: align.field(member::seq_align::SEGS).choice(),
+        }
+    }
+
+    /// `GetSeqRange` of `row` (`TSeqPos` from and to): a Std-seg Seq-align's (`std_range`), that
+    /// of discontinuous segments (`disc_range`), else that of its Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u32, u32), ReadStop> {
-        if self.variant() == "std" {
-            return self.std_range(row);
+        match self.variant() {
+            "std" => return self.std_range(row),
+            "disc" => return self.disc_range(row),
+            _ => {}
         }
         let ds = self.dense_seg(false)?;
         Ok(self.seq_range(&ds, row))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240
+    // NCBI reference (598d8ae6): c++/include/util/range.hpp:289-300, 345-357
+    /// `GetSeqRange` of `row` of discontinuous segments: the ranges of the sub-alignments in
+    /// their order (`row_range` of each; those of a nested one's in turn) combined as
+    /// `CRange::CombineWith` combines them (an empty one is skipped), the empty range
+    /// (`EMPTY_RANGE`) where none has letters; the first exception of a sub-alignment leaves.
+    /// (The nests are read from a list, not by a recursion as deep as they nest: the reader
+    /// reads any depth.)
+    fn disc_range(&self, row: usize) -> Result<(u32, u32), ReadStop> {
+        // The sub-alignments still to read, the next on top.
+        let mut todo: Vec<V<'a>> = Vec::new();
+        let push = |todo: &mut Vec<V<'a>>, segs: V<'a>| {
+            let at = todo.len();
+            todo.extend(segs.items());
+            todo[at..].reverse();
+        };
+        push(&mut todo, self.segs.1);
+        // `from` and `to_open` of the combined range, none while it is empty.
+        let mut range: Option<(u32, u32)> = None;
+        while let Some(sub) = todo.pop() {
+            let sub = ReadAlign::of(sub);
+            if sub.variant() == "disc" {
+                push(&mut todo, sub.segs.1);
+                continue;
+            }
+            let (from, to) = sub.row_range(row)?;
+            let to_open = to.wrapping_add(1);
+            if to_open > from {
+                range = Some(match range {
+                    Some((low, high)) => (low.min(from), high.max(to_open)),
+                    None => (from, to_open),
+                });
+            }
+        }
+        Ok(match range {
+            Some((from, to_open)) => (from, to_open - 1),
+            None => EMPTY_RANGE,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:294-316
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:241-270
+    /// `GetSeqStrand` of `row`: a Std-seg Seq-align's (`std_strand`, read after `row_range`),
+    /// that of the first sub-alignment of discontinuous segments (of a nested one's first in
+    /// turn; `front()` of an empty list reads memory the input does not decide), else the first
+    /// segment's of its Dense-seg (`dense_seg`: plus where it has no strands).
+    pub(crate) fn row_strand(&self, row: usize) -> Result<Strand, ReadStop> {
+        let mut align = *self;
+        while align.variant() == "disc" {
+            let Some(first) = align.segs.1.item(0) else {
+                return Err(Stop::Undefined(
+                    "front() of the empty list of a Seq-align's discontinuous segments",
+                )
+                .into());
+            };
+            align = ReadAlign::of(first);
+        }
+        match align.variant() {
+            "std" => align.std_strand(row),
+            _ => Ok(align.dense_seg(false)?.strands[row]),
+        }
+    }
+}
+
+impl ReadAlign<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
     /// `GetSeqRange` of `row` of a Std-seg Seq-align (its Std-segs: the piece's, else every one):
     /// the row's intervals and points combined (`CRange::CombineWith`, which skips an empty

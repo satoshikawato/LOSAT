@@ -111,6 +111,11 @@ fn run_archive(words: &[&str]) -> (i32, Vec<u8>, String) {
         "/tests/blast_formatter/in/bn.asn"
     ))
     .unwrap();
+    run_on(&archive, words)
+}
+
+/// The run of `losat blast_formatter` with `words` over `archive` on the standard input.
+fn run_on(archive: &[u8], words: &[&str]) -> (i32, Vec<u8>, String) {
     let mut line: Vec<OsString> = vec!["-archive".into(), "-".into()];
     line.extend(words.iter().map(OsString::from));
     let mut out = Vec::new();
@@ -370,4 +375,153 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
     // XML archive with trailing `<junk/>` formats object 1 then reports invalid input (P3.092).
     let (status, out, err) = run_bytes(&[&xml[..], b"<junk/>"].concat(), "8");
     assert_eq!((status, out, err), (1, run_bytes(&text, "8").1, invalid));
+}
+
+/// The fixture archive's text, whose one Seq-align (a Dense-seg of `Query_1` and `Subject_1`,
+/// query letters 0-119 over subject letters 100-219) is between `ALIGNS` and `AFTER_ALIGNS`.
+const BN: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/blast_formatter/in/bn.asn"
+));
+const ALIGNS: &str = "    alignments {\n";
+const AFTER_ALIGNS: &str = "\n    },\n    masks";
+
+/// The fixture's Seq-align, its Dense-seg moved to query letter `q` and subject letter `s` with
+/// `len` letters (`(0, 100, 120)`: as it is).
+fn dense_at(q: u32, s: u32, len: u32) -> String {
+    let start = BN.find(ALIGNS).unwrap() + ALIGNS.len();
+    let end = BN.find(AFTER_ALIGNS).unwrap();
+    BN[start..end]
+        .replace(
+            "starts {\n            0,\n            100\n",
+            &format!("starts {{\n            {q},\n            {s}\n"),
+        )
+        .replace(
+            "lens {\n            120\n",
+            &format!("lens {{\n            {len}\n"),
+        )
+}
+
+/// Discontinuous segments of the Seq-aligns `aligns` with the fixture Seq-align's scores, less
+/// `hsp_percent_coverage` where `coverage` is false.
+fn disc_of(aligns: &[String], coverage: bool) -> String {
+    let dense = dense_at(0, 100, 120);
+    let mut score = &dense[dense.find("score {").unwrap()..dense.find(",\n        segs").unwrap()];
+    let named = ",\n          {\n            id str \"hsp_percent_coverage\",";
+    if !coverage {
+        score = &score[..score.find(named).unwrap()];
+    }
+    let score = if coverage {
+        score.to_string()
+    } else {
+        format!("{score}\n        }}")
+    };
+    format!(
+        "{{ type partial, dim 2, {score}, segs disc {{ {} }} }}",
+        aligns.join(",\n")
+    )
+}
+
+/// The fixture archive with the Seq-aligns `aligns` in place of its one.
+fn bn_with(aligns: &[String]) -> Vec<u8> {
+    let start = BN.find(ALIGNS).unwrap() + ALIGNS.len();
+    let end = BN.find(AFTER_ALIGNS).unwrap();
+    format!("{}{}{}", &BN[..start], aligns.join(",\n"), &BN[end..]).into_bytes()
+}
+
+/// NCBI's error of a Seq-align's `GetDenseg()` on discontinuous segments
+/// (`CInvalidChoiceSelection`, which blast_formatter's loop gives as an invalid archive).
+fn invalid_archive_text() -> String {
+    format!(
+        "LOSAT query/options error: Invalid input format for BLAST Archive.\n{}\n",
+        crate::wording::USER_MANUAL_FOOTER
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-933
+// A row of discontinuous segments reads them as NCBI's `SetFields` does: the fields before the
+// counts' block print (the query's coverage from the segments' range of the query), and where
+// the block opens `GetDenseg()` throws, after the header and the rows before.
+#[test]
+fn a_tabular_row_of_discontinuous_segments_throws_where_the_counts_open() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let plain = bn_with(std::slice::from_ref(&dense));
+    let one = bn_with(std::slice::from_ref(&disc));
+    // The standard fields open the counts' block: no row.
+    for outfmt in ["6", "10", "6 std qseq sseq"] {
+        assert_eq!(
+            run_on(&one, &["-outfmt", outfmt]),
+            (1, Vec::new(), invalid_archive_text()),
+            "outfmt {outfmt}"
+        );
+    }
+    // 7: the query's header, its count of Seq-aligns, then the error.
+    let (status, full, _) = run_on(&plain, &["-outfmt", "7"]);
+    assert_eq!(status, 0);
+    let found = b"# 1 hits found\n";
+    let head = &full[..full.windows(found.len()).position(|w| w == found).unwrap() + found.len()];
+    assert_eq!(
+        run_on(&one, &["-outfmt", "7"]),
+        (1, head.to_vec(), invalid_archive_text())
+    );
+    // The rows before it print.
+    let (_, row, _) = run_on(&plain, &["-outfmt", "6"]);
+    let two = bn_with(&[dense.clone(), disc.clone()]);
+    assert_eq!(
+        run_on(&two, &["-outfmt", "6"]),
+        (1, row, invalid_archive_text())
+    );
+    // Fields without the counts' block print the row as of a Dense-seg.
+    let fields = "6 qseqid sseqid evalue bitscore score qcovhsp";
+    assert_eq!(
+        run_on(&one, &["-outfmt", fields]),
+        run_on(&plain, &["-outfmt", fields])
+    );
+    // Without `hsp_percent_coverage`, `qcovhsp` is the span of the segments' query ranges
+    // combined: letters 0-29 and 60-89 of 120, 75 %.
+    let parts = [dense_at(0, 100, 30), dense_at(60, 160, 30)];
+    let split = bn_with(&[disc_of(&parts, false)]);
+    let (status, out, err) = run_on(&split, &["-outfmt", "6 qcovhsp"]);
+    assert_eq!(
+        (status, String::from_utf8(out).unwrap(), err),
+        (0, "75\n".to_string(), String::new())
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1145, 1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
+// Discontinuous segments that the description table reads end the report after the query's
+// `Query=` lines (`GetAlignmentLength`'s `GetDenseg()`); those that only the alignments'
+// display reads, or that the sort reads, are refused.
+#[test]
+fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let plain = bn_with(std::slice::from_ref(&dense));
+    for aligns in [vec![disc.clone()], vec![dense.clone(), disc.clone()]] {
+        let archive = bn_with(&aligns);
+        for outfmt in ["0", "3"] {
+            let (status, full, _) = run_on(&plain, &["-outfmt", outfmt]);
+            assert_eq!(status, 0);
+            let (status, out, err) = run_on(&archive, &["-outfmt", outfmt]);
+            assert_eq!(
+                (status, err),
+                (1, invalid_archive_text()),
+                "outfmt {outfmt}"
+            );
+            assert!(
+                out.ends_with(b"Length=120\n"),
+                "{}",
+                String::from_utf8_lossy(&out)
+            );
+            assert!(full.starts_with(&out) && full.len() > out.len());
+        }
+    }
+    let one = bn_with(std::slice::from_ref(&disc));
+    for words in [["-num_descriptions", "0"], ["-sorthits", "1"]] {
+        let (status, out, err) = run_on(&one, &[&words[..], &["-outfmt", "0"]].concat());
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{words:?}");
+        assert!(err.contains("a discontinuous Seq-align"), "{err}");
+    }
 }

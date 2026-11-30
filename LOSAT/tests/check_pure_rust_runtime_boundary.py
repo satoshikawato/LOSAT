@@ -283,7 +283,11 @@ def _reviewed_libc_call_span(raw: str, text: str, rel: str) -> tuple[int, int] |
         if match.group(1) != function:
             continue
         opening = code.find("{", match.end())
-        if 0 <= opening < start < _matching_brace(code, opening):
+        # A bodiless declaration (`fn name();` in a trait) has no body of its own: the next `{`
+        # belongs to a later item.
+        if opening < 0 or ";" in code[match.end() : opening]:
+            continue
+        if opening < start < _matching_brace(code, opening):
             return start, start + len(call)
     return None
 

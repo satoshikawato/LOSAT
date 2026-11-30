@@ -16,7 +16,7 @@ without changing BLAST behavior. Line numbers below describe `BASE_SHA`; the
 checker identity is the exact rule/path/symbol tuple and therefore does not
 depend on line numbers.
 
-## Status on 2026-11-05
+## Status on 2026-11-05 and 2026-11-30
 
 This file is the record of the 2026-08-30 audit and is kept as it was written.
 Two of its statements no longer describe `dev` (checked at `8a5656f7f`,

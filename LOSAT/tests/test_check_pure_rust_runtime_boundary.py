@@ -293,11 +293,13 @@ libc = { version = "0.2", default-features = false }
             with self.subTest(source=source):
                 self.assertEqual({("rust.libc_call", other, symbol)}, keys(audit({path: reviewed, other: source})))
                 self.assertEqual({("rust.libc_call", path, symbol)}, keys(audit({path: reviewed + source})))
-        # The call outside its function's body (in another function, or after it at module
-        # scope) or only inside a string literal is not the reviewed call.
+        # The call outside its function's body (in another function, after it at module scope,
+        # or in the function after a bodiless declaration of its name) or only inside a string
+        # literal is not the reviewed call.
         elsewhere = f"fn {function}() {{}}\nfn later() {{\n    for _ in 0..2 {{\n        unsafe {{ {call}; }}\n    }}\n}}\n"
         in_string = f'fn {function}() {{\n    let _ = "{call}";\n}}\n'
-        for source in (reviewed.replace(function, "other"), elsewhere, in_string):
+        declared = f"trait T {{ fn {function}(); }}\nfn other() {{ unsafe {{ {call}; }} }}\n"
+        for source in (reviewed.replace(function, "other"), elsewhere, in_string, declared):
             with self.subTest(source=source):
                 report = audit({path: source})
                 self.assertIn(native, keys(report))

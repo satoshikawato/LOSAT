@@ -939,6 +939,7 @@ impl Volume {
             amb_offsets: Vec::new(),
             stopped_at_negative,
             amb_error: None,
+            checked_length: None,
         })
     }
 
@@ -1134,6 +1135,7 @@ impl Volume {
             amb_offsets: packed_amb,
             stopped_at_negative,
             amb_error: any_amb_invalid.then(|| amb_invalid.into_boxed_slice()),
+            checked_length: None,
         })
     }
 
@@ -1229,6 +1231,7 @@ impl Volume {
             amb_offsets,
             stopped_at_negative: false,
             amb_error: None,
+            checked_length: None,
         };
         Ok(block)
     }
@@ -1330,7 +1333,7 @@ impl Volume {
         let file = self.seq_file()?;
         file.x_check_range(u64::from(start), u64::from(next))?;
         let last = file.read_range(u64::from(amb_start) - 1, u64::from(amb_start))?;
-        let length = u64::from(amb_start - start - 1) * 4 + u64::from(last[0] & 3);
+        let length = stored_bases_of(u64::from(amb_start - start - 1), last[0]);
         let ambiguity = SequenceBlock {
             seqtype: SeqType::Nucleotide,
             first_ordinal,
@@ -1339,11 +1342,13 @@ impl Volume {
             data: file.read_range(u64::from(amb_start), u64::from(next))?,
             data_start: u64::from(amb_start),
             // The block holds the ambiguity data only: its letters' range is
-            // empty, and nothing but `ambiguity_runs` reads it.
+            // empty, its stored length is `checked_length`, and nothing but
+            // `ambiguity_runs` reads it.
             seq_offsets: vec![amb_start, next],
             amb_offsets: vec![amb_start],
             stopped_at_negative: false,
             amb_error: None,
+            checked_length: Some(length),
         };
         if length > i32::MAX as u64 {
             return Err(ambiguity.format(0, "the sequence is longer than a signed 32-bit length"));
@@ -2541,6 +2546,10 @@ pub struct SequenceBlock {
     /// NCBI's `File error: could not get ambiguity data.` (`seqdbvol.cpp:2358-2363`); `None` on
     /// every normal block.
     amb_error: Option<Box<[bool]>>,
+    /// The stored length in bases of the one sequence of a block that holds its ambiguity data
+    /// only (`x_nucleotide_check_offsets`), which its letters, not held, give; `None` where the
+    /// block holds the letters of its sequences (`stored_length`).
+    checked_length: Option<u64>,
 }
 
 /// A run of one ambiguity code in a nucleotide sequence.
@@ -3069,11 +3078,23 @@ impl AmbiguityReach {
     }
 }
 
-/// The bases of a stored nucleotide `packed` (four per whole byte, and the count in the low two
-/// bits of its last byte).
+/// The bases of a stored nucleotide of `whole_bytes` whole bytes whose last byte is `last`: four
+/// a whole byte and the count in the low two bits of the last byte.
+fn stored_bases_of(whole_bytes: u64, last: u8) -> u64 {
+    whole_bytes * 4 + u64::from(last & 3)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:310-322
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1833-1838
+// Of a sequence of no byte NCBI's whole bytes are -1 and it reads the count from the byte before
+// the sequence: its length is negative (`ncbi_nucleotide_length`).
+/// The bases of a stored nucleotide `packed` (`stored_bases_of` its whole bytes and last byte),
+/// 0 where it holds no byte. Where it places ambiguity entries (`ambiguity_entry`) a length of 0
+/// is NCBI's negative one: no offset lies inside the sequence, each is NCBI's `Int4`.
 fn stored_bases(packed: &[u8]) -> u64 {
-    let whole_bytes = packed.len() - 1;
-    whole_bytes as u64 * 4 + u64::from(packed[whole_bytes] & 3)
+    packed.split_last().map_or(0, |(&last, whole)| {
+        stored_bases_of(whole.len() as u64, last)
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
@@ -3276,6 +3297,7 @@ impl SequenceBlock {
             amb_offsets: Vec::new(),
             stopped_at_negative: true,
             amb_error: None,
+            checked_length: None,
         }
     }
 
@@ -3405,9 +3427,11 @@ impl SequenceBlock {
     }
 
     /// The stored length in bases of nucleotide `i` (its whole bytes and the count of its last
-    /// byte), with no limit: what places its ambiguity entries (`ambiguity_entry`).
+    /// byte; a block of ambiguity data only keeps it in `checked_length`), with no limit: what
+    /// places its ambiguity entries (`ambiguity_entry`).
     fn stored_length(&self, i: usize) -> u64 {
-        stored_bases(self.nucleotide_packed(i))
+        self.checked_length
+            .unwrap_or_else(|| stored_bases(self.nucleotide_packed(i)))
     }
 
     /// The ambiguity data of nucleotide `i` as stored (empty when the

@@ -1164,14 +1164,15 @@ pub(super) struct HeldBatch {
 /// read and of LOSAT's checks of their sequences, here without letters; `pssm` for a PSSM search),
 /// as `title_stop` models a cut run (`cut_check`). `None` where that model refuses a sequence or
 /// fails to read one: the batch's prefetch writes no text then, and the held refusal follows the
-/// reports of the batches before, which the model of the run cut before the batch reports.
+/// reports of the batches before, which the model of the run cut before the batch reports. `None`
+/// too without a held batch (`span` `None`).
 pub(super) fn held_batch(
     database: &TblastnDatabase,
     titles: &DatabaseTitles,
     (hitlists, batches, span, pssm): (
         &[KappaResultHitList],
         &[std::ops::Range<usize>],
-        std::ops::Range<usize>,
+        Option<std::ops::Range<usize>>,
         bool,
     ),
     (stores, reading): (
@@ -1179,6 +1180,7 @@ pub(super) fn held_batch(
         ReportReading<'_, '_>,
     ),
 ) -> Option<HeldBatch> {
+    let span = span?;
     let mut cut = hitlists.get(..span.end)?.to_vec();
     let batches: Vec<std::ops::Range<usize>> = batches
         .iter()

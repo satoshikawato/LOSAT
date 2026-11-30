@@ -1902,6 +1902,22 @@ fn tblastn_query_scopes(
     })
 }
 
+// No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
+/// Takes from `posts` (the prefetch posts of each batch, with its first query) those of the failed
+/// batch `failed` and of the batches after it, and returns them; `posts` keeps those of the batches
+/// before (all of them without a failed batch).
+fn posts_from_failed<T>(
+    posts: &mut Vec<(usize, T)>,
+    failed: Option<&(std::ops::Range<usize>, anyhow::Error)>,
+) -> Vec<(usize, T)> {
+    let at = failed.map_or(usize::MAX, |(span, _)| span.start);
+    let (before, from_failed): (Vec<_>, Vec<_>) = std::mem::take(posts)
+        .into_iter()
+        .partition(|(first, _)| *first < at);
+    *posts = before;
+    from_failed
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2664,7 +2680,7 @@ fn search(
                 .as_ref()
                 .is_none_or(|(failed, _)| range.start < failed.start)
             {
-                held_at = Some(range.clone());
+                held_at = first_prefetches.then(|| range.clone());
                 (failed, prefetch_stop) = (Some((range, refusal)), None);
             }
         }
@@ -2684,13 +2700,9 @@ fn search(
         }
         // The held refusal's batch is cut (below) before the checks of the reported sequences; its
         // prefetch is modelled on the run cut after it (`database::HeldBatch`).
-        let held = match (held_at, database) {
-            (Some(at), Some(database)) if first_prefetches => {
-                let cut = (&results[..], &spans[..], at, pssm.is_some());
-                super::database::held_batch(database, &titles, cut, (search_letters, reading))
-            }
-            _ => None,
-        };
+        let cut = (&results[..], &spans[..], held_at, pssm.is_some());
+        let letters = (search_letters, reading);
+        let held = database.and_then(|db| super::database::held_batch(db, &titles, cut, letters));
         // A batch that a database file failed is not reported, nor are the batches after it.
         let queries = match &failed {
             Some((range, _)) => {
@@ -3088,11 +3100,7 @@ fn search(
         };
         // The prefetch posts of the failed batch (one whose loads stop, or the held refusal's,
         // `held`) follow its reading messages (below).
-        let at = failed.as_ref().map_or(usize::MAX, |(span, _)| span.start);
-        let (before, mut stop_posts): (Vec<_>, Vec<_>) = prefetch_posts
-            .into_iter()
-            .partition(|(first, _)| *first < at);
-        prefetch_posts = before;
+        let mut stop_posts = posts_from_failed(&mut prefetch_posts, failed.as_ref());
         // The stopping batch's prefetch, after those of the batches before: NCBI's error, or
         // LOSAT's refusal before any byte.
         if let (Some((span, subjects)), Some(database)) = (prefetch_stop, database) {

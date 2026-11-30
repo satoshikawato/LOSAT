@@ -174,6 +174,13 @@ impl ScopeIndex {
         }
     }
 
+    /// The Bioseqs that hold `id` itself (`scope_keys`), in order.
+    pub(crate) fn holds(&self, id: &ParsedSeqId) -> Vec<usize> {
+        let mut keys = Vec::new();
+        scope_keys(id, &mut keys);
+        Self::found(&self.own, &keys)
+    }
+
     /// The Bioseqs that NCBI's scope finds for `id` in this data source, in order: those with an
     /// id that the scope takes for `id` itself (`x_FindBestTSE`), else those with an id that `id`
     /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version

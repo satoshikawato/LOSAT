@@ -1200,3 +1200,10 @@ of3_db_pwtx1_bm_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in
 of0_db_pwtx1_c_p0_s4	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 0 -sorthits 4
 of0_db_pwtx2_c_p0_s3d2	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx2.asn -outfmt 0 -sorthits 3 -num_descriptions 2
 of2_db_pwtx1_c_p0_d0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/db_pwtx1.asn -outfmt 2 -num_descriptions 0
+# Rows from of6_loc_2db_g on (line RG item F3 PR 6c, agent 6D17 of ad-RG-F3-23, 2026-11-30): NCBI BLAST+ 2.17.0 by remaining-gaps-20261112/F/f3/tmp/6d15/tools/probe_l5.py, with NCBI's 2>&1 stream (ncbi/<name>.merged): a query location in a database list (in/db/s3gt in/db/s3gt1) that two loaded database sequences hold the id of (AB000011.1 is OID 0 of s3gt without a gi and OID 4 of s3gt1 with gi 900011): NCBI's scope takes the one loaded first (OID 0, the location's), with the prefetch on and off. in/db_l5g.asn: location AB000011.1, the Seq-aligns' query id the same; in/db_l5f.asn: the first Seq-align's query id AB000011 (no version: the weak match of the same id).
+of6_loc_2db_g	-archive in/db_l5g.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_g	-archive in/db_l5g.asn -outfmt 7
+of6_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_g_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_l5g.asn -outfmt 7
+of6_loc_2db_f	-archive in/db_l5f.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
+of7_loc_2db_f	-archive in/db_l5f.asn -outfmt 7

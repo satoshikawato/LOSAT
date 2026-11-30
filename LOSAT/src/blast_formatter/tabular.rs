@@ -863,42 +863,61 @@ impl<'r> QueryLookups<'r> {
         Ok(queries + row)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
-    /// The loaded database sequence that NCBI's scope finds for `id` (`x_GetSeqMatch`): the one
-    /// that holds it, else of those that it matches weakly, by an accession without a version,
-    /// the one of the latest version (`IsBetter`); `None` where no loaded sequence has it.
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
+    /// The loaded database sequence that NCBI's scope finds for `id` (`x_GetSeqMatch`): of those
+    /// that hold it, the first loaded (`x_IsBetter`: a sequence that resolved the id before,
+    /// which is the first loaded of the holders at that time, then the blob order, equal for a
+    /// database's sequences, then the load index), else of those that it matches weakly, by an
+    /// accession without a version, the one of the latest version (`IsBetter`), of the sequences
+    /// that hold that version's id the first loaded; `None` where no loaded sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
+        if let Some(&at) = self.loaded_ids.holds(id).first() {
+            return Ok(Some(self.loaded[at]));
+        }
         let found = self.loaded_ids.finds(id);
         match found.as_slice() {
             [] => return Ok(None),
             [at] => return Ok(Some(self.loaded[*at])),
             _ => {}
         }
-        let several = "a query id that two loaded database sequences hold, or (an accession \
-                       without a version) that two loaded sequences of its latest version match";
+        let several = "a query id that two loaded database sequences of the same latest version \
+                       match, by an accession without a version, with ids that differ";
         if !id
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
         {
             return Err(several);
         }
-        let version = |at: usize| {
+        // The id of the latest version that each loaded sequence has for the accession.
+        let latest = |at: usize| {
             self.ids(scope, subjects, self.loaded[at])
                 .iter()
                 .filter(|held| scope_finds(held, id))
-                .filter_map(|held| held.textseq().and_then(|text| text.version))
-                .max()
+                .filter_map(|held| Some((held.textseq()?.version?, held)))
+                .max_by_key(|&(version, _)| version)
         };
-        let mut versions: Vec<(Option<i32>, usize)> =
-            found.iter().map(|&at| (version(at), at)).collect();
-        versions.sort_unstable();
-        match versions[..] {
-            [.., (low, _), (high, at)] if high.is_some() && low < high => Ok(Some(self.loaded[at])),
+        let mut best: Option<(i32, &ParsedSeqId, usize)> = None;
+        let mut tie = false;
+        for &at in &found {
+            let Some((version, held)) = latest(at) else {
+                return Err(several);
+            };
+            match best {
+                Some((high, _, _)) if version < high => {}
+                Some((high, first, _)) if version == high => tie |= first != held,
+                _ => {
+                    best = Some((version, held, at));
+                    tie = false;
+                }
+            }
+        }
+        match best {
+            Some((_, _, at)) if !tie => Ok(Some(self.loaded[at])),
             _ => Err(several),
         }
     }

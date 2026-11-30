@@ -583,7 +583,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         db_given,
     } = CommandLine::of(program, words, supplied);
     let mut reads_formatter_rc = false;
-    let mut saw_rpsdb = false;
     let mut kept_dbs: Vec<OsString> = Vec::new();
     // `blastdb_aliastool -seqid_db`: opened as `-seqid_dbtype` says, as both types without it
     // (`convert_seqid_file`), once the scan has read it.
@@ -667,7 +666,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 });
             }
             "rpsdb" if is_deltablast => {
-                saw_rpsdb = true;
                 push_named_database(
                     &mut inputs.named_databases,
                     value,
@@ -690,14 +688,11 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     if let Some(database) = supplied.database {
         visit("db", Kind::Text, Some(database));
     }
-    // The default of `-db` (blastdbcmd's `nr`), which the run opens where no given argument
-    // excludes it (line WQA D40).
-    if !db_given {
-        let default = checked_defaults(program, words)
-            .into_iter()
-            .flatten()
-            .find(|&(name, _)| name == "db");
-        if let Some((name, value)) = default {
+    // The defaults of the options that name a database (blastdbcmd's `-db` `nr`, deltablast's
+    // `-rpsdb` `cdd_delta`), which the run opens where NCBI's reader accepts the arguments and no
+    // given argument excludes them (line WQA D40).
+    for (name, value) in checked_defaults(program, words).into_iter().flatten() {
+        if (name == "db" && !db_given) || name == "rpsdb" {
             visit(name, Kind::Text, Some(OsStr::new(value)));
         }
     }
@@ -715,14 +710,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             db,
             seqid_db_types,
             inputs.db_use,
-        );
-    }
-    if is_deltablast && !saw_rpsdb {
-        push_named_database(
-            &mut inputs.named_databases,
-            OsStr::new("cdd_delta"),
-            &[SeqType::Protein],
-            DbUse::CDD_DELTA_SEARCH,
         );
     }
     if let Some(run) = strategy_run {

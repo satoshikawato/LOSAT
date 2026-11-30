@@ -1475,3 +1475,24 @@ fn blastdbcmd_without_db_reads_its_default_database() {
         assert!(databases(words).is_empty(), "{words:?}");
     }
 }
+
+// deltablast's default `-rpsdb` (`cdd_delta`) comes from the argument table as blastdbcmd's `nr`
+// ([`checked_defaults`]): counted without `-rpsdb`, not where `-rpsdb` names another database.
+#[test]
+fn deltablast_without_rpsdb_reads_its_default_cdd_delta() {
+    let rps_databases = |words: &[&str]| -> Vec<OsString> {
+        let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+        let start = ApplicationStart::of_process("deltablast", &words);
+        collect_run_inputs("deltablast", &words, Supplied::default(), &start)
+            .named_databases
+            .into_iter()
+            .filter(|db| db.db_use == DbUse::CDD_DELTA_SEARCH)
+            .map(|db| db.name)
+            .collect()
+    };
+    assert_eq!(rps_databases(&["-db", "x"]), [OsString::from("cdd_delta")]);
+    assert_eq!(
+        rps_databases(&["-db", "x", "-rpsdb", "r"]),
+        [OsString::from("r")]
+    );
+}

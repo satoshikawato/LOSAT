@@ -809,3 +809,199 @@ fn an_empty_part_of_a_cds_location_is_walked_by_the_source_lookup() {
     let titles = titles_of(&control).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(titles[3], "unnamed protein product [Homo sapiens]");
 }
+
+/// `N` (length 15) as a seg of `S` 0..4 and `L1` 0..9: `S`, a seg of `whole lcl|U`, which no
+/// Bioseq resolves, lies at `N` 0..4.
+const N_SEG_S_FIRST: &str = r#"repr seg, mol dna, length 15, ext seg { int { from 0, to 4, id local str "S" }, int { from 0, to 9, id local str "L1" } }"#;
+/// `N` (length 15) as a seg of `L1` 0..9 and `S` 0..4: `S` lies at `N` 10..14.
+const N_SEG_S_LAST: &str = r#"repr seg, mol dna, length 15, ext seg { int { from 0, to 9, id local str "L1" }, int { from 0, to 4, id local str "S" } }"#;
+/// `N` (length 15) as a delta of `S` 0..4 and 10 bases, so that `X`'s own walk backward
+/// through `N` passes one reference only.
+const N_DELTA_S_FIRST: &str = r#"repr delta, mol dna, length 15, ext delta { loc int { from 0, to 4, id local str "S" }, literal { length 10, seq-data iupacna "ACGTACGTAC" } }"#;
+
+/// A `Seq-interval` of the location of `X`'s ext (`strand` empty: not set).
+fn x_int(from: u32, to: u32, id: &str, strand: &str) -> String {
+    let strand = if strand.is_empty() {
+        String::new()
+    } else {
+        format!(", strand {strand}")
+    };
+    format!(r#"int {{ from {from}, to {to}{strand}, id local str "{id}" }}"#)
+}
+
+/// The end of reading `L1` (raw, length 10), `S`, `N` (`n_inst`), the untitled seg `X` of
+/// length `x_len` whose ext is `x_items`, and `D`: `Ok` when every title is made, else the text
+/// of the exception that `X`'s title throws after the titles of `L1`, `S` and `N`. `X`'s title
+/// walks the map of each Bioseq its ext is on over the range of its handle (`loc_walk`).
+fn x_walk_end(n_inst: &str, x_len: u32, x_items: &[String]) -> Result<(), String> {
+    let input = format!(
+        r#"Bioseq-set ::= {{
+  class genbank,
+  seq-set {{
+    seq {{ id {{ local str "L1" }}, descr {{ title "l1", molinfo {{ biomol genomic }} }}, inst {{ repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }} }},
+    seq {{ id {{ local str "S" }}, descr {{ title "s", molinfo {{ biomol genomic }} }}, inst {{ repr seg, mol dna, length 5, ext seg {{ whole local str "U" }} }} }},
+    seq {{ id {{ local str "N" }}, descr {{ title "n", molinfo {{ biomol genomic }} }}, inst {{ {n_inst} }} }},
+    seq {{ id {{ local str "X" }}, descr {{ molinfo {{ biomol genomic }} }}, inst {{ repr seg, mol dna, length {x_len}, ext seg {{ {} }} }} }},
+    seq {{ id {{ local str "D" }}, descr {{ title "after dna" }}, inst {{ repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }} }}
+  }}
+}}
+"#,
+        x_items.join(", ")
+    );
+    match titles_and_end(&input) {
+        (titles, Ok(())) => {
+            assert_eq!(titles.len(), 5, "{titles:?}");
+            assert_eq!(titles[4], "after dna");
+            Ok(())
+        }
+        (titles, Err(WriteDbError::Exception(e))) => {
+            assert_eq!(titles, ["l1", "s", "n"]);
+            Err(String::from_utf8_lossy(&e.text()).into_owned())
+        }
+        (_, Err(e)) => panic!("{e:?}"),
+    }
+}
+
+const U_UNKNOWN: &str = "Cannot resolve lcl|U: unknown";
+
+/// `X`'s ext goes from `L1` to `N` 5..14, or from `N` 0..4 to `L1`: `N`'s handle comes from (goes
+/// on to) another Seq-id, so its walk reaches back to `N`'s start (on to its end), where `S`
+/// throws at `U` (NCBI BLAST+ 2.17.0, e22_mb, e22_ma, e23_plus_b: rc 255 with this message, only
+/// `lcl|L1` stored). On `N` alone the walk stays in the ext's range (e22_mb_c, e22_ma_c: rc 0).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:246-281
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:330-374
+#[test]
+fn a_location_from_or_to_another_seq_id_walks_on_to_the_maps_start_or_end() {
+    let l1 = x_int(0, 9, "L1", "");
+    let n = x_int(5, 14, "N", "");
+    let end = x_walk_end(N_SEG_S_FIRST, 20, &[l1.clone(), n.clone()]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    let plus = x_int(5, 14, "N", "plus");
+    let end = x_walk_end(N_SEG_S_FIRST, 20, &[l1.clone(), plus]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(x_walk_end(N_SEG_S_FIRST, 10, &[n]), Ok(()));
+    let n = x_int(0, 4, "N", "");
+    let end = x_walk_end(N_SEG_S_LAST, 15, &[n.clone(), l1]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(x_walk_end(N_SEG_S_LAST, 5, &[n]), Ok(()));
+}
+
+/// On the minus strand the walk reaches back to `N`'s start where `N` goes on to another
+/// Seq-id, and on to its end where it comes from one: `N` 5..14 minus then `L1` throws at `U`
+/// at `N` 0..4 (NCBI BLAST+ 2.17.0, e23d_minus_a: rc 255), `L1` then `N` 5..14 minus does not
+/// (e23d_minus_b: rc 0). `both` is walked as plus (e23d_both_b: rc 255).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:330-374
+#[test]
+fn on_the_minus_strand_the_walk_reaches_the_other_way() {
+    let l1 = x_int(0, 9, "L1", "");
+    let minus = x_int(5, 14, "N", "minus");
+    let end = x_walk_end(N_DELTA_S_FIRST, 20, &[minus.clone(), l1.clone()]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(
+        x_walk_end(N_DELTA_S_FIRST, 20, &[l1.clone(), minus]),
+        Ok(())
+    );
+    let both = x_int(5, 14, "N", "both");
+    let end = x_walk_end(N_DELTA_S_FIRST, 20, &[l1, both]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+}
+
+/// `N` from `L1` on two strands (plus and minus, or not set and plus) is not walked past the
+/// ext's range (NCBI BLAST+ 2.17.0, e23d_two, e23_two_up: rc 0).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:115-140,330-374
+#[test]
+fn a_location_on_two_strands_of_a_seq_id_is_walked_over_its_range() {
+    let l1 = x_int(0, 9, "L1", "");
+    let items = [
+        l1.clone(),
+        x_int(5, 9, "N", "plus"),
+        x_int(10, 14, "N", "minus"),
+    ];
+    assert_eq!(x_walk_end(N_DELTA_S_FIRST, 20, &items), Ok(()));
+    let items = [l1, x_int(5, 9, "N", ""), x_int(10, 14, "N", "plus")];
+    assert_eq!(x_walk_end(N_SEG_S_FIRST, 20, &items), Ok(()));
+}
+
+/// `N` 5..6 then `N` 0..1 turns back on the plus strand (`N` 0..1 minus then 12..13 minus on
+/// minus): the walk covers all of `N` and throws at `U` (NCBI BLAST+ 2.17.0, e23_circ,
+/// e23d_circ_m: rc 255). In the other order it stays in the ext's range (e23_circ_c,
+/// e23d_circ_mc: rc 0).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:141-175,330-341
+#[test]
+fn a_location_that_turns_back_on_its_strand_walks_the_whole_map() {
+    let (a, b) = (x_int(5, 6, "N", ""), x_int(0, 1, "N", ""));
+    let end = x_walk_end(N_SEG_S_LAST, 4, &[a.clone(), b.clone()]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(x_walk_end(N_SEG_S_LAST, 4, &[b, a]), Ok(()));
+    let (a, b) = (x_int(10, 11, "N", "minus"), x_int(12, 13, "N", "minus"));
+    let end = x_walk_end(N_DELTA_S_FIRST, 4, &[a.clone(), b.clone()]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(x_walk_end(N_DELTA_S_FIRST, 4, &[b, a]), Ok(()));
+}
+
+/// An `equiv` member after the first does not come from the Seq-id before it: `equiv { L1 0..9,
+/// N 5..14 }` stays in `N` 5..14 (NCBI BLAST+ 2.17.0, e23_equiv: rc 0), while `N` 5..14 after
+/// an `equiv` that ends on `L1` comes from it and throws at `U` (e23_equiv_after: rc 255).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:166-181
+#[test]
+fn an_equiv_member_does_not_come_from_the_seq_id_before_it() {
+    let (l1, n) = (x_int(0, 9, "L1", ""), x_int(5, 14, "N", ""));
+    let equiv = format!("equiv {{ {l1}, {n} }}");
+    assert_eq!(x_walk_end(N_SEG_S_FIRST, 20, &[equiv]), Ok(()));
+    let equiv = format!("equiv {{ {l1}, {} }}", x_int(0, 1, "L1", ""));
+    let end = x_walk_end(N_SEG_S_FIRST, 22, &[equiv, n]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+}
+
+/// `empty lcl|N` after `L1` comes from another Seq-id: its empty range reaches back to `N`'s
+/// start, so the walk covers all of `N` and throws at `U` (NCBI BLAST+ 2.17.0, e23_empty_b: rc
+/// 255). Before `L1` it goes on to one, which leaves the range empty (e23_empty_a: rc 0).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105,246-281
+/// NCBI reference (598d8ae6): c++/include/util/range.hpp:170-182,288-300
+#[test]
+fn an_empty_location_from_another_seq_id_walks_the_whole_map() {
+    let (l1, empty) = (x_int(0, 9, "L1", ""), r#"empty local str "N""#.to_string());
+    let end = x_walk_end(N_SEG_S_FIRST, 10, &[l1.clone(), empty.clone()]);
+    assert_eq!(end.unwrap_err(), U_UNKNOWN);
+    assert_eq!(x_walk_end(N_SEG_S_FIRST, 10, &[empty, l1]), Ok(()));
+}
+
+/// `P`'s CDS on the raw `N` is `N` 0..9 then `empty lcl|Z`, `Z` a seg of `S` 0..4 (`S` a seg of
+/// `whole lcl|U`) and `L1` 0..9: the source lookup walks all of `Z`, which throws at `U`; the
+/// lookup catches it and finds no source (NCBI BLAST+ 2.17.0, e23_fe: rc 0, `lcl|P|unnamed
+/// protein product`). With `L1` 0..4 in place of `S` 0..4 it finds the source on `N`.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:330-374
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+#[test]
+fn an_empty_part_of_a_cds_location_from_another_seq_id_walks_the_whole_map() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "S" }, descr { title "s", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 5, ext seg { whole local str "U" } } },
+    seq { id { local str "Z" }, descr { title "z", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 15, ext seg { int { from 0, to 4, id local str "S" }, int { from 0, to 9, id local str "L1" } } } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" },
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from 0, to 9, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 0, to 9, id local str "N" }, empty local str "Z" } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 6, "{titles:?}");
+    assert_eq!(titles[4], "unnamed protein product");
+    assert_eq!(titles[5], "after prot");
+    let control = input.replace(
+        r#"int { from 0, to 4, id local str "S" }, int { from 0, to 9, id local str "L1" }"#,
+        r#"int { from 0, to 4, id local str "L1" }, int { from 0, to 9, id local str "L1" }"#,
+    );
+    let titles = titles_of(&control).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles[4], "unnamed protein product [Homo sapiens]");
+}

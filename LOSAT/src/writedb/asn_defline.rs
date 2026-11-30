@@ -267,6 +267,17 @@ struct LocPiece {
     strand: i32,
 }
 
+/// A step of a location's walk into a feature iterator's map of ranges that makes no piece
+/// (`loc_walk`): an `empty` sub-location, which adds its Seq-id with the empty range, or the
+/// start of an `equiv` member after the first, which no link to the Seq-id before it crosses.
+#[derive(Clone, Copy, Debug)]
+struct LocMark {
+    /// The number of the location's pieces before the mark.
+    at: u32,
+    /// The `empty` sub-location's Seq-id; `None` for the start of an `equiv` member.
+    empty: Option<IdRef>,
+}
+
 /// How `s_GetId` finds the Seq-ids of a location on one Bioseq.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-357
@@ -293,9 +304,9 @@ struct ScopedIds {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CompactLoc {
     pieces: Vec<LocPiece>,
-    /// The Seq-ids of the `empty` sub-locations, which make no piece: each adds the empty range
-    /// to the feature iterator's map of ranges (`loc_walk`).
-    empty_ids: Vec<IdRef>,
+    /// What the location adds to a feature iterator's map of ranges between its pieces
+    /// (`loc_walk`), in `CSeq_loc_CI` order.
+    marks: Vec<LocMark>,
     /// `sequence::GetStrand` with the TSE scope (`s_GetCdregionLabel` ORF strand); set in
     /// `build_indices` for `LocIds::Scoped`.
     strand: i32,
@@ -314,7 +325,32 @@ pub(crate) struct CompactLoc {
     revcomp_unsupported: bool,
 }
 
+/// One step of NCBI's `AddLocation` on a location (`CompactLoc::adds`).
+enum LocAdd<'a> {
+    Piece(&'a LocPiece),
+    /// An `empty` sub-location's Seq-id.
+    Empty(IdRef),
+    /// The start of an `equiv` member after the first.
+    Member,
+}
+
 impl CompactLoc {
+    /// The pieces and marks of the location in `CSeq_loc_CI` order, as NCBI's `AddLocation`
+    /// adds them to a map of ranges (`BioseqFeatureView::loc_walk`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208
+    fn adds(&self) -> impl Iterator<Item = LocAdd<'_>> {
+        let mut marks = self.marks.iter().peekable();
+        let mut pieces = self.pieces.iter().enumerate().peekable();
+        std::iter::from_fn(move || {
+            let next = pieces.peek().map_or(u32::MAX, |&(i, _)| i as u32);
+            if let Some(m) = marks.next_if(|m| m.at <= next) {
+                return Some(m.empty.map_or(LocAdd::Member, LocAdd::Empty));
+            }
+            pieces.next().map(|(_, p)| LocAdd::Piece(p))
+        })
+    }
+
     /// `sequence::GetStrand` without a scope (`s_TestForOverlapEx`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:481-513,1874-1891
@@ -1107,10 +1143,15 @@ impl TseFeatureIndex {
             let mut seg_loc = CompactLoc::default();
             for loc in items.iter().filter_map(|(loc, _, _)| *loc) {
                 let one = extract_loc(loc, &mut self.interner);
+                let at = seg_loc.pieces.len() as u32;
                 seg_loc.pieces.extend(one.pieces);
-                seg_loc.empty_ids.extend(one.empty_ids);
+                seg_loc.marks.extend(
+                    one.marks
+                        .into_iter()
+                        .map(|m| LocMark { at: m.at + at, ..m }),
+                );
             }
-            if !seg_loc.pieces.is_empty() || !seg_loc.empty_ids.is_empty() {
+            if !seg_loc.pieces.is_empty() || !seg_loc.marks.is_empty() {
                 self.bioseq_seg_locs.insert(bio_idx, seg_loc);
             }
             if repr == seq_repr::SEG {
@@ -3082,9 +3123,16 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
     } else {
         reverse_strand(loc.strand)
     };
+    let n = loc.pieces.len() as u32;
+    let marks = loc
+        .marks
+        .iter()
+        .rev()
+        .map(|m| LocMark { at: n - m.at, ..*m })
+        .collect();
     CompactLoc {
         pieces,
-        empty_ids: loc.empty_ids.clone(),
+        marks,
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
@@ -3117,7 +3165,7 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
         .collect();
     CompactLoc {
         pieces,
-        empty_ids: loc.empty_ids.clone(),
+        marks: loc.marks.clone(),
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
@@ -4053,9 +4101,8 @@ fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
     ))
 }
 
-/// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces, the
-/// Seq-ids of its `empty` sub-locations and its Seq-ids to `out` and `ci`, and returns its
-/// `s_GetStrand`.
+/// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces, its
+/// marks (`LocMark`) and its Seq-ids to `out` and `ci`, and returns its `s_GetStrand`.
 fn extract_nested(
     root: &Value,
     interner: &mut SeqIdInterner,
@@ -4068,6 +4115,8 @@ fn extract_nested(
         Close {
             start: usize,
         },
+        /// The start of an `equiv` member after the first.
+        Member,
     }
     let mut frames = vec![Frame::Visit(root)];
     let mut folds: Vec<StrandFold> = Vec::new();
@@ -4084,7 +4133,13 @@ fn extract_nested(
                         ..StrandFold::default()
                     });
                     if let Some(items) = as_list(inner) {
-                        frames.extend(items.iter().rev().map(Frame::Visit));
+                        let equiv = c == member::seq_loc::EQUIV.index();
+                        for (k, item) in items.iter().enumerate().rev() {
+                            frames.push(Frame::Visit(item));
+                            if equiv && k > 0 {
+                                frames.push(Frame::Member);
+                            }
+                        }
                     }
                     continue;
                 }
@@ -4104,6 +4159,13 @@ fn extract_nested(
                 }
                 None => 0,
             },
+            Frame::Member => {
+                out.marks.push(LocMark {
+                    at: out.pieces.len() as u32,
+                    empty: None,
+                });
+                continue;
+            }
             Frame::Close { start } => {
                 let fold = folds.pop().expect("an open mix or equiv");
                 if folds.is_empty() {
@@ -4138,7 +4200,10 @@ fn visit_flat(
         if let Value::SeqId(sid) = inner {
             let r = interner.intern(sid);
             ci.push(r);
-            out.empty_ids.push(r);
+            out.marks.push(LocMark {
+                at: out.pieces.len() as u32,
+                empty: Some(r),
+            });
         }
         NodeStrand::Skip
     } else if choice == member::seq_loc::NULL.index() {
@@ -4381,11 +4446,167 @@ struct BioseqFeatureView<'a> {
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
-/// whole map or over a range of it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// whole map or over a range of it, and the ranges of its handle in the feature iterator's map
+/// of ranges (`parts`, `None` for the whole map), which a found reference must meet for its
+/// feature search (`WalkStart::searches`).
+#[derive(Clone, PartialEq, Eq)]
 struct WalkStart {
     bio: u32,
     range: Option<(u64, u64)>,
+    parts: Option<Box<[(u64, u64)]>>,
+}
+
+impl WalkStart {
+    /// Whether the feature search of a reference found at `[a, b)` of the start's map (its part
+    /// in the walk's range) is made: its range meets one of the handle's ranges, else the search
+    /// stops before its lookup with the scope (the scope keeps nothing) and finds nothing.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3794-3829
+    fn searches(&self, (a, b): (u64, u64)) -> bool {
+        self.parts
+            .as_ref()
+            .is_none_or(|parts| parts.iter().any(|&(c, d)| a.max(c) < b.min(d)))
+    }
+}
+
+/// The empty range (`CRange`): it starts past every length.
+const RANGE_EMPTY: (u64, u64) = (u64::MAX, u64::MAX);
+/// The whole range (`CRange`).
+const RANGE_WHOLE: (u64, u64) = (0, u64::MAX);
+
+/// `CRange` combined with `r` (`CombineWith`): an empty range adds nothing.
+///
+/// NCBI reference (598d8ae6): c++/include/util/range.hpp:147-150,344-357
+fn range_combine(a: (u64, u64), r: (u64, u64)) -> (u64, u64) {
+    if r.1 <= r.0 {
+        a
+    } else if a.1 <= a.0 {
+        r
+    } else {
+        (a.0.min(r.0), a.1.max(r.1))
+    }
+}
+
+/// The ranges a feature iterator's map of ranges holds for one Seq-id (NCBI's `CHandleRange`):
+/// the ranges added with their strands, the totals of the plus and minus ones, whether they are
+/// all on one strand and turned back on it (`circular`), and whether the location goes on to or
+/// comes from another Seq-id (`more_after`, `more_before`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:49-57,115-208
+/// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:185-198
+struct HandleRange {
+    ranges: Vec<((u64, u64), i32)>,
+    plus: (u64, u64),
+    minus: (u64, u64),
+    circular: bool,
+    single_strand: bool,
+    more_before: bool,
+    more_after: bool,
+}
+
+impl HandleRange {
+    fn new() -> Self {
+        HandleRange {
+            ranges: Vec::new(),
+            plus: RANGE_EMPTY,
+            minus: RANGE_EMPTY,
+            circular: false,
+            single_strand: true,
+            more_before: false,
+            more_after: false,
+        }
+    }
+
+    /// Whether `strand` includes the plus strand (all but minus).
+    fn includes_plus(strand: i32) -> bool {
+        strand != 2
+    }
+
+    /// Whether `strand` includes the minus strand (unknown, minus, both, both-rev).
+    fn includes_minus(strand: i32) -> bool {
+        matches!(strand, 0 | 2 | 3 | 4)
+    }
+
+    /// Adds `range` on `strand`. A strand other than the first one's ends `single_strand` (and
+    /// `circular`, whose totals go to the first one's strands); on the first one's strand, a
+    /// range that starts before (after, on minus) the last non-empty one makes the location
+    /// `circular`, whose ranges from then on go to the minus total.
+    fn add(&mut self, range: (u64, u64), strand: i32) {
+        if let Some(&(_, first)) = self.ranges.first() {
+            if self.single_strand && strand != first {
+                if self.circular {
+                    let total = range_combine(self.plus, self.minus);
+                    self.plus = if Self::includes_plus(first) {
+                        total
+                    } else {
+                        RANGE_EMPTY
+                    };
+                    self.minus = if Self::includes_minus(first) {
+                        total
+                    } else {
+                        RANGE_EMPTY
+                    };
+                    self.circular = false;
+                }
+                self.single_strand = false;
+            } else if self.single_strand && !self.circular {
+                let last = self.ranges.iter().rev().find(|(r, _)| r.0 < r.1);
+                if let Some(&(last, _)) = last {
+                    self.circular = if Self::includes_plus(strand) {
+                        range.0 < last.0
+                    } else {
+                        range.0 > last.0
+                    };
+                }
+                if self.circular {
+                    self.plus = range_combine(self.plus, self.minus);
+                    self.minus = RANGE_EMPTY;
+                }
+            }
+        }
+        self.ranges.push((range, strand));
+        if self.circular {
+            self.minus = range_combine(self.minus, range);
+        } else {
+            if Self::includes_plus(strand) {
+                self.plus = range_combine(self.plus, range);
+            }
+            if Self::includes_minus(strand) {
+                self.minus = range_combine(self.minus, range);
+            }
+        }
+    }
+
+    /// The range a walk of the Seq-id's map covers (`GetOverlappingRange` on both strands): the
+    /// whole range when `circular`, else the totals combined, which on one strand reach back to
+    /// the start where the location comes from another Seq-id and on to the end where it goes
+    /// to one (the other way round on minus).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:330-374
+    fn overlapping(&self) -> (u64, u64) {
+        if self.circular {
+            return RANGE_WHOLE;
+        }
+        let mut ret = range_combine(range_combine(RANGE_EMPTY, self.plus), self.minus);
+        if self.single_strand && (self.more_before || self.more_after) {
+            let plus = self
+                .ranges
+                .first()
+                .is_some_and(|&(_, s)| Self::includes_plus(s));
+            let (to_start, to_end) = if plus {
+                (self.more_before, self.more_after)
+            } else {
+                (self.more_after, self.more_before)
+            };
+            if to_start {
+                ret.0 = RANGE_WHOLE.0;
+            }
+            if to_end {
+                ret.1 = RANGE_WHOLE.1;
+            }
+        }
+        ret
+    }
 }
 
 /// A map being walked (`BioseqFeatureView::walk_map`): its Bioseq, the range of it the walk
@@ -4426,6 +4647,7 @@ impl BioseqFeatureView<'_> {
         [WalkStart {
             bio: self.bio_idx as u32,
             range: None,
+            parts: None,
         }]
     }
 
@@ -4440,6 +4662,7 @@ impl BioseqFeatureView<'_> {
         let start = [WalkStart {
             bio: product as u32,
             range: None,
+            parts: None,
         }];
         if let Some(reached) = self.walk(&start, false) {
             let prots = &self.index.prots_by_bioseq;
@@ -4518,7 +4741,7 @@ impl BioseqFeatureView<'_> {
 
     fn walk_levels(&self, starts: &[WalkStart]) -> Result<Vec<u32>, Thrown> {
         let mut with_refs = Vec::new();
-        for &s in starts {
+        for s in starts {
             if self.has_ref_map(s.bio)? {
                 with_refs.push(s);
             }
@@ -4542,8 +4765,10 @@ impl BioseqFeatureView<'_> {
     /// One level of `walk` (`CSeqMap_CI` with `fFindRef`, `fFindExactLevel` at `max_depth`, the
     /// TSE limit): through the pieces of the start's map in order over its range, the length of
     /// each piece the walk passes (`segment_length`), then, for a piece with a range that the
-    /// TSE resolves, its lookup with the scope (a kept handle) and, above `max_depth`, a walk
-    /// into its Bioseq's map over the part the piece covers; at every 64th map on the stack the
+    /// TSE resolves, its lookup with the scope (a kept handle) when its part of the start's map
+    /// meets a range of the start's handle (`WalkStart::searches`), else in the TSE only, and,
+    /// above `max_depth`, a walk into its Bioseq's map over the part the piece covers; at every
+    /// 64th map on the stack the
     /// map is looked for lower down (`eSelfReference`). A reference at `max_depth` that the TSE
     /// resolves sets `found`. The start's range lies within the start's length (`map_length`);
     /// one that starts at that length walks no piece (`walk_past_length`). A map's walk ends at
@@ -4562,7 +4787,7 @@ impl BioseqFeatureView<'_> {
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,2263-2285
     fn walk_map(
         &self,
-        start: WalkStart,
+        start: &WalkStart,
         max_depth: usize,
         found: &mut bool,
         reached: &mut Vec<u32>,
@@ -4664,11 +4889,23 @@ impl BioseqFeatureView<'_> {
             if p.empty || !scope.tse_found(p.id) {
                 continue;
             }
-            let Some(sub) = scope.bio(p.id) else {
+            let (vlo, vhi) = (lo.max(at), hi.min(end));
+            let span = if rev {
+                (top_at + (hi - vhi), top_at + (hi - vlo))
+            } else {
+                (top_at + (vlo - lo), top_at + (vhi - lo))
+            };
+            let searched = start.searches(span);
+            let found_bio = if searched {
+                scope.bio(p.id)
+            } else {
+                scope.tse_bio(p.id)
+            };
+            let Some(sub) = found_bio else {
                 continue;
             };
             index.note_made(p.id);
-            if !reached.contains(&sub) {
+            if searched && !reached.contains(&sub) {
                 reached.push(sub);
             }
             if stack.len() > max_depth {
@@ -4680,7 +4917,6 @@ impl BioseqFeatureView<'_> {
                 continue;
             };
             let sub_rev = rev ^ p.minus;
-            let (vlo, vhi) = (lo.max(at), hi.min(end));
             let (slo, shi) = if p.minus {
                 (p.start + (end - vhi), p.start + (end - vlo))
             } else {
@@ -4937,16 +5173,22 @@ impl BioseqFeatureView<'_> {
     }
 
     /// The walk of a feature iterator on a location (`CFeat_CI` with the scope, or on the one
-    /// Bioseq of the location over its range): each Seq-id is looked up with the scope (when
-    /// `note`, an `empty` sub-location's too), then the walk (`walk`) starts from the Bioseq of
-    /// each Seq-id whose map has a reference or cannot be built (`seq_map`), over the range of
-    /// its pieces (the empty range for `empty` alone). More than one such Bioseq is walked in
-    /// the order of the Seq-id handles in memory, which LOSAT does not model. Gives `None` once
-    /// a throw the title does not catch ended it, else whether the walk ended without a throw:
-    /// `GetBestOverlappingFeat` catches its iterator's throw (`caught`) and finds nothing then.
+    /// Bioseq of the location over its range). The location makes the iterator's map of ranges
+    /// in `CSeq_loc_CI` order (`CompactLoc::adds`): each piece or `empty` sub-location adds its
+    /// range (the empty one for `empty`) to its Seq-id's `HandleRange` (when `note`, the Seq-id is
+    /// looked up with the scope), and where the location goes from one Seq-id to another, the
+    /// first goes on to (`more_after`) and the second comes from (`more_before`) another one; the
+    /// start of an `equiv` member after the first is no such step. Then the walk (`walk`) starts
+    /// from the Bioseq of each Seq-id whose map has a reference or cannot be built (`seq_map`),
+    /// over its handle's range (`HandleRange::overlapping`); more than one such Bioseq is walked
+    /// in the order of the Seq-id handles in memory, which LOSAT does not model. Gives `None`
+    /// once a throw the title does not catch ended it, else whether the walk ended without a
+    /// throw: `GetBestOverlappingFeat` catches its iterator's throw (`caught`) and finds nothing
+    /// then.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2400,3432-3445
-    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_types_ci.cpp:121-151
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208,246-281
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2430,3432-3445
     /// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:142-146
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
     fn loc_walk(&self, loc: &CompactLoc, note: bool, caught: bool) -> Option<bool> {
@@ -4955,48 +5197,52 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
-        // Each Seq-id's range combines its pieces' ranges (`None`: `whole`) as `CRange` does: an
-        // empty one (an interval that ends before it starts, or an `empty` sub-location) adds
-        // nothing, and only empty ones give the empty range, which starts past every length
-        // (`walk_map`).
-        // NCBI reference (598d8ae6): c++/include/util/range.hpp:147-150,288-297,344-357
-        // NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:329-347
-        const EMPTY: (u64, u64) = (u64::MAX, u64::MAX);
-        let ranges = loc.pieces.iter().filter_map(|p| {
-            let range = match (p.is_whole, p.to_open <= p.from) {
-                (true, _) => None,
-                (false, true) => Some(EMPTY),
-                (false, false) => Some((p.from, p.to_open)),
+        let mut handles: Vec<(IdRef, HandleRange)> = Vec::new();
+        // The Seq-id of the last range added.
+        let mut prev: Option<IdRef> = None;
+        for add in loc.adds() {
+            let (id, range, strand) = match add {
+                LocAdd::Member => {
+                    prev = None;
+                    continue;
+                }
+                LocAdd::Empty(r) => (Some(r), RANGE_EMPTY, 0),
+                LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, p.strand),
+                LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
             };
-            Some((p.id?, range))
-        });
-        let empties = loc.empty_ids.iter().map(|&r| (r, Some(EMPTY)));
-        let mut groups: Vec<(IdRef, Option<(u64, u64)>)> = Vec::new();
-        for (r, range) in ranges.chain(empties) {
+            let Some(r) = id else {
+                prev = None;
+                continue;
+            };
             if note {
                 index.note_made(r);
                 scope.keep(r);
             }
-            match groups.iter_mut().find(|g| g.0 == r) {
-                Some(g) => {
-                    g.1 = match (g.1, range) {
-                        (Some(a), Some(EMPTY)) => Some(a),
-                        (Some(EMPTY), b) => b,
-                        (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
-                        _ => None,
-                    }
+            let i = match handles.iter().position(|h| h.0 == r) {
+                Some(i) => i,
+                None => {
+                    handles.push((r, HandleRange::new()));
+                    handles.len() - 1
                 }
-                None => groups.push((r, range)),
+            };
+            let from = prev.filter(|&q| q != r);
+            if let Some(j) = from.and_then(|q| handles.iter().position(|h| h.0 == q)) {
+                handles[j].1.more_after = true;
+                handles[i].1.more_before = true;
             }
+            handles[i].1.add(range, strand);
+            prev = Some(r);
         }
         // Each Bioseq's map is asked for a reference, and one that cannot be built throws there
         // (`walk_levels` asks again), in the order of the handles.
-        let starts: Vec<WalkStart> = groups
+        let starts: Vec<WalkStart> = handles
             .into_iter()
-            .filter_map(|(r, range)| {
+            .filter_map(|(r, h)| {
+                let range = h.overlapping();
                 Some(WalkStart {
                     bio: scope.bio(r)?,
-                    range,
+                    range: (range != RANGE_WHOLE).then_some(range),
+                    parts: Some(h.ranges.iter().map(|&(range, _)| range).collect()),
                 })
             })
             .filter(|s| self.has_ref_map(s.bio) != Ok(false))

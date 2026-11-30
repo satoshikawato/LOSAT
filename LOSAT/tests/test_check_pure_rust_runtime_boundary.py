@@ -231,6 +231,81 @@ host_c = { package = "libc", version = "0.2" }
             {finding.key for finding in report.findings},
         )
 
+    def test_reviewed_libc_call_admits_only_its_call_file_and_dependency(self) -> None:
+        path, function, call, dependency = boundary.REVIEWED_LIBC_CALL
+        manifest = """[package]
+name = "losat"
+version = "0.1.0"
+edition = "2021"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+"""
+        native = ("cargo.native_dependency", "LOSAT/Cargo.toml", dependency)
+
+        def audit(sources: dict[str, str]) -> boundary.AuditReport:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_fixture(root, "")
+                (root / "LOSAT" / "Cargo.toml").write_text(manifest, encoding="utf-8")
+                for rel, source in sources.items():
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text(source, encoding="utf-8")
+                return boundary.audit_repository(root, metadata=empty_metadata())
+
+        reviewed = f"fn {function}() {{\n    unsafe {{\n        {call};\n    }}\n}}\n"
+        report = audit({path: reviewed})
+        self.assertEqual([], report.findings)
+        self.assertIn(
+            ("rust.reviewed_libc_call", path, call),
+            {(o.kind, o.path, o.symbol) for o in report.observations},
+        )
+        # Another libc call in the reviewed file, the call twice, the call in another file, or
+        # the dependency without the call stays a finding.
+        extra = audit({path: reviewed + "fn more() { unsafe { libc::raise(libc::SIGXFSZ); } }\n"})
+        self.assertEqual(
+            {("rust.libc_call", path, "raise"), ("rust.libc_call", path, "SIGXFSZ")},
+            {finding.key for finding in extra.findings},
+        )
+        with self.assertRaisesRegex(RuntimeError, "not exact"):
+            audit({path: reviewed + reviewed.replace(function, "again")})
+        moved = audit({"LOSAT/src/other.rs": reviewed})
+        self.assertIn(native, {finding.key for finding in moved.findings})
+        self.assertIn(("rust.libc_call", "LOSAT/src/other.rs", "signal"), {f.key for f in moved.findings})
+        self.assertEqual([native], [finding.key for finding in audit({}).findings])
+
+        def keys(report: boundary.AuditReport) -> set[tuple[str, str, str]]:
+            return {finding.key for finding in report.findings}
+
+        # Every other form of libc use stays a finding while the reviewed call is present: an
+        # import (braced, glob or renamed), `extern crate`, a spaced path, in another file or in
+        # the reviewed file itself.
+        other = "LOSAT/src/other.rs"
+        bypasses = {
+            "use libc::{getpid};\nfn f() { unsafe { getpid(); } }\n": "libc",
+            "use libc::*;\nfn f() { unsafe { kill(0, 9); } }\n": "libc",
+            "use libc as c;\nfn f() { unsafe { c::getpid(); } }\n": "libc",
+            "extern crate libc as c;\nfn f() { unsafe { c::getpid(); } }\n": "libc",
+            "fn f() { unsafe { libc :: getpid(); } }\n": "getpid",
+            "fn f() { unsafe { ::libc::getpid(); } }\n": "getpid",
+        }
+        for source, symbol in bypasses.items():
+            with self.subTest(source=source):
+                self.assertEqual({("rust.libc_call", other, symbol)}, keys(audit({path: reviewed, other: source})))
+                self.assertEqual({("rust.libc_call", path, symbol)}, keys(audit({path: reviewed + source})))
+        # The call outside its function's body (in another function, after it at module scope,
+        # or in the function after a bodiless declaration of its name) or only inside a string
+        # literal is not the reviewed call.
+        elsewhere = f"fn {function}() {{}}\nfn later() {{\n    for _ in 0..2 {{\n        unsafe {{ {call}; }}\n    }}\n}}\n"
+        in_string = f'fn {function}() {{\n    let _ = "{call}";\n}}\n'
+        declared = f"trait T {{ fn {function}(); }}\nfn other() {{ unsafe {{ {call}; }} }}\n"
+        for source in (reviewed.replace(function, "other"), elsewhere, in_string, declared):
+            with self.subTest(source=source):
+                report = audit({path: source})
+                self.assertIn(native, keys(report))
+                self.assertNotIn("rust.reviewed_libc_call", {o.kind for o in report.observations})
+                self.assertIn(("rust.libc_call", path, "signal"), keys(report))
+
     def test_unknown_and_stale_entries_fail_exact_production_inventory(self) -> None:
         finding = boundary.Finding(
             "rust.imported_abi",

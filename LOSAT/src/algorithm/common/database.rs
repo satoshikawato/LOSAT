@@ -5230,19 +5230,40 @@ impl<'d> ShownHolders<'d> {
 
     /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
     /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`).
+    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`). A
+    /// nucleotide whose whole letters NCBI's data loader cannot read (its last slices read past
+    /// ambiguity data shorter than their count, `SeqDb::loader_read_check`) has no letters to
+    /// compare: not the same. Whether the reports read past those data is the error of their
+    /// reads (`check_holder_read`, each program's traceback), not of this comparison.
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
-        let letters = |ordinal| {
+        let letters = |ordinal: u32| -> Result<Option<Vec<u8>>> {
             if self.protein() {
                 self.db
                     .read_sequence(ordinal)
-                    .map(|block| block.protein(0).to_vec())
+                    .map(|block| Some(block.protein(0).to_vec()))
             } else {
-                self.db.loader_iupac(ordinal)
+                let ambiguity = self
+                    .db
+                    .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
+                    .map_err(|error| database_error(error, self.program))?;
+                let length = ambiguity.length();
+                if self
+                    .db
+                    .loader_read_check(ordinal, length, &ambiguity)
+                    .is_err()
+                {
+                    return Ok(None);
+                }
+                self.db
+                    .loader_iupac_range_with(ordinal, 0, length, &ambiguity)
+                    .map(Some)
             }
             .map_err(|error| database_error(error, self.program))
         };
-        Ok(letters(ordinal)? == letters(other)?)
+        Ok(match (letters(ordinal)?, letters(other)?) {
+            (Some(letters), Some(other)) => letters == other,
+            _ => false,
+        })
     }
 }
 

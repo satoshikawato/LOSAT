@@ -570,7 +570,7 @@ pub(super) fn prefetch_reported_subjects(
     // With `-html` where the run has its links (as the writer's `PairwiseConfig::html`). Each
     // format as its writer reads the subjects (`read_outfmts`: PHI-BLAST's archive as outfmt 0).
     let after_throw = crate::report::db_subject::FormatThrow::of_outfmts(
-        &prep.read_outfmts(),
+        &read_outfmts,
         crate::blastinput::app::Program::Blastp,
         args.app.request_kind(),
         args.html.is_some(),
@@ -654,7 +654,7 @@ pub(super) fn prefetch_reported_subjects(
         let db = database.expect("listed titles are a database's");
         let title_reads = crate::algorithm::common::database::TitleReads::of_outfmts(
             args.app.request_kind(),
-            prep.read_outfmts().iter().map(|outfmt| {
+            read_outfmts.iter().map(|outfmt| {
                 crate::blastinput::app::parse_formatting_string(outfmt)
                     .ok()
                     .and_then(|choice| {

@@ -425,7 +425,8 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     for (words, reach) in [(&old, 101), (&new, 121), (&none, i64::MIN)] {
         let reach = AmbiguityReach(reach);
         for end in 0..=length {
-            let (runs, read_past) = x_decode_ambiguity_runs(words, RebuildDna::Na8, end).unwrap();
+            let (runs, read_past) =
+                x_decode_ambiguity_runs(words, RebuildDna::Na8, end, length as u64).unwrap();
             assert_eq!(
                 read_past.is_some(),
                 reach.reads_past(end),
@@ -434,18 +435,18 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
             if let Some(read_past) = read_past {
                 assert_eq!(read_past, reach, "{words:x?} end {end}");
             }
-            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end);
+            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end, length as u64);
             match read_past {
                 Some(_) => assert_eq!(decoded, Err(OVERRUN), "{words:x?} end {end}"),
                 None => assert_eq!(decoded, Ok(runs), "{words:x?} end {end}"),
             }
         }
         assert_eq!(
-            decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            decode_ambiguity_runs(words, RebuildDna::Na4, length, length as u64),
             Err(OVERRUN)
         );
         assert_eq!(
-            x_decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            x_decode_ambiguity_runs(words, RebuildDna::Na4, length, length as u64),
             Err(OVERRUN)
         );
     }
@@ -456,7 +457,7 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     };
     // Past the reach every entry held is read, each cut to the region.
     assert_eq!(
-        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105),
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105, length as u64),
         Ok((
             vec![run(10, 4, 15), run(100, 5, 2), run(50, 3, 4)],
             Some(AmbiguityReach(101))
@@ -464,11 +465,11 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     );
     // Before it the loop stops at the first entry at or past the end.
     assert_eq!(
-        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100),
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100, length as u64),
         Ok((vec![run(10, 4, 15)], None))
     );
     assert_eq!(
-        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length),
+        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length, length as u64),
         Ok((
             vec![run(0, 7, 15), run(120, 30, 3)],
             Some(AmbiguityReach(121))
@@ -479,9 +480,9 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     let full = vec![2, old_entry(15, 4, 10), old_entry(4, 3, 50)];
     for end in [1, 11, 52, length] {
         for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
-            let decoded = decode_ambiguity_runs(&full, rebuild, end);
+            let decoded = decode_ambiguity_runs(&full, rebuild, end, length as u64);
             assert_eq!(
-                x_decode_ambiguity_runs(&full, rebuild, end),
+                x_decode_ambiguity_runs(&full, rebuild, end, length as u64),
                 decoded.map(|runs| (runs, None)),
                 "{rebuild:?} end {end}"
             );
@@ -1594,4 +1595,64 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
         volume.nucleotide_length_i64(0, 0),
         Err(SeqDbError::NcbiCrashes { .. })
     ));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+/// Decision D-LS-AMB (line RG-D2, Owner-delegated 2026-11-30): an entry's offset is the stored
+/// one where it lies inside the sequence, NCBI's `Int4` elsewhere. A run at base 2^31 + 8 of a
+/// sequence of 2^31 + 100 bases is read there by both rebuilds; in a sequence of 1000 bases the
+/// same entry is NCBI's negative offset (`Na8` skips it, `Na4` writes before its buffer), and an
+/// offset at or past the sequence's end is NCBI's whatever the length.
+#[test]
+fn an_entry_inside_a_long_sequence_is_read_at_its_stored_offset() {
+    use super::{ambiguity_entry, x_decode_ambiguity_runs};
+    const P31: u32 = 1 << 31;
+    let long = u64::from(P31) + 100;
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 6, 10));
+    words.extend(new_entry(3, 4, (P31 + 8) as i32));
+    let end = long as usize;
+    let run = |offset, length, ncbi4na| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+        assert_eq!(
+            x_decode_ambiguity_runs(&words, rebuild, end, long),
+            Ok((vec![run(10, 6, 15), run(P31 + 8, 4, 3)], None)),
+            "{rebuild:?}"
+        );
+    }
+    // A region that ends before the run (`Na8` stops at it).
+    assert_eq!(
+        x_decode_ambiguity_runs(&words, RebuildDna::Na8, 1000, long),
+        Ok((vec![run(10, 6, 15)], None))
+    );
+    // The same entry in a short sequence: NCBI's negative offset.
+    assert_eq!(
+        ambiguity_entry(&words, 3, true, 1000),
+        (3, 4, i64::from((P31 + 8) as i32))
+    );
+    assert_eq!(
+        x_decode_ambiguity_runs(&words, RebuildDna::Na8, 1000, 1000),
+        Ok((vec![run(10, 6, 15)], None))
+    );
+    assert!(x_decode_ambiguity_runs(&words, RebuildDna::Na4, 1000, 1000).is_err());
+    // At the boundaries of the stored offsets: inside below the length, NCBI's at or past it.
+    for (offset, length, position) in [
+        (P31 - 1, u64::from(P31), i64::from(P31 - 1)),
+        (P31, u64::from(P31), i64::from(i32::MIN)),
+        (P31, u64::from(P31) + 1, i64::from(P31)),
+        (u32::MAX, u64::from(u32::MAX), -1),
+        (u32::MAX, 1 << 32, i64::from(u32::MAX)),
+        (u32::MAX, (1 << 33) + 5, i64::from(u32::MAX)),
+    ] {
+        let entry = [3 << 28, offset];
+        assert_eq!(
+            ambiguity_entry(&entry, 0, true, length).2,
+            position,
+            "{offset} in {length}"
+        );
+    }
 }

@@ -2199,12 +2199,13 @@ impl Volume {
                         .collect()
                 })?;
             let end = region_end.map_or(length, |end| end.min(length));
-            runs = decode_ambiguity_runs(&words, rebuild, end).map_err(|message| {
-                SeqDbError::Format {
-                    path: file.path().to_path_buf(),
-                    message: format!("sequence {named}: {message}"),
-                }
-            })?;
+            runs =
+                decode_ambiguity_runs(&words, rebuild, end, length as u64).map_err(|message| {
+                    SeqDbError::Format {
+                        path: file.path().to_path_buf(),
+                        message: format!("sequence {named}: {message}"),
+                    }
+                })?;
         }
         Ok(NucleotideAmbiguity::new(
             length,
@@ -2918,7 +2919,7 @@ pub(crate) fn unpack_ambiguities(packed: &[u8], ambig: &[u8]) -> Result<Vec<u8>,
         .chunks_exact(4)
         .map(|word| u32::from_be_bytes([word[0], word[1], word[2], word[3]]))
         .collect();
-    let runs = decode_ambiguity_runs(&words, RebuildDna::Na8, base_length)?;
+    let runs = decode_ambiguity_runs(&words, RebuildDna::Na8, base_length, base_length as u64)?;
     let mut na8 = vec![0u8; base_length];
     ncbi4na_by_base(packed, &runs, &mut na8);
     Ok(na8)
@@ -3068,18 +3069,36 @@ impl AmbiguityReach {
     }
 }
 
+/// The bases of a stored nucleotide `packed` (four per whole byte, and the count in the low two
+/// bits of its last byte).
+fn stored_bases(packed: &[u8]) -> u64 {
+    let whole_bytes = packed.len() - 1;
+    whole_bytes as u64 * 4 + u64::from(packed[whole_bytes] & 3)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
 /// The ambiguity entry of `words` at word `index` (`index + 1` and `index + 2` must be in
-/// `words` in the new format): its NCBI4na code, its number of bases and its offset (NCBI's
-/// signed `Int4`, widened to 64 bits).
-fn ambiguity_entry(words: &[u32], index: usize, new_format: bool) -> (u8, i64, i64) {
+/// `words` in the new format) of a sequence of `length` bases: its NCBI4na code, its number of
+/// bases and its offset. The offset is the stored one (an unsigned 32-bit word) where it lies
+/// inside the sequence (below `length`), NCBI's signed `Int4` elsewhere (decision D-LS-AMB of
+/// line RG-D2, Owner-delegated 2026-11-30): NCBI reads every offset as `Int4`, so a run at base
+/// 2^31 or later of a sequence of 2^31 bases or more, which NCBI cannot search, is read where it
+/// is stored. Every offset of a shorter sequence that lies inside it is below 2^31, where the
+/// two readings are equal.
+fn ambiguity_entry(words: &[u32], index: usize, new_format: bool, length: u64) -> (u8, i64, i64) {
     let word = words[index];
     let ncbi4na = ((word >> 28) & 0xF) as u8;
-    let (length, offset) = if new_format {
+    let (bases, offset) = if new_format {
         (((word >> 16) & 0xFFF) + 1, words[index + 1])
     } else {
         (((word >> 24) & 0xF) + 1, word & 0x00FF_FFFF)
     };
-    (ncbi4na, i64::from(length), i64::from(offset as i32))
+    let position = if u64::from(offset) < length {
+        i64::from(offset)
+    } else {
+        i64::from(offset as i32)
+    };
+    (ncbi4na, i64::from(bases), position)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:642-713
@@ -3095,14 +3114,16 @@ fn ambiguity_entry(words: &[u32], index: usize, new_format: bool) -> (u8, i64, i
 /// buffer (an entry whose bases leave the `(end + 1) / 2` bytes; an offset of -1 writes from the
 /// second base, as NCBI's half of a signed offset rounds to 0). Both read nothing of a sequence
 /// of no base (NCBI rebuilds none). An entry to read past the data is NCBI's read past its
-/// vector (`x_decode_ambiguity_runs`). The offsets are widened to 64 bits (`Int4` sums in NCBI).
-/// The error is its message.
+/// vector (`x_decode_ambiguity_runs`). The offsets are widened to 64 bits (`Int4` sums in NCBI);
+/// `length` is the sequence's stored length in bases, which places each entry's offset
+/// (`ambiguity_entry`). The error is its message.
 fn decode_ambiguity_runs(
     words: &[u32],
     rebuild: RebuildDna,
     end: usize,
+    length: u64,
 ) -> Result<Vec<AmbiguityRun>, &'static str> {
-    match x_decode_ambiguity_runs(words, rebuild, end)? {
+    match x_decode_ambiguity_runs(words, rebuild, end, length)? {
         (runs, None) => Ok(runs),
         (_, Some(_)) => Err(AMBIGUITY_OVERRUN),
     }
@@ -3116,6 +3137,7 @@ fn x_decode_ambiguity_runs(
     words: &[u32],
     rebuild: RebuildDna,
     end: usize,
+    length: u64,
 ) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), &'static str> {
     let mut runs = Vec::new();
     let Some(&first) = words.first() else {
@@ -3141,16 +3163,16 @@ fn x_decode_ambiguity_runs(
             // ends that read past them are those past every offset.
             let reach = words[1..]
                 .chunks_exact(words_per_entry)
-                .map(|entry| ambiguity_entry(entry, 0, new_format).2)
+                .map(|entry| ambiguity_entry(entry, 0, new_format, length).2)
                 .max()
                 .map_or(i64::MIN, |offset| offset + 1);
             return Ok((runs, Some(AmbiguityReach(reach))));
         }
-        let (ncbi4na, length, position) = ambiguity_entry(words, index, new_format);
+        let (ncbi4na, bases, position) = ambiguity_entry(words, index, new_format, length);
         index += words_per_entry;
         let start = match rebuild {
             RebuildDna::Na8 => {
-                if position + length <= 0 {
+                if position + bases <= 0 {
                     continue;
                 }
                 if position >= end {
@@ -3163,14 +3185,14 @@ fn x_decode_ambiguity_runs(
                 // offset, its low half for an odd one.
                 let byte = position / 2;
                 let start = 2 * byte + (position & 1);
-                if byte < 0 || (start + length - 1) / 2 >= (end + 1) / 2 {
+                if byte < 0 || (start + bases - 1) / 2 >= (end + 1) / 2 {
                     return Err("an ambiguity entry writes outside NCBI's buffer of the sequence");
                 }
                 start
             }
         };
         // The half byte after the last base of an odd length (`Na4`) is no base.
-        let (from, to) = (start.max(0), (start + length).min(end));
+        let (from, to) = (start.max(0), (start + bases).min(end));
         if from < to {
             runs.push(AmbiguityRun {
                 offset: from as u32,
@@ -3375,13 +3397,17 @@ impl SequenceBlock {
     /// `nucleotide_packed(i)` and `nucleotide_len(i)`, from one read of the block's offsets.
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         let packed = self.nucleotide_packed(i);
-        let whole_bytes = packed.len() - 1;
-        let remainder = u64::from(packed[whole_bytes] & 3);
-        let length = whole_bytes as u64 * 4 + remainder;
+        let length = stored_bases(packed);
         if length > i32::MAX as u64 {
             return Err(self.format(i, "the sequence is longer than a signed 32-bit length"));
         }
         Ok((packed, length as usize))
+    }
+
+    /// The stored length in bases of nucleotide `i` (its whole bytes and the count of its last
+    /// byte), with no limit: what places its ambiguity entries (`ambiguity_entry`).
+    fn stored_length(&self, i: usize) -> u64 {
+        stored_bases(self.nucleotide_packed(i))
     }
 
     /// The ambiguity data of nucleotide `i` as stored (empty when the
@@ -3416,8 +3442,13 @@ impl SequenceBlock {
         end: usize,
     ) -> Result<Vec<AmbiguityRun>, SeqDbError> {
         self.check_amb_valid(i)?;
-        decode_ambiguity_runs(&self.ambiguity_words(i), rebuild, end)
-            .map_err(|message| self.format(i, message))
+        decode_ambiguity_runs(
+            &self.ambiguity_words(i),
+            rebuild,
+            end,
+            self.stored_length(i),
+        )
+        .map_err(|message| self.format(i, message))
     }
 
     /// `ambiguity_runs` of `Na8` with ambiguity data that NCBI's rebuild reads past given as the
@@ -3430,8 +3461,13 @@ impl SequenceBlock {
         end: usize,
     ) -> Result<(Vec<AmbiguityRun>, Option<AmbiguityReach>), SeqDbError> {
         self.check_amb_valid(i)?;
-        x_decode_ambiguity_runs(&self.ambiguity_words(i), RebuildDna::Na8, end)
-            .map_err(|message| self.format(i, message))
+        x_decode_ambiguity_runs(
+            &self.ambiguity_words(i),
+            RebuildDna::Na8,
+            end,
+            self.stored_length(i),
+        )
+        .map_err(|message| self.format(i, message))
     }
 
     /// The error of a read of nucleotide `i` that NCBI's rebuild reads past its ambiguity data

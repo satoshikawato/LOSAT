@@ -127,11 +127,11 @@ impl crate::core::blast_hits::ChunkMergeHsp for BlastpHsp {
     fn merge_q_end(&self) -> i32 {
         self.q_end as i32
     }
-    fn merge_s_start(&self) -> i32 {
-        (self.s_start - 1) as i32
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        (self.s_start - 1) as crate::core::subject_pos::SubjectPos
     }
-    fn merge_s_end(&self) -> i32 {
-        self.s_end as i32
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        self.s_end as crate::core::subject_pos::SubjectPos
     }
     fn merge_score(&self) -> i32 {
         self.raw_score
@@ -139,19 +139,29 @@ impl crate::core::blast_hits::ChunkMergeHsp for BlastpHsp {
     fn merge_q_gapped_start(&self) -> i32 {
         self.gapped_q_start
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.gapped_s_start
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.gapped_s_start)
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.q_start = (q_start + 1) as usize;
         self.q_end = q_end as usize;
         self.s_start = (s_start + 1) as usize;
         self.s_end = s_end as usize;
         self.length = (q_end - q_start) as usize;
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.gapped_q_start = q_gapped_start;
-        self.gapped_s_start = s_gapped_start;
+        self.gapped_s_start = crate::core::subject_pos::merged_bound_i32(s_gapped_start);
     }
     fn set_merge_score(&mut self, score: i32) {
         self.raw_score = score;

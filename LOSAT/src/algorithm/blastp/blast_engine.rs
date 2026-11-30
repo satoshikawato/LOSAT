@@ -2720,6 +2720,21 @@ impl<'a> SubjectIdFields<'a> {
             None => SubjectIdFields::same(id),
         }
     }
+
+    /// The fields of subject `s_idx` in a report where the scope of its query finds the query
+    /// Bioseq `found` for it (line RG item X7-2b, `database::ListedTitles::found_at`): that
+    /// query's, as every table shows them (`tabular::TabularSubjects::values_for`); else `of`.
+    fn shown(
+        found: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+        ids: &'a [crate::algorithm::common::tabular::SubjectId],
+        accessions: &'a [Option<[Arc<[u8]>; 2]>],
+        s_idx: usize,
+    ) -> Self {
+        match found {
+            Some(found) => SubjectIdFields::same(&found.tabular_ids()[2]),
+            None => SubjectIdFields::of(ids, accessions, s_idx),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:271-327
@@ -2751,7 +2766,9 @@ fn blastp_seq_aligns(hit_lists: &[Option<BlastpHitList>], gapped: bool) -> usize
 /// The default tabular reports (outfmt 6 and 7 with the `std` fields and a tab), from the final
 /// hit lists; the others are written by `tabular::write_blastp_tabular`. A row where NCBI has no
 /// result (`TabularRows::default_stop`) ends the run with `application`'s refusal, which names
-/// its subject as `stopped` says (`report::tabular::row_stop_end`).
+/// its subject as `stopped` says (`report::tabular::row_stop_end`). A subject for which the scope
+/// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`) shows that
+/// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,
@@ -2760,6 +2777,7 @@ fn write_blastp_tabular_hit_lists(
     query_titles: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
+    listed_titles: Option<&database::ListedTitles<'_>>,
     loads: &crate::report::db_subject::HitLoads,
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
@@ -2773,6 +2791,9 @@ fn write_blastp_tabular_hit_lists(
     (stopped, application): (&dyn Fn(usize) -> String, &str),
 ) -> Result<()> {
     let config = OutputConfig::ncbi_compat();
+    // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b);
+    // none in an ordinary run, whose subjects each pay one test of this.
+    let finding = listed_titles.filter(|titles| titles.seen().any());
     // Index of the next HSP in the final hit list (collect_hits_from_hit_lists order).
     let mut hsp_index = 0;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1283,1322-1325
@@ -2807,20 +2828,31 @@ fn write_blastp_tabular_hit_lists(
         // load throws keeps (`TabularRows::write_thrown_default`).
         let mut rows = crate::report::tabular::TabularRows::default();
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
+            // The query Bioseq that the scope of the rows' query finds for the subject, looked
+            // up once for its rows; its ids neither throw nor fail
+            // (`tabular::SubjectValues::of_query_bioseq`).
+            let found = match (finding, hsp_list.hsps.first()) {
+                (Some(titles), Some(first)) => {
+                    titles.found_at(first.q_idx as usize, first.s_idx as usize)
+                }
+                _ => None,
+            };
             // The subject's load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
-            let thrown = hsp_list
-                .hsps
-                .first()
-                .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
+            let thrown = found.is_none()
+                && hsp_list
+                    .hsps
+                    .first()
+                    .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
-            let failure = hsp_list.hsps.first().and_then(|first| {
-                crate::algorithm::common::tabular::default_failure(
+            let failure = match (found, hsp_list.hsps.first()) {
+                (None, Some(first)) => crate::algorithm::common::tabular::default_failure(
                     subject_ids,
                     thrown,
                     first.s_idx as usize,
-                )
-            });
+                ),
+                _ => None,
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
             // The subject's first row (the default fields read it) loads it where the query's
             // batch did not prefetch it (`QueryWarnings::subject_read`).
@@ -2871,8 +2903,14 @@ fn write_blastp_tabular_hit_lists(
                         writer,
                         query_id,
                         |kept| {
-                            SubjectIdFields::of(subject_ids, subject_accessions, kept)
-                                .accession_version
+                            SubjectIdFields::shown(
+                                finding
+                                    .and_then(|titles| titles.found_at(hsp.q_idx as usize, kept)),
+                                subject_ids,
+                                subject_accessions,
+                                kept,
+                            )
+                            .accession_version
                         },
                         hsp.e_value,
                         hsp.bit_score,
@@ -2886,8 +2924,12 @@ fn write_blastp_tabular_hit_lists(
                     continue;
                 }
                 rows.found(hsp.s_idx as usize);
-                let subject_id =
-                    SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize);
+                let subject_id = SubjectIdFields::shown(
+                    found,
+                    subject_ids,
+                    subject_accessions,
+                    hsp.s_idx as usize,
+                );
                 // The columns inside the query row's range (a Smith-Waterman alignment's end gaps
                 // in the query's row, and any trailing all-gap segment of a remapped `-subject`
                 // PHI-BLAST HSP, are left out), as every table counts them.

@@ -915,9 +915,7 @@ impl XRedoKey {
         other
             .has_hsps
             .cmp(&self.has_hsps)
-            .then_with(|| {
-                crate::algorithm::blastp::hsp::evalue_comp(self.best_evalue, other.best_evalue)
-            })
+            .then_with(|| crate::common::evalue_comp(self.best_evalue, other.best_evalue))
             .then_with(|| other.score.cmp(&self.score))
             .then_with(|| other.ordinal.cmp(&self.ordinal))
     }

@@ -62,8 +62,10 @@
 #
 # ln_*, ln3v_*, lntx_* .phr and .pin (line RG, series D, rps-lineless): the committed headers of rps_mini, rps_mini3v.00, .02 and
 #   tx3v00 rewritten with definition lines without a Seq-id, which makeprofiledb never writes (make_lineless.py: a copy of a
-#   line without its Seq-id after or before it, or the only line without it; rows db.il.rps.ln.* and db.il.rtbn.ln.*), and the
-#   queries tests/fasta/rps/ln*.faa and ln*.fna. They read only committed files, so a rebuild gives the committed bytes.
+#   line without its Seq-id after or before it, or the only line without it; rows db.il.rps.ln.* and db.il.rtbn.ln.*), lnw.phr
+#   and lnw.pin (line RG-F item F2g: rps_mini with lines of other Seq-ids that fill about 4096 bytes of the description before
+#   a line without a Seq-id; rows db.il.rtbn.lnw.*), and the queries tests/fasta/rps/ln*.faa and ln*.fna. They read only
+#   committed files, so a rebuild gives the committed bytes.
 #   Usage: build.sh - OUT_DIR lineless    (NCBI_BIN unused; then: gzip -9 -n OUT_DIR/ln*.p?? and copy the .gz files here,
 #   OUT_DIR/ln*.faa and ln*.fna to tests/fasta/rps)
 #

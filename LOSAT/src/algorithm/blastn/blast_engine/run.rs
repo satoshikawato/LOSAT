@@ -8862,15 +8862,40 @@ fn run_in_pool(
             )
             .into());
         }
-        // The search's first request of the database's OIDs, after the batch's set-up: NCBI's
-        // lines of the alias files' id lists where it builds the OID list there (the run's first
-        // searched batch; none after).
-        if let SubjectSource::Database(database) = source {
-            batch_title_warnings.append(&crate::algorithm::common::database::search_start_posts(
-                &database.db,
-            ));
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
+        // The batch's search follows: where what NCBI wrote before the batch's messages is written
+        // (for the first batch the prologs, unless one comes with the first report,
+        // `prolog_with_report`; for a later batch the reports of the batches before, written as
+        // the loop takes each batch, `x_rpt_stream`), what NCBI wrote before the search is made
+        // now, the batch's messages and its search strategy request with them
+        // (`ostream::before_wait`). Else they come before the batch's first report, after what
+        // comes before them.
+        let written_before = match input_start {
+            0 => !output_formats
+                .iter()
+                .any(|&format| prolog_with_report(format)),
+            _ => stream.acting(),
+        };
+        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
+        // files' id lists where it builds the OID list there (the run's first searched batch; none
+        // after), after the wait (`search_start_posts`).
+        let search_start = match source {
+            SubjectSource::Database(database) => {
+                crate::algorithm::common::database::search_start_posts(&database.db)
+            }
+            SubjectSource::Prepared(_) => Posts::new(),
+        };
+        if written_before {
+            crate::report::ostream::before_wait(
+                &batch_title_warnings,
+                &mut *outputs.diagnostics,
+                archive,
+            )?;
+            search_start.write(&mut *outputs.diagnostics, archive)?;
+        } else {
+            warnings[start].append(&batch_title_warnings);
+            warnings[start].append(&search_start);
         }
-        warnings[start].append(&batch_title_warnings);
         // NCBI restricts the lower-case runs of each whole record to the chunks of a split
         // batch, and of the letters outside a `-query_loc` interval the one before it reaches
         // them (`query_split::restrict_masks_with_letter_before`); WindowMasker replaces the

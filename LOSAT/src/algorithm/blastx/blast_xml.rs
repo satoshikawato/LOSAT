@@ -1226,7 +1226,16 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        &mut |deliver| stream.read_batches(lowercase, batch_size, range, deliver, &mut |_| Ok(())),
+        &mut |deliver| {
+            stream.read_batches(
+                lowercase,
+                batch_size,
+                range,
+                deliver,
+                &mut |_| Ok(()),
+                &mut super::input_source::no_wait,
+            )
+        },
     )
 }
 

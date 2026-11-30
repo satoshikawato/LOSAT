@@ -455,11 +455,13 @@ fn not_in_the_browser(path: &Path, what: &str) -> String {
 /// report is the caller's); no file for the null device (`/dev/null`, `/dev/stdin`). LOSAT Web
 /// refuses, at the same point, a name whose command line run writes where the run has no file: the
 /// standard error, a device whose writes fail or wait for a reader, a file of the system (procfs, a
-/// message queue), the file of another option of the run (`others`: `-query`, `-subject`, the PSSM
-/// files, `-logfile`, `-window_masker_db`, the files that the search reads from the run's folder,
-/// `web_adapter::open_strategy_file`), whose bytes the command line's strategy file replaces or
-/// mixes with its own, and any other file of the run's files or file that the search reads, which
-/// LOSAT Web does not write.
+/// message queue), the file of an option whose file the search reads (`others`: `-query`,
+/// `-subject`, the PSSM inputs `-in_pssm` and `-in_msa`, `-window_masker_db`, the files that the
+/// search reads from the run's folder, `web_adapter::open_strategy_file`), which the command line's
+/// strategy file empties before the search reads it, and any other file of the run's files or file
+/// that the search reads, which LOSAT Web does not write. The file of `-logfile`, `-out_pssm` or
+/// `-out_ascii_pssm` of the same name is the strategy file's: one file of the run's table, as on
+/// the command line (`RunFiles::open_file`; line WQA D37).
 pub fn create_strategy_file_in(
     files: &RunFiles,
     path: &Path,
@@ -506,7 +508,7 @@ pub fn create_strategy_file_in(
             browser("a device or a file of the system, where the run has no file")
         }
         Target::OtherFile(option) => browser(&format!(
-            "the file of -{option} too, whose bytes the command line's strategy file replaces or mixes with its own"
+            "the file of -{option} too, which the command line's strategy file empties before the search reads it"
         )),
         // No NCBI counterpart: LOSAT Web's refusal (line RG item F1w-r2), as its `-logfile` and a
         // tool's `-out` of a file of the run's directory (`run_files::LogName::Existing`,

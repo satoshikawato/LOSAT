@@ -4215,13 +4215,42 @@ fn run_batch_loop(
                 return Err(error);
             }
         }
-        // The search's first request of the database's OIDs, after the batch's set-up: NCBI's
-        // lines of the alias files' id lists where it builds the OID list there (the run's first
-        // searched batch; none after), before the search's errors too.
-        if let Some(db) = subjects.subjects.seqdb() {
-            batch_warnings.append(&crate::algorithm::common::database::search_start_posts(db));
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:178-194
+        // The batch's search follows (or its search ahead is taken, in the batch order): where
+        // what NCBI wrote before the batch's messages is written (for the first batch the prologs,
+        // unless an XML2 or JSON document's comes with the first report; for a later batch the
+        // reports of the batches before, written as the loop takes each batch,
+        // `report_stream::Writes::Each`), what NCBI wrote before the search is made now, the
+        // batch's messages and its search strategy request with them (`ostream::before_wait`).
+        // Else they come before the batch's first report, after what comes before them.
+        let written_before = match input_start {
+            0 => !outputs.formats.iter().any(|format| {
+                matches!(
+                    report::output_format(format.outfmt),
+                    report::TblastxOutputFormat::Xml2(_)
+                )
+            }),
+            _ => reports.writes.get() == report_stream::Writes::Each,
+        };
+        // The search's first request of the database's OIDs follows: NCBI's lines of the alias
+        // files' id lists where it builds the OID list there (the run's first searched batch; none
+        // after), after the wait and before the search's errors (`search_start_posts`).
+        let search_start = subjects
+            .subjects
+            .seqdb()
+            .map(crate::algorithm::common::database::search_start_posts)
+            .unwrap_or_default();
+        if written_before {
+            crate::report::ostream::before_wait(
+                &std::mem::take(&mut batch_warnings),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
+            )?;
+            search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        } else {
+            warnings[start].append(&batch_warnings);
+            warnings[start].append(&search_start);
         }
-        warnings[start].append(&batch_warnings);
         let mut batch = match take(start..end) {
             Ok(batch) => {
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe

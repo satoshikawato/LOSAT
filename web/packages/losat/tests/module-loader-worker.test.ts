@@ -1,0 +1,73 @@
+// The module loader's worker (module-loader-worker.ts, line NP WW4k): it answers with the compiled module, with `checked`
+// where the browser cannot post a compiled module, and with the error's name and message where the load failed, so that
+// the page can tell an UnavailableError (module-loader.ts). With a stubbed worker scope and loadReactor.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UnavailableError } from '../src/ports/engine.ts';
+import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
+import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
+
+const loadReactor = vi.hoisted(() => vi.fn());
+vi.mock('../src/infra/reactor/instance.ts', () => ({ loadReactor }));
+
+const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
+
+const scope = {
+  posted: [] as LoaderAnswer[],
+  refuse: 0,
+  onmessage: null as ((event: MessageEvent<LoaderCommand>) => void) | null,
+  postMessage(message: LoaderAnswer): void {
+    if (this.refuse > 0) {
+      this.refuse -= 1;
+      throw new DOMException('WebAssembly.Module could not be cloned.', 'DataCloneError');
+    }
+    this.posted.push(message);
+  },
+};
+
+async function ask(): Promise<LoaderAnswer> {
+  scope.onmessage?.({ data: { asset: ASSET } } as MessageEvent<LoaderCommand>);
+  await vi.waitFor(() => expect(scope.posted).toHaveLength(1));
+  return scope.posted[0] as LoaderAnswer;
+}
+
+describe("the module loader's worker", () => {
+  beforeAll(async () => {
+    vi.stubGlobal('self', scope);
+    await import('../src/infra/engine-worker/module-loader-worker.ts');
+  });
+  afterAll(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    scope.posted.length = 0;
+    scope.refuse = 0;
+    loadReactor.mockReset();
+  });
+
+  it('loads the asset it is asked for and posts the compiled module', async () => {
+    const module = {} as WebAssembly.Module;
+    const artifact = { memory: { minimum: 1 } };
+    loadReactor.mockResolvedValue({ module, artifact });
+    const answer = await ask();
+    expect(loadReactor).toHaveBeenCalledWith(ASSET);
+    expect(answer).toEqual({ type: 'loaded', module, artifact });
+  });
+
+  it('answers `checked` when the browser cannot post the compiled module', async () => {
+    loadReactor.mockResolvedValue({ module: {} as WebAssembly.Module, artifact: {} });
+    scope.refuse = 1;
+    expect(await ask()).toEqual({ type: 'checked' });
+  });
+
+  it("posts a failed load's name and message, so that an UnavailableError stays one on the page", async () => {
+    loadReactor.mockRejectedValue(new UnavailableError(`LOSAT could not download its engine file ${ASSET.url} (network error)`));
+    expect(await ask()).toEqual({
+      type: 'failed',
+      name: 'UnavailableError',
+      message: `LOSAT could not download its engine file ${ASSET.url} (network error)`,
+    });
+  });
+
+  it('posts a thrown value that is not an Error as a plain error with its text', async () => {
+    loadReactor.mockRejectedValue('no module');
+    expect(await ask()).toEqual({ type: 'failed', name: 'Error', message: 'no module' });
+  });
+});

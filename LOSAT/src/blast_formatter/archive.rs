@@ -662,12 +662,15 @@ impl<'r, 'o> Run<'r, 'o> {
                 .matrix_name = Some(matrix);
         }
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
-            let database = self.database.as_ref().map(|(name, _)| name.as_slice());
+            let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 search,
                 search_options,
                 algo,
-                database,
+                name,
+                database.map(|database| (database.name.as_slice(), &database.db)),
+                &self.taxdb,
+                self.options.parse_deflines,
                 self.psi_step,
                 &mut self.output,
                 &mut self.buf,
@@ -814,7 +817,7 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
 /// Posts `text` (whole diagnostic lines, none when empty) after the stream's own posts before it
 /// (`Output::drain_posts`); on the command line `Diag` makes the stream's writes before the text
 /// (`cerr`'s tie to standard output, `report::ostream::tie_standard_output`).
-fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     if text.is_empty() {
         return;
     }

@@ -4532,13 +4532,15 @@ impl BioseqFeatureView<'_> {
     /// TSE resolves, its lookup with the scope (a kept handle) and, above `max_depth`, a walk
     /// into its Bioseq's map over the part the piece covers; at every 64th map on the stack the
     /// map is looked for lower down (`eSelfReference`). A reference at `max_depth` that the TSE
-    /// resolves sets `found`. A map's walk ends at the end of its range (a whole walk's at the
-    /// start's length: its `inst` length, else the sum of its pieces' lengths), where the length
-    /// of the piece after the last one in range is resolved. A walk backward through a map with
-    /// more than one reference or a `whole` one, a reference of length zero strictly inside a
-    /// map's range that the TSE resolves (NCBI walks into it) and a walk of more than
-    /// `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its push
-    /// (`seq_map`).
+    /// resolves sets `found`. The start's range lies within the start's length (`map_length`);
+    /// one that starts at that length walks no piece (`walk_past_length`). A map's walk ends at
+    /// the end of its range, where the length of the piece after the last one in range is
+    /// resolved. A walk into a map whose pieces all end at or before the frame's first position
+    /// (its last one on a frame walked backward) pushes nothing (`find_piece`). A walk backward
+    /// through a map with more than one reference or a `whole` one, a reference of length zero
+    /// strictly inside a map's range that the TSE resolves (NCBI walks into it) and a walk of
+    /// more than `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its
+    /// push (`seq_map`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,370-386,412-470
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,2263-2285
@@ -4552,44 +4554,20 @@ impl BioseqFeatureView<'_> {
     ) -> Result<(), Thrown> {
         let index = self.index;
         let scope = index.scope();
-        let start_len = index
-            .bioseq_lengths
-            .get(start.bio as usize)
-            .copied()
-            .flatten();
         let start_pieces = &index.map_pieces[&(start.bio as usize)];
-        // The iterator asks the start's map for its length, range or not: without `inst` length,
-        // the map resolves every piece's length in order and keeps the sum.
-        // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-246
-        let len = match start_len {
-            Some(len) => len,
-            None => {
-                let mut sum = 0u64;
-                for (i, &p) in start_pieces.iter().enumerate() {
-                    sum = sum.saturating_add(self.segment_length(start.bio, i, p)?);
-                }
-                self.map_uses.borrow_mut().push((start.bio, true));
-                sum
-            }
-        };
-        let (lo, hi) = start.range.unwrap_or((0, len));
-        if start.range.is_none() && hi == 0 {
-            // A top level of length zero: the iterator stops on the first piece of nonzero length
-            // (resolving the lengths up to it), which is never in range, and unless it is a
-            // reference found at this level it moves on to the next piece, resolving its length.
-            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,482-533,626-660
-            for (i, &p) in start_pieces.iter().enumerate() {
-                if self.segment_length(start.bio, i, p)? > 0 {
-                    if let Some(&q) = start_pieces
-                        .get(i + 1)
-                        .filter(|_| !p.is_ref() || max_depth > 0)
-                    {
-                        self.step_onto(start.bio, i + 1, q)?;
-                    }
-                    break;
-                }
-            }
-            return Ok(());
+        // The iterator's top level is the start's map up to its length, and the range starts
+        // and ends within it.
+        // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-252
+        let len = self.map_length(start.bio, start_pieces)?;
+        let (from, to) = start.range.unwrap_or((0, len));
+        let (lo, hi) = (from.min(len), to.min(len));
+        if lo == len {
+            // No piece is in range; a reference standing at the length is one found at this
+            // level only at depth zero.
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:627-640
+            return self.walk_past_length(start.bio, start_pieces, len, |p| {
+                p.is_ref() && max_depth == 0
+            });
         }
         let mut stack = vec![WalkFrame {
             bio: start.bio,
@@ -4645,18 +4623,25 @@ impl BioseqFeatureView<'_> {
                 continue;
             };
             let sub_rev = rev ^ p.minus;
-            if sub_rev
-                && (sub_map.iter().filter(|q| !q.empty).count() > 1
-                    || sub_map.iter().any(|q| q.whole))
-            {
-                return Err(Thrown::Unmodeled(WALK_BACKWARD));
-            }
             let (vlo, vhi) = (lo.max(at), hi.min(end));
             let (slo, shi) = if p.minus {
                 (p.start + (end - vhi), p.start + (end - vlo))
             } else {
                 (p.start + (vlo - at), p.start + (vhi - at))
             };
+            // The push looks for the piece at the frame's first position (its last on a frame
+            // walked backward): past the sub map's pieces, nothing is pushed.
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:499-505
+            let first = if sub_rev { shi - 1 } else { slo };
+            if self.find_piece(sub, sub_map, first)?.is_none() {
+                continue;
+            }
+            if sub_rev
+                && (sub_map.iter().filter(|q| !q.empty).count() > 1
+                    || sub_map.iter().any(|q| q.whole))
+            {
+                return Err(Thrown::Unmodeled(WALK_BACKWARD));
+            }
             stack.push(WalkFrame {
                 bio: sub,
                 lo: slo,
@@ -4670,6 +4655,73 @@ impl BioseqFeatureView<'_> {
                 && stack[..stack.len() - 1].iter().any(|f| f.bio == sub)
             {
                 return Err(Thrown::SelfReference);
+            }
+        }
+        Ok(())
+    }
+
+    /// The length of Bioseq `bio`'s map (`pieces`) as NCBI's `CSeqMap` gives it: its `inst`
+    /// length, else the sum of its pieces' lengths, which the map resolves in order
+    /// (`segment_length`) and keeps (`map_uses`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-246
+    fn map_length(&self, bio: u32, pieces: &[MapPiece]) -> Result<u64, Thrown> {
+        let index = self.index;
+        if let Some(len) = index.bioseq_lengths.get(bio as usize).copied().flatten() {
+            return Ok(len);
+        }
+        let mut sum = 0u64;
+        for (i, &p) in pieces.iter().enumerate() {
+            sum = sum.saturating_add(self.segment_length(bio, i, p)?);
+        }
+        self.map_uses.borrow_mut().push((bio, true));
+        Ok(sum)
+    }
+
+    /// NCBI's `x_FindSegment` on Bioseq `bio`'s map (`pieces`): the first piece that ends past
+    /// position `pos`, with its index and position, resolving the lengths in order up to it
+    /// (`segment_length`); `None` when every piece ends at or before `pos`, all of their lengths
+    /// resolved.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:403-438
+    fn find_piece(
+        &self,
+        bio: u32,
+        pieces: &[MapPiece],
+        pos: u64,
+    ) -> Result<Option<(usize, u64)>, Thrown> {
+        let mut at = 0u64;
+        for (i, &p) in pieces.iter().enumerate() {
+            let end = at.saturating_add(self.segment_length(bio, i, p)?);
+            if end > pos {
+                return Ok(Some((i, at)));
+            }
+            at = end;
+        }
+        Ok(None)
+    }
+
+    /// The iterator on Bioseq `bio`'s map (`pieces`) started at the map's length `len`, so with
+    /// no piece in range (a map of length zero, a range that starts at or past the length): it
+    /// looks for the piece there (`find_piece`). On a piece that starts before `len`, it stands
+    /// on the next piece, resolving its length; on one that starts at `len`, it stops when the
+    /// walk looks for that piece (`found`), else it moves on to the next piece, resolving its
+    /// length. Every piece found stands past the range, so the walk finds nothing.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-115,248-262,499-533,685-692
+    fn walk_past_length(
+        &self,
+        bio: u32,
+        pieces: &[MapPiece],
+        len: u64,
+        found: impl Fn(MapPiece) -> bool,
+    ) -> Result<(), Thrown> {
+        let Some((i, at)) = self.find_piece(bio, pieces, len)? else {
+            return Ok(());
+        };
+        if at < len || !found(pieces[i]) {
+            if let Some(&q) = pieces.get(i + 1) {
+                self.step_onto(bio, i + 1, q)?;
             }
         }
         Ok(())

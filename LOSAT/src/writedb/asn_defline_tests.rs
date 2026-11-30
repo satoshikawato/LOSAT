@@ -434,3 +434,104 @@ fn a_caught_walk_into_a_map_that_cannot_be_built_finds_no_source() {
     assert_eq!(titles[3], "unnamed protein product");
     assert_eq!(titles[4], "after prot");
 }
+
+/// The title of `P`, an untitled protein whose CDS lies on `N` over `from..=to`, under a Biosrc
+/// feature (Homo sapiens) over the same span: the caught source lookup through the CDS walks
+/// `N`'s map, and the title takes the taxname only when that walk ends without a throw. `seqs`
+/// are the Bioseqs between `L1` (raw, length 10) and `N`, and `n_inst` is `N`'s `inst`; the
+/// title of `D`, after `P`, is checked too.
+fn source_title(seqs: &str, n_inst: &str, from: u32, to: u32) -> String {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    @SEQS@
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst @INST@,
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from @FROM@, to @TO@, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from @FROM@, to @TO@, id local str "N" } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#
+    .replace("@SEQS@", seqs)
+    .replace("@INST@", n_inst)
+    .replace("@FROM@", &from.to_string())
+    .replace("@TO@", &to.to_string());
+    let titles = titles_of(&input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        titles.last().map(String::as_str),
+        Some("after prot"),
+        "{titles:?}"
+    );
+    titles[titles.len() - 2].clone()
+}
+
+/// `N`'s second piece is `S` 0..9 on the minus strand, and `S` (length 5) is one piece `T` 0..4
+/// on the minus strand, `T` being `whole lcl|U`, which no Bioseq resolves. The walk into `S`
+/// runs forward from position 9, past `S`'s pieces, so nothing is pushed and the lookup finds
+/// the source (NCBI BLAST+ 2.17.0: rc 0, `lcl|P|unnamed protein product [Homo sapiens]`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:499-505
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:403-438
+#[test]
+fn a_backward_frame_past_its_maps_pieces_pushes_nothing() {
+    let seqs = r#"seq { id { local str "T" }, descr { title "t", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 5, ext seg { whole local str "U" } } },
+    seq { id { local str "S" }, descr { title "s", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 5, ext seg { int { from 0, to 4, strand minus, id local str "T" } } } },"#;
+    let inst = r#"{ repr seg, mol dna, length 20, ext seg { int { from 0, to 9, id local str "L1" }, int { from 0, to 9, strand minus, id local str "S" } } }"#;
+    assert_eq!(
+        source_title(seqs, inst, 0, 19),
+        "unnamed protein product [Homo sapiens]"
+    );
+}
+
+/// `N` (length 10) has a second piece `W` 0..4 past its length, `W` being `whole lcl|U`: the
+/// CDS range 0..14 is walked up to `N`'s length only, so the walk never goes into `W` (NCBI
+/// BLAST+ 2.17.0: rc 0, `lcl|P|unnamed protein product [Homo sapiens]`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-262
+#[test]
+fn a_range_walk_stops_at_the_length_of_its_start() {
+    let seqs = r#"seq { id { local str "W" }, descr { title "w", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 5, ext seg { whole local str "U" } } },"#;
+    let inst = r#"{ repr seg, mol dna, length 10, ext seg { int { from 0, to 9, id local str "L1" }, int { from 0, to 4, id local str "W" } } }"#;
+    assert_eq!(
+        source_title(seqs, inst, 0, 14),
+        "unnamed protein product [Homo sapiens]"
+    );
+}
+
+/// `N` has length 0 and the pieces `L1` 0..4 and `whole lcl|U`: the walk stops at `L1`, a
+/// reference standing at the length, and never resolves `U` (NCBI BLAST+ 2.17.0: rc 0,
+/// `lcl|P|unnamed protein product [Homo sapiens]`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:248-262,499-533,627-640
+#[test]
+fn a_reference_at_the_length_of_a_map_of_length_zero_stops_the_walk() {
+    let inst = r#"{ repr delta, mol dna, length 0, ext delta { loc int { from 0, to 4, id local str "L1" }, loc whole local str "U" } }"#;
+    assert_eq!(
+        source_title("", inst, 0, 4),
+        "unnamed protein product [Homo sapiens]"
+    );
+}
+
+/// `N` has length 0 and the pieces a gap of length 3 and `whole lcl|U`: the walk moves on from
+/// the gap, resolving `U`'s length, which throws; the lookup catches it and finds no source
+/// (NCBI BLAST+ 2.17.0: rc 0, `lcl|P|unnamed protein product`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-115,248-262,685-692
+#[test]
+fn a_gap_at_the_length_of_a_map_of_length_zero_moves_the_walk_on() {
+    let inst = r#"{ repr delta, mol dna, length 0, ext delta { literal { length 3 }, loc whole local str "U" } }"#;
+    assert_eq!(source_title("", inst, 0, 4), "unnamed protein product");
+}
+
+/// `N` (length 10) has the pieces `L1` 0..9, a gap of length 3 and `whole lcl|U`, and the CDS
+/// range 10..14 starts at the length: the walk stands on the gap at the length, moves on from
+/// it and resolves `U`'s length, which throws; the lookup catches it and finds no source (NCBI
+/// BLAST+ 2.17.0: rc 0, `lcl|P|unnamed protein product`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-115,248-262,499-533
+#[test]
+fn a_range_from_the_length_moves_on_from_a_gap_there() {
+    let inst = r#"{ repr delta, mol dna, length 10, ext delta { loc int { from 0, to 9, id local str "L1" }, literal { length 3 }, loc whole local str "U" } }"#;
+    assert_eq!(source_title("", inst, 10, 14), "unnamed protein product");
+}

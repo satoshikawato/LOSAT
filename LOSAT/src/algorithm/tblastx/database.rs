@@ -720,7 +720,8 @@ pub(crate) fn batch_prefetch(
 
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
 /// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded`; [`loaded_subjects`]
-/// of the batch alone, `format` and `rows`: the first format's), for a later batch's stop and the
+/// of the batch alone, `format` and `rows`: the first format's, `limit`: the run's
+/// `PRE_FETCH_SEQS_LIMIT`, `BatchReports::prefetch_limit`), for a later batch's stop and the
 /// walks of the later batches' reports: where each batch's reports are a call of their own
 /// (`batch_loads_before`; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
@@ -732,7 +733,7 @@ pub(crate) fn note_loaded(
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
     titles: &DatabaseTitles,
-    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    (format, limit, rows): (shared::PrefetchFormat, Option<i32>, SubjectFetch),
 ) {
     if database.parsed_seqids() {
         let batch = [queries];
@@ -742,6 +743,7 @@ pub(crate) fn note_loaded(
                     hits: ordered,
                     spans: &batch,
                     format,
+                    limit,
                     rows,
                     cuts: shared::XmlCuts::NONE,
                 },
@@ -766,7 +768,7 @@ pub(crate) fn batch_loads_before(
     ordered: &[TblastxHsp],
     (start, queries): (usize, usize),
     titles: &DatabaseTitles,
-    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    (format, limit, rows): (shared::PrefetchFormat, Option<i32>, SubjectFetch),
     per_batch: bool,
 ) -> crate::report::db_subject::LoadsBefore {
     if !per_batch {
@@ -782,14 +784,15 @@ pub(crate) fn batch_loads_before(
         ordered,
         (start, 0..queries),
         titles,
-        (format, rows),
+        (format, limit, rows),
     );
     before
 }
 
 /// The query batches of the run before a batch's prefetch that the loop holds
 /// (`shared::LoadedBefore`, read by [`loaded_subjects`]): their reported hits in report order
-/// (`hits`, by query of the run), the queries of each batch (`spans`), which rows of the first
+/// (`hits`, by query of the run), the queries of each batch (`spans`), the run's
+/// `PRE_FETCH_SEQS_LIMIT` (`limit`, `BatchReports::prefetch_limit`), which rows of the first
 /// format read a subject where a batch's prefetch is off (`rows`), and the outfmt 5 reports cut
 /// before their hits (`cuts`).
 pub(crate) type LoadedBefore<'a> = shared::LoadedBefore<'a, TblastxHsp>;

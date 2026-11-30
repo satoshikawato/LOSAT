@@ -2949,13 +2949,11 @@ fn search(
                                 // the calls before unrecorded.
                                 let messages = database.batch_prefetch(
                                     reported,
-                                    super::database::LoadedBefore {
-                                        hits: &hits[..span.start],
-                                        spans: &batch_spans,
-                                        format: prefetch.format,
-                                        rows: first_rows,
-                                        cuts: xml_cuts,
-                                    },
+                                    prefetch.loaded_before(
+                                        (&hits[..span.start], &batch_spans),
+                                        first_rows,
+                                        xml_cuts,
+                                    ),
                                     hitlists,
                                     &PrefetchQueries::new(span.start, &scope)
                                     .after_xml_reports(xml_before.as_ref())
@@ -3073,13 +3071,7 @@ fn search(
             let scope = || batch_scope(&span);
             let error = database.prefetch_stop_error(
                 reported.as_ref(),
-                super::database::LoadedBefore {
-                    hits: &results,
-                    spans: &batch_spans,
-                    format: prefetch.format,
-                    rows: first_rows,
-                    cuts: xml_cuts,
-                },
+                prefetch.loaded_before((&results, &batch_spans), first_rows, xml_cuts),
                 &subjects,
                 &crate::algorithm::common::database::PrefetchQueries::new(span.start, &scope)
                     .after_xml_reports(xml_before.as_ref()),

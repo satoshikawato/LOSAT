@@ -467,11 +467,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
             hits: &hits,
             spans: &[0..2, 2..4, 4..6],
             format: table,
+            limit,
             rows: Never,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |span, hits| {
                 counted.borrow_mut().push(span);

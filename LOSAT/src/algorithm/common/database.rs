@@ -2447,14 +2447,17 @@ fn prefetch_off_at(limit: Option<i32>, seq_aligns: usize) -> bool {
 /// [`LoadedBefore::subjects`]): the hits of the call (`hits`, in each program's form: BLASTP's,
 /// BLASTN's and TBLASTN's final hit lists by query, TBLASTX's reported hits in report order), the
 /// queries of each batch (`spans`), the first format, whose prefetch the batches ask
-/// (`format`, [`PrefetchFormat`]), which rows of it read a subject where a batch's prefetch is
-/// off (`rows`, `TabularSpec::subject_fetch`), and the outfmt 5 reports that NCBI's XML stream
-/// cuts before their hits (`cuts`, the call's [`XmlCuts`], which the texts that they leave ask
-/// too: [`XmlReportsBefore`]).
+/// (`format`, [`PrefetchFormat`]), the `PRE_FETCH_SEQS_LIMIT` that decides whether each batch's
+/// prefetch is off (`limit`, [`prefetch_seqs_limit`] as the run read it, so that the walk reads no
+/// environment: review 6 of line RG-KB item 9b-2, R6-N1), which rows of the first format read a
+/// subject where a batch's prefetch is off (`rows`, `TabularSpec::subject_fetch`), and the outfmt
+/// 5 reports that NCBI's XML stream cuts before their hits (`cuts`, the call's [`XmlCuts`], which
+/// the texts that they leave ask too: [`XmlReportsBefore`]).
 pub(crate) struct LoadedBefore<'a, T> {
     pub(crate) hits: &'a [T],
     pub(crate) spans: &'a [std::ops::Range<usize>],
     pub(crate) format: PrefetchFormat,
+    pub(crate) limit: Option<i32>,
     pub(crate) rows: crate::report::tabular::SubjectFetch,
     pub(crate) cuts: XmlCuts<'a>,
 }
@@ -2478,31 +2481,17 @@ impl<'a, T> LoadedBefore<'a, T> {
     /// batches, each with the batch's number (its first query, as the stream numbers it for
     /// [`TaxdbRun::note_loaded`]): `loaded(span, hits, loads)` of the batch of the queries `span`,
     /// whose hits `batch` gives (`None`: the call does not hold them) and whose loads are
-    /// [`batch_loads`] of their Seq-aligns (`seq_aligns(span, hits)`, [`subject_seq_aligns`]);
-    /// where they are the reports' reads ([`BatchLoads::Read`]), of each query of the batch whose
-    /// report NCBI writes (`span` its query alone; not one whose outfmt 5 report the stream cut
-    /// before its hits, `cuts`, which loads nothing: review 6 of line DBID loadord, H2). The walk
-    /// over the batches and the one question whether a batch's prefetch is off are here, which of
-    /// its reports load is [`BatchLoads::report_spans`]; how each program counts its Seq-aligns and
-    /// which of its subjects a batch's loads read stay with its hit lists (review 4 of line DBID
-    /// loadord, L4; [`BatchLoads::reported_rows`] where its prefetched set is its reported set).
+    /// `batch_loads_at` of their Seq-aligns (`seq_aligns(span, hits)`, [`subject_seq_aligns`]) at
+    /// the run's limit (`limit`); where they are the reports' reads ([`BatchLoads::Read`]), of each
+    /// query of the batch whose report NCBI writes (`span` its query alone; not one whose outfmt 5
+    /// report the stream cut before its hits, `cuts`, which loads nothing: review 6 of line DBID
+    /// loadord, H2). The walk over the batches and the one question whether a batch's prefetch is
+    /// off are here, which of its reports load is [`BatchLoads::report_spans`]; how each program
+    /// counts its Seq-aligns and which of its subjects a batch's loads read stay with its hit lists
+    /// (review 4 of line DBID loadord, L4; [`BatchLoads::reported_rows`] where its prefetched set
+    /// is its reported set).
     pub(crate) fn subjects<I>(
         self,
-        batch: impl Fn(&'a [T], std::ops::Range<usize>) -> Option<&'a [T]> + 'a,
-        seq_aligns: impl Fn(std::ops::Range<usize>, &'a [T]) -> usize + 'a,
-        loaded: impl Fn(std::ops::Range<usize>, &'a [T], BatchLoads) -> I + 'a,
-    ) -> impl Iterator<Item = (usize, I::Item)> + 'a
-    where
-        I: IntoIterator + 'a,
-        I::IntoIter: 'a,
-    {
-        self.subjects_at(prefetch_seqs_limit(), batch, seq_aligns, loaded)
-    }
-
-    /// [`LoadedBefore::subjects`] with the limit `limit` (`prefetch_seqs_limit`).
-    fn subjects_at<I>(
-        self,
-        limit: Option<i32>,
         batch: impl Fn(&'a [T], std::ops::Range<usize>) -> Option<&'a [T]> + 'a,
         seq_aligns: impl Fn(std::ops::Range<usize>, &'a [T]) -> usize + 'a,
         loaded: impl Fn(std::ops::Range<usize>, &'a [T], BatchLoads) -> I + 'a,
@@ -2515,6 +2504,7 @@ impl<'a, T> LoadedBefore<'a, T> {
             hits,
             spans,
             format,
+            limit,
             rows,
             cuts,
         } = self;

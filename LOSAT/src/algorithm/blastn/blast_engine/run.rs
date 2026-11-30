@@ -9512,6 +9512,7 @@ fn run_in_pool(
                                 hits: &hit_lists,
                                 spans: &batch_spans,
                                 format: database::prefetch_format(&output_formats),
+                                limit: crate::algorithm::common::database::prefetch_seqs_limit(),
                                 rows: first_rows,
                                 cuts: xml_cuts,
                             },

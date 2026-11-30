@@ -1743,11 +1743,11 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
             hits: std::slice::from_ref(query),
             spans: &[0..1],
             format: PrefetchFormat::of(6, false),
+            limit,
             rows: Every,
             cuts,
         }
-        .subjects_at(
-            limit,
+        .subjects(
             |hits, span| hits.get(span),
             |_, hits| hits.iter().map(|query| query.traceback.len()).sum(),
             |_, hits, loads| {

@@ -197,6 +197,21 @@ pub(crate) fn display_positives(
         .count()
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
+/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
+/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
+/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
+/// which wraps past `size` and returns none whenever `to >= size`.
+pub(crate) fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
+    if minus && to >= size {
+        return None;
+    }
+    let end = to.saturating_add(1).min(size);
+    (from < end).then_some((from, end))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:280-313
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
 /// The row rebuilder of line DBID hr-2: the letters that NCBI's rows show of a subject whose

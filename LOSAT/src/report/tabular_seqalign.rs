@@ -22,6 +22,7 @@ use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
+use crate::report::row_letters::seq_string_range;
 use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
 };
@@ -329,21 +330,6 @@ fn translation_exception(
             "an alignment row whose letters do not read",
         ))
     }
-}
-
-// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
-// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
-/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
-/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
-/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`.
-fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
-    if minus && to >= size {
-        return None;
-    }
-    let end = to.saturating_add(1).min(size);
-    (from < end).then_some((from, end))
 }
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with

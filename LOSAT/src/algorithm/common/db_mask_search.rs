@@ -316,14 +316,18 @@ pub(crate) fn read_shown_stored(
     Ok(stored)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-116
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-// The masks of a sequence carry its first Seq-id; its Seq-aligns carry its first GI, else that
-// first Seq-id. A database without parsed Seq-ids names each sequence `gnl|BL_ORD_ID|oid`.
+// The masks of a sequence carry the first Seq-id of its own OID; its Seq-aligns carry its first
+// GI, else that first Seq-id. A database without parsed Seq-ids names each sequence
+// `gnl|BL_ORD_ID|oid`. Where the reports write a holder's record for the subject (line DBID
+// hr-2), its masks and Seq-align id stay the subject's own: the holder lends only its letters
+// and lines (review 3 of hr2dl, B1).
 /// The [`ordered_key`]s of the first Seq-id of a database sequence (`CSeqDB::GetSeqIDs` of `oid`,
-/// its first: NCBI's subject masks are kept under it) and of its Seq-align id
-/// (`DeflineSet::alignment_id`: a row looks the masks up by it): those of its parsed Seq-ids
-/// `parsed`, or `gnl|BL_ORD_ID|oid` for both.
+/// its first: NCBI's subject masks are kept under it, `ParsedSubject::masks_id`) and of its
+/// Seq-align id (`DeflineSet::alignment_id`: a row looks the masks up by it): those of the
+/// record `parsed` that the reports write for it (its own, or a holder's that keeps both of the
+/// subject's), or `gnl|BL_ORD_ID|oid` for both.
 pub(crate) fn subject_id_keys(
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     oid: crate::seqdb::Oid,
@@ -332,10 +336,7 @@ pub(crate) fn subject_id_keys(
         Some(parsed) => {
             let alignment = ordered_key(parsed.alignment_id());
             let first = parsed
-                .deflines()
-                .iter()
-                .flat_map(|defline| defline.ids.iter())
-                .next()
+                .masks_id()
                 .map_or_else(|| alignment.clone(), ordered_key);
             (first, alignment)
         }

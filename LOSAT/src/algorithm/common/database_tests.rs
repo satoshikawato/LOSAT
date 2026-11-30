@@ -1503,7 +1503,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
     .in_database(holder);
     let held = [(
         0,
-        ShownBioseq::new(&holder_record, holder, 1, &alignment_id).unwrap(),
+        ShownBioseq::new(&holder_record, holder, 1, &own).unwrap(),
     )];
     let parsed = [Some(std::sync::Arc::new(own))];
     let query = |id: &str| {

@@ -45,6 +45,10 @@ const MAX_DESCRIPTION_LENGTH: usize = 4096;
 pub struct ParsedSubject {
     set: DeflineSet,
     alignment_id: ParsedSeqId,
+    /// The first Seq-id of the subject's own database sequence where this is a holder's record
+    /// ([`ParsedSubject::shown_by`]), which keeps the subject's masks ([`ParsedSubject::masks_id`]);
+    /// `None` for a sequence's own record.
+    masks_id: Option<Box<ParsedSeqId>>,
     /// The definition line of the subject Bioseq: `DeflineSet::bioseq_defline` of the Seq-id that
     /// NCBI's data loader builds it for (`loader_id`; of `alignment_id` but where another line
     /// holds the Seq-id of its handle, `handle_lookup`).
@@ -4126,6 +4130,7 @@ impl ParsedSubject {
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             query_scope_keys: std::sync::OnceLock::new(),
+            masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
         })
     }
@@ -4133,16 +4138,17 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1305-1470
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:46-73
     /// The Bioseq of the sequence `holder` (its record as the reports read it: its source, GIs and
-    /// sequence) that NCBI's places give for another subject's Seq-align id `alignment_id`, loaded
+    /// sequence) that NCBI's places give for another subject `subject`'s Seq-align id, loaded
     /// by its line `line` (the B-line, `ShownInstead::written`): its ids and title are that
     /// line's (`tabular_ids`, `xml_hit`'s accession), every other writer reads all its lines, and
-    /// the reports name the Seq-align id of the subject (`alignment_id`). Its lookup is the
-    /// places' answer, so nothing of the holder's own lookup is refused for it. `Err` for a line
-    /// that the holder does not have (LOSAT's internal error).
+    /// the reports name the Seq-align id of the subject (`alignment_id`) and show the subject's
+    /// own masks ([`ParsedSubject::masks_id`]). Its lookup is the places' answer, so nothing of
+    /// the holder's own lookup is refused for it. `Err` for a line that the holder does not have
+    /// (LOSAT's internal error).
     pub fn shown_by(
         holder: &ParsedSubject,
         line: usize,
-        alignment_id: &ParsedSeqId,
+        subject: &ParsedSubject,
     ) -> Result<Self, String> {
         if line >= holder.set.deflines.len() {
             return Err(format!(
@@ -4152,7 +4158,8 @@ impl ParsedSubject {
         }
         Ok(Self {
             set: holder.set.clone(),
-            alignment_id: alignment_id.clone(),
+            alignment_id: subject.alignment_id.clone(),
+            masks_id: subject.masks_id().cloned().map(Box::new),
             target: line as u32,
             described: line as u32,
             unfetchable: false,
@@ -4193,7 +4200,7 @@ impl ParsedSubject {
         if self.described == self.target {
             return std::borrow::Cow::Borrowed(self);
         }
-        match Self::shown_by(self, self.described as usize, &self.alignment_id) {
+        match Self::shown_by(self, self.described as usize, self) {
             Ok(record) => std::borrow::Cow::Owned(record),
             Err(_) => std::borrow::Cow::Borrowed(self),
         }
@@ -4246,6 +4253,7 @@ impl ParsedSubject {
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
             query_scope_keys: std::sync::OnceLock::new(),
+            masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
         }
     }
@@ -5253,6 +5261,20 @@ impl ParsedSubject {
     /// The Seq-align id (outfmt 8, 9, 11, 12; `DeflineSet::alignment_id`).
     pub fn alignment_id(&self) -> &ParsedSeqId {
         &self.alignment_id
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
+    // `CSeqDbSeqInfoSrc::GetMasks` keeps a subject's masks under `GetId(index).front()`, the
+    // first of `GetSeqIDs` of the subject's own OID (seqinfosrc_seqdb.cpp:69), whatever Bioseq
+    // the reports then read for its Seq-align id.
+    /// The Seq-id under which NCBI keeps this subject's database masks: the first Seq-id of the
+    /// subject's own sequence (of a holder's record, [`ParsedSubject::shown_by`], the subject's,
+    /// not the holder's); `None` for a sequence without one.
+    pub fn masks_id(&self) -> Option<&ParsedSeqId> {
+        match &self.masks_id {
+            Some(id) => Some(id),
+            None => self.set.deflines.iter().flat_map(|line| line.ids.iter()).next(),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-141

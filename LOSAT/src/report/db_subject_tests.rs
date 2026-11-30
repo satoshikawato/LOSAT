@@ -4577,18 +4577,42 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
 fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
     let holder = DbSequence::of_unrestricted(10);
     let record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]).in_database(holder);
-    let shown = ParsedSubject::shown_by(&record, 1, &gb("AAA00001", 1)).unwrap();
+    let subject = lines(vec![vec![gb("AAA00001", 1)]]);
+    let shown = ParsedSubject::shown_by(&record, 1, &subject).unwrap();
     assert_eq!(shown.alignment_fasta(), b"gb|AAA00001.1|");
     assert_eq!(shown.bioseq_ids(), &[gb("AAA00001", 1)]);
     assert_eq!(shown.database_sequence(), Some(holder));
     assert_eq!(shown.set.deflines.len(), 2);
     assert!(!shown.header_utf8() && !shown.unfetchable());
-    assert!(ParsedSubject::shown_by(&record, 2, &gb("AAA00001", 1)).is_err());
+    assert!(ParsedSubject::shown_by(&record, 2, &subject).is_err());
     let bioseq =
-        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, 0, &gb("AAA00001", 1))
-            .unwrap();
+        crate::report::shown_bioseq::ShownBioseq::new(&record, holder, 0, &subject).unwrap();
     assert_eq!(bioseq.ordinal(), 10);
     assert_eq!(bioseq.record.bioseq_ids(), &[gb("AAA00009", 1)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117 (cited at
+// `ParsedSubject::masks_id`): review 3 of hr2dl, B1 (probe m.bp.f0: subject X `gi|9001` held by
+// Y `gi|9101` + `gi|9001`). The holder's record keeps the subject's masks under the subject's
+// own first Seq-id, also when its description line is another line's; a sequence's own record
+// keeps them under its own first Seq-id.
+#[test]
+fn a_holders_record_keeps_the_subjects_masks_id() {
+    let holder = DbSequence::of_unrestricted(10);
+    let record = lines(vec![vec![ParsedSeqId::Gi(9101)], vec![ParsedSeqId::Gi(9001)]])
+        .in_database(holder);
+    let subject = lines(vec![vec![ParsedSeqId::Gi(9001), gb("XX000001", 1)]]);
+    assert_eq!(record.masks_id(), Some(&ParsedSeqId::Gi(9101)));
+    assert_eq!(subject.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    let shown = ParsedSubject::shown_by(&record, 1, &subject).unwrap();
+    assert_eq!(shown.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    assert_eq!(shown.deflines()[0].ids, [ParsedSeqId::Gi(9101)]);
+    let described = shown.described_by(0).unwrap();
+    assert_eq!(described.masks_id(), Some(&ParsedSeqId::Gi(9001)));
+    assert_eq!(
+        described.described_record().masks_id(),
+        Some(&ParsedSeqId::Gi(9001))
+    );
 }
 
 // Line DBID hr-2b: a held record's description line writes the title of the line that its
@@ -4599,7 +4623,8 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
     let mut record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]);
     record.set.deflines[1].title = Some(b"second".to_vec());
     let record = record.in_database(holder);
-    let shown = ParsedSubject::shown_by(&record, 0, &gb("AAA00001", 1)).unwrap();
+    let subject = lines(vec![vec![gb("AAA00001", 1)]]);
+    let shown = ParsedSubject::shown_by(&record, 0, &subject).unwrap();
     assert_eq!(shown.description_line(true).1.text, b"t");
     let described = shown.clone().described_by(1).unwrap();
     assert_eq!(described.description_line(true).1.text, b"second");

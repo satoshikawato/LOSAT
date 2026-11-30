@@ -571,8 +571,9 @@ struct RefusedRow {
 
 /// The rows that LOSAT refuses by name.
 const REFUSED_ROWS: [RefusedRow; 44] = [
-    // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's query): NCBI
-    // asks its servers, which fails here (`unshare -rn`) with posts and exit status 0.
+    // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
+    // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
+    // is the row's.
     RefusedRow {
         program: "blast_formatter",
         name: "e6_unr_a_0",
@@ -641,7 +642,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_0",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -649,7 +650,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_0h",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -657,7 +658,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_0p0",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -665,7 +666,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_1",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -673,7 +674,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_2",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -681,7 +682,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_3",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },
@@ -689,7 +690,7 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
         program: "blast_formatter",
         name: "e6_unr_c_4",
         kind: "NotInDatabase",
-        ncbi_status: 0,
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "is not in the database",
     },

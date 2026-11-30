@@ -365,6 +365,12 @@ and ambiguity codes come from a seeded generator):
   `tblastn -subject tslice.fna` prints 36 (D1: a database answers 3 as the shortest subject length, a FASTA
   set its real shortest; the extra row is BDT62092.1 against `m_plus`, E value 0.11).
 - `tslice_q_lc.faa`: LvMJNV BDT62095.1 with residues 41-100 and 191-230 in lower case.
+- `tbnunr/tslice_cut` (rows `db.tbnunr.*`, line RG series D, item tbn-unr-fold): copies of `tslice.nhr` and
+  `tslice.nin` with the first half of `tslice.nsq` (4,322 of 8,644 bytes), so that the index names bytes past the
+  last 4 KiB page of the cut file: LOSAT refuses the database at the first query batch with a valid context, after
+  the reports of the batches before; NCBI BLAST+ 2.17.0 searches it (exit status 0). `tbnunr/xq.faa`: `xx all X`
+  (32 `X`, no valid context: a batch that does not read the database) and BDT61857.1 of `tslice_q.faa`, two query
+  batches under `BATCH_SIZE=1`.
 - `tslice_nohit.faa`: a random protein of 40 residues with no hit in `tslice` or `tgc4`;
   `tslice_nohit_masked.faa`: a 72-residue glycine/serine sequence that SEG masks completely (NCBI warns that it
   cannot calculate Karlin-Altschul parameters).

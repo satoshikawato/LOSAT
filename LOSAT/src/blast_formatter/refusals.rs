@@ -44,6 +44,10 @@ pub(crate) enum Refusal {
     /// The database of an archive (its name) that NCBI's database reader does not open with the
     /// archive's taxid list: NCBI's blast_formatter then asks NCBI's servers for its sequences.
     Database(String),
+    /// A Seq-id of an archive's Seq-aligns (a subject's, or a query location's) that its database
+    /// (the name) does not hold, the id in FASTA form: NCBI's blast_formatter then asks NCBI's
+    /// servers for its sequence.
+    NotInDatabase { database: String, id: String },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
@@ -108,6 +112,12 @@ impl Refusal {
             Refusal::Database(name) => format!(
                 "the database '{name}' of the BLAST archive cannot be opened here; NCBI BLAST+ \
                  then asks NCBI's servers for its sequences, which is not supported by LOSAT's {}",
+                super::PROGRAM
+            ),
+            Refusal::NotInDatabase { database, id } => format!(
+                "the Seq-id '{id}' of the BLAST archive is not in the database '{database}'; \
+                 NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by \
+                 LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::Undecided(what) => format!(
@@ -179,6 +189,7 @@ impl Refusal {
             Refusal::Rid => "`-rid`".to_string(),
             Refusal::OutputFormat(number) => format!("`{number}`"),
             Refusal::Database(_) => "cannot be opened".to_string(),
+            Refusal::NotInDatabase { .. } => "does not hold".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
@@ -229,6 +240,10 @@ pub(crate) fn documented() -> Vec<Refusal> {
     refusals.extend(NCBI_FORMATS.into_iter().filter_map(output_format));
     refusals.extend([
         Refusal::Database(String::new()),
+        Refusal::NotInDatabase {
+            database: String::new(),
+            id: String::new(),
+        },
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,

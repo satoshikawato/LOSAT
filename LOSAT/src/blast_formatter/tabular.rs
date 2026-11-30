@@ -1130,7 +1130,8 @@ const SCOPE_ELSEWHERE: &str =
 /// Seq-align subject id, or a query location's): the first OID of the restricted database's
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
-/// search programs' Seq-align id). Not found is NCBI's ask of its servers (`Refusal::Database`);
+/// search programs' Seq-align id). Not found is NCBI's ask of its servers
+/// (`Refusal::NotInDatabase`);
 /// a lookup that throws, a header with a UTF8String, and a parsed header whose Bioseq NCBI's
 /// lookup or loader may not give as it is (`ParsedSubject::found`, `unfetchable`,
 /// `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope does not find for
@@ -1147,7 +1148,13 @@ fn database_sequence(
     let oid = match lookup.seqid_to_oid(id) {
         Ok(Some(oid)) => oid,
         Ok(None) => {
-            return Err(Refusal::Database(String::from_utf8_lossy(name).into_owned()).into())
+            let mut fasta = Vec::new();
+            crate::seqid::label::fasta(id, &mut fasta);
+            return Err(Refusal::NotInDatabase {
+                database: String::from_utf8_lossy(name).into_owned(),
+                id: String::from_utf8_lossy(&fasta).into_owned(),
+            }
+            .into());
         }
         Err(_) => {
             return Err(refused_in(

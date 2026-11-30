@@ -416,6 +416,11 @@ impl<'r> QueryEntry<'r> {
     /// `-subject` Bioseq, whatever the location's interval), a database sequence by its ordinal
     /// id and the definition line of its Bioseq, and the Seq-id of a location that no place
     /// holds.
+    /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).
+    pub(super) fn is_sequence_of(&self, other: &QueryEntry<'_>) -> bool {
+        self.scope_sequence() == other.scope_sequence()
+    }
+
     fn scope_sequence(&self) -> ScopeSequence {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => ScopeSequence::Bioseq(bioseq.place()),
@@ -929,6 +934,13 @@ impl SubjectSource {
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
         }
+    }
+
+    /// Whether the subject is the sequence of NCBI's scope that `query` is (one Bioseq to
+    /// `CAlnMix`, `x_IdentifyAlnMixSeq`): a query Bioseq among its own subjects, a query
+    /// location's database sequence or `-subject` Bioseq as a subject.
+    pub(super) fn is_sequence_of(&self, scope: &ScopeBioseqs<'_, '_>, query: &QueryEntry<'_>) -> bool {
+        self.sequence(scope) == query.scope_sequence()
     }
 }
 

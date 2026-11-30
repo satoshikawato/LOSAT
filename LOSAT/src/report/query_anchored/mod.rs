@@ -38,6 +38,10 @@ use aln_vec::AlnMap;
 pub(crate) enum SeqKey {
     Query,
     Subject(u32),
+    /// The query row of an HSP whose Bioseq is neither the section's query nor a subject's, by
+    /// the caller's key (`Hsp::query`: blast_formatter's Seq-aligns whose query ids find other
+    /// sequences than their query block's); the search programs have none.
+    Row(u32),
 }
 
 /// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's and
@@ -92,10 +96,11 @@ impl HspStrands {
     }
 }
 
-/// One HSP of a section (`Hsps::iter`): its subject's key, its Dense-seg's segments and its rows'
-/// strands.
+/// One HSP of a section (`Hsps::iter`): the key of its query row's sequence (`Query` but for
+/// `Hsps::push_dense_seg_of`), its subject's key, its Dense-seg's segments and its rows' strands.
 #[derive(Clone, Copy)]
 pub(crate) struct Hsp<'a> {
+    pub(crate) query: SeqKey,
     pub(crate) subject: u32,
     pub(crate) segments: &'a [Segment],
     pub(crate) strands: HspStrands,
@@ -107,6 +112,9 @@ pub(crate) struct Hsps {
     segments: Vec<Segment>,
     /// Each HSP's subject, the end of its segments in `segments` and `Hsp::strands`.
     hsps: Vec<(u32, usize, HspStrands)>,
+    /// Each HSP's `Hsp::query` once one is not `SeqKey::Query` (`push_dense_seg_of`); empty while
+    /// every HSP's query row is the section's query (the search programs').
+    query_rows: Vec<SeqKey>,
     /// The subject that is the query's own Bioseq (one record read as the query and as a subject
     /// with `-parse_deflines`), which `CAlnMix::Add` keeps on its own row (`fPreserveRows`).
     query_bioseq: Option<u32>,
@@ -130,6 +138,7 @@ impl Default for Hsps {
         Self {
             segments: Vec::new(),
             hsps: Vec::new(),
+            query_rows: Vec::new(),
             query_bioseq: None,
             query_width: 1,
             subject_width: 1,
@@ -186,6 +195,33 @@ impl Hsps {
         subject_offset: u32,
         strands: HspStrands,
     ) {
+        self.push_dense_seg_of(
+            SeqKey::Query,
+            subject,
+            starts,
+            lens,
+            query_offset,
+            subject_offset,
+            strands,
+        );
+    }
+
+    /// `push_dense_seg` of an HSP whose query row is the sequence `query` (`Hsp::query`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_dense_seg_of(
+        &mut self,
+        query: SeqKey,
+        subject: u32,
+        starts: &[i32],
+        lens: &[i32],
+        query_offset: u32,
+        subject_offset: u32,
+        strands: HspStrands,
+    ) {
+        if query != SeqKey::Query || !self.query_rows.is_empty() {
+            self.query_rows.resize(self.hsps.len(), SeqKey::Query);
+            self.query_rows.push(query);
+        }
         let position = |start: i32, offset: u32| (start >= 0).then(|| start as u32 + offset);
         self.segments.extend(
             starts
@@ -241,6 +277,11 @@ impl Hsps {
         let (subject, end, strands) = self.hsps[index];
         let start = index.checked_sub(1).map_or(0, |before| self.hsps[before].1);
         Hsp {
+            query: self
+                .query_rows
+                .get(index)
+                .copied()
+                .unwrap_or(SeqKey::Query),
             subject,
             segments: &self.segments[start..end],
             strands,
@@ -635,6 +676,18 @@ pub(crate) trait ReportSequences: Sync {
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
 
+    /// The sequence of the query row of query `q_idx`'s HSP `hsp` (its index in the report's
+    /// hits, `Hsp::query`): the query's in the search programs.
+    fn hsp_query(&self, _q_idx: usize, _hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+        SeqKey::Query
+    }
+
+    /// The letters, label and masks of a query row of another sequence (`SeqKey::Row`), which
+    /// only `hsp_query` gives.
+    fn row_letters(&self, _row: u32, _from: u32, _to: u32, _out: &mut Vec<u8>) {}
+    fn row_label(&self, _row: u32, _out: &mut Vec<u8>) {}
+    fn row_masks(&self, _q_idx: usize, _row: u32, _out: &mut Vec<Mask>) {}
+
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
     fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
         None
@@ -658,6 +711,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
+            SeqKey::Row(row) => self.sequences.row_letters(row, from, to, out),
         }
     }
 
@@ -665,6 +719,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_label(s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_label(row, out),
         }
     }
 
@@ -672,6 +727,7 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_masks(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_masks(self.q_idx, s_idx, out),
+            SeqKey::Row(row) => self.sequences.row_masks(self.q_idx, row, out),
         }
     }
 
@@ -1086,7 +1142,13 @@ const K_GROUP_FRAMES: [i8; K_NUM_FRAME] = [1, 2, 3, -1, -2, -3];
 /// an abort: the application catches NCBI's exception and exits, its stream flushed, and
 /// `write_section` writes what NCBI writes before it and fails with it.
 pub(crate) fn ncbi_aborts(hsps: &Hsps) -> io::Result<bool> {
-    if hsps.query_bioseq.is_none() || hsps.is_empty() {
+    // (A query row of a subject's Bioseq, `Hsp::query`, puts that Bioseq on both rows too.)
+    let shared = hsps.query_bioseq.is_some()
+        || hsps
+            .query_rows
+            .iter()
+            .any(|query| matches!(query, SeqKey::Subject(_)));
+    if !shared || hsps.is_empty() {
         return Ok(false);
     }
     for indices in hsps.groups().iter().filter(|indices| !indices.is_empty()) {

@@ -159,6 +159,11 @@ struct PlannedQuery<'a> {
     /// The query's index and its block's query (`QueryLookups::block_query`).
     q: usize,
     block: usize,
+    /// Each run's subject is the block query's own sequence (`ReportSequences::subject_is_query`).
+    self_runs: Vec<bool>,
+    /// The sequence of each Seq-align's query row as `CAlnMix` tells it apart
+    /// (`ReportSequences::hsp_query`): the block's query, a subject's (its run), or another.
+    hsp_queries: Vec<SeqKey>,
 }
 
 /// The values of one source as the writers read them (by source index).
@@ -324,17 +329,14 @@ pub(super) fn print_object(
             };
             let row = if located {
                 let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
-                let query = lookups.entry(&queries, row);
-                if !query.found() {
-                    return Err(refused(
-                        "a Seq-align whose query id names a location that no place holds, \
-                         another than its query's",
-                    ));
-                }
-                if row != block && view != PairwiseView::Pairwise {
-                    return Err(refused(
-                        "a query-anchored report of Seq-aligns whose query ids find other \
-                         sequences than their query's",
+                // A row's query id Matches its block's location id (the split of the results):
+                // a local id only as itself, which finds the block's own query; another id that
+                // no place holds goes to NCBI's servers, which `row_query` refuses. So a row's
+                // query is a sequence that the scope gives.
+                if !lookups.entry(&queries, row).found() {
+                    return Err(anyhow::anyhow!(
+                        "LOSAT internal error in blast_formatter: a Seq-align's query id names \
+                         a location that no place holds, another than its block's"
                     ));
                 }
                 row
@@ -378,7 +380,39 @@ pub(super) fn print_object(
             rows,
             q,
             block,
+            self_runs: Vec::new(),
+            hsp_queries: Vec::new(),
         });
+    }
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    // The sequences of the rows by their Bioseqs (`x_IdentifyAlnMixSeq`), once every subject of
+    // the object is known.
+    for pq in &mut planned {
+        let block_query = lookups.entry(&queries, pq.block);
+        let run_of = |query: &QueryEntry<'_>| {
+            pq.runs.iter().position(|&at| {
+                subjects.sources[at as usize].is_sequence_of(&scope, query)
+            })
+        };
+        pq.self_runs = pq
+            .runs
+            .iter()
+            .map(|&at| subjects.sources[at as usize].is_sequence_of(&scope, block_query))
+            .collect();
+        pq.hsp_queries = pq
+            .rows
+            .iter()
+            .map(|&row| {
+                let query = lookups.entry(&queries, row);
+                if row == pq.block || query.is_sequence_of(block_query) {
+                    SeqKey::Query
+                } else if let Some(run) = run_of(query) {
+                    SeqKey::Subject(run as u32)
+                } else {
+                    SeqKey::Row(row as u32)
+                }
+            })
+            .collect();
     }
     // The query of each block as the report shows it (its `Query=` lines), by query index.
     let block_queries: Vec<&QueryEntry<'_>> = (0..queries.len())
@@ -1080,9 +1114,6 @@ fn validate_object_hits<'r>(
             .map(drop)
             .map_err(unread_letters)
     };
-    // A query location's sequence that a `-subject` Bioseq is: one Bioseq of NCBI's scope, on
-    // whose alignments with itself NCBI's query-anchored report does not abort.
-    let located = queries.iter().any(|query| query.location().is_some());
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
@@ -1159,10 +1190,12 @@ fn validate_object_hits<'r>(
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
-            let has_self_hit = !located
-                && pq.runs.iter().any(
-                    |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
-                );
+            // A section with a sequence on both rows (`query_anchored::ncbi_aborts`).
+            let has_self_hit = pq.self_runs.contains(&true)
+                || pq
+                    .hsp_queries
+                    .iter()
+                    .any(|query| matches!(query, SeqKey::Subject(_)));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
             if !has_self_hit && !check_frees {
                 continue;
@@ -1194,8 +1227,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                &pq.runs,
-                sources,
+                (&pq.self_runs, &pq.hsp_queries),
                 &q_hits,
                 &q_subject_titles,
                 nucleotide,
@@ -1530,8 +1562,7 @@ fn refuse_anchored_aborts(
     sort: crate::report::hit_sort::ReportSort,
     num_alignments: usize,
     q: usize,
-    q_runs: &[u32],
-    sources: &[SubjectSource],
+    (self_runs, hsp_queries): (&[bool], &[SeqKey]),
     hits: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
     nucleotide: bool,
@@ -1539,11 +1570,8 @@ fn refuse_anchored_aborts(
     has_self_hit: bool,
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
-    let is_query = |s_idx: u32| {
-        q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
-        )
-    };
+    let is_query = |s_idx: u32| self_runs.get(s_idx as usize).copied().unwrap_or(false);
+    let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     let aborts = if !has_self_hit {
         false
     } else if nucleotide {
@@ -1555,7 +1583,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query),
+            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query, query_of),
         )
         .map_err(io_error)?
     } else {
@@ -1567,6 +1595,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             is_query,
+            query_of,
         )
         .map_err(io_error)?
     };

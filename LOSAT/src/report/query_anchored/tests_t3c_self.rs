@@ -50,6 +50,7 @@ impl Sequences for Probe {
         let letters = match seq {
             SeqKey::Query => self.query.0,
             SeqKey::Subject(index) => self.subjects[index as usize].0,
+            SeqKey::Row(_) => unreachable!("no query row of another sequence"),
         };
         out.extend_from_slice(&letters[from as usize..=to as usize]);
     }
@@ -59,6 +60,7 @@ impl Sequences for Probe {
             match seq {
                 SeqKey::Query => self.query.1,
                 SeqKey::Subject(index) => self.subjects[index as usize].1,
+                SeqKey::Row(_) => unreachable!("no query row of another sequence"),
             }
             .as_bytes(),
         );

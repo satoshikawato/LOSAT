@@ -1,7 +1,7 @@
 //! NCBI's `CAlnMix` (`objtools/alnmgr`) for the flags of the query-anchored reports: `Add` with
 //! `fPreserveRows` or `fForceTranslation` (`super::AddFlags`), `Merge` with `fMinGap`,
 //! `fQuerySeqMergeOnly` and `fFillUnalignedRegions` (showalign.cpp:2058-2083, cited at
-//! `super::write_section`), on Dense-segs of two rows whose first row is the query. The result is
+//! `super::write_section`), on Dense-segs of two rows. The result is
 //! the merged Dense-seg of `x_CreateDenseg`.
 //!
 //! Ported: `CAlnMixSequences::Add` (alnseq.cpp:105-196), `CAlnMixMatches::Add` (alnmatch.cpp:
@@ -9,6 +9,12 @@
 //! `fQuerySeqMergeOnly` return (:835-860), `BuildRows` (alnseq.cpp:266-283), `Build`
 //! (alnsegments.cpp:58-280), `x_MinimizeGaps` (:438-523), `FillUnalignedRegions` (:286-338) and
 //! `x_CreateDenseg` (alnmerger.cpp:1156-1266).
+//!
+//! Row 0 of a Dense-seg is the section's query in the search programs; blast_formatter's
+//! Seq-aligns of queries given as locations may have another sequence there (`super::Hsp::query`),
+//! which the mix tells apart by its Bioseq as NCBI's scope does (`Mix::identify`), with the
+//! refseq choice, the later passes and the stop of `x_Merge` for a mix without a single refseq
+//! (`Mix::merge`).
 //!
 //! Not ported, because these flags never reach them: `fTruncateOverlaps` (the planes and the rest
 //! of `x_SecondRowFits`), `fAllowTranslocation`, `fGapJoin` (`x_ConsolidateGaps`), `fCalcScore`,
@@ -59,6 +65,7 @@
 //! so far is left out (`CAlnMixMatches::Add` throws, `Mix::add`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
 use super::{AddFlags, Denseg, Hsps, SeqKey};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -480,15 +487,17 @@ impl Mix {
     }
 
     /// `CAlnMix::Add` of `ds` with `fPreserveRows`: `CAlnMixSequences::Add` and `CAlnMixMatches::Add` of
-    /// one HSP (`subject`, `segments`; the query is row 0, the subject row 1).
+    /// one HSP (`subject`, `segments`; row 0 is `Hsp::query`, the section's query in the search
+    /// programs, row 1 the subject).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:105-208
     /// `strand1` and `strand2` are the rows' strands in the Dense-seg (`strands_exist` holds for
     /// BLAST's Dense-segs and `CreateDensegFromStdseg`'s): `Hsp::strands_differ` (a match of one row
     /// has `m_StrandsDiffer` false).
     ///
-    /// `SeqKey::Query` is only row 0 and `SeqKey::Subject` only row 1. A subject that is the
-    /// query's own Bioseq (`query_bioseq`) is the query's `CAlnMixSeq` in NCBI, so its row 1 takes
+    /// Each row's sequence is its Bioseq (`identify`): a row 0 of another sequence than the
+    /// section's query is keyed as the subject whose Bioseq it is (`SeqKey::Subject`), else as its
+    /// own (`SeqKey::Row`). A subject that is the query's own Bioseq (`query_bioseq`) is the query's `CAlnMixSeq` in NCBI, so its row 1 takes
     /// the branch for `row_index` differing from `row`: an `m_AnotherRow` that is a sequence of its own in
     /// `m_Seqs` (as the subject's here) except for its `m_DsIdx`, which is the Dense-seg that made
     /// it, where another subject's is 0 until its first match (`x_SecondRowFits`): the first HSP
@@ -818,25 +827,34 @@ impl Mix {
     /// `FillUnalignedRegions` and `x_CreateDenseg` (alnmerger.cpp:822-830).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:101-133
-    /// The query is the first sequence and in every Dense-seg: it is the single refseq, unless a
-    /// TBLASTX HSP of the query's own Bioseq counted it twice (`Mix::add`); then no sequence is
-    /// the single refseq and the query, first in `m_Seqs`, stays the refseq of the first pass. Its
-    /// `m_DsCnt` is above 1 whenever the mix has more than one Dense-seg (and also with one
-    /// Dense-seg of its own Bioseq), so the Dense-segs are never independent.
+    /// The refseq of the first pass is the first sequence in every Dense-seg (moved to the front
+    /// of `m_Seqs`, the single refseq), else the first sequence of `m_Seqs`. The query is in every
+    /// Dense-seg of the search programs' sections: it is the single refseq, unless a TBLASTX HSP of
+    /// the query's own Bioseq counted it twice (`Mix::add`); then the query, first in `m_Seqs`,
+    /// stays the refseq of the first pass. Row 0 of a Dense-seg may be another sequence than the
+    /// section's query (`super::Hsp::query`: blast_formatter's Seq-aligns whose query ids find
+    /// other sequences): then no sequence need be in every Dense-seg. The Dense-segs are
+    /// independent (`m_IndependentDSs`) where the mix has more than one and no sequence is in two
+    /// of them (the loop stops at the single refseq, so a sequence after it is not read).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:160-277
-    /// The query's pass takes every match in score order; a match of a subject's letters alone
-    /// (an insertion) goes to that subject's `m_MatchList`, which the next passes take, one
-    /// subject at a time in the order of `m_Seqs`. `m_AlnSeq2` is never the refseq: the query is
-    /// always `m_AlnSeq1`, and a subject's matches in its list have no second row. A match of the
-    /// query with its own Bioseq (`m_AlnSeq1` is `m_AlnSeq2`) is the query's in the first pass, where
-    /// the branch for `m_AlnSeq1` being `refseq` takes it; its second increment of `match_list_i` belongs
-    /// to the later passes, which a mix without a single refseq never reaches (TBLASTX's HSPs
-    /// have no gaps, so no match of one row).
+    /// The first pass takes every match in score order: a match of the refseq is merged
+    /// (`Mix::merge_match`, after swapping its rows where the refseq is its second row), any other
+    /// goes to the `m_MatchList` of its rows (a candidate of the next refseqs). A later pass walks
+    /// its refseq's `m_MatchList`, the matches erased from it as they are used (`MixSeq::match_list`
+    /// keeps each match's place, `MixMatch::slots`; a match of a sequence with itself is in the
+    /// list twice, the second place erased with the first's use, which is NCBI's second increment
+    /// of `match_list_i`). The next refseq is the first sequence of `m_Seqs` with candidates that
+    /// the last refseq linked (`m_RefBy`), else the first with candidates; none ends the merge.
+    /// NCBI's two throws for a refseq found again ("Infinitue loop detected") cannot happen: the
+    /// refseq's `m_RefBy` is cleared just before the search, and its list is empty at the end of
+    /// its pass (every match of it is erased as it is used).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:470-481
-    /// (In the `!starts.size()` branch of a later pass: not reached, as above; an internal error
-    /// if it were.)
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:468-481
+    /// A match of a later pass whose first row has no start yet, in a mix of Dense-segs that are
+    /// not independent and without a single refseq, clears every `m_MatchList` and ends the merge
+    /// (`Mix::merge_match` returns `ControlFlow::Break`): the rows of the first pass are the
+    /// alignment.
     fn merge(&mut self) -> Result<(), MixError> {
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:279-286
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:62-87
@@ -844,11 +862,15 @@ impl Mix {
         let mut order: Vec<usize> = (0..self.matches.len()).collect();
         order.sort_by_key(|&index| std::cmp::Reverse(self.matches[index].score));
         // `Find the refseq (if such exists)`, cited above.
-        // (`m_IndependentDSs`, false here, is left out.)
         self.single_refseq = false;
+        self.independent_dss = self.ds_cnt > 1;
         let mut first = true;
         for index in 0..self.order.len() {
-            if self.seqs[self.order[index]].ds_cnt == self.ds_cnt {
+            let ds_cnt = self.seqs[self.order[index]].ds_cnt;
+            if ds_cnt > 1 {
+                self.independent_dss = false;
+            }
+            if ds_cnt == self.ds_cnt {
                 self.single_refseq = true;
                 if !first {
                     let refseq = self.order.remove(index);
@@ -858,60 +880,63 @@ impl Mix {
             }
             first = false;
         }
-        if self.order.first().map(|&seq| self.seqs[seq].key) != Some(SeqKey::Query) {
-            // The query is in every Dense-seg, so no other sequence is in all of them more
-            // often than it.
-            return Err(MixError::Internal(
-                "the query is not the refseq of the merge",
-            ));
-        }
         for (seq_idx, &seq) in self.order.iter().enumerate() {
             self.seqs[seq].seq_idx = seq_idx as i32;
         }
-        let mut refseq = self.order[0];
+        let Some(&first_seq) = self.order.first().filter(|_| !order.is_empty()) else {
+            // (Every HSP of a section has a segment.)
+            return Err(MixError::Internal("a mix without matches"));
+        };
+        let mut refseq = first_seq;
         let mut first_refseq = true;
         let mut match_i = 0usize;
-        let mut match_list: Vec<usize> = Vec::new();
+        // `match_list_i`: the place in the refseq's `match_list` of a later pass.
         let mut match_list_i = 0usize;
         loop {
+            if !first_refseq {
+                let list = &self.seqs[refseq].match_list;
+                while list.get(match_list_i).is_some_and(Option::is_none) {
+                    match_list_i += 1;
+                }
+            }
             let at_end = if first_refseq {
                 match_i == order.len() && !order.is_empty()
             } else {
-                match_list.is_empty() || match_list_i == match_list.len()
+                self.seqs[refseq].live == 0
+                    || match_list_i == self.seqs[refseq].match_list.len()
             };
             if at_end {
-                if !first_refseq {
-                    // The matches of the list were erased from it as they were used
-                    // (`erase` of `match_list_iter1` from `seq1->m_MatchList`).
-                    self.seqs[refseq].match_list.clear();
-                }
                 self.seqs[refseq].ref_by = None;
-                if let Some(&seq) = self.order.iter().find(|&&seq| {
-                    !self.seqs[seq].match_list.is_empty() && self.seqs[seq].ref_by == Some(refseq)
-                }) {
+                let connected = self.order.iter().copied().find(|&seq| {
+                    self.seqs[seq].live > 0 && self.seqs[seq].ref_by == Some(refseq)
+                });
+                if let Some(seq) = connected {
+                    if seq == refseq {
+                        return Err(MixError::Internal(
+                            "a refseq linked to itself after its pass",
+                        ));
+                    }
                     refseq = seq;
                 }
                 if self.seqs[refseq].ref_by.is_none() {
-                    if let Some(&seq) = self
+                    if let Some(seq) = self
                         .order
                         .iter()
-                        .find(|&&seq| !self.seqs[seq].match_list.is_empty())
+                        .copied()
+                        .find(|&seq| self.seqs[seq].live > 0)
                     {
+                        if seq == refseq {
+                            return Err(MixError::Internal(
+                                "a refseq with candidates after its pass",
+                            ));
+                        }
                         refseq = seq;
                     }
                 }
-                if self.seqs[refseq].match_list.is_empty() {
+                if self.seqs[refseq].live == 0 {
                     break;
                 }
-                if !self.single_refseq {
-                    // A match of one row in a mix of the query's own Bioseq added with
-                    // `fForceTranslation`: TBLASTX's HSPs have none (the doc above).
-                    return Err(MixError::Internal(
-                        "a later pass of a merge without a single refseq",
-                    ));
-                }
                 first_refseq = false;
-                match_list = self.seqs[refseq].match_list.clone();
                 match_list_i = 0;
                 continue;
             }
@@ -920,15 +945,44 @@ impl Mix {
                 order[match_i - 1]
             } else {
                 match_list_i += 1;
-                match_list[match_list_i - 1]
+                self.seqs[refseq].match_list[match_list_i - 1]
+                    .ok_or(MixError::Internal("an erased place of a refseq's matches"))?
             };
-            let matched = self.matches[index];
+            let mut matched = self.matches[index];
             if matched.seq1 != refseq {
-                // A subject's letters alone: a candidate for that subject's pass.
-                self.seqs[matched.seq1].match_list.push(index);
-                continue;
+                if matched.seq2 != Some(refseq) {
+                    // A candidate of its rows for their passes.
+                    let slot1 = self.push_match(matched.seq1, index);
+                    let slot2 = matched
+                        .seq2
+                        .map_or(0, |seq2| self.push_match(seq2, index));
+                    self.matches[index].slots = [slot1, slot2];
+                    continue;
+                }
+                // `m_AlnSeq2` is the refseq: the match's rows swapped (and their places).
+                matched = MixMatch {
+                    seq1: refseq,
+                    start1: matched.start2,
+                    seq2: Some(matched.seq1),
+                    start2: matched.start1,
+                    slots: [matched.slots[1], matched.slots[0]],
+                    ..matched
+                };
             }
-            self.merge_match(matched, first_refseq)?;
+            if !first_refseq {
+                // `this match is used, erase from seq1 list`.
+                self.erase_match(matched.seq1, matched.slots[0]);
+            }
+            if self
+                .merge_match(matched, refseq, first_refseq)?
+                .is_break()
+            {
+                for seq in &mut self.seqs {
+                    seq.match_list.clear();
+                    seq.live = 0;
+                }
+                break;
+            }
         }
         Ok(())
     }
@@ -968,7 +1022,12 @@ impl Mix {
     /// segments of the query's row (a first such HSP whose subject positions are starts of the
     /// query's other matches, as in a tandem repeat) can leave the row's segments in a loop, which
     /// `build` then meets (`BUILD_INFINITE_LOOP`).
-    fn merge_match(&mut self, matched: MixMatch, first_refseq: bool) -> Result<(), MixError> {
+    fn merge_match(
+        &mut self,
+        matched: MixMatch,
+        refseq: SeqIx,
+        first_refseq: bool,
+    ) -> Result<ControlFlow<()>, MixError> {
         let mut seq1 = matched.seq1;
         if self.seqs[seq1].width == 3 {
             seq1 = self.set_seq_frame(seq1, matched.start1, matched.ds_idx);
@@ -992,7 +1051,11 @@ impl Mix {
         let mut seq2 = matched.seq2;
         let mut fits = true;
         if let Some(mut row) = seq2 {
-            self.seqs[row].ref_by = Some(self.order[0]);
+            self.seqs[row].ref_by = Some(refseq);
+            if !first_refseq {
+                // `this match is used erase from seq2 list`.
+                self.erase_match(row, matched.slots[1]);
+            }
             if self.seqs[row].width == 3 {
                 // `frame` is `m_Start1` where `seq` is `match->m_AlnSeq1`, else `m_Start2`, modulo 3 (alnmerger.cpp:
                 // 1272-1276, cited at `set_seq_frame`): the query's start where the second row
@@ -1007,9 +1070,16 @@ impl Mix {
             fits = self.second_row_fits(row, matched.ds_idx);
             seq2 = Some(row);
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:468-481
+        if self.seqs[seq1].starts.is_empty()
+            && !self.independent_dss
+            && !(self.single_refseq || first_refseq)
+        {
+            return Ok(ControlFlow::Break(()));
+        }
         let (lo_start_i, hi_start_i) = self.place(seq1, seq2, &matched)?;
         let Some(mut row) = seq2 else {
-            return Ok(());
+            return Ok(ControlFlow::Continue(()));
         };
         while !fits {
             match self.seqs[row].extra_row {
@@ -1091,7 +1161,7 @@ impl Mix {
                 start_i = next(starts, start_i);
             }
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 
     /// `x_SetSeqFrame`: the row of `seq`'s chain (`m_ExtraRow`) in the frame `start % 3` of a

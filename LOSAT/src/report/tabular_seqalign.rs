@@ -366,7 +366,7 @@ struct LengthsOnly<'c> {
 
 impl Sequences for LengthsOnly<'_> {
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let row = usize::from(!matches!(seq, SeqKey::Query));
+        let row = usize::from(matches!(seq, SeqKey::Subject(_)));
         if let Some((from, end)) = seq_string_range(self.sizes[row], self.minus[row], from, to) {
             out.resize(out.len() + (end - from) as usize, b'A');
         }
@@ -879,7 +879,7 @@ impl Sequences for RowLetters<'_> {
     /// `GetSeqString`'s letters (`seq_string_range`).
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
         let sequence = match seq {
-            SeqKey::Query => &self.query,
+            SeqKey::Query | SeqKey::Row(_) => &self.query,
             SeqKey::Subject(_) => &self.subject,
         };
         let Some((from, end)) = seq_string_range(sequence.size, sequence.minus, from, to) else {

@@ -1087,46 +1087,69 @@ fn scan_argv_skips_option_values_starting_with_dash() {
     );
 }
 
-// Line WQA D40: the -logfile check reads the defaults of a run (blastdbcmd's `-db nr`) and the
-// failures of its dependencies (no walk of `-list` with `-db`) as the reader does.
+// Line WQA D40 (WQA DECISIONS 87): the -logfile check reads a command line with the run's reader
+// (`accepted`): its verdict (an argument error, `-h` and `-help` end the run before it reads an
+// input) and its defaults (blastdbcmd's `-db nr`, which the options of the lists exclude), and it
+// makes no file of an `fPreOpen` key.
 #[test]
-fn checked_defaults_are_the_reader_s() {
-    for (program, line, fails) in [
-        ("blastdbcmd", &["-entry", "all"][..], false),
-        ("blastdbcmd", &["-list", "d"], false),
-        ("blastdbcmd", &["-recursive"], false),
-        ("blastdbcmd", &["-list", "d", "-db", "x"], true),
+fn the_check_reads_the_arguments_as_the_run_reads_them() {
+    for (program, line, accepts) in [
+        ("blastdbcmd", &["-entry", "all"][..], true),
+        ("blastdbcmd", &["-list", "d"], true),
+        ("blastdbcmd", &["-recursive"], true),
+        ("blastdbcmd", &["-list", "d", "-db", "x"], false),
         (
             "blastdbcmd",
             &["-list", "d", "-show_blastdb_search_path"],
-            true,
+            false,
         ),
-        ("blastdbcheck", &["-dir", "d"], false),
-        ("blastdbcheck", &["-dir", "d", "-db", "x"], true),
+        ("blastdbcmd", &["-entry", "all", "-dbtype", "bogus"], false),
+        ("blastdbcmd", &["-entry", "all", "-bogus_option"], false),
+        ("blastdbcmd", &["-entry"], false),
+        ("blastdbcmd", &["-h"], false),
+        ("blastdbcmd", &["-help"], false),
+        ("blastdbcheck", &["-dir", "d"], true),
+        ("blastdbcheck", &["-dir", "d", "-db", "x"], false),
+        ("blastdbcheck", &["-dir", "d", "-dbtype", "bogus"], false),
+        ("deltablast", &["-db", "x"], true),
     ] {
-        let checked = checked_defaults(program, line);
+        let words: Vec<OsString> = line.iter().map(OsString::from).collect();
+        let checked = accepted(program, &words);
         let parsed = parse_words(program, line);
-        assert_eq!(checked.is_none(), fails, "{program} {line:?}");
-        assert_eq!(parsed.is_err(), fails, "{program} {line:?}");
-        if let (Some(defaults), Ok(args)) = (checked, parsed) {
-            for (name, default) in defaults {
-                assert!(!args.given(name), "{program} {line:?} -{name}");
-                assert_eq!(
-                    args.bytes(name).as_deref(),
-                    Some(default.as_bytes()),
-                    "{program} {line:?} -{name}"
-                );
-            }
+        assert_eq!(checked.is_some(), accepts, "{program} {line:?}");
+        assert_eq!(parsed.is_ok(), accepts, "{program} {line:?}");
+        if let (Some(checked), Ok(parsed)) = (checked, parsed) {
+            assert!(
+                checked.defaults().eq(parsed.defaults()),
+                "{program} {line:?}"
+            );
         }
     }
     let db = |line: &[&str]| {
-        checked_defaults("blastdbcmd", line)
+        let words: Vec<OsString> = line.iter().map(OsString::from).collect();
+        accepted("blastdbcmd", &words)
             .unwrap()
-            .into_iter()
+            .defaults()
             .find(|&(name, _)| name == "db")
+            .map(|(_, value)| value.to_os_string())
     };
-    assert_eq!(db(&["-entry", "all"]), Some(("db", "nr")));
+    assert_eq!(db(&["-entry", "all"]), Some(OsString::from("nr")));
     // The discovery options exclude `-db`, which then takes no default.
     assert_eq!(db(&["-recursive"]), None);
     assert_eq!(db(&["-db", "x"]), None);
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-args-accepted-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("x.bgl");
+    let words: Vec<OsString> = vec![
+        "-gi_file_in".into(),
+        dir.join("in.txt").into_os_string(),
+        "-gi_file_out".into(),
+        out.clone().into_os_string(),
+    ];
+    assert!(accepted("blastdb_aliastool", &words).is_some());
+    assert!(!out.exists(), "the check made -gi_file_out");
+    let _ = std::fs::remove_dir_all(&dir);
 }

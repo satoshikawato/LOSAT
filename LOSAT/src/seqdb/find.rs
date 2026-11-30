@@ -135,10 +135,9 @@ fn remove_alias_components(dbs: &mut Vec<FoundDb>, created: &[PathBuf], reads: &
         let mut path = name.clone();
         path.extend_from_slice(alias.as_bytes());
         let alias_path = path_from_bytes(path.as_slice());
-        let made = || {
-            std::fs::symlink_metadata(&alias_path).is_err()
-                && created.iter().any(|log| same_file_target(log, &alias_path))
-        };
+        // A file `created` is there when the walk reads the alias files, a dangling link's
+        // target among them (NCBI's `CFile::Exists` follows the link).
+        let made = || created.iter().any(|log| same_file_target(log, &alias_path));
         let is_file = std::fs::metadata(&alias_path).is_ok_and(|meta| meta.is_file());
         if !is_file && !made() {
             path = name;

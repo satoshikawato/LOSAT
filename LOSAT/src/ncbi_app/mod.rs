@@ -899,6 +899,11 @@ fn run_app_target<'a>(
     // in a run first). NCBI BLAST+ 2.17.0 dustmasker: `-in missing.fa -dryrun` and
     // `-infmt blastdb -in missing -dryrun` give exit status 0 and no output.
     let status = if dryrun {
+        debug_assert_eq!(
+            tool.dry_run.is_some(),
+            crate::blastinput::ncbi_environment::dry_run_reads_inputs(tool.program),
+            "the programs whose -dryrun reads inputs"
+        );
         match tool.dry_run {
             Some(init) => init(
                 &args.with_files(files),

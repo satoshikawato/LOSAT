@@ -67,29 +67,30 @@ fn collects_search_and_tool_inputs() {
         std::fs::write(f, b"x").unwrap();
     }
 
-    let words: Vec<OsString> = vec![
-        "-query".into(),
-        q.as_os_str().to_os_string(),
-        "-in_pssm".into(),
-        pssm.as_os_str().to_os_string(),
-        "-in_msa".into(),
-        msa.as_os_str().to_os_string(),
-        "-gilist".into(),
-        gi.as_os_str().to_os_string(),
-        "-seqidlist".into(),
-        seqid.as_os_str().to_os_string(),
-        "-taxidlist".into(),
-        taxid.as_os_str().to_os_string(),
-        "-import_search_strategy".into(),
-        strat.as_os_str().to_os_string(),
-    ];
-    let start = ApplicationStart::of_process("psiblast", &words);
-    for f in search_files {
-        assert!(
-            check_disk_logfile("psiblast", &words, &start, Some(f.as_os_str())).is_err(),
-            "expected refusal for {}",
-            f.display()
-        );
+    // Three command lines that psiblast's reader accepts: `-query`, `-in_pssm` and `-in_msa`
+    // exclude each other, as the id lists do (an input of a command line that the reader ends is
+    // the run's log, line WQA D40).
+    for pairs in [
+        &[
+            ("-query", &q),
+            ("-gilist", &gi),
+            ("-import_search_strategy", &strat),
+        ][..],
+        &[("-in_pssm", &pssm), ("-seqidlist", &seqid)],
+        &[("-in_msa", &msa), ("-taxidlist", &taxid)],
+    ] {
+        let words: Vec<OsString> = pairs
+            .iter()
+            .flat_map(|(option, f)| [OsString::from(option), f.as_os_str().to_os_string()])
+            .collect();
+        let start = ApplicationStart::of_process("psiblast", &words);
+        for (_, f) in pairs {
+            assert!(
+                check_disk_logfile("psiblast", &words, &start, Some(f.as_os_str())).is_err(),
+                "expected refusal for {}",
+                f.display()
+            );
+        }
     }
 
     // windowmasker -ustat / -in / -ids / -exclude_ids
@@ -135,8 +136,11 @@ fn collects_search_and_tool_inputs() {
     let mk_words: Vec<OsString> = vec![
         "-in".into(),
         mk_in.into(),
+        "-dbtype".into(),
+        "nucl".into(),
         "-mask_data".into(),
         mk_mask.into(),
+        "-parse_seqids".into(),
         "-taxid_map".into(),
         mk_tm.as_os_str().to_os_string(),
     ];
@@ -829,19 +833,21 @@ fn tools_refuse_the_database_files_that_they_read() {
         let argv = words(&nucl, &["-db"], discovery);
         assert_allowed("blastdbcmd", &argv, &sequences);
     }
-    // blastdb_aliastool opens `-db` and `-dblist` as `-dbtype` says, a protein database without
-    // it, and `-seqid_db` as `-seqid_dbtype` says, a protein then a nucleotide one without it.
+    // blastdb_aliastool opens `-db` (with the list that it requires) and `-dblist` as `-dbtype`
+    // says, `-db` a protein database without it (`-dblist` requires `-dbtype`), and `-seqid_db` as
+    // `-seqid_dbtype` says, a protein then a nucleotide one without it.
     let aliastool = |db_option: &str, db: &std::path::Path, after: &[&str]| -> Vec<OsString> {
         let mut argv: Vec<OsString> = vec![db_option.into(), db.as_os_str().to_os_string()];
         argv.extend(after.iter().map(OsString::from));
         argv
     };
     let out = ["-out", "made", "-title", "t"];
-    let untyped = aliastool("-dblist", &nucl, &out);
+    let gilist = [&out[..], &["-gilist", "gis.txt"]].concat();
+    let untyped = aliastool("-db", &nucl, &gilist);
     assert_allowed("blastdb_aliastool", &untyped, &["m.nal", "v.nin"]);
     assert_refused(
         "blastdb_aliastool",
-        &aliastool("-dblist", &prot, &out),
+        &aliastool("-db", &prot, &gilist),
         &["w.pin"],
     );
     let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
@@ -1443,6 +1449,22 @@ fn the_walk_of_a_directory_refuses_the_files_that_it_reads() {
         "p1.pin",
         false,
     );
+    // An alias file that is a dangling link to the new -logfile is the log once NCBI has made
+    // it, which `-remove_redundant_dbs` reads whatever the format (review r1 M1,
+    // fix-d40/probe-rv1/L2.log).
+    #[cfg(unix)]
+    {
+        let l = dir.join("L");
+        std::fs::create_dir_all(&l).unwrap();
+        write_volume_files(&l, "p1", &["pin", "phr", "psq"]);
+        std::os::unix::fs::symlink("log", l.join("x.pal")).unwrap();
+        let words: Vec<OsString> = ["-list", l.to_str().unwrap(), "-remove_redundant_dbs"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        assert!(refused("blastdbcmd", &words, &l.join("log")));
+        assert!(!refused("blastdbcmd", &words, &l.join("other.log")));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1471,13 +1493,122 @@ fn blastdbcmd_without_db_reads_its_default_database() {
         &["-list_outfmt", "%f %t"],
         &["-list", "d"],
         &["-show_blastdb_search_path"],
+        // The reader ends the run before it opens `nr` (review r1 M2).
+        &["-entry", "all", "-dbtype", "bogus"],
+        &["-entry", "all", "-bogus_option"],
+        &["-h"],
+        &["-help"],
     ] {
         assert!(databases(words).is_empty(), "{words:?}");
     }
 }
 
-// deltablast's default `-rpsdb` (`cdd_delta`) comes from the argument table as blastdbcmd's `nr`
-// ([`checked_defaults`]): counted without `-rpsdb`, not where `-rpsdb` names another database.
+// Line WQA D40 review r1 M2 and pre-existing P2 (WQA DECISIONS 87; NCBI 2.17.0 in
+// fix-d40/probe-rv1, L3a-L3c and P2.log): a command line that the program's reader does not
+// accept (an argument error, `-h`, `-help`) ends the run before it reads an input, so the check
+// counts none (NCBI appends its error, or nothing, to the file), for every program.
+#[test]
+fn a_command_line_that_the_reader_ends_reads_no_input() {
+    let dir = fresh_dir("d40-reader");
+    let t = dir.join("T");
+    std::fs::create_dir_all(&t).unwrap();
+    write_volume_files(&t, "p1", &["pin", "phr", "psq"]);
+    let q = dir.join("q.fa");
+    std::fs::write(&q, ">q\nMKV\n").unwrap();
+    let (t_name, q_name) = (t.to_str().unwrap(), q.to_str().unwrap());
+    let argv = |words: &[&str]| -> Vec<OsString> {
+        let named = words.iter().map(|&word| match word {
+            "T" => t_name,
+            "Q" => q_name,
+            _ => word,
+        });
+        named.map(OsString::from).collect()
+    };
+    let pin = t.join("p1.pin");
+    let rows: [(&str, &[&str], &std::path::Path); 4] = [
+        ("blastdbcmd", &["-list", "T", "-list_outfmt", "%t"], &pin),
+        ("blastdbcheck", &["-dir", "T"], &pin),
+        ("blastp", &["-query", "Q"], &q),
+        ("makeblastdb", &["-in", "Q", "-dbtype", "prot"], &q),
+    ];
+    for (program, words, path) in rows {
+        assert!(refused(program, &argv(words), path), "{program} {words:?}");
+        for ends in [
+            &["-dbtype", "bogus"][..],
+            &["-bogus_option"],
+            &["-h"],
+            &["-help"],
+        ] {
+            let mut line = argv(words);
+            line.extend(ends.iter().map(OsString::from));
+            assert!(!refused(program, &line, path), "{program} {line:?}");
+            let mut line = argv(ends);
+            line.extend(argv(words));
+            assert!(!refused(program, &line, path), "{program} {line:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D40 (fix-d40/probe-res y1-y8, NCBI 2.17.0): `-dryrun` ends the run after the reader
+// where the program keeps NCBI's default `DryRun` (exit status 0, the file as it was), so the
+// check counts no input there; makeprofiledb's and rpsbproc's `DryRun` run their `Init`, which
+// opens their inputs (`ncbi_environment::dry_run_reads_inputs`).
+#[test]
+fn a_dry_run_reads_no_input_where_dry_run_runs_nothing() {
+    let dir = fresh_dir("d40-dryrun");
+    let t = dir.join("T");
+    std::fs::create_dir_all(&t).unwrap();
+    write_volume_files(&t, "p1", &["pin", "phr", "psq"]);
+    let q = dir.join("q.fa");
+    std::fs::write(&q, ">q\nMKV\n").unwrap();
+    let (t_name, q_name) = (t.to_str().unwrap(), q.to_str().unwrap());
+    let p1 = t.join("p1");
+    let argv = |words: &[&str]| -> Vec<OsString> {
+        let named = words.iter().map(|&word| match word {
+            "T" => t_name,
+            "Q" => q_name,
+            "P1" => p1.to_str().unwrap(),
+            _ => word,
+        });
+        named.map(OsString::from).collect()
+    };
+    let pin = t.join("p1.pin");
+    let rows: [(&str, &[&str], &std::path::Path, bool); 6] = [
+        (
+            "blastdbcmd",
+            &["-list", "T", "-list_outfmt", "%t"],
+            &pin,
+            false,
+        ),
+        ("blastdbcmd", &["-db", "P1", "-entry", "all"], &pin, false),
+        ("blastdbcheck", &["-dir", "T"], &pin, false),
+        ("blastp", &["-query", "Q"], &q, false),
+        ("makeblastdb", &["-in", "Q", "-dbtype", "prot"], &q, false),
+        ("makeprofiledb", &["-in", "Q"], &q, true),
+    ];
+    for (program, words, path, dry_run_reads) in rows {
+        assert!(refused(program, &argv(words), path), "{program} {words:?}");
+        let mut line = argv(words);
+        line.push("-dryrun".into());
+        assert_eq!(
+            refused(program, &line, path),
+            dry_run_reads,
+            "{program} {line:?}"
+        );
+        let mut line = argv(&["-dryrun"]);
+        line.extend(argv(words));
+        assert_eq!(
+            refused(program, &line, path),
+            dry_run_reads,
+            "{program} {line:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// deltablast's default `-rpsdb` (`cdd_delta`) comes from the reader's arguments as blastdbcmd's
+// `nr` (`Args::defaults`): counted without `-rpsdb`, not where `-rpsdb` names another database.
 #[test]
 fn deltablast_without_rpsdb_reads_its_default_cdd_delta() {
     let rps_databases = |words: &[&str]| -> Vec<OsString> {

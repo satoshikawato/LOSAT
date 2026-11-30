@@ -23,7 +23,7 @@ use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
 };
-use crate::ncbi_app::args::{checked_defaults, scan_argv_kinds, Kind};
+use crate::ncbi_app::args::{accepted, scan_argv_kinds, Args, Kind};
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
@@ -227,7 +227,10 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 
 /// Collects all direct input file paths and BLAST database names that `program` with `words`,
 /// `supplied` and `start` reads. Version requests (`-version`, `-version-full`,
-/// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, so only the
+/// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, and so
+/// does a command line that the program's argument reader does not accept (an argument error,
+/// `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun` of a
+/// program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only the
 /// registry inputs recorded by `start` apply.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
@@ -240,16 +243,28 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         push_file(&mut inputs.files, path.clone());
     }
     let word_refs: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
-    if matches!(preparse(&word_refs), Preparsed::Version(_)) {
+    let Preparsed::Words {
+        words: read,
+        dryrun,
+        ..
+    } = preparse(&word_refs)
+    else {
+        return inputs;
+    };
+    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(program) {
         return inputs;
     }
+    let read: Vec<OsString> = read.into_iter().map(OsStr::to_os_string).collect();
+    let Some(args) = accepted(program, &read) else {
+        return inputs;
+    };
     match program {
         "windowmasker" => collect_windowmasker_inputs(words, &mut inputs),
         "makeblastdb" => collect_makeblastdb_inputs(words, &mut inputs),
         "rpsbproc" => collect_rpsbproc_inputs(words, &mut inputs),
         "makembindex" => collect_makembindex_inputs(words, &mut inputs),
         "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
-        _ => collect_general_inputs(program, words, supplied, start, &mut inputs),
+        _ => collect_general_inputs(program, words, &args, supplied, start, &mut inputs),
     }
     inputs
 }
@@ -570,6 +585,7 @@ pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
 fn collect_general_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
+    args: &Args,
     supplied: Supplied<'_>,
     start: &ApplicationStart,
     inputs: &mut RunInputs,
@@ -689,17 +705,17 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         visit("db", Kind::Text, Some(database));
     }
     // The defaults of the options that name a database (blastdbcmd's `-db` `nr`, deltablast's
-    // `-rpsdb` `cdd_delta`), which the run opens where NCBI's reader accepts the arguments and no
-    // given argument excludes them (line WQA D40).
-    for (name, value) in checked_defaults(program, words).into_iter().flatten() {
+    // `-rpsdb` `cdd_delta`), which the reader `args` gives the run where no given argument
+    // excludes them (line WQA D40).
+    for (name, value) in args.defaults() {
         if (name == "db" && !db_given) || name == "rpsdb" {
-            visit(name, Kind::Text, Some(OsStr::new(value)));
+            visit(name, Kind::Text, Some(value));
         }
     }
     if let Some((option, path)) = supplied.query_file {
         visit(option, Kind::InputFile, Some(path.as_os_str()));
     }
-    inputs.walk = dir_walk(program, words);
+    inputs.walk = dir_walk(program, args);
     let seqid_db_types: &'static [SeqType] = match seqid_dbtype {
         Some(seqtype) => seqtype_slice(seqtype),
         None => &[SeqType::Protein, SeqType::Nucleotide],
@@ -763,31 +779,20 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1199
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1035-1178
-/// The walk that the run of `program` with `words` makes ([`DirWalk`]): `blastdbcmd -list DIR`
-/// (`""` walks the working directory) and `blastdbcheck -dir DIR` (not empty, without `-db`), once
-/// NCBI's reader has accepted the arguments' dependencies ([`checked_defaults`]: `-list` with
-/// `-db` or `-show_blastdb_search_path`, `-dir` with `-db` are usage errors, which walk nothing).
-fn dir_walk<S: AsRef<OsStr>>(program: &str, words: &[S]) -> Option<DirWalk> {
-    let dir_option = match program {
-        "blastdbcmd" => "list",
-        "blastdbcheck" => "dir",
+/// The walk that the run of `program` with the arguments `args` (which the reader accepted, so
+/// `-list` came without `-db` and `-show_blastdb_search_path`, `-dir` without `-db`) makes
+/// ([`DirWalk`]): `blastdbcmd -list DIR` (`""` walks the working directory) and `blastdbcheck
+/// -dir DIR` (not empty).
+fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
+    let dir = match program {
+        "blastdbcmd" => args.bytes("list")?,
+        "blastdbcheck" => args.bytes("dir").filter(|dir| !dir.is_empty())?,
         _ => return None,
     };
-    let (mut dir, mut db) = (None, Vec::new());
-    let (mut recursive, mut remove_redundant) = (false, false);
-    scan_argv_kinds(program, words, |name, _, value| match name {
-        "recursive" => recursive = true,
-        "remove_redundant_dbs" => remove_redundant = true,
-        "db" => db = value.map_or_else(Vec::new, |value| value.as_encoded_bytes().to_vec()),
-        _ if name == dir_option => dir = value.map(|value| value.as_encoded_bytes().to_vec()),
-        _ => {}
-    });
-    let dir = dir.filter(|dir| program == "blastdbcmd" || (!dir.is_empty() && db.is_empty()))?;
-    checked_defaults(program, words)?;
     Some(DirWalk {
-        dir,
-        recursive,
-        remove_redundant,
+        dir: dir.into_owned(),
+        recursive: args.given("recursive"),
+        remove_redundant: args.given("remove_redundant_dbs"),
     })
 }
 

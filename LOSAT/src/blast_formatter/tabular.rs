@@ -780,7 +780,8 @@ const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequen
      keeps the loads for the whole run and its map of ids drops the least recently used past \
      1000 of them";
 
-/// The size of the BLAST database data loader's map of ids (`m_Ids(1000)`, bdbloader.cpp:186).
+/// The size of the BLAST database data loader's map of ids (`m_Ids`, which its constructor makes
+/// for 1000 handles).
 const MAP_HANDLES: usize = 1000;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:246-260
@@ -827,7 +828,8 @@ pub(super) struct LoaderRun {
 
 impl LoaderRun {
     /// The start of an archive object: the loads of the object before become earlier ones, a
-    /// later load of a handle replacing an earlier (`idmap[handle] = m_OID`).
+    /// later load of a handle replacing an earlier (`RegisterIds` writes the load's OID over the
+    /// handle's).
     pub(super) fn next_object(&self) {
         let mut earlier = self.earlier.borrow_mut();
         for (database, ids) in self.current.borrow_mut().drain() {

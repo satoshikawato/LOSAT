@@ -90,7 +90,7 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
-pub(crate) use volume::ncbi_protein_length;
+pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
 pub use volume::{AmbiguityRun, NucleotideAmbiguity, SequenceBlock, Volume, VolumeHeader};
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -1477,12 +1477,13 @@ struct HeaderCache(std::collections::HashMap<usize, Box<[Option<u32>; HEADER_CAC
 const HEADER_CACHE_SLOTS: usize = 256;
 
 /// NCBI's counts of a database (`CSeqDBImpl::m_NumSeqs`, `m_TotalLength`, `m_MaxLength`,
-/// `m_MinLength`).
+/// `m_MinLength`). NCBI's `m_MaxLength` is an `int`; the longest of a scan of the totals is a
+/// nucleotide's length, which passes it for one of `2^31` bases or more (approved exception 40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Counts {
     num_seqs: i32,
     total_length: u64,
-    max_length: u32,
+    max_length: u64,
     min_length: i32,
 }
 
@@ -2029,8 +2030,7 @@ impl SeqDb {
         let mut volume_starts = Vec::with_capacity(tree.volumes.len() + 1);
         let mut num_oids: u64 = 0;
         let mut total_length: u64 = 0;
-        let mut max_length: u32 = 0;
-        let mut protein_max_length: i32 = 0;
+        let mut max_length: i32 = 0;
         for volume_name in &tree.volumes {
             let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
             volume_starts.push(num_oids as u32);
@@ -2052,20 +2052,12 @@ impl SeqDb {
                 })?;
             // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:557-560
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:514-523
-            // Each volume's `GetMaxLength()` returns `m_MaxLen` as a signed `int`, and the volume
-            // set starts its maximum at `0`, so a protein volume whose longest sequence wraps
-            // negative (`>= 2^31`) contributes `0` rather than its unsigned length. Nucleotide
-            // volumes keep the widened length.
-            match seqtype {
-                SeqType::Protein => {
-                    protein_max_length =
-                        protein_max_length.max(ncbi_protein_length(volume.index().max_length));
-                    max_length = protein_max_length as u32;
-                }
-                SeqType::Nucleotide => {
-                    max_length = max_length.max(volume.index().max_length);
-                }
-            }
+            // Each volume's `GetMaxLength()` returns its index file's `Uint4` `m_MaxLen` as a
+            // signed `int` (a defined conversion, as `ncbi_protein_length`), and the volume set
+            // starts its maximum at `0`, so a volume whose stored longest length is `2^31` or more
+            // contributes `0`, for a protein and a nucleotide database alike (blastdbcmd `-info`:
+            // `Longest sequence: 0 bases`, frozen row `hm_info` of `nonasc_xprog`).
+            max_length = max_length.max(volume.index().max_length as i32);
             volumes.push(volume);
         }
         volume_starts.push(num_oids as u32);
@@ -2108,7 +2100,7 @@ impl SeqDb {
         let counts = Counts {
             num_seqs: num_oids as i32,
             total_length,
-            max_length,
+            max_length: max_length as u64,
             min_length: BLAST_SEQSRC_MINLENGTH,
         };
         let mut db = Self {
@@ -2367,24 +2359,11 @@ impl SeqDb {
         if let Some(volume) = self.volumes.iter().find(|volume| volume.num_oids() > 0) {
             self.first_oid_length = Some(match self.seqtype {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-938
-                // `BlastSeqSrcGetSeqLen` returns NCBI's signed 32-bit `GetSeqLengthProt`; any
-                // negative length becomes `-1`.
-                SeqType::Protein => {
-                    let len = volume.protein_length_i32(0)?;
-                    if len < 0 {
-                        -1
-                    } else {
-                        i64::from(len)
-                    }
-                }
-                SeqType::Nucleotide => {
-                    let len = volume.nucleotide_length_i32(0, 0)?;
-                    if len < 0 {
-                        -1
-                    } else {
-                        i64::from(len)
-                    }
-                }
+                // `BlastSeqSrcGetSeqLen` returns NCBI's signed 32-bit `GetSeqLengthProt`, or a
+                // nucleotide's `GetSeqLengthExact` (without its 32-bit overflow, approved
+                // exception 40); any negative length becomes `-1`.
+                SeqType::Protein => i64::from(volume.protein_length_i32(0)?).max(-1),
+                SeqType::Nucleotide => volume.nucleotide_length_i64(0, 0)?.max(-1),
             });
         }
         Ok(())
@@ -2532,8 +2511,9 @@ impl SeqDb {
     }
 
     /// `CSeqDB::GetMaxLength`: the longest length of the volumes (an alias file's
-    /// `MAX_SEQ_LENGTH` is never read), with a list of NCBI's scan as `total_length`.
-    pub fn max_length(&self) -> u32 {
+    /// `MAX_SEQ_LENGTH` is never read), with a list of NCBI's scan as `total_length` (an `int` in
+    /// NCBI, which a nucleotide of `2^31` bases or more passes: approved exception 40).
+    pub fn max_length(&self) -> u64 {
         self.counts.max_length
     }
 
@@ -3107,22 +3087,54 @@ impl SeqDb {
             return Ok(());
         }
         if self.seqtype == SeqType::Protein {
-            return self.x_open_reached_protein_volumes(from_oid, end);
+            return self.x_open_reached_volumes(from_oid, end);
         }
         self.x_has_negative_in_oid_range(from_oid, end).map(|_| ())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-373
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
+    // A search's scan asks for chunks of OIDs (`GetNextOIDChunk`, whose first call builds the OID
+    // list) and reads their sequences; the first read of an OID of a volume opens the volume's
+    // sequence file. One thread reads the included OIDs only, so it opens the volumes that hold
+    // one, in order, and no other. The multithreaded scan (`x_FillSeqBuffer`, where `m_NumThreads`
+    // is set: [`Self::mt_stop_at_negative`]) reads every raw OID of the iteration range from its
+    // start, so it opens each volume of the range, in order, until the first negative length
+    // stops it (`x_open_reached_volumes`, the walk of `mt_check_trailing_excluded`); under
+    // PD-LOSAT-NCBI-DEFECTS approved exception 38 no read reaches the range's end.
+    /// The error of the first read of NCBI's scan of a search that fails to open a sequence file,
+    /// in the order of the scan's reads, after the failure of the OID list's build that every read
+    /// meets ([`Self::fail_search_reads_with_oid_list`]); `None` where every file it opens opens.
+    pub fn search_scan_open_error(&self) -> Option<SeqDbError> {
+        if let Some(failure) = self.volumes.iter().find_map(Volume::sequence_read_failure) {
+            return Some(failure);
+        }
+        if self.mt_stop_at_negative {
+            let (begin, end) = self
+                .filter
+                .as_deref()
+                .map_or((0, self.num_oids()), filter::OidFilter::range);
+            return self.x_open_reached_volumes(begin, end).err();
+        }
+        let included = self.oid_map();
+        self.volumes.iter().enumerate().find_map(|(at, volume)| {
+            let start = self.volume_starts[at];
+            if !included.any_in(start, start + volume.num_oids()) {
+                return None;
+            }
+            volume.open_sequence_file().err()
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
-    /// The errors of NCBI's protein reads of the raw OIDs `from_oid..scan_end` of the
-    /// multithreaded scan (`mt_check_trailing_excluded`): the opening of the sequence file of each
-    /// volume that holds one of them, in order, where no negative length before that volume stops
-    /// the scan (`x_has_negative_in_oid_range`, walked only when a file does not open).
-    fn x_open_reached_protein_volumes(
-        &self,
-        from_oid: u32,
-        scan_end: u32,
-    ) -> Result<(), SeqDbError> {
+    /// The errors of the opening of the sequence files by NCBI's reads of the raw OIDs
+    /// `from_oid..scan_end` of the multithreaded scan (`mt_check_trailing_excluded`,
+    /// `search_scan_open_error`): the file of each volume that holds one of them, in order, where
+    /// no negative length before that volume stops the scan (`x_has_negative_in_oid_range`, walked
+    /// only when a file does not open: also a nucleotide's check of its last byte before it).
+    fn x_open_reached_volumes(&self, from_oid: u32, scan_end: u32) -> Result<(), SeqDbError> {
         if from_oid >= scan_end {
             return Ok(());
         }
@@ -3448,30 +3460,30 @@ impl SeqDb {
         self.volumes[at.volume].nucleotide_length(at.vol_oid, self.location_oid(&at))
     }
 
-    /// Signed 32-bit length of nucleotide `ordinal` as NCBI's `GetSeqLengthExact` computes it
-    /// (`Volume::nucleotide_length_i32`).
-    pub fn nucleotide_length_i32(&self, ordinal: u32) -> Result<i32, SeqDbError> {
-        self.nucleotide_length_i32_at(self.find_volume(ordinal)?)
+    /// The length of nucleotide `ordinal` as NCBI's `GetSeqLengthExact` computes it, without the
+    /// overflow of its 32-bit product (`Volume::nucleotide_length_i64`).
+    pub fn nucleotide_length_i64(&self, ordinal: u32) -> Result<i64, SeqDbError> {
+        self.nucleotide_length_i64_at(self.find_volume(ordinal)?)
     }
 
-    /// [`SeqDb::nucleotide_length_i32`] of the nucleotide at `at`.
-    pub fn nucleotide_length_i32_at(&self, at: SeqLocation) -> Result<i32, SeqDbError> {
-        self.volumes[at.volume].nucleotide_length_i32(at.vol_oid, self.location_oid(&at))
+    /// [`SeqDb::nucleotide_length_i64`] of the nucleotide at `at`.
+    pub fn nucleotide_length_i64_at(&self, at: SeqLocation) -> Result<i64, SeqDbError> {
+        self.volumes[at.volume].nucleotide_length_i64(at.vol_oid, self.location_oid(&at))
     }
 
-    /// Signed 32-bit length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the
-    /// readers of the letters (`Volume::nucleotide_sequence_len_i32`).
-    pub fn nucleotide_sequence_len_i32_at(&self, at: SeqLocation) -> Result<i32, SeqDbError> {
-        self.volumes[at.volume].nucleotide_sequence_len_i32(at.vol_oid, self.location_oid(&at))
+    /// The length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the readers of
+    /// the letters (`Volume::nucleotide_letters_len`).
+    pub fn nucleotide_letters_len_at(&self, at: SeqLocation) -> Result<i64, SeqDbError> {
+        self.volumes[at.volume].nucleotide_letters_len(at.vol_oid, self.location_oid(&at))
     }
 
     /// NCBI's `x_GetSequence` of the nucleotide at `at`: `None` for its null pointer, else the
-    /// signed 32-bit length (`Volume::nucleotide_sequence_or_null_i32`).
-    pub fn nucleotide_sequence_or_null_i32_at(
+    /// length (`Volume::nucleotide_sequence_or_null_i64`).
+    pub fn nucleotide_sequence_or_null_i64_at(
         &self,
         at: SeqLocation,
-    ) -> Result<Option<i32>, SeqDbError> {
-        self.volumes[at.volume].nucleotide_sequence_or_null_i32(at.vol_oid, self.location_oid(&at))
+    ) -> Result<Option<i64>, SeqDbError> {
+        self.volumes[at.volume].nucleotide_sequence_or_null_i64(at.vol_oid, self.location_oid(&at))
     }
 
     /// [`SeqDb::nucleotide_iupac_range_at`] of nucleotide `ordinal`.

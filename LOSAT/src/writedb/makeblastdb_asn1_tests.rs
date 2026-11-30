@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 131,
-        "expected >= 131 frozen cases, got {checked}"
+        checked >= 143,
+        "expected >= 143 frozen cases, got {checked}"
     );
 }
 
@@ -980,5 +980,220 @@ fn check_environment_allows_cfastareader_override_for_asn1_inputs() {
             check_environment(&args, &with_dont_scan).is_ok(),
             "{input_type} should allow {DONT_SCAN}"
         );
+    }
+}
+
+/// Review R0 of WW4f, N3: an ASN.1 input file that exists and is non-empty to `CFile` (a trailing
+/// `/` or mode 000) cannot be opened by `CNcbiIfstream`. In NCBI makeblastdb 2.17.0 (probes of
+/// 2026-11-28 and 2026-11-29), `CIStreamBuffer::FillBuffer` throws `CIOException::eRead`, which
+/// escapes `x_AddSeqEntries`, `x_ProcessInputData` and `x_BuildDatabase` (no "No sequences
+/// written", no later `-in` files, no `EndBuild`, no "No volumes were created.", no metadata
+/// `.njs` file), is swallowed by `CATCH_ALL` (exit status 0), and `~CBuildDatabase` /
+/// `~CWriteDB_Impl` post destructor diagnostics and close any volumes already written.
+#[test]
+fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
+    let (_, fix_m, _, _) = asn1_fixture_paths();
+    let env = MakedbEnv {
+        skip_unverified: false,
+        scan_cfastareader: true,
+    };
+    let head = |db_name: &str, title: &str| {
+        format!(
+            "\n\nBuilding a new DB, current time: 11/25/2026 07:00:00\n\
+             New DB name:   {db_name}\n\
+             New DB title:  {title}\n\
+             Sequence type: Nucleotide\n\
+             Keep MBits: T\n\
+             Maximum file size: 3000000000B\n"
+        )
+    };
+    let dir_entries = |dir: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let db_files = |dir: &Path| -> Vec<String> {
+        dir_entries(dir)
+            .into_iter()
+            .filter(|name| name.starts_with("db."))
+            .collect()
+    };
+    let run_with_db = |dir: &TempDir,
+                       input_type: &str,
+                       input: &str,
+                       version: &str,
+                       extra: &[&str]|
+     -> (String, i32, String, String) {
+        let out_db = format!("{}/db", dir_string(dir));
+        let mut words: Vec<String> = vec![
+            "-input_type".into(),
+            input_type.into(),
+            "-in".into(),
+            input.into(),
+            "-dbtype".into(),
+            "nucl".into(),
+            "-title".into(),
+            "t".into(),
+            "-out".into(),
+            out_db.clone(),
+            "-blastdb_version".into(),
+            version.into(),
+            "-max_file_sz".into(),
+            "3GB".into(),
+        ];
+        words.extend(extra.iter().map(|s| (*s).to_string()));
+        let (rc, stdout, stderr) = run_case(&words, env, &[]);
+        (
+            out_db,
+            rc,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    };
+    let assert_aborted_empty = |label: &str,
+                                dir: &TempDir,
+                                out_db: &str,
+                                rc: i32,
+                                stdout: &str,
+                                stderr: &str,
+                                err: &str| {
+        assert_eq!((rc, stderr), (0, err), "{label}");
+        assert_eq!(stdout, head(out_db, "t"), "{label}");
+        assert!(db_files(dir).is_empty(), "{label}");
+    };
+
+    for (input_type, file) in [("asn1_txt", "big4.asn"), ("asn1_bin", "big4.asnb")] {
+        let src = fix_m.join(file);
+        // Trailing `/` with `-out db`: exit 0, no "No volumes were created.", no stderr, no files.
+        for version in ["4", "5"] {
+            let dir = TempDir::unique(&format!("asn1-n3-slash-{input_type}-v{version}"));
+            let slash_in = format!("{}/", src.display());
+            let (out_db, rc, stdout, stderr) =
+                run_with_db(&dir, input_type, &slash_in, version, &[]);
+            assert_aborted_empty(
+                &format!("{input_type} v{version}"),
+                &dir,
+                &out_db,
+                rc,
+                &stdout,
+                &stderr,
+                "",
+            );
+        }
+
+        // Trailing `/` without `-out`: `New DB name` strips `/`, default title keeps `/`.
+        {
+            let dir = TempDir::unique(&format!("asn1-n3-noout-{input_type}"));
+            let copy = dir.join(file);
+            std::fs::copy(&src, &copy).unwrap();
+            let slash_in = format!("{}/", copy.display());
+            let (rc, stdout, stderr) = run_case(
+                &[
+                    "-input_type".into(),
+                    input_type.into(),
+                    "-in".into(),
+                    slash_in.clone(),
+                    "-dbtype".into(),
+                    "nucl".into(),
+                    "-blastdb_version".into(),
+                    "4".into(),
+                    "-max_file_sz".into(),
+                    "3GB".into(),
+                ],
+                env,
+                &[],
+            );
+            assert_eq!(
+                (rc, stderr.as_slice()),
+                (0, b"".as_slice()),
+                "{input_type} noout"
+            );
+            assert_eq!(
+                String::from_utf8(stdout).unwrap(),
+                head(&copy.to_string_lossy(), &slash_in)
+            );
+            assert_eq!(dir_entries(&dir), vec![file.to_string()]);
+        }
+
+        // Missing file with trailing `/`: exit 1 "File ... does not exist".
+        {
+            let dir = TempDir::unique(&format!("asn1-n3-missing-{input_type}"));
+            let missing = format!("{}/none.asn/", dir_string(&dir));
+            let (_, rc, _, stderr) = run_with_db(&dir, input_type, &missing, "4", &[]);
+            assert_eq!(
+                (rc, stderr),
+                (
+                    1,
+                    format!("LOSAT options error: File {missing} does not exist\n")
+                ),
+                "{input_type} missing"
+            );
+        }
+
+        // Two inputs `"<good> <good>/"` (the earlier input's volume closed at destruction without
+        // `EndBuild`: no trailing blank lines, no `.njs`, no "No sequences written"), with and
+        // without `-taxid_map`: NCBI 2.17.0's bytes, the volumes' too, are the manifest's rows
+        // `ww4f_n3_two_*` (`all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte`).
+    }
+
+    // First input unopenable (`"big4.asn/ big4.asn"`): second input is not read, 0 files written.
+    {
+        let dir = TempDir::unique("asn1-n3-first-bad");
+        let src = fix_m.join("big4.asn");
+        let first_bad = format!("{}/ {}", src.display(), src.display());
+        let (out_db, rc, stdout, stderr) = run_with_db(&dir, "asn1_txt", &first_bad, "4", &[]);
+        assert_aborted_empty("first_bad", &dir, &out_db, rc, &stdout, &stderr, "");
+    }
+
+    // `-taxid_map` + `-parse_seqids` with unopenable ASN.1 (`~CBuildDatabase` still posts its
+    // taxid diagnostic): the manifest's rows `ww4f_n3_taxmap_*`, NCBI 2.17.0's bytes.
+
+    // Mode 000 (plain and `.gz`, text and binary): same `CIOException::eRead` path (NCBI 2.17.0:
+    // exit status 0, no standard error, no file; WW/ww4f/logs/r2n/ncbi-rows.jsonl `n3_locked_*`).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        /// Gives the files mode 644 back when it is dropped, after a failed assertion too.
+        struct Locked<'a>(&'a [&'a Path]);
+        impl Drop for Locked<'_> {
+            fn drop(&mut self) {
+                for path in self.0 {
+                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));
+                }
+            }
+        }
+        let dir = TempDir::unique("asn1-n3-locked");
+        let locked_txt = dir.join("locked.asn");
+        let locked_gz = dir.join("locked.asn.gz");
+        let locked_bin = dir.join("locked.asnb");
+        std::fs::copy(fix_m.join("big4.asn"), &locked_txt).unwrap();
+        std::fs::copy(fix_m.join("e1.asn.gz"), &locked_gz).unwrap();
+        std::fs::copy(fix_m.join("big4.asnb"), &locked_bin).unwrap();
+        let paths = [
+            locked_txt.as_path(),
+            locked_gz.as_path(),
+            locked_bin.as_path(),
+        ];
+        let _locked = Locked(&paths);
+        for path in paths {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        // Root reads any file; the case then says nothing.
+        if std::fs::File::open(&locked_txt).is_ok() {
+            eprintln!("skipped (running as root)");
+            return;
+        }
+        for (input_type, path) in [
+            ("asn1_txt", &locked_txt),
+            ("asn1_txt", &locked_gz),
+            ("asn1_bin", &locked_bin),
+        ] {
+            let input = path.to_string_lossy().into_owned();
+            let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &input, "4", &[]);
+            assert_aborted_empty(&input, &dir, &out_db, rc, &stdout, &stderr, "");
+        }
     }
 }

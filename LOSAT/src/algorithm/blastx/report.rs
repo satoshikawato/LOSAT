@@ -1101,24 +1101,9 @@ pub(super) fn pairwise_hits(
                         gap_info: Some(hsp.edit_script.clone()),
                         num_positives: counts.positive,
                     };
-                    // The row holds its masks in lower case; the lists are left to the next
-                    // row (`query_anchored::output_seq`), or copied under `-html`.
-                    if html_masks.is_some() {
-                        row_masks.clear();
-                    }
-                    let query_seq = query_row_masks(
-                        a.qseq,
-                        (a.qstart, a.qend),
-                        a.frame,
-                        &query_masks,
-                        &mut row_masks,
-                    );
-                    if let Some(table) = html_masks.as_deref_mut() {
-                        table.push(row_masks.copy_rows());
-                    }
-                    hits.push(PairwiseHit {
+                    let mut row = PairwiseHit {
                         hit,
-                        query_seq: Some(query_seq),
+                        query_seq: Some(a.qseq),
                         subject_seq: Some(a.sseq),
                         query_frame: Some(a.frame),
                         subject_frame: None,
@@ -1155,7 +1140,14 @@ pub(super) fn pairwise_hits(
                         // and the subject's stored gap characters make.
                         seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
-                    });
+                    };
+                    lower_row_masks(
+                        &mut row,
+                        &query_masks,
+                        &mut row_masks,
+                        html_masks.as_deref_mut(),
+                    );
+                    hits.push(row);
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
                     // without the rows (`ReportedSubjects::fetch_by_query`): the row's values
                     // where the records' offsets move nothing.
@@ -1240,6 +1232,31 @@ pub(crate) fn query_row_masks(
     let mut row = row.into_bytes();
     masks.lower_row(0, &mut row);
     String::from_utf8(row).expect("ASCII alignment row")
+}
+
+/// One row's step of the pairwise rows' masks, as BLASTX's search (`pairwise_hits`) and
+/// blast_formatter take it: the hit's query row of its record positions (`q_start`, `q_end`) and
+/// frame with its masks in lower case (`query_row_masks`); the rows' one `HspMasks` (`row_masks`)
+/// is cleared at each row under `-html`, where the row's masks then go to `html_masks` (the rows'
+/// order). The lists are otherwise left to the next row (`query_anchored::output_seq`).
+pub(crate) fn lower_row_masks(
+    hit: &mut crate::report::pairwise::PairwiseHit,
+    query_masks: &[(i8, MaskSeek<u32>)],
+    row_masks: &mut crate::report::query_anchored::HspMasks,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+) {
+    if html_masks.is_some() {
+        row_masks.clear();
+    }
+    if let Some(frame) = hit.query_frame {
+        if let Some(row) = hit.query_seq.take() {
+            let ends = (hit.hit.q_start as i32, hit.hit.q_end as i32);
+            hit.query_seq = Some(query_row_masks(row, ends, frame, query_masks, row_masks));
+        }
+    }
+    if let Some(table) = html_masks {
+        table.push(row_masks.copy_rows());
+    }
 }
 
 /// The masks `masks` of a query (every frame's, `anchored::query_record_masks`) by frame, each

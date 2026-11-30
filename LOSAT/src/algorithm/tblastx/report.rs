@@ -958,6 +958,46 @@ impl FrameMasks {
             seek: crate::report::query_anchored::MaskSeek::new(ranges),
         }
     }
+
+    /// The shown masks `masks` (record positions with their frames, in the order of the shown
+    /// masks, as an archive keeps them) by frame: the frames in the order of their first masks,
+    /// each frame's ranges in their order, as `shown_query_masks` gives them to `new`.
+    pub(crate) fn by_frame(masks: &[(i32, i32, i8)]) -> Vec<FrameMasks> {
+        let mut frames: Vec<i8> = Vec::new();
+        for &(_, _, frame) in masks {
+            if !frames.contains(&frame) {
+                frames.push(frame);
+            }
+        }
+        frames
+            .into_iter()
+            .map(|frame| {
+                let ranges = masks
+                    .iter()
+                    .filter(|mask| mask.2 == frame)
+                    .map(|&(from, to, _)| (from, to))
+                    .collect();
+                FrameMasks::new(frame, ranges)
+            })
+            .collect()
+    }
+}
+
+/// One row's step of the pairwise rows' masks, as TBLASTX's search (`PairwiseRows::hit`) and
+/// blast_formatter take it: the query row `row` of the record positions `ends` (`q_start`,
+/// `q_end`) on `frame`, its nucleotides `[low, high]` on the plus strand, with its masks in lower
+/// case (`query_row_masks`). The rows' one `HspMasks` is never cleared: the lists are left to the
+/// next row (`query_anchored::output_seq`).
+pub(crate) fn lower_row_masks(
+    row: &mut [u8],
+    frame: i8,
+    ends: (usize, usize),
+    masks: &[FrameMasks],
+    row_masks: &mut crate::report::query_anchored::HspMasks,
+) {
+    let (start, end) = (ends.0 as i32, ends.1 as i32);
+    let (low, high) = (start.min(end) - 1, start.max(end) - 1);
+    query_row_masks(row, frame, low, high, masks, row_masks);
 }
 
 /// What the outfmt 0 row of an HSP (`PairwiseRows::hit`) reads besides the HSP: the inputs of
@@ -1047,23 +1087,16 @@ impl<'a> PairwiseRows<'a> {
         shift_hit(&mut hit, query_placements, subject_placements);
         let query_length = query_placements.length(q_idx, query.seq().len());
         let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
-        let (low, high) = (
-            hit.q_start.min(hit.q_end) as i32 - 1,
-            hit.q_start.max(hit.q_end) as i32 - 1,
-        );
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:430-440
         // The frames that the report prints come from the records' coordinates and
         // lengths (`seq_range::record_frame`); without ranges they are the search's.
         let query_frame = record_frame(hit.query_frame > 0, hit.q_start - 1, query_length) as i8;
         let subject_frame =
             record_frame(hsp.subject_frame > 0, hit.s_start - 1, subject_length) as i8;
-        // The row holds its masks in lower case; the lists are left to the next row
-        // (`query_anchored::output_seq`).
-        query_row_masks(
+        lower_row_masks(
             &mut query_row,
             query_frame,
-            low,
-            high,
+            (hit.q_start, hit.q_end),
             &self.query_masks[q_idx],
             row_masks,
         );

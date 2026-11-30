@@ -2428,9 +2428,12 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
 
     // Appends, over the segments in order, recorded as the count-and-fill builder records them;
     // not counted. A run stops where the serial fill would: its appends past `max_appends` (the
-    // runs' together, `appended`, at more than one part).
-    let cuts = x_offset_parts(word_size, locations, fill.parts);
-    let parts = cuts.len();
+    // runs' together, `appended`, at more than one part). In parts, `x_bucket_pieces` runs, taken by
+    // the parts in turn (a part that is slower, or whose runs have more appends, takes fewer), in
+    // both passes over them.
+    let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(fill.parts));
+    let run_count = cuts.len();
+    let parts = fill.parts.min(run_count);
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
     // The extra tasks run on the pool's tasks also where there are fewer runs than parts (one run:
@@ -2442,7 +2445,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     };
     let mut runs = x_bucket_items(
         tasks,
-        parts,
+        run_count,
         fill.extra,
         || (),
         |(), part| {
@@ -2534,15 +2537,17 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     let mut pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
     let mut hits = x_sized_on::<S, _>(kept.hits, total, pooled);
     // Per run, from its last append to its first, each bucket's from the run's end there (the same
-    // stable order), so that each block of its record is freed once read (`XRecord::pop_back`).
-    // The runs' first blocks, emptied: the fill's scratch at one part (freed in parts).
-    let mut firsts = {
+    // stable order), so that each block of its record is freed once read (`XRecord::pop_back`); in
+    // parts the task that read a run frees its first block too, while the other tasks still write
+    // theirs, not the caller one block after another after the pass. The run's first block,
+    // emptied: the fill's scratch at one part.
+    let firsts = {
         let out = XSlotsOut(hits.as_mut_ptr());
         let runs: Vec<Mutex<Option<XRecordRun<BLOCK>>>> =
             runs.into_iter().map(|run| Mutex::new(Some(run))).collect();
         x_bucket_items(
             parts,
-            parts,
+            run_count,
             None,
             || (),
             |(), part| {
@@ -2572,14 +2577,16 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
                     });
                 }
                 drop(per_offset);
-                targets.into_first()
+                if parts > 1 {
+                    drop(targets);
+                    None
+                } else {
+                    Some(targets.into_first())
+                }
             },
         )
     };
-    if parts > 1 {
-        firsts.clear();
-    }
-    let firsts = Mutex::new(firsts);
+    let firsts = Mutex::new(firsts.into_iter().flatten().collect::<Vec<_>>());
 
     // Per bucket, in ranges of whole buckets: its appends copied into a task's scratch (the record's
     // first block, or where the largest bucket has more appends than it holds, a vector of them,
@@ -3001,11 +3008,7 @@ fn x_bucket_ranges<'v, H>(
     let backbone_size = starts.len();
     let buckets = bucket_starts.len() - 1;
     let total = bucket_starts[buckets] as usize;
-    let pieces = if parts > 1 {
-        (parts * X_BUCKET_RANGES_PER_PART).min(buckets)
-    } else {
-        1
-    };
+    let pieces = x_bucket_pieces(parts).min(buckets);
     let mut bounds = vec![0usize; pieces + 1];
     for (piece, bound) in bounds.iter_mut().enumerate().skip(1) {
         let target = (piece * total).div_ceil(pieces) as u32;
@@ -3038,10 +3041,21 @@ fn x_bucket_ranges<'v, H>(
     slices
 }
 
-/// No NCBI counterpart: the runs of BLASTX's bucket fill in parts per part (line NP, SC9e), and
-/// its bucket ranges per part in the layout and fill; a few per part so that the tasks end close
-/// together.
+/// No NCBI counterpart: the items per part of a pass of the bucket fills in parts (line NP, SC9e):
+/// their bucket ranges in the layout and fill, and the runs of the record fill (`x_buckets_with`,
+/// line RG item X-bxmem-r); a few per part, taken in turn, so that the tasks end close together.
 const X_BUCKET_RANGES_PER_PART: usize = 4;
+
+// No NCBI counterpart: scheduling only (line NP SC9e, line RG item X-bxmem-r).
+/// The items of a pass of a bucket fill in `parts` parts: `X_BUCKET_RANGES_PER_PART` per part, one
+/// at one part.
+fn x_bucket_pieces(parts: usize) -> usize {
+    if parts > 1 {
+        parts * X_BUCKET_RANGES_PER_PART
+    } else {
+        1
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`; see `x_buckets_with`)

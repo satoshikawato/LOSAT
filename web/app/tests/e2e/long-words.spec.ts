@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { described, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 390, 768, 1280] as const;
@@ -140,7 +140,7 @@ async function openTool(page: Page, tab: 'windowmasker' | 'masking' | 'makeblast
 
 /** Presses a tool tab's Run LOSAT once its command is checked, and waits until run `run` completes on the Results tab. */
 async function runTool(page: Page, prefix: 'wm' | 'ms' | 'mk', run: number): Promise<void> {
-  await expect(page.getByTestId(`${prefix}-argv-validation`)).toHaveAttribute('data-state', 'ok', { timeout: 30_000 });
+  await checked(page, `${prefix}-panel`, 'ok');
   await page.getByTestId(`${prefix}-run-losat`).click();
   await waitStatus(page, run, 'completed', 120_000);
   await pickRun(page, run);
@@ -237,10 +237,10 @@ test.describe('long words stay inside the page', () => {
     const unit = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGATCGATCGTAGGCTAGCTAGGATCGGCTAGCTAG';
     await openSearch(page);
     await page.getByTestId('tab-windowmasker').click();
-    await expect(page.getByTestId('wm-panel')).toHaveAttribute('data-describe', 'ready', { timeout: 60_000 });
+    await described(page, 'wm-panel', 'ready');
     await page.getByTestId('wm-fasta-input').fill(`>w1\n${unit.repeat(40)}\n`);
     await page.getByTestId('wm-out').fill(`${'Z'.repeat(200)}.counts`);
-    await expect(page.getByTestId('wm-argv-validation')).not.toHaveAttribute('data-state', 'checking');
+    await checked(page, 'wm-panel');
     await page.getByTestId('wm-run-losat').click();
     await waitStatus(page, 1, 'completed', 120_000);
     await pickRun(page, 1);

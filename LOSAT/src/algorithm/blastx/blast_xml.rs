@@ -320,7 +320,7 @@ fn xml_rows(
                 b'-'
             });
             srow.push(if consume_s {
-                subject.sequence[si]
+                crate::report::row_letters::shown_subject_letter(&subject.sequence, si, b'-')
             } else {
                 b'-'
             });
@@ -1226,7 +1226,16 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        &mut |deliver| stream.read_batches(lowercase, batch_size, range, deliver, &mut |_| Ok(())),
+        &mut |deliver| {
+            stream.read_batches(
+                lowercase,
+                batch_size,
+                range,
+                deliver,
+                &mut |_| Ok(()),
+                &mut super::input_source::no_wait,
+            )
+        },
     )
 }
 

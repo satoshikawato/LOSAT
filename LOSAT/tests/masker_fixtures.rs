@@ -1210,7 +1210,9 @@ fn blast_formatter_gives_ncbis_bytes() {
 /// through `cerr`'s tie: exit status 134 by SIGABRT, the runtime's report on the standard error,
 /// no post; probes of line RG item F3, agent C6, 2026-11-23, NCBI BLAST+ 2.17.0, the official
 /// Linux x64 release: every archive of the table with outfmt 8, 9 and 12; the tabular formats 6,
-/// 7, 10 and 20 of `bn`, `batch`, `warn`, `bad1` and `ps`, line RG item T8b merge 3, 2026-11-28).
+/// 7, 10 and 20 of `bn`, `batch`, `warn`, `bad1` and `ps`, line RG item T8b merge 3, 2026-11-28;
+/// the structured formats 5, 15 and 16 of `db`, each run twice identical, line RG item F3
+/// review R5a-1d, 2026-11-30).
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_standard_output_failure_aborts() {
@@ -1277,7 +1279,8 @@ fn blast_formatter_standard_output_failure_aborts() {
 }
 
 /// blast_formatter's `-out /dev/full` on structured formats 5, 15, 16: NCBI BLAST+ 2.17.0 exits
-/// with status 6 (`BLAST failed to write output`) after the writer's caught-exception post.
+/// with status 6 (`BLAST failed to write output`) after the writer's caught-exception post
+/// (probes S5b.085 to S5b.087 of line RG item F3, the official Linux x64 release).
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_structured_out_dev_full_matches_ncbi() {

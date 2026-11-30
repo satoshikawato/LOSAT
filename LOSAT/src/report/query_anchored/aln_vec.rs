@@ -857,7 +857,10 @@ impl<'d> AlnMap<'d> {
             let first = out.len();
             sequences.letters(key, seq_from, seq_to, out);
             if !plus {
-                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:532-556
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
+                // A minus segment is read reversed; its table complements only a coding with a
+                // complement (`GetIndexComplement` throws for a protein coding: no complement).
                 if sequences.is_protein(key) {
                     out[first..].reverse();
                 } else {

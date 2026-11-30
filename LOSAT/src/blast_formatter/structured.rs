@@ -41,7 +41,7 @@ use crate::ncbi_app::Diag;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
-use crate::report::archive::read::request::{Bioseq, Queries, Request, Subject};
+use crate::report::archive::read::request::{Bioseq, Queries, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::seq_align_id;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
@@ -82,6 +82,23 @@ pub(super) fn is_structured(outfmt: i32) -> bool {
 /// Refusal helper for forms not yet covered by structured formats.
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
+/// The checks of an object's queries before its report (`Document::object`), object 1's also
+/// before the prolog (`Document::open`): the archive's queries (`check_queries`), queries given as
+/// locations and a title on the queries' Bioseq-set are refused.
+fn check_object_queries(queries: &Queries) -> Result<()> {
+    check_queries(queries)?;
+    if matches!(queries, Queries::SeqLocList(_)) {
+        return Err(refused(
+            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
+        ));
+    }
+    if set_titles(queries) {
+        return Err(refused("a title on the Bioseq-set of the queries"));
+    }
+    Ok(())
 }
 
 /// The Bioseq of a query of the document: every query is one (`Document::object` refuses
@@ -353,8 +370,16 @@ pub(super) struct OpenArgs<'a> {
     pub(super) side_file_sink: Option<crate::report::blast_xml2::SideFileSink>,
 }
 
-/// Per-object inputs when formatting an object into an already-open `Document`.
+/// Per-object inputs when formatting an object into an already-open `Document`: the run's, and
+/// the object's queries, service and results, with the result sets, Seq-aligns and masks read
+/// from them.
 pub(super) struct ObjectArgs<'a> {
+    pub(super) queries: &'a Queries,
+    pub(super) service: &'a [u8],
+    pub(super) results: &'a Results,
+    pub(super) sets: &'a [Range<usize>],
+    pub(super) alignments: &'a [V<'a>],
+    pub(super) masks: &'a [Vec<MaskRange<'a>>],
     pub(super) settings: &'a ApplicationSettings,
     pub(super) options: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
@@ -449,19 +474,11 @@ impl Document {
         // Validate object 1 queries before `PrintProlog` so unsupported query forms (`SeqLocList`,
         // Bioseq-set title) do not leave a partial prolog on stdout.
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
-        check_queries(args.queries)?;
-        if matches!(args.queries, Queries::SeqLocList(_)) {
-            return Err(refused(
-                "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
-            ));
-        }
-        if set_titles(args.queries) {
-            return Err(refused("a title on the Bioseq-set of the queries"));
-        }
+        check_object_queries(args.queries)?;
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
         // are checked after `PrintProlog` (D14).
         if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
-            return Err(Refusal::Prefetch.into());
+            return Err(Refusal::Prefetch(args.choice.number).into());
         }
         let ptype = program_type(program);
         let nucleotide = ptype.blastn;
@@ -595,38 +612,34 @@ impl Document {
     pub(super) fn object(
         &mut self,
         args: &ObjectArgs<'_>,
-        request: &Request,
-        results: &Results,
-        sets: &[Range<usize>],
-        alignments: &[V<'_>],
-        masks: &[Vec<MaskRange<'_>>],
         output: &mut Output<'_>,
         diag: &mut Diag,
     ) -> Result<()> {
-        check_queries(&request.queries)?;
-        if matches!(request.queries, Queries::SeqLocList(_)) {
-            return Err(refused(
-                "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
-            ));
-        }
-        if set_titles(&request.queries) {
-            return Err(refused("a title on the Bioseq-set of the queries"));
-        }
+        let &ObjectArgs {
+            queries: request_queries,
+            service,
+            results,
+            sets,
+            alignments,
+            masks,
+            ..
+        } = args;
+        check_object_queries(request_queries)?;
         // RPS-BLAST search statistics can set `matrix_name` for this and later objects.
-        if let Some(matrix) = results.search_stats(&request.service).matrix {
+        if let Some(matrix) = results.search_stats(service).matrix {
             self.head.update_matrix(&matrix);
         }
 
         // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`).
         let prefetch_limit = prefetch_seqs_limit()?;
         if prefetch_limit == Some(i32::MAX) {
-            return Err(Refusal::Prefetch.into());
+            return Err(Refusal::Prefetch(self.head.choice.number).into());
         }
 
         // XML2/JSON objects 2..N add each object's query scope via `CScope::AddScope` at priority
         // 9 before `PrintOneResultSet` (`blast_formatter.cpp:486`, `scope_impl.cpp:206-216`).
         if self.obj1_queries.is_some() {
-            record_added_queries(&mut self.added_query_counts, &request.queries);
+            record_added_queries(&mut self.added_query_counts, request_queries);
         }
         let obj1_bioseqs: Vec<Bioseq<'_>> = self
             .obj1_queries
@@ -634,8 +647,7 @@ impl Document {
             .map(Queries::bioseqs)
             .unwrap_or_default();
         let is_xml2 = self.writer.is_xml2();
-        let queries: Vec<QueryEntry<'_>> = request
-            .queries
+        let queries: Vec<QueryEntry<'_>> = request_queries
             .bioseqs()
             .into_iter()
             .map(|bioseq| {
@@ -690,7 +702,6 @@ impl Document {
                 &inputs,
                 &scope,
                 Some(&mut made),
-                STRUCTURED_FORMATS,
             )?;
         let prefetched_subjects = subjects.sources.len();
 
@@ -815,7 +826,7 @@ impl Document {
 
         // Object-level statistics (D4 + R1: Ancillary::of_archive with psi_slots_read = false).
         let psi_task = self.head.program == EProgram::PsiBlast;
-        let search_stats = results.search_stats(&request.service);
+        let search_stats = results.search_stats(service);
         let ka = results.karlin_blocks();
         let ancillary = Ancillary::of_archive(
             ka.ungapped,
@@ -827,7 +838,7 @@ impl Document {
         let obj_stats = XmlStats::of_archive(&ancillary, search_stats.length_adjustment);
 
         let codes = report_genetic_codes(inputs.options, is_xml2);
-        let mut letters = LetterCache::default();
+        let mut letters = LetterCache::new(inputs.formats());
         let mut map_bufs = MapBuffers::default();
         let mut tax_printer = taxdb_notes.printer();
         let holds_back = self.writer.holds_back();
@@ -1622,7 +1633,9 @@ fn group_hsp<'r>(
     if translated {
         // A translated HSP whose rows translate (a code for each translated row): its frames,
         // positions and counts are those of the translated programs' reports (PR 5c).
-        return Err(refused("a translated (Std-seg) Seq-align whose rows translate"));
+        return Err(refused(
+            "a translated (Std-seg) Seq-align whose rows translate",
+        ));
     }
     Ok(hsp)
 }

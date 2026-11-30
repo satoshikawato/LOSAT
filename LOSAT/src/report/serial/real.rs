@@ -646,6 +646,15 @@ impl JsonDoubleError {
             JsonDoubleError::Infinite => "invalid double: infinite",
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:211-217
+    /// The line of `WriteDouble2`'s `ThrowError` (`__LINE__`): 213 for NaN, 216 for an infinity.
+    pub fn throw_line(self) -> u32 {
+        match self {
+            JsonDoubleError::NotANumber => 213,
+            JsonDoubleError::Infinite => 216,
+        }
+    }
 }
 
 /// `CObjectOStreamJson::WriteDouble` of `data` (outfmt 12, 13, 15): `DoubleToStringPosix` of `data`

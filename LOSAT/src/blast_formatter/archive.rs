@@ -655,6 +655,12 @@ impl<'r, 'o> Run<'r, 'o> {
         let alignments = search.results.alignments();
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
+            queries: &request.queries,
+            service: &request.service,
+            results: &search.results,
+            sets: &sets,
+            alignments: &alignments,
+            masks: &masks,
             settings: self.settings,
             options: search_options,
             database,
@@ -662,16 +668,7 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
         };
-        document.object(
-            &args,
-            request,
-            &search.results,
-            &sets,
-            &alignments,
-            &masks,
-            &mut self.output,
-            diag,
-        )
+        document.object(&args, &mut self.output, diag)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1733-1737
@@ -752,7 +749,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// variable, and write the Seq-annot of each query that has alignments
     /// (`x_PrintStructuredReport`, `Output::write_annot`) or the tabular report of the object
     /// (`tabular::print_object`).
-    fn print(&mut self, mut search: Search, diag: &mut Diag) -> anyhow::Result<()> {
+    fn print(&mut self, search: Search, diag: &mut Diag) -> anyhow::Result<()> {
         self.output.open(&self.options.out, diag.is_cerr())?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
@@ -856,23 +853,33 @@ impl<'r, 'o> Run<'r, 'o> {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
-        let structured = super::structured::is_structured(formatting.choice.number);
+        // `BlastFormatter_PreFetchSequenceData`: a value of `PRE_FETCH_SEQS_LIMIT` that is no
+        // integer stops NCBI here (the search programs' one reader of the variable, decision
+        // F3-6 (4)); NCBI's formats 8, 9 and 12 fetch nothing for any other value but `INT_MAX`
+        // (`s_IsPrefetchFormat`, cited at `common::database::prefetch_reads_seq_aligns`), with
+        // which NCBI loads each subject through its data loaders: refused (decision C3-1). Their
+        // `PrintProlog` writes nothing; the tabular driver reads the variable after its prolog.
         let tabular = TabularSpec::of_formatter(&formatting.choice).is_some();
+        // The pairwise report and the structured document read the variable themselves
+        // (`pairwise::print_object`, `structured::Document::open` and `object`): a value that is
+        // no integer ends them after their prolog.
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
+        let structured = super::structured::is_structured(formatting.choice.number);
         if !structured && !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
-            return Err(Refusal::Prefetch.into());
+            return Err(Refusal::Prefetch(formatting.choice.number).into());
         }
         let iteration = Self::iteration(self.psi_step, search_options.program);
         if structured {
-            let subjects = if database.is_none() {
-                Some(std::mem::replace(
-                    &mut search.request.subject,
-                    Subject::Database(Vec::new()),
-                ))
-            } else {
-                None
-            };
+            // The document keeps the queries and the `-subject` Bioseqs of object 1 for the
+            // objects after it.
+            let Request {
+                queries,
+                subject,
+                service,
+                ..
+            } = search.request;
+            let subjects = database.is_none().then_some(subject);
             let out_path = Path::new(&self.options.out);
             let open_args = super::structured::OpenArgs {
                 options: search_options,
@@ -881,7 +888,7 @@ impl<'r, 'o> Run<'r, 'o> {
                     .as_ref()
                     .expect("the options of the first search object"),
                 choice: &formatting.choice,
-                queries: &search.request.queries,
+                queries: &queries,
                 hitlist: self.hitlist as u32,
                 believe: self.options.parse_deflines,
                 out_path,
@@ -892,6 +899,12 @@ impl<'r, 'o> Run<'r, 'o> {
             let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
             let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
+                queries: &queries,
+                service: &service,
+                results: &search.results,
+                sets: &sets,
+                alignments: &alignments,
+                masks: &masks,
                 settings: self.settings,
                 options: search_options,
                 database: database.map(|d| &d.db),
@@ -899,17 +912,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
-            let outcome = doc.object(
-                &obj_args,
-                &search.request,
-                &search.results,
-                &sets,
-                &alignments,
-                &masks,
-                &mut self.output,
-                diag,
-            );
-            doc.remember_obj1_queries(search.request.queries);
+            let outcome = doc.object(&obj_args, &mut self.output, diag);
+            doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;
         }

@@ -114,6 +114,14 @@ pub(super) struct ObjectInputs<'a> {
     pub(super) subject_index: &'a std::cell::Cell<u32>,
 }
 
+impl ObjectInputs<'_> {
+    /// The name of the run's formats in the refusals of the readers that the tabular, pairwise
+    /// and structured reports share (`refusals::formats_of` of the run's output format).
+    pub(super) fn formats(&self) -> &'static str {
+        super::refusals::formats_of(self.choice.number)
+    }
+}
+
 /// The refusal of a form that the tabular formats do not write yet.
 fn refused(what: &str) -> anyhow::Error {
     refused_in(super::refusals::TABULAR_FORMATS, what)
@@ -509,7 +517,8 @@ impl<'db> Subjects<'db> {
         let source = match scope.queries_holding(id).as_slice() {
             [query] => SubjectSource::Query(*query),
             [_, _, ..] => {
-                return Err(refused(
+                return Err(refused_in(
+                    inputs.formats(),
                     "a subject id that names several query Bioseqs of the request",
                 ))
             }
@@ -517,7 +526,8 @@ impl<'db> Subjects<'db> {
                 None => match scope.subjects_holding(id).as_slice() {
                     [at] => SubjectSource::Bioseq(*at),
                     _ => {
-                        return Err(refused(
+                        return Err(refused_in(
+                            inputs.formats(),
                             "a subject id that names no -subject Bioseq of the request, or \
                              several",
                         ))
@@ -525,21 +535,15 @@ impl<'db> Subjects<'db> {
                 },
                 Some((name, db)) => {
                     let (lookup, headers, walk) = self.readers(db)?;
-                    let source = database_sequence(
-                        name,
-                        db,
-                        lookup,
-                        headers,
-                        id,
-                        super::refusals::TABULAR_FORMATS,
-                    )?;
+                    let source =
+                        database_sequence(name, db, lookup, headers, id, inputs.formats())?;
                     if let SubjectSource::Database {
                         header: ReportedHeader::Parsed(subject),
                         ..
                     } = &source
                     {
                         if !matches!(walk.load(subject), HitLoad::Loaded) {
-                            return Err(refused(SCOPE_ELSEWHERE));
+                            return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
                         }
                     }
                     source
@@ -591,7 +595,7 @@ impl<'db> Subjects<'db> {
             return Ok(());
         };
         let (_, _, walk) = self.readers(db)?;
-        load_located(walk, query, super::refusals::TABULAR_FORMATS)
+        load_located(walk, query, inputs.formats())
     }
 }
 
@@ -792,7 +796,9 @@ impl BioseqRecords {
         database: bool,
         taxonomy: bool,
         sets_taxon: bool,
+        formats: &'static str,
     ) -> Result<Self> {
+        let refused = |what: &str| refused_in(formats, what);
         let mut records = BioseqRecords {
             ids: Vec::new(),
             lengths: Vec::new(),
@@ -1272,6 +1278,7 @@ pub(super) fn print_object(
         inputs.database.is_some(),
         spec.needs().taxonomy,
         query_sets_taxon(&request.queries),
+        inputs.formats(),
     )?;
     let db = inputs.database.map(|(_, db)| db);
     let entries = subject_entries(db, &spec, &subjects.sources, &records, &printed)?;
@@ -1342,7 +1349,7 @@ pub(super) fn print_object(
     sink.post(&load_texts);
     let iteration = round?;
 
-    let mut letters = LetterCache::default();
+    let mut letters = LetterCache::new(inputs.formats());
     let mut buffers = RowBuffers::default();
     let last = plans.len().saturating_sub(1);
     for (q, plan) in plans.iter().enumerate() {
@@ -1786,7 +1793,7 @@ fn post_row_texts(
 /// `Ok(false)` where one of NCBI's exceptions ends them (the prefetch's warning); a stop that
 /// NCBI has no result for, and a form that LOSAT does not read as NCBI, is refused (in the formats
 /// of the run, `format`).
-pub(super) fn prefetch_reads(
+fn prefetch_reads(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
     format: &'static str,
@@ -2384,8 +2391,7 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 /// NCBI posts its warning and loads nothing (`Ok(false)`; the rows load their subjects).
 /// Otherwise the subjects of the Seq-aligns are indexed in their order (an unheld id has none)
 /// and, where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the
-/// formats `formats`.
-#[allow(clippy::too_many_arguments)]
+/// run's formats (`ObjectInputs::formats`).
 pub(super) fn prefetch_object<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
@@ -2393,8 +2399,8 @@ pub(super) fn prefetch_object<'db, 'r>(
     inputs: &ObjectInputs<'db>,
     scope: &ScopeBioseqs<'_, 'r>,
     made: Option<&mut MadeMaps>,
-    formats: &'static str,
 ) -> Result<bool> {
+    let formats = inputs.formats();
     if !prefetch_reads(sets, alignments, formats)? {
         return Ok(false);
     }
@@ -2416,7 +2422,7 @@ pub(super) fn prefetch_object<'db, 'r>(
         }
     }
     if let Some(made) = made {
-        prefetch_maps(sets, alignments, subjects, inputs, scope, made, formats)?;
+        prefetch_maps(sets, alignments, subjects, inputs, scope, made)?;
     }
     Ok(true)
 }
@@ -2460,18 +2466,18 @@ fn prefetch_flipped(align: &ReadAlign<'_>, formats: &'static str) -> Result<bool
 /// interval of a Seq-align id that no Bioseq of an object without a database holds
 /// (`ScopeBioseqs::holds_none`) ends the iteration there (`CSeqMap_CI` throws `Cannot resolve`,
 /// seq_map_ci.cpp:398-404). Where one is, ranges that NCBI does not read as these intervals, and
-/// Seq-ids that NCBI orders by their addresses, are refused, as a form that the formats
-/// `formats` do not write.
+/// Seq-ids that NCBI orders by their addresses, are refused, as a form that the run's formats
+/// (`ObjectInputs::formats`) do not write.
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:390-405
-pub(super) fn prefetch_maps<'db, 'r>(
+fn prefetch_maps<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
     subjects: &mut Subjects<'db>,
     inputs: &ObjectInputs<'db>,
     scope: &ScopeBioseqs<'_, 'r>,
     made: &mut MadeMaps,
-    formats: &'static str,
 ) -> Result<()> {
+    let formats = inputs.formats();
     let declares_huge = |bioseq: Bioseq<'_>| bioseq.length() == Some(i64::from(u32::MAX));
     if !scope
         .queries
@@ -2700,17 +2706,21 @@ pub(super) fn read_bioseq_map<'r>(
     bioseq: Bioseq<'r>,
     what: &str,
 ) -> std::result::Result<SeqMap<'r>, LetterEnd> {
+    // (The pairwise report's read: its refusals name the pairwise formats.)
+    let formats = super::refusals::PAIRWISE_FORMATS;
     if bioseq.length() == Some(i64::from(u32::MAX)) {
-        return Err(LetterEnd::Refusal(refused(&format!(
-            "{what} declaring 4294967295 letters"
-        ))));
+        return Err(LetterEnd::Refusal(refused_in(
+            formats,
+            &format!("{what} declaring 4294967295 letters"),
+        )));
     }
-    let map = SeqMap::of(bioseq).map_err(|error| letter_end(error, what))?;
-    let length = map.length().map_err(|error| letter_end(error, what))?;
+    let end = |error| letter_end_in(formats, error, what);
+    let map = SeqMap::of(bioseq).map_err(end)?;
+    let length = map.length().map_err(end)?;
     if length > 0 {
         RowVector::new(&map, true)
             .read(0, length - 1)
-            .map_err(|error| letter_end(error, what))?;
+            .map_err(end)?;
     }
     Ok(map)
 }
@@ -2732,8 +2742,9 @@ pub(super) fn read_bioseq(
 /// those of its ranges, `SeqMap::letters`), a database protein's letters whole, and of a database
 /// nucleotide only the row's range (with the ambiguity runs of the current one), so that the
 /// object keeps no more than one sequence of each kind.
-#[derive(Default)]
 pub(super) struct LetterCache<'r> {
+    /// The name of the run's formats in a refusal (`ObjectInputs::formats`).
+    formats: &'static str,
     maps: BioseqMaps<'r>,
     /// The letters of the current query given as a location (its index), its database
     /// sequence's whole.
@@ -2746,6 +2757,18 @@ pub(super) struct LetterCache<'r> {
 }
 
 impl<'r> LetterCache<'r> {
+    /// The cache of a report of the formats `formats` (`ObjectInputs::formats`).
+    pub(super) fn new(formats: &'static str) -> Self {
+        LetterCache {
+            formats,
+            maps: BioseqMaps::default(),
+            located: None,
+            protein: None,
+            ambiguity: None,
+            range: (Vec::new(), 0),
+        }
+    }
+
     /// The letters of the row whose plan is `plan` (`RowLetters`), of the query `q_idx` and the
     /// subject `source`; none where the row reads none.
     fn row<'c>(
@@ -2799,7 +2822,7 @@ impl<'r> LetterCache<'r> {
         }
         read.map_err(|end| {
             let (error, key) = *end;
-            letter_end(error, key.what())
+            letter_end_in(self.formats, error, key.what())
         })
     }
 

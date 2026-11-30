@@ -647,7 +647,7 @@ fn json_double_posts(
     let mut exception = crate::ncbi_exception::NcbiException::new(
         crate::ncbi_exception::ThrowSite {
             file: "src/serial/objostrjson.cpp",
-            line: 216,
+            line: double_err.throw_line(),
             kind: "CSerialException::eInvalidData",
             function: Some("ncbi::CObjectOStreamJson::WriteDouble2"),
         },

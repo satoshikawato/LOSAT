@@ -26,9 +26,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    formatter_matrix, prefetch_object, prefetches, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
-    BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
-    SubjectSource, Subjects,
+    formatter_matrix, prefetch_object, prefetches, query_sets_taxon, read_bioseq, read_bioseq_map,
+    set_titles, BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
+    ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -203,7 +203,7 @@ pub(super) fn print_object(
     // a value that is no integer ends the run after the prolog.
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
     if matches!(prefetch_limit, Ok(Some(i32::MAX))) {
-        return Err(Refusal::Prefetch.into());
+        return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
     let queries: Vec<QueryEntry<'_>> = request
@@ -226,16 +226,8 @@ pub(super) fn print_object(
     let prefetches = prefetch_limit
         .as_ref()
         .is_ok_and(|limit| prefetches(*limit, sets));
-    let prefetched = prefetches
-        && prefetch_object(
-            sets,
-            alignments,
-            &mut subjects,
-            inputs,
-            &scope,
-            None,
-            PAIRWISE_FORMATS,
-        )?;
+    let prefetched =
+        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
     let prefetched_subjects = subjects.sources.len();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
@@ -315,6 +307,7 @@ pub(super) fn print_object(
         inputs.database.is_some(),
         false,
         query_sets_taxon(&request.queries),
+        inputs.formats(),
     )?;
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
@@ -397,7 +390,7 @@ pub(super) fn print_object(
     // conditions before writing the object's first byte, without holding all queries' row strings
     // or `PairwiseHit`s simultaneously (NCBI formats one query at a time in `PrintOneResultSet`).
     let query_masks = query_masks(&queries, sets, pairwise.masks, &planned)?;
-    let mut letters = LetterCache::default();
+    let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = GeneticCodes::new(1, 0);
     validate_object_hits(

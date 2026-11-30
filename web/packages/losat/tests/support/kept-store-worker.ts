@@ -33,7 +33,10 @@ parentPort!.on('message', (ask: Ask) => {
   const reads: Array<[number, number]> = [];
   waits = [];
   try {
-    const bytes = store.read(ask.file, ask.size, ask.start, ask.end, (start, end) => {
+    // The bytes as the store puts them, in the file's order (`next`: where the next part must begin).
+    const bytes = new Uint8Array(ask.end - ask.start);
+    let next = 0;
+    store.read(ask.file, ask.size, ask.start, ask.end, (start, end) => {
       reads.push([start, end]);
       if (ask.hold === true) {
         Atomics.store(words, 0, 1);
@@ -42,8 +45,12 @@ parentPort!.on('message', (ask: Ask) => {
       }
       if (ask.fail === true) throw new Error('the file changed');
       return Uint8Array.from({ length: end - start }, (_, k) => byteAt(ask.file, start + k));
+    }, (part, at) => {
+      if (at !== next) throw new Error(`a part at ${at}, not ${next}`);
+      bytes.set(part, at);
+      next = at + part.length;
     });
-    const right = bytes.length === ask.end - ask.start && bytes.every((byte, k) => byte === byteAt(ask.file, ask.start + k));
+    const right = next === bytes.length && bytes.every((byte, k) => byte === byteAt(ask.file, ask.start + k));
     parentPort!.postMessage({ reads, right, waits });
   } catch (error) {
     parentPort!.postMessage({ reads, error: String(error), waits });

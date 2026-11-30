@@ -5,18 +5,31 @@
 // other is reading or for the lock. The store's reads through the run's directory are tested in run-directory.test.ts.
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES, KeptStore, STORE_BYTES, WAIT_SLICE_MS } from '../src/infra/reactor/kept-store.ts';
+import { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES, KeptStore, STORE_BYTES, WAIT_SLICE_MS, type PieceRead } from '../src/infra/reactor/kept-store.ts';
 
 /** The byte of the file `file` at `at` (any position: the bytes of a file never repeat in a short span). */
 const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at / 251)) % 256;
 const bytesOf = (file: number, start: number, end: number) => Uint8Array.from({ length: end - start }, (_, k) => byteAt(file, start + k));
+
+/** The bytes of a read of `store`, as its puts give them: in the file's order, each byte once. */
+function readOf(store: KeptStore, file: number, size: number, start: number, end: number, read: PieceRead): Uint8Array {
+  const out = new Uint8Array(end - start);
+  let next = 0;
+  store.read(file, size, start, end, read, (bytes, at) => {
+    expect(at).toBe(next);
+    out.set(bytes, at);
+    next = at + bytes.length;
+  });
+  expect(next).toBe(end - start);
+  return out;
+}
 
 /** A store of its own (the serial instance's) and its reads, each checked against the file's bytes; the reads of the "Blobs". */
 function storeOf(buffer: ArrayBuffer | SharedArrayBuffer = new ArrayBuffer(STORE_BYTES)) {
   const store = new KeptStore(buffer);
   const reads: Array<[number, number, number]> = [];
   const get = (file: number, size: number, start: number, end: number) => {
-    const bytes = store.read(file, size, start, end, (at, stop) => {
+    const bytes = readOf(store, file, size, start, end, (at, stop) => {
       reads.push([file, at, stop]);
       return bytesOf(file, at, stop);
     });
@@ -91,13 +104,13 @@ describe("the kept bytes of a run's files", () => {
     const inner: Array<[number, number, number]> = [];
     // A read of KEEP_BYTES elsewhere takes all the room, and while it is filled, reads of other files find none: also one
     // at a file's start, which would read ahead (R0 of WW4m read 64 KiB there, and kept none of it).
-    const bytes = store.read(0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
+    const bytes = readOf(store, 0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
       for (const [file, start, end] of [
         [1, 5, 10],
         [1, 5, 10],
         [2, 0, 10],
       ] as const) {
-        const got = store.read(file, 1_000_000, start, end, (from, until) => {
+        const got = readOf(store, file, 1_000_000, start, end, (from, until) => {
           inner.push([file, from, until]);
           return bytesOf(file, from, until);
         });
@@ -133,11 +146,19 @@ describe("the kept bytes of a run's files", () => {
 
   it('frees the piece of a fill that fails, also one that gave fewer bytes than it asked for, and keeps the next read', () => {
     const { store, reads, get } = storeOf();
-    expect(() => store.read(0, 1000, 0, 10, () => bytesOf(0, 0, 999))).toThrow(/a read of 1000 bytes of a file gave 999/);
+    const put = () => expect.unreachable('a failed read puts no bytes');
+    expect(() => store.read(0, 1000, 0, 10, () => bytesOf(0, 0, 999), put)).toThrow(/a read of 1000 bytes of a file gave 999/);
     expect(() =>
-      store.read(0, 1000, 0, 10, () => {
-        throw new Error('the file changed');
-      }),
+      store.read(
+        0,
+        1000,
+        0,
+        10,
+        () => {
+          throw new Error('the file changed');
+        },
+        put,
+      ),
     ).toThrow(/the file changed/);
     expect(store.keptBytes).toBe(0);
     get(0, 1000, 0, 10);
@@ -148,7 +169,7 @@ describe("the kept bytes of a run's files", () => {
 
   it('gives the bytes of a read whose file the run forgets while it fills its piece, and keeps none of them', () => {
     const { store, reads, get } = storeOf();
-    const bytes = store.read(0, 1_000_000, 0, 1000, (at, stop) => {
+    const bytes = readOf(store, 0, 1_000_000, 0, 1000, (at, stop) => {
       store.forget(0);
       return bytesOf(0, at, stop);
     });

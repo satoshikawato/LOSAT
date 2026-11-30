@@ -58,7 +58,7 @@
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
 import type { DirectoryFile } from '../../domain/run-files.js';
-import { KeptStore, STORE_BYTES, type PieceRead } from './kept-store.js';
+import { KeptStore, STORE_BYTES, type PiecePut, type PieceRead } from './kept-store.js';
 
 export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
 
@@ -89,6 +89,8 @@ export const CHUNK_BYTES = 1024 * 1024;
 const MIN_CHUNK_BYTES = 4096;
 /** Linux's limit on a single path component's UTF-8 byte length (NAME_MAX = 255). */
 const NAME_MAX = 255;
+/** Puts a read's bytes into `array` from `offset` (`readBase`, `readNode`). */
+const into = (array: Uint8Array, offset = 0): PiecePut => (bytes, at) => array.set(bytes, offset + at);
 /** Shared UTF-8 encoder for path-component length checks, preopen names, and directory listings. */
 const UTF8_ENCODER = new TextEncoder();
 
@@ -472,13 +474,13 @@ export class RunDirectory {
       }
       const piece = new Uint8Array(length);
       const fromBase = Math.min(length, Math.max(0, node.baseSize - start));
-      if (fromBase > 0) piece.set(this.readBase(node, start, start + fromBase));
+      if (fromBase > 0) this.readBase(node, start, start + fromBase, into(piece));
       yield piece;
     }
   }
 
   /**
-   * The user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob, the caller's own. The bytes that the run's reads
+   * Puts the user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob with `put`. The bytes that the run's reads
    * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: at
    * most KEEP_BYTES in blocks, in KEEP_PIECES pieces, those used longest ago going first), as an OS keeps them in its
    * cache: a read of bytes that are kept, by any thread of the run, takes them from there, also when they lie in several
@@ -490,13 +492,13 @@ export class RunDirectory {
    * Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`), and a cut file
    * reads none of them past its size.
    */
-  private readBase(node: FileNode, start: number, end: number): Uint8Array {
+  private readBase(node: FileNode, start: number, end: number, put: PiecePut): void {
     const read = this.read;
     if (read === undefined) throw new Error('this thread cannot read a file synchronously');
     if (this.store === undefined) throw new Error("this thread has the run's files without the run's store");
     const blob = node.base!;
     const fromBlob: PieceRead = (at, stop) => read(blob, at, stop);
-    return this.store.read(node.id, node.baseSize, start, end, fromBlob);
+    this.store.read(node.id, node.baseSize, start, end, fromBlob, put);
   }
 
   /** `node`'s kept bytes go (a file that the run removed and that no descriptor has open). */
@@ -504,10 +506,16 @@ export class RunDirectory {
     this.store?.forget(node.id);
   }
 
-  /** `length` bytes of `node` from `start` (within its size): its chunks, the user's bytes below them, zeros in a hole. */
-  private readNode(node: FileNode, start: number, length: number): Uint8Array {
+  /**
+   * Puts `length` bytes of `node` from `start` (within its size) with `put`: its chunks, the user's bytes below them, zeros
+   * in a hole. A file that the run did not write puts the user's bytes straight from where they are (`readBase`).
+   */
+  private readNode(node: FileNode, start: number, length: number, put: PiecePut): void {
     const end = start + length;
-    if (node.chunks.size === 0 && end <= node.baseSize) return this.readBase(node, start, end);
+    if (node.chunks.size === 0 && end <= node.baseSize) {
+      this.readBase(node, start, end, put);
+      return;
+    }
     const out = new Uint8Array(length);
     let at = start;
     while (at < end) {
@@ -525,10 +533,10 @@ export class RunDirectory {
       let runEnd = Math.min(end, chunkStart + CHUNK_BYTES);
       while (runEnd < end && !node.chunks.has(runEnd / CHUNK_BYTES)) runEnd = Math.min(end, runEnd + CHUNK_BYTES);
       const baseEnd = Math.min(runEnd, node.baseSize);
-      if (baseEnd > at) out.set(this.readBase(node, at, baseEnd), at - start);
+      if (baseEnd > at) this.readBase(node, at, baseEnd, into(out, at - start));
       at = runEnd;
     }
-    return out;
+    put(out, 0);
   }
 
   /** The chunk `index` of `node` with room for its first `needed` bytes: made from the user's bytes of its range, or grown. */
@@ -539,7 +547,7 @@ export class RunDirectory {
       const chunkStart = index * CHUNK_BYTES;
       const fromBase = Math.max(0, Math.min(node.baseSize, chunkStart + CHUNK_BYTES) - chunkStart);
       const chunk = new Uint8Array(room(Math.max(needed, fromBase)));
-      if (fromBase > 0) chunk.set(this.readBase(node, chunkStart, chunkStart + fromBase));
+      if (fromBase > 0) this.readBase(node, chunkStart, chunkStart + fromBase, into(chunk));
       node.chunks.set(index, chunk);
       return chunk;
     }
@@ -679,7 +687,10 @@ export class RunDirectory {
       out.setBigUint64(32, BigInt(node.kind === 'file' ? node.size : 0), true);
       for (const at of [40, 48, 56]) out.setBigUint64(at, node.mtime, true);
     };
-    /** Reads up to the length of the vectors of `iovs` from `node` at `offset` into them; returns the count. */
+    /**
+     * Reads up to the length of the vectors of `iovs` from `node` at `offset` into them; returns the count. The bytes go
+     * straight into the vectors, in order (a vector may take a part of what `readNode` puts, or several parts).
+     */
     const readInto = (node: FileNode, iovs: number, count: number, offset: bigint): number => {
       const size = BigInt(node.size);
       if (offset >= size) return 0;
@@ -688,15 +699,24 @@ export class RunDirectory {
       for (let i = 0; i < count; i++) wanted += vectors.getUint32(8 * i + 4, true);
       const length = Math.min(wanted, Number(size - offset), READ_LIMIT);
       if (length === 0) return 0;
-      const data = this.readNode(node, Number(offset), length);
-      let done = 0;
-      for (let i = 0; i < count && done < data.length; i++) {
-        const pointer = vectors.getUint32(8 * i, true);
-        const part = Math.min(vectors.getUint32(8 * i + 4, true), data.length - done);
-        bytes(pointer, part).set(data.subarray(done, done + part));
-        done += part;
-      }
-      return done;
+      // The vector that takes the read's byte `vectorAt` on, as the parts come.
+      let vector = 0;
+      let vectorAt = 0;
+      this.readNode(node, Number(offset), length, (data, at) => {
+        for (let done = 0; done < data.length; ) {
+          let vectorLength = vectors.getUint32(8 * vector + 4, true);
+          while (at + done >= vectorAt + vectorLength) {
+            vectorAt += vectorLength;
+            vector++;
+            vectorLength = vectors.getUint32(8 * vector + 4, true);
+          }
+          const within = at + done - vectorAt;
+          const part = Math.min(vectorLength - within, data.length - done);
+          bytes(vectors.getUint32(8 * vector, true) + within, part).set(data.subarray(done, done + part));
+          done += part;
+        }
+      });
+      return length;
     };
     /** Writes the vectors of `iovs` into `node` from `offset`; returns the count, or an errno past the largest file. */
     const writeFrom = (node: FileNode, iovs: number, count: number, offset: number): { readonly count: number } | { readonly errno: number } => {

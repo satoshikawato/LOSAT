@@ -109,6 +109,11 @@ export const STORE_BYTES = BLOCKS_AT + BLOCKS * BLOCK_BYTES;
 
 /** Reads the bytes `start` to `end` of the file from its Blob. */
 export type PieceRead = (start: number, end: number) => Uint8Array;
+/**
+ * Takes bytes of a read (`KeptStore.read`), in the order of the file: `bytes` are the file's from the read's byte `at` on,
+ * a view of the store's blocks or of the Blob's bytes that it copies before it returns (the guest's vectors, an array).
+ */
+export type PiecePut = (bytes: Uint8Array, at: number) => void;
 
 /** The kept bytes of the user's files of a run, in its buffer of STORE_BYTES, which the run's threads share (above). */
 export class KeptStore {
@@ -158,9 +163,11 @@ export class KeptStore {
   }
 
   /**
-   * The bytes `start` to `end` (within `size`) of the file `file`, the caller's own. Bytes that a read of
-   * the run took from the file are taken from the pieces that keep them, also when they lie in several. Where they are not
-   * all kept, the rest is read with `read`, and as an OS reads ahead: a read that goes on from kept bytes (its first bytes
+   * Puts the bytes `start` to `end` (within `size`) of the file `file` with `put`, each byte once: those that the pieces
+   * keep straight from their blocks (under the lock), the others from the bytes of the read of the Blob, which it also
+   * copies once into the piece that keeps them; no other copy is made. Bytes that a read of the run took from the file
+   * are taken from the pieces that keep them, also when they lie in several. Where they are not all kept, the rest is
+   * read with `read`, and as an OS reads ahead: a read that goes on from kept bytes (its first bytes
    * are kept, or it begins where kept bytes end, whichever thread read them) or begins at the file's start goes on in
    * order, and takes, beyond its own bytes, twice what the read of the piece it goes on from took (FIRST_AHEAD_BYTES
    * after a piece of no more than its own bytes, at most AHEAD_BYTES). Each place of a file thus has its read-ahead,
@@ -169,9 +176,8 @@ export class KeptStore {
    * sequences that it found) read no more than they ask for; a read that goes on from there reads ahead from
    * FIRST_AHEAD_BYTES. What a read took is kept (unless it is more than KEEP_BYTES), the pieces used longest ago going.
    */
-  read(file: number, size: number, start: number, end: number, read: PieceRead): Uint8Array {
-    if (end <= start) return new Uint8Array(0);
-    let out: Uint8Array | undefined;
+  read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
+    if (end <= start) return;
     let at = start;
     // How many bytes the read of the piece that this read goes on from took ahead: the last piece that holds some of its
     // bytes, or one that ends where it begins.
@@ -199,8 +205,7 @@ export class KeptStore {
           this.floats[f + USED] = use;
           fromAhead = this.ints[i + AHEAD]!;
           const until = Math.min(end, this.floats[f + START]! + this.floats[f + LENGTH]!);
-          out ??= new Uint8Array(end - start);
-          this.copyOut(piece, at, until, out, at - start);
+          this.copyOut(piece, at, until, put, at - start);
           at = until;
         }
         if (waitOn < 0 && at < end) {
@@ -225,7 +230,7 @@ export class KeptStore {
         this.wait(waitOn, waitSeq);
         continue;
       }
-      if (at >= end) return out!;
+      if (at >= end) return;
       let data: Uint8Array | undefined;
       try {
         const got = read(at, stop);
@@ -235,9 +240,8 @@ export class KeptStore {
         // However the read ended: the bytes go into the piece, or the piece is freed, and its waiters look again.
         if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       }
-      if (out === undefined) return data.subarray(0, end - at);
-      out.set(data.subarray(0, end - at), at - start);
-      return out;
+      put(data.subarray(0, end - at), at - start);
+      return;
     }
   }
 
@@ -395,9 +399,9 @@ export class KeptStore {
     Atomics.add(this.ints, i + SEQ, 1);
   }
 
-  /** Under the lock: copies the piece's bytes of the file from `from` to `until` into `into` at `offset`. */
-  private copyOut(piece: number, from: number, until: number, into: Uint8Array, offset: number): void {
-    this.copy(piece, from - this.floats[HEAD_FLOATS + piece * PIECE_FLOATS + START]!, until - from, (blockAt, n, done) => into.set(this.blocks.subarray(blockAt, blockAt + n), offset + done));
+  /** Under the lock: puts the piece's bytes of the file from `from` to `until`, the read's from its byte `at`, with `put`. */
+  private copyOut(piece: number, from: number, until: number, put: PiecePut, at: number): void {
+    this.copy(piece, from - this.floats[HEAD_FLOATS + piece * PIECE_FLOATS + START]!, until - from, (blockAt, n, done) => put(this.blocks.subarray(blockAt, blockAt + n), at + done));
   }
 
   /** Under the lock: copies the bytes of the piece's read into its blocks. */

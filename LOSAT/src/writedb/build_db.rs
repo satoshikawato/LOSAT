@@ -1122,7 +1122,7 @@ impl<'a> BuildDatabase<'a> {
                 }
                 if bioseq.seq_data.is_some() {
                     if !bioseq.title_alternatives.is_empty() {
-                        return Err(title_pick_refusal());
+                        return Err(title_pick_refusal(bioseq.title_pick_order));
                     }
                     let seq_len = bioseq.length as u32;
                     let short = bioseq
@@ -1254,7 +1254,7 @@ impl<'a> BuildDatabase<'a> {
                 let mut other = set.clone();
                 other.deflines[0].title = Some(title.clone());
                 if bad_chars(&other) != bad {
-                    return Err(title_pick_refusal());
+                    return Err(title_pick_refusal(bioseq.title_pick_order));
                 }
             }
         }

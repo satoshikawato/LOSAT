@@ -2246,7 +2246,7 @@ impl Volume {
         ambiguity: &NucleotideAmbiguity,
     ) -> Result<Vec<u8>, SeqDbError> {
         let length = ambiguity.length;
-        if !x_loader_sliced(length, ambiguity.descend) || from >= to {
+        if !x_loader_sliced(length, || ambiguity.descend) || from >= to {
             return self.nucleotide_iupac_range_with(oid, named, from, to, ambiguity);
         }
         x_check_letters(named, from, to, length)?;
@@ -2569,14 +2569,15 @@ const LOADER_SLICE: usize = 65_536;
 /// writes them so). Every reader of the letters that LOSAT's reports show takes the slices from
 /// here (`Volume::loader_iupac_range_with`, `PackedNucleotide::loader`).
 pub fn loader_slices(length: usize, runs: &[AmbiguityRun]) -> Option<Vec<(usize, usize)>> {
-    x_loader_sliced(length, na8_runs_descend(runs)).then(|| x_loader_slices_in(0, length))
+    x_loader_sliced(length, || na8_runs_descend(runs)).then(|| x_loader_slices_in(0, length))
 }
 
 /// Whether the slices of NCBI's data loader of a sequence of `length` bases can give other letters
 /// than the whole sequence's (`loader_slices`), where `descend` tells whether its runs' offsets
-/// decrease (`na8_runs_descend`).
-fn x_loader_sliced(length: usize, descend: bool) -> bool {
-    length > LOADER_SLICE && descend
+/// decrease (`na8_runs_descend`), asked only of a sequence of more than one slice (a shorter one
+/// skips the scan of its runs).
+fn x_loader_sliced(length: usize, descend: impl FnOnce() -> bool) -> bool {
+    length > LOADER_SLICE && descend()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150

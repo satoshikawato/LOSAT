@@ -828,9 +828,9 @@ impl BlastnDatabase {
     /// of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose `m_Ids`
     /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
     /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
-    /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's single call without the stream, the
-    /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
-    /// cut (`shared::XmlCuts::NONE`).
+    /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's
+    /// single call without the stream, the epilogs). The stream never writes outfmt 5
+    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,

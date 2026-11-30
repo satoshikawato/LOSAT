@@ -690,9 +690,10 @@ pub(crate) fn batch_prefetch(
 }
 
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
-/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`; [`loaded_subjects`]
-/// of the batch alone, `format` and `rows`: the first format's), for a later batch's stop and the
-/// walks of the later batches' reports: where each batch's reports are a call of their own
+/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
+/// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's), for a later
+/// batch's stop and the walks of the later batches' reports: where each batch's reports are a
+/// call of their own
 /// ([`BatchBefore`]; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its

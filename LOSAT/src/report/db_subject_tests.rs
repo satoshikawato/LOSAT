@@ -5486,7 +5486,11 @@ fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() 
 // whose lines hold A's id and H, are loaded by the reports of one batch, one by one: A's blob
 // registers H last, so `m_Ids` gives A for H in the next batch. The run's record notes the batch's
 // loads without their order; the batch's walk knows it (`WalkOrder`), and the record takes its
-// last registrant of H. Without the walk, LOSAT does not know it.
+// last registrant of H. Without the walk, LOSAT does not know it. This guards the API that
+// TBLASTX's note now uses after its walk (`note_with` with the walk's `WalkOrder`; dev's TBLASTX
+// noted before its walk and passed none), and passes on dev as well: what fails there is TBLASTX's
+// order of note and walk, which only a run shows (rows `db.hr1.tx.fa.*`), and the next test's
+// eviction rule.
 #[test]
 fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
     let seq = DbSequence::of_unrestricted;

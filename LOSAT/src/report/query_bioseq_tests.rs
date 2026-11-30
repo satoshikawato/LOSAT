@@ -386,21 +386,108 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
 }
 
 #[test]
-fn tblastx_qseq_throws_matches_seqvector_clipping() {
+fn tblastx_rows_throw_matches_seqvector_clipping() {
     // Inside the found query Bioseq (`end <= len`): never throws.
-    assert!(!tblastx_qseq_throws(true, 0, 300, 300));
-    assert!(!tblastx_qseq_throws(false, 0, 300, 300));
+    assert!(!tblastx_rows_throw(true, 0, 300, 300));
+    assert!(!tblastx_rows_throw(false, 0, 300, 300));
     // Plus-strand HSP starting at or past `len` (`s3` shape): empty slice -> no throw.
-    assert!(!tblastx_qseq_throws(true, 300, 450, 300));
-    assert!(!tblastx_qseq_throws(true, 319, 469, 300));
+    assert!(!tblastx_rows_throw(true, 300, 450, 300));
+    assert!(!tblastx_rows_throw(true, 319, 469, 300));
     // Minus-strand HSP past or straddling `len` (`s6` shape): wrapped start -> empty -> no throw.
-    assert!(!tblastx_qseq_throws(false, 330, 480, 300));
-    assert!(!tblastx_qseq_throws(false, 292, 478, 300));
-    assert!(!tblastx_qseq_throws(false, 250, 400, 300));
+    assert!(!tblastx_rows_throw(false, 330, 480, 300));
+    assert!(!tblastx_rows_throw(false, 292, 478, 300));
+    assert!(!tblastx_rows_throw(false, 250, 400, 300));
     // Plus-strand HSP straddling `len`: throws iff `(len - start0) % 3 != 0`.
-    assert!(!tblastx_qseq_throws(true, 249, 399, 300)); // 51 % 3 == 0
-    assert!(tblastx_qseq_throws(true, 250, 400, 300)); // 50 % 3 == 2
-    assert!(tblastx_qseq_throws(true, 251, 401, 300)); // 49 % 3 == 1
+    assert!(!tblastx_rows_throw(true, 249, 399, 300)); // 51 % 3 == 0
+    assert!(tblastx_rows_throw(true, 250, 400, 300)); // 50 % 3 == 2
+    assert!(tblastx_rows_throw(true, 251, 401, 300)); // 49 % 3 == 1
+}
+
+#[test]
+fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    // Nothing found: no HSP throws.
+    let spans = [(0, 7, true, 250, 400), (1, 8, true, 250, 400)];
+    assert_eq!(first_rows_throw(&FoundShown::default(), spans), None);
+    // Own id (`-parse_deflines`): the query of 300 letters found for the sequence 7.
+    let held = [(believed("gb|AAQ00001.1|"), &b"own"[..], 300)];
+    let mut own = FoundShown::default();
+    let note = |seen: &mut FoundShown, reported: &str, ordinal| {
+        let alignment = id(reported);
+        let weak = crate::seqid::relation::ReportedKeys::of(&alignment, None);
+        seen.note(
+            0,
+            ordinal,
+            (&weak, &alignment),
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&held),
+            false,
+        )
+    };
+    assert_eq!(note(&mut own, "gb|AAQ00001.1|", 7), Ok(()));
+    // A plus HSP with 50 letters before the end throws; 51 (a whole codon count), a minus HSP
+    // and an HSP wholly past the end do not; an HSP of another pair is not asked.
+    assert_eq!(first_rows_throw(&own, [(0, 7, true, 249, 399)]), None);
+    assert_eq!(first_rows_throw(&own, [(0, 7, false, 250, 400)]), None);
+    assert_eq!(first_rows_throw(&own, [(0, 7, true, 300, 450)]), None);
+    assert_eq!(first_rows_throw(&own, [(1, 7, true, 250, 400)]), None);
+    assert_eq!(
+        first_rows_throw(&own, [(0, 7, true, 249, 399), (0, 7, true, 250, 400)]),
+        Some((0, 7))
+    );
+    // Weak id: the accession without a version finds the query with one (noted, the same rule).
+    let mut weak = FoundShown::default();
+    assert_eq!(note(&mut weak, "gb|AAQ00001|", 9), Ok(()));
+    assert_eq!(
+        first_rows_throw(&weak, [(0, 9, true, 1, 301)]),
+        Some((0, 9))
+    );
+    // Superset only (two versions held: not noted, `check` refuses it first): never asked here.
+    let several = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 300),
+        (believed("gb|AAQ00001.2|"), &b"two"[..], 300),
+    ];
+    let mut unsure = FoundShown::default();
+    let alignment = id("gb|AAQ00001|");
+    let keys = crate::seqid::relation::ReportedKeys::of(&alignment, None);
+    assert_eq!(
+        unsure.note(
+            0,
+            9,
+            (&keys, &alignment),
+            0..usize::MAX,
+            0..usize::MAX,
+            records(&several),
+            false,
+        ),
+        Err(NotNoted::NoHolder)
+    );
+    assert_eq!(first_rows_throw(&unsure, [(0, 9, true, 1, 301)]), None);
+    // Generated id: `Query_1`'s record of 5 letters, found for the sequence 3.
+    let make = || index_of_generated_ids(["Query_1"]);
+    let records = |item: usize| {
+        (item == 0).then_some(QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"q",
+            length: 5,
+            letters: b"ACGTA",
+        })
+    };
+    let batch = GeneratedQueries::new(&make, None).with_records(&records, false);
+    let mut generated = FoundShown::default();
+    assert!(note_generated_find(
+        &mut generated,
+        &subject("lcl|Query_1"),
+        (0, 3),
+        &batch
+    ));
+    assert_eq!(first_rows_throw(&generated, [(0, 3, true, 2, 8)]), None);
+    assert_eq!(
+        first_rows_throw(&generated, [(0, 3, true, 0, 6)]),
+        Some((0, 3))
+    );
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).
@@ -1216,9 +1303,9 @@ fn a_query_found_weakly_is_noted() {
     );
 }
 
-/// The writers of line RG item X7-2b: BLASTP's and BLASTN's tables, organism report and
-/// Seq-annots, and BLASTN's SAM, write a found query's Bioseq; a pairwise or structured report,
-/// or another program, does not yet.
+/// The writers of line RG item X7-2b: BLASTP's, BLASTN's and TBLASTX's tables (TBLASTX's without
+/// `qseq`), organism report and Seq-annots, and BLASTN's SAM, write a found query's Bioseq; a
+/// pairwise or structured report, or another program, does not yet.
 #[test]
 fn the_writers_of_a_found_bioseq() {
     use crate::blastinput::app::Program;
@@ -1263,5 +1350,20 @@ fn the_writers_of_a_found_bioseq() {
         ]
     )
     .writes_found());
-    assert!(!writers(Program::Tblastx, vec![FoundWriter::Table(None)]).writes_found());
+    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(None)]).writes_found());
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Tblastx,
+        )
+        .unwrap()
+    };
+    let (sseq, qseq) = (spec("6 sseq pident"), spec("6 qseq sseq"));
+    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sseq))]).writes_found());
+    // TBLASTX's `qseq` too: the rows that throw are refused apart (`first_rows_throw`).
+    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
+    assert!(writers(Program::Blastn, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
+    assert!(!writers(Program::Tblastn, vec![FoundWriter::Table(None)]).writes_found());
 }

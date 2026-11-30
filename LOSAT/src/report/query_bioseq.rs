@@ -380,14 +380,39 @@ pub fn ncbi_frame(plus: bool, start1: i32, bioseq_len: usize) -> i32 {
 // NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
-/// Whether TBLASTX's `qseq` throws `CAlnException::eTranslateFailure` when `GetWholeAlnSeqString`
-/// translates the subject row's alignment slice (`[start0, end)` in 0-based nucleotide coordinates,
-/// strand `plus`) of a found query Bioseq of length `seen_len`: `CSeqVector` clips at `seen_len`
-/// (empty when `start0 >= seen_len` on plus, or when a minus-strand slice passes `seen_len` and
-/// its reversed start wraps below zero), so only a plus-strand HSP straddling `seen_len` with a
-/// clipped length not divisible by 3 throws.
-pub fn tblastx_qseq_throws(plus: bool, start0: usize, end: usize, seen_len: usize) -> bool {
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:970-986
+/// Whether TBLASTX's table that reads the alignment's rows (`qseq`, `sseq`, the counts of the
+/// default fields, `tblastx::report::TblastxOutputFormat::reads_rows`) throws
+/// `CAlnException::eTranslateFailure` when `GetWholeAlnSeqString` translates the subject row's
+/// alignment slice (`[start0, end)` in 0-based nucleotide coordinates, strand `plus`) of a found
+/// query Bioseq of length `seen_len`: `CSeqVector` clips at `seen_len` (empty when
+/// `start0 >= seen_len` on plus, or when a minus-strand slice passes `seen_len` and its reversed
+/// start wraps below zero), so only a plus-strand HSP straddling `seen_len` with a clipped length
+/// not divisible by 3 throws.
+pub fn tblastx_rows_throw(plus: bool, start0: usize, end: usize, seen_len: usize) -> bool {
     plus && start0 < seen_len && seen_len < end && !(seen_len - start0).is_multiple_of(3)
+}
+
+/// The first of the HSPs `spans` (the run's searched query, the subject's ordinal id, whether the
+/// subject row is on the plus strand, and its 0-based nucleotide range `[start0, end)`) whose
+/// subject row TBLASTX's tables translate from a found query Bioseq noted in `seen` (by the
+/// query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`] holds:
+/// NCBI ends the run there, so LOSAT refuses the sequence (the caller,
+/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len`).
+pub(crate) fn first_rows_throw(
+    seen: &FoundShown,
+    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
+) -> Option<(usize, u32)> {
+    if seen.is_empty() {
+        return None;
+    }
+    spans
+        .into_iter()
+        .find(|&(query, ordinal, plus, start0, end)| {
+            seen.of(query, ordinal)
+                .is_some_and(|found| tblastx_rows_throw(plus, start0, end, found.length()))
+        })
+        .map(|(query, ordinal, ..)| (query, ordinal))
 }
 
 /// One report of a run as the table of line RG item X7 sorts it: what it shows of a reported
@@ -460,11 +485,15 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
 /// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
 /// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`; BLASTN's,
-/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`), so its
-/// reports write the query's Bioseq ([`FoundWriters::writes_found`]).
+/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`; TBLASTX's,
+/// `tblastx::report::found_rows_into`, the translation of the found letters at the subject's
+/// frame and range), so its reports write the query's Bioseq ([`FoundWriters::writes_found`]).
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
-    matches!(program, Program::Blastp | Program::Blastn)
+    matches!(
+        program,
+        Program::Blastp | Program::Blastn | Program::Tblastx
+    )
 }
 
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
@@ -524,6 +553,12 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
      sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
      can stop with an exception)";
 
+/// What NCBI does with it in TBLASTX's tables that read the alignment's rows where an HSP
+/// straddles the found query's end ([`first_rows_throw`]).
+pub(crate) const ROWS_EFFECT: &str = "stops with an exception in the tables (outfmt 6, 7, 10 and \
+     20) whose fields read the alignment's rows, where an HSP passes the end of that query \
+     (TBLASTX)";
+
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \
      that query's letters in its place (psiblast)";
@@ -564,7 +599,9 @@ impl FoundWriters<'_> {
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
     /// archive the Seq-align id, in a program whose rows read the found query's letters
     /// ([`rows_read_found`]), and SAM (BLASTN's) the query's SAM id, length and letters. The
-    /// pairwise, query-anchored and structured reports (X7-2c, X7-3) keep LOSAT's refusal.
+    /// pairwise, query-anchored and structured reports (X7-2c, X7-3) keep LOSAT's refusal. The
+    /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
+    /// are checked apart ([`first_rows_throw`]).
     pub(crate) fn writes_found(&self) -> bool {
         rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
@@ -572,8 +609,8 @@ impl FoundWriters<'_> {
                     writer,
                     FoundWriter::Annots
                         | FoundWriter::TaxReport
-                        | FoundWriter::Table(_)
                         | FoundWriter::Sam { .. }
+                        | FoundWriter::Table(_)
                 )
             })
     }
@@ -806,7 +843,7 @@ fn found_fields(
 ///   from the found Bioseq; in TBLASTN `qseq`, which translates the protein query Bioseq and
 ///   throws) keep LOSAT's refusal. `qseq` alone in BLASTP, BLASTN and (except when a plus-strand
 ///   subject HSP straddles the found query Bioseq's length with a clipped length not divisible by
-///   3, [`tblastx_qseq_throws`]) TBLASTX reads the real query's letters; `sframe` and `frames` in
+///   3, [`tblastx_rows_throw`]) TBLASTX reads the real query's letters; `sframe` and `frames` in
 ///   TBLASTX and TBLASTN compute the frame from `FoundBioseq::length`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-1085
@@ -850,7 +887,7 @@ pub(crate) fn tabular_shows(
 /// `tests/non_utf8_names` R3_7 and R7; a found query shorter than the HSP's end reads gaps there,
 /// TBLASTX `0.000`, probe `x71/fix2/ev2` `tx.tail.f6`), TBLASTX's `qseq` where an HSP straddles
 /// the found query's end (`found().unstraddled`; it translates the found Bioseq and can throw,
-/// `tblastx_qseq_throws`), and the sequence's taxid where it has
+/// `tblastx_rows_throw`), and the sequence's taxid where it has
 /// one (`shows.taxid`; a query has none: `N/A`), with a taxonomy database (`taxdb`) also its
 /// names; in BLASTX and RPSTBLASTN, whose found query is nucleotide, every row that enters the
 /// alignment block ends the run with an exception of the Seq-align's conversion. The organism
@@ -905,7 +942,7 @@ pub(crate) struct FoundMatch {
     /// read the letters of the alignment's subject row; SAM's SEQ; psiblast's PSSM).
     pub aligned: bool,
     /// No HSP's subject range straddles the record's end (TBLASTX's `qseq`, which throws only
-    /// where one does, `tblastx_qseq_throws`; a range wholly past the end translates nothing).
+    /// where one does, `tblastx_rows_throw`; a range wholly past the end translates nothing).
     pub unstraddled: bool,
 }
 

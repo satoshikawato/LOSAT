@@ -154,16 +154,25 @@ impl DisplayCode {
 
     /// `display_residue` with this code.
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
-        let table = self.table;
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
+        if frame > 0 {
+            self.codon_at(sequence, true, first)
+        } else {
+            self.codon_at(sequence, false, sequence.len() - first - 1)
+        }
+    }
+
+    /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
+    /// strand `plus` (on the minus strand the codon reads `at`, `at - 1`, `at - 2`, complemented).
+    pub(crate) fn codon_at(&self, sequence: &[u8], plus: bool, at: usize) -> u8 {
         let base = |i: usize| -> usize {
-            if frame > 0 {
-                DISPLAY_BASE_PLUS[sequence[first + i] as usize] as usize
+            if plus {
+                DISPLAY_BASE_PLUS[sequence[at + i] as usize] as usize
             } else {
-                DISPLAY_BASE_MINUS[sequence[sequence.len() - first - i - 1] as usize] as usize
+                DISPLAY_BASE_MINUS[sequence[at - i] as usize] as usize
             }
         };
-        table[(base(0) << 8) | (base(1) << 4) | base(2)]
+        self.table[(base(0) << 8) | (base(1) << 4) | base(2)]
     }
 
     /// `CAlnVec::TranslateNAToAA` of the codons of `nucleotides` (IUPAC letters, whole codons), or
@@ -296,6 +305,53 @@ fn displayed_rows_into(
     query_row.extend(query_residues);
     subject_row.clear();
     subject_row.extend(subject_residues);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
+/// `displayed_rows_into` of `hsp` whose subject row reads `found`, the nucleotide letters of the
+/// query Bioseq that NCBI's scope finds for the HSP's database sequence (line RG item X7-2b,
+/// `report::query_bioseq::FoundWriters::writes_found`): the translation of `found` over the
+/// HSP's subject range on its strand, as `CAlnVec` translates the Bioseq's slice that
+/// `CSeqVector` clips at its end. A plus-strand codon past that end shows the gap character; a
+/// minus-strand slice past it reads nothing, so its whole row shows gaps.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn found_rows_into(
+    hsp: &TblastxHsp,
+    query: &[u8],
+    found: &[u8],
+    query_code: &GeneticCode,
+    db_code: &GeneticCode,
+    query_row: &mut Vec<u8>,
+    subject_row: &mut Vec<u8>,
+) {
+    let hit = &hsp.hit;
+    // The query row as any (`displayed_residues`; its subject iterator is not read).
+    let (query_residues, _) = displayed_residues(hsp, query, &[], 0, query_code, db_code);
+    query_row.clear();
+    query_row.extend(query_residues);
+    let display = DisplayCode::new(db_code);
+    let plus = hsp.subject_frame > 0;
+    let (start0, end) = (
+        hit.s_start.min(hit.s_end).saturating_sub(1),
+        hit.s_start.max(hit.s_end),
+    );
+    let residues = hit.sort_subject_end - hit.sort_subject_offset;
+    subject_row.clear();
+    subject_row.extend((0..residues).map(|k| {
+        if plus {
+            let at = start0 + 3 * k;
+            if at + 3 <= found.len() {
+                display.codon_at(found, true, at)
+            } else {
+                b'-'
+            }
+        } else if end <= found.len() {
+            display.codon_at(found, false, end - 1 - 3 * k)
+        } else {
+            b'-'
+        }
+    }));
 }
 
 /// The letters of the subjects that the displayed rows read, by subject index.
@@ -581,16 +637,51 @@ pub(crate) fn set_displayed_identities<S: TbxScore>(
             &mut window,
             sc,
         );
-        let hit = &mut hsp.hit;
-        hit.num_ident = identities;
-        hit.num_positives = positives;
-        hit.mismatch = (hit.length - identities) as i64;
-        hit.identity = if hit.length > 0 {
-            identities as f64 / hit.length as f64 * 100.0
-        } else {
-            0.0
-        };
+        set_counts(&mut hsp.hit, identities, positives);
     }
+}
+
+/// `set_displayed_identities` again for the HSPs of a sequence whose Bioseq the scope finds as a
+/// query (`found`): counted on the rows that read that query's letters (`found_rows_into`, line
+/// RG item X7-2b).
+pub(crate) fn set_found_identities<S: TbxScore>(
+    hits: &mut [TblastxHsp],
+    queries: &[FastaRecord],
+    found: FoundIds<'_>,
+    query_code: &GeneticCode,
+    db_code: &GeneticCode,
+    sc: S,
+) {
+    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
+    for hsp in hits {
+        let Some(found) = found.of_hsp(hsp) else {
+            continue;
+        };
+        found_rows_into(
+            hsp,
+            queries[hsp.hit.q_idx as usize].seq(),
+            found.letters(),
+            query_code,
+            db_code,
+            &mut query_row,
+            &mut subject_row,
+        );
+        let (identities, positives) = row_counts(sc, &query_row, &subject_row);
+        set_counts(&mut hsp.hit, identities, positives);
+    }
+}
+
+/// The display counts of an HSP of `length` residues: its identities, positives, mismatches and
+/// percent identity.
+fn set_counts(hit: &mut crate::common::Hit, identities: usize, positives: usize) {
+    hit.num_ident = identities;
+    hit.num_positives = positives;
+    hit.mismatch = (hit.length - identities) as i64;
+    hit.identity = if hit.length > 0 {
+        identities as f64 / hit.length as f64 * 100.0
+    } else {
+        0.0
+    };
 }
 
 /// NCBI's engine identities and positives (identities included) of an HSP, which its
@@ -1176,6 +1267,7 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     database: &[u8],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
+    found: FoundIds<'_>,
     loads: &crate::report::db_subject::HitLoads,
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -1250,7 +1342,13 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 )?;
             } else {
                 rows.found(hsp.hit.s_idx as usize);
-                write_tabular_row(writer, hsp, query_ids, subject_ids, &config)?;
+                let subject_id = found.id(hsp).unwrap_or_else(|| {
+                    crate::algorithm::common::tabular::printed_id(
+                        subject_ids,
+                        hsp.hit.s_idx as usize,
+                    )
+                });
+                write_tabular_row(writer, hsp, query_ids, subject_id, &config)?;
             }
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
@@ -1274,22 +1372,58 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     Ok(None)
 }
 
-/// The outfmt 6 / 7 row of one HSP (`write_tabular`).
+/// The query Bioseqs that NCBI's scope finds for a `-db` search's reported sequences (`seen`,
+/// by the reported sequence's ordinal id `ordinals[s_idx]`), where some is found: the rows of
+/// such a pair read that query's letters (`set_found_identities`) and the default tables show
+/// its `saccver` (line RG item X7-2b, `common::tabular::TabularSubjects::values_for`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundIds<'a>(Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>);
+
+impl<'a> FoundIds<'a> {
+    /// The finds `seen` of the reported sequences of ordinal ids `ordinals` (a `-db` search's),
+    /// none where `seen` holds none.
+    pub(crate) fn of(
+        database: Option<(&'a [u32], crate::report::query_bioseq::FoundFrom<'a>)>,
+    ) -> Self {
+        Self(database.filter(|(_, seen)| seen.any()))
+    }
+
+    /// Whether some reported sequence is found.
+    pub(crate) fn any(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The query Bioseq found for the pair of `hsp`.
+    pub(crate) fn of_hsp(
+        &self,
+        hsp: &TblastxHsp,
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+        let (ordinals, seen) = self.0?;
+        seen.of(
+            hsp.hit.q_idx as usize,
+            *ordinals.get(hsp.hit.s_idx as usize)?,
+        )
+    }
+
+    /// The `saccver` of the query Bioseq found for the pair of `hsp`.
+    fn id(&self, hsp: &TblastxHsp) -> Option<&'a [u8]> {
+        self.of_hsp(hsp).map(|found| &found.tabular_ids()[2][..])
+    }
+}
+
+/// The outfmt 6 / 7 row of one HSP (`write_tabular`) whose subject shows `subject_id`.
 pub(crate) fn write_tabular_row<W: Write>(
     writer: &mut W,
     hsp: &TblastxHsp,
     query_ids: &[Arc<[u8]>],
-    subject_ids: &[crate::algorithm::common::tabular::SubjectId],
+    subject_id: &[u8],
     config: &OutputConfig,
 ) -> io::Result<()> {
     let hit = &hsp.hit;
-    // The query ID of the record (`FastaRecord::shown_id`) and the subject's
-    // `GetSeqIdList` ID (`tabular_subject_id`), as bytes.
+    // The query ID of the record (`FastaRecord::shown_id`), as bytes.
     let query_id = query_ids
         .get(hit.q_idx as usize)
         .map_or(&b""[..], |id| id.as_ref());
-    // A failed lookup's row stops before its subject id (`write_tabular`).
-    let subject_id = crate::algorithm::common::tabular::printed_id(subject_ids, hit.s_idx as usize);
     write_hit_fields_bytes(
         writer,
         query_id,
@@ -1375,6 +1509,18 @@ impl TblastxOutputFormat {
         match self {
             Self::CustomTabular(spec) => Some(spec),
             _ => None,
+        }
+    }
+
+    /// Whether the report is a table that reads the alignment's two rows: the default fields of
+    /// outfmt 6 and 7 (`pident`, `mismatch`) and a field list with a field that reads them
+    /// (`tabular::reads_rows`; the organism report has none). NCBI translates the found query's
+    /// Bioseq for the subject row there (`report::query_bioseq::tblastx_rows_throw`).
+    pub(crate) fn reads_rows(self) -> bool {
+        match self {
+            Self::Tabular | Self::TabularWithComments => true,
+            Self::CustomTabular(spec) => super::tabular::reads_rows(&spec.fields),
+            _ => false,
         }
     }
 

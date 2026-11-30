@@ -3773,17 +3773,21 @@ pub(crate) fn read_header(
         headers.db.read_header(ordinal),
         ordinal,
         (query, None),
+        false,
         program,
     )
 }
 
 /// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be
 /// another definition line's than the Seq-align id of NCBI's search programs
-/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive).
+/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive). With
+/// `mapped`, the loader's map of ids holds `id` for the sequence (`x_GetOid` returns it before the
+/// database's lookup): the lookup is not made, and gives nothing else.
 pub(crate) fn read_header_of_id(
     headers: &HeaderReader<'_>,
     ordinal: u32,
     id: &crate::seqid::ParsedSeqId,
+    mapped: bool,
     program: &str,
 ) -> Result<ReportedHeader> {
     reported_header(
@@ -3791,17 +3795,20 @@ pub(crate) fn read_header_of_id(
         headers.db.read_header(ordinal),
         ordinal,
         (0, Some(id)),
+        mapped,
         program,
     )
 }
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of
-/// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id).
+/// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id); `mapped`:
+/// the loader's map of ids gave the sequence, no lookup is made ([`read_header_of_id`]).
 fn reported_header(
     headers: &HeaderReader<'_>,
     header: std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,
     ordinal: u32,
     (query, id): (usize, Option<&crate::seqid::ParsedSeqId>),
+    mapped: bool,
     program: &str,
 ) -> Result<ReportedHeader> {
     let db = headers.db;
@@ -3821,7 +3828,11 @@ fn reported_header(
             crate::report::db_subject::ParsedSubject::of_seq_align_id(set, id)
                 .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))
                 .map(|subject| {
-                    let resolution = headers.resolution(&subject, ordinal);
+                    let resolution = if mapped {
+                        crate::report::db_subject::ScopeResolution::default()
+                    } else {
+                        headers.resolution(&subject, ordinal)
+                    };
                     ReportedHeader::Parsed(std::sync::Arc::new(
                         database_record(db, subject, ordinal, |taxid| {
                             headers.source_taxname(Some(taxid))

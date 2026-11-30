@@ -767,8 +767,8 @@ impl FoundKey {
 type LoaderDatabase = (Vec<u8>, bool);
 
 /// The handles that the loads of one database registered (`LoaderRun`), by the database: the OID
-/// of each, `None` where two loads gave it two sequences.
-type RegisteredIds = HashMap<LoaderDatabase, BTreeMap<FoundKey, Option<u32>>>;
+/// of the latest load that registered it.
+type RegisteredIds = HashMap<LoaderDatabase, BTreeMap<FoundKey, u32>>;
 
 fn loader_database(name: &[u8], db: &SeqDb) -> LoaderDatabase {
     (name.to_vec(), db.seqtype() == SeqType::Protein)
@@ -813,7 +813,7 @@ pub(super) struct LoaderRun {
     /// eviction may have dropped one), by the database, and the ids that no handle keys (each a
     /// handle of its own).
     handles:
-        std::cell::RefCell<HashMap<(Vec<u8>, bool), (std::collections::BTreeSet<FoundKey>, usize)>>,
+        std::cell::RefCell<HashMap<LoaderDatabase, (std::collections::BTreeSet<FoundKey>, usize)>>,
     /// The families of the ids of this object's loads.
     loaded: std::cell::RefCell<std::collections::BTreeSet<Vec<u8>>>,
     /// One id of each type of each family that the earlier objects' loads met.
@@ -841,11 +841,12 @@ impl LoaderRun {
 
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
     /// map holds the id's handle, whose lookup in the database gave `found` (an OID, or none):
-    /// the OID of the latest load that registered it (this object's, else an earlier one's), `None`
-    /// where no load did (the database's lookup decides). Refused where two of an object's loads
-    /// registered the handle for two sequences (their order is not modeled), and where the map
-    /// held `MAP_HANDLES` handles or more, so that it may have dropped the handle, and the
-    /// lookup gives another OID.
+    /// the OID of the latest load of an earlier object that registered it (the loads are in the
+    /// order of the scope's, `ScopeWalk::load`), `None` where no earlier load did (the database's
+    /// lookup decides; within one object the scope finds the sequences that it holds before the
+    /// loader is asked, and a repeated lookup gives the same OID). Refused where the map held
+    /// `MAP_HANDLES` handles or more, so that it may have dropped the handle, and the lookup gives
+    /// another OID.
     fn resolve(
         &self,
         (name, db): (&[u8], &SeqDb),
@@ -868,15 +869,12 @@ impl LoaderRun {
             self.note_handle(database, None);
             return Ok(None);
         };
-        let registered = {
-            let current = self.current.borrow();
-            let earlier = self.earlier.borrow();
-            current
-                .get(database)
-                .and_then(|ids| ids.get(&key))
-                .or_else(|| earlier.get(database).and_then(|ids| ids.get(&key)))
-                .copied()
-        };
+        let registered = self
+            .earlier
+            .borrow()
+            .get(database)
+            .and_then(|ids| ids.get(&key))
+            .copied();
         let Some(registered) = registered else {
             // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
             if found.is_some() {
@@ -884,9 +882,10 @@ impl LoaderRun {
             }
             return Ok(None);
         };
-        match registered {
-            Some(oid) if Some(oid) == found || self.held(database) < MAP_HANDLES => Ok(Some(oid)),
-            _ => Err(refused_in(format, LOADED_BEFORE)),
+        if Some(registered) == found || self.held(database) < MAP_HANDLES {
+            Ok(Some(registered))
+        } else {
+            Err(refused_in(format, LOADED_BEFORE))
         }
     }
 
@@ -936,14 +935,7 @@ impl LoaderRun {
             let key = FoundKey::of(id);
             self.note_handle(database, key.clone());
             if let Some(key) = key {
-                registered
-                    .entry(key)
-                    .and_modify(|before| {
-                        if *before != Some(oid) {
-                            *before = None;
-                        }
-                    })
-                    .or_insert(Some(oid));
+                registered.insert(key, oid);
             }
             if let Ok(Some(family)) = mask_info_key(id) {
                 loaded.insert(family);
@@ -1681,7 +1673,7 @@ fn database_sequence(
             "a database sequence whose header holds a UTF8String",
         ));
     }
-    let header = read_header_of_id(headers, ordinal, id, PROGRAM)?;
+    let header = read_header_of_id(headers, ordinal, id, hit.is_some(), PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
         if subject.found().is_some()
             || subject.unfetchable()

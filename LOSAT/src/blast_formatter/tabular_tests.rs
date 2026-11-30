@@ -226,11 +226,14 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
     // Another database's loader has its own map.
     let other: LoaderDatabase = (b"db".to_vec(), true);
     assert_eq!(run.resolve_in(&other, &one, Some(0), "x").ok(), Some(None));
-    // Two loads of one object gave the handle two sequences: refused.
+    // Two loads of one object: the later one's OID.
     run.note_load_in(&database, 5, [&two]);
     run.note_load_in(&database, 6, [&two]);
     run.next_object();
-    assert!(run.resolve_in(&database, &two, Some(5), "x").is_err());
+    assert_eq!(
+        run.resolve_in(&database, &two, Some(5), "x").ok(),
+        Some(Some(6))
+    );
     // A later object's load replaces an earlier one's.
     run.note_load_in(&database, 7, [&two]);
     run.next_object();

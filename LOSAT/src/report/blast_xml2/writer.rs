@@ -8,11 +8,12 @@
 
 use anyhow::Result;
 
+use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, post_prefix, real_member, replaced_posts, string_member, DocumentPost,
-    HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    count_hsp, int_member, real_member, replaced_posts, string_member, DocumentPost, HitSink,
+    HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::record::ProgramType;
 use crate::report::serial::encoder::{Encoder, SerialError};
@@ -645,7 +646,7 @@ fn stream_threw(
         StreamThrow::Json(thrown) => {
             made.posts.push(DocumentPost {
                 at,
-                text: thrown.post(post_prefix(program)),
+                text: thrown.post(program_prefix(program)),
             });
             thrown.exception()
         }
@@ -654,7 +655,7 @@ fn stream_threw(
         let message = exception.what_after(exception.get_msg());
         made.posts.push(DocumentPost {
             at,
-            text: crate::ncbi_exception::error_post_line(None, post_prefix(program), &message),
+            text: crate::ncbi_exception::error_post_line(None, program_prefix(program), &message),
         });
     } else {
         made.ends_run = Some(Box::new(exception));

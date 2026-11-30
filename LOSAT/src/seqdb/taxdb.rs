@@ -173,7 +173,7 @@ pub fn err_post_line(program: &str, text: &str) -> String {
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
         crate::ncbi_exception::Severity::Error,
         None,
-        (!program.is_empty()).then_some(program),
+        crate::ncbi_exception::program_prefix(program),
         text.as_bytes(),
     ))
     .expect("UTF-8 parts");

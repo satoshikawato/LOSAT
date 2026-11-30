@@ -19,6 +19,7 @@ use super::hsp::{mask_query_row, recount, round6, MaskLetter};
 use super::names::NO_DEFINITION_LINE;
 use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
+use crate::ncbi_exception::program_prefix;
 
 pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
     enc.member(name, tag);
@@ -68,11 +69,6 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>) {
     enc.end_member();
 }
 
-/// The diagnostic prefix for `app`: `None` when empty (`blast_formatter` sets no prefix).
-pub(crate) fn post_prefix(app: &str) -> Option<&str> {
-    (!app.is_empty()).then_some(app)
-}
-
 /// What NCBI's XML writers post on the diagnostics stream while they write a document (the 803.7
 /// post of a replaced control character, the report of an exception they catch): `text`, after the
 /// bytes of the call's output buffer before `at` (`StructuredXml::take_posts`).
@@ -93,7 +89,7 @@ pub(crate) fn replaced_posts(
         .into_iter()
         .map(|post| DocumentPost {
             at: at(&post),
-            text: post.replaced.post(post_prefix(program)),
+            text: post.replaced.post(program_prefix(program)),
         })
         .collect()
 }
@@ -134,7 +130,7 @@ pub fn caught_post<D: StructuredXml + ?Sized>(
             Ok(super::CaughtException(exception)) => {
                 Ok(Some(crate::ncbi_exception::error_post_line(
                     None,
-                    post_prefix(app),
+                    program_prefix(app),
                     &document.caught_message(&exception),
                 )))
             }
@@ -210,7 +206,7 @@ fn iteration_post(at: usize, app: &str, thrown: &XmlThrow) -> DocumentPost {
         .what_after(b"Failed s_BlastXMLAddIteration Q(0/1");
     DocumentPost {
         at,
-        text: crate::ncbi_exception::error_post_line(None, post_prefix(app), &message),
+        text: crate::ncbi_exception::error_post_line(None, program_prefix(app), &message),
     }
 }
 

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use crate::algorithm::blastn::blast_engine::{
     index_volume_names, old_style_names, volume_super_header,
 };
+use crate::blastdb_aliastool::{aggregate_names, converted_gi_list};
 use crate::blastinput::ncbi_environment::{
     log_file_name, log_path, ncbi_cwd, preparse, special_log_target, ApplicationStart, PathRules,
     Preparsed,
@@ -27,8 +28,10 @@ use crate::ncbi_app::args::{scan_argv_kinds, Kind};
 use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
-use crate::seqdb::{DbUse, SearchPath, SeqDb, SeqType};
+use crate::seqdb::{id_list, DbUse, SearchPath, SeqDb, SeqType};
+use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
 use crate::utils::same_file::same_file_target;
+use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
 const RPSBPROC_DATA_FILES: &[&str] = &[
@@ -59,6 +62,8 @@ pub(crate) struct RunInputs {
     pub(crate) dbtype: Option<SeqType>,
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
+    /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
+    new_alias: Option<NewAlias>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -97,6 +102,7 @@ impl RunInputs {
             mb_index: None,
             dbtype: None,
             db_use,
+            new_alias: None,
         }
     }
 }
@@ -235,6 +241,9 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
         "makembindex" => collect_makembindex_inputs(words, &mut inputs),
         "dustmasker" | "segmasker" => collect_masker_inputs(program, words, &mut inputs),
         _ => collect_general_inputs(program, words, supplied, start, &mut inputs),
+    }
+    if program == "blastdb_aliastool" {
+        inputs.new_alias = NewAlias::of(words, inputs.dbtype);
     }
     inputs
 }
@@ -605,11 +614,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         }
         if kind == Kind::InputFile {
             push_non_stdin_file(&mut inputs.files, value);
-            if name == "dblist_file" && program == "blastdb_aliastool" {
-                if let Some(dblist) = dblist_file_databases(value) {
-                    inputs.add_db(&dblist);
-                }
-            }
             if name == "archive"
                 && program == "blast_formatter"
                 && !value.is_empty()
@@ -891,31 +895,6 @@ fn run_index(
     request.run_index(forced).ok().flatten()
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:461-464
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:395-400
-// blastdb_aliastool reads the list after the file of `-logfile` is opened, writes the alias file
-// that names its databases and opens that file for its counts, which opens the databases. They
-// are counted as a `-dblist` naming them: the alias file's `DBLIST`, which the reader splits as it
-// splits a database name, of the type of `-dbtype`.
-/// The databases of `blastdb_aliastool`'s `-dblist_file` `path`, as the `DBLIST` of the alias file
-/// that the run writes and opens (`alias_file::dblist` of the list's names,
-/// `blastdb_aliastool::list_file_names`). Only a regular file is read, which a second reading
-/// finds as the run does: the standard input (`-`), a pipe or a device is read once, by the run,
-/// and adds nothing here; so does a file that does not open.
-fn dblist_file_databases(path: &OsStr) -> Option<OsString> {
-    if path.is_empty() || path == "-" {
-        return None;
-    }
-    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    let names = crate::blastdb_aliastool::list_file_names(&bytes);
-    Some(crate::utils::os_bytes::os_string_from_bytes(
-        crate::writedb::alias_file::dblist(&names),
-    ))
-}
-
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
 /// What the strategy file `path` of `program`'s `-import_search_strategy` makes the run read
@@ -936,6 +915,108 @@ fn strategy_names(program: &str, path: &OsStr, override_subject: bool) -> Option
     let file = std::fs::File::open(path).ok()?;
     strategy_reads(program, std::io::BufReader::new(file), override_subject)
 }
+
+/// The alias file that `blastdb_aliastool -dblist` or `-dblist_file` writes and then opens for
+/// its counts ([`NewAlias::of`]).
+#[derive(Debug)]
+struct NewAlias {
+    /// `-out`: the name of the alias file without its extension, which the run opens.
+    out: Vec<u8>,
+    /// The databases that its `DBLIST` names (`blastdb_aliastool::aggregate_names`).
+    databases: Vec<Vec<u8>>,
+    /// The GI list that its `GILIST` names (empty: none).
+    gilist: Vec<u8>,
+    /// `-title` (empty: none).
+    title: Vec<u8>,
+    /// The type of `-dbtype` ([`db_seqtypes`]).
+    seqtype: SeqType,
+    /// `-dblist`, which the run opens before it writes the file (`None`: `-dblist_file`).
+    dblist: Option<Vec<u8>>,
+}
+
+impl NewAlias {
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:433-464
+    // After the file of `-logfile` is opened, the run checks `-gilist` (a text list is converted
+    // to `<out>.p.gil` or `<out>.n.gil`, which the alias file then names), opens `-dblist`, reads
+    // the names of `-dblist` or of the list file of `-dblist_file`, and writes the alias file.
+    /// The alias file that `blastdb_aliastool` with `words` (`-dbtype` read as `dbtype`) writes:
+    /// `None` without `-dblist` and `-dblist_file`, and where the run fails before it writes the
+    /// file (a `-gilist` that is not a regular file or not a GI list, a list file that does not
+    /// open). Only a regular list file is read, which a second reading finds as the run does: the
+    /// standard input (`-`), a pipe or a device is read once, by the run, and adds nothing here.
+    fn of<S: AsRef<OsStr>>(words: &[S], dbtype: Option<SeqType>) -> Option<Self> {
+        let mut values: [Option<Vec<u8>>; 5] = Default::default();
+        scan_argv_kinds("blastdb_aliastool", words, |name, _, value| {
+            let at = match name {
+                "dblist" => 0,
+                "dblist_file" => 1,
+                "out" => 2,
+                "gilist" => 3,
+                "title" => 4,
+                _ => return,
+            };
+            if let Some(value) = value {
+                values[at] = Some(os_str_bytes(value).into_owned());
+            }
+        });
+        let [dblist, dblist_file, out, gilist, title] = values;
+        if dblist.is_none() && dblist_file.is_none() {
+            return None;
+        }
+        // `-dbtype` names one type of blastdb_aliastool's databases.
+        let seqtype = db_seqtypes("blastdb_aliastool", dbtype)[0];
+        let out = out.unwrap_or_default();
+        let gilist = match gilist.filter(|gilist| !gilist.is_empty()) {
+            None => Vec::new(),
+            Some(gilist) => {
+                let path = path_of_bytes(&gilist);
+                let bytes = path.is_file().then(|| std::fs::read(&path).ok())??;
+                if id_list::is_binary_gi_list(&bytes).ok()? {
+                    gilist
+                } else {
+                    converted_gi_list(&out, seqtype)
+                }
+            }
+        };
+        let list = || {
+            let path = dblist_file.as_deref().filter(|path| *path != b"-");
+            let path = path.map(path_of_bytes).ok_or(())?;
+            if !std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+                return Err(());
+            }
+            std::fs::read(&path).map_err(drop)
+        };
+        let databases = aggregate_names(dblist.as_deref(), list).ok()?;
+        Some(Self {
+            out,
+            databases,
+            gilist,
+            title: title.unwrap_or_default(),
+            seqtype,
+            dblist,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:453-458
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:394-396
+    // The run opens `-dblist` before it writes the alias file, and stops there when it does not
+    // open; it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`).
+    /// The files that the run reads when it opens the new alias file for its counts, its reader
+    /// looking on `search_path` for the use `db_use` (`alias_file::read_paths`: the run's own
+    /// resolution, which finds the new file and its databases as the run finds them).
+    fn read_paths(&self, search_path: &SearchPath, db_use: DbUse) -> Vec<Vec<u8>> {
+        if let Some(dblist) = &self.dblist {
+            if SeqDb::open_in(dblist, self.seqtype, search_path).is_err() {
+                return Vec::new();
+            }
+        }
+        let databases: Vec<&[u8]> = self.databases.iter().map(Vec::as_slice).collect();
+        let (gilist, title) = (&self.gilist, &self.title);
+        let (seqtype, out) = (self.seqtype, &self.out);
+        alias_file::read_paths(out, &databases, seqtype, gilist, title, search_path, db_use).files
+    }
+}
+
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in
 /// `inputs`.
 fn matches_any_input(
@@ -953,7 +1034,10 @@ fn matches_any_input(
             return true;
         }
     }
-    if inputs.databases.is_empty() && inputs.named_databases.is_empty() && inputs.mb_index.is_none()
+    if inputs.databases.is_empty()
+        && inputs.named_databases.is_empty()
+        && inputs.mb_index.is_none()
+        && inputs.new_alias.is_none()
     {
         return false;
     }
@@ -980,6 +1064,14 @@ fn matches_any_input(
             return true;
         }
         volumes_of.push((db, volumes));
+    }
+    if inputs.new_alias.as_ref().is_some_and(|alias| {
+        alias
+            .read_paths(&search_path, inputs.db_use)
+            .iter()
+            .any(|file| matches_bytes_path(candidates, file))
+    }) {
+        return true;
     }
     inputs
         .mb_index

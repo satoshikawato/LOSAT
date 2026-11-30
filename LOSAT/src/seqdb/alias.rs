@@ -845,12 +845,9 @@ impl Resolver<'_, '_> {
     fn reject_group_alias(&mut self, base: &[u8]) -> Result<(), SeqDbError> {
         let aset_path = combine_path(dir_name(base), GROUP_ALIAS_FILE);
         let found = match self.search {
-            Some(search) => search.find_recording(
-                &aset_path,
-                None,
-                self.record.as_deref_mut(),
-                self.written,
-            ),
+            Some(search) => {
+                search.find_recording(&aset_path, None, self.record.as_deref_mut(), self.written)
+            }
             None => self
                 .exists_recorded(&path_of_bytes(&aset_path))
                 .then_some(aset_path),

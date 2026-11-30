@@ -223,10 +223,7 @@ pub(crate) fn aggregate_names<E>(
     list: impl FnOnce() -> Result<Vec<u8>, E>,
 ) -> Result<Vec<Vec<u8>>, E> {
     if let Some(names) = dbs {
-        return Ok(split_names(names)
-            .into_iter()
-            .map(<[u8]>::to_vec)
-            .collect());
+        return Ok(split_names(names).into_iter().map(<[u8]>::to_vec).collect());
     }
     let bytes = list()?;
     Ok(list_file_names(&bytes)
@@ -318,8 +315,7 @@ fn create_alias_file(
         let binary =
             id_list::is_binary_gi_list(&bytes).map_err(|text| Failure::SeqDb(text.into_bytes()))?;
         if !binary {
-            let mol_type = args.as_string("dbtype")?.bytes().next().unwrap_or(b'p');
-            let gil = converted_gi_list(&out, mol_type);
+            let gil = converted_gi_list(&out, seqtype);
             let ifname = std::mem::replace(&mut gilist, gil);
             // An input that does not open reads as empty (`ifstream`).
             let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
@@ -383,11 +379,17 @@ fn create_alias_file(
     Ok(())
 }
 
-/// The binary GI list `<out>.<mol_type>.gil` that a text `-gilist` is converted to (`mol_type`:
-/// the first letter of `-dbtype`), which the alias file names. Also the list of the new alias
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:440-445
+// The letter is the first of `-dbtype`, whose only values are `prot` and `nucl`.
+/// The binary GI list `<out>.p.gil` (`<out>.n.gil` for a nucleotide database, `seqtype`) that a
+/// text `-gilist` is converted to, which the alias file names. Also the list of the new alias
 /// file that the `-logfile` check reads (`report::log_inputs`).
-pub(crate) fn converted_gi_list(out: &[u8], mol_type: u8) -> Vec<u8> {
-    [out, b".", &[mol_type], b".gil"].concat()
+pub(crate) fn converted_gi_list(out: &[u8], seqtype: SeqType) -> Vec<u8> {
+    let letter = match seqtype {
+        SeqType::Protein => b'p',
+        SeqType::Nucleotide => b'n',
+    };
+    [out, b".", &[letter], b".gil"].concat()
 }
 
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).

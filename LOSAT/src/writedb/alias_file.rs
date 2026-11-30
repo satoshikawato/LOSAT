@@ -142,22 +142,23 @@ fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
 }
 
 // No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
-// of the run's reading of the new alias file before the run writes it. The header and `TITLE`
-// are left out: the reader takes no file name from them.
-/// The files that [`create_alias_file`] of `databases` with the GI list `gilist` (`-dblist` and
-/// `-dblist_file` of blastdb_aliastool) reads for a run of `db_use` when it opens the alias file
-/// `file_name` that it has written ([`SeqDb::read_paths_written`]): the reader on the search
-/// path `path` finds the new file, and its databases from its folder, as it finds them once the
-/// file is there.
+// of the run's reading of the new alias file before the run writes it. The header is left out:
+// its lines are comments, which the reader skips.
+/// The files that [`create_alias_file`] of `databases` with the GI list `gilist` and `title`
+/// (`-dblist` and `-dblist_file` of blastdb_aliastool) reads for a run of `db_use` when it opens
+/// the alias file `file_name` that it has written ([`SeqDb::read_paths_written`]): the reader on
+/// the search path `path` finds the new file, and its databases from its folder, as it finds them
+/// once the file is there.
 pub(crate) fn read_paths(
     file_name: &[u8],
     databases: &[&[u8]],
     seqtype: SeqType,
     gilist: &[u8],
+    title: &[u8],
     path: &SearchPath,
     db_use: DbUse,
 ) -> DbReadPaths {
-    let body = alias_body(databases, b"", gilist, FilterType::GiList);
+    let body = alias_body(databases, title, gilist, FilterType::GiList);
     let alias = alias_file_name(file_name, seqtype);
     let written = WrittenAlias::new(&alias, &body, path);
     SeqDb::read_paths_written(file_name, seqtype, path, db_use, written.as_ref())

@@ -176,11 +176,13 @@ a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
 workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
 about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-run keeps the last 8 MiB that its reads took (at most 64 pieces, counted by the exact bytes of the pieces), as an
-OS cache keeps them, in one store that the run makes when it opens its files and that every thread of a threaded
-search shares, and that is freed with the run: bytes read again, by any thread, come from there, and each place of a file that
-is read in order (a database's index is read in two places in turn; the blocks of a database that the
-threads take in turn) is read ahead from where its last read ended. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
+run's threads keep what their reads took, as an OS cache keeps it: each thread the last 8 MiB of its reads (at most 64
+pieces, counted by their exact bytes), as before, and, in a threaded search, the reads that went ahead are copied into
+one store that the run makes when it opens its files, that every thread of the run takes bytes from, and that is freed
+with the run (at most 8 MiB in 64 KiB blocks for the run, counted against the thread that read them). A read that does
+not go ahead stays its thread's own, which no other thread's reads push out. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
+blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
+read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

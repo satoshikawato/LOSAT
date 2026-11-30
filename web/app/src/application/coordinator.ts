@@ -1056,6 +1056,8 @@ export class Coordinator {
           ...(snapshot.queryFile === undefined ? { query: engineInput(snapshot.query) } : {}),
           ...(snapshot.database === undefined ? { subject: engineInput(snapshot.subject) } : {}),
           ...(files === undefined || files.length === 0 ? {} : { files }),
+          // The BLASTDB of the run's command (`BLASTDB=<folders> losat …`, argv.ts `commandWords`): the engine has it too.
+          ...(snapshot.database?.blastdbEnv === undefined ? {} : { blastdb: snapshot.database.blastdbEnv }),
           requestedThreads: snapshot.requestedThreads,
           ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),

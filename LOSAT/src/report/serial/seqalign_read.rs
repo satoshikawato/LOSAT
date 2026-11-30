@@ -900,7 +900,6 @@ impl<'a> ReadAlign<'a> {
 }
 
 impl ReadAlign<'_> {
-
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
     /// `GetSeqRange` of `row` of a Std-seg Seq-align (its Std-segs: the piece's, else every one):
     /// the row's intervals and points combined (`CRange::CombineWith`, which skips an empty

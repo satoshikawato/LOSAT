@@ -704,6 +704,11 @@ def check_samples() -> int:
         if plain and ncbi_hash_form(losat.encode()) != ncbi.encode():
             raise RuntimeError(f"{SAMPLES}: {losat!r} reads back as {ncbi_hash_form(losat.encode())!r}, not {ncbi!r}")
         count += 1
+    # Each text of the table reads back as NCBI's, inside a message and alone (`::` included).
+    for ncbi, losat in INTERNAL_NAMES:
+        for text in (ncbi, b"Error: " + ncbi + b"\n"):
+            if losat_bytes(text) != text.replace(ncbi, losat) or ncbi_hash_form(losat_bytes(text)) != text:
+                raise RuntimeError(f"INTERNAL_NAMES: {text!r} does not read back through {losat!r}")
     return count
 
 

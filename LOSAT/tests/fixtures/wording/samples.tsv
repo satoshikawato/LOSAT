@@ -64,7 +64,7 @@ BLAST engine error: Empty reference for CSearchDatabase.	LOSAT engine error: Emp
 BLAST Database creation error: Error: Cannot find CBioseq or deflines.	LOSAT database creation error: Error: Cannot find the Bioseq or deflines.
 No body in CBlast4_request	No body in Blast4-request
 BLAST Database error: No database names were passed to CSeqDB::CSeqDB().	LOSAT database error: No database names were passed to the database reader.
-BLAST engine error: Only whole or int typed seq_loc is supported for CBlastQueryVector	LOSAT engine error: Only whole or int typed seq_loc is supported for a query
+BLAST engine error: Only whole or int typed seq_loc is supported for CBlastQueryVector	LOSAT engine error: Only whole or int typed Seq-loc is supported for a query
 Unable to convert string '2020-13-45' to CTime	Unable to convert string '2020-13-45' to a time
 Wrong type of request data: CBlast4_queries::e_Bioseq_set expected	Wrong type of request data: Blast4-queries.bioseq-set expected
 Wrong type of request data: CBlast4_request_body::e_Queue_search expected	Wrong type of request data: Blast4-request-body.queue-search expected

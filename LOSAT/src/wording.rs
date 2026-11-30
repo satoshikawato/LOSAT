@@ -245,7 +245,7 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
     ),
     (
         "Only whole or int typed seq_loc is supported for CBlastQueryVector",
-        "Only whole or int typed seq_loc is supported for a query",
+        "Only whole or int typed Seq-loc is supported for a query",
     ),
     ("' to CTime", "' to a time"),
     (

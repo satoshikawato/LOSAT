@@ -99,7 +99,7 @@
   1.39 2026-11-29 (exception 16, `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and
   `SERIAL_VERIFY_DATA_WRITE` ignored; Owner instruction of 2026-11-28);
   1.40 2026-11-30 (exception 10: a `maskinfo_*` object that NCBI's buffer still holds at the serial
-  stream's `Close` on a failed output is NCBI's; line WW item WW4f; the Owner's answer of 2026-11-30)
+  stream's `Close` on a failed output is NCBI's; line WW item WW4f; the Owner's answer of 2026-11-30);
   1.41 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
   words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
   line RG-F3 item TAG-A)
@@ -613,18 +613,19 @@ BLAST+.
    well. The texts of the other families (such as `CSeq_align::GetSeqRange(): Row is empty`) join
    the table in the pull requests that follow within the same release; until then a test of
    `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
-   and fails on any other such name in a frozen standard error. The names that NCBI's ASN.1
-   specifications define (`Seq-align`, `Seq-inst.length`, `Blast4-request`) are words of the data
-   formats and stay. Since version 1.25 the error category prefixes, the version
+   and fails on any other such name in a frozen standard error, log or archive message. The
+   names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
+   `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
+   category prefixes, the version
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
    `NCBI BLAST+` speak of NCBI's program and stay. One producer: `LOSAT/src/wording.rs`
    (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
-   C++ exception reports (source paths, class names) or the other names of NCBI's C++ Toolkit in
-   their texts (`Empty CBlastQueryVector` reads `Empty sequence list`); the `BLAST ... error:`
-   prefixes and exit statuses are unchanged.
+   C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
+   names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
+   list`); the `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,
    2026-11-21, on a LOSAT Web screenshot whose failed run kept an outfmt 0 output that starts

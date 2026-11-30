@@ -134,3 +134,72 @@ fn lines_end_as_ncbis_stream_reader_ends_them() {
     assert_eq!(lines("1\r2"), ["1", "2"]);
     assert!(lines("").is_empty());
 }
+
+/// NCBI 2.17.0 (`blastp -taxids 9606 -outfmt 11` with the reads of the taxonomy file failing past
+/// its first page; line RG-F3 item O-3, probe M2): the post of the read that fails while the query
+/// steps is one error message of the archive, and the list is then an invalid taxid list. The
+/// reads fail as the system's do: the file is read through a handle on its first page alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
+    use crate::report::archive::{
+        ArchiveEncoding, ArchiveHandle, ArchiveRequest, DiagTee, OptionsHandle,
+    };
+    let new_handle = || {
+        ArchiveHandle::new(
+            ArchiveEncoding::Text,
+            ArchiveRequest {
+                program: "blastp",
+                application: "blastp",
+                service: "plain",
+                algorithm: Vec::new(),
+                database: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        )
+    };
+    let bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/taxfilter/taxonomy4blast.sqlite3"),
+    )
+    .unwrap();
+    let dir = crate::utils::test_dir::TempDir::unique("db-filter-taxonomy-read");
+    let blastdb = crate::utils::test_dir::ncbi_dir(&dir);
+    let file = blastdb.join(TAXONOMY_FILE);
+    std::fs::write(&file, &bytes).unwrap();
+    let first_page = dir.join("first_page");
+    std::fs::write(&first_page, &bytes[..4096]).unwrap();
+    crate::seqdb::file::refused_reads::refuse(&file, &first_page);
+    let settings = ApplicationSettings {
+        blastdb: Some(crate::utils::os_bytes::path_bytes(&blastdb).into_owned()),
+        ..ApplicationSettings::default()
+    };
+    let filter = DbFilterArgs {
+        taxids: Some(OsString::from("9606")),
+        ..DbFilterArgs::default()
+    };
+    let handle = new_handle();
+    let mut seen: Vec<u8> = Vec::new();
+    let result = {
+        let mut tee = DiagTee::new(&mut seen, handle.clone());
+        let mut diagnostics = RunDiagnostics::new(&mut tee, Some(&handle));
+        filter.resolve(&settings, "blastp", &mut diagnostics)
+    };
+    let error = result.expect_err("the failed read ends the list");
+    assert!(
+        format!("{error:#}").contains("Invalid taxidlist file"),
+        "{error:#}"
+    );
+    let post = QueryReadFailure::finalize_post("blastp");
+    assert_eq!(seen, post);
+    // The same message as an error post of the text: one message, of severity ERROR.
+    let error_post = new_handle();
+    error_post
+        .write_post(&mut Vec::new(), ERROR, &post)
+        .unwrap();
+    let expected = error_post.take_messages();
+    assert_eq!(expected.len(), 1);
+    assert_eq!(expected[0].0, ERROR);
+    assert_eq!(handle.take_messages(), expected);
+}

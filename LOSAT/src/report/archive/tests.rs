@@ -370,9 +370,10 @@ fn the_tee_saves_lines_for_the_next_archive() {
 
 /// NCBI 2.17.0 (`blastp -seqidlist` of a list with a token of form feeds, `-outfmt 11`; line RG-F3
 /// item O-3): the `cerr` line of the dropped token is on standard error, before the posts after it,
-/// and is no message of the archive; a post is, also after a muted write.
+/// and is no message of the archive; a post is one message of its severity, a post of several
+/// lines too, also after a muted write; a handle muted before the writes saves neither.
 #[test]
-fn a_cerr_text_reaches_the_stream_but_not_the_archive() {
+fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
     let handle = ArchiveHandle::new(
         ArchiveEncoding::Text,
         ArchiveRequest {

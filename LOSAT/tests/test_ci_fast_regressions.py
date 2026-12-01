@@ -319,7 +319,9 @@ class DbSearchFixtureTests(unittest.TestCase):
                 return "same", ""
             args = argparse.Namespace(losat=Path("no-such-losat"), threads=1, program="", only="", outfmts="",
                                       mem_rows=mem_rows, out=None, library=False)
+            # The stand-in rows own no N-thread freeze, so the files of the real rows are no stray freezes here.
             with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, self.MEM_ROWS)), \
+                    unittest.mock.patch.object(db_fixtures, "stray_thread_freezes", lambda rows: []), \
                     unittest.mock.patch.object(db_fixtures, "check_row", check_row), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(db_fixtures.check(args), 0)

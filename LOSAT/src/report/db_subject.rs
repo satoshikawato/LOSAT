@@ -999,9 +999,10 @@ pub const NO_LINE: u32 = u32::MAX;
 pub struct ShownInstead {
     /// The sequence with how the load came to it, and the sequence that the words of LOSAT's
     /// refusal name where LOSAT names none, in one field so that a [`HitLoad`] keeps 16 bytes: the
-    /// answers of a batch's prefetch hold one for each subject (`HitLoads::prefetched`; review 3
-    /// of line DBID hr-2a, M3; a field of its own for the named sequence made it 28 bytes and the
-    /// max RSS of a 200,000-subject BLASTP run 2.3 % higher, line DBID's report of 2026-11-29).
+    /// answers of a batch's prefetch hold one for each subject shown as another sequence
+    /// (`HitLoads::prefetched`; review 3 of line DBID hr-2a, M3; a field of its own for the named
+    /// sequence made it 28 bytes and the max RSS of a 200,000-subject BLASTP run 2.3 % higher,
+    /// line DBID's report of 2026-11-29).
     holder: ShownHolder,
     line: u32,
 }
@@ -7440,8 +7441,8 @@ pub struct HitLoads {
     /// The number of the reports given that NCBI's run reaches, where a report's load ended it
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
-    /// What each batch's prefetch gave for each subject of its prefetch set where that is not the
-    /// subject itself, by key, with the batch's number (`ReportRead::batch`;
+    /// What each batch's prefetch gave for each subject of its prefetch set where that is another
+    /// sequence (`HitLoad::Shown`), by key, with the batch's number (`ReportRead::batch`;
     /// [`HitLoads::prefetched`], [`HitLoads::prefetched_batches`]; the one record of the prefetch
     /// answers, RG-D pf-batch D1).
     /// Looked up for every reported subject of a batch (its checks and writes), by a hasher of the

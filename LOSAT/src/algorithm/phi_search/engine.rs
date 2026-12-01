@@ -191,8 +191,8 @@ pub(crate) fn setup(params: &PhiSetup<'_>) -> Result<PhiSearch, PhiSetupError> {
         params.x_drop_bits,
         params.x_drop_final_bits,
     );
-    let rows = QueryPssm {
-        rows: params
+    let rows = QueryPssm::new(
+        params
             .query
             .iter()
             .map(|&q| {
@@ -203,7 +203,7 @@ pub(crate) fn setup(params: &PhiSetup<'_>) -> Result<PhiSearch, PhiSetupError> {
                 row
             })
             .collect(),
-    };
+    );
     let costs = |x_drop| PhiGapCosts {
         gap_open: params.gap_open,
         gap_extend: params.gap_extend,

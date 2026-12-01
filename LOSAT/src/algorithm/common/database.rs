@@ -726,11 +726,14 @@ pub(crate) fn read_nucleotide_stores(
             .read_nucleotide_search_block(range)
             .map_err(|error| search_read_error(error, program))?;
         for i in 0..block.len() {
-            let (length, runs) = stored_parts(&block, i, program)?;
-            let runs = runs.unwrap_or_else(|fault| {
-                faults.push((stores.len(), fault));
-                Vec::new()
-            });
+            let (length, stored) = stored_parts(&block, i, program)?;
+            let runs = match stored.fault {
+                None => stored.runs,
+                Some(fault) => {
+                    faults.push((stores.len(), fault.error));
+                    Vec::new()
+                }
+            };
             stores.push(PackedNucleotide::from_stored(
                 block.nucleotide_packed(i),
                 length,
@@ -834,8 +837,9 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// Sequence `ordinal` of `db` as `read_nucleotide_stores` packs
 /// it (`PackedNucleotide::from_stored` of the stored 2-bit data, length and ambiguity runs), read
 /// with one read of the sequence file, and the error of its ambiguity runs (`StoredRuns`), for
-/// which the store holds none: the search reads its 2-bit data, and its fetch of the sequence's
-/// letters meets the error (`AmbiguityFetch`). The other errors are those of
+/// which the store holds none (every entry the data hold where only NCBI's reads past them fail,
+/// `AmbiguityFault::reach`): the search reads its 2-bit data, and its fetch of the sequence's
+/// letters meets the error (`AmbiguityFetch`, `AmbiguityFault::meets`). The other errors are those of
 /// `read_nucleotide_stores` for the same sequence: the search's read of one sequence
 /// (`SeqDb::read_nucleotide_search_sequence`, a negative length a store of no bases). With
 /// `mapped`, the bytes are read into a buffer that glibc maps from 1 MiB on, taken from
@@ -843,36 +847,48 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// and the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
 /// long sequence read for a while and dropped gives its pages back (a store is not given to the
 /// pool, which forgets the buffer). Without it they are read into the heap of the thread, where a
-/// dropped store's pages serve the next read.
+/// dropped store's pages serve the next read. With the store, the runs as stored when their
+/// offsets decrease (`seqdb::na8_runs_descend`, only a damaged database: the slices of NCBI's
+/// partial fetch and of its data loader can have other letters than the store,
+/// `PackedNucleotide::x_slices`, `PackedNucleotide::loader`) or when NCBI's rebuild of the whole
+/// sequence reads past their data (a fault with an `AmbiguityReach`: its slices that end before
+/// the reach read them), `None` otherwise.
 pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
     mapped: bool,
-) -> Result<(PackedNucleotide, Option<Arc<SeqDbError>>)> {
+) -> Result<(
+    PackedNucleotide,
+    Option<AmbiguityFault>,
+    Option<Vec<crate::seqdb::AmbiguityRun>>,
+)> {
     let block = if mapped {
         db.x_read_nucleotide_search_sequence_mapped(ordinal)
     } else {
         db.read_nucleotide_search_sequence(ordinal)
     }
     .map_err(|error| search_read_error(error, program))?;
-    let (length, runs) = stored_parts(&block, 0, program)?;
-    let (runs, fault) = match runs {
-        Ok(runs) => (runs, None),
-        Err(fault) => (Vec::new(), Some(fault)),
-    };
+    let (length, StoredRuns { runs, fault }) = stored_parts(&block, 0, program)?;
     let packed = block.x_into_nucleotide_packed();
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    Ok((
-        PackedNucleotide::x_from_stored_buffer(packed, length, &runs),
-        fault,
-    ))
+    let store_runs: &[crate::seqdb::AmbiguityRun] = match &fault {
+        Some(fault) if fault.reach.is_none() => &[],
+        _ => &runs,
+    };
+    let store = PackedNucleotide::x_from_stored_buffer(packed, length, store_runs);
+    let sliced = match &fault {
+        None => crate::seqdb::na8_runs_descend(&runs),
+        Some(fault) => fault.reach.is_some(),
+    };
+    let descending = sliced.then_some(runs);
+    Ok((store, fault, descending))
 }
 
-/// The length and the ambiguity runs (as stored, or the error of their read) of sequence `i` of
-/// `block`, with the errors of the sequence's store (`x_read_nucleotide_store`), without the
+/// The length and the ambiguity runs (as stored, with the error of their read) of sequence `i`
+/// of `block`, with the errors of the sequence's store (`x_read_nucleotide_store`), without the
 /// store.
 pub(crate) fn x_nucleotide_parts_in(
     block: &crate::seqdb::SequenceBlock,
@@ -883,8 +899,126 @@ pub(crate) fn x_nucleotide_parts_in(
 }
 
 /// The ambiguity runs of a stored nucleotide as NCBI's searches rebuild its letters
-/// (`RebuildDna::Na8`), or the error of their read (`stored_parts`).
-pub(crate) type StoredRuns = std::result::Result<Vec<crate::seqdb::AmbiguityRun>, Arc<SeqDbError>>;
+/// (`RebuildDna::Na8`), with the error of their read (`stored_parts`).
+pub(crate) struct StoredRuns {
+    /// The runs: none where the data cannot be read, every entry they hold where NCBI's rebuild
+    /// of the whole sequence reads past them (`AmbiguityFault::reach`).
+    pub(crate) runs: Vec<crate::seqdb::AmbiguityRun>,
+    /// The error of the read of the whole sequence's runs, `None` where they are read.
+    pub(crate) fault: Option<AmbiguityFault>,
+}
+
+/// The ambiguity data of a stored nucleotide that NCBI's rebuild of the whole sequence cannot
+/// read (`StoredRuns`): the error, and where the rebuild reads past the data, which region ends
+/// do (`reach`; `None` for the other errors, which every read of the data meets).
+#[derive(Clone, Debug)]
+pub(crate) struct AmbiguityFault {
+    pub(crate) error: Arc<SeqDbError>,
+    pub(crate) reach: Option<crate::seqdb::AmbiguityReach>,
+}
+
+impl AmbiguityFault {
+    /// Whether NCBI's read of the bases before `end` (a region's end; the sequence's length for
+    /// its whole rebuild) meets the error: every read where the data cannot be read, one that
+    /// reads past them (`AmbiguityReach::reads_past`) where the rebuild of the whole sequence does.
+    pub(crate) fn meets(&self, end: usize) -> bool {
+        self.reach.is_none_or(|reach| reach.reads_past(end))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1128-1131
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:206-215
+/// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of
+/// its alignments (`add`), the one model of those reads for BLASTN, TBLASTN and TBLASTX, of the
+/// subject itself and of a holder (`check_holder_read`). A batch's prefetch reads the subject
+/// range of each Seq-align, flipped where the Seq-align's query row is on the minus strand and its
+/// subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L` bases of the
+/// sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that reads the
+/// aligned strings (`FoundWriters::reads_aligned_rows`) reads the plus range and, for a subject
+/// row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. Only the end of the
+/// reads decides whether they read past ambiguity data shorter than their count
+/// (`AmbiguityReach::reads_past`), so the parts keep the plus ranges' greatest end and the lowest
+/// start of the flipped and the mirrored ones; `L` is the length of the sequence read (`to`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LoadedParts {
+    /// One past the last base of the plus ranges read (0: none).
+    end: usize,
+    /// The lowest start `s` of the ranges that a prefetch reads flipped.
+    flipped: Option<usize>,
+    /// The lowest start `s` of the ranges whose mirrored bases a report's strings read.
+    mirrored: Option<usize>,
+}
+
+impl LoadedParts {
+    /// Adds the reads of an alignment on the plus bases `[from, end)` of the subject: `prefetch`,
+    /// where a batch prefetches it, whether the prefetch flips its range (query row minus,
+    /// subject row plus); `strings`, where a report reads its aligned strings, whether their
+    /// subject row is on the minus strand.
+    pub(crate) fn add(
+        &mut self,
+        (from, end): (usize, usize),
+        prefetch: Option<bool>,
+        strings: Option<bool>,
+    ) {
+        if prefetch == Some(false) || strings.is_some() {
+            self.end = self.end.max(end);
+        }
+        let lowest = |at: &mut Option<usize>| *at = Some(at.map_or(from, |at| at.min(from)));
+        if prefetch == Some(true) {
+            lowest(&mut self.flipped);
+        }
+        if strings == Some(true) {
+            lowest(&mut self.mirrored);
+        }
+    }
+
+    /// Adds the reads of `other`, for the same sequence.
+    pub(crate) fn merge(&mut self, other: LoadedParts) {
+        self.end = self.end.max(other.end);
+        let lowest = |at: Option<usize>, other: Option<usize>| match (at, other) {
+            (Some(at), Some(other)) => Some(at.min(other)),
+            (at, other) => at.or(other),
+        };
+        self.flipped = lowest(self.flipped, other.flipped);
+        self.mirrored = lowest(self.mirrored, other.mirrored);
+    }
+
+    /// One past the last base that the reads reach in the sequence of `length` bases that they
+    /// read (0: none): a flipped range ends at `L - s + 2`, a mirrored one at `L - s`.
+    pub(crate) fn to(&self, length: usize) -> usize {
+        let flipped = self
+            .flipped
+            .map_or(0, |from| (length + 2).saturating_sub(from));
+        let mirrored = self.mirrored.map_or(0, |from| length.saturating_sub(from));
+        self.end.max(flipped).max(mirrored).min(length)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The reports' read of the letters of database nucleotide `holder`: the sequence whose letters
+/// they show for a subject of another OID (`report::shown_bioseq::Written::ordinal`; each
+/// program checks the reads of a subject's own letters with its traceback's model of them). NCBI's
+/// data loader reads the holder's `parts` (`LoadedParts::to` of the holder's length) on its slices
+/// up to the one that holds the last base read, and a read past ambiguity data shorter than their
+/// count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN, TBLASTN and TBLASTX
+/// alike. Ambiguity data that no read can read are the error of the reports' read of the letters,
+/// as before.
+pub(crate) fn check_holder_read(
+    db: &SeqDb,
+    holder: u32,
+    parts: &LoadedParts,
+) -> Result<(), SeqDbError> {
+    match db.nucleotide_ambiguity(holder, crate::seqdb::RebuildDna::Na8) {
+        Ok(ambiguity) => match parts.to(ambiguity.length()) {
+            0 => Ok(()),
+            to => db.loader_read_check(holder, to, &ambiguity),
+        },
+        Err(_) => Ok(()),
+    }
+}
 
 /// The length and the ambiguity runs of sequence `i` of `block`, with the errors of
 /// `read_nucleotide_stores` (which reads every sequence through it) for the length. NCBI's
@@ -898,10 +1032,107 @@ fn stored_parts(
     let length = block
         .nucleotide_len(i)
         .map_err(|error| search_read_error(error, program))?;
-    let runs = block
-        .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
-        .map_err(Arc::new);
-    Ok((length, runs))
+    let stored = match block.ambiguity_runs_reach(i, length) {
+        Ok((runs, None)) => StoredRuns { runs, fault: None },
+        Ok((runs, Some(reach))) => StoredRuns {
+            runs,
+            fault: Some(AmbiguityFault {
+                error: Arc::new(block.overrun_error(i)),
+                reach: Some(reach),
+            }),
+        },
+        Err(error) => StoredRuns {
+            runs: Vec::new(),
+            fault: Some(AmbiguityFault {
+                error: Arc::new(error),
+                reach: None,
+            }),
+        },
+    };
+    Ok((length, stored))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519
+// (blast_seqsrc.h:203-204: BLAST_SEQSRC_MINGAP 1024, BLAST_SEQSRC_OVERHANG 1024.) The ranges
+// come from every HSP that the batch keeps of the sequence (`BLAST_SetupPartialFetching`,
+// blast_traceback.c:1320-1370); the merged ranges do not depend on the order of equal starts.
+/// NCBI's partial-fetch ranges of a sequence of `length` bases
+/// whose HSPs cover `spans` (`[from, to)`): each widened by 1024 bases on both sides within the
+/// sequence, sorted by start, and merged into the range before unless it starts more than 1024
+/// bases after that one's end. Sorted and disjoint. The traceback of a sequence whose runs'
+/// offsets decrease reads them (BLASTN's `traceback_listed`, and EXPERIMENT LOSAT_X_BNTBRANGE;
+/// TBLASTN's stages after the preliminary one, on `translated_partial_span`s).
+pub(crate) fn x_partial_ranges(
+    spans: impl IntoIterator<Item = (usize, usize)>,
+    length: usize,
+) -> Vec<(usize, usize)> {
+    x_partial_ranges_padded(spans, length, x_tb_range_pad())
+}
+
+/// EXPERIMENT (`LOSAT_X_BNTBRANGEPAD=<bases>`, a test knob): NCBI's 1024 of `x_partial_ranges`
+/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback meet
+/// fences, so that the tests reach the whole sequence's second traceback. Not below 16: the
+/// start of a gapped alignment is found by reading up to 12 bases on each side of the seed
+/// (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
+fn x_tb_range_pad() -> usize {
+    static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PAD.get_or_init(|| {
+        std::env::var("LOSAT_X_BNTBRANGEPAD")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|pad| (16..=1 << 20).contains(pad))
+            .unwrap_or(1024)
+    })
+}
+
+pub(crate) fn x_partial_ranges_padded(
+    spans: impl IntoIterator<Item = (usize, usize)>,
+    length: usize,
+    pad: usize,
+) -> Vec<(usize, usize)> {
+    #[allow(non_snake_case)]
+    let (OVERHANG, MINGAP) = (pad, pad);
+    let mut ranges: Vec<(usize, usize)> = spans
+        .into_iter()
+        .map(|(from, to)| {
+            (
+                from.saturating_sub(OVERHANG).min(length),
+                to.saturating_add(OVERHANG).min(length),
+            )
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|range| range.0);
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (from, to) in ranges {
+        match merged.last_mut() {
+            Some(last) if from <= last.1.saturating_add(MINGAP) => last.1 = last.1.max(to),
+            _ => merged.push((from, to)),
+        }
+    }
+    merged
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1346-1363
+// The span may pass an end of the sequence; `BlastSeqSrcSetRangesArgAddRange` clips the widened
+// range to it (blast_seqsrc.c:466-480), so clipping the span first gives the same range.
+/// The span of the bases `[from, to)` that NCBI's partial fetch takes for a translated HSP
+/// (`BLAST_SetupPartialFetching`) of subject offsets `offset .. end` (residues in its frame) on
+/// a sequence of `length` bases: `(offset - 2) * 3 .. (end + 2) * 3`, turned over the sequence
+/// (`length - end' .. length - begin'`) for a frame below 0, clipped to `[0, length]`
+/// (`x_partial_ranges` reads it).
+pub(crate) fn translated_partial_span(
+    offset: i32,
+    end: i32,
+    frame: i32,
+    length: usize,
+) -> (usize, usize) {
+    let len = length as i64;
+    let mut begin = (i64::from(offset) - 2) * 3;
+    let mut end = (i64::from(end) + 2) * 3;
+    if frame < 0 {
+        (begin, end) = (len - end, len - begin);
+    }
+    (begin.clamp(0, len) as usize, end.clamp(0, len) as usize)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1404-1405
@@ -3983,8 +4214,8 @@ impl<'a> HeaderReader<'a> {
             // The letters of the formatters' fetch (the data loader's `GetAmbigSeq`).
             matches!(
                 (
-                    self.db.nucleotide_iupac(a, crate::seqdb::RebuildDna::Na8),
-                    self.db.nucleotide_iupac(b, crate::seqdb::RebuildDna::Na8),
+                    self.db.loader_iupac(a),
+                    self.db.loader_iupac(b),
                 ),
                 (Ok(letters_a), Ok(letters_b)) if letters_a == letters_b
             )
@@ -4159,9 +4390,11 @@ fn database_record(
 }
 
 /// With `-parse_deflines`, LOSAT's refusal of a reported database sequence whose Seq-align id is
-/// the id of a query of the scope `queries` (`query_batch::QueryScopes::of_query` of a query that
-/// reports it; a query whose ids the reports show: `-parse_deflines`, and the PSSM query of
-/// `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query instead, so its
+/// the id of a query of a scope: `found`, what that scope finds for it
+/// (`seqid::relation::QueryFinds::found` of `query_batch::QueryScopes::of_query` of a query that
+/// reports it, which the caller asks once; a query whose ids the reports show: `-parse_deflines`,
+/// and the PSSM query of `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query
+/// instead, so its
 /// reports show the query's title and letters for the database sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 8). Every report
 /// of a query batch asks for its own scope, also of a sequence whose header an earlier batch read.
 /// `oid` gives the sequence's OID, which the refusal names. The callers ask only where the
@@ -4174,12 +4407,14 @@ fn database_record(
 pub(crate) fn refuse_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
-    queries: &crate::blastinput::query_batch::QueryScope,
+    found: Option<crate::seqid::relation::Found>,
     program: &str,
 ) -> Result<()> {
-    let keys = subject.query_scope_keys();
+    let Some(found) = found else {
+        return Ok(());
+    };
     let query = query_with_shown_ids(program);
-    if queries.has_key(&keys.own) {
+    if !found.weak() {
         return Err(parsed_refusal(
             oid(),
             &format!(
@@ -4189,21 +4424,18 @@ pub(crate) fn refuse_id_of_a_query(
             program,
         ));
     }
-    if queries.has_key(&keys.weak) {
-        return Err(parsed_refusal(
-            oid(),
-            &format!(
-                "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
-                 of {query} in the \
-                 query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
-                 without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
-                 the query for it",
-                String::from_utf8_lossy(&subject.alignment_fasta())
-            ),
-            program,
-        ));
-    }
-    Ok(())
+    Err(parsed_refusal(
+        oid(),
+        &format!(
+            "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
+             of {query} in the \
+             query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
+             without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
+             the query for it",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ),
+        program,
+    ))
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query
@@ -4223,7 +4455,7 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// LOSAT's refusal of a database sequence that a description table shows (outfmt 0 to 4, the
 /// first `-num_descriptions` subjects) whose display id (`ParsedSubject::display_id`, the id of its
 /// description line) is, or is matched weakly by NCBI's scope to, the id of a query of the scope
-/// `queries` (`QueryScopeKeys::display`): the description line looks its title up again by that
+/// `queries` (`seqid::relation::QueryFinds::display_found`): the description line looks its title up again by that
 /// id, a second lookup after the one by the Seq-align id (`refuse_id_of_a_query`, every format),
 /// and NCBI's scope finds the query, so NCBI BLAST+ shows the query's title there (`gi|779|lcl|abc`
 /// and a query `lcl|abc`; review 3 of line RG item T3a). `queries` holds the ids of queries read
@@ -4233,11 +4465,11 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 pub(crate) fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
-    queries: &crate::blastinput::query_batch::QueryScope,
+    queries: crate::seqid::relation::QueryFinds<'_>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
-    if !queries.has_key(&subject.query_scope_keys().display) {
+    if queries.display_found(subject.reported_keys()).is_none() {
         return Ok(());
     }
     let mut display = Vec::new();
@@ -4269,7 +4501,7 @@ pub(crate) fn refuse_display_id_of_a_query(
 /// sequences by rank (BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b; BLASTP's `ListedTitles` asks
 /// the same refusals): for each query `0..num_queries` that reports a sequence (`reported`, by
 /// rank) with parsed Seq-ids (`parsed`, by rank; `oid_of` a rank's OID) whose display id the
-/// scope of the query's batch has (`scope_of`; `QueryScopeKeys::display`), with queries read
+/// scope of the query's batch finds a query for (`scope_of`; `QueryFinds::display_found`), with queries read
 /// without `-parse_deflines` (`generated`, their `lcl|Query_N`) or with it,
 /// `refuse_display_id_of_a_query` of each sequence whose description line its report shows
 /// (`described`, by rank: the description line looks the title up again by that id and NCBI shows
@@ -4284,7 +4516,7 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
+    scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
@@ -4303,7 +4535,8 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
             parsed_of(rank).is_some_and(|subject| {
                 asked
                     .get_or_insert_with(|| scope_of(query))
-                    .has_key(&subject.query_scope_keys().display)
+                    .display_found(subject.reported_keys())
+                    .is_some()
             })
         }) {
             continue;
@@ -5289,20 +5522,43 @@ impl<'d> ShownHolders<'d> {
 
     /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
     /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`).
+    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`): the
+    /// same length and the same letters as NCBI's data loader gives them. Of a nucleotide whose
+    /// last slices read past ambiguity data shorter than their count, the reports read only the
+    /// bases before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of
+    /// the read, `check_holder_read`, each program's traceback), so the letters compared are
+    /// those both sequences give there.
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
-        let letters = |ordinal| {
-            if self.protein() {
+        if self.protein() {
+            let letters = |ordinal: u32| {
                 self.db
                     .read_sequence(ordinal)
                     .map(|block| block.protein(0).to_vec())
-            } else {
-                self.db
-                    .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
-            }
-            .map_err(|error| database_error(error, self.program))
+                    .map_err(|error| database_error(error, self.program))
+            };
+            return Ok(letters(ordinal)? == letters(other)?);
+        }
+        let ambiguity = |ordinal: u32| {
+            self.db
+                .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
+                .map_err(|error| database_error(error, self.program))
         };
-        Ok(letters(ordinal)? == letters(other)?)
+        let (ambiguity, other_ambiguity) = (ambiguity(ordinal)?, ambiguity(other)?);
+        if ambiguity.length() != other_ambiguity.length() {
+            return Ok(false);
+        }
+        let readable = ambiguity
+            .loader_readable()
+            .min(other_ambiguity.loader_readable());
+        if readable == 0 {
+            return Ok(true);
+        }
+        let letters = |ordinal: u32, ambiguity| {
+            self.db
+                .loader_iupac_range_with(ordinal, 0, readable, ambiguity)
+                .map_err(|error| database_error(error, self.program))
+        };
+        Ok(letters(ordinal, &ambiguity)? == letters(other, &other_ambiguity)?)
     }
 }
 
@@ -8428,8 +8684,10 @@ impl TaxonomyRefusal {
 /// of the batches before. So the refusal fails that batch
 /// (`blastinput::app::ErrorAfterBatchReports`, as NCBI's own error of a lookup of the batch's
 /// prefetch does, [`prefetch_stop`]): the prologs, the reports of the batches before without the
-/// epilog, then the refusal, in every program and format (line DBID rf-1, DECISIONS 62 (22), the
-/// Owner's form of 2026-11-16 for line RG's Q-X2c). Any other error is returned as it is.
+/// epilog, then the refusal, in every program and format (line DBID rf-1, DECISIONS 62 (22);
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to every program, Owner-delegated; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c,
+/// 2026-11-16). Any other error is returned as it is.
 pub(crate) fn batch_loads_error(query: usize, error: anyhow::Error) -> anyhow::Error {
     if TaxonomyRefusal::fails_its_batch(&error) {
         return ErrorAfterBatchReports::of_batch(query, error).into();
@@ -9879,12 +10137,12 @@ pub(crate) struct PrefetchQueries<'a> {
     pub(crate) error_query: usize,
     /// The query records that NCBI's scope holds at the batch's prefetch, asked only where the
     /// batch stops ([`stop_lookup_unsure`]): the one owner of the ids of the queries of a scope is
-    /// `query_batch::QueryScope` (`QueryScope::of_shown_records`). They are the input records that
+    /// `seqid::relation::QueryIndex` (`query_batch::index_of_shown_records`). They are the input records that
     /// NCBI's reader has added for the batch (a record that `-query_loc` drops included, and the
     /// query of a PSSM), and in outfmt 5, whose scope the formatter does not reset
     /// (`CBlastFormat::ResetScopeHistory`, cited at [`stop_lookup_unsure`]), those of the batches
     /// before too; never those of the batches after.
-    scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     /// The outfmt 5 reports of the queries before the batch, where outfmt 5 is the first format
     /// of a program that writes them after the stop ([`PrefetchQueries::after_xml_reports`]).
     xml_before: Option<&'a XmlReportsBefore<'a>>,
@@ -9898,7 +10156,7 @@ impl<'a> PrefetchQueries<'a> {
     /// prefetch `scope` makes.
     pub(crate) fn new(
         error_query: usize,
-        scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Self {
         Self {
             error_query,
@@ -9911,7 +10169,7 @@ impl<'a> PrefetchQueries<'a> {
     /// The maker of the batch's scope of queries (`new`), which the check of line RG item X7 asks
     /// too (`query_batch::GeneratedQueries`): one producer of a batch's scope (review 1 of X7-1,
     /// S1).
-    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope {
+    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::seqid::relation::QueryIndex {
         self.scope
     }
 
@@ -9937,7 +10195,7 @@ impl<'a> PrefetchQueries<'a> {
     }
 
     /// Builds NCBI's query scope at this batch's prefetch.
-    pub(crate) fn query_scope(&self) -> crate::blastinput::query_batch::QueryScope {
+    pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
         (self.scope)()
     }
 }
@@ -10244,12 +10502,16 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     let stops = stops_before_failure(db, &subjects, map);
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
-    // The loads that it reads; not a stopping one after the failure, nor one of a subject whose
-    // own key (`seqid::defline_set::scope_keys`) a query of the batch's scope has and whose load
-    // would write a text (`ParsedSubject::load_writes_text`): for a generated id, that query is
-    // the one NCBI's scope finds, which loads nothing of the sequence (such a sequence is refused
-    // at its batch's reports, after this prefetch's texts: line RG item X7-1r). The key of a
-    // name-only text Seq-id holds neither its alternative nor its release (line RG item X7-1w).
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject for which
+    // NCBI's scope surely finds a query of the batch's scope
+    // (`seqid::relation::QueryIndex::surely_finds`: by an id that it takes for the subject's own;
+    // LOSAT's weak keys are a superset of NCBI's weak match, so a weak find loads, as NCBI's
+    // prefetch does where its match misses; where it matches, the load is X7-2a-2's step 0: review
+    // 1 of line XT item X7-2a-1, B1) and whose load would write a text
+    // (`ParsedSubject::load_writes_text`): that query is the one NCBI's scope finds, which loads
+    // nothing of the sequence (for a generated id such a sequence is refused at its batch's
+    // reports, after this prefetch's texts: line RG item X7-1r). The key of a name-only text Seq-id
+    // holds neither its alternative nor its release (line RG item X7-1w).
     // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
     // those of the list, and a stopping one that a query may take is refused
     // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
@@ -10263,7 +10525,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
                 && query_scope
                     .get_or_init(|| (queries.scope)())
-                    .has_key(&parsed.query_scope_keys().own)
+                    .surely_finds(parsed.reported_keys())
         })
     };
     subjects.retain(|subject| {
@@ -11288,7 +11550,7 @@ impl LoadOrder {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2032-2068 and 1449-1468
 // A data source without a loader (the queries' entries) finds a Bioseq of the id itself or, where
 // it holds none, of an id that the id matches weakly (`x_GetSeqMatch`), as the reports' reads
-// find a query (`refuse_id_of_a_query`'s keys, `QueryScopeKeys::own` and `weak`).
+// find a query (`refuse_id_of_a_query`'s keys, `QueryFinds::found`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
 /// Why NCBI's prefetch may never make the lookup of the Seq-align id of the stopping subject
 /// `parsed` of the batch of `queries` that fails with its exception (reviews 1 to 3 of
@@ -11332,9 +11594,7 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
-    let keys = parsed.query_scope_keys();
-    let scope = (queries.scope)();
-    if scope.has_key(&keys.own) || scope.has_key(&keys.weak) {
+    if (queries.scope)().found(parsed.reported_keys()).is_some() {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),
             instead: Some(Vec::new()),

@@ -62,7 +62,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
-use crate::seqid::id_scope::{scope_finds, ScopeIndex};
+use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
 
@@ -407,16 +407,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// The query Bioseqs of the request that NCBI's scope finds for `id`, in order (none where
-    /// the queries are locations, which only the database's loader gives).
-    pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
+    /// The query Bioseq or Bioseqs of the request that NCBI's scope finds for `id` (none where the
+    /// queries are locations, which only the database's loader gives).
+    pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.query_ids.finds(id)
     }
 
     /// The queries whose Bioseq the scope gives for a row's query id `id`: the request's query
     /// Bioseqs that NCBI's scope finds for it, or where the queries are locations those whose
     /// database Bioseq it finds.
-    fn row_queries(&self, id: &ParsedSeqId) -> Vec<usize> {
+    fn row_queries(&self, id: &ParsedSeqId) -> Option<Finds> {
         if self.queries.iter().any(|query| query.bioseq().is_none()) {
             self.located_ids.finds(id)
         } else {
@@ -424,15 +424,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// The `-subject` Bioseqs that NCBI's scope finds for `id`, in order.
-    fn subjects_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
+    fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.subject_ids.finds(id)
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
-        self.queries_holding(id).is_empty() && self.subjects_holding(id).is_empty()
+        self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
     }
 }
 
@@ -603,17 +603,17 @@ impl<'db> Subjects<'db> {
             self.last = Some(at);
             return Ok(self.keys[at].1);
         }
-        let source = match scope.queries_holding(id).as_slice() {
-            [query] => SubjectSource::Query(*query),
-            [_, _, ..] => {
+        let source = match scope.queries_holding(id) {
+            Some(Finds::One(query)) => SubjectSource::Query(query),
+            Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.formats(),
                     "a subject id that names several query Bioseqs of the request",
                 ))
             }
-            [] => match inputs.database {
-                None => match scope.subjects_holding(id).as_slice() {
-                    [at] => SubjectSource::Bioseq(*at),
+            None => match inputs.database {
+                None => match scope.subjects_holding(id) {
+                    Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                     _ => {
                         return Err(refused_in(
                             inputs.formats(),
@@ -1680,9 +1680,9 @@ pub(super) fn located_queries<'r>(
         let mut out = Vec::new();
         for id in ids {
             let id = id?;
-            match index.finds(id).as_slice() {
-                [at] => out.push(QueryEntry::new(subjects[*at], believe)),
-                [] => {
+            match index.finds(id) {
+                Some(Finds::One(at)) => out.push(QueryEntry::new(subjects[at], believe)),
+                None => {
                     return Ok(Located::Elsewhere {
                         local: matches!(id, ParsedSeqId::Local(_)),
                     })
@@ -1794,9 +1794,7 @@ fn database_letters(
             block.protein(0),
         ));
     }
-    let ambiguity = db.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
-    let length = ambiguity.length();
-    db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity)
+    db.loader_iupac(ordinal)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-808, 1024-1047
@@ -1833,10 +1831,10 @@ fn subject_header_texts(
         let Some(id) = subject.best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        let shown = match scope.queries_holding(id).as_slice() {
-            [at] => scope.queries[*at].bioseq().expect("a query Bioseq"),
-            [] => match scope.subjects_holding(id).as_slice() {
-                [at] => scope.subjects[*at],
+        let shown = match scope.queries_holding(id) {
+            Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
+            None => match scope.subjects_holding(id) {
+                Some(Finds::One(at)) => scope.subjects[at],
                 _ => return Err(refused("a subject id that names several -subject Bioseqs")),
             },
             _ => return Err(refused("a subject id that names several query Bioseqs")),
@@ -2030,8 +2028,8 @@ impl<'p> PrePass<'p, '_, '_> {
         let query_id = align
             .seq_id(0)
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
-        let q_idx = match self.scope.row_queries(query_id).as_slice() {
-            [at] => *at,
+        let q_idx = match self.scope.row_queries(query_id) {
+            Some(Finds::One(at)) => at,
             _ => {
                 return Err(RowEnd::Refusal(refused(
                     "a query id that names no query Bioseq of the request, or several Bioseqs",
@@ -2973,7 +2971,7 @@ impl<'r> LetterCache<'r> {
                     let from = (from as usize).min(length);
                     let end = (to as usize).saturating_add(1).min(length);
                     let letters = if from < end {
-                        db.nucleotide_iupac_range_with(ordinal, from, end, ambiguity)
+                        db.loader_iupac_range_with(ordinal, from, end, ambiguity)
                             .map_err(db_failed)?
                     } else {
                         Vec::new()

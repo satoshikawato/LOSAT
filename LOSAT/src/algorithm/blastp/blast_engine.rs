@@ -2987,7 +2987,8 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 /// (the record's lower-case runs with `-lcase_masking`, `x_soft_subject::x_subject_masks`; a
 /// masked database search's masks, `db_mask_search::shown_db_subject_masks`), at the columns of
 /// `x_FillLocList` (`query_anchored::fill_row_loc_list`: a mask position outside the aligned range
-/// is the row's first or last residue), which `x_OutputSeq` puts in lower case when it writes the
+/// is the row's first or last residue; a mask that misses its own row goes through the other where
+/// the pair's Seq-ids match, `pairs`), which `x_OutputSeq` puts in lower case when it writes the
 /// row. The lists are not kept (`query_anchored::output_seq`): one `HspMasks` serves every row,
 /// except under `-html`, where each HSP's go to `html_masks` in the order of `hits`
 /// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans).
@@ -2995,71 +2996,86 @@ pub(crate) fn set_row_masks(
     hits: &mut [PairwiseHit],
     query_masks: Option<&[Vec<(i32, i32)>]>,
     subject_masks: [&std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>; 2],
+    pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
+    use crate::report::query_anchored::LocRow;
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
         if html_masks.is_some() {
             masks.clear();
         }
         let query = query_masks.map_or(&[][..], |masks| &masks[hit.hit.q_idx as usize][..]);
-        // A row without letters (`-ungapped`'s HSP of length 0, whose range ends before it
-        // starts) has no mask.
-        if let Some(shown) = hit
-            .query_seq
-            .as_mut()
-            .filter(|row| !query.is_empty() && !row.is_empty())
-        {
-            let mut letters = std::mem::take(shown).into_bytes();
-            let row = &letters;
-            masks.set_row(
-                0,
-                0,
-                row,
-                // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-                // residue).
-                |column| {
-                    row[column] != b'-'
-                        || hit
-                            .query_stored_gaps
-                            .binary_search(&(column as u32))
-                            .is_ok()
-                },
-                (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
-                true,
-                1,
-                query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
-            );
-            masks.lower_row(0, &mut letters);
-            *shown = String::from_utf8(letters).expect("ASCII alignment row");
-        }
         let key = (hit.hit.q_idx, hit.hit.s_idx);
         let mut runs = subject_masks
             .iter()
             .filter_map(|masks| masks.get(&key))
             .flatten()
             .peekable();
-        if let Some(shown) = hit
-            .subject_seq
-            .as_mut()
-            .filter(|row| !row.is_empty() && runs.peek().is_some())
-        {
-            let mut letters = std::mem::take(shown).into_bytes();
-            let row = &letters;
+        // A row without letters (`-ungapped`'s HSP of length 0, whose range ends before it
+        // starts) has no mask.
+        let query_row = hit.query_seq.as_deref().filter(|row| !row.is_empty());
+        let subject_row = hit.subject_seq.as_deref().filter(|row| !row.is_empty());
+        let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
+        let query_loc = query_row.map(|row| LocRow {
+            letters: row.as_bytes(),
+            // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
+            // residue).
+            residue: move |column: usize| {
+                row.as_bytes()[column] != b'-'
+                    || query_stored.binary_search(&(column as u32)).is_ok()
+            },
+            seq_range: (hit.hit.q_start as u32 - 1, hit.hit.q_end as u32 - 1),
+            plus: true,
+            width: 1,
+        });
+        let subject_loc = subject_row.map(|row| LocRow {
+            letters: row.as_bytes(),
             // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-            let stored = &hit.subject_stored_gaps;
-            masks.set_row(
-                1,
-                0,
-                row,
-                |column| row[column] != b'-' || stored.contains(&(column as u32)),
-                (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
-                true,
-                1,
-                runs.map(|&(from, to)| (from as u32, to as u32, 0)),
-            );
-            masks.lower_row(1, &mut letters);
-            *shown = String::from_utf8(letters).expect("ASCII alignment row");
+            residue: move |column: usize| {
+                row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
+            },
+            seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+            plus: true,
+            width: 1,
+        });
+        let pair = pairs.matches(key.0, key.1);
+        let set_query = match query_loc {
+            Some(own) if !query.is_empty() => {
+                masks.set_row(
+                    0,
+                    0,
+                    own,
+                    subject_loc.filter(|_| pair),
+                    query.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
+                );
+                true
+            }
+            _ => false,
+        };
+        let set_subject = match subject_loc {
+            Some(own) if runs.peek().is_some() => {
+                masks.set_row(
+                    1,
+                    0,
+                    own,
+                    query_loc.filter(|_| pair),
+                    runs.map(|&(from, to)| (from as u32, to as u32, 0)),
+                );
+                true
+            }
+            _ => false,
+        };
+        let rows = [
+            (0, set_query, &mut hit.query_seq),
+            (1, set_subject, &mut hit.subject_seq),
+        ];
+        for (row, set, shown) in rows {
+            if let Some(shown) = shown.as_mut().filter(|_| set) {
+                let mut letters = std::mem::take(shown).into_bytes();
+                masks.lower_row(row, &mut letters);
+                *shown = String::from_utf8(letters).expect("ASCII alignment row");
+            }
         }
         if let Some(table) = html_masks.as_deref_mut() {
             table.push(masks.copy_rows());
@@ -3080,49 +3096,6 @@ fn result_query_masks(
         return vec![Vec::new(); query_frames.len()];
     }
     query_record_masks(query_frames, offsets)
-}
-
-/// Outfmt 0's refusal of a query that is also a subject and has masks, each outfmt 0 output's
-/// (`believed::refuse_shared_masks_in`; the query-anchored sections draw these masks as NCBI
-/// does, `query_anchored::fill_loc_list`). A PSSM search's results carry no query masks
-/// (`report::record::carries_query_masks`), so neither arm of the refusal applies to psiblast:
-/// its Sbjct rows show the subject's masks on the subject's rows only (`SetSubjectMasks`, and only
-/// query masks are drawn by id).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1583-1584
-fn refuse_shared_record_masks(
-    args: &ResolvedBlastpArgs,
-    format_plans: &[BlastpReport],
-    outputs: &mut ReportOutputs<'_>,
-    query_records: &[FastaRecord],
-    query_frames: &[Vec<QueryFrame>],
-    offsets: &seq_range::Placements,
-) -> Result<()> {
-    let pairwise = |outfmt: &BlastpReport| {
-        matches!(
-            outfmt,
-            BlastpReport::Pairwise(crate::report::pairwise::PairwiseView::Pairwise)
-        )
-    };
-    if !args.parse_deflines
-        || !crate::report::record::carries_query_masks(args.app.program_type())
-        || !format_plans.iter().any(pairwise)
-    {
-        return Ok(());
-    }
-    let masks = query_record_masks(query_frames, offsets);
-    crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-        outputs
-            .formats
-            .iter_mut()
-            .zip(format_plans)
-            .filter(|(_, outfmt)| pairwise(outfmt))
-            .map(|(format, _)| &mut format.refusal),
-        query_records,
-        |query| masks.get(query).is_some_and(|m| !m.is_empty()),
-        args.lcase_masking,
-        args.app.name(),
-    )
 }
 
 /// The masked regions of each query as NCBI's `TMaskedQueryRegions` holds them (`Map`,
@@ -7627,9 +7600,7 @@ fn x_bp_encode_block_subjects(
 // (`blastp_database_search_space`, with `-db` or `-dbsize`), no database whose setup count the
 // reference path refuses (`call_setup::setup_count_refused`; the search of all queries refuses
 // both after the reports of the batches before the failing one, `split_steps::batch_failure`, the
-// one place of those refusals), no query that is also a subject under
-// `-parse_deflines` where outfmt 0 can fail alone (its refusal of such a record's masks is outfmt
-// 0's alone, `believed::refuse_shared_masks_in`), and none of the other refusals of the
+// one place of those refusals), and none of the other refusals of the
 // search of all queries that come before its rows (`x_block_search_refuses_nothing`): a block
 // search would have written the reports of the blocks before. Both lookup tables
 // (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it.
@@ -7694,26 +7665,6 @@ fn x_query_block_plan(
     {
         return None;
     }
-    // A query that is also a subject under `-parse_deflines`, in a call whose outfmt 0 can fail
-    // alone (LOSAT Web's outfmt 0 when the argv asks for another format): outfmt 0's refusal of
-    // such a record's masks is that format's alone (`believed::refuse_shared_masks_in`), which the
-    // blocks' outputs, whose refusals fail the call, cannot make (line WQA's sweep, D7, 2026-11-19).
-    if args.parse_deflines
-        && outputs.formats.iter().any(|format| {
-            matches!(
-                format.refusal,
-                crate::api::local_blast::FormatRefusal::FailsAlone
-            ) && matches!(
-                blastp_text_format(format.outfmt),
-                Ok(OutputFormat::Pairwise)
-            )
-        })
-        && queries
-            .iter()
-            .any(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
-    {
-        return None;
-    }
     // Outfmt 1 to 4, 8, 9, 12, 5, 15 and 16 are the ones `blastp_text_format` does not know.
     // The custom tabular reports of outfmt 6 and 7 (a field list or a delimiter, `tabular`) as
     // the default ones: each query's lines depend only on its final list and fixed inputs (the
@@ -7775,9 +7726,8 @@ fn x_query_block_plan(
         .map(|format| kind_of(format.outfmt))
         .collect::<Option<Vec<_>>>()?;
     // Outfmt 1 to 4 refuse a section that NCBI BLAST+ aborts on, and a database sequence that NCBI
-    // shows as a query, in the call that reports the query, before any byte of it (`run_call`, as
-    // outfmt 0 refuses the masks of a shared record, `believed::refuse_shared_masks_in`): in a block
-    // search, after the bytes of the blocks before (NCBI's own bytes before its abort depend on
+    // shows as a query, in the call that reports the query, before any byte of it (`run_call`): in
+    // a block search, after the bytes of the blocks before (NCBI's own bytes before its abort depend on
     // its buffers, so no prefix is NCBI's); the blocks are taken as for outfmt 0. (The second
     // has parsed Seq-ids, which the block search never takes, `database::x_titles_allow_blocks`:
     // it refuses in the search of all queries, before any byte.)
@@ -11494,8 +11444,6 @@ fn prefetch_call<'a>(
         t_search,
         final_traceback_start,
     } = searched;
-    let query_frames_held = query_frames;
-    let query_frames: &[Vec<QueryFrame>] = &query_frames_held;
     let subjects: &[EncodedProtein] = match listed_subjects.as_ref() {
         Some(listed) => &listed.encoded,
         None => &subject_set,
@@ -11756,21 +11704,9 @@ fn prefetch_call<'a>(
     // A batch that these refusals fail (a sequence found by a generated id, line RG item X7) is
     // refused at its reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    let unreportable = report_prep::refuse_unreportable(&prep, &rows_of).map_err(|error| {
+    report_prep::refuse_unreportable(&prep, &rows_of).map_err(|error| {
         crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut prefetched.posts)
-    });
-    // It was the first of `refuse_unreportable`'s refusals and its error still comes first; it is
-    // made after them because they read `prep`, which holds the outputs (line WQA's sweep, D7,
-    // 2026-11-19).
-    refuse_shared_record_masks(
-        &args,
-        format_plans,
-        outputs,
-        query_records,
-        query_frames,
-        &ranges.query_input.placements,
-    )?;
-    unreportable?;
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
@@ -11905,7 +11841,7 @@ fn prefetch_call<'a>(
         query_ids,
         query_titles,
         query_lengths,
-        query_frames: query_frames_held,
+        query_frames,
         subject_set,
         x_meta,
         subject_titles: call_titles,

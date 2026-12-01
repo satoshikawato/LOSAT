@@ -3368,7 +3368,12 @@ mod tests {
     // rows pd.* and the others), in its format, its inputs registered together for its argv
     // (`registered_streams`), and stream 3 NCBI's standard error. The IDs that the *inputs*
     // response shows for the records are the first two columns of outfmt 6 (`qaccver`, `saccver`),
-    // which the application's results show.
+    // which the application's results show. Stream 0 of a row of another format is NCBI's outfmt 0
+    // of the row's argv where the manifest freezes it: the pd.self rows, a record that is both a
+    // query and a subject and has masks, whose outfmt 0 LOSAT refused, that format's alone, until
+    // line RG-KB item 12d (2026-11-29) drew its masks as NCBI draws them. Every pd.self row of
+    // another format has its argv's outfmt 0 frozen (TBLASTX rows 5-16 and col: row
+    // pd.self.tblastx.m.all.0, 12d r11), so none of them leaves its stream 0 unchecked.
     #[test]
     fn parse_deflines_runs_write_ncbis_outputs() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
@@ -3389,7 +3394,13 @@ mod tests {
             rows.iter().map(|(_, argv)| argv[0].as_str()).collect();
         assert_eq!(programs.len(), 6, "{programs:?}");
         assert!(rows.len() >= 130, "{}", rows.len());
-        let (mut shown, mut gaps, mut alone) = (0, 0, 0);
+        // The frozen outfmt 0 of each argv: the same program, inputs and options.
+        let outfmt_0: std::collections::HashMap<&[String], &str> = rows
+            .iter()
+            .filter(|(_, argv)| argv.last().is_some_and(|outfmt| outfmt == "0"))
+            .map(|(id, argv)| (&argv[..argv.len() - 2], id.as_str()))
+            .collect();
+        let (mut shown, mut gaps, mut zero, mut self_zero) = (0, 0, 0, 0);
         for (id, argv) in &rows {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             let at = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
@@ -3402,12 +3413,6 @@ mod tests {
                     .any(|line| line.starts_with(b">?"))
             });
             gaps += usize::from(gap_line);
-            // The pd.self rows other than outfmt 0: a record that is both a query and a subject and
-            // has masks, whose outfmt 0 LOSAT refuses, that format's alone
-            // (`believed::refuse_shared_masks_in`; line WQA's sweep, D7, 2026-11-19): the run
-            // writes the argv's format and outfmt 0 fails alone, its refusal on stream 3 after the
-            // CLI's warnings.
-            let shared_masks = id.starts_with("pd.self.") && !id.ends_with(".0");
             let streams = try_registered_streams(&words, &query, &subject)
                 .unwrap_or_else(|error| panic!("{id}: {error}"));
             let outfmt = at("-outfmt");
@@ -3429,32 +3434,23 @@ mod tests {
                 .get(&STREAM_DIAGNOSTICS)
                 .cloned()
                 .unwrap_or_default();
-            if shared_masks {
-                let program = match words[0] {
-                    "blastn" => "BLASTN",
-                    "blastp" => "BLASTP",
-                    _ => "TBLASTX",
-                };
-                let refusal = format!(
-                    "is both a query and a subject under -parse_deflines and has masks (NCBI \
-                     BLAST+ draws them at the other record's places in outfmt 0); this is not \
-                     supported by LOSAT's {program}\n"
-                );
-                let rest = text(&diagnostics)
-                    .strip_prefix(text(&stderr).as_str())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| panic!("{id}: stream 3 {}", text(&diagnostics)));
-                assert!(
-                    rest.starts_with("Error: the record ") && rest.ends_with(&refusal),
-                    "{id}: stream 3 after the CLI's: {rest}"
-                );
-                assert!(
-                    streams.get(&0).is_none_or(Vec::is_empty),
-                    "{id}: outfmt 0 failed alone"
-                );
-                alone += 1;
-            } else {
-                assert_eq!(text(&diagnostics), text(&stderr), "{id}: stream 3");
+            assert_eq!(text(&diagnostics), text(&stderr), "{id}: stream 3");
+            let frozen = outfmt_0
+                .get(&argv[..argv.len() - 2])
+                .filter(|_| outfmt != "0");
+            assert!(
+                frozen.is_some() || outfmt == "0" || !id.starts_with("pd.self."),
+                "{id}: no frozen outfmt 0 of its argv (LOSAT/tests/outfmt0_manifest.tsv), so its \
+                 stream 0 would go unchecked"
+            );
+            if let Some(frozen) = frozen {
+                let ncbi = ncbi_output_in_losat_words(&read(&format!(
+                    "tests/fixtures/outfmt0/{frozen}.out"
+                )));
+                let ours = streams.get(&0).cloned().unwrap_or_default();
+                assert!(ours == ncbi, "{id}: stream 0 ({frozen})\n{}", text(&ours));
+                zero += 1;
+                self_zero += usize::from(id.starts_with("pd.self."));
             }
             if outfmt != "6" {
                 continue;
@@ -3493,9 +3489,12 @@ mod tests {
         }
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
-        assert_eq!(alone, 33, "the pd.self rows other than outfmt 0");
+        assert_eq!(
+            self_zero, 33,
+            "the pd.self rows of another format, each with its frozen outfmt 0"
+        );
         eprintln!(
-            "{} rows, {gaps} with a gap line, {alone} with outfmt 0 failed alone, {shown} outfmt 6 rows' ids",
+            "{} rows, {gaps} with a gap line, {zero} of another format with outfmt 0 compared, {shown} outfmt 6 rows' ids",
             rows.len()
         );
     }

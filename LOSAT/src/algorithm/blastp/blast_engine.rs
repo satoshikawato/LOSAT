@@ -6651,7 +6651,7 @@ fn refuse_held_xml2_reports(
             args.app.name()
         );
     }
-    if !crate::report::blast_xml2::queries_dropped(false, iterative, args.psi_search.is_none()) {
+    if !crate::report::blast_xml2::queries_dropped(false, iterative, args.psi_search.is_none(), true) {
         return Ok(());
     }
     let program = args.app.name();

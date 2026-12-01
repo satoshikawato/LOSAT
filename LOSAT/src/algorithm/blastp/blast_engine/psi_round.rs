@@ -2362,7 +2362,7 @@ fn write_round_epilogs(
                         args,
                         database,
                         subject_source.fasta_records(),
-                        args.psi_search.is_none(),
+                        (args.psi_search.is_none(), true),
                     );
                     super::report_write::write_xml2_round_end(
                         args,

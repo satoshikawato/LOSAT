@@ -664,9 +664,9 @@ fn equal_score_features_follow_the_handle_range_keys() {
     }
 }
 
-/// Features NCBI orders by a range LOSAT does not model make an order tie: a circular source
-/// among two, and a source with pieces under two Seq-ids of `N` among two (NCBI BLAST+ 2.17.0
-/// names `Csrc` and `Nsrc`). The title is made with each first; the texts differ alone, so the
+/// Features NCBI orders by a range LOSAT does not model make an order tie: a source with pieces
+/// under two Seq-ids of `N` among two (NCBI BLAST+ 2.17.0 names `Csrc` and `Nsrc`); a circular
+/// source is modelled, and gets its title alone. The title is made with each first; the texts differ alone, so the
 /// title carries the others with the tie's code (`AsnTitle`), which makeblastdb refuses where it
 /// keeps the title. A source whose piece under the CDS's Seq-id does not hold the CDS is no
 /// candidate (NCBI names it neither alone nor beside `Nsrc`), so no tie.
@@ -681,11 +681,10 @@ fn equal_score_features_of_unmodeled_ranges_are_order_ties() {
     let circular = r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
             { data biosrc { org { taxname "Csrc" } }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 19, strand plus, id local str "N" } } },
             { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#;
-    order_tie(
-        &tie_probe(circular),
-        FEAT_CIRCULAR,
-        "unnamed protein product [Csrc]",
-    );
+    // The circular source is modelled (it goes first by the range NCBI gives it).
+    let p = &title_picks_of(&tie_probe(circular)).unwrap()[2];
+    assert_eq!(p.text, "unnamed protein product [Csrc]", "{p:?}");
+    assert!(p.alternatives.is_empty() && p.pick_order.is_none(), "{p:?}");
     let two_ids = |hsrc: &str| {
         tie_probe(&format!(
             r#"{{ {{ data biosrc {{ org {{ taxname "Nsrc" }} }}, location int {{ from 0, to 29, strand plus, id local str "N" }} }},
@@ -1418,10 +1417,9 @@ fn the_gene_of_a_cds_follows_the_cfeattree_scan() {
 
 /// Genes that hold a CDS alike out of more than 16 gene ranges make an order tie
 /// (`FEAT_SORT_ORDER`: NCBI BLAST+ 2.17.0 names `G09` of the 17 equal genes of
-/// impl/fix7/tie4/gen/t5a_sort17.asn, as its sort orders them), and so do genes that hold a CDS
-/// alike when one of them has a circular handle on the CDS's Bioseq (`FEAT_CIRCULAR`, a split
-/// gene twice on a circular `N`; no NCBI probe): the title is made with each gene first, and
-/// makeblastdb refuses it where it keeps the title.
+/// impl/fix7/tie4/gen/t5a_sort17.asn, as its sort orders them): the title is made with each gene
+/// first, and makeblastdb refuses it where it keeps the title. Two equal genes split over the
+/// origin of a circular `N` are no tie (`t7_cg_ab`: `Ga`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1762-1806,2531-2700
 #[test]
@@ -1462,11 +1460,211 @@ fn equal_gene_pairs_of_unmodeled_orders_are_order_ties() {
         gene("Gb", &over),
         cds(&plus_int(5, 9, "N"))
     );
-    order_tie(
-        &npd_probe(true, &split),
-        FEAT_CIRCULAR,
-        &["Ga gene product", "Gb gene product"],
+    // A split gene twice on a circular `N` is modelled: both genes have the range of the wrap
+    // and the order of equal features names `Ga` (impl/fix7/tie4/gen `t7_cg_ab`).
+    let titles = title_picks_of(&npd_probe(true, &split)).unwrap();
+    assert_eq!(titles[1].text, "Ga gene product", "{:?}", titles[1]);
+    assert!(
+        titles[1].alternatives.is_empty() && titles[1].pick_order.is_none(),
+        "{:?}",
+        titles[1]
     );
+}
+
+/// A circular or split gene or source is ordered by the range `CFeat_CI` gives it: on a circular
+/// Bioseq a location that goes back over the origin has the range from its left end of the
+/// pieces after the wrap to the right end of the pieces before it (the first piece's strand
+/// decides which two ends), on a linear one the range of all pieces. The order of features of
+/// equal range follows it, so the pick is one title with no order tie (NCBI BLAST+ 2.17.0, P's
+/// title of impl/fix7/tie4/gen `t7_cg_*` and `t7_co_*` of PR #1675's records).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1366-1383,3343-3384
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:115-209,299-327
+#[test]
+fn circular_and_split_features_order_by_the_range_cfeat_ci_gives() {
+    let at = |parts: &[(u32, u32)], strand: &str| {
+        let ints: Vec<String> = parts
+            .iter()
+            .map(|&(a, b)| {
+                format!("int {{ from {a}, to {b}, strand {strand}, id local str \"N\" }}")
+            })
+            .collect();
+        format!("mix {{ {} }}", ints.join(", "))
+    };
+    let gene =
+        |locus: &str, loc: &str| format!("{{ data gene {{ locus \"{locus}\" }}, location {loc} }}");
+    let src = |name: &str, loc: &str| {
+        format!("{{ data biosrc {{ org {{ taxname \"{name}\" }} }}, location {loc} }}")
+    };
+    let cds = |strand: &str| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location int {{ \
+             from 5, to 9, strand {strand}, id local str \"N\" }} }}"
+        )
+    };
+    // (circular, strand, first feature's pieces, second feature's pieces, the pick)
+    type Case<'a> = (bool, &'a str, &'a [(u32, u32)], &'a [(u32, u32)], &'a str);
+    let cases: [(&str, Case); 12] = [
+        (
+            "t7_co_glin_ab",
+            (
+                false,
+                "plus",
+                &[(25, 29), (0, 14)],
+                &[(20, 29), (0, 9)],
+                "Gb",
+            ),
+        ),
+        (
+            "t7_co_glin_ba",
+            (
+                false,
+                "plus",
+                &[(20, 29), (0, 9)],
+                &[(25, 29), (0, 14)],
+                "Ga",
+            ),
+        ),
+        (
+            "t7_co_gcir_ab",
+            (true, "plus", &[(25, 29), (0, 9)], &[(15, 19), (0, 9)], "Gb"),
+        ),
+        (
+            "t7_co_gcir_ba",
+            (true, "plus", &[(15, 19), (0, 9)], &[(25, 29), (0, 9)], "Ga"),
+        ),
+        (
+            "t7_co_glin_mab",
+            (
+                false,
+                "minus",
+                &[(0, 14), (25, 29)],
+                &[(0, 9), (20, 29)],
+                "Gb",
+            ),
+        ),
+        (
+            "t7_co_glin_mba",
+            (
+                false,
+                "minus",
+                &[(0, 9), (20, 29)],
+                &[(0, 14), (25, 29)],
+                "Ga",
+            ),
+        ),
+        (
+            "t7_co_scir_ab",
+            (
+                true,
+                "plus",
+                &[(25, 29), (0, 14)],
+                &[(20, 29), (0, 9)],
+                "Sb",
+            ),
+        ),
+        (
+            "t7_co_scir_ba",
+            (
+                true,
+                "plus",
+                &[(20, 29), (0, 9)],
+                &[(25, 29), (0, 14)],
+                "Sa",
+            ),
+        ),
+        (
+            "t7_co_slin_ab",
+            (
+                false,
+                "plus",
+                &[(25, 29), (0, 14)],
+                &[(20, 29), (0, 9)],
+                "Sb",
+            ),
+        ),
+        (
+            "t7_co_slin_ba",
+            (
+                false,
+                "plus",
+                &[(20, 29), (0, 9)],
+                &[(25, 29), (0, 14)],
+                "Sa",
+            ),
+        ),
+        (
+            "t7_co_slin_mab",
+            (
+                false,
+                "minus",
+                &[(0, 14), (25, 29)],
+                &[(0, 9), (20, 29)],
+                "Sb",
+            ),
+        ),
+        (
+            "t7_co_slin_mba",
+            (
+                false,
+                "minus",
+                &[(0, 9), (20, 29)],
+                &[(0, 14), (25, 29)],
+                "Sa",
+            ),
+        ),
+    ];
+    for (name, (circular, strand, first, second, pick)) in cases {
+        let is_gene = pick.starts_with('G');
+        let (a, b) = if is_gene { ("Ga", "Gb") } else { ("Sa", "Sb") };
+        let make = |label: &str, parts: &[(u32, u32)]| {
+            if is_gene {
+                gene(label, &at(parts, strand))
+            } else {
+                src(label, &at(parts, strand))
+            }
+        };
+        let ftable = format!(
+            "{{ {}, {}, {} }}",
+            make(a, first),
+            make(b, second),
+            cds(strand)
+        );
+        let titles = title_picks_of(&npd_probe(circular, &ftable)).unwrap();
+        let want = if is_gene {
+            format!("{pick} gene product")
+        } else {
+            format!("unnamed protein product [{pick}]")
+        };
+        assert_eq!(titles[1].text, want, "{name}: {:?}", titles[1]);
+        assert!(
+            titles[1].alternatives.is_empty() && titles[1].pick_order.is_none(),
+            "{name}: {:?}",
+            titles[1]
+        );
+    }
+    // Equal genes of the wrap: the first declared in the order of the labels (`t7_cg_*`).
+    let wrap = at(&[(20, 29), (0, 9)], "plus");
+    for (circular, first, second, pick) in [
+        (true, "Ga", "Gb", "Ga"),
+        (true, "Gb", "Ga", "Ga"),
+        (false, "Gb", "Ga", "Ga"),
+        (true, "b", "A", "A"),
+    ] {
+        let ftable = format!(
+            "{{ {}, {}, {} }}",
+            gene(first, &wrap),
+            gene(second, &wrap),
+            cds("plus")
+        );
+        let titles = title_picks_of(&npd_probe(circular, &ftable)).unwrap();
+        assert_eq!(
+            titles[1].text,
+            format!("{pick} gene product"),
+            "{first} {second}"
+        );
+        assert!(titles[1].alternatives.is_empty(), "{:?}", titles[1]);
+    }
 }
 
 /// Features with equal ranges follow the order of `CFeat_CI` (`AnnotView::cfeat_ci_cmp`): of two
@@ -1622,4 +1820,205 @@ fn equal_range_features_follow_the_cfeat_ci_order() {
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(titles, [want, "after prot"], "{name}");
     }
+}
+
+/// Features beside the ones a gene pick reads: an `mRNA` that overlaps the CDS leaves the gene
+/// as it is; a CDS that names an `mRNA` by Feat-id gets the gene of that mRNA in NCBI BLAST+
+/// 2.17.0 (`Ga` here, not `Gb`), which LOSAT follows when the mRNA names the gene or the mRNA
+/// has the range of the CDS, else refuses (`FEAT_MRNA_REF`); no other feature is followed; a
+/// nested `mix` with an `empty` of another Seq-id has the empty total range of `CompareSubLoc`
+/// (`t7_ne_*`), and a `mix` with a `feat` piece an order of its own that LOSAT does not model
+/// (`FEAT_LOC_REF`: both genes are picks; `t7_fs_a`..`t7_fs_d`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2106-2232,3127-3143
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:688-697,722-858
+#[test]
+fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
+    let int = |a: u32, b: u32| plus_int(a, b, "N");
+    let gene = |locus: &str, id: u32, loc: &str| {
+        format!("{{ id local id {id}, data gene {{ locus \"{locus}\" }}, location {loc} }}")
+    };
+    let mrna = |loc: &str, xref: &str| {
+        format!("{{ id local id 2, data rna {{ type mRNA }}, location {loc}{xref} }}")
+    };
+    let cds = |xref: &str| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {}{xref} }}",
+            int(5, 9)
+        )
+    };
+    let x = |id: u32| format!(", xref {{ {{ id local id {id} }} }}");
+    let p_title = |ftable: String| {
+        title_picks_of(&npd_probe(false, &ftable))
+            .unwrap()
+            .remove(1)
+    };
+
+    let (ga, gb) = (gene("Ga", 1, &int(0, 29)), gene("Gb", 3, &int(5, 9)));
+    let by_overlap = format!("{{ {ga}, {gb}, {}, {} }}", mrna(&int(0, 14), ""), cds(""));
+    assert_eq!(p_title(by_overlap).text, "Gb gene product");
+    let gene_of_mrna = format!(
+        "{{ {ga}, {gb}, {}, {} }}",
+        mrna(&int(0, 29), &x(1)),
+        cds("")
+    );
+    assert_eq!(p_title(gene_of_mrna).text, "Gb gene product");
+    // The gene of the mRNA a CDS names (`t7_mx_a`, `t7_mm_a`..`t7_mm_k`).
+    let gc = gene("Gc", 4, &int(20, 29));
+    let chain = |genes: &str, m: String, c: String| p_title(format!("{{ {genes}, {m}, {c} }}"));
+    let both = format!("{ga}, {gb}");
+    assert_eq!(
+        chain(&both, mrna(&int(0, 29), &x(1)), cds(&x(2))).text,
+        "Ga gene product"
+    );
+    assert_eq!(
+        chain(&both, mrna(&int(5, 9), &x(1)), cds(&x(2))).text,
+        "Ga gene product"
+    );
+    assert_eq!(
+        chain(&both, mrna(&int(0, 29), &x(3)), cds(&x(2))).text,
+        "Gb gene product"
+    );
+    // The mRNA comes ahead of a gene the CDS names itself (`t7_mm_j`, `t7_mm_k`).
+    for refs in [
+        ", xref { { id local id 2 }, { id local id 3 } }",
+        ", xref { { id local id 3 }, { id local id 2 } }",
+    ] {
+        assert_eq!(
+            chain(&both, mrna(&int(5, 9), &x(1)), cds(refs)).text,
+            "Ga gene product"
+        );
+    }
+    // An mRNA with the range of the CDS and no gene of its own, or a gene that is missing or
+    // does not touch it, gives the gene of the overlap.
+    let with_gc = format!("{both}, {gc}");
+    for (genes, xref) in [(&both, String::new()), (&both, x(99)), (&with_gc, x(4))] {
+        assert_eq!(
+            chain(genes, mrna(&int(5, 9), &xref), cds(&x(2))).text,
+            "Gb gene product"
+        );
+    }
+    // A longer mRNA with no gene of its own has the gene of its own overlap, which LOSAT does
+    // not pick among two genes.
+    for m in [int(0, 29), int(0, 14)] {
+        let err = title_picks_of(&npd_probe(
+            false,
+            &format!("{{ {both}, {}, {} }}", mrna(&m, ""), cds(&x(2))),
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{err:?}").contains("gives a CDS a gene through a feature"),
+            "{err:?}"
+        );
+    }
+    // ... and with one gene, it is that gene.
+    assert_eq!(
+        chain(&ga, mrna(&int(0, 14), ""), cds(&x(2))).text,
+        "Ga gene product"
+    );
+    // A gene that holds the CDS but not the mRNA is no gene of the CDS (`t7_mm_n`).
+    assert_eq!(
+        chain(&gb, mrna(&int(0, 14), ""), cds(&x(2))).text,
+        "unnamed protein product"
+    );
+    // NCBI follows only an RNA feature of type mRNA (`t7_mx_d`..`t7_mx_l`): another RNA type or an
+    // imported feature named by the CDS leaves the gene to the overlap.
+    for kind in [
+        "data imp { key \"misc_feature\" }",
+        "data imp { key \"mRNA\" }",
+        "data rna { type tRNA }",
+        "data rna { type premsg }",
+        "data rna { type unknown }",
+    ] {
+        let other = format!(
+            "{{ id local id 2, {kind}, location {}{} }}",
+            int(0, 29),
+            x(1)
+        );
+        let ftable = format!("{{ {ga}, {gb}, {other}, {} }}", cds(&x(2)));
+        assert_eq!(p_title(ftable).text, "Gb gene product", "{kind}");
+    }
+
+    let plain = format!("mix {{ {}, {} }}", int(0, 9), int(20, 29));
+    let nested = |empty_id: &str| {
+        format!(
+            "mix {{ mix {{ {}, empty local str \"{empty_id}\" }}, {} }}",
+            int(0, 9),
+            int(20, 29)
+        )
+    };
+    for (empty_id, nested_first, want) in [
+        ("B", true, "Gb"),
+        ("B", false, "Ga"),
+        ("N", true, "Ga"),
+        ("N", false, "Ga"),
+    ] {
+        let (first, second) = if nested_first {
+            (nested(empty_id), plain.clone())
+        } else {
+            (plain.clone(), nested(empty_id))
+        };
+        let genes = format!("{}, {}", gene("Ga", 1, &first), gene("Gb", 3, &second));
+        let p = p_title(format!("{{ {genes}, {} }}", cds("")));
+        assert_eq!(
+            p.text,
+            format!("{want} gene product"),
+            "{empty_id} {nested_first}"
+        );
+        assert!(p.alternatives.is_empty(), "{p:?}");
+    }
+
+    let with_feat = format!("mix {{ {}, feat local id 7 }}", int(0, 9));
+    for (first, second, ncbi) in [(&with_feat, &plain, "Gb"), (&plain, &with_feat, "Ga")] {
+        let genes = format!("{}, {}", gene("Ga", 1, first), gene("Gb", 3, second));
+        let p = p_title(format!("{{ {genes}, {} }}", cds("")));
+        assert_eq!(p.pick_order, Some(FEAT_LOC_REF), "{p:?}");
+        assert!(p.gives(&format!("{ncbi} gene product")), "{p:?}");
+        assert!(
+            p.gives("Ga gene product") && p.gives("Gb gene product"),
+            "{p:?}"
+        );
+    }
+    let with_feat_all = format!("mix {{ {}, feat local id 7, {} }}", int(0, 9), int(20, 29));
+    let genes = format!(
+        "{}, {}",
+        gene("Ga", 1, &with_feat_all),
+        gene("Gb", 3, &plain)
+    );
+    let p = p_title(format!("{{ {genes}, {} }}", cds("")));
+    assert_eq!(p.pick_order, Some(FEAT_LOC_REF), "{p:?}");
+}
+
+/// The first gene of the title of a segmented `NR_` Bioseq whose genes are on the raw Bioseqs it
+/// is made of: NCBI orders them by the range it maps onto the segmented Bioseq (`Ga` on `A`
+/// 5-9 before `Gb` on `B` 0-4, as `A` comes first in the map), LOSAT does not map and makes the
+/// title with each gene (`FEAT_MAPPED`; impl/fix7/tie4/gen `t7_mp_nr_c`: the segmented title is
+/// not kept, so makeblastdb goes on).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_loc_cvt.cpp:1266-1316,1382-1412
+#[test]
+fn genes_mapped_from_the_parts_of_a_sequence_map_are_an_order_tie() {
+    let seq = "ACGTACGTACGTACGTACGTACGTACGTAC";
+    let part = |id: &str, locus: &str, from: u32, to: u32| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, descr {{ title \"{id}\", molinfo {{ biomol \
+             genomic }} }}, inst {{ repr raw, mol dna, length 30, seq-data iupacna \"{seq}\" }}, \
+             annot {{ {{ data ftable {{ {{ data gene {{ locus \"{locus}\" }}, location {} }} }} \
+             }} }} }},\n",
+            plus_int(from, to, id)
+        )
+    };
+    let input = format!(
+        "Bioseq-set ::= {{ class genbank, seq-set {{\n{}{}\
+         seq {{ id {{ other {{ accession \"NR_000001\", version 1 }} }}, descr {{ source {{ org \
+         {{ taxname \"Org\" }} }}, molinfo {{ biomol transcribed-RNA }} }}, inst {{ repr seg, mol rna, length 60, ext seg {{ \
+         int {{ from 0, to 29, id local str \"A\" }}, int {{ from 0, to 29, id local str \
+         \"B\" }} }} }} }} }} }}\n",
+        part("A", "Ga", 5, 9),
+        part("B", "Gb", 0, 4),
+    );
+    let titles = title_picks_of(&input).unwrap();
+    let nr = &titles[2];
+    assert_eq!(nr.pick_order, Some(FEAT_MAPPED), "{nr:?}");
+    assert_eq!(nr.alternatives.len(), 1, "{nr:?}");
 }

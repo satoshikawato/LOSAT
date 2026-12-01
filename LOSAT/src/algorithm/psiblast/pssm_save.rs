@@ -201,23 +201,8 @@ pub(crate) fn save_asn(file: &PssmFile, asn: AsnText<'_>, app: &'static str) -> 
             if made && super::pssm::is_regular_file(&file.path) {
                 let _ = std::fs::remove_file(&file.path);
             }
-            cannot_write(&file.path, &error, app)
+            super::rounds::unwritable("-out_pssm", &file.path, &error, app)
         },
-    )
-}
-
-/// LOSAT's refusal of an `-out_pssm` file that cannot be written outside the command line's run.
-fn cannot_write(path: &std::path::Path, error: &std::io::Error, app: &str) -> anyhow::Error {
-    if app != "psiblast" {
-        return anyhow::anyhow!(
-            "a -out_pssm file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-            path.display(),
-            app.to_ascii_uppercase()
-        );
-    }
-    anyhow::anyhow!(
-        "a -out_pssm file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-        path.display()
     )
 }
 

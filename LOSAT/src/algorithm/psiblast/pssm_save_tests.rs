@@ -180,3 +180,48 @@ fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
     save_asn(&written, AsnText::of(b"text\n", None), "psiblast").unwrap();
     assert_eq!(std::fs::read(&written.path).unwrap(), b"text\n");
 }
+
+// Line WQA D34 review r1 (M1), on the saver of line WQA D48: a name that ends in a directory by its
+// form (`sub/`, `sub/.`, `nodir/..`) is opened as NCBI opens it, which fails with the system's
+// reason, as the standard library's `Path` (that reads `sub/` as `sub`) does not foresee; nothing
+// is made.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_ends_in_a_directory_is_refused_with_its_open_error() {
+    let dir = scratch("dirname");
+    std::fs::write(dir.join("in.fa"), b">q\nM\n").unwrap();
+    for (name, reason) in [
+        ("nosuch/", "Is a directory (os error 21)"),
+        ("nosuch//", "Is a directory (os error 21)"),
+        ("in.fa/", "Is a directory (os error 21)"),
+        ("nodir/.", "No such file or directory (os error 2)"),
+        ("nodir/..", "No such file or directory (os error 2)"),
+        ("nodir/x/", "No such file or directory (os error 2)"),
+        ("in.fa/..", "Not a directory (os error 20)"),
+        (".", "Is a directory (os error 21)"),
+        ("..", "Is a directory (os error 21)"),
+    ] {
+        let path = dir.join(name);
+        let file = PssmFile {
+            path: path.clone(),
+            replaced: true,
+        };
+        let error = save_asn(&file, AsnText::of(b"pssm\n", None), "psiblast")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "a -out_pssm file that cannot be written ({}: {reason}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
+                path.display()
+            ),
+            "{name}"
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&*dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["in.fa"], "{name}");
+    }
+}

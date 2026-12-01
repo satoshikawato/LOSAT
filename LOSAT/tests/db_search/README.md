@@ -3197,3 +3197,32 @@ query's (layout `a` puts the mask where only the subject row can show it).
 - `../blast_formatter/in/kb12d_blastn_G_ap_flt.asn`, `kb12d_blastp_G_ap_lc.asn`: NCBI `blastn` / `blastp -db
   ../db_search/kb12d/db_<program> -query ../db_search/kb12d/q_<program>_G_ap_<M>.fa -evalue 1e-5 -outfmt 11` run in
   `../blast_formatter` (the archive keeps that database path).
+
+## `kb12e/`: blastn subject masks of a database sequence whose first Seq-id is not its Seq-align id (line RG-KB item 12e)
+
+Rows `db.kb12e.blastn.*` (`../db_search_manifest/blastn.kb12e.tsv`, 31 rows; formats `0`, `0` with `-html`, `1`, `2`,
+`3` and `4`). Made by the probe of `remaining-gaps-20261112/K/kb/i12e` (`fx12e.py`, `gen12e.py`, `probe12e.py`,
+`probe12f.py`, 2026-12-01) with NCBI BLAST+ 2.17.0 on ws (env_blast; databases version 5,
+`makeblastdb -parse_seqids -mask_data`). NCBI keeps a database sequence's subject masks under the first Seq-id of its
+own header (`CSeqDB::GetSeqIDs(oid).front()`, seqinfosrc_seqdb.cpp:115-117) and a pairwise row looks them up by the
+Seq-align's id (showalign.cpp:1047-1052, 1247-1250). Where the two differ (`gb|AB123456.1|gi|1234|`: first `gb`,
+Seq-align id `gi|1234`; several deflines) the row shows no subject mask (no lower case in the `Sbjct` line, outfmt 0
+and `-html`); outfmt 1 to 4 write no masks and must be unchanged (the rows say so).
+
+- `dust_gbgi`, `dust_gifirst`, `dust_multi`, `dust_noparse` (each with `<name>.fa` and `<name>.asnb`, DUST masks,
+  `dustmasker -outfmt maskinfo_asn1_bin`, algorithm id 11, read with `-db_soft_mask 11`): one sequence each, defline
+  `gb|AB123456.1|gi|1234|` (masks not shown), `gi|1234|gb|AB123456.1|` (first Seq-id = Seq-align id: shown; control),
+  two deflines `lcl|subj1` and `gi|4321|gb|AB654321.1|` (not shown), `gb|AB123456.1|gi|1234|` made without
+  `-parse_seqids` (both ids `gnl|BL_ORD_ID|0`: shown; control).
+- `lc_embgi`, `lc_same`: lower-case masks (`convert2blastmask -masking_algorithm repeat`, algorithm id 40, read with
+  `-db_soft_mask 40`) on `emb|CAA12345.1|gi|5555|` (not shown) and `gb|AB123456.1|` (shown; control).
+- `q_qa`, `q_qb`, `q_qm`, `q_q2`, `q_qe` (`lcl|q1 query`): the subject's mask ends where the alignment starts (`qa`),
+  lies inside it (`qb`), inside it on the minus strand (`qm`), two HSPs with a mask each (`q2`), the alignment ends
+  where the mask starts (`qe`); `q_qb_gb.fa`: `qb` with the id `gb|AB123456|` that names `gb|AB123456.1|`.
+- `x_a`, `x_b`: two databases in one `-db` whose sequences share the Seq-align id `gi|1234` (`gi|1234|gb|AB111111.1|`
+  and `gb|AB222222.1|gi|1234|`), with the same DUST masks: rows `db.kb12e.blastn.x.*`. They cannot tell whose masks a
+  row shows (both sequences have the same), which the `xm` rows can.
+- `xm_as_a`, `xm_as_b`, `xm_bs_a`, `xm_bs_b`: the same two sequences with different masks (a: lower case at the
+  alignment, b: lower case at 30-50), as variants `as` (a is the stronger hit) and `bs` (b is). NCBI shows on both rows
+  the masks of the sequence whose first Seq-id is `gi|1234` (a), also when it is the weaker hit or hidden by
+  `-num_alignments 1`: rows `db.kb12e.blastn.xm.asab.s0`, `.asab.s1`, `.bsab.s1`.

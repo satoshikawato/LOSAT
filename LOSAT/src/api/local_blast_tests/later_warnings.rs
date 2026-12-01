@@ -171,15 +171,9 @@ fn coding(protein: &[u8]) -> Vec<u8> {
 }
 
 /// A search of `program` whose first query record has no residues and whose second query hits
-/// the subject. `subject_id` names the subject; `masked` puts the first 20 letters of the second
-/// query and of the subject in lower case.
-fn search(
-    program: &'static str,
-    subject_id: &str,
-    masked: bool,
-    extra: &'static [&'static str],
-) -> Search {
-    search_of(program, subject_id, masked, extra, false)
+/// the subject. `subject_id` names the subject.
+fn search(program: &'static str, subject_id: &str, extra: &'static [&'static str]) -> Search {
+    search_of(program, subject_id, extra, false)
 }
 
 /// `search`, with a third query record, `qlast`, which has no residues either, where
@@ -187,22 +181,17 @@ fn search(
 fn search_of(
     program: &'static str,
     subject_id: &str,
-    masked: bool,
     extra: &'static [&'static str],
     last_empty: bool,
 ) -> Search {
     let protein = fixture_sequence("SicyWSV.faa")[..100].to_vec();
     let nucleotide = fixture_sequence("LC738884.fasta")[..600].to_vec();
-    let (mut query, mut subject) = match program {
+    let (query, subject) = match program {
         "blastn" | "tblastx" => (nucleotide.clone(), nucleotide),
         "blastp" => (protein.clone(), protein),
         "blastx" => (coding(&protein), protein),
         _ => (protein.clone(), coding(&protein)),
     };
-    if masked {
-        query[..20].make_ascii_lowercase();
-        subject[..20].make_ascii_lowercase();
-    }
     Search {
         program,
         query: TempFasta::new(
@@ -226,7 +215,7 @@ fn search_of(
 #[test]
 fn each_later_format_gives_its_query_warnings_to_its_own_receiver() {
     for program in PROGRAMS {
-        let search = search(program, "s1", false, &[]);
+        let search = search(program, "s1", &[]);
         let warning = format!("Warning: [{program}] Query_1 qempty: Sequence contains no data \n");
         let alone = search.run(&["5"], false);
         assert!(!alone.diagnostics.contains(&warning), "{program}");
@@ -254,7 +243,7 @@ fn each_later_format_gives_its_query_warnings_to_its_own_receiver() {
 #[test]
 fn a_receiver_holds_the_warnings_of_several_queries_in_their_order() {
     for program in PROGRAMS {
-        let search = search_of(program, "s1", false, &[], true);
+        let search = search_of(program, "s1", &[], true);
         let warnings = format!(
             "Warning: [{program}] Query_1 qempty: Sequence contains no data \n\
              Warning: [{program}] Query_3 qlast: Sequence contains no data \n"
@@ -267,21 +256,17 @@ fn a_receiver_holds_the_warnings_of_several_queries_in_their_order() {
 }
 
 // A later format that failed alone before its reports gives none: the command line's run of it
-// stops at the refusal, before the first query's report and its warning. Outfmt 0 is refused for
-// the masks of a query that is also a subject (`-parse_deflines -lcase_masking`), or for a
-// description id longer than 65 bytes (`common::database::refuse_described_records`). The formats
-// after it give theirs (review r1 of this change, M1, 2026-11-20).
+// stops at the refusal, before the first query's report and its warning. Outfmt 0 is refused for a
+// description id longer than 65 bytes (`common::database::refuse_described_records`; the masks of
+// a query that is also a subject, `-parse_deflines -lcase_masking`, were refused too until line
+// RG-KB item 12d drew them as NCBI draws them, 2026-11-29). The formats after it give theirs
+// (review r1 of this change, M1, 2026-11-20).
 #[test]
 fn a_later_format_refused_before_its_reports_gives_no_query_warnings() {
     const LONG_ID: &str =
         "gnl|jjjjjjjjjjjjjjjjjjjj|zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
     for program in PROGRAMS {
-        let search = match program {
-            "blastn" | "blastp" | "tblastx" => {
-                search(program, "q1", true, &["-parse_deflines", "-lcase_masking"])
-            }
-            _ => search(program, LONG_ID, false, &["-parse_deflines"]),
-        };
+        let search = search(program, LONG_ID, &["-parse_deflines"]);
         let given = search.run(&["5", "0"], true);
         assert_eq!(given.refused, [false, true], "{program}");
         assert_eq!(given.later, ["", ""], "{program}");

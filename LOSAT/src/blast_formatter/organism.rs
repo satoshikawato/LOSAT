@@ -182,7 +182,7 @@ fn read_texts_by_query(
         .map(|hsp| hsp.subject);
     let mut query_of: HashMap<usize, usize> = HashMap::new();
     for (q, hsps) in planned.iter().enumerate() {
-        for hsp in hsps {
+        for hsp in hsps.iter() {
             query_of.entry(hsp.subject).or_insert(q);
         }
     }

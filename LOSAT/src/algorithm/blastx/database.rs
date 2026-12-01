@@ -566,6 +566,13 @@ pub(crate) struct ReportedSubjects {
     seen: crate::report::query_bioseq::QueryBioseqs,
     /// The run's searched query of the reader batch's first query (`refuse_ids_of_queries`).
     seen_first: usize,
+    /// Whether the batch's prefetch reads the subjects (`for_batch`'s `prefetched`): it makes the
+    /// handles of their Seq-align ids in `CompareOrdered` order before the reports (the tabular
+    /// rows' record of the GenBank, EMBL and DDBJ families, `seqid::family`, item 6g).
+    prefetched: bool,
+    /// The loads before the batch's reports (`TaxdbRun::loads_before`, the one that `loads` walks
+    /// from): what the loader's `m_Ids` holds at the reset of the batch's scope (item 6g).
+    loads_before: crate::report::db_subject::LoadsBefore,
 }
 
 /// The values of a custom tabular report's fields that read more of the reported sequences than
@@ -977,8 +984,9 @@ impl ReportedSubjects {
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
         // The reports of one query batch, in its scope.
+        let loads_before = database.taxdb.loads_before(read.batch);
         let loads = HitLoads::of(
-            database.taxdb.loads_before(read.batch),
+            loads_before.clone(),
             after,
             report_lists.iter().map(|lists| {
                 let keys = match pairwise_reads.next() {
@@ -1017,6 +1025,8 @@ impl ReportedSubjects {
         };
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
+            prefetched,
+            loads_before,
             ..ReportedSubjects::default()
         };
         for (&oid, title) in &listed {

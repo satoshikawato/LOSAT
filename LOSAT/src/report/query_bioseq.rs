@@ -984,7 +984,7 @@ pub(crate) fn compare_found_length(
 pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
     match db.seqtype() {
         crate::seqdb::SeqType::Protein => db
-            .read_sequence(ordinal)
+            .x_read_sequence_pooled(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
         crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),

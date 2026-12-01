@@ -112,13 +112,17 @@
 //! `query_offset << 16 | index & (2^10 - 1)`, and each bucket is filled from its chunks in the same
 //! order and by the same statements.
 //!
-//! With more than one thread BLASTP's and BLASTX's searches build the same table on their pool: the
-//! bucket fill in parts, or where it declines (a query of 2^22 letters or more) or does not run
-//! (BLASTP's tables built ahead of their block, `XFlatArgs::x_ahead`) the count-and-fill builder in
-//! parts (`x_clut_par.rs`, about 8 bytes per append; exactness argument in its header). TBLASTN
-//! builds its table in one part (`tblastn/search_seed.rs`). At one thread (and in builds without
-//! threads) the serial builder runs: the bucket fill, or the count-and-fill builder where it
-//! declines.
+//! With more than one thread BLASTP's searches build the same table on their pool: the bucket fill
+//! in parts, or where it declines (a query of 2^22 letters or more) or does not run (BLASTP's
+//! tables built ahead of their block, `XFlatArgs::x_ahead`, and LOSAT_X_BPFFILL off) the
+//! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per append; exactness argument
+//! in its header). BLASTX's search builds its table so on its pool only where `blastx/x_bx_mem.rs`
+//! gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
+//! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
+//! across chunks), else in one part. TBLASTN builds its table in one part
+//! (`tblastn/search_seed.rs`). At one part (and in builds without threads) the serial builder runs:
+//! the bucket fill, or the count-and-fill builder where it declines or does not run (LOSAT_X_BPFFILL
+//! off).
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!
@@ -1912,6 +1916,15 @@ thread_local! {
     static X_RECORD_BLOCKS_FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// No NCBI counterpart: a test's count of the appends that the runs of a bucket fill
+// (`x_buckets_with`, `x_bx_buckets_with`) had made when it returned `TooLarge` (0: none since the
+// test took it), on the thread that called it, so that a test can pin where the runs stop before the
+// build's end.
+#[cfg(test)]
+thread_local! {
+    static X_APPENDS_AT_TOO_LARGE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<const BLOCK: usize> XRecord<BLOCK> {
     /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows.
     fn new(first: usize) -> Self {
@@ -2295,7 +2308,7 @@ fn x_buckets_on(
     locations: &[(i32, i32)],
     fill: XRecordFill<'_>,
 ) -> XBucketBuild {
-    x_buckets_with::<_, X_RECORD_BLOCK>(
+    x_buckets_with::<_, X_RECORD_BLOCK, X_COUNT_CHUNK>(
         Blosum62Compressed,
         word_size,
         scaled_threshold,
@@ -2316,7 +2329,7 @@ fn x_buckets_of(
     locations: &[(i32, i32)],
     fill: XRecordFill<'_>,
 ) -> XBucketBuild {
-    x_buckets_with::<_, X_RECORD_BLOCK>(
+    x_buckets_with::<_, X_RECORD_BLOCK, X_COUNT_CHUNK>(
         matrix,
         word_size,
         scaled_threshold,
@@ -2363,8 +2376,10 @@ impl XSlotsOut {
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix; `BLOCK` is the
-// record's (`XRecord`; a unit test takes smaller blocks), `max_appends` the bound on the appends
-// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_flat_of`).
+// record's (`XRecord`; a unit test takes smaller blocks), `CHUNK` the appends a run makes between
+// its reports to `appended` (`X_COUNT_CHUNK`; a unit test takes 1, so that the runs' stops before
+// the build's end show), `max_appends` the bound on the appends (`None`: `x_max_appends`; a unit
+// test takes smaller ones, as `x_flat_of`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`)
 // NCBI builds a query chunk's table on one thread before the search threads start
@@ -2381,7 +2396,7 @@ impl XSlotsOut {
 /// scratch, at one part), so that an append holds a record slot and a slot of `hits` at once only
 /// from its write to `hits` until its block is freed.
 #[inline(always)]
-fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
+fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     scores: S,
     word_size: usize,
     scaled_threshold: i32,
@@ -2493,7 +2508,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
                     if targets.len() > max_appends {
                         return false;
                     }
-                    if parts > 1 && targets.len() - reported >= X_COUNT_CHUNK {
+                    if parts > 1 && targets.len() - reported >= CHUNK {
                         let more = targets.len() - std::mem::replace(&mut reported, targets.len());
                         if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
                             || stopped.load(Ordering::Relaxed)
@@ -2526,6 +2541,8 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     // the serial fill's at its end.
     let total: usize = runs.iter().map(|run| run.targets.len()).sum();
     if runs.iter().any(|run| run.stop) || total > max_appends {
+        #[cfg(test)]
+        X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
         drop(runs);
         give_back(starts, kept.hits, kept.pv);
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
@@ -2918,7 +2935,7 @@ fn x_bx_buckets_on<const WORD: usize>(
     pooled: bool,
     parts: usize,
 ) -> XBucketBuild<u16> {
-    x_bx_buckets_with::<_, u16, [u8; WORD]>(
+    x_bx_buckets_with::<_, u16, [u8; WORD], X_COUNT_CHUNK>(
         Blosum62Compressed,
         WORD,
         scaled_threshold,
@@ -3103,11 +3120,12 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
 /// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
 /// those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
-/// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`). `word_of` gives
+/// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK` the
+/// appends a run makes between its reports to `appended` (as `x_buckets_with`'s). `word_of` gives
 /// `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn x_bx_buckets_with<S, H, Q>(
+fn x_bx_buckets_with<S, H, Q, const CHUNK: usize>(
     scores: S,
     word_size: usize,
     scaled_threshold: i32,
@@ -3168,7 +3186,7 @@ where
                             if appends.total > max_appends {
                                 return false;
                             }
-                            if parts > 1 && appends.total - reported >= X_COUNT_CHUNK {
+                            if parts > 1 && appends.total - reported >= CHUNK {
                                 let more =
                                     appends.total - std::mem::replace(&mut reported, appends.total);
                                 if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
@@ -3188,13 +3206,15 @@ where
                 XBucketRun { appends, stop }
             },
         );
-        // A stop shows that the build's appends pass `max_appends`.
-        if runs.iter().any(|run| run.stop) {
+        // A stop shows that the build's appends pass `max_appends`; else the runs' appends together
+        // are the serial fill's at its end.
+        let total: usize = runs.iter().map(|run| run.appends.total).sum();
+        if runs.iter().any(|run| run.stop) || total > max_appends {
+            #[cfg(test)]
+            X_APPENDS_AT_TOO_LARGE.with(|made| made.set(total));
             return None;
         }
-        // The runs' appends together: the serial fill's at its end.
-        let total: usize = runs.iter().map(|run| run.appends.total).sum();
-        (total <= max_appends).then_some(runs)
+        Some(runs)
     };
     let Some(runs) = runs(parts) else {
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
@@ -4140,7 +4160,7 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
         ));
     }
     let bucket = if x_bpffill_on() {
-        x_bx_buckets_with::<_, u16, [u8]>(
+        x_bx_buckets_with::<_, u16, [u8], X_COUNT_CHUNK>(
             matrix,
             word_size,
             scaled_threshold,

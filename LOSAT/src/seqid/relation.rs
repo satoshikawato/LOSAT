@@ -175,11 +175,11 @@ fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 /// when its tree holds an unpacked accession of the same prefix; the key still finds the name
 /// there, so LOSAT refuses where NCBI writes, never the other way. In any letter case and across
 /// the alternatives (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that
-/// holds one of them has it among its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has one for a reported
-/// database sequence, and, where it reads the reported sequences one by one
-/// (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before (probe of line DBID N2c,
-/// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
-/// for `pir||ABCD`.
+/// holds one of them has it among its `kind_keys`. NCBI 2.17.0 shows a query read with
+/// `-parse_deflines` that has one for a reported database sequence, and, where it reads the
+/// reported sequences one by one (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before
+/// (probe of line DBID N2c, `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for
+/// `gb|X.1|`, `pir|ABCD|` for `pir||ABCD`.
 pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     let Some(text) = id.textseq() else {
         return;

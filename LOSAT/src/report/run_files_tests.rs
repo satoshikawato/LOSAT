@@ -2529,11 +2529,11 @@ fn the_kernel_s_answer_reads_its_openings() {
     use rustix::io::Errno;
     let never = || -> Option<rustix::io::Result<()>> { panic!("a second opening") };
     assert_eq!(sticky_answer(Err(Errno::NOTDIR), never), Ok(()));
-    assert_eq!(sticky_answer(Err(Errno::ACCES), never), Err(Unopened));
+    assert_eq!(sticky_answer(Err(Errno::ACCESS), never), Err(Unopened));
     for (asked, answer) in [
         (None, Ok(())),
         (Some(Err(Errno::INVAL)), Ok(())),
-        (Some(Err(Errno::ACCES)), Err(Unopened)),
+        (Some(Err(Errno::ACCESS)), Err(Unopened)),
         (Some(Err(Errno::PERM)), Err(Unopened)),
         (Some(Err(Errno::NOMEM)), Err(Unopened)),
     ] {

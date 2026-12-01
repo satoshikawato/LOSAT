@@ -1173,7 +1173,7 @@ fn the_standard_output_names_are_the_engines() {
         assert_eq!(to_stdout, kind == "stdout", "{name}");
         rows += 1;
     }
-    assert_eq!(rows, 24);
+    assert_eq!(rows, 35);
 }
 
 /// Tool runs and tool validation read `-logfile` against the run's real files (line WQA D19):
@@ -2814,6 +2814,9 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
     let bn = format!("{bf_dir}/in/bn.asn");
     let batch = format!("{bf_dir}/in/batch.asn");
+    // A BLASTX archive: the structured formats (5, 13 to 16) of a translated search stay refused
+    // until PR 5c of line RG-F3, so this row keeps asserting a refusal after PRs 4c and 5b.
+    let bx = format!("{bf_dir}/in/bx.asn");
 
     for (label, words) in [
         (
@@ -2845,8 +2848,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "unsupported outfmt 5",
-            vec!["-archive", &bn, "-outfmt", "5"],
+            "structured outfmt 5 of a translated search",
+            vec!["-archive", &bx, "-outfmt", "5"],
         ),
         (
             "missing archive",

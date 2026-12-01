@@ -3242,8 +3242,9 @@ frozen from NCBI BLAST+ 2.17.0, 11 `losat-rejection` rows). The folder holds 28 
 query and one subject, two of each in `m1multirun` and `m2multifound`), `pssm_s1gisub.asn.gz` and
 `pssm_s2pssmmulti.asn.gz` (PSSMs of the query `embl AB000005.1`, the second with `gi 5` beside it; `gzip -9 -n`), and
 `q_b1.fa`, `q_b2.fa`, `s_b.fa` (two queries, one subject). NCBI looks a `-subject` record up only by its best-ranked id
-(`FindBestChoice` with `CSeq_id::BestRank`, `blast_fasta_input.cpp:463`: a `gi` ranks before a text id, `gb`, `emb` or
-`dbj` before `ref`, of two ids of one rank the first), and among the queries first, every id of which its scope holds.
+(`FindBestChoice` with `CSeq_id::BestRank`, `blast_fasta_input.cpp:463`: the lowest score, `gi` 510, `gb`, `emb`,
+`dbj`, `sp`, `tr` and `pdb` 600, `ref` 650, a text id adding 4 without a version, 3 without an accession and 2 without
+a name; of two ids of one score the first), and among the queries first, every id of which its scope holds.
 
 - `g1gibest` (D-B1 of review 4 of X7-1w, in the five programs): `gi|123|gb|AB000017|` beside the query
   `gb|AB000017.1|`. Outfmt 6 (`ncbi`): the subject's own record. Outfmt 0 (`losat-rejection`): its description line

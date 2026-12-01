@@ -219,7 +219,7 @@ impl FamilyState {
     /// prefetch is off, each row's Seq-align id and load. `None` where no record retypes an id
     /// (every id prints as its own); a batch that meets no GenBank, EMBL or DDBJ id while the
     /// record is empty builds nothing.
-    pub(crate) fn plan<'a>(
+    fn plan<'a>(
         &mut self,
         query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
         records: Option<&[&'a ParsedSubject]>,

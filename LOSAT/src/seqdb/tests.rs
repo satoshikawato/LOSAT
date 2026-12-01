@@ -308,6 +308,12 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
         let block = db.read_sequence(entry.ordinal).expect("read sequence");
         assert_eq!(block.len(), 1);
         check_sequence(&block, 0, &entry.seq, &what);
+        // PS8a-3c: pooled single-sequence reads match `read_sequence`.
+        let pooled = db
+            .x_read_sequence_pooled(entry.ordinal)
+            .expect("read sequence into the pool");
+        assert_eq!(pooled.len(), 1);
+        check_sequence(&pooled, 0, &entry.seq, &format!("{what}, pooled read"));
     }
     assert!(matches!(
         db.deflines(db.num_seqs()),
@@ -319,6 +325,10 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
     ));
     assert!(matches!(
         db.read_sequence(db.num_seqs()),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_sequence_pooled(db.num_seqs()),
         Err(SeqDbError::Range(_))
     ));
 }
@@ -1403,7 +1413,6 @@ fn index_file_errors() {
     // (`SeqDbError::NcbiCrashes`, the one refusal of every reader); a 3-byte index reads zeros
     // from its first 4 KiB page and fails the version check; 20 bytes and len-1 read zero-filled
     // fields inside the 4 KiB page.
-    let field_eof = "index file ends inside a field";
     assert!(matches!(
         IndexFile::parse(&bytes[..0], SeqType::Protein, &path),
         Err(SeqDbError::NcbiCrashes { message, .. })
@@ -1417,12 +1426,33 @@ fn index_file_errors() {
     assert_eq!(cut20.num_oids, 0);
     let cutm1 = IndexFile::parse(&bytes[..bytes.len() - 1], SeqType::Protein, &path).unwrap();
     assert_eq!(cutm1.num_oids, 10);
-    // An index whose offset tables pass the mapped 4 KiB page still fails with a format error.
+    // An index whose offset arrays pass the mapped 4 KiB page opens, as NCBI's constructor reads
+    // none of them (line RG item T8k); an entry past the page is refused where it is read.
     let mut past_page = bytes.clone();
-    // num_oids is right after version (4), seqtype (4), title (4+39), date (4+22) -> offset 77.
+    // num_oids is right after version (4), seqtype (4), title (4+39), date (4+25) -> offset 80.
     let num_oids_at = 4 + 4 + (4 + index.title.len()) + (4 + index.date.len());
     past_page[num_oids_at..num_oids_at + 4].copy_from_slice(&2000u32.to_be_bytes());
-    assert!(message(IndexFile::parse(&past_page, SeqType::Protein, &path)).starts_with(field_eof));
+    let past = IndexFile::parse(&past_page, SeqType::Protein, &path).unwrap();
+    assert_eq!(past.num_oids, 2000);
+    // The header array starts at 96: its entries up to 999 lie inside the page.
+    assert_eq!(
+        past.header_range(0).unwrap(),
+        index.header_range(0).unwrap()
+    );
+    let refused = |result: Result<(u64, u64), SeqDbError>, at: u64| match result {
+        Err(SeqDbError::Unsupported { message, .. }) => assert_eq!(
+            message,
+            format!(
+                "the index file ends inside its offset arrays (8 bytes wanted at offset {at}, \
+                 the file has 184 bytes) and NCBI BLAST+'s mapping of it ends at 4096: NCBI \
+                 reads memory past its mapping there, whose bytes, or whether NCBI faults, \
+                 depend on its memory map"
+            )
+        ),
+        other => panic!("{other:?}"),
+    };
+    refused(past.header_range(999), 4092);
+    refused(past.sequence_range(0), 8100);
     // Offsets that go backwards are accepted by CSeqDBIdxFile and returned as stored.
     let mut backwards = bytes.clone();
     let last = backwards.len() - 4;

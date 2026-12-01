@@ -2308,9 +2308,11 @@ fn read_batches(
         }
         // LOSAT's refusal, which the records alone decide, stops the run at this batch before its
         // search, after the reports of the batches before and the messages of its records, as
-        // NCBI's errors of a batch do (`QueryBatches::scope_refusal`; the form of the Owner's
-        // decision Q-X2c of 2026-11-16 for TBLASTX's refusals). An error of NCBI's in the search of
-        // a batch before comes first (line WQA D10 round 4, 2026-11-20). A refusal that the run's
+        // NCBI's errors of a batch do (`QueryBatches::scope_refusal`; drop-in survey DECISIONS 44,
+        // the Owner's 2026-11-03 (b): no check before the search, extended to each program,
+        // Owner-delegated; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
+        // An error of NCBI's in the search of a batch before comes first (line WQA D10 round 4,
+        // 2026-11-20). A refusal that the run's
         // XML failure for its matrix name may take (`ScopeRefusal::xml_takes`) waits for the
         // program's set-up of the batch (`QueryBatches::resolve_refusals`), and the reading goes on
         // as NCBI's does where the set-up passes.

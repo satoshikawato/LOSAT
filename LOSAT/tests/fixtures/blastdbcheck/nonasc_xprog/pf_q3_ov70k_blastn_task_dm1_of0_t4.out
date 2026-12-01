@@ -1,0 +1,113 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 70,000 total letters
+
+
+
+Query= qn
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              429     1e-122
+
+
+>s1 probe
+Length=70000
+
+ Score = 429 bits (475),  Expect = 1e-122
+ Identities = 239/240 (99%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1     GAAGCCTGGTCGCTGCCAACAAACTATTCACCAGGTAGCTAGATGACCTTATCATGGCCA  60
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  875   GAAGCCTGGTCGCTGCCAACAAACTATTCACCAGGTAGCTAGATGACCTTATCATGGCCA  934
+
+Query  61    ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  120
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  935   ATGAAATGGCTGTATCATTTTTGCGAAGATCAGAACCGTCCGGGCATTTGGACCTCTGTG  994
+
+Query  121   GCCAAAATGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  180
+             |||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  995   GCCAAAGTGATGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCGAAATGGCATTAT  1054
+
+Query  181   GTCACGCGAATTACTATTCTAACATTCAAAAGGGATGTGCGAAAAATATAACCGAACGTT  240
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1055  GTCACGCGAATTACTATTCTAACATTCAAAAGGGATGTGCGAAAAATATAACCGAACGTT  1114
+
+
+ Score = 40.1 bits (43),  Expect = 3e-05
+ Identities = 43/54 (80%), Gaps = 10/54 (19%)
+ Strand=Plus/Plus
+
+Query  119  TGGCCAA---AATGA-TGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCG  168
+            |||||||   ||||  |||||||||   |||||||||||   ||||||||||||
+Sbjct  929  TGGCCAATGAAATGGCTGTATCATT---TTTGCGAAGAT---CAGAACCGTCCG  976
+
+
+ Score = 39.2 bits (42),  Expect = 3e-05
+ Identities = 32/38 (84%), Gaps = 6/38 (16%)
+ Strand=Plus/Plus
+
+Query  71    TGTATCATT---TTTGCGAAGAT---CAGAACCGTCCG  102
+             |||||||||   |||||||||||   ||||||||||||
+Sbjct  1005  TGTATCATTGGTTTTGCGAAGATCTGCAGAACCGTCCG  1042
+
+
+ Score = 21.1 bits (22),  Expect = 6.8
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  147   CGAAGATCTGC  157
+             |||||||||||
+Sbjct  2710  CGAAGATCTGC  2720
+
+
+ Score = 21.1 bits (22),  Expect = 6.8
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  162    CCGTCCGAAAT  172
+              |||||||||||
+Sbjct  31161  CCGTCCGAAAT  31171
+
+
+ Score = 21.1 bits (22),  Expect = 6.8
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  139    TGGTTTTGCGA  149
+              |||||||||||
+Sbjct  33852  TGGTTTTGCGA  33862
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 15536004
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  12:37 PM
+  Number of letters in database: 70,000
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

@@ -4162,9 +4162,11 @@ fn run_batch_loop(
         // batch's checks before its set-up (the query splitter's environment, queries without
         // letters, the matrix name), where the set-up of the batch's records that are first in the
         // scope gives NCBI's error of the subjects or the refusal comes, before the search. The
-        // stop is written as the Owner's decision Q-X2c of 2026-11-16 writes TBLASTX's refusals of
-        // the search: after the reports of the batches before (for the first batch, the prologs)
-        // and the messages of the batch's records. (Round 4 refused after the search, and wrote the
+        // stop is written in the form the Owner chose for TBLASTX's X2c refusal (Q-X2c,
+        // 2026-11-16; here by drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check
+        // before the search, extended to TBLASTX, Owner-delegated, by line RG series D's D-SO-5):
+        // after the reports of the batches before (for the first batch, the prologs) and the
+        // messages of the batch's records. (Round 4 refused after the search, and wrote the
         // batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.borrow_mut().as_mut() {

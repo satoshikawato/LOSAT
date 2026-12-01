@@ -1034,7 +1034,7 @@ fn validate_object_hits<'r>(
                                 let lo = (from as usize).min(length);
                                 let hi = (to as usize).saturating_add(1).min(length);
                                 if lo < hi {
-                                    db.nucleotide_iupac_range_with(ordinal, lo, hi, &ambiguity)
+                                    db.loader_iupac_range_with(ordinal, lo, hi, &ambiguity)
                                         .map_err(db_err)?;
                                 }
                                 checked_nucl[source_at] = Some(match checked_nucl[source_at] {
@@ -1335,7 +1335,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     let hi = (to as usize).saturating_add(1).min(length);
                     if lo < hi {
                         let letters = db
-                            .nucleotide_iupac_range_with(ordinal, lo, hi, ambiguity)
+                            .loader_iupac_range_with(ordinal, lo, hi, ambiguity)
                             .expect("database nucleotide range validated in pre-pass");
                         out.extend_from_slice(&letters);
                     }

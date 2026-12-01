@@ -522,6 +522,65 @@ fn tblastx_qseq_throws_matches_seqvector_clipping() {
     assert!(tblastx_qseq_throws(true, 251, 401, 300)); // 49 % 3 == 1
 }
 
+/// psiblast's XML2 and JSON reports of FASTA queries against a database (`refuse_found_dropped_query`)
+/// on a list of version 5 databases with and without the accession table (`tests/db_search/multidb`:
+/// `pP` has it, `pU` does not), where NCBI's lookup of a text id throws: the query is refused only
+/// where a database with the table holds its id; alone, `pP` refuses the id that its lookup finds.
+#[test]
+fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_its_id() {
+    use crate::seqdb::lookup::SeqidLookup;
+    use crate::seqdb::{SeqDb, SeqType};
+    let open = |names: &[&str]| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
+        let list: Vec<String> = names
+            .iter()
+            .map(|name| dir.join(name).to_str().unwrap().to_owned())
+            .collect();
+        SeqDb::open(&list.join(" "), SeqType::Protein).unwrap()
+    };
+    let id = |text: &str| {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .next()
+            .unwrap()
+    };
+    let refusal = |db: &SeqDb, text: &str| {
+        let lookup = db.seqid_lookup().ok();
+        let indexed = db.seqid_lookup().ok().map(SeqidLookup::in_indexed_files);
+        refuse_found_dropped_query(&id(text), lookup.as_ref(), indexed.as_ref(), "PSIBLAST")
+            .err()
+            .map(|error| error.to_string())
+    };
+    let mixed = open(&["pP", "pU"]);
+    assert!(mixed
+        .seqid_lookup()
+        .unwrap()
+        .seqid_to_oid(&id("lcl|Query_1"))
+        .is_err());
+    assert_eq!(refusal(&mixed, "lcl|Query_1"), None);
+    assert_eq!(refusal(&mixed, "ref|NP_999999.1|"), None);
+    let held = refusal(&mixed, "ref|NP_100001.1|").unwrap();
+    assert!(
+        held.starts_with(
+            "the query ref|NP_100001.1| has the Seq-id of the database sequence 1 (NCBI BLAST+'s \
+             lookup of the id fails on a database without the accession table"
+        ),
+        "{held}"
+    );
+    let indexed = open(&["pP"]);
+    assert_eq!(refusal(&indexed, "lcl|Query_1"), None);
+    let found = refusal(&indexed, "ref|NP_100001.1|").unwrap();
+    assert!(
+        found.starts_with(
+            "the query ref|NP_100001.1| has the Seq-id of the database sequence 1: NCBI BLAST+ \
+             makes psiblast's XML2 and JSON reports"
+        ),
+        "{found}"
+    );
+}
+
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).
 fn subject(text: &str) -> ParsedSubject {
     ParsedSubject::of_record(&believed(text), b"db sequence")
@@ -1546,4 +1605,54 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     assert!(!PrefetchQueries::new(0, &none)
         .finding(seen.numbered_from(0), 0..1)
         .finds(1));
+}
+
+#[test]
+fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastp,
+        )
+        .unwrap()
+    };
+    let reads = |program, writers| {
+        FoundWriters {
+            program,
+            writers,
+            search_reads: SearchReads::None,
+        }
+        .reads_aligned_rows()
+    };
+    let (pident, qseq, slen) = (spec("6 pident"), spec("6 qseq"), spec("6 qseqid slen"));
+    // NCBI's BLASTN tables do not fetch the sequences: only the strings' fields read them.
+    assert!(!reads(Program::Blastn, vec![FoundWriter::Table(None)]));
+    assert!(!reads(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&pident))]
+    ));
+    assert!(reads(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&qseq))]
+    ));
+    // The default fields of the other programs read them (`pident`, `mismatch`).
+    assert!(reads(Program::Tblastn, vec![FoundWriter::Table(None)]));
+    assert!(reads(
+        Program::Tblastx,
+        vec![FoundWriter::Table(Some(&pident))]
+    ));
+    assert!(!reads(
+        Program::Tblastn,
+        vec![FoundWriter::Table(Some(&slen))]
+    ));
+    assert!(reads(Program::Blastn, vec![FoundWriter::Pairwise]));
+    assert!(!reads(
+        Program::Tblastn,
+        vec![FoundWriter::Annots, FoundWriter::TaxReport]
+    ));
+    let sam = |target_letters| vec![FoundWriter::Sam { target_letters }];
+    assert!(reads(Program::Blastn, sam(true)) && !reads(Program::Blastn, sam(false)));
 }

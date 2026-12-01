@@ -329,13 +329,15 @@ impl RunFiles {
     /// `OpenFiles::create` (`receiver_output_name`). No NCBI counterpart: NCBI writes files.
     pub(crate) fn pssm_target(&self, option: &str, name: &OsStr) -> PssmTarget {
         let RunFiles::Receiver(table) = self else {
-            return PssmTarget::Unopened;
+            // A disk's names are opened by the system, which gives its own error; no caller asks
+            // a disk for more than `Refused`.
+            return PssmTarget::Unopened(OpenFailure::NotFound);
         };
         match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
             OutputName::File { name, key } => PssmTarget::File(RunFile { name, key }),
             OutputName::Discard => PssmTarget::Discard,
             OutputName::Full => PssmTarget::Full,
-            OutputName::Unopened => PssmTarget::Unopened,
+            OutputName::Unopened(failure) => PssmTarget::Unopened(failure),
             OutputName::Stdout => PssmTarget::Refused(format!(
                 "an {option} file that is also the standard output ({}) is not supported by LOSAT's PSIBLAST",
                 name.display()
@@ -371,7 +373,7 @@ impl RunFiles {
         let made = made_file(Some(Walk::resolve(name, &cwd)?));
         match output_name(name, &made) {
             OutputName::File { name, .. } => Some(name),
-            OutputName::Unopened
+            OutputName::Unopened(_)
             | OutputName::Stdout
             | OutputName::StandardError
             | OutputName::Discard
@@ -393,8 +395,9 @@ pub(crate) enum PssmTarget {
     /// Writes fail (`/dev/full`).
     Full,
     /// Cannot be opened by the command line (a directory, a missing folder inside the working
-    /// directory, or a path a user cannot open).
-    Unopened,
+    /// directory, or a path a user cannot open), for the reason that the command line's open
+    /// gives (`OpenFailure::error`).
+    Unopened(OpenFailure),
     /// The standard output, standard error, a special device/procfs file, or an existing file in
     /// the run's directory (refused by LOSAT Web).
     Refused(String),
@@ -650,6 +653,20 @@ impl OpenFiles {
         self
     }
 
+    /// The side-file sink of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) when this run
+    /// writes its files to a `FileReceiver` (LOSAT Web); `None` on `Disk` (where the files are
+    /// written next to `out` on the file system).
+    pub(crate) fn side_file_sink(
+        &self,
+        out: &std::path::Path,
+    ) -> Option<crate::report::blast_xml2::SideFileSink> {
+        let table = self.table.as_ref()?;
+        Some(crate::report::blast_xml2::SideFileSink::new(
+            out,
+            table.receiver.clone(),
+        ))
+    }
+
     /// Marks the run's files as sharing standard output with `-logfile /dev/stdout`
     /// (`ToolLog::Stdout` in `ncbi_app::run_app`).
     pub(crate) fn with_tool_log_stdout(mut self) -> Self {
@@ -789,7 +806,7 @@ impl OpenFiles {
         };
         let bytes = name.as_encoded_bytes();
         match receiver_output_name(table.receiver.as_ref(), bytes) {
-            OutputName::Unopened => Err(Unopened),
+            OutputName::Unopened(_) => Err(Unopened),
             OutputName::File {
                 name: host_name,
                 key,
@@ -895,7 +912,7 @@ fn log_place(receiver: &dyn FileReceiver, name: &OsStr) -> Result<LogPlace, Unop
         return Ok(LogPlace::Refused(reason));
     }
     Ok(match named {
-        OutputName::Unopened => return Err(Unopened),
+        OutputName::Unopened(_) => return Err(Unopened),
         OutputName::File {
             name: host_name,
             key,
@@ -1412,7 +1429,7 @@ fn walked_folder(view: &RunView<'_>, d: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut walk = Walk::at(d, &cwd);
     for part in d.split(|byte| *byte == b'/') {
         walk.step(part);
-        if walk.refused || !folder_present(walk.path(), &cwd, Some(&entry), false) {
+        if walk.refusal.is_some() || !folder_present(walk.path(), &cwd, Some(&entry), false) {
             return None;
         }
     }
@@ -1726,6 +1743,48 @@ impl Drop for SharedOpening {
         if file.closed.is_none() {
             file.closed = Some(file.clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
         }
+    }
+}
+
+/// Why the system's open of an output file name fails on the oracle platform (Linux), by its error
+/// code (`OpenFailure::error`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenFailure {
+    /// `ENOENT`: a folder of the name or the empty name is not there.
+    NotFound,
+    /// `EACCES`: a folder that the user cannot search, or a name that the user cannot make or
+    /// write.
+    PermissionDenied,
+    /// `ENOTDIR`: a folder of the name is a file.
+    NotADirectory,
+    /// `EISDIR`: the name is a directory (`.`, `..`, a trailing `/`).
+    IsADirectory,
+    /// `ENAMETOOLONG`: a component of more than 255 bytes, or a path of 4096 or more.
+    NameTooLong,
+    /// `ELOOP`: more links than the system follows.
+    TooManyLinks,
+    /// `EPERM`: a namespace of the run's process (`/proc/self/ns/net`), which the system does not
+    /// open for writing.
+    NotPermitted,
+    /// `ETXTBSY`: the binary of the run's process (`/proc/self/exe`), which runs.
+    TextFileBusy,
+}
+
+impl OpenFailure {
+    /// The error of the command line's open, as the native CLI prints it
+    /// (`No such file or directory (os error 2)`): the one producer of these words for the
+    /// run's output names.
+    pub(crate) fn error(self) -> io::Error {
+        crate::utils::os_error_text::oracle_error(match self {
+            OpenFailure::NotFound => 2,
+            OpenFailure::PermissionDenied => 13,
+            OpenFailure::NotADirectory => 20,
+            OpenFailure::IsADirectory => 21,
+            OpenFailure::NameTooLong => 36,
+            OpenFailure::TooManyLinks => 40,
+            OpenFailure::NotPermitted => 1,
+            OpenFailure::TextFileBusy => 26,
+        })
     }
 }
 
@@ -2066,11 +2125,32 @@ fn folder_present(
     entry: Option<EntryLookup<'_>>,
     final_dir: bool,
 ) -> bool {
+    folder_failure(path, cwd, entry, final_dir).is_none()
+}
+
+/// Why `folder_present` is false, as the system's open of a name in that folder fails: a file
+/// where a folder is wanted (`ENOTDIR`, also a file that the model knows outside the run's
+/// directory, `/dev/null`), a folder that is not there (`ENOENT`), and a folder of root's that the
+/// model does not list as one where the user makes files (`EACCES`: the model cannot tell a
+/// folder of root's there that is not there from one that is, and takes the one that a name in it
+/// would be refused in). `None` where the folder is present.
+fn folder_failure(
+    path: &[u8],
+    cwd: &[u8],
+    entry: Option<EntryLookup<'_>>,
+    final_dir: bool,
+) -> Option<OpenFailure> {
     match entry.and_then(|entry| entry(path, cwd)) {
-        Some(Entry::Directory) => true,
-        Some(Entry::File | Entry::Missing) => false,
-        None if final_dir => directory_at(path) == Directory::Known,
-        None => directory_at(path) != Directory::None,
+        Some(Entry::Directory) => None,
+        Some(Entry::File) => Some(OpenFailure::NotADirectory),
+        Some(Entry::Missing) => Some(OpenFailure::NotFound),
+        None => match directory_at(path) {
+            Directory::Known => None,
+            Directory::Unknown if final_dir => Some(OpenFailure::PermissionDenied),
+            Directory::Unknown => None,
+            Directory::None if is_known_file(path) => Some(OpenFailure::NotADirectory),
+            Directory::None => Some(OpenFailure::NotFound),
+        },
     }
 }
 
@@ -2091,8 +2171,8 @@ fn run_directory_entry(path: &[u8]) -> Entry {
 /// What an output file name gives for a `Receiver` (`output_name`).
 #[derive(Debug, PartialEq, Eq)]
 enum OutputName {
-    /// The system does not open it: the command line's open fails.
-    Unopened,
+    /// The system does not open it: the command line's open fails, for this reason.
+    Unopened(OpenFailure),
     /// A file made at this host name (`host_file_name`) and file-table key (`file_key`).
     File { name: Vec<u8>, key: Vec<u8> },
     /// The process's standard output.
@@ -2132,7 +2212,9 @@ const DISCARDING_DEVICES: [&[u8]; 4] =
 /// directory of root's that the model does not list, passed on the way back out, as `log_name`
 /// takes it); a name of `.`, `..` or with a final `/`, and a directory that the walk passed, the
 /// working directory or one of their ancestors, are directories, which do not open for writing;
-/// a name in a directory of root's does not open (`opens`). The opened file is then the standard
+/// a name in a directory of root's does not open (`opens`), and in procfs a name that procfs does
+/// not have is not found (`procfs_entry`); each such name gives the reason of the system's open
+/// (`OpenFailure`). The opened file is then the standard
 /// output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`), the standard input (the null device of
 /// the run: writes lost), the standard error (`StandardError`: `/dev/stderr`, `/dev/fd/2`,
 /// `/proc/self/fd/2`), a file of procfs or a device of `LOST_DEVICES`
@@ -2148,35 +2230,71 @@ fn output_name(name: &[u8], entry: EntryLookup<'_>) -> OutputName {
 }
 
 fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>) -> OutputName {
-    if name.is_empty() || !fits(limit_name) {
-        return OutputName::Unopened;
+    if name.is_empty() {
+        return OutputName::Unopened(OpenFailure::NotFound);
+    }
+    // The system takes no path of `PATH_MAX` bytes or more; a component longer than `NAME_MAX`
+    // fails only where a file system looks it up (`Walk::step`).
+    if limit_name.len() >= PATH_MAX {
+        return OutputName::Unopened(OpenFailure::NameTooLong);
     }
     let cwd = working_directory(name);
-    let (folders, last) = match name.iter().rposition(|byte| *byte == b'/') {
+    let (mut folders, last) = match name.iter().rposition(|byte| *byte == b'/') {
         Some(at) => (&name[..at], &name[at + 1..]),
         None => (&name[..0], name),
+    };
+    if last.is_empty() {
+        // A final `/` makes the name's last component a directory whether it is there or not (the
+        // system's create of `sub/` is `EISDIR`): only the folders before it are walked.
+        let trimmed = folders.len()
+            - folders
+                .iter()
+                .rev()
+                .take_while(|byte| **byte == b'/')
+                .count();
+        folders = &folders[..trimmed];
+        folders = &folders[..folders.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+    }
+    // A folder of procfs gives the reason of procfs's lookups (`procfs_folder_failure`: a file on
+    // the way is no folder, also before a `..`, `/proc/mounts/../x`). Whether a name of `log_name`
+    // walks through a folder stays `folder_present`'s: the model carries no list of the system's
+    // directories for that (line WQA DECISIONS 39, Q-D11 = B, the Owner's choice of 2026-11-21).
+    let folder_refusal = |path: &[u8], final_dir: bool| {
+        if within(path, b"/proc") {
+            procfs_folder_failure(path)
+        } else {
+            folder_failure(path, &cwd, Some(entry), final_dir)
+        }
     };
     let mut directories: Vec<Vec<u8>> = vec![cwd.clone()];
     let mut walk = Walk::at(name, &cwd);
     for part in folders.split(|byte| *byte == b'/') {
         walk.step(part);
-        if walk.refused || !folder_present(walk.path(), &cwd, Some(entry), false) {
-            return OutputName::Unopened;
+        if let Some(failure) = walk.refusal.or_else(|| folder_refusal(walk.path(), false)) {
+            return OutputName::Unopened(failure);
         }
         if directories.last().map(Vec::as_slice) != Some(walk.path()) {
             directories.push(walk.path().to_vec());
         }
     }
-    if !folder_present(walk.path(), &cwd, Some(entry), true) || matches!(last, b"" | b"." | b"..") {
-        return OutputName::Unopened;
+    if let Some(failure) = folder_refusal(walk.path(), true) {
+        return OutputName::Unopened(failure);
+    }
+    // The system looks the last component up in that folder whatever it is (`x`, `.`, `..`, or a
+    // name before a final `/`): a folder that the user cannot search refuses it first (`/root/x/`).
+    if !searchable(walk.path()) {
+        return OutputName::Unopened(OpenFailure::PermissionDenied);
+    }
+    if matches!(last, b"" | b"." | b"..") {
+        return OutputName::Unopened(OpenFailure::IsADirectory);
     }
     walk.step(last);
-    if walk.refused {
-        return OutputName::Unopened;
+    if let Some(failure) = walk.refusal {
+        return OutputName::Unopened(failure);
     }
     let path = walk.path().to_vec();
     if directories.iter().any(|directory| within(directory, &path)) {
-        return OutputName::Unopened;
+        return OutputName::Unopened(OpenFailure::IsADirectory);
     }
     let stream = |descriptor: &[u8]| {
         [SELF, THREAD]
@@ -2192,11 +2310,18 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     if stream(b"/fd/2".as_slice()) {
         return OutputName::StandardError;
     }
-    if within(&path, SELF) {
-        return if is_procfs_file(&path) {
-            OutputName::Special
-        } else {
-            OutputName::Unopened
+    if within(&path, b"/proc") {
+        // Procfs makes no file: a name that it does not have fails at its lookup (`ENOENT`), before
+        // the system checks the create; a file that the user does not write is `EACCES`.
+        return match procfs_entry(&path) {
+            ProcEntry::Writable => OutputName::Special,
+            ProcEntry::Directory => OutputName::Unopened(OpenFailure::IsADirectory),
+            ProcEntry::File | ProcEntry::Uncreated => {
+                OutputName::Unopened(OpenFailure::PermissionDenied)
+            }
+            ProcEntry::Namespace => OutputName::Unopened(OpenFailure::NotPermitted),
+            ProcEntry::Running => OutputName::Unopened(OpenFailure::TextFileBusy),
+            ProcEntry::Missing => OutputName::Unopened(OpenFailure::NotFound),
         };
     }
     if path == b"/dev/full" {
@@ -2210,11 +2335,18 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     }
     let found = entry(&path, &cwd);
     if found == Some(Entry::Directory) {
-        return OutputName::Unopened;
+        return OutputName::Unopened(OpenFailure::IsADirectory);
     }
     let existing = found == Some(Entry::File) && !is_virtual_or_device(&path);
     if !existing && !opens(&path) {
-        return OutputName::Unopened;
+        // A name that no user makes is a directory that the model knows (`/tmp`, `/etc`: a
+        // directory is not opened for writing) or a name in root's (`/etc/passwd`, `/home/x.asn`:
+        // a home that the model takes as present for the names in it is not known to be there).
+        return OutputName::Unopened(if is_known_directory(&path, &cwd) {
+            OpenFailure::IsADirectory
+        } else {
+            OpenFailure::PermissionDenied
+        });
     }
     if path.starts_with(b"/dev/mqueue/") {
         return OutputName::Special;
@@ -2349,9 +2481,11 @@ const SELF: &[u8] = b"/proc/\0";
 const THREAD: &[u8] = b"/proc/\0/task/\0";
 
 /// The links of LOSAT Web's Linux and their targets (`Walk`), besides `cwd` of `SELF` and of
-/// `THREAD`, the working directory: merged `/usr`'s, the Filesystem Hierarchy Standard's
+/// `THREAD`, the working directory, and procfs's links to its own entries (`procfs_link`:
+/// `/proc/net`, `/proc/mounts`): merged `/usr`'s, the Filesystem Hierarchy Standard's
 /// `/var/lock` and `/var/run`, the standard streams' (`/dev/fd`, `/dev/stdin`, `/dev/stdout`,
-/// `/dev/stderr`) and procfs's (`/proc/self`, `/proc/thread-self` and their `root`).
+/// `/dev/stderr`) and procfs's to the run's process and thread (`/proc/self`,
+/// `/proc/thread-self` and their `root`).
 const LINKS: [(&[u8], &[u8]); 15] = [
     (b"/bin", b"/usr/bin"),
     (b"/lib", b"/usr/lib"),
@@ -2423,32 +2557,46 @@ const CLOSED_DIRECTORIES: [&[u8]; 39] = [
     b"/var/spool/rsyslog",
 ];
 
-/// The entries of another process (`/proc/<pid>` and its threads' `/proc/<pid>/task/<tid>`) in
-/// which the model's user looks up no name (`searchable`): its descriptors (`fd`, `map_files`) and
-/// its links to its executable and its working and root directories (`exe`, `cwd`, `root`), which
-/// only the process's user may follow. LOSAT Web's own process is `SELF`; a process of
-/// `/proc/<pid>` is root's, as `/proc/1` (measured as the user on the model's host: `stat` of
-/// `<entry>/.` is refused there, and allowed in `fdinfo`, `ns`, `attr` and `net`; line WQA's D11
-/// round 7, 2026-11-21).
-const CLOSED_PROCESS_ENTRIES: [&[u8]; 5] = [b"cwd", b"exe", b"fd", b"map_files", b"root"];
+/// The entries of another process (`INIT` and its thread `/proc/1/task/1`) in which the model's
+/// user looks up no name (`searchable`): its descriptors (`fd`, `fdinfo`, `map_files`) and its
+/// links to its executable and its working and root directories (`exe`, `cwd`, `root`), which only
+/// the process's user may follow. LOSAT Web's own process is `SELF`; `INIT` is root's (measured as
+/// the user on the model's host: `stat` of `<entry>/.` is refused there, and allowed in `ns`,
+/// `attr` and `net`; line WQA's D11 round 7, 2026-11-21). Linux 6.8 refuses `fdinfo` too, which
+/// 5.15 searched: where the measured kernels differ, the model's Linux is the newer (line WQA
+/// DECISIONS 68, 2026-11-29).
+const CLOSED_PROCESS_ENTRIES: [&[u8]; 6] =
+    [b"cwd", b"exe", b"fd", b"fdinfo", b"map_files", b"root"];
 
 /// Whether a user looks up names in `directory`, a path without links (`Walk`): not in
-/// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES`, where the system
-/// refuses (`EACCES`), whatever the name (`.` and `..` too).
+/// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES` or links to its
+/// namespaces, where the system refuses (`EACCES`), whatever the name (`.` and `..` too).
 fn searchable(directory: &[u8]) -> bool {
-    let number = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
+    let init = |part: &[u8]| part == INIT;
     let closed_entry = directory.strip_prefix(b"/proc/").is_some_and(|entry| {
         match entry
             .split(|byte| *byte == b'/')
             .collect::<Vec<_>>()
             .as_slice()
         {
-            [pid, closed] => number(pid) && CLOSED_PROCESS_ENTRIES.contains(closed),
+            [pid, closed] => init(pid) && CLOSED_PROCESS_ENTRIES.contains(closed),
             [pid, task, tid, closed] => {
-                number(pid)
+                init(pid)
                     && *task == b"task"
-                    && number(tid)
+                    && init(tid)
                     && CLOSED_PROCESS_ENTRIES.contains(closed)
+            }
+            // Another process's links to its namespaces (`PROCFS_FIXED`'s `n`), which only its
+            // user follows.
+            [pid, b"ns", link] => {
+                init(pid) && procfs_listed(&[b"[pid]/ns/".as_slice(), *link].concat()) == Some(b'n')
+            }
+            [pid, task, tid, b"ns", link] => {
+                init(pid)
+                    && *task == b"task"
+                    && tid == pid
+                    && procfs_listed(&[b"[pid]/task/[tid]/ns/".as_slice(), *link].concat())
+                        == Some(b'n')
             }
             _ => false,
         }
@@ -2478,47 +2626,217 @@ const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/net/tun",
 ];
 
-/// The files of procfs that a process may open for writing as a user, of the process (`SELF`) and
-/// of its thread (`THREAD`): those of the model's host's Linux 5.15 that `open` opens with
-/// `O_WRONLY`, `O_APPEND` and `O_CREAT` (line WQA's sweep, D11 round 2, 2026-11-20). The file
-/// descriptors 0 to 2 (`fd/0`...) are the standard streams.
-const PROCESS_FILES: [&[u8]; 18] = [
-    b"attr/current",
-    b"attr/exec",
-    b"attr/fscreate",
-    b"attr/keycreate",
-    b"attr/sockcreate",
-    b"clear_refs",
-    b"comm",
-    b"coredump_filter",
-    b"gid_map",
-    b"loginuid",
-    b"mem",
-    b"oom_adj",
-    b"oom_score_adj",
-    b"projid_map",
-    b"sched",
-    b"timens_offsets",
-    b"timerslack_ns",
-    b"uid_map",
-];
-const THREAD_FILES: [&[u8]; 15] = [
-    b"attr/current",
-    b"attr/exec",
-    b"attr/fscreate",
-    b"attr/keycreate",
-    b"attr/sockcreate",
-    b"clear_refs",
-    b"comm",
-    b"gid_map",
-    b"loginuid",
-    b"mem",
-    b"oom_adj",
-    b"oom_score_adj",
-    b"projid_map",
-    b"sched",
-    b"uid_map",
-];
+/// The entries of procfs in LOSAT Web's Linux, a Linux without host state (line WQA DECISIONS 68,
+/// 2026-11-29): those that the kernel always makes, which scripts/procfs_fixed_table.py measured as
+/// an ordinary user on Linux 5.15 and 6.8 and kept where both have them, without the names that a
+/// host's network interfaces, devices, drivers, mounts and registered formats make. One row
+/// `<class> <path below /proc>` each, a process's entries below `[pid]` (`SELF`, `INIT`), a
+/// thread's below `[pid]/task/[tid]` (`THREAD`, `/proc/1/task/1`) and those of their network
+/// namespace below `net` (`/proc/net` leads there); the class `d` a directory, `m` a directory of
+/// another file system (`binfmt_misc`), `f` a file or a link to one that the user's open for
+/// writing refuses (`EACCES`; a process's links `cwd`, `exe` and `root` too, but the run's own
+/// `exe`, `ProcEntry::Running`), `w` a file that the
+/// user opens for writing (in the run's process and in another's: `[pid]/attr/current`), `o` a
+/// file of a process that the user opens for writing in the run's own only (`[pid]/mem`), `n` a
+/// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). A row
+/// `l <path below /proc> <target>` is a link of procfs to another of its entries, besides the class
+/// row of what it leads to (`procfs_link`: `l net self/net`). The run's descriptors and mappings
+/// (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`). A row
+/// `s <mount point> <file system>` is a file system mounted in sysfs on every measured host whose
+/// lookups take no name longer than `NAME_MAX` (`takes_any_length`).
+const PROCFS_FIXED: &str = include_str!("procfs_fixed.txt");
+
+/// The process of LOSAT Web's Linux besides the run's own (`SELF`): root's init, `/proc/1`, whose
+/// thread is `/proc/1/task/1`. A Linux without host state runs no other, and the ids of the run's
+/// process and threads are not the model's (line WQA DECISIONS 68, 2026-11-29).
+const INIT: &[u8] = b"1";
+
+/// The class of `PROCFS_FIXED`'s row for `key` (`sys/kernel/hostname`, `[pid]/ns/net`), or
+/// `None` where procfs has no such entry.
+fn procfs_listed(key: &[u8]) -> Option<u8> {
+    PROCFS_FIXED.lines().find_map(|row| {
+        let (class, path) = row.split_once(' ')?;
+        (path.as_bytes() == key).then(|| class.as_bytes()[0])
+    })
+}
+
+/// Whether procfs looks names up in `folder`, a path without links: a folder of `/proc`, but the
+/// directories of another file system mounted there (`PROCFS_FIXED`'s `m`) and the folders below
+/// them.
+fn in_procfs(folder: &[u8]) -> bool {
+    within(folder, b"/proc")
+        && !PROCFS_FIXED.lines().any(|row| {
+            row.strip_prefix("m ").is_some_and(|mount| {
+                within(folder, &[b"/proc/".as_slice(), mount.as_bytes()].concat())
+            })
+        })
+}
+
+/// What procfs has at `path`, a path without links in `/proc` (`output_name`,
+/// `procfs_folder_failure`).
+#[derive(Debug, PartialEq, Eq)]
+enum ProcEntry {
+    /// A directory: `/proc` and `PROCFS_FIXED`'s `d` and `m` (a process, `SELF`, `INIT`, a thread
+    /// of it, `/proc/sys`).
+    Directory,
+    /// `PROCFS_FIXED`'s `f`, another process's file of `o` and its link to a namespace, and the
+    /// descriptors of the standard streams (`fd/0` to `fd/2`, also in `fdinfo`): no directory,
+    /// whose open for writing the system refuses (`EACCES`).
+    File,
+    /// A file that the user opens for writing (`PROCFS_FIXED`'s `w`, and `o` in the run's
+    /// process: `/proc/sys/kernel/ns_last_pid`, `/proc/1/attr/current`, `/proc/self/mem`).
+    Writable,
+    /// A link of the run's process to its namespace (`PROCFS_FIXED`'s `n`: `/proc/self/ns/net`),
+    /// whose open for writing the system refuses (`EPERM`).
+    Namespace,
+    /// The run's own binary, the link `exe` of the run's process and thread (`/proc/self/exe`,
+    /// `/proc/thread-self/exe`): a file of the user who installed LOSAT (with pip, cargo or a
+    /// download), whose open for writing the system refuses while it runs (`ETXTBSY`; line WQA
+    /// DECISIONS 77, D34 review r3, M-b). Another process's `exe` is `File`.
+    Running,
+    /// A name that procfs does not have (`/proc/x.asn`, `/proc/self/nonexistent`,
+    /// `/proc/sys/kernel/x.asn`, `/proc/2`: no process; `/proc/self/fd/3`: the run's only
+    /// descriptors are the standard streams'; `/proc/self/map_files/x`: the run's mappings, named
+    /// by their addresses, are not the model's), whose lookup fails (`ENOENT`) whether or not the
+    /// user may make it.
+    Missing,
+    /// A name that a directory of another file system mounted in procfs does not have
+    /// (`/proc/sys/fs/binfmt_misc/x`): its lookup finds no entry, so a folder of that name is not
+    /// found (`ENOENT`) and the create of the name is refused (`EACCES`), as in a directory of
+    /// root's.
+    Uncreated,
+}
+
+/// The target of the link of procfs at `path`, a path without links in `/proc` (`Walk`): a row
+/// `l` of `PROCFS_FIXED` (`/proc/net` to `self/net`, `/proc/mounts` to `self/mounts`, the links
+/// that both measured kernels make; line WQA DECISIONS 77, D34 review r3, M-c), read from the
+/// link's folder, or from `/` for an absolute target; `None` where procfs has no link there.
+fn procfs_link(path: &[u8]) -> Option<Vec<u8>> {
+    if !within(path, b"/proc") {
+        return None;
+    }
+    let (key, _) = procfs_key(&procfs_parts(path))?;
+    let key = key.join(b"/".as_slice());
+    let target = PROCFS_FIXED.lines().find_map(|row| {
+        let (link, target) = row.strip_prefix("l ")?.split_once(' ')?;
+        (link.as_bytes() == key).then_some(target.as_bytes())
+    })?;
+    if target.starts_with(b"/") {
+        return Some(target.to_vec());
+    }
+    let folder = &path[..path.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+    Some([folder, b"/", target].concat())
+}
+
+/// `PROCFS_FIXED`'s key of a thread (`procfs_key`).
+const THREAD_KEY: [&[u8]; 3] = [b"[pid]", b"task", b"[tid]"];
+
+/// `PROCFS_FIXED`'s key for `parts`, the components of a path below `/proc` (`procfs_entry`): a
+/// process's (`SELF`, `INIT`) entries below `[pid]`, a thread's below `[pid]/task/[tid]` and those
+/// of their network namespace below `net`, with whether the process is another (`INIT`); `None`
+/// for a number that names no process or thread of the model's Linux (`/proc/2`,
+/// `/proc/self/task/1`).
+fn procfs_key<'a>(parts: &[&'a [u8]]) -> Option<(Vec<&'a [u8]>, bool)> {
+    let process = |part: &[u8]| part == b"\0" || part == INIT;
+    let (mut key, other, rest): (Vec<&[u8]>, bool, &[&[u8]]) = match parts {
+        [pid, b"task", tid, rest @ ..] if process(pid) => {
+            if tid != pid {
+                return None;
+            }
+            (THREAD_KEY.to_vec(), *pid == INIT, rest)
+        }
+        [pid, rest @ ..] if process(pid) => (vec![b"[pid]".as_slice()], *pid == INIT, rest),
+        [pid, ..] if !pid.is_empty() && pid.iter().all(u8::is_ascii_digit) => return None,
+        _ => (Vec::new(), false, parts),
+    };
+    match rest {
+        [b"net", below @ ..] if !key.is_empty() && !below.is_empty() => {
+            key = vec![b"net".as_slice()];
+            key.extend_from_slice(below);
+        }
+        _ => key.extend_from_slice(rest),
+    }
+    Some((key, other))
+}
+
+/// The components of `path` below `/proc`, a path without links in `/proc` (`procfs_key`).
+fn procfs_parts(path: &[u8]) -> Vec<&[u8]> {
+    path.strip_prefix(b"/proc".as_slice())
+        .unwrap_or_default()
+        .split(|byte| *byte == b'/')
+        .skip(1)
+        .collect()
+}
+
+/// What procfs has at `path` (`ProcEntry`), a path without links in `/proc`.
+fn procfs_entry(path: &[u8]) -> ProcEntry {
+    let parts = procfs_parts(path);
+    let Some((key, other)) = procfs_key(&parts) else {
+        return ProcEntry::Missing;
+    };
+    let descriptor = match key.as_slice() {
+        [] => return ProcEntry::Directory,
+        [b"[pid]", b"exe"] | [b"[pid]", b"task", b"[tid]", b"exe"] if !other => {
+            return ProcEntry::Running
+        }
+        [b"[pid]", b"fd" | b"fdinfo", number] => Some(number),
+        [b"[pid]", b"task", b"[tid]", b"fd" | b"fdinfo", number] => Some(number),
+        _ => None,
+    };
+    // The run's descriptors: the standard streams'.
+    if let Some(number) = descriptor {
+        return if matches!(*number, b"0" | b"1" | b"2") {
+            ProcEntry::File
+        } else {
+            ProcEntry::Missing
+        };
+    }
+    let key = key.join(b"/".as_slice());
+    match procfs_listed(&key) {
+        Some(b'd' | b'm') => ProcEntry::Directory,
+        Some(b'w') => ProcEntry::Writable,
+        Some(b'o') if !other => ProcEntry::Writable,
+        Some(b'n') if !other => ProcEntry::Namespace,
+        Some(_) => ProcEntry::File,
+        None => {
+            let folder = &path[..path.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+            if in_procfs(folder) {
+                ProcEntry::Missing
+            } else {
+                ProcEntry::Uncreated
+            }
+        }
+    }
+}
+
+/// Why a name in `folder`, a path without links in `/proc`, does not open (`output_name`): the
+/// system looks each component up in a folder that it searched, so a name that the folder does not
+/// have is not found (`ProcEntry::Missing`, `ProcEntry::Uncreated`: `ENOENT`,
+/// `/proc/sys/kernel/x/y`); it then follows or searches the entry, which one that the user cannot
+/// search or follow refuses (`searchable`: `EACCES`, `/proc/tty/driver/x`, another process's
+/// `cwd`, `exe` and `root` links), and a file on the way is no folder (`ENOTDIR`:
+/// `/proc/cpuinfo/x`). `None` where `folder` is a directory of procfs.
+fn procfs_folder_failure(folder: &[u8]) -> Option<OpenFailure> {
+    let mut end = b"/proc".len();
+    loop {
+        let prefix = &folder[..end];
+        match procfs_entry(prefix) {
+            ProcEntry::Missing | ProcEntry::Uncreated => return Some(OpenFailure::NotFound),
+            _ if !searchable(prefix) => return Some(OpenFailure::PermissionDenied),
+            ProcEntry::Directory => {}
+            ProcEntry::File | ProcEntry::Writable | ProcEntry::Namespace | ProcEntry::Running => {
+                return Some(OpenFailure::NotADirectory)
+            }
+        }
+        if end == folder.len() {
+            return None;
+        }
+        end = folder[end + 1..]
+            .iter()
+            .position(|byte| *byte == b'/')
+            .map_or(folder.len(), |at| end + 1 + at);
+    }
+}
 
 /// Linux's limits of the paths given to the system (Linux 6.8: include/uapi/linux/limits.h:12-13,
 /// `NAME_MAX` and `PATH_MAX`): a component of at most 255 bytes, a path of fewer than 4096 (with
@@ -2534,22 +2852,74 @@ fn fits(path: &[u8]) -> bool {
             .all(|part| part.len() <= NAME_MAX)
 }
 
+/// Whether the file system that looks names up in `folder`, a path without links, takes a name
+/// of any length (`Walk::step`): the kernel's own trees, procfs (`in_procfs`) and sysfs (`/sys`,
+/// whose cgroup2 at `/sys/fs/cgroup` is of that kind too), which find no such name (line WQA
+/// DECISIONS 77, D34 review r3, M-a), but the file systems mounted in sysfs that refuse such a
+/// name (`PROCFS_FIXED`'s `s`: fusectl's `/sys/fs/fuse/connections`, which every measured host
+/// mounts; line WQA DECISIONS 80, D34 review r4, L2). Where the measured hosts mount different file
+/// systems at one point, the newer kernel's is the model's (line WQA DECISIONS 70: Linux 6.8's
+/// cgroup2 at `/sys/fs/cgroup`, which takes any length, where WSL 2's 5.15 mounts a tmpfs); a mount
+/// of one measured host only (6.8's securityfs at `/sys/kernel/security`) is that host's state.
+fn takes_any_length(folder: &[u8]) -> bool {
+    in_procfs(folder)
+        || (within(folder, b"/sys") && !sysfs_mounts().any(|point| within(folder, point)))
+}
+
+/// The mount points of `PROCFS_FIXED`'s `s` rows: the file systems mounted in sysfs on every
+/// measured host that refuse a name longer than `NAME_MAX` (`takes_any_length`), directories that
+/// the model knows (`directory_at`). Read only for a path in `/sys`, so that no other name pays for
+/// the list.
+fn sysfs_mounts() -> impl Iterator<Item = &'static [u8]> {
+    PROCFS_FIXED
+        .lines()
+        .filter_map(|row| row.strip_prefix("s "))
+        .filter_map(|mount| mount.split(' ').next())
+        .map(str::as_bytes)
+}
+
 /// Whether `path` is `directory` or a directory in it, component by component.
 fn within(path: &[u8], directory: &[u8]) -> bool {
     path.strip_prefix(directory)
         .is_some_and(|rest| rest.is_empty() || rest[0] == b'/' || directory.ends_with(b"/"))
 }
 
-/// Whether `path`, a path without links, is a file of procfs that the model knows in `SELF` or
-/// `THREAD`: a standard stream (`fd/0` to `fd/2`) or a file of `PROCESS_FILES` or `THREAD_FILES`.
+/// Whether `path`, a path without links, is a file of procfs that the user opens for writing: a
+/// standard stream of the run's (`fd/0` to `fd/2` of `SELF` and `THREAD`) or a file that
+/// `procfs_entry` finds `ProcEntry::Writable`.
 fn is_procfs_file(path: &[u8]) -> bool {
-    let stream = |file: &[u8]| matches!(file, b"fd/0" | b"fd/1" | b"fd/2");
-    let file = |directory: &[u8]| path.strip_prefix(directory)?.strip_prefix(b"/");
-    match (file(THREAD), file(SELF)) {
-        (Some(file), _) => stream(file) || THREAD_FILES.contains(&file),
-        (None, Some(file)) => stream(file) || PROCESS_FILES.contains(&file),
-        (None, None) => false,
-    }
+    let stream = |of: &[u8]| {
+        path.strip_prefix(of)
+            .is_some_and(|file| matches!(file, b"/fd/0" | b"/fd/1" | b"/fd/2"))
+    };
+    within(path, b"/proc")
+        && (stream(SELF) || stream(THREAD) || procfs_entry(path) == ProcEntry::Writable)
+}
+
+/// Whether `directory`, a path without links, is a folder of procfs that holds a file that the
+/// user opens for writing (`is_procfs_file`): `/proc`, a process's, a thread's and their `fd`,
+/// `attr` and `task`, `/proc/sys/kernel`.
+fn holds_procfs_file(directory: &[u8]) -> bool {
+    let streams = [SELF, THREAD].iter().any(|of| {
+        let stream = [*of, b"/fd/0".as_slice()].concat();
+        stream.len() > directory.len() && within(&stream, directory)
+    });
+    let parts = procfs_parts(directory);
+    let listed = within(directory, b"/proc")
+        && procfs_key(&parts).is_some_and(|(key, other)| {
+            let key = key.join(b"/".as_slice());
+            PROCFS_FIXED.lines().any(|row| {
+                row.split_once(' ').is_some_and(|(class, path)| {
+                    (class == "w" || (class == "o" && !other))
+                        && (key.is_empty()
+                            || path
+                                .as_bytes()
+                                .strip_prefix(key.as_slice())
+                                .is_some_and(|rest| rest.starts_with(b"/")))
+                })
+            })
+        });
+    streams || listed
 }
 
 /// Whether `path`, a path without links, is one of the files that the model knows (`opens`): a
@@ -2560,18 +2930,10 @@ fn is_known_file(path: &[u8]) -> bool {
 }
 
 /// Whether `directory` holds a file that the model knows (`is_known_file`): `/dev`, `/dev/net`,
-/// `SELF` and its `fd` and `attr`, its `task`, `THREAD` and its `fd` and `attr`.
+/// and the folders of procfs of `holds_procfs_file`.
 fn holds_known_file(directory: &[u8]) -> bool {
     let holds = |path: &[u8]| path.len() > directory.len() && within(path, directory);
-    let in_procfs = |process: &[u8], files: &[&[u8]]| {
-        [b"fd/0".as_slice()]
-            .iter()
-            .chain(files)
-            .any(|file| holds(&[process, b"/".as_slice(), *file].concat()))
-    };
-    LOST_DEVICES.iter().any(|device| holds(device))
-        || in_procfs(SELF, PROCESS_FILES.as_slice())
-        || in_procfs(THREAD, THREAD_FILES.as_slice())
+    LOST_DEVICES.iter().any(|device| holds(device)) || holds_procfs_file(directory)
 }
 
 /// What LOSAT Web's Linux has at `directory`, a path without links (`log_name`).
@@ -2580,25 +2942,38 @@ enum Directory {
     /// A directory that the model knows: `/`, one where the user makes entries (`user_makes`:
     /// outside the working directory the model takes a user directory as present, such as
     /// `/tmp/a`; inside the working directory `entry` tells the real folders of the run), a
-    /// directory at the root (`ROOT_DIRECTORIES`), a mount of `NO_FREE_SPACE` (`/dev/pts`) and a
-    /// directory of a file that the model knows (`/dev/net`, `SELF`'s `fd`).
+    /// directory at the root (`ROOT_DIRECTORIES`), a mount of `NO_FREE_SPACE` (`/dev/pts`), a
+    /// directory of a file that the model knows (`/dev/net`, `SELF`'s `fd`) and a mount point in
+    /// sysfs that every measured host makes (`sysfs_mounts`: `/sys/fs/fuse/connections`, whose
+    /// file system then looks a name up before the user's creating there is refused, line WQA
+    /// DECISIONS 80, D34 review r4, L2).
     Known,
     /// Any other path in root's directories, which may be a directory there or not
     /// (`/etc/default`, `/usr/tmp`): the user cannot change them, and the model does not list
     /// them.
     Unknown,
-    /// No directory: a file that the model knows (`/dev/null`, `SELF`'s `fd/1`) or a name at the
-    /// root that is not there (`/data`).
+    /// No directory: a file that the model knows (`/dev/null`, `SELF`'s `fd/1`), a name at the
+    /// root that is not there (`/data`) and a name longer than `NAME_MAX`, which no file system has:
+    /// one refuses its lookup (`Walk::step`), procfs and sysfs find no such name (`/sys/<256
+    /// bytes>/..`: `ENOENT` on every measured kernel, line WQA DECISIONS 87, D34 review r5, M1).
     None,
 }
 
 /// What the model knows of `directory`, a path without links (`Directory`).
 fn directory_at(directory: &[u8]) -> Directory {
+    let name = directory
+        .rsplit(|byte| *byte == b'/')
+        .next()
+        .unwrap_or_default();
+    if name.len() > NAME_MAX {
+        return Directory::None;
+    }
     if directory == b"/"
         || user_makes(directory)
         || ROOT_DIRECTORIES.contains(&directory)
         || NO_FREE_SPACE.contains(&directory)
         || holds_known_file(directory)
+        || (within(directory, b"/sys") && sysfs_mounts().any(|point| point == directory))
     {
         Directory::Known
     } else if is_known_file(directory)
@@ -2612,14 +2987,14 @@ fn directory_at(directory: &[u8]) -> Directory {
 
 /// Whether a user's system opens `path` for writing, a path without links in a directory that
 /// exists: a file that a name may make or write, also a device (No NCBI counterpart). In procfs,
-/// only the standard streams and the files of `PROCESS_FILES` and `THREAD_FILES` (a name that
-/// procfs does not have is not made there); sysfs and devpts open none of a user's names; an
+/// only the standard streams and the files that the user opens for writing (`is_procfs_file`; a
+/// name that procfs does not have is not made there); sysfs and devpts open none of a user's names; an
 /// mqueue file is a name in `/dev/mqueue`; the devices of `LOST_DEVICES` are open to every user.
 /// Any other name opens where the user makes entries (`user_makes`): a new name in a directory of
 /// root's is not made, and another device or a file of the system's (`/dev/kmsg`, `/dev/console`,
 /// `/dev/tty` in a run without a terminal, `/etc/passwd`) is not open to a user.
 fn opens(path: &[u8]) -> bool {
-    if within(path, SELF) {
+    if within(path, b"/proc") {
         return is_procfs_file(path);
     }
     if let Some(queue) = path.strip_prefix(b"/dev/mqueue/") {
@@ -2652,8 +3027,8 @@ struct Walk<'a> {
     cwd: &'a [u8],
     /// The links that the walk followed.
     links: usize,
-    /// Whether the system refused the path.
-    refused: bool,
+    /// Why the system refused the path, if it did.
+    refusal: Option<OpenFailure>,
 }
 
 impl<'a> Walk<'a> {
@@ -2664,7 +3039,7 @@ impl<'a> Walk<'a> {
             resolved: Vec::new(),
             cwd,
             links: 0,
-            refused: false,
+            refusal: None,
         };
         if path.first() != Some(&b'/') {
             walk.walk(cwd);
@@ -2677,7 +3052,7 @@ impl<'a> Walk<'a> {
     fn resolve(path: &[u8], cwd: &'a [u8]) -> Option<Vec<u8>> {
         let mut walk = Walk::at(path, cwd);
         walk.walk(path);
-        (!walk.refused).then(|| walk.path().to_vec())
+        walk.refusal.is_none().then(|| walk.path().to_vec())
     }
 
     /// Takes every component of `path`.
@@ -2691,11 +3066,18 @@ impl<'a> Walk<'a> {
     fn step(&mut self, part: &[u8]) {
         #[cfg(test)]
         WALK_STEPS.with(|steps| steps.set(steps.get() + 1));
-        if part.is_empty() || self.refused {
+        if part.is_empty() || self.refusal.is_some() {
             return;
         }
         if !searchable(self.path()) {
-            self.refused = true;
+            self.refusal = Some(OpenFailure::PermissionDenied);
+            return;
+        }
+        // The file system that looks the component up refuses one longer than `NAME_MAX`
+        // (`ENAMETOOLONG`), after the search check of its folder and before it knows whether the
+        // name is there; procfs's and sysfs's lookups take any length and find no such name.
+        if part.len() > NAME_MAX && !takes_any_length(self.path()) {
+            self.refusal = Some(OpenFailure::NameTooLong);
             return;
         }
         match part {
@@ -2709,13 +3091,15 @@ impl<'a> Walk<'a> {
                 self.resolved.extend_from_slice(part);
                 let path = self.resolved.as_slice();
                 let link = |of: &[u8], name: &[u8]| path.strip_prefix(of) == Some(name);
+                let cwd = self.cwd;
                 let target = if link(SELF, b"/cwd".as_slice()) || link(THREAD, b"/cwd".as_slice()) {
-                    Some(self.cwd)
+                    Some(std::borrow::Cow::Borrowed(cwd))
                 } else {
                     LINKS
                         .iter()
                         .find(|(link, _)| *link == path)
-                        .map(|(_, target)| *target)
+                        .map(|(_, target)| std::borrow::Cow::Borrowed(*target))
+                        .or_else(|| procfs_link(path).map(std::borrow::Cow::Owned))
                 };
                 let stream = [SELF, THREAD].iter().any(|of| {
                     [b"/fd/0".as_slice(), b"/fd/1", b"/fd/2"]
@@ -2725,13 +3109,13 @@ impl<'a> Walk<'a> {
                 if target.is_some() || stream {
                     self.links += 1;
                     if self.links > MAX_LINKS {
-                        self.refused = true;
+                        self.refusal = Some(OpenFailure::TooManyLinks);
                         return;
                     }
                 }
                 if let Some(target) = target {
                     self.resolved.clear();
-                    self.walk(target);
+                    self.walk(&target);
                 }
             }
         }
@@ -2798,12 +3182,12 @@ fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     let mut walk = Walk::at(&file.path, &cwd);
     for part in folders.split(|byte| *byte == b'/') {
         walk.step(part);
-        if walk.refused || !folder_present(walk.path(), &cwd, entry, false) {
+        if walk.refusal.is_some() || !folder_present(walk.path(), &cwd, entry, false) {
             return LogName::Unopened;
         }
     }
     walk.step(last);
-    if walk.refused {
+    if walk.refusal.is_some() {
         return LogName::Unopened;
     }
     let path = walk.path().to_vec();
@@ -2863,7 +3247,7 @@ fn walks_to_directory(
     let mut walk = Walk::at(directory, cwd);
     for part in directory.split(|byte| *byte == b'/') {
         walk.step(part);
-        if walk.refused || !folder_present(walk.path(), cwd, entry, false) {
+        if walk.refusal.is_some() || !folder_present(walk.path(), cwd, entry, false) {
             return false;
         }
         if directories.last().map(Vec::as_slice) != Some(walk.path()) {
@@ -2948,7 +3332,7 @@ impl RunFiles {
         };
         let name = name.as_encoded_bytes();
         let (made, key) = match view.output_name(name) {
-            OutputName::Unopened => return StrategyTarget::Inaccessible,
+            OutputName::Unopened(_) => return StrategyTarget::Inaccessible,
             OutputName::Stdout => return StrategyTarget::StandardOutput,
             OutputName::Discard => return StrategyTarget::Nowhere,
             OutputName::Full | OutputName::StandardError | OutputName::Special => {

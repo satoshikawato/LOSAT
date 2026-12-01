@@ -90,11 +90,13 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
+pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
     ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
-    AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
+    AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
+    VolumeHeader,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -627,16 +629,24 @@ impl std::error::Error for SeqDbError {
 /// offset exceeds the next sequence's offset (`amb > next`).
 pub(crate) const AMBIGUITY_DATA_ERROR: &str = "File error: could not get ambiguity data.";
 
+/// seqdbvolset.cpp:83: NCBI's text when the constructor of a volume throws an error that is not
+/// the reader's own (`CSeqDBVolSet::CSeqDBVolSet`, its handler of any other exception): the
+/// `std::length_error` of a string of an index file whose length has its bit 31 set
+/// (`IndexFile::read_header`).
+pub(crate) const VOLUMES_NOT_CONSTRUCTED: &str = "Error: Could not construct all volumes.";
+
 /// The texts of `SeqDbError::Format` that are NCBI's own: the errors NCBI
 /// raises for the same file with the same words. Every other format error is
 /// LOSAT's (a damaged file that NCBI reads past the end of its mapping).
-const NCBI_FORMAT_MESSAGES: [&str; 17] = [
+const NCBI_FORMAT_MESSAGES: [&str; 18] = [
     // seqdbfile.cpp:181-185
     "Error: Not a valid version 4 or 5 database.",
     // seqdbfile.cpp:222-226
     "Error: requested sequence type does not match DB.",
     // seqdbalias.cpp:810-814
     "Illegal configuration: DB alias files are mutually recursive.",
+    // seqdbvolset.cpp:76-84
+    VOLUMES_NOT_CONSTRUCTED,
     // seqdbcol.cpp:220-238
     "Column file uses unknown format_version.",
     "Column file uses unknown data type.",
@@ -947,8 +957,12 @@ impl SeqDbError {
 // 881, with no function prefix.)
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
 // (`x_GetAmbChar` throws `CSeqDBException::eFileErr` with `AMBIGUITY_DATA_ERROR` at line 2361.)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:76-84
+// (A volume constructor's error that is not a `CSeqDBException` becomes `VOLUMES_NOT_CONSTRUCTED`
+// at line 83: segmasker 2.17.0 names that line and `CSeqDBVolSet::CSeqDBVolSet`, rows pg4 and ng4
+// of line RG item T8j.)
 /// The places of NCBI's throws of a database error of the reader, by the start of its text.
-const DATABASE_ERROR_SITES: [(&str, ThrowSite); 13] = [
+const DATABASE_ERROR_SITES: [(&str, ThrowSite); 14] = [
     (
         AMBIGUITY_DATA_ERROR,
         seqdb_site(
@@ -980,6 +994,14 @@ const DATABASE_ERROR_SITES: [(&str, ThrowSite); 13] = [
             "src/objtools/blast/seqdb_reader/seqdbfile.cpp",
             182,
             "BLASTDB::ncbi::CSeqDBIdxFile::CSeqDBIdxFile",
+        ),
+    ),
+    (
+        VOLUMES_NOT_CONSTRUCTED,
+        seqdb_site(
+            "src/objtools/blast/seqdb_reader/seqdbvolset.cpp",
+            83,
+            "BLASTDB::ncbi::CSeqDBVolSet::CSeqDBVolSet",
         ),
     ),
     (
@@ -2033,18 +2055,40 @@ impl SeqDb {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
         let mut volume_starts = Vec::with_capacity(tree.volumes.len() + 1);
         let mut num_oids: u64 = 0;
+        let mut ncbi_num_oids: i64 = 0;
+        let mut negative: Option<PathBuf> = None;
+        let mut holding: Option<PathBuf> = None;
         let mut total_length: u64 = 0;
         let mut max_length: i32 = 0;
         for volume_name in &tree.volumes {
             let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
             volume_starts.push(num_oids as u32);
             num_oids += u64::from(volume.num_oids());
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
             // NCBI holds the number of sequences in a signed 32-bit `int`
-            // (seqdbimpl.cpp:948-949).
-            if num_oids > i32::MAX as u64 {
+            // (seqdbimpl.cpp:948-949): each volume's range ends at its start plus its `int` count
+            // (`SetStartAndEnd`), with signed overflow past `int` undefined.
+            ncbi_num_oids += i64::from(volume.ncbi_num_oids());
+            if i32::try_from(ncbi_num_oids).is_err() {
                 return Err(SeqDbError::Unsupported {
                     path: volume.base().to_path_buf(),
                     message: "the database holds more sequences than a signed 32-bit count"
+                        .to_string(),
+                });
+            }
+            // A volume of a negative count (2^31 or more stored) ends before it starts, and the
+            // volumes after it start there: beside a volume that holds sequences, NCBI reads
+            // fewer OIDs than the volumes hold, or OIDs of two volumes at once (line RG item T8m).
+            if volume.ncbi_num_oids() < 0 {
+                negative.get_or_insert_with(|| volume.base().to_path_buf());
+            } else if volume.num_oids() > 0 {
+                holding.get_or_insert_with(|| volume.base().to_path_buf());
+            }
+            if let (Some(path), Some(_)) = (&negative, &holding) {
+                return Err(SeqDbError::Unsupported {
+                    path: path.clone(),
+                    message: "a volume of 2^31 sequences or more beside a volume that holds \
+                              sequences"
                         .to_string(),
                 });
             }
@@ -2102,7 +2146,7 @@ impl SeqDb {
         })?;
 
         let counts = Counts {
-            num_seqs: num_oids as i32,
+            num_seqs: ncbi_num_oids as i32,
             total_length,
             max_length: max_length as u64,
             min_length: BLAST_SEQSRC_MINLENGTH,
@@ -2208,7 +2252,7 @@ impl SeqDb {
         };
         let totals = alias::walk_totals(root, &|path| {
             let volume = &self.volumes[at(path)];
-            (volume.num_oids(), volume.index().volume_length)
+            (volume.ncbi_num_oids(), volume.index().volume_length)
         });
         let num_oids = self.num_oids();
         let scan = alias::needs_totals_scan(root);
@@ -2460,6 +2504,20 @@ impl SeqDb {
         self.volume_starts[self.volumes.len()]
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
+    /// `CSeqDB::GetNumOIDs` as NCBI's `int`: the end of the last volume's range, the sum of the
+    /// volumes' counts ([`Volume::ncbi_num_oids`]), negative for a volume of a stored count of
+    /// 2^31 or more (whose set holds no OID: [`SeqDb::num_oids`] is 0).
+    pub fn ncbi_num_oids(&self) -> i32 {
+        let sum: i64 = self
+            .volumes
+            .iter()
+            .map(|volume| i64::from(volume.ncbi_num_oids()))
+            .sum();
+        // `open_tree` refuses a sum outside `int`.
+        sum as i32
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_bdb_reader.cpp:44-49
     /// Every OID of the volumes as an ordinal id ([`SeqDb::num_oids`] of them): the alias
     /// files' OID ranges (`FIRST_OID`, `LAST_OID`) no longer leave any out. For a reader that
@@ -2519,6 +2577,19 @@ impl SeqDb {
     /// NCBI, which a nucleotide of `2^31` bases or more passes: approved exception 40).
     pub fn max_length(&self) -> u64 {
         self.counts.max_length
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:231-261
+    /// Whether NCBI's traceback fetches only parts of a sequence of this database
+    /// (`s_SeqDbGetSupportsPartialFetching`): a nucleotide database whose longest sequence has
+    /// 5000 bases or more and whose mean length (`GetTotalLength` over `GetNumSeqs`, at least 1,
+    /// cut to NCBI's `Int4`) is 2048 or more.
+    pub fn supports_partial_fetching(&self) -> bool {
+        if self.seqtype != SeqType::Nucleotide || (self.max_length() as i32) < 5000 {
+            return false;
+        }
+        let num_seqs = i64::from(self.ncbi_num_seqs().max(1));
+        ((self.total_length() as i64) / num_seqs) as i32 >= 2048
     }
 
     /// `CSeqDB::GetMinLength`: without a list the walk of `MIN_SEQ_LENGTH` (0 for a branch of
@@ -3654,6 +3725,46 @@ impl SeqDb {
             to,
             ambiguity,
         )
+    }
+
+    /// [`SeqDb::nucleotide_iupac_range_with`] as NCBI's formatters read the letters through its
+    /// data loader (`Volume::loader_iupac_range_with`: slices of 65,536 bases).
+    pub fn loader_iupac_range_with(
+        &self,
+        ordinal: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_iupac_range_with(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            ambiguity,
+        )
+    }
+
+    /// [`Volume::loader_read_check`] of nucleotide `ordinal` with the `ambiguity` that
+    /// [`SeqDb::nucleotide_ambiguity`] read for it: the error of NCBI's data loader's read of the
+    /// bases before `to` where it reads past ambiguity data shorter than their count.
+    pub fn loader_read_check(
+        &self,
+        ordinal: u32,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<(), SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_read_check(self.location_oid(&at), to, ambiguity)
+    }
+
+    /// The IUPAC letters of the whole nucleotide `ordinal` as NCBI's formatters read them
+    /// through its data loader (`SeqDb::loader_iupac_range_with` of `[0, length)`, the runs of
+    /// NCBI's `Na8` rebuild).
+    pub fn loader_iupac(&self, ordinal: u32) -> Result<Vec<u8>, SeqDbError> {
+        let ambiguity = self.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
+        self.loader_iupac_range_with(ordinal, 0, ambiguity.length(), &ambiguity)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2222-2241

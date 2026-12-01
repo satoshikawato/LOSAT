@@ -18,11 +18,11 @@ import {
   type EngineEvent,
   type WorkerTestCommand,
 } from '../../../../packages/losat/src/infra/engine-worker/protocol';
-import { runCases, type CaseResult } from '../../contract/contract';
+import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { ENGINE_INPUT_CASES } from '../../contract/engine-input.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
 import { answerLink } from '../../../../packages/losat/src/infra/engine-worker/link';
-import type { HighMemoryEvent, HighMemoryRequest, HighMemoryResult, HighMemorySearch, StrategySearch, StrategySearchEvent, StrategySearchResult } from './protocol';
+import { pageUnavailable, type HighMemoryEvent, type HighMemoryRequest, type HighMemoryResult, type HighMemorySearch, type StrategySearch, type StrategySearchEvent, type StrategySearchResult } from './protocol';
 import { beginSearch, beginWait, EngineSteps, waitFor, type RunProgress } from './watch';
 
 export { progress } from './watch';
@@ -862,7 +862,7 @@ export async function engineInput(env: {
       subjectRecords: env.subjectRecords,
       threads: env.threads,
     }),
-    { timeoutMs: 120_000, onResult: (result) => console.log(`${result.ok ? 'pass' : 'FAIL'} [engine input] ${result.name}${result.error ? `: ${result.error}` : ''}`) },
+    { timeoutMs: 120_000, onResult: (result) => console.log(resultLine('engine input', result)) },
   );
 }
 
@@ -915,7 +915,7 @@ export async function runOutputEngine(): Promise<{ backend: string; results: Cas
         exhaust: () => quota(0),
         restore: () => quota(null),
       }),
-      { onResult: (result) => console.log(`${result.ok ? 'pass' : 'FAIL'} [run output, Engine worker] ${result.name}${result.error ? `: ${result.error}` : ''}`) },
+      { onResult: (result) => console.log(resultLine('run output, Engine worker', result)), unavailable: pageUnavailable() },
     );
     return { backend, results };
   } finally {
@@ -931,7 +931,7 @@ export function recordScanner(): Promise<CaseResult[]> {
     worker.onmessage = (event: MessageEvent<{ type: string; result?: CaseResult; results?: CaseResult[] }>) => {
       if (event.data.type === 'progress') {
         const result = event.data.result!;
-        console.log(`${result.ok ? 'pass' : 'FAIL'} [record scanner] ${result.name}${result.error ? `: ${result.error}` : ''}`);
+        console.log(resultLine('record scanner', result));
         return;
       }
       worker.terminate();

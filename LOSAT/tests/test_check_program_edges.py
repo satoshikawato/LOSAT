@@ -283,6 +283,15 @@ class TestCodeTests(unittest.TestCase):
             "        3 => match k { 0 => s.kept(k), _ => false }\n"
             "        #[cfg(test)]\n"
             "        4 => s.probe(k),\n"
+            "        5 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        6 => 'a: loop { s.probe(k); break 'a false }\n"
+            "        7 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        8 => 'b: { s.probe(k) }\n"
+            "        9 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        10 => const { true }\n"
             "        _ => s.kept(k),\n"
             "    }\n"
             "}\n"
@@ -290,8 +299,8 @@ class TestCodeTests(unittest.TestCase):
         source = ratchet.SourceFile("x.rs", text)
         probes = [i for i in range(len(text)) if text.startswith("probe", i)]
         kept = [i for i in range(len(text)) if text.startswith("kept", i)]
-        self.assertEqual([source.in_test(i) for i in probes], [True, True, True, True])
-        self.assertEqual([source.in_test(i) for i in kept], [False, False, False])
+        self.assertEqual([source.in_test(i) for i in probes], [True] * 6)
+        self.assertEqual([source.in_test(i) for i in kept], [False] * 6)
 
     def test_which_cfg_predicates_require_test(self) -> None:
         requires = ratchet.cfg_requires_test

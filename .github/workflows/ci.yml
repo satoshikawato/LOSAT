@@ -81,10 +81,20 @@ jobs:
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
       # No new site outside LOSAT/src/scope/ that decides which holder a Seq-id resolves to or
       # whether a query of the batch takes a subject: LOSAT/tests/scope_sites.tsv counts them per
-      # file and kind until they move into one `Scope` (line DBID, 2026-12-01). A new row or a
-      # higher count needs its reason in the pull request; lower a row when a site goes.
+      # file and kind until they move into one `Scope` (line DBID, 2026-12-01), with the methods of
+      # the owners that LOSAT/tests/scope_owners.tsv lists. A pull request's list is compared with
+      # the list at its base commit: until v0.2.0's C5 a raised row names its case, after it
+      # (`# growth: closed`) none is raised. Lower a row when a site goes.
       - name: Scope-site ratchet
-        run: python3 -I LOSAT/tests/check_scope_sites.py --root .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -n "$BASE_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 -I LOSAT/tests/check_scope_sites.py --root . --base "$BASE_SHA"
+          else
+            python3 -I LOSAT/tests/check_scope_sites.py --root .
+          fi
       - name: Scope-site ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over

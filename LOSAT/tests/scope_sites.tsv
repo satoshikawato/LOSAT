@@ -1,66 +1,105 @@
 # The reviewed sites outside LOSAT/src/scope/ and outside test code that decide which holder a
 # Seq-id resolves to or whether a query of the batch takes a subject, per file and kind, read by
-# LOSAT/tests/check_scope_sites.py (CI `rust lint`; its doc says what each kind counts): lookup (has_key,
-# found with keys, finds, display_found, spells, ...), subject_keys (query_scope_keys, reported_keys),
-# query_refusal (refuse_id_of_a_query, hidden_by_query, taken_by_query, ...), scope_walk (ScopeWalk,
-# HitLoads and RunLoads walks), scope_index (the ScopeIndex key indexes), query_index_new (a QueryScope
-# or QueryIndex built outside its owners). Until these move into one `Scope` with one `resolve()`
-# (LOSAT/src/scope/, line DBID), a new site is decided at a listed site or in LOSAT/src/scope/.
-# Columns: file; kind; count (the sites the file may have of that kind); base (the count reviewed
-# when the list was made, 0 for a row added later; never above count; set to the count when growth
-# closes, else it only falls); case (`-`, or for a row above its base the frozen fixture row and the
-# pull request it is for, `<row> #<number>`).
-# The growth line below is the rule, as data:
+# LOSAT/tests/check_scope_sites.py (CI `rust lint`; its doc says what each kind counts): lookup (the
+# calls of the methods that the owners in LOSAT/tests/scope_owners.tsv define, and scope_finds),
+# subject_keys (query_scope_keys, reported_keys), query_refusal (refuse_id_of_a_query,
+# hidden_by_query, taken_by_query, ...), scope_walk (ScopeWalk, HitLoads and RunLoads walks),
+# scope_index (the ScopeIndex key indexes), query_index_new (a QueryScope or QueryIndex built outside
+# its owners). Until these move into one `Scope` with one `resolve()` (LOSAT/src/scope/, line DBID),
+# a new site is decided at a listed site or in LOSAT/src/scope/.
+# Columns: file; kind; count (the sites the file may have of that kind, 1 or more); case (`-`, or
+# what the sites added to the row are for: the frozen fixture row and the pull request or branch,
+# `<row> #<number>` or `<row> <branch>`, several joined by `; `).
+# A pull request's rows are compared with this list at its base commit (CI passes the base). The
+# growth line below is the rule, as data:
 # - `open-until-C5`: until v0.2.0's cut C5 (2026-12-04 18:00 JST) a pull request may add a row or
-#   raise one above its base when the row names its case;
-# - `closed` (set at C5, with every row's base set to its count): no row may stand above its base.
-# A count below its row is STALE: lower the row (and its base, if it is then above it; remove it at
-# 0); fewer sites are welcome. `check_scope_sites.py --root . --list | cut -f1-3` prints the file,
-# kind and count of each row as the code counts them now. Frozen at dev 82190b2a97 (2026-12-01).
+#   raise one above its count at the base when the row names its case (a case other than the base's);
+# - `closed`: no row may stand above its count at the base. Who sets it: line DBID, after v0.2.0's
+#   C5 (2026-12-04 18:00 JST); nothing else changes then.
+# A count below its row is STALE: lower the row (remove it at 0); fewer sites are welcome.
+# `check_scope_sites.py --root . --list | cut -f1-3` prints the file, kind and count of each row as
+# the code counts them now.
 # growth: open-until-C5
-file	kind	count	base	case
-LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	1	1	-
-LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	-
-LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	1	1	-
-LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	3	3	-
-LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	4	4	-
-LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/blastp/blast_engine/database.rs	subject_keys	1	1	-
-LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	2	-
-LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	1	1	-
-LOSAT/src/algorithm/blastx/database.rs	lookup	1	1	-
-LOSAT/src/algorithm/blastx/database.rs	query_refusal	1	1	-
-LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	-
-LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	-
-LOSAT/src/algorithm/common/database.rs	lookup	8	8	-
-LOSAT/src/algorithm/common/database.rs	query_refusal	8	8	-
-LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/common/database.rs	subject_keys	5	5	-
-LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1	-
-LOSAT/src/algorithm/tblastn/database.rs	lookup	3	3	-
-LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	1	-
-LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	1	-
-LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	1	1	-
-LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	1	-
-LOSAT/src/algorithm/tblastx/database.rs	lookup	1	1	-
-LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	-
-LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	1	-
-LOSAT/src/blast_formatter/tabular.rs	lookup	6	6	-
-LOSAT/src/blast_formatter/tabular.rs	scope_index	7	7	-
-LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	-
-LOSAT/src/blastinput/query_batch.rs	lookup	2	2	-
-LOSAT/src/blastinput/query_batch.rs	subject_keys	1	1	-
-LOSAT/src/report/db_subject.rs	lookup	1	1	-
-LOSAT/src/report/db_subject.rs	query_refusal	1	1	-
-LOSAT/src/report/db_subject.rs	scope_index	5	5	-
-LOSAT/src/report/db_subject.rs	scope_walk	7	7	-
-LOSAT/src/report/db_subject.rs	subject_keys	3	3	-
-LOSAT/src/report/query_bioseq.rs	lookup	7	7	-
-LOSAT/src/report/query_bioseq.rs	query_refusal	1	1	-
-LOSAT/src/report/query_bioseq.rs	subject_keys	1	1	-
-LOSAT/src/seqid/id_scope.rs	lookup	1	1	-
-LOSAT/src/seqid/id_scope.rs	scope_index	1	1	-
-LOSAT/src/seqid/relation.rs	scope_index	2	2	-
+file	kind	count	case
+LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	12	-
+LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	-
+LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	2	-
+LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	18	-
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	1	-
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	-
+LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	-
+LOSAT/src/algorithm/blastn/x_tab_par.rs	lookup	1	-
+LOSAT/src/algorithm/blastp/blast_engine.rs	lookup	8	-
+LOSAT/src/algorithm/blastp/blast_engine.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	lookup	17	-
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	6	-
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1	-
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	subject_keys	1	-
+LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	lookup	2	-
+LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	lookup	15	-
+LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_index_new	2	-
+LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	-
+LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	-
+LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	-
+LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	-
+LOSAT/src/algorithm/blastx/database.rs	lookup	11	-
+LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	-
+LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	-
+LOSAT/src/algorithm/blastx/local.rs	lookup	14	-
+LOSAT/src/algorithm/blastx/native.rs	lookup	14	-
+LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	-
+LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	-
+LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastx/report.rs	lookup	5	-
+LOSAT/src/algorithm/blastx/report.rs	query_refusal	1	-
+LOSAT/src/algorithm/blastx/tabular.rs	lookup	1	-
+LOSAT/src/algorithm/blastx/web.rs	lookup	1	-
+LOSAT/src/algorithm/common/database.rs	lookup	18	-
+LOSAT/src/algorithm/common/database.rs	query_refusal	10	-
+LOSAT/src/algorithm/common/database.rs	scope_walk	1	-
+LOSAT/src/algorithm/common/database.rs	subject_keys	5	-
+LOSAT/src/algorithm/common/tabular.rs	lookup	5	-
+LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	-
+LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	-
+LOSAT/src/algorithm/tblastn/database.rs	lookup	13	-
+LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1	-
+LOSAT/src/algorithm/tblastn/stage_e_report.rs	lookup	7	-
+LOSAT/src/algorithm/tblastn/stage_e_report.rs	query_refusal	1	-
+LOSAT/src/algorithm/tblastn/tblastn_app.rs	lookup	14	-
+LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	-
+LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	-
+LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	-
+LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	-
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	26	-
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	-
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	-
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	-
+LOSAT/src/algorithm/tblastx/database.rs	lookup	9	-
+LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	-
+LOSAT/src/algorithm/tblastx/report.rs	lookup	1	-
+LOSAT/src/api/batches.rs	lookup	4	-
+LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	-
+LOSAT/src/blast_formatter/pairwise.rs	lookup	1	-
+LOSAT/src/blast_formatter/tabular.rs	lookup	10	-
+LOSAT/src/blast_formatter/tabular.rs	scope_index	7	-
+LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	-
+LOSAT/src/blastinput/query_batch.rs	lookup	7	-
+LOSAT/src/blastinput/query_batch.rs	subject_keys	1	-
+LOSAT/src/report/blast_xml/subjects.rs	lookup	2	-
+LOSAT/src/report/db_subject.rs	lookup	4	-
+LOSAT/src/report/db_subject.rs	query_refusal	1	-
+LOSAT/src/report/db_subject.rs	scope_index	5	-
+LOSAT/src/report/db_subject.rs	scope_walk	7	-
+LOSAT/src/report/db_subject.rs	subject_keys	3	-
+LOSAT/src/report/pairwise.rs	lookup	7	-
+LOSAT/src/report/psiblast_round.rs	lookup	1	-
+LOSAT/src/report/query_bioseq.rs	lookup	8	-
+LOSAT/src/report/query_bioseq.rs	query_refusal	1	-
+LOSAT/src/report/query_bioseq.rs	subject_keys	1	-
+LOSAT/src/report/tax_report.rs	lookup	1	-
+LOSAT/src/seqid/id_scope.rs	lookup	1	-
+LOSAT/src/seqid/id_scope.rs	scope_index	1	-
+LOSAT/src/seqid/relation.rs	scope_index	2	-

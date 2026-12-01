@@ -112,12 +112,23 @@ impl Eq for PssmRequest {}
 /// queries and rounds. The clones of one `PssmVersions` share its numbers: the library's
 /// `run_batches`, whose query batches are calls of their own, gives every batch the run's
 /// (`api::batches`); a command line's run has one.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PssmVersions {
     asn: Version,
     ascii: Version,
     /// The `ofstream` of `-out_ascii_pssm`'s last save (`pssm_save::AsciiStream`).
     ascii_stream: super::pssm_save::AsciiStream,
+}
+
+/// The two numbers only: the stream is the run's state, not an option of it, and the options'
+/// golden (`cli::reader::options_tests`) lists the options.
+impl std::fmt::Debug for PssmVersions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PssmVersions")
+            .field("asn", &self.asn)
+            .field("ascii", &self.ascii)
+            .finish()
+    }
 }
 
 /// The next number of one PSSM stream, shared by the clones of its `PssmVersions`.

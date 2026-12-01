@@ -4,29 +4,47 @@ name: Dev head
 # after the merge: the checks are not strict (a pull request merges on checks of an older dev), and
 # a merge made with the default token, as Auto-merge's are (118 of 119 merges, 2026-11-01 to
 # 11-04), starts no push run of ci.yml. Until this workflow, only nightly.yml's job `dev` looked at
-# dev, once a day. So every four hours this workflow starts ci.yml on dev (workflow_dispatch, which
-# the default token may start) when dev's head has no run of ci.yml that passed or is still
-# running, and fails when the last run of ci.yml on dev that ended did not pass: the scheduled
-# run's mail reports it, as nightly.yml's job `dev` does. A head whose run failed is not started
-# again: the job stays red until someone reruns that run or dev moves on.
+# dev, once a day. So this workflow looks at dev's head twice over:
+#
+# - Every four hours (job `ci`) it starts ci.yml on dev (workflow_dispatch, which the default
+#   token may start) when dev's head has no run of ci.yml that passed or is still running, and
+#   fails when the last run of ci.yml on dev that ended did not pass: the scheduled run's mail
+#   reports it, as nightly.yml's job `dev` does. A head whose run failed is not started again: the
+#   job stays red until someone reruns that run or dev moves on.
+# - Every ten minutes (job `quick`) it starts dev-quick.yml on dev (the same way) when dev's head
+#   has no run of it, whatever that run's result, and fails when a run of dev-quick.yml on dev
+#   ended without passing since this workflow last looked. dev-quick.yml is the light check (the
+#   ratchets, a check build of every target and the function-size limit, a few minutes), so that a
+#   dev that two green pull requests broke together is red within minutes and not hours. A head
+#   whose run failed is neither started again nor reported again: the report is one failed run
+#   for one tick (a tick that GitHub delays or drops reports at the next one, which looks back to
+#   the start of the last completed scheduled run); ci.yml's job above keeps reporting that head
+#   every four hours once ci.yml has failed on it.
 #
 # GitHub starts a schedule only from the file on the default branch, main. main and dev carry the
-# same file; the copy on main is the one that runs, and it starts dev's own copy of ci.yml.
+# same file; the copy on main is the one that runs, and it starts dev's own copies of ci.yml and
+# dev-quick.yml. The ten-minute schedule therefore starts when main has this file. A run started
+# by hand (workflow_dispatch) does both jobs, and its `quick` job looks back three hours.
 on:
   schedule:
     - cron: '41 */4 * * *'
+    # Minutes that are not the hour's: GitHub delays the runs of the start of an hour the most.
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# One group for each schedule, so that a run of the ten-minute schedule never replaces the pending
+# run of the four-hourly one (a group keeps one pending run and cancels an older one).
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.event.schedule || github.event_name }}
   cancel-in-progress: false
 
 jobs:
   ci:
     name: check the head of dev
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 */4 * * *'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -76,3 +94,63 @@ jobs:
             exit 1
           fi
           echo "The last run of ci.yml on dev (${sha:0:9}) passed: $url"
+
+  quick:
+    name: check the head of dev, light
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - name: Start dev-quick.yml on the head of dev and report runs that failed since the last look
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/commits/dev" --jq .sha)
+          # Runs of dev-quick.yml on dev, newest first: all of them are started here or by hand.
+          # A run cancelled by hand or by a timeout counts as failed; a run that is still queued
+          # or running counts as running.
+          list() {
+            gh run list --workflow dev-quick.yml --branch dev --event workflow_dispatch --limit 50 \
+              --json headSha,status,conclusion,updatedAt,url --jq "$1"
+          }
+          state=$(list "[.[] | select(.headSha == \"$head\")]
+            | if any(.status != \"completed\") then \"running\"
+              elif any(.conclusion == \"success\") then \"passed\"
+              elif length > 0 then \"failed\"
+              else \"none\" end")
+          case "$state" in
+            none)
+              gh workflow run dev-quick.yml --ref dev
+              echo "Started dev-quick.yml on dev (${head:0:9})." ;;
+            running) echo "dev-quick.yml is running on dev (${head:0:9})." ;;
+            passed) echo "dev-quick.yml passed on dev (${head:0:9})." ;;
+            failed) echo "dev-quick.yml ran on dev (${head:0:9}) and did not pass; not started again." ;;
+          esac
+          # The start of the last scheduled run of this workflow that ended: runs that ended
+          # after it were not in its list (it may have started before they ended), so this run
+          # reports them, once. Without one, or when started by hand, look back half an hour or
+          # three hours.
+          if [ "$EVENT" = schedule ]; then
+            since=$(gh run list --workflow dev-head.yml --event schedule --status completed \
+              --limit 10 --json conclusion,startedAt \
+              --jq '[.[] | select(.conclusion == "success" or .conclusion == "failure")][0].startedAt // empty')
+            [ -n "$since" ] || since=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          else
+            since=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          fi
+          bad=$(list "[.[] | select(.status == \"completed\" and .conclusion != \"success\"
+              and .conclusion != \"skipped\" and .updatedAt > \"$since\")][]
+            | [.conclusion, .headSha, .url] | @tsv")
+          if [ -z "$bad" ]; then
+            echo "No run of dev-quick.yml on dev failed since $since."
+            exit 0
+          fi
+          while read -r conclusion sha url; do
+            echo "::error::A run of dev-quick.yml on dev (${sha:0:9}) ended '$conclusion': $url"
+          done <<< "$bad"
+          exit 1

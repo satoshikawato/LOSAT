@@ -1,0 +1,67 @@
+name: Dev quick check
+
+# A light look at one commit of dev, started by dev-head.yml (workflow_dispatch, which the default
+# token may start) every ten minutes when dev's head has no run of this workflow. ci.yml runs on
+# dev's head only every four hours, so a dev that does not build, or that fails a ratchet or the
+# function-size limit after two pull requests that were each green merged, stayed red for hours
+# (#1459, #1543, #1746, #1796). This workflow runs what shows such a red in a few minutes: the
+# source checks that need no build, a check build of every target with every feature (the library,
+# `losat`, the examples and all test code), and the function-size test. It runs no search and no
+# other test, and it does not replace ci.yml, which runs on every pull request and on dev.
+#
+# It has no concurrency group: a run belongs to the commit it started on (the commit that dev
+# pointed to when it was dispatched), so a later run never cancels it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    name: compile, ratchets and function sizes
+    runs-on: ubuntu-24.04
+    # About three times a cold cache's run, to be set from the first runs on dev.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      # The cache key holds the job id and the CARGO_* variables of the job: this job's cache is its
+      # own (dev's copy, saved on dev only, as in ci.yml).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: LOSAT -> target
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+      # The ratchets of ci.yml's job rust-lint that read the tree and need no build, in its order.
+      - name: Ratchets and source checks
+        run: |
+          set -euo pipefail
+          python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
+          python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
+          python3 LOSAT/tests/check_foreign_quotes.py --root .
+          python3 LOSAT/tests/check_program_edges.py --root .
+          python3 LOSAT/tests/check_manifest_sizes.py --root .
+          python3 LOSAT/tests/check_crate_test_files.py --root .
+          python3 LOSAT/tests/check_inline_test_modules.py --root .
+          python3 LOSAT/tests/check_tests_in_ci.py --root .
+          python3 LOSAT/tests/check_fp_contract.py source
+          python3 -I LOSAT/tests/check_pd_numbers.py --root .
+      # Every target (library, `losat`, examples, integration tests, and the library's own unit
+      # tests under cfg(test)) with every feature, as ci.yml's clippy and rustdoc build them, and
+      # the library and `losat` alone without the default features (the parallel feature off).
+      - name: cargo check, all targets and all features
+        run: cd LOSAT && cargo check --locked --all-targets --all-features
+      - name: cargo check, no default features
+        run: cd LOSAT && cargo check --locked --lib --bins --no-default-features
+      # LOSAT/tests/function_size_limit.rs, in the test binary `common`; the test reads the source
+      # as text, so it is built without optimization.
+      - name: Function-size limit
+        run: |
+          cd LOSAT
+          cargo test --locked --all-features --test common -- function_size_limit::
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'

@@ -1156,9 +1156,11 @@ fn a_pssm_title_outside_the_visible_range_is_written_with_ncbis_posts() {
     assert_eq!(file_posts("psiblast", &replaced).text(), want);
 }
 
-/// A `-out_pssm` name that LOSAT Web cannot open fails with the words of the native CLI's open
-/// (`No such file or directory (os error 2)`), in the staging of a search's PSSM and in the
-/// rounds' files, as it does for `-out_pssm sub/x.asn` run natively (line WQA D34, 2026-11-28).
+/// A `-out_pssm` name that LOSAT Web cannot open is refused with the system's reason for the name
+/// (`No such file or directory (os error 2)`, line WQA D34, 2026-11-28), in the save of a search's
+/// PSSM after its report and in the rounds' files: one text (`rounds::unwritable`, line WQA D48).
+/// The native CLI's run ends there with NCBI's serial-stream post (`pssm_save`), a stream that
+/// LOSAT Web's run files do not have.
 #[test]
 fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
     use crate::algorithm::psiblast::rounds::RoundFiles;
@@ -1188,9 +1190,10 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
     };
     let cannot = |name: &str, reason: &str| {
         format!(
-            "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops after the query's report with a serial-stream write error, is not supported by LOSAT's PSIBLAST"
+            "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST"
         )
     };
+    let asn = || Some(crate::algorithm::psiblast::pssm_save::AsnText::of(b"asn", None));
     for (name, reason) in [
         ("sub/x.asn", "No such file or directory (os error 2)"),
         (
@@ -1209,23 +1212,18 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
         ("/dev/fd/3", "No such file or directory (os error 2)"),
         ("/proc/x.asn", "No such file or directory (os error 2)"),
     ] {
-        let mut files = PssmFiles::new(&request(name));
-        let error = files.add(Some(b"asn"), None).unwrap_err();
+        let mut files = PssmFiles::new(&request(name), "psiblast");
+        files.add(0, Some(b"asn".to_vec()), None, None);
+        let error = save_all(&mut files).unwrap_err();
         assert_eq!(error.to_string(), cannot(name, reason), "{name}");
-        let mut rounds = RoundFiles::new(&request(name), None, "psiblast");
-        let error = rounds.write(Some(b"asn"), None).unwrap_err();
-        assert!(
-            error.to_string().starts_with(&format!(
-                "a -out_pssm file that cannot be written ({name}: {reason}), where NCBI BLAST+'s psiblast stops with"
-            )),
-            "{name}: {error}"
-        );
+        let mut rounds = RoundFiles::new(&request(name), "psiblast");
+        let error = rounds.write(asn(), None).unwrap_err();
+        assert_eq!(error.to_string(), cannot(name, reason), "{name}");
     }
-    // A deltablast run's rounds name deltablast, with the words of its native refusal
-    // (`rounds::unwritable`, one text for both).
-    let mut rounds = RoundFiles::new(&request("sub/x.asn"), None, "deltablast");
+    // A deltablast run's rounds name deltablast (`rounds::unwritable`, one text for both).
+    let mut rounds = RoundFiles::new(&request("sub/x.asn"), "deltablast");
     assert_eq!(
-        rounds.write(Some(b"asn"), None).unwrap_err().to_string(),
+        rounds.write(asn(), None).unwrap_err().to_string(),
         "a -out_pssm file that cannot be written (sub/x.asn: No such file or directory (os error 2)) is not supported by LOSAT's DELTABLAST"
     );
 }

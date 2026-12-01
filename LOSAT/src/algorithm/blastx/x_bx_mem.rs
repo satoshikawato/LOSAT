@@ -634,6 +634,14 @@ pub(crate) fn flow_bound(k: usize) -> usize {
     4 * k
 }
 
+/// No NCBI counterpart: batches the capped batch flow searches at a time under the cap K: K scanning
+/// (each with its lookup and diagonal tables; the flow's places) and as many in their batch ends
+/// beside them (the redo and the traceback, which hold the batch's matches and no table), so that
+/// the next batch builds its table and scans while the one before ends.
+pub(crate) fn flow_live(k: usize) -> usize {
+    2 * k
+}
+
 thread_local! {
     // No NCBI counterpart: the diagonal table this thread keeps between searches (buffer reuse).
     static X_DIAG: RefCell<Option<Diagonals>> = const { RefCell::new(None) };

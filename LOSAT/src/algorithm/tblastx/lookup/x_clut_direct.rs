@@ -2328,7 +2328,7 @@ struct XRecordRun<const BLOCK: usize> {
     /// The run's first slot in each bucket within its appends, and their number (`x_bucket_starts`);
     /// then the end of the run's slots of `hits` in each bucket.
     cursors: Vec<u32>,
-    /// Whether the run stopped (as `XBucketRun::stop`).
+    /// Whether the run stopped (as `XBucketPiece::stop`).
     stop: bool,
 }
 
@@ -2867,6 +2867,37 @@ impl XBucketChunks {
             chunk = self.link[chunk as usize];
         }
     }
+
+    /// The entries of each bucket so far (`counts[b]`, in place).
+    fn counts_into(&self, counts: &mut Vec<u32>) {
+        counts.clear();
+        counts.extend((0..self.first.len()).map(|b| self.count(b)));
+    }
+
+    /// `visit(entry)` for the next `n` entries of bucket `b` from `cursor` (its chunk and the index
+    /// in that chunk of its next entry: `(first chunk, 0)` before the bucket's first), in order; the
+    /// cursor moves past them. The bucket holds at least `n` entries from the cursor on.
+    #[inline(always)]
+    fn take(&self, b: usize, cursor: &mut (u32, u32), mut n: u32, mut visit: impl FnMut(u32)) {
+        let (mut chunk, mut at) = *cursor;
+        if chunk == u32::MAX {
+            chunk = self.first[b];
+        }
+        while n != 0 {
+            if at == X_BX_CHUNK {
+                chunk = self.link[chunk as usize];
+                at = 0;
+            }
+            let m = n.min(X_BX_CHUNK - at);
+            let from = (chunk * X_BX_CHUNK + at) as usize;
+            for &entry in &self.arena[from..from + m as usize] {
+                visit(entry);
+            }
+            at += m;
+            n -= m;
+        }
+        *cursor = (chunk, at);
+    }
 }
 
 // No NCBI counterpart: the arena goes back to its pool.
@@ -2972,11 +3003,14 @@ fn x_offset_parts(
     runs
 }
 
-// No NCBI counterpart: one run's appends (`x_bx_buckets_with`).
-struct XBucketRun {
-    appends: XBucketChunks,
-    /// Whether the run stopped: its appends, or the runs' together, passed the table's most
-    /// (`x_max_appends`), or another run stopped.
+// No NCBI counterpart: one piece of the query offsets of a bucket fill in parts (`x_bx_buckets_with`).
+struct XBucketPiece {
+    /// The task whose chunks hold the piece's appends (after those of its pieces before).
+    task: usize,
+    /// Per bucket: the piece's appends.
+    counts: Vec<u32>,
+    /// Whether the piece stopped: its task's appends, or the tasks' together, passed the table's
+    /// most (`x_max_appends`), or another piece stopped.
     stop: bool,
 }
 
@@ -3142,25 +3176,45 @@ where
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
 
     // Appends, over the segments in order, in the count-and-fill builder's order, into their
-    // buckets' chunks; not counted. A run stops where the serial fill would: its appends past
-    // `max_appends` (the runs' together, `appended`, at more than one). The runs, or `None` where
-    // the build's appends pass `max_appends`.
-    let runs = |parts: usize| -> Option<Vec<XBucketRun>> {
-        let cuts = x_offset_parts(word_size, locations, parts);
-        let parts = cuts.len();
+    // buckets' chunks; not counted. The query offsets in order are cut into `x_bucket_pieces`
+    // pieces, taken by the parts in turn (a part that is slower, or whose pieces have more appends,
+    // takes fewer): each part appends its pieces to chunks of its own, so that a bucket's chunks
+    // of a part hold its pieces' appends in piece order, and each piece keeps its number of appends
+    // per bucket. A piece stops where the serial fill would: its part's appends past
+    // `max_appends` (the parts' together, `appended`, at more than one). The parts' chunks and the
+    // pieces in order, or `None` where the build's appends pass `max_appends`.
+    let fill = |parts: usize| -> Option<(Vec<Option<XBucketChunks>>, Vec<XBucketPiece>)> {
+        let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(parts));
+        let parts = parts.min(cuts.len());
         let appended = std::sync::atomic::AtomicUsize::new(0);
         let stopped = std::sync::atomic::AtomicBool::new(false);
-        let runs = x_bucket_items(
+        let tasks = std::sync::atomic::AtomicUsize::new(0);
+        // Each part's chunks (made by its first piece), and the counts before its piece.
+        let chains: Vec<Mutex<Option<XBucketChunks>>> =
+            (0..parts).map(|_| Mutex::new(None)).collect();
+        let pieces = x_bucket_items(
             parts,
-            parts,
+            cuts.len(),
             None,
-            || (),
-            |(), part| {
-                let mut appends = XBucketChunks::new(buckets);
-                let mut stop = false;
+            || (tasks.fetch_add(1, Ordering::Relaxed), Vec::<u32>::new()),
+            |(task, before), piece| {
+                // The part's chunks leave their slot while the piece appends, as a value of this
+                // task (not through the lock, so that the appends keep its fields as the serial
+                // fill's own chunks do), and go back after it.
+                let slot = &chains[*task];
+                let mut appends = slot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+                    .unwrap_or_else(|| XBucketChunks::new(buckets));
+                appends.counts_into(before);
+                let mut stop = stopped.load(Ordering::Relaxed);
                 // The appends not yet added to `appended`.
-                let mut reported = 0usize;
-                for &segment in &cuts[part] {
+                let mut reported = appends.total;
+                for &segment in &cuts[piece] {
+                    if stop {
+                        break;
+                    }
                     let complete =
                         x_for_each_offset(word_size, query, &[segment], |offset, word| {
                             appends.high = (offset as u32) << 16;
@@ -3182,28 +3236,42 @@ where
                     if !complete {
                         stopped.store(true, Ordering::Relaxed);
                         stop = true;
-                        break;
                     }
                 }
-                XBucketRun { appends, stop }
+                let counts = before
+                    .iter()
+                    .enumerate()
+                    .map(|(b, &n)| appends.count(b) - n)
+                    .collect();
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(appends);
+                XBucketPiece {
+                    task: *task,
+                    counts,
+                    stop,
+                }
             },
         );
+        // A part that took no piece has no chunks.
+        let chains: Vec<Option<XBucketChunks>> = chains
+            .into_iter()
+            .map(|chain| chain.into_inner().unwrap_or_else(PoisonError::into_inner))
+            .collect();
         // A stop shows that the build's appends pass `max_appends`.
-        if runs.iter().any(|run| run.stop) {
+        if pieces.iter().any(|piece| piece.stop) {
             return None;
         }
-        // The runs' appends together: the serial fill's at its end.
-        let total: usize = runs.iter().map(|run| run.appends.total).sum();
-        (total <= max_appends).then_some(runs)
+        // The parts' appends together: the serial fill's at its end.
+        let total: usize = chains.iter().flatten().map(|chain| chain.total).sum();
+        (total <= max_appends).then_some((chains, pieces))
     };
-    let Some(runs) = runs(parts) else {
+    let Some((chains, pieces)) = fill(parts) else {
         return XBucketBuild::Built(Some(XFlatBuild::TooLarge));
     };
 
     // Per bucket: its first slot of `hits`, after those of the buckets before.
     let mut bucket_starts = vec![0u32; buckets + 1];
     for b in 0..buckets {
-        let appends: u32 = runs.iter().map(|run| run.appends.count(b)).sum();
+        let appends: u32 = chains.iter().flatten().map(|chain| chain.count(b)).sum();
         bucket_starts[b + 1] = bucket_starts[b] + appends;
     }
     let total = bucket_starts[buckets] as usize;
@@ -3227,16 +3295,22 @@ where
         &mut pv[..],
     );
 
-    // Per bucket, as `x_buckets_on`: the counts of its cells (its runs' chunks in order), their
-    // starts, the PV bits and `finalize`'s statistics, the fill from the chunks, then the scan order
-    // of the cells of more than 5 offsets.
+    // Per bucket, as `x_buckets_on`: the counts of its cells (its parts' chunks), their starts,
+    // the PV bits and `finalize`'s statistics, the fill from the chunks (the pieces in order), then
+    // the scan order of the cells of more than 5 offsets.
     let statistics = x_bucket_items(
         parts,
         slices.len(),
         None,
-        || (Box::new([0u32; X_BUCKET_CELLS]), Vec::<u32>::new()),
-        |(cell_slots, overflowed), piece| {
-            let (piece_buckets, starts, hits, pv) = slices[piece]
+        || {
+            (
+                Box::new([0u32; X_BUCKET_CELLS]),
+                Vec::<u32>::new(),
+                Vec::<(u32, u32)>::new(),
+            )
+        },
+        |(cell_slots, overflowed, cursors), range| {
+            let (piece_buckets, starts, hits, pv) = slices[range]
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take()
@@ -3252,9 +3326,8 @@ where
                 // cells, the slots past them, of the last bucket, are never indexed).
                 let slots: &mut XCellSlots = cell_slots;
                 slots.fill(0);
-                for run in &runs {
-                    run.appends
-                        .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
+                for chain in chains.iter().flatten() {
+                    chain.for_each(b, |entry| slots[(entry & mask) as usize] += 1);
                 }
                 overflowed.clear();
                 let mut slot = bucket_starts[b];
@@ -3276,12 +3349,20 @@ where
                     *count = slot - first_slot;
                     slot += n;
                 }
-                for run in &runs {
-                    run.appends.for_each(b, |entry| {
-                        let at = &mut slots[(entry & mask) as usize];
-                        hits[*at as usize] = H::from_offset(entry >> 16);
-                        *at += 1;
-                    });
+                // The pieces' appends in piece order: each from its part's chunks, after those of
+                // the part's pieces before.
+                cursors.clear();
+                cursors.resize(chains.len(), (u32::MAX, 0));
+                for piece in &pieces {
+                    let n = piece.counts[b];
+                    if n != 0 {
+                        let chain = chains[piece.task].as_ref().expect("a piece's chunks");
+                        chain.take(b, &mut cursors[piece.task], n, |entry| {
+                            let at = &mut slots[(entry & mask) as usize];
+                            hits[*at as usize] = H::from_offset(entry >> 16);
+                            *at += 1;
+                        });
+                    }
                 }
                 // A cursor ends at the cell's end.
                 for &cell in overflowed.iter() {
@@ -3296,8 +3377,8 @@ where
     );
     drop(slices);
     starts[backbone_size] = total as u32;
-    // The runs' arenas go back to `X_BX_ARENAS`.
-    drop(runs);
+    // The parts' arenas go back to `X_BX_ARENAS`.
+    drop(chains);
     let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();
     let longest_chain = statistics
         .iter()

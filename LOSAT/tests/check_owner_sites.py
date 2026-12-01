@@ -1129,14 +1129,15 @@ def files_under(root: Path, top: str, suffix: str) -> list[str]:
 
 def crate_roots(src_root: Path) -> list[str]:
     """The crate roots under `src_root` as Cargo finds them by default: `lib.rs`, `main.rs`,
-    `bin/*.rs` and `bin/*/main.rs`, sorted."""
+    `bin/*.rs` and `bin/*/main.rs`, sorted. A symlinked directory is not entered, as the walk's
+    file list (`os.walk`, links not followed) does not list the files under it."""
     bin_dir = src_root / "bin"
     found = [rel for rel in ("lib.rs", "main.rs") if (src_root / rel).is_file()]
-    if bin_dir.is_dir():
+    if bin_dir.is_dir() and not bin_dir.is_symlink():
         for entry in bin_dir.iterdir():
             if entry.is_file() and entry.suffix == ".rs":
                 found.append(f"bin/{entry.name}")
-            elif (entry / "main.rs").is_file():
+            elif not entry.is_symlink() and (entry / "main.rs").is_file():
                 found.append(f"bin/{entry.name}/main.rs")
     return sorted(found)
 

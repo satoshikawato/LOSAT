@@ -241,7 +241,7 @@ fn restricted_oids_are_ncbis_on_the_tx_fixture() {
         while let Some(range) = db.next_block(first, 1 << 20) {
             listed.push(range);
             for at in range.first..range.end {
-                seen.push(db.volume_starts[range.volume] + at);
+                seen.push(db.volume_ranges[range.volume].oid(at));
             }
             first = range.end_ordinal();
         }

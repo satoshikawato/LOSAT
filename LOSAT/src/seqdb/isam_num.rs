@@ -111,7 +111,7 @@ impl NumericIsam {
         base: &Path,
         seqtype: SeqType,
         kind: ListIsam,
-        num_oids: u32,
+        num_oids: i32,
     ) -> Result<Option<Opened>, SeqDbError> {
         if num_oids == 0 {
             return Ok(None);
@@ -346,7 +346,7 @@ impl NumericIsam {
     /// `IdsToOids` of a numeric list over the volume's OIDs (`x_TranslateGiList`):
     /// sets `oid` of every entry of `ids` (sorted by key) without one whose key is a key of the
     /// volume, to the OID of its row plus `vol_start`.
-    pub(crate) fn ids_to_oids(&self, vol_start: u32, ids: &mut [NumOid]) -> Result<(), SeqDbError> {
+    pub(crate) fn ids_to_oids(&self, vol_start: i32, ids: &mut [NumOid]) -> Result<(), SeqDbError> {
         let gilist_size = ids.len();
         if gilist_size == 0 {
             return Ok(());
@@ -417,8 +417,8 @@ impl NumericIsam {
     /// is in `sorted_keys` and included otherwise.
     pub(crate) fn negative_scan(
         &self,
-        vol_start: u32,
-        vol_end: u32,
+        vol_start: i32,
+        vol_end: i32,
         sorted_keys: &[i64],
         out: &mut super::isam::NegativeOids,
     ) -> Result<(), SeqDbError> {
@@ -447,8 +447,11 @@ impl NumericIsam {
                 } else {
                     false
                 };
-                if i64::from(val) < i64::from(vol_end) {
-                    let oid = (val as u32).checked_add(vol_start).ok_or_else(overflow)?;
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is past NCBI's
+                // bit set, whose write there is undefined: it is left out.
+                let oid = i64::from(val) + i64::from(vol_start);
+                if i64::from(val) < i64::from(vol_end) && oid >= 0 {
+                    let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
                     }
@@ -526,9 +529,10 @@ fn advance_keys(keys: &[i64], index: &mut i64, num_keys: usize, target: i64) {
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:101-115
 /// `s_SetTranslation`: the OID of every entry from `gi_index` on whose key is `key`.
-fn set_translation(gis: &mut [NumOid], gi_index: &mut usize, key: i64, value: i32, vol_start: u32) {
+fn set_translation(gis: &mut [NumOid], gi_index: &mut usize, key: i64, value: i32, vol_start: i32) {
+    let oid = i64::from(value as u32) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].key == key {
-        gis[*gi_index].oid = Some((value as u32).wrapping_add(vol_start));
+        gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
 }

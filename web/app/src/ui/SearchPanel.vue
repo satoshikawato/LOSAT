@@ -13,6 +13,7 @@ import type { Attention, AttentionState } from '../application/attention';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { ExampleLoader } from '../application/examples';
+import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
 import {
   BLASTP_TASK_CHOICES,
@@ -29,6 +30,7 @@ import { REFUSAL_ID } from './refusal';
 import { useStore } from './useStore';
 import ExampleLine from './ExampleLine.vue';
 import HelpTip from './HelpTip.vue';
+import { focusSubjectDatabase } from './focus';
 import InputPanel from './InputPanel.vue';
 import LosatLoader from './LosatLoader.vue';
 import ParameterField from './ParameterField.vue';
@@ -38,6 +40,7 @@ const props = defineProps<{
   draft: SearchDraft;
   examples: ExampleLoader;
   counts: CountsLoader;
+  subjectDatabase: SubjectDatabase;
   attention: Attention;
   attentionState: AttentionState;
 }>();
@@ -192,8 +195,7 @@ async function focusRepeats(): Promise<void> {
 }
 /** Moves focus to the subject's database ("Use as Database (-db)" on a makeblastdb run): its source, with the database in view. */
 function focusDatabase(): void {
-  document.querySelector('[data-testid="subject-db-block"]')?.scrollIntoView({ block: 'center' });
-  document.querySelector<HTMLElement>('[data-testid="subject-source-database"]')?.focus({ preventScroll: true });
+  focusSubjectDatabase();
 }
 
 /** Opens Algorithm parameters and moves focus to BLASTN's repeats database ("Use as Repeats database (-filtering_db)"). */
@@ -232,7 +234,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
     <p class="program-summary" data-testid="program-summary">{{ program.summary }}</p>
     <ExampleLine :examples="examples" :program="state.program" />
 
-    <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" />
+    <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 
     <fieldset v-if="taskFields.length > 0 || state.program === 'psiblast'" class="search-block" data-testid="program-selection">
       <legend>Task Selection</legend>

@@ -1,0 +1,333 @@
+// `Make database` on the Subject FASTA (line WUX, WUX-1b, 2026-12-01): the makeblastdb request is the command line's
+// (`makeblastdb -in <what -subject reads> -dbtype prot|nucl`, `-out` only when makeblastdb needs it), one database of a
+// Combined subject and none in Separate, the hand-over of "Use as Database (-db)" only for the subject it was made of, and
+// Cancel, Remove and a failed run leaving the form as it was.
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { sha256Hex } from 'losat';
+import type { ProgramId } from 'losat/domain';
+import type { ToolRunOptions, ToolRunResult } from 'losat/ports';
+import { Coordinator, type ToolRequest } from '../../src/application/coordinator';
+import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
+import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-database';
+import { DataService } from '../../src/infra/data/data-service';
+import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
+import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { NodeInflater } from './support/node-inflater';
+import { runEnd } from './support/run-end';
+import { until } from './support/wait';
+
+const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
+const NUCLEOTIDE = '>n1\nACGTACGTACGTACGTACGTACGT\n>n2\nGGGCCCAAATTTGGGCCCAAATTT\n';
+
+/** makeblastdb ends with status 1 and these words on its standard error (or none). */
+class FailingMakeblastdb extends FakeEngine {
+  constructor(private readonly stderr: string) {
+    super();
+  }
+
+  override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    if (argv[0] !== 'makeblastdb') return super.runTool(argv, options);
+    const bytes = new TextEncoder().encode(this.stderr);
+    if (options.sinks?.onStderr !== undefined && bytes.length > 0) await options.sinks.onStderr(bytes);
+    return { status: 1, stdout: new Blob([]), stderr: new Blob(options.sinks?.onStderr === undefined ? [bytes] : []), files: [] };
+  }
+}
+
+function setup(engine: FakeEngine = new FakeEngine()) {
+  let token = 0;
+  const data = new DataService({
+    store: new MemoryBlockStore(),
+    scanner: new FakeScanner(),
+    inflater: new NodeInflater(),
+    checker: new FakeInputChecker(),
+    digest: sha256Hex,
+    newToken: () => `token-${++token}`,
+    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
+  });
+  let id = 0;
+  const coordinator = new Coordinator({
+    engine,
+    data,
+    downloader: { save: () => undefined },
+    now: () => 1_700_000_000_000,
+    newRunId: () => `run-${++id}`,
+    digest: sha256Hex,
+  });
+  const draft = new SearchDraft({
+    engine,
+    data,
+    enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
+    now: () => 0,
+    debounceMs: 0,
+  });
+  const requests: ToolRequest[] = [];
+  /** Called when `Make database` hands its request to the coordinator, before the coordinator answers. */
+  const hooks: { onEnqueue?: () => void } = {};
+  const service = new SubjectDatabase({
+    draft,
+    runs: coordinator.state,
+    describeTool: (tool) => engine.describeTool(tool),
+    enqueueTool: (request) => {
+      requests.push(request);
+      const queued = coordinator.enqueueTool(request);
+      hooks.onEnqueue?.();
+      return queued;
+    },
+    cancel: (runId) => coordinator.cancel(runId),
+    madeDatabase: (runId) => coordinator.madeDatabase(runId),
+    readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),
+  });
+  return { draft, data, coordinator, service, requests, hooks };
+}
+
+/** The subject of `program` from `inputs` (pasted text or files), read and accepted. */
+async function subjectOf(ctx: ReturnType<typeof setup>, program: ProgramId, inputs: string | readonly File[]): Promise<void> {
+  ctx.draft.setProgram(program);
+  if (typeof inputs === 'string') ctx.draft.setPaste('subject', inputs);
+  else ctx.draft.addFiles('subject', inputs);
+  await ctx.draft.idle();
+  await until(() => ctx.draft.state.get().subject.sources.every((source) => source.check?.state === 'ok'));
+}
+
+const textOf = async (blob: Blob) => new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()));
+const runOf = (ctx: ReturnType<typeof setup>, runId: string) => ctx.coordinator.state.get().runs.find((run) => run.snapshot.runId === runId);
+/** The run of the request that `Make database` queued last. */
+const lastRunId = (ctx: ReturnType<typeof setup>) => ctx.coordinator.state.get().runs.at(-1)!.snapshot.runId;
+
+describe('Make database: the makeblastdb request', () => {
+  it.each([
+    ['blastp', PROTEIN, 'prot'],
+    ['blastx', PROTEIN, 'prot'],
+    ['psiblast', PROTEIN, 'prot'],
+    ['blastn', NUCLEOTIDE, 'nucl'],
+    ['tblastn', NUCLEOTIDE, 'nucl'],
+    ['tblastx', NUCLEOTIDE, 'nucl'],
+  ] as const)('%s: makeblastdb -in subject.fa -dbtype %s for pasted text, as -subject reads it', async (program, text, dbtype) => {
+    const ctx = setup();
+    await subjectOf(ctx, program, text);
+    expect(await ctx.service.make()).toBe(true);
+    const request = ctx.requests[0]!;
+    expect(request.argv).toEqual(['makeblastdb', '-in', 'subject.fa', '-dbtype', dbtype]);
+    expect(request.directory).toHaveLength(1);
+    expect(request.directory[0]!.name).toBe('subject.fa');
+    expect(request.directory[0]!.origin).toEqual({ kind: 'pasted' });
+    expect(await textOf(request.directory[0]!.file)).toBe(text);
+  });
+
+  it("passes the user's file as given under its own name, a .gz too, and adds -out only when the name holds a space", async () => {
+    const plain = new File([PROTEIN], 'pdbaa', { type: 'text/plain' });
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', [plain]);
+    await ctx.service.make();
+    expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'pdbaa', '-dbtype', 'prot']);
+    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, origin: { kind: 'picked' } }]);
+
+    const gz = new File([gzipSync(PROTEIN)], 'prot.fa.gz');
+    const zipped = setup();
+    await subjectOf(zipped, 'blastp', [gz]);
+    await zipped.service.make();
+    expect(zipped.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'prot.fa.gz', '-dbtype', 'prot']);
+    expect(zipped.requests[0]!.directory[0]!.file).toBe(gz);
+
+    const spaced = new File([PROTEIN], 'my prot.fa', { type: 'text/plain' });
+    const named = setup();
+    await subjectOf(named, 'blastp', [spaced]);
+    await named.service.make();
+    expect(named.requests[0]!.argv).toEqual(['makeblastdb', '-in', '"my prot.fa"', '-dbtype', 'prot', '-out', SUBJECT_DB_NAME]);
+    expect(named.draft.state.get().database.selected).toBe(`run1/${SUBJECT_DB_NAME}`);
+  });
+
+  it('makes one database of a Combined subject from the bytes -subject reads (subject.fa, no -out), and offers none in Separate', async () => {
+    const ctx = setup();
+    const a = new File(['>a1\nMKVLAAGIVGLLLAAACSSQ\n'], 'a.fa', { type: 'text/plain' });
+    const b = new File(['>b1\nMSTNPKPQRKTKRNTNRRPQ\n>b2\nMADEEKLPPGWEKRMSRSSG\n'], 'b.fa', { type: 'text/plain' });
+    await subjectOf(ctx, 'blastp', [a, b]);
+    ctx.draft.setMode('subject', 'separate');
+    expect(subjectForDatabase(ctx.draft.state.get())).toBeUndefined();
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.requests).toHaveLength(0);
+
+    ctx.draft.setMode('subject', 'combined');
+    expect(subjectForDatabase(ctx.draft.state.get())?.sources.map((source) => source.key)).toHaveLength(2);
+    expect(await ctx.service.make()).toBe(true);
+    const request = ctx.requests[0]!;
+    expect(request.argv).toEqual(['makeblastdb', '-in', 'subject.fa', '-dbtype', 'prot']);
+    expect(request.directory[0]!.origin).toEqual({ kind: 'combined', parts: ['a.fa (1 record)', 'b.fa (2 records)'] });
+    expect(await textOf(request.directory[0]!.file)).toBe('>a1\nMKVLAAGIVGLLLAAACSSQ\n>b1\nMSTNPKPQRKTKRNTNRRPQ\n>b2\nMADEEKLPPGWEKRMSRSSG\n');
+  });
+
+  it('leaves out the records that the subject leaves out, as -subject does', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const key = ctx.draft.state.get().subject.sources[0]!.key;
+    ctx.draft.setIncluded('subject', key, [1], false);
+    await ctx.draft.idle();
+    await ctx.service.make();
+    const request = ctx.requests[0]!;
+    expect(request.argv).toEqual(['makeblastdb', '-in', 'subject.fa', '-dbtype', 'prot']);
+    expect(request.directory[0]!.origin).toEqual({ kind: 'combined', parts: ['pasted text without p2 (2 of 3 records)'] });
+    expect(await textOf(request.directory[0]!.file)).toBe('>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n');
+  });
+});
+
+describe('Make database: the hand-over', () => {
+  it('puts the database into the Database field when the run completes, keeps the FASTA, and a search sends -db with the run named', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastx', PROTEIN);
+    const sources = ctx.draft.state.get().subject.sources;
+    const made = ctx.service.make();
+    expect(ctx.service.state.get().status).toBe('making');
+    expect(await made).toBe(true);
+    let state = ctx.draft.state.get();
+    // The program stays: BLASTX keeps BLASTX.
+    expect(state.program).toBe('blastx');
+    expect(state.subjectSource).toBe('database');
+    expect(state.database.selected).toBe('run1/subject.fa');
+    expect(state.database.madeBy).toBe(1);
+    expect(state.subject.sources).toBe(sources);
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+
+    // A search with the made database: -db, no -subject; its Run details name the run that made the database.
+    ctx.draft.setPaste('query', '>q1\nACGTACGTACGTACGTACGTACGTACGTACGT\n');
+    await ctx.draft.idle();
+    const submitted = await ctx.draft.submit();
+    expect(submitted.ok).toBe(true);
+    const search = await runEnd(ctx.coordinator, submitted.runIds![0]!);
+    expect(search.snapshot.argv).toEqual(expect.arrayContaining(['-db', 'run1/subject.fa']));
+    expect(search.snapshot.argv).not.toContain('-subject');
+    expect(search.snapshot.kind !== 'tool' && search.snapshot.database?.madeBy).toBe(1);
+
+    // "FASTA sequences" brings the card back as it was, with the button.
+    ctx.draft.setSubjectSource('fasta');
+    state = ctx.draft.state.get();
+    expect(state.subject.sources).toBe(sources);
+    expect(subjectForDatabase(state)).toBeDefined();
+  });
+
+  it('switches nothing when the subject changed while the run made the database; the run completes in Results', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const made = ctx.service.make();
+    ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [0], false);
+    expect(await made).toBe(false);
+    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+    expect(runOf(ctx, lastRunId(ctx))?.status).toBe('completed');
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+
+    // A change of the subject's molecule type is a change too (BLASTP to TBLASTN).
+    const kind = setup();
+    await subjectOf(kind, 'blastp', PROTEIN);
+    const other = kind.service.make();
+    kind.draft.setProgram('tblastn');
+    expect(await other).toBe(false);
+    expect(kind.draft.state.get().subjectSource).toBe('fasta');
+  });
+
+  it('Cancel ends the run, before or after it is queued, and leaves the form as it was', async () => {
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    const runId = lastRunId(ctx);
+    ctx.service.cancel();
+    expect(await made).toBe(false);
+    expect((await runEnd(ctx.coordinator, runId)).status).toBe('cancelled');
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+
+    // Cancel before the request is made: nothing is queued.
+    const early = ctx.service.make();
+    ctx.service.cancel();
+    expect(await early).toBe(false);
+    expect(ctx.requests).toHaveLength(1);
+
+    // Cancel while the coordinator queues the request: the run is cancelled once it is queued.
+    ctx.hooks.onEnqueue = () => ctx.service.cancel();
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.requests).toHaveLength(2);
+    await until(() => lastRunId(ctx) !== runId);
+    expect((await runEnd(ctx.coordinator, lastRunId(ctx))).status).toBe('cancelled');
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+  });
+
+  it('Remove on the input cancels the run', async () => {
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    const runId = lastRunId(ctx);
+    ctx.draft.removeSource('subject', ctx.draft.state.get().subject.sources[0]!.key);
+    expect(await made).toBe(false);
+    expect((await runEnd(ctx.coordinator, runId)).status).toBe('cancelled');
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+  });
+
+  it('says which run it waits for while another runs', async () => {
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const first = await ctx.coordinator.enqueueTool({
+      tool: 'makeblastdb',
+      stage: 'build',
+      argv: ['makeblastdb', '-in', 'other.fa', '-dbtype', 'prot'],
+      directory: [{ name: 'other.fa', file: new Blob([PROTEIN]), origin: { kind: 'pasted' } }],
+    });
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.waitingFor === 1;
+    });
+    expect(await made).toBe(true);
+    expect(runOf(ctx, first.runId!)?.status).toBe('completed');
+    expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
+  });
+});
+
+describe('Make database: a failed run', () => {
+  it("says makeblastdb's first line of its standard error, and offers the button again", async () => {
+    const ctx = setup(new FailingMakeblastdb('\n  \nBLAST options error: subject.fa does not match input format type\nsecond line\n'));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    expect(await ctx.service.make()).toBe(false);
+    const state = ctx.service.state.get();
+    expect(state).toMatchObject({ status: 'failed', message: 'BLAST options error: subject.fa does not match input format type' });
+    expect(ctx.draft.state.get().subjectSource).toBe('fasta');
+    expect(subjectForDatabase(ctx.draft.state.get())).toBeDefined();
+  });
+
+  it("says the run's error when makeblastdb wrote nothing to its standard error", async () => {
+    const ctx = setup(new FailingMakeblastdb(''));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: 'Exit status 1' });
+  });
+});
+
+describe('SearchDraft.subjectDatabaseInput', () => {
+  it('refuses a subject that is no longer the one offered', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const offer = subjectForDatabase(ctx.draft.state.get())!;
+    ctx.draft.setIncluded('subject', offer.sources[0]!.key, [2], false);
+    await expect(ctx.draft.subjectDatabaseInput(offer)).rejects.toThrow('the subject changed');
+  });
+
+  it('holds the sources while it reads them: a Remove meanwhile does not take the bytes away', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const offer = subjectForDatabase(ctx.draft.state.get())!;
+    const input = ctx.draft.subjectDatabaseInput(offer);
+    ctx.draft.removeSource('subject', offer.sources[0]!.key);
+    const { name, file } = await input;
+    expect(name).toBe('subject.fa');
+    expect(await textOf(file)).toBe(PROTEIN);
+  });
+});

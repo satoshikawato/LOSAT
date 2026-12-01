@@ -15,6 +15,7 @@ import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ResultsBrowser } from './application/results';
 import { SessionFiles } from './application/session-files';
+import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
@@ -45,6 +46,8 @@ export interface App {
   readonly examples: ExampleLoader;
   /** The WindowMasker counts of the taxonomy IDs, downloaded when the user asks (line WW2). */
   readonly counts: CountsLoader;
+  /** `Make database` on the Subject FASTA: a makeblastdb run whose database goes into the Database field (line WUX, WUX-1b). */
+  readonly subjectDatabase: SubjectDatabase;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
@@ -113,6 +116,15 @@ export function createApp(options: AppOptions = {}): App {
     draft,
     changes: browserCountsChanges(),
   });
+  const subjectDatabase = new SubjectDatabase({
+    draft,
+    runs: coordinator.state,
+    describeTool: (tool) => engine.describeTool(tool),
+    enqueueTool: (request) => coordinator.enqueueTool(request),
+    cancel: (runId) => coordinator.cancel(runId),
+    madeDatabase: (runId) => coordinator.madeDatabase(runId),
+    readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),
+  });
   const toolDraft = new ToolDraft({
     engine,
     data,
@@ -174,6 +186,7 @@ export function createApp(options: AppOptions = {}): App {
     makeblastdbDraft,
     examples,
     counts,
+    subjectDatabase,
     results,
     attention,
     availability,

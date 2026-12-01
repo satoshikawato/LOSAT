@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.142
+- Version: 1.143
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1196,7 +1196,12 @@
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
-  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
+  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
+  1.143 2026-12-01 (approved exception 14 widened to an index file, `.pin` or `.nin`, whose header
+  passes NCBI's mapping of the file: LOSAT writes NCBI's completed output where nothing it writes
+  comes from past the mapping, and the rule-3 rejection of version 1.62 keeps the fields that an
+  output uses; decided by the Owner on 2026-12-01, line RG question Q-T8j-1, words 「推奨通り」 to
+  the batch line "Q-T8j-1: B"; line RG item T8t)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3999,9 +4004,11 @@ file would differ, and NCBI's programs still could not open the database).
   line LIB-O item O1e, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; the
   outcomes that NCBI reaches and LOSAT reproduces, rule 2, are in the list above). An index file of
   no bytes is mapped as a null pointer, and NCBI crashes with SIGSEGV (76 of the 1,592 cases of
-  O1a's sweep); LOSAT refuses it (exit 1, "NCBI crashes on it"). A header field that reaches past
-  the last page of the file reads whatever memory follows, so what NCBI does there depends on its
-  memory; LOSAT refuses that too ("depends on its memory map"). Tests:
+  O1a's sweep); LOSAT refuses it (exit 1, "NCBI crashes on it"). A header field that the metadata
+  read (the title, the date, the counts; not the longest length) and that reaches past the last page
+  of the file reads whatever memory follows, so what NCBI does there depends on its memory; LOSAT
+  refuses that too ("depends on its memory map"). The other readers of a database refuse such a
+  field where their output uses it (version 1.143, approved exception 14). Tests:
   `LOSAT/tests/makeblastdb_failed_index.rs` (fixture `fsize_rows.txt`) and
   `LOSAT/src/seqdb/damaged_files_tests.rs`.
 - psiblast and tblastn `-in_pssm` (version 1.45, 2026-11-16, line RG item D3-1, Owner-delegated,
@@ -5006,6 +5013,32 @@ Numbered after exception 13 (version 1.35).
     This was LOSAT's behaviour for the maskers' and blastdbcmd's loads before line RG item T5b
     (dev), and is now its behaviour in the searches as well. What the output writes from past the
     mapping stays refused (the rejections above).
+    Since version 1.143 (line RG item T8t; decided by the Owner on 2026-12-01, line RG question
+    Q-T8j-1, words 「推奨通り」 to the batch line "Q-T8j-1: B") the exception also covers an index
+    file (`.pin`, `.nin`) whose header passes NCBI's mapping of the file (the end of its last
+    4,096-byte page, as with a title longer than the file). The fields before the first read that
+    passes the page are the file's, and so are a title and a date whose bytes inside the page hold
+    a NUL, where NCBI cuts them (`x_FixString`, `seqdbimpl.cpp:1093-1102`). LOSAT writes what NCBI
+    writes when it completes where the output uses none of the other fields, and refuses the first
+    output that uses one, in the words of the read that passed the page (rule 3): the open of the
+    database for a search, its counts or its sequences (every field up to the total length; also
+    the open of a database of several volumes or below an alias file, whose sums read them),
+    `makeblastdb`'s metadata of the database it wrote (the same fields), `blastdbcmd -list` by its
+    letters (`%t` the title, `%d` the date, `%n` the count, `%l` the total length; in version 5
+    every letter that opens the database needs the LMDB file's name, which NCBI's open compares),
+    and the longest length where NCBI reads it (`blastdbcmd -info`; the traceback of a nucleotide
+    database, which reads it for each batch whether it fetches in parts). In `blastp -ungapped`,
+    which splits long subjects by the longest length before the search, the other volumes' longest
+    decides: the volume whose longest length passes the page has its offset arrays past it too, so
+    none of its sequences is searched, and NCBI BLAST+ 2.17.0 gives on such a volume what it gives
+    on one whose arrays alone pass the page (`-comp_based_stats F`: "Database memory map file
+    error", exit status 3, 3 of 3 runs each). Whether NCBI completes depends on its memory map, not
+    on the input: with a title of 65,536 bytes in a file of one page, `blastdbcmd -list
+    -list_outfmt "%f %p %t"` faulted (SIGBUS) in 1 of 3 runs and gave "Error: Could not construct
+    all volumes." in 2, and faulted in 6 of 6 runs without address randomization, in the copy of
+    the title, where the pages after NCBI's mapping could not be read; with 5,000 bytes it completed
+    in 3 of 3 runs. LOSAT writes the completed line (`px4/db Protein prot.faa`, the title cut at the
+    NUL inside the page) in all of them.
 
 ## Approved exception (a database length or `-dbsize` of exactly -2^63 in NCBI's serial output, line RG item D1a-4)
 

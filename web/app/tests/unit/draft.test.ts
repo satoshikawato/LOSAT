@@ -147,7 +147,8 @@ describe('SearchDraft inputs', () => {
     reads[0]!.onRead(1, 3);
     expect(percent('query')).toBe(33);
     reads[0]!.onRead(3, 3);
-    expect(percent('query')).toBe(100);
+    // The last range is scanned, but the records are not on the page yet.
+    expect(percent('query')).toBe(99);
     reads[0]!.end();
     await draft.idle();
     expect(sourceOf(draft, 'query').status).toBe('ready');

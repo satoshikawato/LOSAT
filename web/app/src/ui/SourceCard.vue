@@ -39,7 +39,7 @@ const otherKind = computed(
 );
 /** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
 const readingText = computed(() =>
-  props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent} %`,
+  props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent}%`,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
 const programLabel = computed(() => programById(props.state.program).label);

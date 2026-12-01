@@ -3,7 +3,7 @@
 // to 168,784 characters with ^A between the titles) as BLASTX's subject stayed on "Reading the records…" with no change for
 // 11-19 s, long enough to look stuck. The input here has the same shape at the size of a CI run: 30,000 protein records whose
 // deflines run to 600 characters, one of them of more than 150,000 characters with ^A separators, and 7 nucleotide records
-// among them, which the card counts as records that look like nucleotide sequences. Its 10 MB take two of the Data worker's
+// among them, which the card counts as records that look like nucleotide sequences. Its 13.5 MiB take two of the Data worker's
 // 8 MiB ranges, so the card shows two shares read before the records.
 import { expect } from '@playwright/test';
 import { test } from './support/test';
@@ -75,9 +75,9 @@ test('a FASTA input of many records with long deflines is read, shows how much h
   await expect(page.getByTestId('subject-source-0-reading')).toHaveCount(0);
   const texts = await page.evaluate(() => (window as unknown as { readingTexts: string[] }).readingTexts);
   const shares = texts.flatMap((text) => {
-    const share = /^Reading the records… (\d+) %$/.exec(text);
+    const share = /^Reading the records… (\d+)%$/.exec(text);
     return share === null ? [] : [Number(share[1])];
   });
-  // The share of each 8 MiB range, rounded down, and the whole input.
-  expect(shares, texts.join(' | ')).toEqual([Math.floor((8 * 1024 * 1024 * 100) / fasta.length), 100]);
+  // The share of each 8 MiB range, rounded down; at most 99 until the records are on the page.
+  expect(shares, texts.join(' | ')).toEqual([Math.floor((8 * 1024 * 1024 * 100) / fasta.length), 99]);
 });

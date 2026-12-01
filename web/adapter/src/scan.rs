@@ -59,7 +59,8 @@ impl ResidueCounts {
         counts
     }
 
-    /// The counts of the bytes whose count is not 0.
+    /// The counts of the bytes whose count is not 0 (tests build records with it; the scan's tally is the one producer).
+    #[cfg(test)]
     pub fn from_counts(counts: &[u64; 256]) -> Self {
         Self(
             (0..=u8::MAX)

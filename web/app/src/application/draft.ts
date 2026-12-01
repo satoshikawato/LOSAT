@@ -180,8 +180,8 @@ export interface DraftSource {
   readonly status: 'indexing' | 'ready' | 'failed';
   /**
    * While the source is read (status 'indexing'): the share of its bytes that the index scan has taken, in whole
-   * percent (rounded down). Absent until the scan has taken its first range (while a .gz is inflated, for example),
-   * and once the read has ended (updateSource).
+   * percent (rounded down, at most 99 until the read ends). Absent until the scan has taken its first range (while a
+   * .gz is inflated, for example), and once the read has ended (updateSource).
    */
   readonly readPercent?: number;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
@@ -2186,7 +2186,8 @@ export class SearchDraft {
     /** Shows the share of the source that the scan has taken, while this read is the one in force. */
     const onRead = (read: number, size: number) => {
       if (!current()) return;
-      const readPercent = Math.floor((read * 100) / size);
+      // At most 99 while the call runs: after the last range, the records still go to the page (review L1, 2026-12-01).
+      const readPercent = Math.min(99, Math.floor((read * 100) / size));
       const source = this.role(role).sources.find((s) => s.key === key);
       if (source?.status !== 'indexing' || source.readPercent === readPercent) return;
       this.updateSource(role, key, (s) => ({ ...s, readPercent }));

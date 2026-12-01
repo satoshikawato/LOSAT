@@ -174,8 +174,8 @@ jobs:
       # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
       - name: Fixture harness limit tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
-      # No NCBI counterpart: the trace reader and row comparison of the read-set guard (below, in
-      # the fast output regressions job).
+      # No NCBI counterpart: the trace reader, candidate list, allow-table check and row comparison
+      # of the read-set guard (below, in the fast output regressions job).
       - name: Read-set guard tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_readset_guard.py'
       # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
@@ -598,6 +598,7 @@ jobs:
       # No NCBI counterpart: LOSAT refuses a -logfile that names a file the run reads (line WQA D23).
       # Each row of LOSAT/tests/readset_guard_rows.tsv runs under strace; every file it opens to read
       # is refused as -logfile, and every file refused is opened or allowed by readset_guard_allow.tsv;
+      # a path it looks for and does not find, as -logfile, is refused or changes nothing in the run;
       # a row's known column lists the findings that open items own, and any other difference fails.
       # GitHub's Ubuntu image has no strace (runner-images Ubuntu2404-Readme, 20261122.23.1).
       - name: Read-set guard (strace)

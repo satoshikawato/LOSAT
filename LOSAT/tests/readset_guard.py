@@ -4,20 +4,27 @@
 No NCBI counterpart: this checks LOSAT's own refusal (line WQA D23, Owner decision Q-D23=A of
 2026-11-24: a `-logfile` naming a file the run reads is refused), not ported behavior. The refusal
 predicts the run's reads (LOSAT/src/report/log_inputs.rs, collect_run_inputs and the database
-files it resolves) with code apart from the code that opens them, so a read the prediction misses
-lets `-logfile` append into an input (line WQA D19b, D40, D41), and a prediction of a file the
-run never opens refuses a command NCBI runs (D26, D35).
+files it resolves) with code apart from the code that opens them. A read the prediction misses
+lets `-logfile` append into an input (leaks: line WQA D19b, D35, D40); a file the run looks for and
+does not find, named by `-logfile`, is created as the log and then read as an input (leaks: D41);
+a prediction of a file the run never opens refuses a command NCBI runs (over-predictions: D26, D41).
 
 For each row of readset_guard_rows.tsv, in a fresh copy of a corpus that the binary itself builds
 (databases with hash indexes, an alias, lists, counts, a PSSM, a strategy, an archive) and copies of
-test data (a taxdb, a domain database, profiles, an rpsblast archive and CDD data), the row runs once under
-`strace -f -y -e trace=open,openat,openat2`; the files of the corpus it opened without O_WRONLY,
-O_DIRECTORY or O_PATH are its reads. Then the row runs once per regular file F of the corpus with
-`-logfile F` added, and F counts as predicted when the run is refused for it. A read not predicted
-is a leak; a predicted file not read is an over-prediction, allowed only by readset_guard_allow.tsv,
-whose rows cite the condition under which NCBI reads the file. A row's `known` column lists the
-findings an open item owns (`leak:PATH@ITEM`, `over:PATH@ITEM`); the guard fails when a row's
-findings differ from it, so the item that fixes one removes it (Linux only: strace).
+test data (a taxdb, a taxonomy database, a domain database, profiles, an rpsblast archive and CDD
+data), the row runs once under `strace -f -y -e trace=%file`:
+1. the files of the corpus it opened without O_WRONLY, O_DIRECTORY or O_PATH are its reads; the row
+   runs once per regular file F of the corpus with `-logfile F` added, and F counts as predicted when
+   the run is refused for it. A read not predicted is a leak; a predicted file not read is an
+   over-prediction, allowed only by readset_guard_allow.tsv, whose rows cite the NCBI 2.17.0 source
+   (file:line) and the condition under which NCBI reads the file.
+2. each path in the corpus copy that it looked for and did not find (ENOENT), in a directory of the
+   corpus, is a candidate P: the row runs with `-logfile P`, and P is a leak when the run is not
+   refused and opens P to read, or exits or writes stdout otherwise than with `-logfile` naming a
+   file it never looks for.
+A row's `known` column lists the findings an open item owns (`leak:PATH@ITEM`, `over:PATH@ITEM`);
+the guard fails when a row's findings differ from it, so the item that fixes one removes it (Linux
+only: strace).
 
 Usage:
   readset_guard.py --losat BIN --out DIR [--jobs N] [--rows GLOB]
@@ -42,13 +49,24 @@ TESTS = Path(__file__).resolve().parent
 ROWS = TESTS / "readset_guard_rows.tsv"
 ALLOW = TESTS / "readset_guard_allow.tsv"
 TAXDB = TESTS / "seqdb/taxdb/good"
+TAXONOMY = TESTS / "db_search/taxfilter/taxonomy4blast.sqlite3"
 DELTA = TESTS / "db_search/delta"
 PROFILES = TESTS / "fixtures/makeprofiledb/in"
 RPSBPROC = TESTS / "fixtures/rpsbproc"
 REFUSED = b"that is also an input file read by this run"
-OPEN_RE = re.compile(r"^(?:\d+ +)?(?:open|openat|openat2)\((.*)\) += (\d+)<(.*)>$")
+STRACE = ["strace", "-f", "-qq", "-y", "-e", "trace=%file"]
+# The `-logfile` of the run that step 2 compares with: a name no row looks for.
+REFERENCE_LOG = "readset-guard-reference.log"
+# strace -y: a directory descriptor is `AT_FDCWD</dir>` (strace >= 5.15) or `N</dir>`; a path is a quoted string.
+_DIRFD = r'(?:(?:AT_FDCWD|-?\d+)(?:<(?P<dir>[^>]*)>)?, )?'
+_PATH = r'"(?P<path>(?:[^"\\]|\\.)*)"'
+OPEN_RE = re.compile(r'^(?:\d+ +)?(?:open|openat|openat2)\(' + _DIRFD + _PATH
+                     + r', (?:\{flags=)?(?P<flags>[^,})]+).*\) += \d+<(?P<file>.*)>$')
+ABSENT_RE = re.compile(r'^(?:\d+ +)?\w+\(' + _DIRFD + _PATH + r'.*\) += -1 ENOENT \(')
+NOT_READ = {"O_WRONLY", "O_DIRECTORY", "O_PATH"}
 UNFINISHED = " <unfinished ...>"
-RESUMED_RE = re.compile(r"^(\d+) +<\.\.\. (?:open|openat|openat2) resumed>(.*)$")
+RESUMED_RE = re.compile(r"^(\d+) +<\.\.\. \w+ resumed>(.*)$")
+NCBI_CITE_RE = re.compile(r"[\w./-]+\.(?:c|cc|cpp|h|hpp):\d+")
 
 # The corpus, built in order by the binary under test (`DIR: words` runs in DIR of the corpus).
 SETUP = [
@@ -91,6 +109,9 @@ def write_inputs(root: Path) -> None:
         (root / name).write_text(text)
     for name in ("taxdb.bti", "taxdb.btd"):
         shutil.copyfile(TAXDB / name, root / name)
+    # The taxonomy database of -taxids, -taxidlist and their negative forms, and a list for them.
+    shutil.copyfile(TAXONOMY, root / TAXONOMY.name)
+    (root / "tl.txt").write_text("9606\n")
     # NCBI 2.17.0's unit-test domain database (README.md there), for deltablast and the RPS searches.
     for path in sorted(DELTA.glob("deltatest.*")):
         shutil.copyfile(path, root / path.name)
@@ -105,16 +126,17 @@ def env_for(root: Path) -> dict[str, str]:
     return {"HOME": str(root), "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 
 
-def limits() -> None:
+def limit_file_size() -> None:
     # A run that appends its log to its own input can read it back without end (NCBI 2.17.0: 10 GiB
-    # in 5 min); stop such a run at 64 MiB of file.
+    # in 5 min); stop such a run at 64 MiB of file. Set once in the guard before any run or thread,
+    # so every child inherits it (no preexec_fn, which is unsafe with threads).
     resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
 
 
 def run(losat: str, words: list[str], cwd: Path, prefix: list[str] = ()) -> subprocess.CompletedProcess:
     try:
         return subprocess.run([*prefix, losat, *words], cwd=cwd, env=env_for(cwd), stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=120, preexec_fn=limits)
+                              capture_output=True, timeout=120)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(words, -9, b"", b"timeout")
 
@@ -135,10 +157,9 @@ def corpus_files(root: Path) -> list[str]:
     return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
-def opened_reads(trace: str, root: Path) -> set[str]:
-    """The files under `root` that the strace log `trace` shows opened without writing."""
-    reads, pending = set(), {}
-    prefix = str(root.resolve()) + os.sep
+def joined_lines(trace: str):
+    """The lines of an strace -f log, a call split by another thread's lines joined back into one."""
+    pending = {}
     for line in trace.splitlines():
         if line.endswith(UNFINISHED):
             pending[line.split(" ", 1)[0]] = line[: -len(UNFINISHED)]
@@ -146,12 +167,32 @@ def opened_reads(trace: str, root: Path) -> set[str]:
         resumed = RESUMED_RE.match(line)
         if resumed:
             line = pending.pop(resumed.group(1), "") + resumed.group(2)
+        yield line
+
+
+def opened_reads(trace: str, root: Path) -> set[str]:
+    """The files under `root` that the strace log `trace` shows opened without writing."""
+    reads = set()
+    prefix = str(root.resolve()) + os.sep
+    for line in joined_lines(trace):
         match = OPEN_RE.match(line)
-        if not match or any(flag in match.group(1) for flag in ("O_WRONLY", "O_DIRECTORY", "O_PATH")):
-            continue
-        if match.group(3).startswith(prefix):
-            reads.add(match.group(3)[len(prefix):])
+        if match and not NOT_READ & set(match["flags"].split("|")) and match["file"].startswith(prefix):
+            reads.add(match["file"][len(prefix):])
     return reads
+
+
+def absent_paths(trace: str, root: Path) -> set[str]:
+    """The paths under `root` that the strace log `trace` shows looked for and not found (ENOENT), relative
+    to `root`; a relative path without a directory descriptor's path is taken from `root` (the run's cwd)."""
+    top = str(root.resolve())
+    out = set()
+    for line in joined_lines(trace):
+        match = ABSENT_RE.match(line)
+        if match:
+            rel = os.path.relpath(os.path.normpath(os.path.join(match["dir"] or top, match["path"])), top)
+            if rel != "." and rel != ".." and not rel.startswith(".." + os.sep):
+                out.add(rel)
+    return out
 
 
 def read_tsv(path: Path) -> list[dict[str, str]]:
@@ -159,30 +200,66 @@ def read_tsv(path: Path) -> list[dict[str, str]]:
         return [row for row in csv.DictReader(handle, delimiter="\t") if not row[next(iter(row))].startswith("#")]
 
 
+def candidates(trace: str, sandbox: Path, corpus: Path) -> list[str]:
+    """Step 2's `-logfile` names: the paths the run traced in `sandbox` looked for and did not find, whose
+    directory is in the corpus (so the log can be made there) and which are not corpus files."""
+    return sorted(p for p in absent_paths(trace, sandbox) if (corpus / p).parent.is_dir() and not (corpus / p).exists())
+
+
+def allow_errors(allow: list[dict[str, str]]) -> list[str]:
+    """The allow rows that do not cite NCBI 2.17.0 (file:line in `ncbi`) and the condition (`condition`)."""
+    return [f"readset_guard_allow.tsv: {a['rows']} {a['path']}: the ncbi column needs an NCBI 2.17.0 source "
+            "file:line and the condition column the condition under which NCBI opens the file"
+            for a in allow if not NCBI_CITE_RE.search(a.get("ncbi") or "") or not (a.get("condition") or "").strip()]
+
+
 def allowed(allow: list[dict[str, str]], row: str, path: str) -> bool:
     return any(fnmatch.fnmatchcase(row, a["rows"]) and fnmatch.fnmatchcase(path, a["path"]) for a in allow)
+
+
+def fresh(corpus: Path, sandbox: Path) -> None:
+    shutil.rmtree(sandbox, ignore_errors=True)
+    shutil.copytree(corpus, sandbox, symlinks=True)
+
+
+def logged(losat: str, words: list[str], sandbox: Path, log: str, trace: Path | None = None):
+    """The row run with `-logfile log` (traced into `trace` when given): (refused, result)."""
+    done = run(losat, [*words, "-logfile", log], sandbox, [*STRACE, "-o", str(trace)] if trace else ())
+    return done.returncode == 1 and REFUSED in done.stderr, done
 
 
 def check_row(losat: str, corpus: Path, work: Path, row: dict[str, str], allow: list[dict[str, str]]) -> list[str]:
     words = shlex.split(row["argv"])
     sandbox = work / row["row"]
-    shutil.rmtree(sandbox, ignore_errors=True)
-    shutil.copytree(corpus, sandbox, symlinks=True)
     trace = work / f"{row['row']}.strace"
-    done = run(losat, words, sandbox, ["strace", "-f", "-qq", "-y", "-e", "trace=open,openat,openat2", "-o", str(trace)])
+    fresh(corpus, sandbox)
+    done = run(losat, words, sandbox, [*STRACE, "-o", str(trace)])
     files = corpus_files(corpus)
-    reads = opened_reads(trace.read_text(errors="replace"), sandbox) & set(files)
+    text = trace.read_text(errors="replace")
+    reads = opened_reads(text, sandbox) & set(files)
+    absent = candidates(text, sandbox, corpus)
     findings = [] if done.returncode == int(row["rc"]) else [f"rc:{done.returncode}"]
+    # Step 1: each file of the corpus as -logfile.
+    fresh(corpus, sandbox)
     for path in files:
-        done = run(losat, [*words, "-logfile", path], sandbox)
-        refused = done.returncode == 1 and REFUSED in done.stderr
+        refused, _ = logged(losat, words, sandbox, path)
         if not refused:
-            shutil.rmtree(sandbox)
-            shutil.copytree(corpus, sandbox, symlinks=True)
+            fresh(corpus, sandbox)
         if path in reads and not refused:
             findings.append(f"leak:{path}")
         elif refused and path not in reads and not allowed(allow, row["row"], path):
             findings.append(f"over:{path}")
+    # Step 2: each path the run looked for and did not find as -logfile.
+    if absent:
+        fresh(corpus, sandbox)
+        _, reference = logged(losat, words, sandbox, REFERENCE_LOG)
+        fresh(corpus, sandbox)
+        for path in absent:
+            refused, done = logged(losat, words, sandbox, path, trace)
+            if not refused and (path in opened_reads(trace.read_text(errors="replace"), sandbox)
+                                or (done.returncode, done.stdout) != (reference.returncode, reference.stdout)):
+                findings.append(f"leak:{path}")
+            fresh(corpus, sandbox)
     shutil.rmtree(sandbox)
     return findings
 
@@ -206,6 +283,11 @@ def main() -> int:
     args = parser.parse_args()
     if shutil.which("strace") is None:
         sys.exit("readset_guard: strace is not installed")
+    allow = read_tsv(ALLOW)
+    errors = allow_errors(allow)
+    if errors:
+        sys.exit("\n".join(errors))
+    limit_file_size()
     losat = str(Path(args.losat).resolve())
     out = args.out.resolve()
     shutil.rmtree(out, ignore_errors=True)
@@ -213,7 +295,6 @@ def main() -> int:
     build_corpus(losat, corpus)
     work.mkdir()
     rows = [r for r in read_tsv(ROWS) if fnmatch.fnmatchcase(r["row"], args.rows)]
-    allow = read_tsv(ALLOW)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda r: check_row(losat, corpus, work, r, allow), rows))
     errors = []

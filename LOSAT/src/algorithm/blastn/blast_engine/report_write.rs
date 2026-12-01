@@ -101,7 +101,7 @@ pub(super) fn refuse_anchored_reports(
                     |q_idx| described(*view, q_idx),
                     report.database_parsed,
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| batches.of_query(q_idx),
+                    |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
                     batches.generated(),
                     report.app.name(),
                 )?;
@@ -498,13 +498,13 @@ pub(super) fn write_structured_xml(
             gap_extend: report.gap_extend,
             reward_penalty: Some((report.reward, report.penalty)),
             filter: &filter,
+            pattern: None,
             db_num: report.database.map_or(0, |database| database.num_sequences),
             db_len: report.database.map_or(0, |database| database.total_letters),
             db_len_overflow: report
                 .database
                 .is_some_and(|database| database.total_letters_overflow),
             positives: None,
-            mask_char: b'N',
         },
         queries: report.queries,
         query_records: report.query_records,
@@ -552,6 +552,7 @@ pub(super) fn write_structured_xml(
                 query_gencode: None,
                 db_gencode: None,
                 program_type: None,
+                query_dropped: false,
             };
             let mut document =
                 crate::report::blast_xml2::Xml2Writer::for_run(kind, params, report.out, side_sink);

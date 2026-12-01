@@ -189,8 +189,10 @@
   1.53 2026-11-18 (BLASTP `-use_sw_tback`, line RG item X4: the explicit rejection of 1.30 of a
   Smith-Waterman redo that NCBI repeats without end extended from RPSBLAST to BLASTP, rule 3,
   within the class of 1.30; it and BLASTP's rejections of a query chunk split again or without a
-  query (decision D13) come after the reports of the query batches before, the form of 1.40 (the
-  Owner's decision of 2026-11-16 on line RG's question Q-X2c); Owner-delegated, standing
+  query (decision D13) come after the reports of the query batches before, the form of 1.40
+  (drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+  to BLASTP, Owner-delegated; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c,
+  2026-11-16); Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after 1.52, line NP item M4a-1c; the
   same day, X4 fix round 3: also the explicit rejection of a failed batch whose first query holds
   a redone match, on which NCBI crashes, rule 3; X4 fix round 4: a negative `CHUNK_SIZE` that
@@ -621,8 +623,10 @@
   D1c-1c's 1.93, then line NP item M4c-2's 1.94, then line NP item M4b-3b's 1.95);
   1.97 2026-11-18 (TBLASTN, line RG item X-short-bat: the rejections of a step where NCBI's search
   of a query batch crashes, does not finish or stops come after the reports of the query
-  batches before, as NCBI's crash does and as TBLASTX's rejections do (the form of 1.40, the
-  Owner's decision of 2026-11-16 on line RG's question Q-X2c), also D13's where NCBI stops (also
+  batches before, as NCBI's crash does and as TBLASTX's rejections do (the form of 1.40;
+  drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+  to TBLASTN, Owner-delegated; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c,
+  2026-11-16), also D13's where NCBI stops (also
   on a database left without a subject, whose batch LOSAT reported before) and, with `-in_pssm`,
   that of a query whose letters give no Karlin-Altschul parameters, which came before the run's
   first byte; and moves D13's rejection of a negative `CHUNK_SIZE` whose wrapped ranges leave gaps
@@ -3692,8 +3696,11 @@ file would differ, and NCBI's programs still could not open the database).
   outfmt 0 prolog) and the match's batch's reader messages and search strategy request, as NCBI's
   error of a batch's search (`Traceback failed`, below) comes: NCBI prints each batch's reports
   before it searches the next (`blastp_app.cpp:257-276`) and then never ends in the match's batch,
-  the form of 1.40 (the Owner's decision of 2026-11-16 on line RG's question Q-X2c: "the results
-  of the query batches before are written"). Where that cell scores 0 or less, NCBI's redo of the
+  the form of 1.40 (drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the
+  search, extended to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for
+  TBLASTX's X2c refusal, Q-X2c, 2026-11-16: "the results of the query batches before are
+  written"). Where that
+  cell scores 0 or less, NCBI's redo of the
   match fails: a failed match that is not the batch's last redone one is dropped, and a failed last
   one fails the batch's traceback (`BLAST engine error: Traceback failed`, exit status 3, after the
   reports of the batches before), which LOSAT reproduces (rule 2; fixture rows `db.x4.rej.swendless`,

@@ -1309,8 +1309,9 @@ impl<'a> FetchNotes<'a> {
 /// header cannot be read (`shared::FetchExcluded::refusal_at`), from the list of query `query`:
 /// NCBI's search ends in that query's batch, after the reports of the batches before, so the
 /// refusal fails that batch (`ErrorAfterBatchReports`, whose batches before are searched again and
-/// reported), as `-use_sw_tback`'s failed batch does (the Owner's form of 2026-11-16 for
-/// line RG's Q-X2c).
+/// reported), as `-use_sw_tback`'s failed batch does (drop-in survey DECISIONS 44, the Owner's
+/// 2026-11-03 (b): no check before the search, extended to BLASTP, Owner-delegated; the form the
+/// Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
 #[cold]
 #[inline(never)]
 fn fetch_refused(database: &BlastpDatabase, query: usize, ordinal: u32) -> anyhow::Error {
@@ -2123,7 +2124,7 @@ impl ListedTitles<'_> {
     /// finds such a subject there: its reports show the query's title and letters in the
     /// subject's place, and the query-anchored merge of the query's own Bioseq can abort (`double
     /// free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
-    /// (`QueryScopeKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
+    /// (`ReportedKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
     /// stops the check; the first refusal of psiblast's next PSSM alone
     /// (`query_bioseq::AfterRoundReport`) is held and given (`Ok(Some)`) where no report differs.
     pub(super) fn refuse_generated_ids(
@@ -2211,14 +2212,14 @@ impl ListedTitles<'_> {
     /// it: `described(query)`
     /// gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryScopeKeys::display`). The scope is asked for only
+    /// whose display id the scope has (`QueryFinds::display_found`). The scope is asked for only
     /// where such a subject may be found in it (with `generated`, one with a local display id, as
     /// `common::database::refuse_display_ids_of_queries`).
     pub(super) fn refuse_display_ids<'s>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
-        scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
+        scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
         generated: bool,
         mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
@@ -2241,7 +2242,7 @@ impl ListedTitles<'_> {
                     continue;
                 }
                 let scope = *asked.get_or_insert_with(|| scope_of(query));
-                if !scope.has_key(&subject.query_scope_keys().display) {
+                if scope.display_found(subject.reported_keys()).is_none() {
                     continue;
                 }
                 let shown = match &mut shown {
@@ -2500,7 +2501,7 @@ impl ListedTitles<'_> {
         batches: &[std::ops::Range<usize>],
         prefetch: &shared::BatchPrefetch,
         ranks: impl Fn(std::ops::Range<usize>) -> I,
-        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
+        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> Option<std::ops::Range<usize>> {
         if self.parsed.is_empty() {
             return None;
@@ -2618,7 +2619,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         ranks: &[usize],
         (taxids, hit_loads): (bool, &HitLoads),
-        scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Vec<usize>> {
         let mut kept = Vec::with_capacity(ranks.len());
         let held = std::cell::OnceCell::new();
@@ -2950,7 +2951,7 @@ impl ListedTitles<'_> {
         Ok(Some(
             database
                 .db
-                .read_sequence(ordinal)
+                .x_read_sequence_pooled(ordinal)
                 .map_err(|error| shared::database_error(error, self.program))?
                 .protein(0)
                 .to_vec(),
@@ -3222,10 +3223,13 @@ impl ListedTitles<'_> {
 
     /// LOSAT's refusals of the subjects of ranks `ranks` that a batch's prefetch reads though its
     /// reports read nothing of them (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a
-    /// table of fields that read nothing of the subject), without `taxdb.bti` on the search path
-    /// (`shared::check_prefetched_parsed`; with it, `prefetch_messages` refuses them too), by what
-    /// the call's one walk's prefetch gave for each (`hit_loads`, `HitLoads::prefetched`). A
-    /// lookup that fails is the batch's warning (`batch_prefetch`).
+    /// table of fields that read nothing of the subject), with or without `taxdb.bti` on the
+    /// search path (`shared::check_prefetched_parsed`, as BLASTX's, BLASTN's, TBLASTN's and
+    /// TBLASTX's), by what the call's one walk's prefetch gave for each (`hit_loads`,
+    /// `HitLoads::prefetched`). With it, a holder that NCBI's places give for the Seq-align id is
+    /// refused where its taxonomy texts can differ from the subject's: `batch_prefetch` writes
+    /// the texts of the blob that the subject's own lookup gives (`shared::prefetch_reads`),
+    /// never the holder's. A lookup that fails is the batch's warning (`batch_prefetch`).
     pub(super) fn check_prefetched(
         &self,
         database: &BlastpDatabase,
@@ -3234,7 +3238,13 @@ impl ListedTitles<'_> {
         hit_loads: &HitLoads,
     ) -> Result<()> {
         let seen = self.seen();
+        // The answer depends on the rank alone: the rows of one subject's HSP list, which come
+        // one after another, are checked once.
+        let mut last = None;
         for rank in Self::reported_ranks(lists) {
+            if last.replace(rank) == Some(rank) {
+                continue;
+            }
             if let Some(subject) = self.parsed_subject(rank) {
                 let ordinal = self.listed.ordinals[rank];
                 let seen_by_scope = seen.any()

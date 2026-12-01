@@ -8,6 +8,7 @@
 
 use anyhow::Result;
 
+use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
@@ -44,7 +45,8 @@ impl Xml2Encoder for JsonEncoder<'_> {
 
 /// `Parameters` (`s_SetBlastXMLParameters`, blastxml2_format.cpp:514-555), members in the order
 /// of blastxml2.asn: the matrix, `expect`, the nucleotide scores, the gap costs of a gapped
-/// search, the filter, the composition-based statistics and the genetic codes.
+/// search, the filter, PHI-BLAST's pattern, the composition-based statistics and the genetic
+/// codes.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:531-535
 fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run) {
@@ -68,6 +70,11 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run)
     }
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:535-536
+    // (`pattern` follows `filter` in blastxml2.asn's order.)
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
     }
     if params.cbs != 0 {
         int_member(enc, "cbs", 10, params.cbs);
@@ -185,13 +192,15 @@ where
 }
 
 /// The `BlastOutput2` of one query, its `Search` (`write_search` with `masks`) at `search` of the
-/// output: from the call of its list element (a `-subject` search's `bl2seq`) to its end.
+/// output: from the call of its list element (a `-subject` search's `bl2seq`, an iterative
+/// database search's `Iteration`, numbered `iter_num`) to its end.
 fn write_report<E, F>(
     enc: &mut E,
     run: &XmlRun<'_>,
     params: &Xml2Run,
     query: &XmlQuery<'_>,
     masks: &[crate::report::blast_xml::QueryMask],
+    iter_num: i32,
     scratch: &mut Scratch,
     start: usize,
     search: &mut std::ops::Range<usize>,
@@ -239,20 +248,21 @@ where
     enc.member("results", 5);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:661-698
     // A `-subject` search's results are `bl2seq`, an iterative database search's its rounds
-    // (`iterations`, numbered from 1), any other database search's one `search`.
+    // (`iterations`, numbered from 1: the results that join the held report follow as the
+    // `Iteration`s after it, `join_search`), any other database search's one `search`.
     match params.target {
         Xml2Target::Database if params.iterative() => {
             enc.variant("Results", "iterations", 0);
             enc.begin_list(false);
+            search.start = enc.written();
             enc.element();
             enc.begin_sequence("Iteration");
-            int_member(enc, "iter-num", 0, 1);
+            int_member(enc, "iter-num", 0, iter_num);
             enc.member("search", 1);
-            search.start = enc.written();
             write_search(enc, run, params, query, masks, scratch, start, hits)?;
-            search.end = enc.written();
             enc.end_member();
             enc.end_sequence();
+            search.end = enc.written();
             enc.end_list();
             enc.end_variant();
         }
@@ -383,7 +393,9 @@ impl<E: Encoder> HitWrite for Xml2Hits<'_, E> {
                 masks: self.masks,
                 scratch: &mut *self.scratch,
                 hsps: 0,
-                unloaded: hit.unloaded,
+                // A query that the scope dropped (`Xml2Run::query_dropped`) makes every `Hsp`
+                // the catch's, as a subject that the scope does not get.
+                unloaded: hit.unloaded || self.params.query_dropped,
             };
             hsps(&mut HspSink::new(&mut writer))?;
         }
@@ -403,8 +415,9 @@ struct Xml2Hsps<'a, E> {
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hsps: i32,
-    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`): each `Hsp` is the
-    /// `catch`'s (`blast_xml::writer::write_caught_hsp`).
+    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
+    /// (`Xml2Run::query_dropped`): each `Hsp` is the `catch`'s
+    /// (`blast_xml::writer::write_caught_hsp`).
     unloaded: bool,
 }
 
@@ -425,7 +438,7 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
             return Ok(());
         }
         let program = self.run.program;
-        let blastn = program == "blastn";
+        let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
         // A frame is written for a nucleotide sequence of a Std-seg (translated) Seq-align: the
@@ -470,11 +483,13 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         int_member(enc, "hit-from", 13, hsp.hit_from);
         int_member(enc, "hit-to", 14, hsp.hit_to);
         if blastn {
-            let strand: &[u8] = if hsp.hit_from > hsp.hit_to {
-                b"Minus"
-            } else {
-                b"Plus"
-            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:237-246
+            let strand: &[u8] =
+                if hsp.hit_frame < 0 || (hsp.hit_frame == 0 && hsp.hit_from > hsp.hit_to) {
+                    b"Minus"
+                } else {
+                    b"Plus"
+                };
             string_member(enc, "hit-strand", 15, strand);
         }
         if subject_translated {
@@ -504,6 +519,7 @@ pub(crate) fn is_string_element(tag: &[u8]) -> bool {
             | b"subjects"
             | b"matrix"
             | b"filter"
+            | b"pattern"
             | b"query-id"
             | b"query-title"
             | b"id"
@@ -637,7 +653,7 @@ fn stream_threw(
         StreamThrow::Json(thrown) => {
             made.posts.push(DocumentPost {
                 at,
-                text: thrown.post(Some(program)),
+                text: thrown.post(program_prefix(program)),
             });
             thrown.exception()
         }
@@ -646,7 +662,7 @@ fn stream_threw(
         let message = exception.what_after(exception.get_msg());
         made.posts.push(DocumentPost {
             at,
-            text: crate::ncbi_exception::error_post_line(None, Some(program), &message),
+            text: crate::ncbi_exception::error_post_line(None, program_prefix(program), &message),
         });
     } else {
         made.ends_run = Some(Box::new(exception));
@@ -697,6 +713,9 @@ where
         return Ok(());
     }
     let mut searches = std::mem::take(&mut *held.searches);
+    // The `Iteration` of an iterative database search follows the held report's (`count`).
+    searches.count += 1;
+    let iter_num = searches.count;
     let shown = XmlQuery {
         id: &searches.id,
         title: &searches.title,
@@ -723,6 +742,7 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
@@ -746,6 +766,7 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
@@ -811,13 +832,11 @@ where
             vec![0; posts.len()]
         };
         let mut written = written.into_iter();
-        held.made
-            .posts
-            .extend(replaced_posts(posts, run.program, |_| {
-                written.next().unwrap_or(0) as usize
-            }));
+        held.made.posts.extend(replaced_posts(posts, run.app, |_| {
+            written.next().unwrap_or(0) as usize
+        }));
         if let Some(thrown) = thrown {
-            stream_threw(held.made, kind, run.program, thrown, held.report.len());
+            stream_threw(held.made, kind, run.app, thrown, held.report.len());
             searches.cut = true;
         }
     }
@@ -931,6 +950,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
@@ -953,6 +973,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
@@ -967,6 +988,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         if self.document.holds_back() {
             let held = self.document.held_searches_mut();
             held.end = search.end;
+            held.count = 1;
             held.cut = threw;
             held.id.clear();
             held.id.extend_from_slice(query.id);
@@ -1002,6 +1024,10 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
 
     fn holds_back(&self) -> bool {
         self.document.holds_back()
+    }
+
+    fn drops_queries(&self) -> bool {
+        self.params.query_dropped
     }
 
     fn unwritten(&mut self, out: &mut Vec<u8>, joins_held: bool) -> Result<()> {

@@ -39,7 +39,7 @@ fn recount_counts_letters_and_positives() {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let mut midline = Vec::new();
     // identity, I/V positive, A/W not, J/V positive (XML only), gap columns, identity
-    let (identity, positive) = recount(b"MIAJ-UK", b"MVWVK-K", Some(&matrix), &mut midline);
+    let (identity, positive) = recount(b"MIAJ-UK", b"MVWVK-K", Some(&matrix), false, &mut midline);
     assert_eq!(String::from_utf8(midline).unwrap(), "M+ +  K");
     assert_eq!((identity, positive), (2, 4));
 }
@@ -47,8 +47,19 @@ fn recount_counts_letters_and_positives() {
 #[test]
 fn blastn_recount_has_equal_identity_and_positive() {
     let mut midline = Vec::new();
-    let (identity, positive) = recount(b"ACGT-AC", b"ACCTTAC", None, &mut midline);
+    let (identity, positive) = recount(b"ACGT-AC", b"ACCTTAC", None, true, &mut midline);
     assert_eq!(String::from_utf8(midline).unwrap(), "|| | ||");
+    assert_eq!((identity, positive), (5, 5));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:314-328
+// An HSP of a BLASTN archive whose subject Bioseq is no nucleotide (probe `c_n_eaa` of agent
+// 5A4): NCBI's null matrix, and `kIsBlastn` false, keep each identity's letter.
+#[test]
+fn an_hsp_that_is_no_blastn_pair_keeps_its_identities_letters_with_no_matrix() {
+    let mut midline = Vec::new();
+    let (identity, positive) = recount(b"ACGT-AC", b"ACCTTAC", None, false, &mut midline);
+    assert_eq!(String::from_utf8(midline).unwrap(), "AC T AC");
     assert_eq!((identity, positive), (5, 5));
 }
 

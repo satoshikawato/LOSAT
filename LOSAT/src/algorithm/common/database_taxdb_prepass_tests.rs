@@ -1553,11 +1553,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         .unwrap();
     for queries in [
         after_reports(1, &made),
-        PrefetchQueries::new(
-            1,
-            Some(1),
-            &crate::seqid::relation::QueryIndex::default,
-        ),
+        PrefetchQueries::new(1, Some(1), &crate::seqid::relation::QueryIndex::default),
     ] {
         assert_eq!(
             stopped(batch_prefetch(
@@ -1841,12 +1837,8 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
     assert!(String::from_utf8_lossy(&reads[0][0].text).contains("wrong magic number"));
     let none = |_: usize| None;
     let before = cuts.reports_before(&reads, &none).unwrap();
-    let queries = PrefetchQueries::new(
-        1,
-        Some(1),
-        &crate::seqid::relation::QueryIndex::default,
-    )
-    .after_xml_reports(Some(&before));
+    let queries = PrefetchQueries::new(1, Some(1), &crate::seqid::relation::QueryIndex::default)
+        .after_xml_reports(Some(&before));
     assert_eq!(
         native(stop(&record(&both, Some(1), cuts), &queries)),
         (1, error.clone())

@@ -1082,3 +1082,5 @@ qa1_bx_multi_mask	-archive in/bx_multi_mask.asn -outfmt 1
 pw0_bx_w0_nd0	-archive in/bx_w0.asn -num_descriptions 0
 qa4_bx_w0_nd0_html	-archive in/bx_w0.asn -outfmt 4 -num_descriptions 0 -html
 pw0_cat_tx_bx_sorthits1	-archive in/cat_tx_bx.asn -sorthits 1
+# Row pw0_cat_tx_bx_sorthsps3 (line RG item F3 PR 4c, agent 4C21 of ad-RG-F3-28, 2026-12-01; review R-4C-1's H3): in/cat_tx_bx.asn under -sorthsps 3 alone: NCBI's HSP sort reads the second object's BLASTX Std-segs' alignment lengths without the TBLASTX translation (kTranslation is set only by -sorthits 3), which converts them, and the description table then stops at "Row is empty". NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, under unshare -rn, twice with identical bytes.
+pw0_cat_tx_bx_sorthsps3	-archive in/cat_tx_bx.asn -sorthsps 3

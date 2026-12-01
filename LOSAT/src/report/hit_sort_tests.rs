@@ -23,6 +23,7 @@ fn hsp(
         query_sort_start: query.0.min(query.1) as i64,
         subject_from: subject,
         unconverted: false,
+        untranslated: false,
         unread_rows: [false; 2],
     }
 }

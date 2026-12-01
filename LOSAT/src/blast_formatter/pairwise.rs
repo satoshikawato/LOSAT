@@ -2518,6 +2518,9 @@ struct SortValues {
     query: (usize, usize),
     subject: (usize, usize),
     unconverted: bool,
+    /// Of an unconverted TBLASTX Seq-align, only the translation of its Dense-seg throws:
+    /// `length` is that Dense-seg's columns (`hit_sort::HspScores::untranslated`).
+    untranslated: bool,
     /// The rows (query, subject) of a Std-seg whose `GetSeqRange` throws (`std_range_stops`):
     /// their ends above are then not read.
     unread_rows: [bool; 2],
@@ -2527,6 +2530,7 @@ impl SortValues {
     fn scores(&self) -> crate::report::hit_sort::HspScores {
         crate::report::hit_sort::HspScores {
             unconverted: self.unconverted,
+            untranslated: self.untranslated,
             unread_rows: self.unread_rows,
             ..crate::report::hit_sort::HspScores::of_values(
                 self.bits,
@@ -2614,7 +2618,25 @@ fn sorted_conversions(
             .map_or([false; 2], |(_, stops)| {
                 stops.each_ref().map(Option::is_some)
             });
-        let (length, query, subject, unconverted) =
+        // The columns and the 1-based ends of the rows of the `AlnMap` of `ds`.
+        let mut columns = |ds: PairDenseg| {
+            scratch.denseg.set_pair(
+                &ds.starts,
+                ds.lens.iter().copied(),
+                ds.strands,
+                ds.widths,
+                ds.first_minus,
+            );
+            let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)?;
+            let ends = |row: usize| {
+                (
+                    aln.seq_start(row) as usize + 1,
+                    aln.seq_stop(row) as usize + 1,
+                )
+            };
+            Ok::<_, &'static str>((aln.align_lengths().0 as usize, ends(0), ends(1)))
+        };
+        let (length, query, subject, unconverted, untranslated) =
             if failed.next_if_eq(&i).is_some() | not_written.next_if_eq(&i).is_some() {
                 // The ends of a row that does not read are never read (`unread_rows`).
                 let range = |row: usize| {
@@ -2622,25 +2644,21 @@ fn sorted_conversions(
                         .row_range(row)
                         .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
                 };
-                (0, range(0), range(1), true)
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+                // TBLASTX: where only the translation of the Dense-seg throws, `GetAlignmentLength`
+                // without `kTranslation` reads the Dense-seg's columns (NCBI BLAST+ 2.17.0, a
+                // TBLASTX archive followed by a BLASTX one under `-sorthsps 3`, line RG-F3 4C20).
+                let plain = tblastx
+                    .then(|| align.dense_seg(false).ok())
+                    .flatten()
+                    .and_then(|ds| columns(ds).ok());
+                let length = plain.map_or(0, |(length, _, _)| length);
+                (length, range(0), range(1), true, plain.is_some())
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
-                scratch.denseg.set_pair(
-                    &ds.starts,
-                    ds.lens.iter().copied(),
-                    ds.strands,
-                    ds.widths,
-                    ds.first_minus,
-                );
-                let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)
-                    .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
-                let ends = |row: usize| {
-                    (
-                        aln.seq_start(row) as usize + 1,
-                        aln.seq_stop(row) as usize + 1,
-                    )
-                };
-                (aln.align_lengths().0 as usize, ends(0), ends(1), false)
+                let (length, query, subject) =
+                    columns(ds).map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
+                (length, query, subject, false, false)
             };
         values.push(SortValues {
             bits: scores.bit_score,
@@ -2650,6 +2668,7 @@ fn sorted_conversions(
             query,
             subject,
             unconverted,
+            untranslated,
             unread_rows,
         });
     }
@@ -2787,7 +2806,9 @@ fn unconverted_hit(
     let mut placeholder = PairwiseHit::from(hit);
     placeholder.subject_length = Some(context.subject_length);
     placeholder.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
-    placeholder.edge = PairwiseEdge::Unconverted;
+    placeholder.edge = PairwiseEdge::Unconverted {
+        untranslated: values.untranslated,
+    };
     placeholder.seqalign_num_ident = values.num_ident;
     placeholder
 }

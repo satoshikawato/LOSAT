@@ -889,7 +889,7 @@ fn unconverted_at<'s, S: QuerySections>(
     let exception = sections.unconverted()?;
     let at = group.subject_hits[&s_idx]
         .iter()
-        .position(|hit| hit.edge == super::pairwise::PairwiseEdge::Unconverted)?;
+        .position(|hit| matches!(hit.edge, super::pairwise::PairwiseEdge::Unconverted { .. }))?;
     Some((at, exception))
 }
 

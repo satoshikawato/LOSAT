@@ -436,7 +436,9 @@ pub(crate) enum PairwiseEdge {
     /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
     /// report reads: the hit carries its query and subject only. The alignment display throws at
     /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
-    Unconverted,
+    /// `untranslated`: only TBLASTX's translation of its Dense-seg throws
+    /// (`hit_sort::HspScores::untranslated`).
+    Unconverted { untranslated: bool },
 }
 
 impl PairwiseHit {

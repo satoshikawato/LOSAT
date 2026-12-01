@@ -73,8 +73,14 @@ pub(crate) struct HspScores {
     pub(crate) subject_from: u64,
     /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
     /// (`PairwiseEdge::Unconverted`): `GetAlignmentLength` of it throws, which the sorts that
-    /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything.
+    /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything,
+    /// unless `untranslated`.
     pub(crate) unconverted: bool,
+    /// The unconverted HSP's Std-seg converts to a Dense-seg (`CreateDensegFromStdseg`) and only
+    /// TBLASTX's translation of it (`CreateTranslatedDensegFromNADenseg`) throws: `GetAlignmentLength`
+    /// throws only with NCBI's `kTranslation`, and without it is `length`, the columns of that
+    /// Dense-seg (`alignment_length`).
+    pub(crate) untranslated: bool,
     /// The rows (query, subject) of the HSP's Std-seg Seq-align whose `GetSeqRange` throws (a
     /// row of Seq-ids that are not one, or of no letters): the sorts that read such a row record
     /// it (`SortedHits::unconverted_read`); its range here is then not read by anything.
@@ -97,9 +103,10 @@ impl HspScores {
     /// <= to after `GetSeqRange`'s swap of a minus strand, or the `TSeqPos` range of a BLASTN
     /// `-db` HSP whose Seq-align query start is below 0).
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
-        if matches!(hit.edge, super::pairwise::PairwiseEdge::Unconverted) {
+        if let super::pairwise::PairwiseEdge::Unconverted { untranslated } = hit.edge {
             return Self {
                 unconverted: true,
+                untranslated,
                 ..Self::of_hit(&hit.hit, hit.seqalign_num_ident)
             };
         }
@@ -149,6 +156,7 @@ impl HspScores {
             query_sort_start: i64::from(from.min(to) as i32),
             subject_from: zero_based(subject.0.min(subject.1)),
             unconverted: false,
+            untranslated: false,
             unread_rows: [false; 2],
         }
     }
@@ -194,6 +202,7 @@ impl HspScores {
             query_sort_start: zero_based(query.0.min(query.1)) as i64,
             subject_from: zero_based(subject.0.min(subject.1)),
             unconverted: false,
+            untranslated: false,
             unread_rows: [false; 2],
         }
     }
@@ -202,9 +211,9 @@ impl HspScores {
     /// `GetAlignmentLength` of `aln` and `translation`: the HSP's columns, except TBLASTX's
     /// (`tblastx`), whose Std-seg of two nucleotide rows becomes a Dense-seg of nucleotide lengths,
     /// three per amino acid, unless `translation` (`CreateTranslatedDensegFromNADenseg`, the
-    /// lengths in amino acids).
+    /// lengths in amino acids); an `untranslated` HSP's `length` is its Dense-seg's columns.
     pub(crate) fn alignment_length(&self, tblastx: bool, translation: bool) -> i64 {
-        if tblastx && !translation {
+        if tblastx && !translation && !self.untranslated {
             3 * self.length
         } else {
             self.length
@@ -491,8 +500,8 @@ pub(crate) fn sort_query_hits(
                 hsp_by_query_start_ascending(&hsps[x], &hsps[y])
             }),
             Some(3) => list_sort(hsp_order, |&x, &y| {
-                read_length(&read, hits, hit, x);
-                read_length(&read, hits, hit, y);
+                read_length(&read, hits, (hit, x), translation);
+                read_length(&read, hits, (hit, y), translation);
                 hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
             }),
             Some(1) => list_sort(hsp_order, |&x, &y| {
@@ -518,14 +527,16 @@ pub(crate) fn sort_query_hits(
 /// Notes that a comparator reads `GetAlignmentLength` of HSP `k` of hit `hit` (the percent
 /// identity sorts: `SortHspByPercentIdentityDescending` reads `info1`'s, then `info2`'s;
 /// `GetSeqAlignSetCalcPercentIdent` every HSP's, in the hit's order): `read` keeps the first read
-/// of an unconverted HSP (`SortedHits::unconverted_read`).
+/// of an unconverted HSP (`SortedHits::unconverted_read`); an `untranslated` one throws only
+/// with NCBI's `kTranslation` (`translation`).
 fn read_length(
     read: &Cell<Option<(usize, usize, FailedRead)>>,
     hits: &[Vec<HspScores>],
-    hit: usize,
-    k: usize,
+    (hit, k): (usize, usize),
+    translation: bool,
 ) {
-    if read.get().is_none() && hits[hit][k].unconverted {
+    let hsp = &hits[hit][k];
+    if read.get().is_none() && hsp.unconverted && (translation || !hsp.untranslated) {
         read.set(Some((hit, k, FailedRead::Length)));
     }
 }
@@ -589,14 +600,14 @@ fn hit_by_percent_identity_descending(
     for hit in [a, b] {
         let hsps = &hits[hit];
         list_sort(&mut orders[hit], |&x, &y| {
-            read_length(read, hits, hit, x);
-            read_length(read, hits, hit, y);
+            read_length(read, hits, (hit, x), translation);
+            read_length(read, hits, (hit, y), translation);
             hsp_by_percent_identity_descending(&hsps[x], &hsps[y], tblastx, translation)
         });
     }
     for hit in [a, b] {
         for &k in &orders[hit] {
-            read_length(read, hits, hit, k);
+            read_length(read, hits, (hit, k), translation);
         }
     }
     let percent1 = set_percent_identity(&hits[a], &orders[a], tblastx, translation);

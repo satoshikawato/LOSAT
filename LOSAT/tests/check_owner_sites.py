@@ -126,7 +126,6 @@ from __future__ import annotations
 import argparse
 import bisect
 import os
-import posixpath
 import re
 import sys
 from dataclasses import dataclass, field
@@ -136,11 +135,10 @@ from typing import Callable, Iterator, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader)
-    Context,
+from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader, one module walk)
     SourceFile,
-    child_file,
     match_brackets,
+    walk_modules,
 )
 
 LIST_NAME = "owner_sites.tsv"
@@ -156,7 +154,6 @@ WEB_TESTS = "web/app/tests"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 LINE_RE = re.compile(r"\n")
 ELEMENT_SCAN_RE = re.compile(r"[,(\[{]")
-MOD_DECL_RE = re.compile(r"mod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*;")  # a file that has children
 USE_RE = re.compile(r"use\b")
 USE_TOKEN_RE = re.compile(r"::|[{},*]|(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 FN_BEFORE_RE = re.compile(r"\bfn\s+$")
@@ -800,47 +797,18 @@ def files_under(root: Path, top: str, suffix: str) -> list[str]:
     return sorted(found)
 
 
-def module_tree(src_root: Path) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
-    """The module trees from the crate roots (`lib.rs`, `main.rs`, `bin/`), as check_program_edges.py
-    walks them: the files parsed, every file reached (its context says whether it is test code;
-    a file reached twice is test code only if every way to it is) and every `.rs` under
-    `src_root`. Only a file with a `mod x;` has children, so only those are parsed here. A `mod x;`
-    that cannot be followed raises ValueError."""
-    existing = set(files_under(src_root, "", ".rs"))
-    sources: dict[str, SourceFile] = {}
-    roots = [rel for rel in sorted(existing)
-             if rel in ("lib.rs", "main.rs") or re.fullmatch(r"bin/[^/]+\.rs|bin/[^/]+/main\.rs",
-                                                              rel)]
-    contexts = {rel: Context((), posixpath.dirname(rel), None, False) for rel in roots}
-    stack = list(reversed(roots))
-    while stack:
-        rel = stack.pop()
-        ctx = contexts[rel]
-        text = (src_root / rel).read_text(encoding="utf-8")
-        if not MOD_DECL_RE.search(text):
-            continue
-        source = sources[rel] = sources.get(rel) or SourceFile(rel, text)
-        for decl in source.mods:
-            chain = source.inline_chain(decl.at)
-            where = f"{RUST_SRC}/{rel}:{source.line(decl.at)}"
-            if decl.cfg_attr_path:
-                raise ValueError(
-                    f"{where}: `mod {decl.name};` takes its path from `cfg_attr`, which this check "
-                    "cannot follow: write one `#[cfg(...)] #[path = \"...\"] mod x;` per case"
-                )
-            child = child_file(ctx, chain, decl, existing)
-            if child is None:
-                raise ValueError(f"{where}: no file found for `mod {decl.name};`")
-            child_rel, child_ctx = child
-            child_ctx.test = ctx.test or source.whole_file_test or source.in_test(decl.at)
-            seen = contexts.get(child_rel)
-            if seen is None:
-                contexts[child_rel] = child_ctx
-                stack.append(child_rel)
-            elif seen.test and not child_ctx.test:
-                seen.test = False
-                stack.append(child_rel)
-    return sources, contexts, existing
+def crate_roots(src_root: Path) -> list[str]:
+    """The crate roots under `src_root` as Cargo finds them by default: `lib.rs`, `main.rs`,
+    `bin/*.rs` and `bin/*/main.rs`, sorted."""
+    bin_dir = src_root / "bin"
+    found = [rel for rel in ("lib.rs", "main.rs") if (src_root / rel).is_file()]
+    if bin_dir.is_dir():
+        for entry in bin_dir.iterdir():
+            if entry.is_file() and entry.suffix == ".rs":
+                found.append(f"bin/{entry.name}")
+            elif (entry / "main.rs").is_file():
+                found.append(f"bin/{entry.name}/main.rs")
+    return sorted(found)
 
 
 def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
@@ -850,7 +818,7 @@ def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
     src_root = root / RUST_SRC
     if not (src_root / "lib.rs").is_file():
         raise ValueError(f"{src_root}: no lib.rs (is --root the repository root?)")
-    sources, contexts, existing = module_tree(src_root)
+    sources, contexts, existing = walk_modules(src_root, roots=crate_roots(src_root))
     for rel in sorted(existing):
         ctx = contexts.get(rel)
         if ctx.test if ctx is not None else is_test_file_name(rel):

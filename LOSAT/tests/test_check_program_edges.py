@@ -283,6 +283,33 @@ class TestCodeTests(unittest.TestCase):
         self.assertFalse(requires("unix"))
 
 
+class WalkTests(unittest.TestCase):
+    def test_crate_roots_and_the_files_parsed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "mod a;\n")
+            write(src, "a.rs", "pub fn f() {}\n")
+            write(src, "bin/tool.rs", "mod x;\n")  # a crate root: its modules sit beside it
+            write(src, "bin/x.rs", "#[cfg(test)]\nmod /* c */ t;\n")
+            write(src, "bin/x/t.rs", "")
+            sources, contexts, existing = ratchet.walk_modules(src, roots=("bin/tool.rs", "lib.rs"))
+            self.assertEqual(
+                {rel: (ctx.modpath, ctx.test) for rel, ctx in contexts.items()},
+                {
+                    "bin/tool.rs": ((), False),
+                    "bin/x.rs": (("x",), False),
+                    "bin/x/t.rs": (("x", "t"), True),
+                    "lib.rs": ((), False),
+                    "a.rs": (("a",), False),
+                },
+            )
+            self.assertEqual(existing, set(contexts))
+            # only the files with the word `mod` are parsed; `parsed` reads the others once
+            self.assertEqual(sorted(sources), ["bin/tool.rs", "bin/x.rs", "lib.rs"])
+            self.assertIs(ratchet.parsed(src, sources, "a.rs"), sources["a.rs"])
+            self.assertEqual(set(ratchet.walk_modules(src)[1]), {"lib.rs", "a.rs"})
+
+
 class OutcomeTests(unittest.TestCase):
     def tree(self, root: Path) -> None:
         """blastp -> blastn (code), tblastx -> common (test only)."""

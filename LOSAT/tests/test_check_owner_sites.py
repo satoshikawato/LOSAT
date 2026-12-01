@@ -169,6 +169,11 @@ class TestCode(Sites):
         self.check({CODE: "pub mod inner;\n", "a/inner.rs": "#![cfg(test)]\n" + self.SITE},
                    {}, "ncbi-env")
 
+    def test_a_comment_inside_a_mod_declaration(self) -> None:
+        # `mod /* c */ x;` declares `x` all the same: its file is test code under `cfg(test)`
+        self.check({CODE: "#[cfg(test)]\nmod /* c */ helper;\n", "a/helper.rs": self.SITE},
+                   {}, "ncbi-env")
+
     def test_code_outside_the_lib_tree(self) -> None:
         want = {("ncbi-env", f"LOSAT/src/{rel}", "A"): 1
                 for rel in ("main.rs", "bin/tool.rs", "bin/x.rs", "bin/other/main.rs",

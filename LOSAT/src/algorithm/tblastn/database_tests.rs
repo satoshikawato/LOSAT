@@ -454,7 +454,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &mut hitlists,
             (SubjectLetters::Stream(&stream), letters),
             ReportReading {
-                formats: RunPrefetch::at(&[], None).with(&formats),
+                formats: RunPrefetch::of(&formats).with(&formats),
                 ..reading()
             },
             &[],

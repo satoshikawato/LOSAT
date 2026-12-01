@@ -87,7 +87,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      reduced to their messages (no `NCBI C++ Exception:`, thread, NCBI source path and line,
      `(<class>::<code>)` or C++ function; `(m_Pos = N)` reads `(position N)`), in standard
      error and in an archive's messages, while NCBI's diagnostic codes such as `(106.15)`
-     and the message bodies stay NCBI's (exception 12); the error prefixes read
+     and the message bodies stay NCBI's, except that a body that names an NCBI C++ function,
+     method or class (or another name of NCBI's C++ Toolkit) reads in LOSAT's own words, one
+     table in `LOSAT/src/wording.rs` (exception 12); the error prefixes read
      `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`,
      `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`
      (NCBI's `BLAST ... error:`, same length), and wherever LOSAT states the running

@@ -100,6 +100,26 @@ jobs:
           fi
       - name: Scope-site ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
+      # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
+      # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
+      # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
+      # loop per application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304:
+      # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
+      # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
+      # query-batch reader and planner, the programs' prolog writers, and the loops over the query
+      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, once it exists (and, for the
+      # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
+      # something else is an `#exempt` line with its reason. LOSAT/tests/owner_sites.tsv freezes
+      # the sites per family, file and key: a count above its row fails, a row rises above its
+      # frozen count only with the pull request named in its case (and not at all once its family
+      # is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is reasons, and
+      # after it the batch-driver code moves onto the driver instead), and a count below its row,
+      # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
+      # row when you can). `--strict` fails on that too.
+      - name: Owner-site ratchet
+        run: python3 LOSAT/tests/check_owner_sites.py --root .
+      - name: Owner-site ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check

@@ -71,6 +71,8 @@ mod gi_mask_read;
 mod import_search_strategy;
 #[path = "../index_count_2p31.rs"]
 mod index_count_2p31;
+#[path = "../index_count_2p31_mixed.rs"]
+mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
 #[path = "../library_examples.rs"]

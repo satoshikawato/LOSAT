@@ -129,7 +129,8 @@ interface StagedToolFile {
 interface StagedToolRun {
   readonly state: 'staged';
   readonly token: string;
-  readonly port: MessagePort;
+  /** The commands of the run, one after another (toolOutput). */
+  chain: Promise<unknown>;
   readonly stdout: BlockWriter;
   readonly stderr: BlockWriter;
   stdoutSize: number;
@@ -458,7 +459,7 @@ export class DataService implements DataGateway {
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
 
-  async openToolRun(runId: string): Promise<MessagePort> {
+  async openToolRun(runId: string): Promise<void> {
     if (this.runs.has(runId) || this.toolRuns.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     let stdout: BlockWriter;
@@ -470,11 +471,10 @@ export class DataService implements DataGateway {
       await this.deps.store.removeAll(toolRunPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
-    const channel = new MessageChannel();
     const run: StagedToolRun = {
       state: 'staged',
       token,
-      port: channel.port2,
+      chain: Promise.resolve(),
       stdout,
       stderr,
       stdoutSize: 0,
@@ -484,12 +484,16 @@ export class DataService implements DataGateway {
       failure: undefined,
     };
     this.toolRuns.set(runId, run);
-    let chain: Promise<void> = Promise.resolve();
-    channel.port2.onmessage = (event: MessageEvent<ToolOutputCommand>) => {
-      const cmd = event.data;
-      chain = chain.then(() => this.handleToolCommand(runId, run, cmd));
-    };
-    return channel.port1;
+  }
+
+  toolOutput(runId: string, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    const run = this.toolRuns.get(runId);
+    if (run?.state !== 'staged') {
+      return Promise.resolve({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
+    }
+    const answer = run.chain.then(() => this.handleToolCommand(runId, run, cmd));
+    run.chain = answer;
+    return answer;
   }
 
   async readToolOutputRange(runId: string, key: string, start: number, end: number): Promise<Uint8Array> {
@@ -581,36 +585,41 @@ export class DataService implements DataGateway {
     return isStorageRemoved(failure.error) ? 'removed' : 'unreadable';
   }
 
-  private async handleToolCommand(runId: string, run: StagedToolRun, cmd: ToolOutputCommand): Promise<void> {
-    const reply = (msg: ToolOutputReply, close = false) => {
-      try {
-        run.port.postMessage(msg);
-      } finally {
-        if (close) run.port.close();
-      }
-    };
+  /** Runs `cmd` of staged tool run `runId` and returns its answer (toolOutput). */
+  private async handleToolCommand(runId: string, run: StagedToolRun, cmd: ToolOutputCommand): Promise<ToolOutputReply> {
+    let answer: ToolOutputReply | undefined;
+    await this.runToolCommand(runId, run, cmd, (msg) => (answer ??= msg));
+    return answer ?? { id: cmd.id, ok: false, error: { name: 'Error', message: `tool output command ${cmd.op} got no answer` } };
+  }
+
+  private async runToolCommand(
+    runId: string,
+    run: StagedToolRun,
+    cmd: ToolOutputCommand,
+    reply: (msg: ToolOutputReply) => void,
+  ): Promise<void> {
     const removeToolBlocks = () => this.deps.store.removeAll(toolRunPrefix(run.token)).catch(() => undefined);
     const requireOpenFile = (key: string) => {
       const file = run.files.get(key);
       if (file === undefined || file.closed) throw new Error(`tool output ${key} is not open`);
       return file;
     };
-    const fail = (error: unknown, close = false) => {
+    const fail = (error: unknown) => {
       const normalized = isStorageFull(error) ? asStorageFull(error) : toError(error);
       run.failure ??= normalized;
       void removeToolBlocks();
-      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } }, close);
+      reply({ id: cmd.id, ok: false, error: { name: normalized.name, message: normalized.message } });
     };
     if (cmd.op === 'discard') {
       if (this.toolRuns.get(runId) === run) {
         this.toolRuns.delete(runId);
         await removeToolBlocks();
       }
-      reply({ id: cmd.id, ok: true }, true);
+      reply({ id: cmd.id, ok: true });
       return;
     }
     if (this.toolRuns.get(runId) !== run) {
-      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } }, cmd.op === 'commit');
+      reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
       return;
     }
     if (run.failure !== undefined) {
@@ -618,7 +627,7 @@ export class DataService implements DataGateway {
         this.toolRuns.delete(runId);
         await removeToolBlocks();
       }
-      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } }, cmd.op === 'commit');
+      reply({ id: cmd.id, ok: false, error: { name: run.failure.name, message: run.failure.message } });
       return;
     }
     try {
@@ -677,7 +686,7 @@ export class DataService implements DataGateway {
         }
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();
-          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } }, true);
+          reply({ id: cmd.id, ok: false, error: { name: 'Error', message: `run ${runId} was discarded` } });
           return;
         }
         this.toolRuns.set(runId, {
@@ -688,11 +697,11 @@ export class DataService implements DataGateway {
           files: committedFiles,
         });
         const summary: ToolOutputsSummary = { stdoutSize, stderrSize, files: summaryFiles };
-        reply({ id: cmd.id, ok: true, summary }, true);
+        reply({ id: cmd.id, ok: true, summary });
       }
     } catch (error) {
       if (cmd.op === 'commit') this.toolRuns.delete(runId);
-      fail(error, cmd.op === 'commit');
+      fail(error);
     }
   }
 
@@ -708,7 +717,6 @@ export class DataService implements DataGateway {
 
   private async dropTool(runId: string, run: StagedToolRun | CommittedToolRun): Promise<void> {
     this.toolRuns.delete(runId);
-    if (run.state === 'staged') run.port.close();
     await this.deps.store.removeAll(toolRunPrefix(run.token));
   }
 

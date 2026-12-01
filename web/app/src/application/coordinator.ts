@@ -1044,11 +1044,8 @@ export class Coordinator {
       this.update(runId, { status: 'preparing', record: { startedAt } });
       const output = await stageOutputs(this.deps.data.openRun(runId, runOutputs(snapshot.argv)), stopped, () => this.deps.data.discardRun(runId));
       staged = true;
-      // A stop that came with the port found no search to end: the engine has not started it, and does not.
-      if (stop !== undefined) {
-        output.close();
-        throw stop;
-      }
+      // A stop that came with the sink found no search to end: the engine has not started it, and does not.
+      if (stop !== undefined) throw stop;
       const search = this.deps.engine.run(
         {
           runId,
@@ -1158,14 +1155,11 @@ export class Coordinator {
     let sink: ToolStorageSink | undefined;
     try {
       this.updateTool(runId, { status: 'preparing', record: { startedAt, phaseTimes: { preparing: startedAt } } });
-      // As a search's outputs: a stop ends the wait at once, and a port that comes later is closed and its run deleted.
-      const port = await stageOutputs(this.deps.data.openToolRun(runId), stopped, () => this.deps.data.deleteRun(runId));
+      // As a search's outputs: a stop ends the wait at once, and a run staged later is deleted.
+      await stageOutputs(this.deps.data.openToolRun(runId), stopped, () => this.deps.data.deleteRun(runId));
       staged = true;
-      if (stop !== undefined) {
-        port.close();
-        throw stop;
-      }
-      sink = new ToolStorageSink(port);
+      if (stop !== undefined) throw stop;
+      sink = new ToolStorageSink((command) => this.deps.data.toolOutput(runId, command));
       const runningAt = this.deps.now();
       this.updateTool(runId, { status: 'running', record: { phaseTimes: { preparing: startedAt, running: runningAt } } });
       const runTool = this.deps.engine.runTool;

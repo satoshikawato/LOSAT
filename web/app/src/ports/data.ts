@@ -228,7 +228,7 @@ export interface ToolOutputsSummary {
   readonly files: readonly StoredToolFile[];
 }
 
-/** Messages sent over the dedicated `MessagePort` returned by `DataGateway.openToolRun`. */
+/** The commands of a staged tool run (`DataGateway.toolOutput`), each answered with a `ToolOutputReply`. */
 export type ToolOutputCommand =
   | { readonly id: number; readonly op: 'stdout'; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'stderr'; readonly bytes: Uint8Array }
@@ -244,11 +244,13 @@ export type ToolOutputReply =
   | { readonly id: number; readonly ok: false; readonly error: { readonly name: string; readonly message: string } };
 
 export interface ToolRunStore {
+  /** Stages a tool run in session storage (`tmp/`), whose outputs `toolOutput` writes. */
+  openToolRun(runId: string): Promise<void>;
   /**
-   * Stages a tool run in session storage (`tmp/`) and returns a dedicated `MessagePort` that accepts
-   * `ToolOutputCommand` messages (with transferred buffers for zero-copy streaming).
+   * Runs a command of staged tool run `runId` (ToolStorageSink), after the run's earlier commands, and answers it; a run that
+   * is not staged answers with an error.
    */
-  openToolRun(runId: string): Promise<MessagePort>;
+  toolOutput(runId: string, command: ToolOutputCommand): Promise<ToolOutputReply>;
   /** Reads bytes `[start, end)` of a sealed output (`'stdout'`, `'stderr'`, or `'file:N'`) of a tool run. */
   readToolOutputRange(runId: string, key: string, start: number, end: number): Promise<Uint8Array>;
   /** Returns a disk/OPFS-backed `File` for a sealed tool output (for Download, "Use in BLASTN", or Mask). */

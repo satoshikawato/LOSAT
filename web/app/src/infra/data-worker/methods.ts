@@ -30,6 +30,7 @@ export const DATA_GATEWAY_METHODS = [
   'storageInfo',
   'checkStoredResults',
   'openToolRun',
+  'toolOutput',
   'readToolOutputRange',
   'getToolOutputFile',
   'inflateToSessionFile',

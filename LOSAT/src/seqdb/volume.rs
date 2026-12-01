@@ -1673,7 +1673,7 @@ impl Volume {
                 // again where they read them.
                 Err(super::OrdinalTagError::PastSigned32) if !reads_seqids => set,
                 Err(error) => {
-                    let named = (i64::from(volume_start) + i64::from(oid)) as u32;
+                    let named = i64::from(volume_start) + i64::from(oid);
                     return Err(error.error(&self.base, named));
                 }
             }

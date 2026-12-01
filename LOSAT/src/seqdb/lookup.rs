@@ -247,7 +247,8 @@ impl IdLookup<'_> {
                     let read = super::SeqLocation {
                         volume: at,
                         vol_oid: oid,
-                        id: (i64::from(self.db.volume_ranges[at].start()) + i64::from(oid)) as u32,
+                        // The note reads the volume and its local OID only (`utf8_string_path_at`).
+                        id: oid.wrapping_add_signed(self.db.volume_ranges[at].start()),
                     };
                     // A read that fails may have posted the warning before (the note's path is
                     // then that of the string before the failure, `utf8_string_path`).

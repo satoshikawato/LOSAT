@@ -1424,13 +1424,17 @@ impl VolumeRange {
             } else {
                 reached
             };
+            // Each partial sum of the counts is an `int` (`SeqDb::open_tree` refuses a database
+            // whose sums pass one), so `start` is one, `first` and `reached` are OIDs of
+            // `0..=i32::MAX`, and `first - start` (where the range holds an OID, `start <=
+            // first`) is a local OID of the volume.
+            let unsigned = |value: i64| u32::try_from(value).expect("an OID or a local OID");
             ranges.push(Self {
-                start: start as i32,
-                first: first as u32,
-                end: reached as u32,
-                // `start <= first` where the range holds an OID, and both are `int`s.
+                start: i32::try_from(start).expect("a partial sum of int counts"),
+                first: unsigned(first),
+                end: unsigned(reached),
                 skip: if reached > first {
-                    (first - start) as u32
+                    unsigned(first - start)
                 } else {
                     0
                 },
@@ -4261,7 +4265,7 @@ impl SeqDb {
         set: &mut DeflineSet,
     ) -> Result<bool, SeqDbError> {
         adjust_ordinal_tags(set, self.volume_ranges[volume].start())
-            .map_err(|error| error.error(self.volumes[volume].base(), oid))
+            .map_err(|error| error.error(self.volumes[volume].base(), i64::from(oid)))
     }
 
     /// The Blast-def-line `taxid` of each definition line of `ordinal`, 0 for none: read
@@ -4577,9 +4581,9 @@ pub(super) enum OrdinalTagError {
 }
 
 impl OrdinalTagError {
-    /// The reader's error for the sequence `oid` (its OID in the database, which the message
-    /// names) of the volume `path`.
-    pub(super) fn error(self, path: &Path, oid: u32) -> SeqDbError {
+    /// The reader's error for the sequence `oid` (its OID in the database, NCBI's `int` start
+    /// plus the volume's local OID, which the message names) of the volume `path`.
+    pub(super) fn error(self, path: &Path, oid: i64) -> SeqDbError {
         let message = match self {
             OrdinalTagError::StringTag => format!("BL_ORD_ID of sequence {oid} has a string tag"),
             OrdinalTagError::PastSigned32 => {

@@ -47,3 +47,33 @@ fn merged_bound_keeps_i32_values() {
         assert_eq!(merged_bound_i32(SubjectPos::from(value)), value);
     }
 }
+
+// The sizes of the types that hold a `SubjectPos` or another 64-bit position of a long subject,
+// the first check of their memory (DESIGN_LS 4.5): each against dev d43d28c439 (2026-12-01).
+// HspRecord 96 -> 104, SubjectRecord 48 -> 56, SamSequence 72 -> 80, XmlHsp 104 -> 112 (their
+// position fields from `i32`); XmlHit 96 and Segments 72 unchanged (XmlHit's length fills a
+// padding; Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
+// (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn widened_types_have_the_measured_sizes() {
+    use std::mem::size_of;
+    assert_eq!(size_of::<ChunkOrigin>(), 8);
+    assert_eq!(size_of::<crate::report::record::HspRecord<'_>>(), 104);
+    assert_eq!(size_of::<crate::report::record::SubjectRecord<'_>>(), 56);
+    assert_eq!(size_of::<crate::report::sam::SamSequence<'_>>(), 80);
+    assert_eq!(
+        size_of::<crate::report::blast_xml::records::XmlHit<'_>>(),
+        96
+    );
+    assert_eq!(
+        size_of::<crate::report::blast_xml::records::XmlHsp<'_>>(),
+        112
+    );
+    assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 72);
+    assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 152);
+    assert_eq!(
+        size_of::<crate::algorithm::common::database::XChecked>(),
+        32
+    );
+}

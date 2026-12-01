@@ -106,6 +106,23 @@ pub(crate) const fn ncbi_whole_bytes(start: u32, amb: u32) -> i32 {
     (amb as i32).wrapping_sub(start as i32).wrapping_sub(1)
 }
 
+/// The stored length in bases `length` of a nucleotide whose letters a reader holds, refused
+/// past NCBI's signed 32-bit `int` (`refusal` names the sequence with the message): the one owner
+/// of that limit (D4) and of its words. LOSAT's readers of the letters hold a position in 32 bits
+/// as NCBI's do (NCBI's own length wraps there, `ncbi_nucleotide_length`); every reader that
+/// keeps the limit calls this, and a reader that takes a longer sequence stops calling it.
+fn refuse_long_letters(
+    length: u64,
+    refusal: impl FnOnce(&str) -> SeqDbError,
+) -> Result<usize, SeqDbError> {
+    match i32::try_from(length) {
+        Ok(_) => Ok(length as usize),
+        Err(_) => Err(refusal(
+            "the sequence is longer than a signed 32-bit length",
+        )),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
 /// The length of a nucleotide of NCBI's `whole_bytes` (`ncbi_whole_bytes`) whose last byte holds
@@ -1350,10 +1367,8 @@ impl Volume {
             amb_error: None,
             checked_length: Some(length),
         };
-        if length > i32::MAX as u64 {
-            return Err(ambiguity.format(0, "the sequence is longer than a signed 32-bit length"));
-        }
-        Ok((length as usize, ambiguity))
+        let length = refuse_long_letters(length, |message| ambiguity.format(0, message))?;
+        Ok((length, ambiguity))
     }
 
     /// The numbers of residues of the proteins `first..end`
@@ -2013,8 +2028,8 @@ impl Volume {
         let length = self
             .nucleotide_sequence_or_null_i64(oid, named)?
             .unwrap_or(-1);
-        if length > i64::from(i32::MAX) {
-            return Err(self.x_longer_than_int(named));
+        if let Ok(stored) = u64::try_from(length) {
+            refuse_long_letters(stored, |message| self.x_sequence_format(named, message))?;
         }
         Ok(length)
     }
@@ -2082,14 +2097,12 @@ impl Volume {
         ))
     }
 
-    /// The refusal of a nucleotide (`named`: its OID in the database) whose length passes NCBI's
-    /// signed 32-bit `int`, which LOSAT's readers of a nucleotide's letters hold (as NCBI's do).
-    fn x_longer_than_int(&self, named: u32) -> SeqDbError {
+    /// The format error `message` of sequence `named` (its OID in the database) of this volume's
+    /// sequence file (`refuse_long_letters`).
+    fn x_sequence_format(&self, named: u32, message: &str) -> SeqDbError {
         SeqDbError::Format {
             path: with_extension(&self.base, self.index.seqtype, "sq"),
-            message: format!(
-                "sequence {named}: the sequence is longer than a signed 32-bit length"
-            ),
+            message: format!("sequence {named}: {message}"),
         }
     }
 
@@ -2110,11 +2123,9 @@ impl Volume {
             });
         }
         let last = file.with_range(amb_start - 1, amb_start, |last| last[0])?;
-        let length = packed_length(start, amb_start, last);
-        if length > i32::MAX as u64 {
-            return Err(self.x_longer_than_int(named));
-        }
-        Ok(length as usize)
+        refuse_long_letters(packed_length(start, amb_start, last), |message| {
+            self.x_sequence_format(named, message)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647
@@ -3419,11 +3430,8 @@ impl SequenceBlock {
     /// `nucleotide_packed(i)` and `nucleotide_len(i)`, from one read of the block's offsets.
     pub fn nucleotide_packed_len(&self, i: usize) -> Result<(&[u8], usize), SeqDbError> {
         let packed = self.nucleotide_packed(i);
-        let length = stored_bases(packed);
-        if length > i32::MAX as u64 {
-            return Err(self.format(i, "the sequence is longer than a signed 32-bit length"));
-        }
-        Ok((packed, length as usize))
+        let length = refuse_long_letters(stored_bases(packed), |message| self.format(i, message))?;
+        Ok((packed, length))
     }
 
     /// The stored length in bases of nucleotide `i` (its whole bytes and the count of its last

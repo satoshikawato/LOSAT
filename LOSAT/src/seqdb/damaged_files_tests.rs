@@ -1221,3 +1221,162 @@ fn an_index_whose_last_offset_alone_lies_past_its_page_reads_what_ncbi_reads() {
         }
     }
 }
+
+/// A copy of the volume `stem` of `seqtype` in a new directory whose index file has the first
+/// entry of each of the offset arrays `zeroed` (1: the sequence offsets, 2: the ambiguity
+/// offsets) set to 0, where the volume as built has 1 (the sentinel byte that starts its
+/// sequence file); the directory and the volume's count of sequences. The offset arrays (the
+/// header offsets first) end the index file.
+fn index_with_first_offsets_0(stem: &str, seqtype: SeqType, zeroed: &[usize]) -> (TempDir, u32) {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    let (ext, arrays) = match seqtype {
+        SeqType::Protein => ("pin", 2),
+        SeqType::Nucleotide => ("nin", 3),
+    };
+    let count = Volume::open_as(&fixture_dir().join(stem), seqtype, XDbIdxRead::Off)
+        .unwrap()
+        .num_oids();
+    let dir = TempDir::unique("damaged-start0");
+    copy_fixtures(&dir, &fixture_dir(), &[stem]);
+    let index = dir.join(format!("{stem}.{ext}"));
+    let mut bytes = std::fs::read(&index).unwrap();
+    let entries = 4 * (count as usize + 1);
+    let arrays_at = bytes.len() - arrays * entries;
+    assert_eq!(bytes[arrays_at..arrays_at + 4], [0; 4], "{stem}");
+    for &array in zeroed {
+        let at = arrays_at + array * entries;
+        assert_eq!(bytes[at..at + 4], 1u32.to_be_bytes(), "{stem} {array}");
+        bytes[at..at + 4].copy_from_slice(&[0; 4]);
+    }
+    std::fs::write(&index, bytes).unwrap();
+    (dir, count)
+}
+
+/// A protein whose sequence starts at offset 0 of the sequence file (line RG item T8p): NCBI's
+/// `x_GetSequence` points at the file's first byte, so a reader that copies the residues
+/// (`GetBioseq`, `GetSequenceAsString`, blastdbcheck, makeblastdb's `-input_type blastdb`,
+/// segmasker) reads that byte, the sentinel NUL, as a first residue (NCBIstdaa 0, a gap) and the
+/// residues as built after it (NCBI BLAST+ 2.17.0: `blastdbcmd -entry` prints `-MKTAY...`,
+/// blastdbcheck passes, 3 runs each). A search reads the byte before it, outside the mapping,
+/// where its left extension reaches the first residue (`SIGSEGV`), and LOSAT's searches refuse
+/// the protein. Versions 4 and 5, with the arrays held and read.
+#[test]
+fn a_protein_at_offset_0_reads_from_the_first_byte_and_the_searches_refuse_it() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for stem in ["prot_v4", "prot_v5"] {
+        let (dir, count) = index_with_first_offsets_0(stem, SeqType::Protein, &[1]);
+        let fixtures = SearchPath::new(&fixture_dir(), None, None);
+        let intact = SeqDb::open_in(stem.as_bytes(), SeqType::Protein, &fixtures).unwrap();
+        let path = SearchPath::new(&dir, None, None);
+        let db = SeqDb::open_in(stem.as_bytes(), SeqType::Protein, &path).unwrap();
+        let mut first = vec![0u8];
+        first.extend(intact.read_sequence(0).unwrap().protein(0));
+        let built = |oid: u32| intact.read_sequence(oid).unwrap().protein(0).to_vec();
+        assert_eq!(db.read_sequence(0).unwrap().protein(0), first, "{stem}");
+        for oid in 1..count {
+            assert_eq!(
+                db.read_sequence(oid).unwrap().protein(0),
+                built(oid),
+                "{stem} {oid}"
+            );
+        }
+        let range = db.x_block_range(0, count).unwrap();
+        let block = db.read_block(range).unwrap();
+        assert_eq!(block.protein(0), first, "{stem}");
+        for oid in 1..count {
+            assert_eq!(block.protein(oid as usize), built(oid), "{stem} {oid}");
+        }
+        let at = db.locate_oid(0).unwrap();
+        assert_eq!(
+            db.protein_sequence_len_at(at).unwrap(),
+            first.len() as i32,
+            "{stem}"
+        );
+        assert_eq!(
+            db.read_protein_slice_at(at, 0, 3).unwrap(),
+            first[..3],
+            "{stem}"
+        );
+        let refusal = "sequence 0: start offset 0 causes NCBI to read before the start of the \
+                       sequence file mapping";
+        for search in [
+            db.read_protein_search_block(range),
+            db.read_protein_search_sequence(0),
+        ] {
+            let error = search.unwrap_err();
+            assert!(
+                matches!(error, SeqDbError::NcbiCrashes { .. })
+                    && error.to_string().contains(refusal),
+                "{stem}: {error}"
+            );
+        }
+        for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+            let volume = Volume::open_as(&dir.join(stem), SeqType::Protein, mode).unwrap();
+            let block = volume.read_block(0, count, 0, 0).unwrap();
+            assert_eq!(block.protein(0), first, "{stem} {mode:?}");
+            assert!(
+                matches!(
+                    volume.read_protein_search_block(0, count, 0, 0),
+                    Err(SeqDbError::NcbiCrashes { .. })
+                ),
+                "{stem} {mode:?}"
+            );
+        }
+    }
+}
+
+/// A nucleotide whose sequence and ambiguity data both start at offset 0 of the sequence file
+/// (line RG item T8p): NCBI reads the byte before the ambiguity data, which lies before the
+/// mapping (NCBI BLAST+ 2.17.0: `SIGSEGV` in the searches and blastdbcheck, an empty entry in
+/// `blastdbcmd -entry`, from the memory there), and every reader of LOSAT's refuses it; the other
+/// sequence reads as built. With the sequence offset alone at 0 (the ambiguity data where built),
+/// the sequence takes in the file's first byte as NCBI's does. Versions 4 and 5.
+#[test]
+fn a_nucleotide_at_offset_0_with_its_ambiguity_data_there_is_refused() {
+    for stem in ["nucl_v4", "nucl_v5"] {
+        let fixtures = SearchPath::new(&fixture_dir(), None, None);
+        let intact = SeqDb::open_in(stem.as_bytes(), SeqType::Nucleotide, &fixtures).unwrap();
+        let (dir, count) = index_with_first_offsets_0(stem, SeqType::Nucleotide, &[1, 2]);
+        let path = SearchPath::new(&dir, None, None);
+        let db = SeqDb::open_in(stem.as_bytes(), SeqType::Nucleotide, &path).unwrap();
+        let refusal = "sequence 0: ambiguity offset 0 causes NCBI to read before the start of \
+                       the sequence file mapping";
+        for (reader, result) in [
+            ("search", db.read_nucleotide_search_sequence(0).map(drop)),
+            ("length", db.nucleotide_length_i64(0).map(drop)),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, SeqDbError::NcbiCrashes { .. })
+                    && error.to_string().contains(refusal),
+                "{stem} {reader}: {error}"
+            );
+        }
+        assert!(db.read_sequence(0).is_err(), "{stem}");
+        for oid in 1..count {
+            assert_eq!(
+                db.read_sequence(oid).unwrap().nucleotide_iupac(0).unwrap(),
+                intact
+                    .read_sequence(oid)
+                    .unwrap()
+                    .nucleotide_iupac(0)
+                    .unwrap(),
+                "{stem} {oid}"
+            );
+        }
+        let (dir, _) = index_with_first_offsets_0(stem, SeqType::Nucleotide, &[1]);
+        let path = SearchPath::new(&dir, None, None);
+        let db = SeqDb::open_in(stem.as_bytes(), SeqType::Nucleotide, &path).unwrap();
+        let (got, want) = (
+            db.read_nucleotide_search_sequence(0).unwrap(),
+            intact.read_nucleotide_search_sequence(0).unwrap(),
+        );
+        assert_eq!(
+            got.nucleotide_packed(0)[1..],
+            *want.nucleotide_packed(0),
+            "{stem}"
+        );
+    }
+}

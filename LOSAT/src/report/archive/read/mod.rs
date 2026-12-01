@@ -81,6 +81,15 @@ pub(crate) enum Stop {
     /// alignments (`CCoreException::eNullPtr`, whose report prints its stack's addresses, exit
     /// status 255: NCBI 2.17.0, line RG item F3, agent C8, 2026-11-24).
     NullElement,
+    /// A position of 2^32 or more (a Dense-seg's start of 2^31 or more, or below -2^31) outside
+    /// the subject rows of the results' Seq-aligns: a query's position (of a query location, a
+    /// query mask or the query row of a Seq-align) or any other. NCBI's reader throws its
+    /// overflow exception at any position its `TSeqPos` (`TSignedSeqPos` in a Dense-seg) does
+    /// not hold, before it posts the object's messages; LOSAT's reads such a position only in a
+    /// subject row, where its search programs write a subject of 2^31 letters or more
+    /// (`Storage::Position`, `Storage::UnsignedPosition`), and refuses the object here
+    /// (`Archive::from_value`), so that no reader of a query position meets one.
+    PositionOverflow,
 }
 
 /// The severity of a stored message (`EDiagSev`, the `code` of a `Blast4-error`).
@@ -182,8 +191,9 @@ fn next_from<I: Input>(
     }
     let (value, posts) = objects.read_object(named::BLAST4_ARCHIVE);
     let null_element = objects.null_element_read();
+    let wide_positions = objects.wide_positions_read();
     Some((
-        value.map(|value| Archive::from_value(value, null_element)),
+        value.map(|value| Archive::from_value(value, null_element, wide_positions)),
         posts,
     ))
 }
@@ -196,10 +206,25 @@ impl Archive {
     /// (`Stop::NullElement`): the messages before any is posted, the search after the checks of
     /// its body and `ident`, the results after the request. The messages and the results are
     /// walked for such an element only when the reader kept one in the object (`null_element`,
-    /// `ObjectStream::null_element_read`).
+    /// `ObjectStream::null_element_read`). An object with a position that NCBI's storage does not
+    /// hold outside the subject rows of its Seq-aligns is refused before its messages
+    /// (`Stop::PositionOverflow`): of the `wide_positions` that the reader read
+    /// (`ObjectStream::wide_positions_read`), each must be a subject row's
+    /// (`subject_positions_past_ncbi`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
-    pub(crate) fn from_value(mut value: Value, null_element: bool) -> Archive {
+    pub(crate) fn from_value(mut value: Value, null_element: bool, wide_positions: u64) -> Archive {
         use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
+        if wide_positions != 0 {
+            let results = value
+                .member(RESULTS.index())
+                .map(|results| V::new(RESULTS.ty, results));
+            if results.map_or(0, subject_positions_past_ncbi) != wide_positions {
+                return Archive {
+                    messages: Vec::new(),
+                    search: Err(Stop::PositionOverflow),
+                };
+            }
+        }
         let messages = value
             .member(MESSAGES.index())
             .map(|list| V::new(MESSAGES.ty, list));
@@ -227,6 +252,70 @@ impl Archive {
         });
         Archive { messages, search }
     }
+}
+
+/// How many positions of the subject rows (each row but the first, the query's) of the Seq-aligns
+/// of `results` (`alignments`, and the Seq-aligns of a `disc` at any depth) NCBI's storage does
+/// not hold: a Dense-seg's starts past `Int4`, a Dense-diag's starts and a Std-seg's Seq-interval
+/// `from` and `to` past `Uint4` (`Storage::Position`, `Storage::UnsignedPosition`). The positions
+/// that LOSAT's search programs write past them, for a subject of 2^31 letters or more; a Dense-seg
+/// start below `Int4` is none of them. Elements stated as `NULL` are passed over (refused after,
+/// `Stop::NullElement`).
+fn subject_positions_past_ncbi(results: V<'_>) -> u64 {
+    use member::{dense_diag, dense_seg, seq_align, seq_interval, std_seg};
+    let past_uint4 = |position: i64| u32::try_from(position).is_err();
+    let mut count = 0u64;
+    let mut todo: Vec<V<'_>> = results
+        .get(member::blast4_get_search_results_reply::ALIGNMENTS)
+        .map(|set| set.items().collect())
+        .unwrap_or_default();
+    while let Some(align) = todo.pop() {
+        let Some(segs) = align.get(seq_align::SEGS) else {
+            continue;
+        };
+        match segs.choice() {
+            ("denseg", seg) => {
+                // The starts of segment `s` are `starts[s * dim + row]` (`dim` DEFAULT 2).
+                let dim = seg.get(dense_seg::DIM).map_or(2, V::int);
+                let (Ok(dim @ 1..), Some(starts)) = (usize::try_from(dim), seg.get(dense_seg::STARTS))
+                else {
+                    continue;
+                };
+                count += starts
+                    .ints()
+                    .enumerate()
+                    .filter(|&(at, start)| at % dim != 0 && start > i64::from(i32::MAX))
+                    .count() as u64;
+            }
+            ("dendiag", diags) => {
+                for diag in diags.items().filter(|diag| !diag.is_null()) {
+                    if let Some(starts) = diag.get(dense_diag::STARTS) {
+                        count += starts.ints().skip(1).filter(|&s| past_uint4(s)).count() as u64;
+                    }
+                }
+            }
+            ("std", segs) => {
+                for seg in segs.items().filter(|seg| !seg.is_null()) {
+                    let Some(locs) = seg.get(std_seg::LOC) else {
+                        continue;
+                    };
+                    for loc in locs.items().skip(1).filter(|loc| !loc.is_null()) {
+                        if let ("int", int) = loc.choice() {
+                            let [from, to] = int.pick([seq_interval::FROM, seq_interval::TO]);
+                            count += [from, to]
+                                .into_iter()
+                                .flatten()
+                                .filter(|position| past_uint4(position.int()))
+                                .count() as u64;
+                        }
+                    }
+                }
+            }
+            ("disc", set) => todo.extend(set.items().filter(|align| !align.is_null())),
+            _ => {}
+        }
+    }
+    count
 }
 
 /// The stored messages as `LoadFromArchive` posts them: each with a `message`, its `code` taken

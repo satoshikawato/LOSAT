@@ -505,6 +505,14 @@ impl<I: Input> ObjectStream<I> {
         self.reader.null_element
     }
 
+    /// How many positions of the last object read (`read_object`) NCBI's storage does not hold:
+    /// a BLAST archive's positions read past `Int4` (`Storage::Position`) or `Uint4`
+    /// (`Storage::UnsignedPosition`), where NCBI's reader throws its overflow exception. When 0,
+    /// a caller need not walk the object for them.
+    pub(crate) fn wide_positions_read(&self) -> u64 {
+        self.reader.wide_positions
+    }
+
     /// The primitives of the stream after the objects read (`stream`: the text after them goes
     /// back to the caller).
     pub(crate) fn into_input(self) -> I {
@@ -603,6 +611,11 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// element stated as `NULL`, `next_element`): when not, no part of it holds one
     /// (`view::V::holds_null_element` is false for each, `ObjectStream::null_element_read`).
     null_element: bool,
+    /// The positions of the object being read that NCBI's storage does not hold (a BLAST
+    /// archive's `Storage::Position` outside `Int4`, `Storage::UnsignedPosition` past `Uint4`,
+    /// where NCBI's reader throws its overflow exception): what the archive reader checks
+    /// against the subject rows of its Seq-aligns (`ObjectStream::wide_positions_read`).
+    wide_positions: u64,
     /// Whether the warning of a UTF8String tag was posted (`Utf8TagOnce`; one stream is all a
     /// run of LOSAT reads with it).
     utf8_once: Utf8TagOnce,
@@ -742,6 +755,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             outer: None,
             open: Vec::new(),
             null_element: false,
+            wide_positions: 0,
             utf8_once: Utf8TagOnce::default(),
             names,
             root: NO_TYPE,
@@ -756,6 +770,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.frames.clear();
         self.open.clear();
         self.null_element = false;
+        self.wide_positions = 0;
         self.root = NO_TYPE;
     }
 
@@ -1676,11 +1691,17 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     pub(super) fn read_integer(&mut self, storage: Storage) -> R<i64> {
         let value = match storage {
             Storage::Int4 => i64::from(self.inp.read_i32()?),
-            Storage::Position if self.root == named::BLAST4_ARCHIVE => self.inp.read_i64()?,
+            Storage::Position if self.root == named::BLAST4_ARCHIVE => {
+                let value = self.inp.read_i64()?;
+                self.wide_positions += u64::from(i32::try_from(value).is_err());
+                value
+            }
             Storage::Position => i64::from(self.inp.read_i32()?),
             Storage::Uint4 => i64::from(self.inp.read_u32()?),
             Storage::UnsignedPosition if self.root == named::BLAST4_ARCHIVE => {
-                self.inp.read_unsigned_position()?
+                let value = self.inp.read_unsigned_position()?;
+                self.wide_positions += u64::from(u32::try_from(value).is_err());
+                value
             }
             Storage::UnsignedPosition => i64::from(self.inp.read_u32()?),
             Storage::Int8 => self.inp.read_i64()?,

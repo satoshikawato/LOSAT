@@ -1310,7 +1310,8 @@ fn the_stored_messages_are_read_by_their_code() {
         }]
     );
 
-    // (`true`: the archive's NULL elements are looked for, as when the reader kept one.)
+    // (`true`: the archive's NULL elements are looked for, as when the reader kept one; no
+    // position past NCBI's storage was read.)
     let archive = |body: &str, messages: &str| {
         Archive::from_value(
             value(
@@ -1320,6 +1321,7 @@ fn the_stored_messages_are_read_by_their_code() {
                 ),
             ),
             true,
+            0,
         )
     };
     let error = "get-request-info { request-id \"Error\" }";
@@ -1583,7 +1585,22 @@ fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
         named::BLAST4_ARCHIVE,
         Names::BLAST_ARCHIVE,
     );
-    assert!(again.0.as_ref() == Ok(&first), "{label}: binary read back");
+    let again = again.0.unwrap_or_else(|error| panic!("{label}: binary read back: {error:?}"));
+    if again != first {
+        // The first line where the value read back differs, written as text.
+        let text = |value: &Value| {
+            let mut out = Vec::new();
+            let mut enc = AsnTextEncoder::new(&mut out);
+            write_document(&mut enc, named::BLAST4_ARCHIVE, value);
+            String::from_utf8(out).expect("text")
+        };
+        let (first, again) = (text(&first), text(&again));
+        let at = first.lines().zip(again.lines()).position(|(a, b)| a != b);
+        panic!(
+            "{label}: binary read back differs at line {at:?}: {:?}",
+            at.map(|at| (first.lines().nth(at), again.lines().nth(at)))
+        );
+    }
     read
 }
 
@@ -1694,4 +1711,66 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
     assert!(read((1 << 32) - 1).is_ok());
     let overflow = format!("{:?}", read(1 << 32).expect_err("a Uint4 overflow"));
     assert!(overflow.contains("overflow"), "{overflow}");
+}
+
+/// A position past NCBI's storage outside the subject rows of the Seq-aligns (a query row's
+/// Dense-seg start of 2^31 or more, a query row's Std-seg interval or a query mask's interval
+/// of 2^32 or more, a subject row's Dense-seg start below -2^31): the archive reader refuses the
+/// object before its messages (`Stop::PositionOverflow`), where NCBI's reader throws its
+/// overflow exception. NCBI's largest positions there read, and so does a subject row's past
+/// them beside them.
+#[test]
+fn a_position_past_ncbi_outside_a_subject_row_is_refused() {
+    let read = |edited: &str, label: &str| {
+        let (read, error) = archives(edited.as_bytes());
+        assert_eq!(error, None, "{label}");
+        read.into_iter().next().expect("an archive")
+    };
+    let refused = |edited: &str, label: &str| {
+        let archive = read(edited, label);
+        assert!(archive.messages.is_empty(), "{label}");
+        assert!(
+            matches!(archive.search, Err(Stop::PositionOverflow)),
+            "{label}: {:?}",
+            archive.search.as_ref().err()
+        );
+    };
+    let taken = |edited: &str, label: &str| {
+        let archive = read(edited, label);
+        assert!(archive.search.is_ok(), "{label}: {:?}", archive.search.err());
+    };
+    // A Dense-seg's starts (`Storage::Position`): the query row (each first of `dim` 2).
+    let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    let starts = |query: i64, subject: i64| {
+        format!("starts {{\n            {query},\n            {subject}\n          }}")
+    };
+    assert!(text.contains(&starts(0, 50)));
+    let denseg = |query: i64, subject: i64| text.replacen(&starts(0, 50), &starts(query, subject), 1);
+    taken(&denseg(i64::from(i32::MAX), 50), "query 2^31 - 1");
+    taken(&denseg(0, 1 << 31), "subject 2^31");
+    taken(&denseg(i64::from(i32::MAX), (1 << 33) + 5), "query 2^31 - 1, subject 2^33 + 5");
+    refused(&denseg(1 << 31, 50), "query 2^31");
+    refused(&denseg((1 << 33) + 5, 50), "query 2^33 + 5");
+    refused(&denseg(1 << 31, 1 << 31), "query and subject 2^31");
+    refused(&denseg(0, -(1 << 31) - 1), "subject below -2^31");
+    // A Std-seg's query interval (`Storage::UnsignedPosition`, row 0 of its locations).
+    let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let interval = |from: i64| {
+        format!(
+            "from {from},\n                to {},\n                strand minus",
+            from + 47
+        )
+    };
+    assert!(text.contains(&interval(79)));
+    let std = |from: i64| text.replacen(&interval(79), &interval(from), 1);
+    taken(&std((1 << 32) - 48), "query interval to 2^32 - 1");
+    refused(&std((1 << 32) - 47), "query interval to 2^32");
+    refused(&std(1 << 32), "query interval from 2^32");
+    // A query mask's interval (a `packed-int` of the results' masks).
+    let text = String::from_utf8(fixture("blastn_lcase.asn")).expect("a text fixture");
+    let mask = |to: i64| format!("from 588,\n              to {to},");
+    assert!(text.contains(&mask(596)));
+    let masked = |to: i64| text.replacen(&mask(596), &mask(to), 1);
+    taken(&masked((1 << 32) - 1), "mask to 2^32 - 1");
+    refused(&masked(1 << 32), "mask to 2^32");
 }

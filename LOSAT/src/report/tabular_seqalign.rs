@@ -734,8 +734,9 @@ pub(crate) fn subject_scores(
 }
 
 /// `GetSeqRange` of the query's row (0) of `align` in NCBI's `TSeqPos`: the low 32 bits of
-/// `row_range`'s 64-bit positions, NCBI's own below 2^32 (`denseg_range`). Positions of 2^32 or
-/// more are a long subject's; LOSAT writes no query of 2^32 letters.
+/// `row_range`'s 64-bit positions, NCBI's own (`denseg_range`). The archive reader refuses a
+/// query row's start of 2^32 or more (`report::archive::read::Stop::PositionOverflow`); a range
+/// that ends past 2^32 - 1 wraps as NCBI's.
 fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
     let (from, to) = align.row_range(0)?;
     Ok((from as u32, to as u32))

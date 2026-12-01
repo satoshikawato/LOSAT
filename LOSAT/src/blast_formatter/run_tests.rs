@@ -201,6 +201,25 @@ fn an_archive_that_opens_is_formatted() {
     );
 }
 
+/// An archive with a query position that NCBI's storage does not hold (a Dense-seg's query start
+/// of 2^31, past `Int4`; NCBI's reader throws its overflow exception there) is refused before
+/// anything is written (`Refusal::PositionOverflow`).
+#[test]
+fn a_query_position_past_ncbi_s_storage_is_refused() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/blastn_multi.asn"
+    ))
+    .expect("the fixture");
+    let starts =
+        |query: i64| format!("starts {{\n            {query},\n            50\n          }}");
+    assert!(text.contains(&starts(0)));
+    let edited = text.replacen(&starts(0), &starts(1 << 31), 1);
+    let (status, out, err) = run_words(&["-archive", "-", "-outfmt", "6"], edited.as_bytes());
+    assert_eq!((status, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains(&Refusal::PositionOverflow.reason()), "{err}");
+}
+
 // `CATCH_ALL`'s posts go where the diagnostics go: the `-logfile` file.
 #[test]
 fn the_run_s_errors_go_to_the_logfile() {

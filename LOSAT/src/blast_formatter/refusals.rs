@@ -50,6 +50,12 @@ pub(crate) enum Refusal {
     Undecided(&'static str),
     /// A form of a BLAST archive that LOSAT's reader does not read (its text).
     UnreadArchive(String),
+    /// A BLAST archive with a position of 2^32 or more (2^31 or more in a Dense-seg's starts)
+    /// outside the subject rows of its Seq-aligns, such as a query's position, at which NCBI's
+    /// archive reader throws its overflow exception (`report::archive::read::Stop::
+    /// PositionOverflow`): LOSAT reads such a position only in a subject row, where its search
+    /// programs write a subject of 2^31 letters or more.
+    PositionOverflow,
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
     FatalMessage,
     /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 4, 8, 9, 12):
@@ -118,6 +124,12 @@ impl Refusal {
                  {} ({text})",
                 super::PROGRAM
             ),
+            Refusal::PositionOverflow => format!(
+                "a BLAST archive with a position of 2^32 or more (2^31 or more in a Dense-seg) \
+                 outside the subject rows of its alignments, such as a query position, at which \
+                 NCBI BLAST+ stops reading the archive, is not supported by LOSAT's {}",
+                super::PROGRAM
+            ),
             Refusal::FatalMessage => format!(
                 "a BLAST archive with a stored message of severity Fatal, on which NCBI BLAST+ \
                  stops with exit status 255 and a stack trace of its own binary, is not supported \
@@ -179,6 +191,7 @@ impl Refusal {
             Refusal::Database(_) => "cannot be opened".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
+            Refusal::PositionOverflow => "outside the subject rows".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
             Refusal::Prefetch => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
             Refusal::Program(_) => "mapper".to_string(),
@@ -229,6 +242,7 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::Database(String::new()),
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),
+        Refusal::PositionOverflow,
         Refusal::FatalMessage,
         Refusal::Prefetch,
         Refusal::Program("mapr2g"),

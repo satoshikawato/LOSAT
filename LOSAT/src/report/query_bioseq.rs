@@ -76,7 +76,7 @@ pub struct FoundShown {
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: HashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
-    /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`); those whose
+    /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
     /// ([`FoundShown::note_generated`]).
     generated: HashSet<(usize, u32)>,
@@ -174,7 +174,7 @@ impl FoundShown {
     }
 
     /// Notes that the scope of the run's searched query `query` finds a query for the database
-    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`),
+    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::found`, `check`),
     /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
     /// (`GeneratedQueries::found_record`), a protein query where `protein`.
     pub fn note_generated(
@@ -1102,7 +1102,7 @@ pub(crate) fn compare_found_letters(
 /// The query record of `records` (a batch's input records, read without `-parse_deflines`) that
 /// NCBI's scope finds by the Seq-align id of the reported sequence `subject`: the record whose
 /// local id (`Query_N`) is that local string id, as the scope compares local ids, without case
-/// (`query_batch::GeneratedQueries::finds`).
+/// (`query_batch::GeneratedQueries::found`).
 pub(crate) fn found_record<'r>(
     subject: &ParsedSubject,
     records: &'r [crate::record::FastaRecord],
@@ -1212,14 +1212,17 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
 /// `subject` (`oid` its OID, `ordinal` its ordinal id) of the run's searched query `query`, against
 /// the queries that NCBI's scope holds for the query's batch (`queries`):
-/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query`, unless
+/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (its
+///   refusal `found_query_refusal` of the scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
 ///   `seen` ([`FoundShown::note`]) and the reports take its Bioseq for the sequence. LOSAT
 ///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
 ///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
 ///   nothing of a sequence that its scope finds as a query), where the id matches a query
-///   weakly, and where the holder is not one searched query of the scope that the caller has,
+///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
+///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
+///   of the scope that the caller has,
 ///   or LOSAT does not write its tabular ids ([`NotNoted`]).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's
@@ -1311,10 +1314,13 @@ pub(crate) fn check(
             };
         }
     };
-    let scope = scopes.of_query(query);
     let keys = subject.reported_keys();
+    // One lookup of the scope per reported sequence: the note and the refusal read the same find
+    // (`common::database::found_query_refusal`).
+    let Some(found) = scopes.of_query(query).found(keys) else {
+        return Ok(());
+    };
     if run.shows
-        && scope.found(keys).is_some()
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
             .note(
@@ -1330,11 +1336,16 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+    Err(crate::algorithm::common::database::found_query_refusal(
+        subject,
+        oid(),
+        found,
+        program,
+    ))
 }
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
-/// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::finds`), noted in
+/// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::found`), noted in
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
 /// does ([`FoundShown::note_generated`]: the scope answers the id with that query, never with
 /// another sequence's Bioseq, `common::database::ShownHolders::shown`): the first step of `check`,
@@ -1346,16 +1357,16 @@ pub(crate) fn note_generated_find(
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
-    let found = generated.finds(subject);
-    if found {
-        let record = generated.found_record(subject);
-        seen.note_generated(
-            (query, ordinal),
-            record.map(|(record, _)| record),
-            record.is_some_and(|(_, protein)| protein),
-        );
-    }
-    found
+    let Some(found) = generated.found(subject) else {
+        return false;
+    };
+    let record = generated.found_record(found);
+    seen.note_generated(
+        (query, ordinal),
+        record.map(|(record, _)| record),
+        record.is_some_and(|(_, protein)| protein),
+    );
+    true
 }
 
 /// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT

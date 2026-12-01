@@ -792,14 +792,14 @@ impl<'a> GeneratedQueries<'a> {
         }
     }
 
-    /// The record of the query that the scope finds for `subject` (`finds`) and whether it is a
+    /// The record of the query that the scope finds as `found` (`found`) and whether it is a
     /// protein, where the caller gave the records (`with_records`).
     pub(crate) fn found_record(
         &self,
-        subject: &crate::report::db_subject::ParsedSubject,
+        found: crate::seqid::relation::Found,
     ) -> Option<(crate::report::query_bioseq::QueryRecordRef<'a>, bool)> {
         let (records, protein) = self.records?;
-        match self.scope().found(subject.reported_keys())? {
+        match found {
             crate::seqid::relation::Found::Query { item, .. } => Some((records(item)?, protein)),
             _ => None,
         }
@@ -812,14 +812,20 @@ impl<'a> GeneratedQueries<'a> {
             .get_or_init(|| Box::new((self.make)().with_later(self.later.clone())))
     }
 
-    /// Whether the scope finds a query for the reported database sequence `subject` by its
-    /// Seq-align id (`QueryIndex::found`; a generated id is local, and a local id has no weak
-    /// keys).
-    pub(crate) fn finds(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
-        subject.alignment_id_is_local() && self.scope().found(subject.reported_keys()).is_some()
+    /// The query or queries that the scope finds for the reported database sequence `subject` by
+    /// its Seq-align id (`QueryIndex::found`; a generated id is local, and a local id has no weak
+    /// keys): the one lookup of the scope for it (`found_record` reads the answer).
+    pub(crate) fn found(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> Option<crate::seqid::relation::Found> {
+        if !subject.alignment_id_is_local() {
+            return None;
+        }
+        self.scope().found(subject.reported_keys())
     }
 
-    /// Whether the query that the scope finds for `subject` (`finds`) has the Seq-align id's local
+    /// Whether the query that the scope finds for `subject` (`found`) has the Seq-align id's local
     /// string byte for byte (`QueryIndex::spells`; a later batch's query of outfmt 5 is
     /// `Query_N`): the reports that show the found query's id show the sequence's own there.
     pub(crate) fn spells(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {

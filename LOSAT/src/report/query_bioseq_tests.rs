@@ -782,14 +782,14 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_1", "Query_2"]);
     let batch = GeneratedQueries::new(&make, None);
-    assert!(batch.finds(&subject("lcl|Query_2")));
-    assert!(batch.finds(&subject("lcl|query_1")));
-    assert!(!batch.finds(&subject("lcl|Query_3")));
-    assert!(!batch.finds(&subject("gi|5|ref|NP_1.1|")));
+    assert!(batch.found(&subject("lcl|Query_2")).is_some());
+    assert!(batch.found(&subject("lcl|query_1")).is_some());
+    assert!(batch.found(&subject("lcl|Query_3")).is_none());
+    assert!(batch.found(&subject("gi|5|ref|NP_1.1|")).is_none());
     // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
     let kept = GeneratedQueries::new(&make, Some(3..5));
-    assert!(kept.finds(&subject("lcl|Query_4")));
-    assert!(!kept.finds(&subject("lcl|Query_5")));
+    assert!(kept.found(&subject("lcl|Query_4")).is_some());
+    assert!(kept.found(&subject("lcl|Query_5")).is_none());
     // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
     // sequence `lcl|query_1`.
     assert!(batch.spells(&subject("lcl|Query_2")));

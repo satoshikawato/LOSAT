@@ -3804,9 +3804,21 @@ pub(crate) fn refuse_id_of_a_query(
     queries: &crate::seqid::relation::QueryIndex,
     program: &str,
 ) -> Result<()> {
-    let Some(found) = queries.found(subject.reported_keys()) else {
-        return Ok(());
-    };
+    match queries.found(subject.reported_keys()) {
+        Some(found) => Err(found_query_refusal(subject, oid(), found, program)),
+        None => Ok(()),
+    }
+}
+
+/// `refuse_id_of_a_query`'s refusal of `subject` (OID `oid`), whose Seq-align id the scope of its
+/// query batch finds as `found` (`QueryIndex::found`), for a caller that already holds that find
+/// (`report::query_bioseq::check`: one lookup per reported sequence).
+pub(crate) fn found_query_refusal(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    program: &str,
+) -> anyhow::Error {
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
@@ -3821,17 +3833,17 @@ pub(crate) fn refuse_id_of_a_query(
         } else {
             "the query for it"
         };
-        return Err(parsed_refusal(
-            oid(),
+        return parsed_refusal(
+            oid,
             &format!(
                 "has the Seq-id of {query} in the query batch that reports it (in any with \
                  outfmt 5; NCBI BLAST+ shows {shows})"
             ),
             program,
-        ));
+        );
     }
-    Err(parsed_refusal(
-        oid(),
+    parsed_refusal(
+        oid,
         &format!(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
              of {query} in the \
@@ -3841,7 +3853,7 @@ pub(crate) fn refuse_id_of_a_query(
             String::from_utf8_lossy(&subject.alignment_fasta())
         ),
         program,
-    ))
+    )
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query

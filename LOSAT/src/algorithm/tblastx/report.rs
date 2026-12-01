@@ -152,7 +152,10 @@ impl DisplayCode {
         }
     }
 
-    /// `display_residue` with this code.
+    /// `display_residue` with this code. Inlined, with `codon_at`, into the rows' loops as it was
+    /// before `found_rows_into` shared `codon_at`: a call per residue cost the identity counts of
+    /// a TBLASTX table +24 k instructions net on one 136-row run (line RG item X7-2b, P4-1).
+    #[inline(always)]
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
         if frame > 0 {
@@ -164,6 +167,7 @@ impl DisplayCode {
 
     /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
     /// strand `plus` (on the minus strand the codon reads `at`, `at - 1`, `at - 2`, complemented).
+    #[inline(always)]
     pub(crate) fn codon_at(&self, sequence: &[u8], plus: bool, at: usize) -> u8 {
         let base = |i: usize| -> usize {
             if plus {

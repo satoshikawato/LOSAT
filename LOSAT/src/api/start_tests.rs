@@ -627,7 +627,8 @@ fn the_batches_write_the_run_s_messages_once() {
 /// itself. With tblastx's `-logfile`, which takes its run's messages, they stay on the terminal's
 /// standard error in NCBI's count (2 where the alias files' open builds the list, 1 where the
 /// search's first request does) and the file gets none of them: every call writes them to its
-/// diagnostics, as the command line does (review R-O4-1d H?1 of line RG-F3, item O-4).
+/// diagnostics, as the command line does (review R-O4-1d H?1 of line RG-F3, item O-4); so do BLAST
+/// XML's lines of each query's openings of the database (6 with `-outfmt 5`, review R-O4-1f H2).
 #[test]
 fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
     let dir = scratch("aliaslog");
@@ -641,7 +642,11 @@ fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
         &["-evalue", "1e-5", "-logfile", path_text(&log)],
     )
     .unwrap();
-    for (name, lines) in [("n4_sqff", 2), ("n4_sqffn", 1)] {
+    for (name, outfmt, lines) in [
+        ("n4_sqff", "6", 2),
+        ("n4_sqffn", "6", 1),
+        ("n4_sqff", "5", 6),
+    ] {
         let db = format!("{tests}/{name}");
         let inputs = Inputs::database(&query, &db);
         let expected = line.repeat(lines);
@@ -656,15 +661,24 @@ fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
             std::fs::remove_file(&log).unwrap();
         };
         let (mut report, mut diagnostics) = (Vec::<u8>::new(), Vec::<u8>::new());
-        run(&search, inputs, &mut [("6", &mut report)], &mut diagnostics).unwrap();
+        run(
+            &search,
+            inputs,
+            &mut [(outfmt, &mut report)],
+            &mut diagnostics,
+        )
+        .unwrap();
         checked("run", &diagnostics);
         let mut diagnostics = Vec::<u8>::new();
-        run_to_file(&search, inputs, "6", &dir.join("out"), &mut diagnostics).unwrap();
+        run_to_file(&search, inputs, outfmt, &dir.join("out"), &mut diagnostics).unwrap();
         checked("run_to_file", &diagnostics);
         checked(
             "run_collect",
-            &run_collect(&search, inputs, &["6"]).unwrap().diagnostics,
+            &run_collect(&search, inputs, &[outfmt]).unwrap().diagnostics,
         );
+        if outfmt != "6" {
+            continue;
+        }
         let batches: Vec<_> = run_batches(&search, inputs)
             .unwrap()
             .collect::<Result<_, _>>()

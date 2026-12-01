@@ -757,7 +757,9 @@ fn losats_refusals_stay_on_the_terminal() {
 /// `WARNING:  <token> is not a valid seqid string.` is a plain `cerr`: with `-logfile` it stays
 /// on the standard error in NCBI's count and the log file gets none of it, also in tblastx,
 /// rpsblast and rpstblastn, whose run messages go to the log file (rpstblastn's FASTA reader
-/// warning here). The library gives the command line's bytes in the programs it runs
+/// warning here). BLAST XML's lines of each query's openings of the database (`-outfmt 5`) are
+/// such `cerr` texts too (review R-O4-1f H2: 6, 4 and 4 lines on the standard error, none in the
+/// log file). The library gives the command line's bytes in the programs it runs
 /// (`check_library`); rpsblast and rpstblastn have no program of the library API yet
 /// (`api::Program::parse`), whose refusal is its whole answer.
 #[test]
@@ -766,12 +768,13 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
     let path = |name: &str| tests.join(name).to_str().unwrap().to_owned();
     let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
-    let cases: [(&str, String, String, &[&str], usize); 5] = [
+    let cases: [(&str, String, String, &[&str], &str, usize); 8] = [
         (
             "rpsblast",
             path("idlist/dt_sqff"),
             path("delta/q_serpin.faa"),
             &["-evalue", "1e-10"],
+            "6",
             3,
         ),
         (
@@ -779,6 +782,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
             path("idlist/dt_sqff"),
             path("idlist/dtq.fna"),
             &[],
+            "6",
             3,
         ),
         (
@@ -786,6 +790,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
             path("idlist/n4_sqff"),
             path("idlist/lnq.fna"),
             &["-evalue", "1e-5"],
+            "6",
             2,
         ),
         (
@@ -793,6 +798,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
             path("idlist/n4_sqffn"),
             path("idlist/lnq.fna"),
             &["-evalue", "1e-5"],
+            "6",
             1,
         ),
         (
@@ -800,14 +806,39 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
             path("idlist/g4_sqff"),
             path("idlist/q.faa"),
             &["-evalue", "1e-10"],
+            "6",
             2,
         ),
+        (
+            "rpsblast",
+            path("idlist/dt_sqff"),
+            path("delta/q_serpin.faa"),
+            &["-evalue", "1e-10"],
+            "5",
+            4,
+        ),
+        (
+            "rpstblastn",
+            path("idlist/dt_sqff"),
+            path("idlist/dtq.fna"),
+            &[],
+            "5",
+            4,
+        ),
+        (
+            "tblastx",
+            path("idlist/n4_sqff"),
+            path("idlist/lnq.fna"),
+            &["-evalue", "1e-5"],
+            "5",
+            6,
+        ),
     ];
-    for (program, db, query, extra, lines) in &cases {
+    for (program, db, query, extra, outfmt, lines) in &cases {
         let _ = fs::remove_file(dir.join("log.txt"));
         let mut words = vec![*program, "-db", db, "-query", query];
         words.extend(extra.iter().copied());
-        words.extend(["-outfmt", "6", "-logfile", "log.txt"]);
+        words.extend(["-outfmt", outfmt, "-logfile", "log.txt"]);
         let run = run_in(&dir, &words, &[]);
         assert_eq!(run.status.code(), Some(0), "{words:?}: {run:?}");
         assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");

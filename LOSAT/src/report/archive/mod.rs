@@ -1150,17 +1150,16 @@ impl<'a> RunDiagnostics<'a> {
 
     /// A text that NCBI writes to standard error itself, not through its diagnostics handler: on
     /// the stream, not among the archive's messages (`ArchiveHandle::write_cerr`); on the
-    /// terminal where the stream is the file of `-logfile` (`ostream::terminal_cerr`), and as a
-    /// `cerr` text of the stream otherwise (`ostream::write_as_cerr`: a library call's sink of a
-    /// `-logfile` sends it to its caller's diagnostics).
+    /// terminal where the stream is the file of `-logfile`, and as a `cerr` text of the stream
+    /// otherwise (a library call's sink of a `-logfile` sends it to its caller's diagnostics):
+    /// `ostream::write_cerr_text`, the one writer of such texts.
     pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
-        if let Some(written) = crate::report::ostream::terminal_cerr(text) {
-            return written;
-        }
-        let (stream, archive) = (&mut *self.stream, self.archive);
-        crate::report::ostream::write_as_cerr(|| match archive {
-            Some(handle) => handle.write_cerr(stream, text),
-            None => stream.write_all(text),
+        let archive = self.archive;
+        crate::report::ostream::write_cerr_text(&mut *self.stream, text, |stream, text| {
+            match archive {
+                Some(handle) => handle.write_cerr(stream, text),
+                None => stream.write_all(text),
+            }
         })
     }
 }

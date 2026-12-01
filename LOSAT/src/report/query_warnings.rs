@@ -820,7 +820,7 @@ impl HitPosts {
             while let Some(post) = document.next_if(|post| post.at < at) {
                 cuts.write(writer, report, written, post.at)?;
                 written = post.at;
-                write_after(writer, &mut *sink, &post.text)?;
+                write_document_post(writer, &mut *sink, post)?;
             }
             cuts.write(writer, report, written, at)?;
             written = at;
@@ -834,7 +834,7 @@ impl HitPosts {
         for post in document {
             cuts.write(writer, report, written, post.at)?;
             written = post.at;
-            write_after(writer, &mut *sink, &post.text)?;
+            write_document_post(writer, &mut *sink, post)?;
         }
         cuts.write(writer, report, written, report.len())
     }
@@ -1032,6 +1032,27 @@ fn write_after<R: Write + ?Sized>(
     report.flush()?;
     sink.write_all(text)?;
     sink.flush()
+}
+
+/// `write_after` of a document's post `post`; one that NCBI inserts into `cerr` itself
+/// (`DocumentPost::cerr`) through the one writer of such texts (`ostream::write_cerr_text`: the
+/// terminal where the standard error is the file of `-logfile`, else a `cerr` text of `sink`).
+fn write_document_post<R: Write + ?Sized>(
+    report: &mut R,
+    sink: &mut dyn Write,
+    post: &crate::report::blast_xml::writer::DocumentPost,
+) -> io::Result<()> {
+    if !post.cerr {
+        return write_after(report, sink, &post.text);
+    }
+    if post.text.is_empty() {
+        return Ok(());
+    }
+    report.flush()?;
+    crate::report::ostream::write_cerr_text(sink, &post.text, |sink, text| {
+        sink.write_all(text)?;
+        sink.flush()
+    })
 }
 
 /// Where the posts of a `-html` report's reads of NCBI's formatter registries go: `posts`, the

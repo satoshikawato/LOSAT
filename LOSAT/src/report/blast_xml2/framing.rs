@@ -534,7 +534,7 @@ impl<F: SideFiles> Xml2Document<F> {
             .posts
             .extend(posts.into_iter().map(|post| DocumentPost {
                 at: base + at * post.at,
-                text: post.text,
+                ..post
             }));
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
         // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.

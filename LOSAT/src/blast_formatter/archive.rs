@@ -480,8 +480,10 @@ impl Write for DiagWriter<'_, '_> {
 }
 
 /// The diagnostics as a stream for the posts of a structured report (`Output::write_structured`):
-/// before each text, the stream's own posts made before it (`Posts`, as `post_line`); after it,
-/// the state of `cerr` for the report stream `report` (`ReportStream::note_cerr_failed`).
+/// before each text, the stream's own posts made before it (`Posts`, as `post_line`); a text
+/// written as a `cerr` text (`ostream::writing_cerr`: BLAST XML's per-query lines of the
+/// database's alias files) through `Diag::cerr`, as `cerr_line`; after it, the state of `cerr` for
+/// the report stream `report` (`ReportStream::note_cerr_failed`).
 struct PostSink<'d, 'a> {
     posts: Posts,
     diag: &'d mut Diag<'a>,
@@ -494,7 +496,11 @@ impl Write for PostSink<'_, '_> {
         if !before.is_empty() {
             self.diag.write_text(&before);
         }
-        self.diag.write_text(buf);
+        if crate::report::ostream::writing_cerr() {
+            self.diag.cerr(buf);
+        } else {
+            self.diag.write_text(buf);
+        }
         if let (Some(report), true) = (self.report, self.diag.cerr_failed()) {
             report.note_cerr_failed();
         }
@@ -590,7 +596,6 @@ impl<'r, 'o> Run<'r, 'o> {
             self.search_options = Some(options);
         }
         let printed = self.print(search, diag);
-        self.write_lazy_cerr(diag);
         if self.structured.is_some() {
             // The document's formatter lives until the archive's end (`run_all`).
             return printed;
@@ -610,7 +615,6 @@ impl<'r, 'o> Run<'r, 'o> {
     ) -> anyhow::Result<()> {
         let mut document = self.structured.take().expect("an open structured document");
         let outcome = self.structured_object(&mut document, search, diag);
-        self.write_lazy_cerr(diag);
         self.structured = Some(document);
         outcome
     }
@@ -697,20 +701,6 @@ impl<'r, 'o> Run<'r, 'o> {
             psi_step.map(|step| (step != u32::MAX).then_some(step))
         } else {
             Ok(None)
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-    // A database whose constructor did not build its OID list builds it at the report's first
-    // read of a subject (`x_GetOidList`): its `cerr` lines then, none for a report without hits
-    // (probe O4 of line RG-F3: `bf.g4_sqffn.nohit.6` none, `bf.g4_sqffn.6` one).
-    /// The lines that the object's report's reads of the database made due
-    /// (`SeqDb::take_cerr`), before the object's outcome.
-    fn write_lazy_cerr(&mut self, diag: &mut Diag) {
-        if let Some(database) = &self.opened {
-            for line in database.db.take_cerr() {
-                cerr_line(&mut self.output, diag, &line);
-            }
         }
     }
 
@@ -1074,9 +1064,13 @@ pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
 /// `post_line` of a text that NCBI inserts into `cerr` itself (`Diag::cerr`): on the standard
-/// error, also with `-logfile`, after the output so far (`cerr` is tied to `cout`).
-fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+/// error, also with `-logfile`, after the output so far (`cerr` is tied to `cout`). A database
+/// whose constructor did not build its OID list builds it at the report's first read of a
+/// subject (`x_GetOidList`), only where NCBI's report reads one: the lines of a build that LOSAT
+/// made for itself wait for that read, also in a later object (review R-O4-1f M1 of line RG-F3).
+pub(super) fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     output.drain_posts(diag);
     diag.cerr(text);
 }
@@ -1722,7 +1716,8 @@ fn open_database(
     }
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
     // The constructor's build of the OID list where it scans the totals (else the report's
-    // first read builds it: `Run::write_lazy_cerr`), then the reopening of each name
+    // report's first read of a subject builds it: the prefetch, or the first load where it does
+    // not run, `ReportSink::lookup` and `structured::Document::object`), then the reopening of each name
     // (`GetBlastDbInfo`): their `cerr` lines (probe O4 of line RG-F3).
     warnings.cerr.extend(db.take_cerr());
     db.check_alias_values()

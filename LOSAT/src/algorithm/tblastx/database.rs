@@ -471,6 +471,19 @@ impl ReportedStore {
         stream.fetched(ordinal, stream.traceback_fetch())?;
         Ok(Self { shown, engine })
     }
+
+    /// Its letters at the places of a subject of `length` bases (`PackedNucleotide::placed`): a
+    /// holder's of another length, whose letters the rows read at the subject's places
+    /// (`common::database::ShownHolders::check_length`).
+    fn placed(&self, length: usize) -> Self {
+        let shown = Arc::new(self.shown.placed(length));
+        let engine = if Arc::ptr_eq(&self.shown, &self.engine) {
+            Arc::clone(&shown)
+        } else {
+            Arc::new(self.engine.placed(length))
+        };
+        Self { shown, engine }
+    }
 }
 
 /// Reads the sequences that the reported hits `ordered` of a query batch name into `stores`, once
@@ -864,15 +877,17 @@ pub(crate) struct ReportedSubjects {
     /// Seq-ids: the title of its first definition line), without letters (the reports read them
     /// from the stores, `report::SubjectLetters::Database`).
     pub(crate) records: Vec<FastaRecord>,
-    /// The number of bases of each rank.
+    /// The number of bases of each rank (its holder's, where a holder of another length gives
+    /// its letters and length: `slen` and the frames read it).
     pub(crate) lengths: Vec<u32>,
-    /// The number of bases of each rank's own subject, where a holder of another length gives
-    /// some rank's letters and length (`shared::ShownHolders::check_length`): the HSPs' places
-    /// are the subject's, in which the rows read the holder's letters
-    /// (`report::SubjectLetters::Database`). Empty where every rank reads its own.
-    pub(crate) searched: Vec<u32>,
-    /// The stores of each rank (`read_reported`), or none when no report reads letters.
+    /// The stores of each rank (`read_reported`), or none when no report reads letters; a
+    /// holder's of another length at the subject's places, in which its HSPs lie
+    /// (`ReportedStore::placed`).
     pub(crate) stores: Vec<ReportedStore>,
+    /// The rank whose store the query-anchored rows read for each rank: of those whose stores hold
+    /// one sequence's letters, the one that holds the most (`shared::bioseq_ranks`). Empty where
+    /// no store is placed (each rank reads its own).
+    pub(crate) bioseqs: Vec<u32>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
     pub(crate) parsed: Vec<Option<Arc<ParsedSubject>>>,
@@ -1207,17 +1222,18 @@ fn written_letters(
     }
 }
 
-/// How far the HSPs of the subject of rank `rank` in `ordered` reach on its bases
-/// (`shared::HeldReach`): TBLASTX's rows read a holder's letters at the subject's places on either
-/// strand (`ReportedSubjects::searched`).
-fn held_reach(ordered: &[TblastxHsp], rank: usize) -> shared::HeldReach {
-    let end = ordered
-        .iter()
-        .filter(|hsp| hsp.hit.s_idx as usize == rank)
-        .map(|hsp| hsp.hit.s_start.max(hsp.hit.s_end))
-        .max()
-        .unwrap_or(0);
-    shared::HeldReach { end, minus: false }
+/// How far the HSPs of each rank of `ordered` (subjects named by rank, `ranks` of them) reach on
+/// its bases (`shared::ShownHolders::check_length`), in one pass: the highest base (from 1) of
+/// their places, which are the subject's on either strand (TBLASTX's rows read a holder's letters
+/// at them, `ReportedStore::placed`).
+fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
+    let mut reaches = vec![0; ranks];
+    for hsp in ordered {
+        if let Some(reach) = reaches.get_mut(hsp.hit.s_idx as usize) {
+            *reach = (*reach).max(hsp.hit.s_start.max(hsp.hit.s_end));
+        }
+    }
+    reaches
 }
 
 /// The reported database sequences of `ordered` (the reported hits of all query batches in
@@ -1319,8 +1335,13 @@ pub(crate) fn reported_subjects(
     }
     let mut records = Vec::with_capacity(ordinals.len());
     let mut lengths = Vec::with_capacity(ordinals.len());
-    let mut searched = Vec::with_capacity(ordinals.len());
     let mut kept = Vec::new();
+    // The sequence whose letters each rank's store holds and how many (`shared::bioseq_ranks`),
+    // and whether a holder of another length is placed.
+    let mut held = Vec::with_capacity(ordinals.len());
+    let mut placed = false;
+    // How far the HSPs of each rank reach, made once where a holder of another length asks.
+    let mut reaches = None;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
@@ -1378,7 +1399,11 @@ pub(crate) fn reported_subjects(
                     holders.check_length(
                         (ordinal, subject),
                         bioseq,
-                        held_reach(ordered, rank),
+                        |_| {
+                            let reaches = reaches
+                                .get_or_insert_with(|| held_reaches(ordered, ordinals.len()));
+                            Ok(reaches[rank])
+                        },
                         (stores.is_some(), shown.holder_tables),
                     )?;
                 }
@@ -1411,17 +1436,23 @@ pub(crate) fn reported_subjects(
             read_ordinal,
         )?;
         lengths.push(length);
-        // The rows read a holder's letters at the subject's places (`ReportedSubjects::searched`).
-        searched.push(if read_ordinal == ordinal {
-            length
-        } else {
-            u32::try_from(shared::x_nucleotide_length(
-                &database.db,
-                ordinal,
-                database.program,
-            )?)
-            .expect("a database sequence's length fits Int4")
-        });
+        // The rows read a holder's letters at the subject's places (`ReportedStore::placed`),
+        // which hold them to the shorter end.
+        let (letters, store) = match store {
+            Some(store) if read_ordinal != ordinal => {
+                let subject_length =
+                    shared::x_nucleotide_length(&database.db, ordinal, database.program)?;
+                if subject_length == store.shown.len() {
+                    (subject_length, Some(store))
+                } else {
+                    placed = true;
+                    let letters = subject_length.min(store.shown.len());
+                    (letters, Some(store.placed(subject_length)))
+                }
+            }
+            store => (length as usize, store),
+        };
+        held.push((read_ordinal, letters));
         kept.extend(store);
         records.push(FastaRecord {
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID
@@ -1462,15 +1493,19 @@ pub(crate) fn reported_subjects(
         }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
-    if searched == lengths {
-        searched = Vec::new();
-    }
+    // The query-anchored rows read a holder's letters at its HSPs and at the copies' of its
+    // Bioseq (`shared::bioseq_ranks`), where a holder of another length is placed.
+    let bioseqs = if placed {
+        shared::bioseq_ranks(&held)
+    } else {
+        Vec::new()
+    };
     Ok(ReportedSubjects {
         ordinals,
         records,
         lengths,
-        searched,
         stores: kept,
+        bioseqs,
         parsed,
         sources,
         loads,

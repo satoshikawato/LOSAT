@@ -3295,7 +3295,11 @@ fn search(
             subject_reads.queries(),
             &super::stage_e_report::ReportRanges {
                 queries: &query_input.placements,
-                subjects: subject_placements,
+                // `-db`: the lengths of the records the reports show where a holder of another
+                // length gives one (`database::ReportedSubjects::placements`).
+                subjects: reported
+                    .as_ref()
+                    .map_or(subject_placements, |reported| &reported.placements),
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342
                 // A run that stops at a query batch writes no epilog.
                 epilog: batches.stop.is_none() && failed.is_none(),

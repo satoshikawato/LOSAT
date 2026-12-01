@@ -499,3 +499,45 @@ fn a_view_of_stored_bytes_reads_as_their_store() {
     }
     assert!(left_none > 100, "{left_none}");
 }
+
+#[test]
+fn a_placed_store_holds_its_letters_cut_or_n_after_its_end() {
+    for letters in cases() {
+        let Some(store) = PackedNucleotide::from_subject_letters(&letters) else {
+            continue;
+        };
+        let whole = letters.len();
+        for length in [
+            0,
+            whole / 2,
+            whole.saturating_sub(1),
+            whole,
+            whole + 1,
+            whole + 5,
+        ] {
+            let placed = store.placed(length);
+            let kept = whole.min(length);
+            let mut expected = letters[..kept].to_vec();
+            expected.resize(length, b'N');
+            let mut ascii = Vec::new();
+            placed.ascii_into(&mut ascii);
+            assert_eq!(ascii, expected, "letters of {whole} placed at {length}");
+            let (mut own, mut bases) = (vec![0; kept], vec![0; kept]);
+            store.bases_into(0, &mut own);
+            placed.bases_into(0, &mut bases);
+            assert_eq!(bases, own, "bases of {whole} placed at {length}");
+            assert_eq!(
+                placed.packed().len(),
+                if length == 0 { 0 } else { length / 4 + 1 }
+            );
+            assert_eq!(
+                placed.packed().last().map(|byte| byte & 3),
+                (length > 0).then_some((length % 4) as u8)
+            );
+            // The runs are in order and apart, as a stored sequence's runs are kept.
+            let stored =
+                PackedNucleotide::from_stored(placed.packed(), length, placed.ambiguity_runs());
+            assert_eq!(stored.ambiguity_runs(), placed.ambiguity_runs());
+        }
+    }
+}

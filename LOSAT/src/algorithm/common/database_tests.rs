@@ -1471,3 +1471,18 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
 }
+
+// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
+// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
+// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
+// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
+#[test]
+fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
+    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
+    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
+    assert_eq!(
+        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
+        [1, 1, 1, 3]
+    );
+    assert!(bioseq_ranks(&[]).is_empty());
+}

@@ -185,7 +185,7 @@ fn engine_counts_read_the_hard_masked_letters() {
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
         stores: &stores,
-        searched: &[],
+        bioseqs: &[],
     };
     let records = [FastaRecord::new("q", b"q", &query)];
     let mut hsp = hsp(0, 0, 10, 1.0, 0);

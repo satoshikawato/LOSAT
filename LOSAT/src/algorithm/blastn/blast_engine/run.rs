@@ -5511,8 +5511,8 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
     // the displayed rows show those that meet an HSP in lowercase, by NCBI's Seq-id as every
-    // program's database search shows them (`db_mask_search::shown_db_subject_masks`; HSP
-    // ranges in the searched letters, the subject's plus strand).
+    // program's database search shows them (`db_mask_search::DbRowMasks`; HSP ranges in the
+    // searched letters, the subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -5535,19 +5535,15 @@ fn post_process_hits_and_write(
                     let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
                     (hsp.q_idx, hsp.s_idx, range)
                 });
-            Some(db_mask::shown_db_subject_masks(
-                hsps,
-                |rank| stored.get(rank as usize).map(Vec::as_slice),
-                |rank| {
-                    db_mask::subject_id_keys(
-                        report
-                            .database_parsed
-                            .get(rank as usize)
-                            .and_then(Option::as_deref),
-                        reader.oid_map().oid(ordinals[rank as usize]),
-                    )
-                },
-            ))
+            Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
+                db_mask::subject_id_keys(
+                    report
+                        .database_parsed
+                        .get(rank as usize)
+                        .and_then(Option::as_deref),
+                    reader.oid_map().oid(ordinals[rank as usize]),
+                )
+            }))
         }
         _ => None,
     };

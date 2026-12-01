@@ -1287,13 +1287,15 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     );
 }
 
-// Line DBID hr2dl, D-11 (NCBI reference at `pairwise::SubjectMasks`): a masked database search's
-// rows show the masks of their (query, rank) from the Seq-id map
-// (`db_mask_search::shown_db_subject_masks`), not each rank's own stored masks: two ranks of one
-// Seq-id both show the later's; a rank absent from the map shows none.
+// Line DBID hr2dl, D-11 and D-13 (NCBI reference at `pairwise::SubjectMasks`): a masked database
+// search's rows show the masks of their Seq-id (`db_mask_search::DbRowMasks`), not each rank's
+// own stored masks: two ranks of one Seq-id both show the later's; a rank whose Seq-align id is
+// no sequence's first Seq-id shows none; a rank alone with its Seq-id shows its own, which the
+// rows read by rank (no (query, rank) entry is kept for it).
 #[test]
 fn database_rows_show_the_masks_of_their_seq_id() {
     use crate::algorithm::blastn::pairwise::{pairwise_hits, DisplayMasks, Rows};
+    use crate::algorithm::common::db_mask_search::DbRowMasks;
     use crate::blastinput::fasta_reader::FastaRecord;
     let list = |oid: u32| BlastnHspList {
         oid,
@@ -1302,17 +1304,37 @@ fn database_rows_show_the_masks_of_their_seq_id() {
         hsps: vec![test_hsp(oid, 60)],
     };
     let mut hit_list = BlastnHitList::new(10);
-    hit_list.hsplist_array = vec![list(0), list(1), list(2)];
-    hit_list.hsplist_count = 3;
+    hit_list.hsplist_array = vec![list(0), list(1), list(2), list(3)];
+    hit_list.hsplist_count = 4;
     let hit_lists = [Some(hit_list)];
     let letters = b"ACGTACGTTGCAACGTTGCA";
     let queries = [FastaRecord::new("q", b"q", letters)];
-    let subjects: Vec<FastaRecord> = (0..3)
+    let subjects: Vec<FastaRecord> = (0..4)
         .map(|_| FastaRecord::new("s", b"s", letters))
         .collect();
     let placements = crate::blastinput::seq_range::Placements::default();
-    let shown: std::collections::HashMap<(u32, u32), Vec<(i32, i32)>> =
-        [((0, 0), vec![(2, 5)]), ((0, 1), vec![(2, 5)])].into();
+    // Ranks 0 and 1 share the Seq-id p5; rank 2's Seq-align id gi9 is not its first Seq-id p7;
+    // rank 3 is alone with p8.
+    let stored = vec![vec![(7, 9)], vec![(2, 6)], vec![(0, 4)], vec![(4, 5)]];
+    let keys = |rank: u32| -> (Vec<u8>, Vec<u8>) {
+        match rank {
+            0 | 1 => (b"p5".to_vec(), b"p5".to_vec()),
+            2 => (b"p7".to_vec(), b"gi9".to_vec()),
+            _ => (b"p8".to_vec(), b"p8".to_vec()),
+        }
+    };
+    let ranges = hit_lists[0]
+        .as_ref()
+        .unwrap()
+        .hsplist_array
+        .iter()
+        .flat_map(|list| &list.hsps)
+        .map(|hsp| {
+            let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+            (hsp.q_idx, hsp.s_idx, range)
+        });
+    let shown = DbRowMasks::new(stored, ranges, keys);
+    assert_eq!(shown.kept_by_seq_id(), 2);
     let masks = DisplayMasks {
         query: &[Vec::new()],
         query_offsets: &placements,
@@ -1328,7 +1350,7 @@ fn database_rows_show_the_masks_of_their_seq_id() {
     );
     let lists = &hit_lists[0].as_ref().unwrap().hsplist_array;
     assert_eq!(
-        rows.subject_masks(&lists[1].hsps),
+        rows.subject_masks(&lists[0].hsps),
         [crate::utils::dust::MaskedInterval::new(2, 6)]
     );
     assert!(rows.subject_masks(&lists[2].hsps).is_empty());
@@ -1336,6 +1358,11 @@ fn database_rows_show_the_masks_of_their_seq_id() {
     let subject_rows: Vec<_> = hits.iter().map(|hit| hit.subject_seq.as_deref()).collect();
     assert_eq!(
         subject_rows,
-        [Some("ACgtacGTTG"), Some("ACgtacGTTG"), Some("ACGTACGTTG")]
+        [
+            Some("ACgtacGTTG"),
+            Some("ACgtacGTTG"),
+            Some("ACGTACGTTG"),
+            Some("ACGTaCGTTG")
+        ]
     );
 }

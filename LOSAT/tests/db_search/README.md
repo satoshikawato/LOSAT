@@ -3163,6 +3163,15 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
 
+`psp1_s` (rows `db.psp1.db.*`, line PS item PSP1) is the database of `tests/fasta/strategy/substart_s.faa`, which
+`tests/fasta/strategy/substart_q.faa` searches with `psiblast -window_size 0 -word_size 3 -threshold 1` into a one-hit
+alignment of negative length past its PSSM's last row in round 2. Version 4, no `-parse_seqids`, `.pjs` deleted; run
+from `LOSAT/`:
+
+    makeblastdb -in tests/fasta/strategy/substart_s.faa -dbtype prot -out tests/db_search/psp1_s \
+        -title "PSP1: substart subjects" -blastdb_version 4
+    rm tests/db_search/psp1_s.pjs
+
 Rows `db.xo.bp.*` (line RG series D, item bp-SF1 review L2, `blastp.xo.tsv`): `xonly/q_x1.faa` (one X-only query of 58 letters)
 and `xonly/q_x1_hba.faa` (that query, then hba, in one batch; `-max_target_seqs 2`) against `taxfilter/tfp` and, as a subject set,
 `taxfilter/tfp.faa`, with and without `-searchsp 1000000`, in outfmt 0, 5, 7, 11 and 16 (NCBI 2.17.0 `-num_threads 1`): the

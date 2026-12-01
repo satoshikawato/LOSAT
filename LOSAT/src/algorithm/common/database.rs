@@ -4795,7 +4795,7 @@ pub(crate) fn check_shown_parsed_subject(
     // `x_CleanAndCompress` reads past the end of; the `> 65`-byte description-id check lives in
     // `description_line_refusal` so it runs only where a report prints the description line. The
     // description writes a protein's title where the Bioseq it describes is one
-    // (`description_protein`: a tblastn query that the display id names, line RG-KB X7-3); a
+    // (`description_protein`: a query that the display id names, line RG-KB X7-3); a
     // nucleotide title stops at the end of the string (approved exception 2 of
     // PD-LOSAT-NCBI-DEFECTS) only where the subjects are nucleotides (BLASTN, TBLASTX, TBLASTN).
     let description_reads_past_end = (protein || subject.description_protein(protein))

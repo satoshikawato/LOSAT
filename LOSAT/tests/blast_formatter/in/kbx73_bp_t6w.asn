@@ -2,7 +2,7 @@ Blast4-archive ::= {
   request {
     ident "2.17.0+",
     body queue-search {
-      program "tblastn",
+      program "blastp",
       service "plain",
       queries bioseq-set {
         seq-set {
@@ -16,11 +16,11 @@ Blast4-archive ::= {
                 data {
                   {
                     label str "DefLine",
-                    data str ">lcl|kcd8 ..."
+                    data str ">lcl|kcd8 , ,"
                   }
                 }
               },
-              title "..."
+              title ", ,"
             },
             inst {
               repr raw,
@@ -32,43 +32,23 @@ KNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
           }
         }
       },
-      subject database "../db_search/kbx73/kcn",
+      subject database "../db_search/kbx73/kcp",
       algorithm-options {
         {
           name "EvalueThreshold",
           value cutoff e-value { 1, 10, -10 }
         },
         {
-          name "DbGeneticCode",
-          value integer 1
-        },
-        {
-          name "UngappedMode",
-          value boolean FALSE
-        },
-        {
-          name "LongestIntronLength",
-          value integer 0
-        },
-        {
           name "MaskAtHash",
           value boolean FALSE
         },
         {
-          name "SegFilteringWindow",
-          value integer 12
-        },
-        {
-          name "SegFilteringLocut",
-          value real { 22, 10, -1 }
-        },
-        {
-          name "SegFilteringHicut",
-          value real { 25, 10, -1 }
+          name "SegFiltering",
+          value boolean FALSE
         },
         {
           name "WordThreshold",
-          value integer 13
+          value integer 11
         },
         {
           name "WindowSize",
@@ -77,6 +57,10 @@ KNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
         {
           name "HitlistSize",
           value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
         },
         {
           name "CompositionBasedStats",
@@ -109,7 +93,7 @@ KNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
           },
           {
             id str "e_value",
-            value real { 119191715448038, 10, -108 }
+            value real { 107272543903234, 10, -108 }
           },
           {
             id str "bit_score",
@@ -132,27 +116,23 @@ KNDVDLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV"
             value real { 1, 10, 2 }
           }
         },
-        segs std {
-          {
-            dim 2,
-            ids {
-              local str "kcd8",
-              gi 91008
-            },
-            loc {
-              int {
-                from 0,
-                to 119,
-                strand unknown,
-                id local str "kcd8"
-              },
-              int {
-                from 0,
-                to 359,
-                strand plus,
-                id gi 91008
-              }
-            }
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "kcd8",
+            gi 91008
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            120
+          },
+          strands {
+            unknown,
+            unknown
           }
         }
       }

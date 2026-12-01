@@ -1451,50 +1451,9 @@ kbx73_bn_disp2_np_2	-archive in/kbx73_bn_disp2.asn -outfmt 2
 kbx73_bn_disp2_np_3	-archive in/kbx73_bn_disp2.asn -outfmt 3
 kbx73_bn_disp2_np_4	-archive in/kbx73_bn_disp2.asn -outfmt 4
 kbx73_bn_own1_pd_0	-archive in/kbx73_bn_own1.asn -parse_deflines -outfmt 0
-# Rows from kbx73_tn_t1c_pd_0 on (line RG-KB item X7-3 PR-A fix round 1, review A1 M2/N3, 2026-12-01): NCBI BLAST+ 2.17.0 (tblastn, blastx, blastp, blast_formatter: the conda build, /home/kawato/micromamba/bin, as the rows above), every NCBI run under unshare -rn and prlimit, by remaining-gaps-20261112/K/kb/ix73/a5/probe_a5.py and freeze_a5.py: archives made by tblastn -db ../db_search/kbx73/kcn and blastx -db ../db_search/kbx73/kcp of the queries ../db_search/kbx73/q_tn_<k>.faa (the protein of kcd8) and q_bx_<k>.fna (its nucleotide) whose id lcl|kcd8 is the display id of the database sequence gi|91008|lcl|kcd8, with the titles t1c `q, [y]`, t2d `q. [y]`, t3e none, t4p `...`, t5p `, ;`, t6w `, ,` (-evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11, run in tests/blast_formatter): NCBI's description line writes the query's title by the rules of the QUERY's molecule (tblastn `q [y]` and `unnamed protein product`, blastx `q. [y]` and nothing), not the database's. t6w: NCBI crashes (SIGSEGV, rc -11) in outfmt 0 to 4 of both; LOSAT refuses it (refused/). kbx73_bp_xq: blastp -db ../db_search/kbx73/kcp of ../db_search/kbx73/q_bp_xq.faa (lcl|kcz9 then lcl|kcd8, one object): the line of query 1's report writes query 2's title.
-kbx73_tn_t1c_pd_0	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 0
-kbx73_tn_t1c_np_0	-archive in/kbx73_tn_t1c.asn -outfmt 0
-kbx73_tn_t2d_pd_0	-archive in/kbx73_tn_t2d.asn -parse_deflines -outfmt 0
-kbx73_tn_t2d_np_0	-archive in/kbx73_tn_t2d.asn -outfmt 0
-kbx73_tn_t3e_pd_0	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 0
-kbx73_tn_t3e_np_0	-archive in/kbx73_tn_t3e.asn -outfmt 0
-kbx73_tn_t4p_pd_0	-archive in/kbx73_tn_t4p.asn -parse_deflines -outfmt 0
-kbx73_tn_t4p_np_0	-archive in/kbx73_tn_t4p.asn -outfmt 0
-kbx73_tn_t5p_pd_0	-archive in/kbx73_tn_t5p.asn -parse_deflines -outfmt 0
-kbx73_tn_t5p_np_0	-archive in/kbx73_tn_t5p.asn -outfmt 0
-kbx73_tn_t1c_pd_0h	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 0 -html
-kbx73_tn_t1c_pd_1	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 1
-kbx73_tn_t1c_pd_2	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 2
-kbx73_tn_t1c_pd_3	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 3
-kbx73_tn_t1c_pd_4	-archive in/kbx73_tn_t1c.asn -parse_deflines -outfmt 4
-kbx73_tn_t3e_pd_0h	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 0 -html
-kbx73_tn_t3e_pd_1	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 1
-kbx73_tn_t3e_pd_2	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 2
-kbx73_tn_t3e_pd_3	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 3
-kbx73_tn_t3e_pd_4	-archive in/kbx73_tn_t3e.asn -parse_deflines -outfmt 4
-kbx73_bx_t1c_pd_0	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 0
-kbx73_bx_t1c_np_0	-archive in/kbx73_bx_t1c.asn -outfmt 0
-kbx73_bx_t2d_pd_0	-archive in/kbx73_bx_t2d.asn -parse_deflines -outfmt 0
-kbx73_bx_t2d_np_0	-archive in/kbx73_bx_t2d.asn -outfmt 0
-kbx73_bx_t3e_pd_0	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 0
-kbx73_bx_t3e_np_0	-archive in/kbx73_bx_t3e.asn -outfmt 0
-kbx73_bx_t4p_pd_0	-archive in/kbx73_bx_t4p.asn -parse_deflines -outfmt 0
-kbx73_bx_t4p_np_0	-archive in/kbx73_bx_t4p.asn -outfmt 0
-kbx73_bx_t5p_pd_0	-archive in/kbx73_bx_t5p.asn -parse_deflines -outfmt 0
-kbx73_bx_t5p_np_0	-archive in/kbx73_bx_t5p.asn -outfmt 0
-kbx73_bx_t1c_pd_0h	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 0 -html
-kbx73_bx_t1c_pd_1	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 1
-kbx73_bx_t1c_pd_2	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 2
-kbx73_bx_t1c_pd_3	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 3
-kbx73_bx_t1c_pd_4	-archive in/kbx73_bx_t1c.asn -parse_deflines -outfmt 4
-kbx73_bx_t3e_pd_0h	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 0 -html
-kbx73_bx_t3e_pd_1	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 1
-kbx73_bx_t3e_pd_2	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 2
-kbx73_bx_t3e_pd_3	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 3
-kbx73_bx_t3e_pd_4	-archive in/kbx73_bx_t3e.asn -parse_deflines -outfmt 4
+# Rows from kbx73_bp_xq_pd_0 on (line RG-KB item X7-3 PR-A fix rounds 1-2, review A1 N3 and M2, 2026-12-01): NCBI BLAST+ 2.17.0 (blastp, blast_formatter: the conda build, /home/kawato/micromamba/bin, as the rows above), every NCBI run under unshare -rn and prlimit. kbx73_bp_xq (remaining-gaps-20261112/K/kb/ix73/a5/probe_a5.py and freeze_a5.py): blastp -db ../db_search/kbx73/kcp of ../db_search/kbx73/q_bp_xq.faa (lcl|kcz9 then lcl|kcd8, one object; -evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11, run in tests/blast_formatter): the line of query 1's report writes query 2's title. kbx73_bp_t6w (ix73/a7/freeze_a7.py): the same search of ../db_search/kbx73/q_bp_t6w.faa, the query lcl|kcd8 (the display id of the database sequence gi|91008|lcl|kcd8) titled `, ,`: NCBI's description line takes that title, which its x_CleanAndCompress reads past the end of, and NCBI crashes (SIGSEGV, rc -11) in outfmt 0 to 4; LOSAT refuses it (refused/). The tblastn and blastx forms of these titles (NCBI writes the query's title by the rules of the query's molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
 kbx73_bp_xq_pd_0	-archive in/kbx73_bp_xq.asn -parse_deflines -outfmt 0
 kbx73_bp_xq_pd_3	-archive in/kbx73_bp_xq.asn -parse_deflines -outfmt 3
 kbx73_bp_xq_np_0	-archive in/kbx73_bp_xq.asn -outfmt 0
 kbx73_bp_xq_np_3	-archive in/kbx73_bp_xq.asn -outfmt 3
-kbx73_tn_t6w_pd_0	-archive in/kbx73_tn_t6w.asn -parse_deflines -outfmt 0
-kbx73_bx_t6w_pd_0	-archive in/kbx73_bx_t6w.asn -parse_deflines -outfmt 0
+kbx73_bp_t6w_pd_0	-archive in/kbx73_bp_t6w.asn -parse_deflines -outfmt 0

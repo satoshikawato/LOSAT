@@ -1710,9 +1710,10 @@ fn source_shown(
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's
-/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`: a tblastn or
-/// blastx query is not of the database's; `ParsedSubject::described_as`), and the heading,
-/// `Length=` and rows stay the sequence's.
+/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
+/// that this format writes searches a database of its query's molecule, a tblastn or blastx query
+/// is not of the database's; `ParsedSubject::described_as`), and the heading, `Length=` and rows
+/// stay the sequence's.
 fn described_by_query(
     subject: &Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,

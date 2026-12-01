@@ -3213,7 +3213,7 @@ query's (layout `a` puts the mask where only the subject row can show it).
 
 ## `kbx73/`: a database sequence whose display id only is a query's id, in blast_formatter (line RG-KB item X7-3 PR-A)
 
-The blast_formatter rows `kbx73_*` of `../blast_formatter/cases.tsv` (87 rows; NCBI BLAST+ 2.17.0, 2026-12-01, by
+The blast_formatter rows `kbx73_*` of `../blast_formatter/cases.tsv` (92 rows; NCBI BLAST+ 2.17.0, 2026-12-01, by
 `remaining-gaps-20261112/K/kb/ix73/a1/rowgen_a1.py`, inputs of the probe `K/kb/ix73` (`probe73.py`)). They cover NCBI's
 description table, which looks the title of a subject up a second time by its display id: the database sequence
 `gi|91008|lcl|kcd8` (title `kc12c disp subject`) found as the query `lcl|kcd8 q disp pos1` writes the display id and the
@@ -3229,12 +3229,12 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   `../blast_formatter` (the archive keeps that database path).
 - Rows `kbx73_<p>_<k>_<pd|np>_<fmt>`: `pd` = `-parse_deflines`, `np` = without; `fmt` = `0`, `0h` (`-html`), `0g`
   (`-show_gis`), `1`, `2`, `3`, `4` (84 rows of the `disp` cells), and `kbx73_<p>_own1_pd_0` (3 controls).
-- Fix round 1 (review A1, 2026-12-01; `K/kb/ix73/a5/probe_a5.py`, `freeze_a5.py`): `q_tn_<k>.faa` (the protein of `kcd8`,
-  tblastn on `kcn`) and `q_bx_<k>.fna` (its nucleotide, blastx on `kcp`), each `>lcl|kcd8` with the title `k` = `t1c`
-  `q, [y]`, `t2d` `q. [y]`, `t3e` none, `t4p` `...`, `t5p` `, ;`, `t6w` `, ,`: NCBI writes the query's title by the rules
-  of the query's molecule (rows `kbx73_tn_*`, `kbx73_bx_*`; `t6w` crashes NCBI and is LOSAT's refusal, `refused/`).
+- Fix rounds 1-2 (review A1, 2026-12-01; `K/kb/ix73/a5/probe_a5.py`, `freeze_a5.py`, `K/kb/ix73/a7/freeze_a7.py`):
   `q_bp_xq.faa` (`lcl|kcz9` then `lcl|kcd8`, blastp on `kcp`, one object): query 1's line writes query 2's title (rows
-  `kbx73_bp_xq_*`).
+  `kbx73_bp_xq_*`). `q_bp_t6w.faa` (`>lcl|kcd8 , ,`, blastp on `kcp`): NCBI's description line takes the title `, ,`,
+  which its x_CleanAndCompress reads past the end of, and NCBI crashes; LOSAT's refusal (row `kbx73_bp_t6w_pd_0`,
+  `refused/`). tblastn and blastx archives of these titles (NCBI writes the query's title by the rules of the query's
+  molecule) have no row: blast_formatter's pairwise formats refuse translated searches.
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

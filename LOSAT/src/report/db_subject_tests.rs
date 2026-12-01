@@ -4615,11 +4615,12 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     assert_eq!(described.alignment_fasta(), subject.alignment_fasta());
 }
 
-// Line RG-KB item X7-3 PR-A fix round 1 (review A1 M2; NCBI BLAST+ 2.17.0 rows
-// `kbx73_tn_*`/`kbx73_bx_*` of tests/blast_formatter/cases.tsv): the described query's title
-// takes the rules of the query's molecule, not the database's: a tblastn query (a protein) drops
-// `,` before ` [` and writes `unnamed protein product` for no title; a blastx query (a
-// nucleotide) keeps `.` before ` [` and writes nothing for no title.
+// Line RG-KB item X7-3 PR-A fix round 1 (review A1 M2; NCBI BLAST+ 2.17.0's blast_formatter on
+// tblastn and blastx archives, probe remaining-gaps-20261112/K/kb/ix73/a5/probe_a5.py: no row,
+// as LOSAT's pairwise formats refuse translated searches): the described query's title takes the
+// rules of the query's molecule, not the database's: a tblastn query (a protein) drops `,` before
+// ` [` and writes `unnamed protein product` for no title; a blastx query (a nucleotide) keeps `.`
+// before ` [` and writes nothing for no title.
 #[test]
 fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));

@@ -147,6 +147,10 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
     // `losat blast_formatter` too.
     if let Some(start) = started("blast_formatter") {
+        // The command line's process (`cli::is_command_line_run`): its side files of outfmt 13
+        // and 14 are written in NCBI's pieces, as the search's are
+        // (`report::ostream::write_side_file`, line RG item T8e).
+        crate::cli::post_errors_in_run();
         std::process::exit(crate::blast_formatter::run(&argv[2..], start));
     }
     // No NCBI counterpart: makes those names (`cli::install_shims`). Read before the top level

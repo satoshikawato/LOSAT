@@ -24,7 +24,7 @@ SPEC.loader.exec_module(ratchet)
 
 LIB = "pub mod a;\n"
 CODE = "a.rs"  # under LOSAT/src, reached from lib.rs, not an owner, not in db-u32's scope
-FAMILIES = ("ncbi-env", "os-text", "direct-io", "db-u32", "web-wait")
+FAMILIES = ("ncbi-env", "os-text", "direct-io", "db-u32", "web-wait", "batch-driver")
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -43,13 +43,16 @@ def make_tree(root: Path, files: dict[str, str], lib: str = LIB) -> None:
 
 
 def counts(root: Path) -> dict[tuple[str, str, str], int]:
-    return {key: found.n for key, found in ratchet.count(root).items()}
+    return {key: found.n for key, found in ratchet.count(root)[0].items()}
 
 
-def tsv(rows: list[str], policies: dict[str, str] | None = None) -> str:
-    """A list: a comment, the policy lines (`reasons` unless given), the header row, `rows`."""
+def tsv(rows: list[str], policies: dict[str, str] | None = None,
+        exempt: list[str] | None = None) -> str:
+    """A list: a comment, the policy lines (`reasons` unless given), the `#exempt` lines, the
+    header row, `rows`."""
     policy = {family: "reasons" for family in FAMILIES} | (policies or {})
     return ("# comment\n" + "".join(f"#policy\t{f}\t{p}\n" for f, p in policy.items())
+            + "".join(f"{line}\n" for line in exempt or [])
             + "\t".join(ratchet.LIST_HEADER) + "\n" + "".join(f"{line}\n" for line in rows))
 
 
@@ -630,6 +633,668 @@ class Ratchet(unittest.TestCase):
     def test_list_malformed_list(self) -> None:
         code, out = run(self.root, tsv([row(0, 0)]), "--list")
         self.assertEqual(code, 2, out)
+
+
+# ---- batch-driver: the ratchet of #1829, folded into this one; its tests on this harness --------
+
+BATCH = ratchet.FAMILY_BY_NAME["batch-driver"]
+BATCH_LIB = "pub mod algorithm;\npub mod blastinput;\n"
+BLASTN = "algorithm/blastn/mod.rs"  # under LOSAT/src
+
+
+def batch_tree(root: Path, files: dict[str, str], lib: str = BATCH_LIB) -> None:
+    """A crate under LOSAT/src with algorithm/mod.rs, algorithm/blastn/mod.rs and
+    blastinput/mod.rs; `files` (under LOSAT/src) replace or add files."""
+    make_tree(root, {"algorithm/mod.rs": "pub mod blastn;\n", BLASTN: "", "blastinput/mod.rs": "",
+                     **files}, lib)
+
+
+def batch_counts(root: Path, exempt: dict[tuple[str, str], int] | None = None
+                 ) -> dict[tuple[str, str], int]:
+    """The batch-driver counts, (file under LOSAT/src, key) -> n; `exempt`: (file under LOSAT/src,
+    iterated expression) -> the loops it takes."""
+    spare = {("batch-driver", f"LOSAT/src/{rel}", expr): n
+             for (rel, expr), n in (exempt or {}).items()}
+    got, _ = ratchet.count(root, (BATCH,), spare)
+    return {(rel.removeprefix("LOSAT/src/"), key): found.n for (_, rel, key), found in got.items()}
+
+
+def batch_row(row: str) -> str:
+    """`file kind count [frozen [case]]` (the file under LOSAT/src) as a batch-driver row of the
+    list; `frozen` is the count when it is not given."""
+    cells = row.split("\t")
+    if len(cells) == 3:
+        cells.append(cells[2])
+    return "\t".join(["batch-driver", f"LOSAT/src/{cells[0]}", *cells[1:]])
+
+
+def batch_run(root: Path, rows: list[str] | None, *extra: str, exempt: list[str] | None = None,
+              policies: dict[str, str] | None = None) -> tuple[int, str]:
+    """The ratchet over a list of `rows` (as `batch_row` takes them) and `exempt` lines
+    `file<TAB>expression<TAB>count<TAB>reason` (the file under LOSAT/src); None keeps the list."""
+    if rows is None:
+        return run(root, None, *extra)
+    lines = [f"{ratchet.EXEMPT_MARK}\tbatch-driver\tLOSAT/src/{line}" for line in exempt or []]
+    return run(root, tsv([batch_row(r) for r in rows], policies, lines), *extra)
+
+
+class BatchDriver(unittest.TestCase):
+    def check(self, text: str, want: dict[str, int], rel: str = BLASTN) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {rel: text})
+            got = {kind: n for (file, kind), n in batch_counts(root).items() if file == rel}
+            self.assertEqual(got, want, text)
+
+    def test_constructions_of_the_wrap(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    ErrorAfterBatchReports::new(e);\n"
+            "    crate::blastinput::app::ErrorAfterBatchReports::of_batch(1, e);\n"
+            "    ErrorAfterBatchReports::after_reads(e, None);\n"
+            "    ErrorAfterBatchReports::held(e);\n"
+            "    anyhow::Error::new(ErrorAfterBatchReports { error: e, query: None });\n"
+            "    let r = ErrorAfterBatchReports { error: e, ..Default::default() };\n"
+            "}\n",
+            {"wrap": 6},
+        )
+
+    def test_types_patterns_methods_and_the_definition_are_not_constructions(self) -> None:
+        self.check(
+            "pub(crate) struct ErrorAfterBatchReports { pub error: E }\n"
+            "impl ErrorAfterBatchReports { }\n"
+            "impl std::error::Error for ErrorAfterBatchReports {}\n"
+            "fn f(e: anyhow::Error) -> Option<ErrorAfterBatchReports> {\n"
+            "    if e.is::<ErrorAfterBatchReports>() {}\n"
+            "    match e.downcast::<ErrorAfterBatchReports>() {\n"
+            "        Ok(x) => x.title_posts(), _ => 0 };\n"
+            "    ErrorAfterBatchReports::title_posts(&x);\n"
+            "    let Ok(ErrorAfterBatchReports { error, .. }) = r else { return };\n"
+            "    let ErrorAfterBatchReports { error, query } = x;\n"
+            "    matches!(r, Err(ErrorAfterBatchReports { query: Some(_), .. }));\n"
+            "    match r { ErrorAfterBatchReports { error, query } => 1 }\n"
+            "}\n",
+            {},
+        )
+
+    def test_comments_and_strings_are_not_sites(self) -> None:
+        self.check(
+            "//! ErrorAfterBatchReports::new, read_query_batches, write_pairwise_prologs\n"
+            "/// next_ranged_batch and `for b in query_batches`\n"
+            "// QueryBatches::scope_refusal\n"
+            "/* BatchCount::next_batch */\n"
+            'const A: &str = "ErrorAfterBatchReports::new read_query_batches";\n',
+            {},
+        )
+
+    def test_reader_and_prolog_calls_but_not_definitions(self) -> None:
+        self.check(
+            "pub(crate) fn read_query_batches() {}\n"
+            "fn write_pairwise_prologs() {}\n"
+            "fn f() {\n"
+            "    let b = query_batch::read_query_batches(a);\n"
+            "    let q = QueryBatches::new(a);\n"
+            "    let n = BatchCount::next_batch(a);\n"
+            "    write_pairwise_prologs(w);\n"
+            "    write_first_batch_prologs(w);\n"
+            "    write_format_prolog(w);\n"
+            "    write_tabular_prolog(w);\n"
+            "    write_tabular_prolog_warning(w);\n"
+            "    write_exception_prolog(w);\n"
+            "    write_mapped_empty_prologs(w);\n"
+            "    write_blastp_pairwise_prolog(w);\n"
+            "}\n",
+            {"reader": 3, "prolog": 7},
+        )
+
+    def test_loops_over_the_query_batches(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    for (range, input) in ranged_batches.iter() {}\n"
+            "    for batch in &query_batches {}\n"
+            "    for (i, s) in batches.starts.iter().enumerate() {}\n"
+            "    let x = reader.next_ranged_batch();\n"
+            "    for batch in batches {}\n"
+            "    for r in result_batches {}\n"
+            "    for r in 0..n { let query_batches = 1; }\n"
+            "    let v = ranged_batches.len();\n"
+            "    for r in items {}\n"
+            "}\n",
+            {"loop": 6},
+        )
+
+    def test_loops_are_counted_by_what_they_iterate_not_by_the_variable(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    for (index, batch) in batches.into_iter().enumerate() {}\n"
+            "    for batch in &phi.call.batches {}\n"
+            "    for batch in &batches[a..b] {}\n"
+            "    for batch in prepare_batches(batches, o).into_iter() {}\n"
+            "    for chunk in other {}\n"
+            "}\n",
+            {"loop": 4},
+        )
+
+    def test_field_accesses_of_the_batch_table_are_not_loops(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    let a = batches.starts[3];\n"
+            "    batches.starts.truncate(2);\n"
+            "    batches.starts.clear();\n"
+            "    if batches.starts.is_empty() {}\n"
+            "    for (i, s) in batches.starts.iter().enumerate() {}\n"
+            "}\n",
+            {"loop": 1},
+        )
+
+    def test_loops_with_a_brace_pattern_and_iterator_loops(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    for Batch { input, searched } in query_batches {}\n"
+            "    for (Batch { input }, n) in query_batches.iter().zip(x) {}\n"
+            "    query_batches.iter().try_for_each(|b| g(b))?;\n"
+            "    ranged_batches.par_iter().for_each(|b| g(b));\n"
+            "    other.iter().for_each(|b| g(b));\n"
+            "    let u = Foo { a: 1 };\n"
+            "}\n"
+            "impl<T> Trait for Batches<T> {\n"
+            "    fn g(&self) { for x in 0..n {} }\n"
+            "}\n"
+            "fn h<F: for<'a> Fn(&'a batches)>(f: F) {}\n",
+            {"loop": 4},
+        )
+
+    def test_while_let_collect_and_a_for_each_after_a_block_closure_are_loops(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    while let Some(batch) = query_batches.pop_front() { g(batch)?; }\n"
+            "    while let Some(b) = reader.next_ranged_batch() {}\n"
+            "    while let Some(x) = queue.pop() {}\n"
+            "    while i < batches.len() {}\n"
+            "    let r: Vec<_> = query_batches.iter().map(|b| search(b)).collect::<Result<_>>()?;\n"
+            "    let v = query_batches.iter().map(|b| s(b)).collect::<anyhow::Result<Vec<_>>>();\n"
+            "    let w: Vec<_> = query_batches.iter().map(|b| search(b)).collect::<Vec<_>>();\n"
+            "    let u = other.iter().map(|b| search(b)).collect::<Result<Vec<_>, E>>()?;\n"
+            "    query_batches.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+            "    items.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+            "    items.iter().for_each(|x| { let batches = 1; });\n"
+            "}\n",
+            {"loop": 5},
+        )
+
+    def test_a_chain_ends_at_the_statement_not_at_a_block_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {BLASTN: (
+                "fn f() {\n"
+                "    let done = 1;\n"
+                "    run(|| { x(); }, query_batches.len());\n"
+                "    items.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+                "    let e = match r { A => query_batches.iter().for_each(|b| h(b)), B => () };\n"
+                "}\n")})
+            sites = ratchet.count(root, (BATCH,))[0][
+                ("batch-driver", f"LOSAT/src/{BLASTN}", "loop")].sites
+            # the site shows the iterated expression (the old checker's "for_each over ...")
+            self.assertEqual(sites, [f"LOSAT/src/{BLASTN}:5 `query_batches.iter()`"])
+
+    def test_a_rename_of_the_wrap_type_is_found_anywhere_outside_test_code(self) -> None:
+        for text in (
+            "#[cfg(test)]\nmod t { use crate::x::ErrorAfterBatchReports as T; }\n"
+            "use crate::x::ErrorAfterBatchReports as Late;\nfn f() { Late::new(e); }\n",
+            "type Late = ErrorAfterBatchReports;\nfn f() { Late::new(e); Late { error: e }; }\n",
+            "type Late = crate::blastinput::app::ErrorAfterBatchReports;\n",
+            "type Late = ErrorAfterBatchReports;\n#[cfg(test)]\nmod t { type T = X; }\n",
+        ):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                batch_tree(root, {BLASTN: text})
+                code, out = batch_run(root, [])
+                self.assertEqual(code, 2, out)
+                self.assertIn("is renamed", out)
+        with tempfile.TemporaryDirectory() as tmp:  # in test code, and not a rename
+            root = Path(tmp)
+            batch_tree(root, {BLASTN: (
+                "#[cfg(test)]\nmod t { use crate::x::ErrorAfterBatchReports as T; }\n"
+                "#[cfg(test)]\ntype U = ErrorAfterBatchReports;\n"
+                "type R = Result<ErrorAfterBatchReports, E>;\n")})
+            self.assertEqual(batch_run(root, [])[0], 0)
+
+    def test_a_rename_in_an_owner_file_stops_the_check_too(self) -> None:
+        for owner in ("batch_run", "query_batch", "seq_range"):
+            with self.subTest(owner), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                batch_tree(root, {
+                    "blastinput/mod.rs": f"pub mod {owner};\n",
+                    f"blastinput/{owner}.rs": "use crate::x::ErrorAfterBatchReports as Late;\n",
+                })
+                code, out = batch_run(root, [])
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"LOSAT/src/blastinput/{owner}.rs:1", out)
+
+    def test_a_name_inside_a_longer_name_is_not_a_site(self) -> None:
+        # As the old checker's leading `\b` decided: a word character before the name (`_`, a
+        # digit, a letter of any script) hides it, and a name may start inside a longer match.
+        self.check(
+            "fn f() {\n"
+            "    MyErrorAfterBatchReports::new(e);\n"
+            "    \u00e9ErrorAfterBatchReports::new(e);\n"
+            "    my_read_query_batches(a);\n"
+            "    not_batch_failure(e);\n"
+            "    x2write_format_prolog(w);\n"
+            "    re_next_ranged_batch(r);\n"
+            "    transfor b in batches {}\n"
+            "    xErrorAfterBatchReports::ErrorAfterBatchReports::new(e);\n"
+            "}\n",
+            {"wrap": 1},
+        )
+
+    def test_run_query_batches_next_ranged_batch_and_the_planner(self) -> None:
+        self.check(
+            "fn run_query_batches() {}\n"
+            "fn next_ranged_batch() {}\n"
+            "fn f() {\n"
+            "    run_query_batches(a);\n"
+            "    search.run_query_batches(a);\n"
+            "    next_ranged_batch(a);\n"
+            "    let b = query_input.batches(batch_size);\n"
+            "    let c = QueryInput::whole(r)\n"
+            "        .batches(n);\n"
+            "    let d = traced.batches(&spans);\n"
+            "    let e = engine.batches(&[count]);\n"
+            "}\n",
+            {"loop": 4, "reader": 2},
+        )
+
+    def test_reader_names_of_blastx_and_use_items_are_not_sites(self) -> None:
+        self.check(
+            "use crate::a::{read_batches, QueryBatchReader, write_pairwise_prologs};\n"
+            "use crate::b::read_source_batches;\n"
+            "pub(crate) use self::c::{\n    BatchCount::next_batch,\n    after_batch_reports,\n};\n"
+            "pub(crate) fn read_batches() {}\n"
+            "fn f(read: &mut QueryBatchReader<'_>) {\n"
+            "    stream.read_batches(a);\n"
+            "    read_source_batches(a);\n"
+            "}\n",
+            {"reader": 3},
+        )
+
+    def test_helpers_that_make_the_wrap_are_counted_at_their_callers(self) -> None:
+        self.check(
+            "fn after_batch_reports(e: E) -> E { ErrorAfterBatchReports::new(e) }\n"
+            "fn batch_failure(e: E) -> E { e }\n"
+            "fn search_error_held(e: E) -> E { e }\n"
+            "fn f() {\n"
+            "    return Err(after_batch_reports(e));\n"
+            "    batch_failure(e);\n"
+            "    split_steps::batch_failure(args, 0, e);\n"
+            "    map_err(&after_batch_reports);\n"
+            "    super::native::search_error_held(e);\n"
+            "}\n",
+            {"wrap": 6},
+        )
+
+    def test_a_match_guard_is_a_pattern_not_a_construction(self) -> None:
+        self.check(
+            "fn f(r: R) {\n"
+            "    match r {\n"
+            "        Ok(ErrorAfterBatchReports { error, query }) if query.is_some() => 1,\n"
+            "        Err(ErrorAfterBatchReports { error, query })\n"
+            "            if error.is_empty() => 2,\n"
+            "        _ => 3,\n"
+            "    }\n"
+            "}\n",
+            {},
+        )
+
+    def test_the_blastx_prolog_writer_is_counted_only_under_blastx(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {
+                "algorithm/mod.rs": "pub mod blastn;\npub mod blastx;\n",
+                "algorithm/blastx/mod.rs": "",
+                "algorithm/blastx/native.rs": "fn f() { report::write_prolog(w); }\n",
+                BLASTN: "fn f() { report::write_prolog(w); }\n",
+            })
+            write(root, "LOSAT/src/algorithm/blastx/mod.rs", "mod native;\n")
+            self.assertEqual(batch_counts(root), {("algorithm/blastx/native.rs", "prolog"): 1})
+
+    def test_the_readers_own_module_is_not_counted_for_reader_and_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {
+                "blastinput/mod.rs": "pub mod query_batch;\npub mod seq_range;\n",
+                "blastinput/query_batch.rs":
+                    "fn a() { read_batches(x); next_ranged_batch(y); "
+                    "write_pairwise_prologs(w); }\n",
+                "blastinput/seq_range.rs": "fn a() { for b in batches {} x.batches(n); }\n",
+            })
+            self.assertEqual(batch_counts(root), {("blastinput/query_batch.rs", "prolog"): 1})
+
+    def test_an_exempted_loop_is_not_counted_up_to_its_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {BLASTN: (
+                "fn f() {\n    for b in &mut batches {}\n    for b in &mut  batches {}\n"
+                "    for b in &mut batches {}\n    for b in batches {}\n}\n")})
+            exempt = {(BLASTN, "&mut batches"): 2}
+            self.assertEqual(batch_counts(root, exempt), {(BLASTN, "loop"): 2})
+
+    def test_a_test_loop_does_not_take_the_exemption_of_a_production_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {BLASTN: (
+                "#[cfg(test)]\nmod t { fn a() { for b in &mut batches {} } }\n"
+                "fn f() { for b in &mut batches {} }\n"
+                "fn g() { for b in &mut batches {} }\n")})
+            spare = ("batch-driver", f"LOSAT/src/{BLASTN}", "&mut batches")
+            got, used = ratchet.count(root, (BATCH,), {spare: 1})
+            key = ("batch-driver", f"LOSAT/src/{BLASTN}", "loop")
+            self.assertEqual({k: found.n for k, found in got.items()}, {key: 1})
+            self.assertEqual(used, {spare: 1})
+            self.assertEqual(got[key].sites, [f"LOSAT/src/{BLASTN}:4 `&mut batches`"])
+
+    def test_test_code_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {
+                BLASTN: (
+                    "#[cfg(test)]\nmod loops_tests;\nmod helper;\n"
+                    "fn code() { ErrorAfterBatchReports::new(e); }\n"
+                    "#[cfg(test)]\nmod inline { fn t() { ErrorAfterBatchReports::new(e); } }\n"
+                    "#[test]\nfn one() { ErrorAfterBatchReports::new(e); }\n"
+                    "#[cfg(test)]\nfn two() { read_query_batches(a); }\n"
+                    "#[cfg(not(test))]\nfn three() { read_query_batches(a); }\n"
+                ),
+                "algorithm/blastn/loops_tests.rs": "fn t() { ErrorAfterBatchReports::new(e); }\n",
+                "algorithm/blastn/helper.rs": "fn h() { ErrorAfterBatchReports::new(e); }\n",
+            })
+            self.assertEqual(batch_counts(root), {
+                (BLASTN, "wrap"): 1,
+                (BLASTN, "reader"): 1,
+                ("algorithm/blastn/helper.rs", "wrap"): 1,
+            })
+
+    def test_a_tests_file_the_tree_does_not_reach_is_test_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {
+                "algorithm/blastn/orphan_tests.rs": "fn t() { read_query_batches(a); }\n",
+                "algorithm/blastn/orphan.rs": "fn t() { read_query_batches(a); }\n",
+            })
+            self.assertEqual(batch_counts(root), {("algorithm/blastn/orphan.rs", "reader"): 1})
+
+    def test_the_driver_file_is_not_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            batch_tree(root, {
+                "blastinput/mod.rs": "pub mod batch_run;\n",
+                "blastinput/batch_run.rs":
+                    "fn run() { read_query_batches(a); write_pairwise_prologs(w); }\n",
+            })
+            self.assertEqual(batch_counts(root), {})
+
+
+class BatchDriverRatchet(unittest.TestCase):
+    WHERE = f"LOSAT/src/{BLASTN}"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        batch_tree(self.root, {BLASTN: (
+            "fn f() {\n"
+            "    ErrorAfterBatchReports::new(a);\n"
+            "    ErrorAfterBatchReports::new(b);\n"
+            "    read_query_batches(c);\n"
+            "}\n")})
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def unexpected(self, out: str) -> list[str]:
+        return [line for line in out.splitlines() if line.startswith("UNEXPECTED")]
+
+    def test_listed_counts_pass(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("unexpected=0\tstale=0", out)
+
+    def test_a_count_above_the_row_is_unexpected_and_names_every_site(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t1", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 1, out)
+        cells = self.unexpected(out)[0].split("\t")
+        self.assertEqual(cells[1:5], ["batch-driver", self.WHERE, "wrap", "found=2 listed=1"])
+        # every site: the new one is one of them
+        self.assertEqual(cells[5].split("; "), [f"{self.WHERE}:2", f"{self.WHERE}:3"])
+        self.assertIn("unexpected=1\tstale=0", out)
+        self.assertIn("above the row", cells[6])
+
+    def test_every_unexpected_says_to_move_the_code_onto_the_driver(self) -> None:
+        # The old message named the cut's date; this check holds no date (the `#policy` line
+        # does), and each UNEXPECTED says what to do instead.
+        cases = {
+            "above the row": ([f"{BLASTN}\twrap\t1", f"{BLASTN}\treader\t1"], None),
+            "above frozen, no case": ([f"{BLASTN}\twrap\t2\t1\t", f"{BLASTN}\treader\t1"], None),
+            "not listed": ([f"{BLASTN}\twrap\t2"], None),
+            "shrink-only": ([f"{BLASTN}\twrap\t2\t1\t#1900", f"{BLASTN}\treader\t1"],
+                            {"batch-driver": "shrink-only"}),
+        }
+        for name, (rows, policies) in cases.items():
+            with self.subTest(name):
+                code, out = batch_run(self.root, rows, policies=policies)
+                self.assertEqual(code, 1, out)
+                (line,) = self.unexpected(out)
+                self.assertIn("move the code onto the one batch driver", line)
+                self.assertIn("batch_run.rs, once it exists", line)
+        line = self.unexpected(batch_run(self.root, cases["above the row"][0])[1])[0]
+        self.assertIn("under policy reasons, raise the row", line)
+        self.assertIn("name the pull request in column case", line)
+
+    def test_a_raised_row_passes_with_a_case_and_fails_without(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2\t1\t#1900 a v0.2.0 fix",
+                                          f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 0, out)
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2\t1\t", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 1, out)  # raised above `frozen`, no case
+        self.assertIn(f"UNEXPECTED\tbatch-driver\t{self.WHERE}\twrap\tfound=2 listed=2", out)
+        self.assertIn("above the frozen 1 with an empty case", out)
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2\t1", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 1, out)  # a row that ends after `frozen` has an empty case
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t1\t1\t#1900", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 1, out)  # a case does not raise the row
+        self.assertIn("above the row", out)
+
+    def test_a_row_that_is_not_listed_has_frozen_0_and_needs_a_case(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1\t0\t#1901"])
+        self.assertEqual(code, 0, out)
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1\t0\t"])
+        self.assertEqual(code, 1, out)
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2"])
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"UNEXPECTED\tbatch-driver\t{self.WHERE}\treader\tfound=1 listed=0", out)
+
+    def test_a_case_may_stay_on_a_row_that_fell_back_to_frozen(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2\t2\t#1900", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 0, out)
+
+    def test_an_unlisted_file_or_kind_is_unexpected(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2"])
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"UNEXPECTED\tbatch-driver\t{self.WHERE}\treader\tfound=1 listed=0", out)
+
+    def test_a_count_below_the_list_or_a_gone_row_is_stale(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t3", f"{BLASTN}\treader\t1",
+                                          "algorithm/blastn/gone.rs\tloop\t1"])
+        self.assertEqual(code, 0, out)  # STALE alone does not fail
+        self.assertEqual(batch_run(self.root, None, "--strict")[0], 1)
+        self.assertIn("::warning file=LOSAT/tests/owner_sites.tsv::STALE "
+                      f"batch-driver {self.WHERE} wrap: 2 of 3 sites left: lower the row to 2", out)
+        self.assertIn("::warning file=LOSAT/tests/owner_sites.tsv::STALE batch-driver "
+                      "LOSAT/src/algorithm/blastn/gone.rs loop: 0 of 1 sites left: remove the row",
+                      out)
+        self.assertIn(f"STALE\tbatch-driver\t{self.WHERE}\twrap\tfound=2 listed=3", out)
+        self.assertIn("STALE\tbatch-driver\tLOSAT/src/algorithm/blastn/gone.rs\tloop\t"
+                      "found=0 listed=1\t-", out)
+        self.assertIn("unexpected=0\tstale=2", out)
+
+    def test_stale_is_printed_without_failing_and_fails_with_strict(self) -> None:
+        rows = [f"{BLASTN}\twrap\t3", f"{BLASTN}\treader\t1"]
+        code, out = batch_run(self.root, rows)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"STALE\tbatch-driver\t{self.WHERE}\twrap", out)
+        self.assertNotIn("UNEXPECTED", out)
+        code, out = batch_run(self.root, rows, "--strict")
+        self.assertEqual(code, 1, out)
+        self.assertIn("unexpected=0\tstale=1", out)
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1"], "--strict")
+        self.assertEqual(code, 0, out)
+
+    def test_unexpected_fails_without_strict_too(self) -> None:
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t1", f"{BLASTN}\treader\t1"])
+        self.assertEqual(code, 1, out)
+
+    def test_the_sites_option_reads_another_list(self) -> None:
+        other = self.root / "other.tsv"
+        other.write_text(tsv([batch_row(f"{BLASTN}\twrap\t2\t2"),
+                              batch_row(f"{BLASTN}\treader\t1\t1")]), encoding="utf-8")
+        code, out = batch_run(self.root, [f"{BLASTN}\twrap\t1"], "--sites", str(other))
+        self.assertEqual(code, 0, out)
+        self.assertIn("unexpected=0\tstale=0", out)
+
+    def test_a_listed_exemption_that_is_gone_is_stale_and_a_malformed_one_exits_2(self) -> None:
+        rows = [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1"]
+        code, out = batch_run(self.root, rows, exempt=[f"{BLASTN}\t&mut batches\t1\tsimd lanes"])
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"STALE\tbatch-driver\t{self.WHERE}\t#exempt `&mut batches`\t"
+                      "found=0 listed=1\t-\t", out)
+        self.assertIn("::warning file=LOSAT/tests/owner_sites.tsv::STALE batch-driver "
+                      f"{self.WHERE} #exempt `&mut batches`: 0 of 1 exempted sites left: "
+                      "remove the line", out)
+        self.assertEqual(batch_run(self.root, rows, "--strict",
+                                   exempt=[f"{BLASTN}\t&mut batches\t1\tsimd lanes"])[0], 1)
+        for bad in (
+            [f"{BLASTN}\t&mut batches\t1\t"],  # no reason
+            [f"{BLASTN}\t&mut  batches\t1\tsimd"],  # spaces not collapsed
+            [f"{BLASTN}\t&mut batches\t0\tsimd"],
+            [f"{BLASTN}\tb\t1\tr", f"{BLASTN}\tb\t2\tr"],
+            [f"{BLASTN}\t&mut batches\t1"],  # five cells
+            [f"{BLASTN}\t&mut batches\t1\tsimd\tmore"],  # seven cells
+            ["algorithm/blastn/mod\t&mut batches\t1\tsimd"],  # not a .rs file
+            [f"{BLASTN}\t\t1\tsimd"],  # no expression
+        ):
+            with self.subTest(bad=bad):
+                code, out = batch_run(self.root, rows, exempt=bad)
+                self.assertEqual(code, 2, out)
+                self.assertIn("owner-site ratchet error", out)
+        text = tsv([batch_row(r) for r in rows],
+                   exempt=[f"#exempt\tno-such\tLOSAT/src/{BLASTN}\tb\t1\tr"])
+        self.assertEqual(run(self.root, text)[0], 2)  # an unknown family
+
+    def test_an_exemption_takes_its_count_and_the_loops_beyond_it_are_sites(self) -> None:
+        # Not STALE: a loop beyond the exemption's count is counted as a site (as before the fold).
+        write(self.root, f"LOSAT/src/{BLASTN}",
+              "fn f() {\n    for b in &mut batches {}\n    for b in &mut batches {}\n"
+              "    for b in &mut batches {}\n}\n")
+        lanes = f"{BLASTN}\t&mut batches\t{{}}\tsimd lanes"
+        code, out = batch_run(self.root, [f"{BLASTN}\tloop\t1"], exempt=[lanes.format(2)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("exempt=2\tunexpected=0\tstale=0", out)
+        code, out = batch_run(self.root, [], exempt=[lanes.format(2)])
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"UNEXPECTED\tbatch-driver\t{self.WHERE}\tloop\tfound=1 listed=0\t"
+                      f"{self.WHERE}:4 `&mut batches`\t", out)
+        code, out = batch_run(self.root, [], exempt=[lanes.format(3)])
+        self.assertEqual(code, 0, out)
+        code, out = batch_run(self.root, [], exempt=[lanes.format(4)])
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"STALE\tbatch-driver\t{self.WHERE}\t#exempt `&mut batches`\t"
+                      "found=3 listed=4\t-\tfewer sites than the exemption takes: lower its count "
+                      "to 3", out)
+
+    def test_a_rename_of_the_wrap_type_exits_2(self) -> None:
+        write(self.root, f"LOSAT/src/{BLASTN}",
+              "use crate::blastinput::app::ErrorAfterBatchReports as Late;\n"
+              "fn f() { Late::new(e); }\n")
+        code, out = batch_run(self.root, [])
+        self.assertEqual(code, 2, out)
+        self.assertIn("is renamed", out)
+        self.assertIn(f"{self.WHERE}:1", out)
+
+    def test_list_without_a_list_file_freezes_every_count(self) -> None:
+        code, out = batch_run(self.root, None, "--list")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [  # sorted by family, file and key
+            HEADER.rstrip("\n"), f"batch-driver\t{self.WHERE}\treader\t1\t1\t",
+            f"batch-driver\t{self.WHERE}\twrap\t2\t2\t"])
+
+    def test_list_keeps_the_case_and_frozen_and_gives_a_new_row_frozen_0(self) -> None:
+        write(self.root, "LOSAT/tests/owner_sites.tsv",
+              tsv([batch_row(f"{BLASTN}\twrap\t1\t1\t#1900")]))
+        code, out = batch_run(self.root, None, "--list")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[1:], [
+            f"batch-driver\t{self.WHERE}\treader\t1\t0\t",
+            f"batch-driver\t{self.WHERE}\twrap\t2\t1\t#1900"])
+        # the listed rows after `--list` fail the check until the new row names its case
+        self.assertEqual(batch_run(self.root, [f"{BLASTN}\twrap\t2\t1\t#1900",
+                                               f"{BLASTN}\treader\t1\t0"])[0], 1)
+
+    def test_list_lowers_frozen_to_a_count_that_fell(self) -> None:
+        write(self.root, "LOSAT/tests/owner_sites.tsv",
+              tsv([batch_row(f"{BLASTN}\twrap\t5\t4\t#1900")]))
+        code, out = batch_run(self.root, None, "--list")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[2], f"batch-driver\t{self.WHERE}\twrap\t2\t2\t#1900")
+
+    def test_list_with_a_malformed_list_exits_2_and_only_a_missing_list_is_empty(self) -> None:
+        write(self.root, "LOSAT/tests/owner_sites.tsv",
+              tsv([batch_row(f"{BLASTN}\twrap\t2")]).replace(HEADER, ""))
+        code, out = batch_run(self.root, None, "--list")
+        self.assertEqual(code, 2, out)
+        self.assertIn("header", out)
+        write(self.root, "LOSAT/tests/owner_sites.tsv",
+              tsv([f"batch-driver\t{self.WHERE}\twrap\ttwo\t2"]))
+        self.assertEqual(batch_run(self.root, None, "--list")[0], 2)
+
+    def test_a_malformed_list_or_tree_exits_2(self) -> None:
+        for rows in (
+            [f"{BLASTN}\twrap\t2\t1\tcase\textra"],
+            [f"{BLASTN}\twrap\t2\tcase"],  # `frozen` is not a number
+            [f"{BLASTN}\twrap\t2\t-1"],
+            [f"{BLASTN}\tsometimes\t2"],
+            [f"{BLASTN}\twrap\t0"],
+            [f"{BLASTN}\twrap\ttwo"],
+            ["algorithm/blastn/mod\twrap\t2"],
+            [f"{BLASTN}\twrap\t2", f"{BLASTN}\twrap\t1"],
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(batch_run(self.root, rows)[0], 2, rows)
+        rows = [batch_row(f"{BLASTN}\twrap\t2")]
+        code, out = run(self.root, tsv(rows).replace(HEADER, ""))
+        self.assertEqual(code, 2)
+        self.assertIn("header", out)
+        code, out = run(self.root, tsv(rows).replace(HEADER, "family\tfile\tkey\tcount\tcase\n"))
+        self.assertEqual(code, 2)
+        self.assertIn("header", out)
+        (self.root / "LOSAT/src/lib.rs").unlink()
+        self.assertEqual(batch_run(self.root, [])[0], 2)
+
+    def test_a_module_that_cannot_be_followed_exits_2(self) -> None:
+        cases = {
+            "no file found for `mod missing;`": {BLASTN: "mod missing;\n"},
+            "takes its path from `cfg_attr`": {
+                BLASTN: '#[cfg_attr(unix, path = "imp_unix.rs")]\nmod imp;\n',
+                "algorithm/blastn/imp.rs": "",
+                "algorithm/blastn/imp_unix.rs": "",
+            },
+        }
+        for message, files in cases.items():
+            with self.subTest(message), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                batch_tree(root, files)
+                code, out = batch_run(root, [])
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"LOSAT/src/{BLASTN}:", out)
+                self.assertIn(message, out)
 
 
 class MaskTs(unittest.TestCase):

@@ -30,8 +30,9 @@ name: Dev head
 # GitHub starts a schedule and a workflow_run only from the file on the default branch, main. main
 # and dev carry the same file; the copy on main is the one that runs, and it starts dev's own
 # copies of ci.yml and dev-quick.yml. The two new triggers therefore start when main has this file.
-# A run started by hand (workflow_dispatch) does both jobs, and its `quick` job reports only runs
-# of dev-quick.yml on dev's current head.
+# A run started by hand (workflow_dispatch) runs the file of the branch it is started on, so a run
+# on dev does both jobs before main has this file; its `quick` job reports only runs of
+# dev-quick.yml on dev's current head.
 on:
   schedule:
     # Job `ci` runs on every schedule but the ten-minute one below: edit the text of that one only
@@ -172,8 +173,9 @@ jobs:
             exit 1
           }
           # A dispatch that fails is an error of this run, and the report below still runs. By
-          # hand only, a 404 from GitHub means that main has no dev-quick.yml yet (a workflow is
-          # started by hand only from the file on main): that is a notice, not an error.
+          # hand only, a 404 from GitHub means that GitHub does not know dev-quick.yml yet (it
+          # knows a workflow once the file has run on any branch, as the pull request that adds it
+          # runs it; main need not have it): that is a notice, not an error.
           start() {
             local err="$RUNNER_TEMP/dispatch.err"
             if try gh workflow run dev-quick.yml --ref dev 2> "$err"; then
@@ -184,7 +186,7 @@ jobs:
             cat "$err" >&2
             if [ "$EVENT" = workflow_dispatch ] \
               && grep -qE 'HTTP 404|could not find any workflows' "$err"; then
-              echo "::notice::dev-quick.yml is not on main yet, so GitHub does not start it by hand; the light check starts once main has it."
+              echo "::notice::GitHub does not know dev-quick.yml yet (404), so it was not started; it knows it once the file has run on any branch."
             else
               echo "::error::dev-quick.yml was not started on dev (${head:0:9}); the report below still runs."
               rc=1

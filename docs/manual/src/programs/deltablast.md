@@ -83,11 +83,7 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 
 ## What LOSAT refuses
 
-Not yet supported:
-
-- `-outfmt` `13` to `16`. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
-
-Also refused:
+`-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors. LOSAT refuses:
 
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
 - `-use_sw_tback`.

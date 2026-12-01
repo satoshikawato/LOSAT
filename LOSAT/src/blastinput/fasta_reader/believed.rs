@@ -239,18 +239,45 @@ pub(crate) fn refused_id(
     None
 }
 
+/// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
+/// reader, the queries of a scope (`query_batch::QueryScope`, whose key store holds more kinds of
+/// keys than these, apart by their labels).
+pub(crate) trait SeenIds {
+    /// Whether an id read before has the key `key`: of its `scope_keys`, its `name_held_keys`
+    /// (which include the own kind of `name_keys`) or the own kind of its `version_keys`.
+    fn holds(&self, key: u64) -> bool;
+
+    /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
+    /// the caller made.
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]);
+}
+
+impl SeenIds for HashSet<u64> {
+    fn holds(&self, key: u64) -> bool {
+        self.contains(&key)
+    }
+
+    fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
+        self.extend(scope_keys.iter().copied());
+        let mut held = Vec::new();
+        name_held_keys(id, &mut held);
+        self.extend(held);
+        self.extend(version_keys(id).map(|(own, _)| own));
+    }
+}
+
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
 /// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the keys of the ids (`scope_keys`, `name_held_keys` and the own
-/// kind of `version_keys`). A record of the other role is
-/// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
-/// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
-/// the running application's where it runs another program's strategy).
+/// DECISIONS.md` 11, 12). Adds the ids to `seen`, each after its checks (its own keys answer none
+/// of them). A record of the other role is `crate::seqid::id_scope::IdScope::add_record`'s.
+/// `program`: the program whose rules of the queries' scope apply (BLASTN's, PSIBLAST's); `name`:
+/// the name in the refusal (`program`'s, or the running application's where it runs another
+/// program's strategy).
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
-    seen: &mut HashSet<u64>,
+    seen: &mut impl SeenIds,
     role: &str,
     program: &str,
     name: &str,
@@ -275,7 +302,7 @@ pub(crate) fn duplicate_id(
     for id in ids {
         keys.clear();
         scope_keys(id, &mut keys);
-        if keys.iter().any(|key| seen.contains(key)) {
+        if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
                     "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
@@ -291,9 +318,8 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        seen.extend(keys.iter().copied());
         if let Some((_, other)) = name_keys(id) {
-            if seen.contains(&other) {
+            if seen.holds(other) {
                 return Some(anyhow::anyhow!(
                     "two {role} records have the name of {} with and without an accession under \
                      -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
@@ -302,14 +328,9 @@ pub(crate) fn duplicate_id(
                 ));
             }
         }
-        // The keys by which the scope's lookups find the id by its name (`weak_keys` of a
-        // database sequence's id, `QueryScope::has_key`); `name_keys`' own kind among them.
-        keys.clear();
-        name_held_keys(id, &mut keys);
-        seen.extend(keys.iter().copied());
         if program == "BLASTN" || role == "subject" {
-            if let Some((own, other)) = version_keys(id) {
-                if seen.contains(&other) {
+            if let Some((_, other)) = version_keys(id) {
+                if seen.holds(other) {
                     let why = if role == "query" {
                         "NCBI BLAST+'s BLASTN writes a warning of its scope"
                     } else {
@@ -322,9 +343,9 @@ pub(crate) fn duplicate_id(
                         fasta(id)
                     ));
                 }
-                seen.insert(own);
             }
         }
+        seen.add_id(id, &keys);
     }
     None
 }

@@ -35,7 +35,9 @@ NCBI BLAST+ 2.17.0's makeblastdb), the version 4 databases of `tests/db_search/t
   title with such a byte: the second batch looks the taxid up in the other volume);
 - `tc_h3_p` / `tc_h3_n`: H3 (two clean titles of the taxids 99990 and 100246, one slot of NCBI's taxonomy
   cache of a volume; no query hits them), the first volume of the aliases `tc_h31_p.pal` /
-  `tc_h31_n.nal` (`DBLIST tc_h3 tc_h1`);
+  `tc_h31_n.nal` (`DBLIST tc_h3 tc_h1`) and `tc_h3t_p.pal` / `tc_h3t_n.nal` (`DBLIST tc_h3 tc`; the query
+  `tc_qh3t`, H3's taxid 100246 then `tc`'s title with such a byte, a5: one batch whose loads look up a taxid
+  outside the index of `tests/seqdb/taxdb`'s databases, which reads no record of an empty `taxdb.btd`);
 - the queries `tc_q200` and `tc_q201` (BIG's OIDs 0 to 197 or 198 and OID 256: 200 or 201 Seq-align ids
   with OIDs 1 and 257), `tc_q260` (BIG's OIDs 0 to 259 in one query), `tc_qslotu` (BIG's OID 258 with OIDs
   4 to 13, then OIDs 2 and 258) and `tc_qslotu1` (its first query);
@@ -168,7 +170,7 @@ TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # rows that LOSAT writes before it refuses the second batch); the families in the orders A B C, B A C, A C B and
 # A B A; DU's v0 and v1 letters; BIG's OIDs 0 to 197 or 198 with OID 256 (with OIDs 1 and 257, whose letters OIDs 0
 # and 256 share, 200 or 201 Seq-align ids: one map or NCBI's pieces); H1's clean subject then the other, and the
-# reverse.
+# reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch).
 MORE_QUERIES = {
     "tc_q260": [(b"q260 big", "".join(BIG[i][2] for i in range(260)))],
     "tc_q200": [(b"q200", "".join(BIG[i][2] for i in range(198)) + BIG[256][2])],
@@ -176,6 +178,7 @@ MORE_QUERIES = {
     "tc_qh1": [(b"qa clean", H1_CLEAN), (b"qb bad", H1_BAD)],
     "tc_qh1r": [(b"qb bad", H1_BAD), (b"qa clean", H1_CLEAN)],
     "tc_qh2": [(b"qc other volume", H2_CLEAN), (b"qb bad", H1_BAD)],
+    "tc_qh3t": [(b"qx other taxid", H3[1][2]), (b"qn a5 title", SUBJECTS[4][2])],
     "tc_qslotu": [(b"qsu1 dee and ten", D + "".join(BIG[i][2] for i in range(4, 14))), (b"qsu2 cee dee", C + D)],
     "tc_qslotu1": [(b"qsu1 dee and ten", D + "".join(BIG[i][2] for i in range(4, 14)))],
     "tc_qabc": [FAM_QUERIES[c] for c in "ABC"],
@@ -292,6 +295,8 @@ def main():
             f"TITLE tc h1 h2 alias\nDBLIST tc_h1_{mol} tc_h2_{mol}\n")
         open(os.path.join(HERE, f"tc_h31_{mol}.{mol}al"), "w").write(
             f"TITLE tc h3 h1 alias\nDBLIST tc_h3_{mol} tc_h1_{mol}\n")
+        open(os.path.join(HERE, f"tc_h3t_{mol}.{mol}al"), "w").write(
+            f"TITLE tc h3 tc alias\nDBLIST tc_h3_{mol} tc_{mol}\n")
 
 
 if __name__ == "__main__":

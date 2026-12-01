@@ -243,6 +243,9 @@ fn expected(program: &str, case: &Case) -> Streams {
         posted.extend(err);
         return (out, posted, status);
     }
+    if let Some((_, flat)) = nested_query_row(program, &case.name) {
+        return expected_row(program, flat);
+    }
     if cfg!(windows) {
         if let Some(directory) = input_directory(program, case) {
             let (missing, missing_name) = missing_input(program, case);

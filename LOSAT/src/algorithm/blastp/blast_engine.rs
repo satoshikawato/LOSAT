@@ -6615,16 +6615,22 @@ fn blastp_xml_failing_query(
 ///   after the next query's (or none, where that query's prefetch stops the run first), while
 ///   LOSAT's loads write them where it makes the report (probe corpus `ht` of line PS item
 ///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
-/// - Of FASTA queries, made after NCBI drops each query from its scope
-///   (`blast_xml2::queries_dropped`): a searched query `queries` whose Seq-id the database holds
-///   (`report::query_bioseq::refuse_found_dropped_query`).
+/// - Of FASTA queries, made after NCBI drops the batch's queries from its scope
+///   (`blast_xml2::queries_dropped`): the query of a batch's last report, whose Seq-id the
+///   database holds (`report::query_bioseq::refuse_found_dropped_query`); the reports before it
+///   in the batch are made in the scope and are not refused. That query is the batch's last
+///   (psiblast's batches are of one query); with rounds (`-num_iterations` other than 1), a
+///   deltablast batch of several queries ends with its first query's later rounds where that
+///   query's round 1 has alignments, else with its last query's round 1, which the search
+///   decides: both are refused (`searched_queries` by `batches`).
 #[cold]
 #[inline(never)]
 fn refuse_held_xml2_reports(
     args: &ResolvedBlastpArgs,
     outputs: &ReportOutputs<'_>,
     database: Option<&database::BlastpDatabase>,
-    queries: &[FastaRecord],
+    searched_queries: &[FastaRecord],
+    batches: &crate::blastinput::query_batch::QueryBatches,
 ) -> Result<()> {
     let Some(database) = database else {
         return Ok(());
@@ -6661,7 +6667,18 @@ fn refuse_held_xml2_reports(
         .seqid_lookup()
         .ok()
         .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
-    for record in queries {
+    let rounds = args
+        .psi_rounds
+        .as_ref()
+        .is_some_and(|plan| plan.num_iterations != 1);
+    let last_reports = batches.starts.iter().flat_map(|&(_, first)| {
+        let span = batches.searched_span(first);
+        let first_rounds = (rounds && span.len() > 1).then_some(span.start);
+        first_rounds
+            .into_iter()
+            .chain((!span.is_empty()).then(|| span.end - 1))
+    });
+    for record in last_reports.map(|query| &searched_queries[query]) {
         let id = match record.believed() {
             Some(ids) => ids.best.clone(),
             None => crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
@@ -6951,12 +6968,7 @@ fn search(
         // psiblast's XML2 and JSON reports against a database are held, and those of FASTA
         // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
         if args.app == BlastpApp::Psiblast {
-            refuse_held_xml2_reports(
-                &args,
-                outputs,
-                database,
-                &searched_queries[..batches.searched_done],
-            )?;
+            refuse_held_xml2_reports(&args, outputs, database, &searched_queries, &batches)?;
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523

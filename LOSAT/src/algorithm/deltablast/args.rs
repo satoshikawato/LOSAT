@@ -236,8 +236,8 @@ impl DeltablastArgs {
     }
 
     /// blastp's arguments for deltablast's search, after LOSAT's refusal of the output formats
-    /// that it does not write yet (outfmt 13 to 16; psiblast's reading of `-outfmt`,
-    /// `PsiblastArgs::check_outfmt`, names deltablast in it).
+    /// that it does not write (psiblast's reading of `-outfmt`, `PsiblastArgs::check_outfmt`,
+    /// names deltablast in it).
     pub fn into_blastp_args(self) -> Result<BlastpArgs> {
         PsiblastArgs::check_outfmt(
             os_str_bytes(&self.outfmt),

@@ -112,12 +112,15 @@ pub(super) fn search_rounds(
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
             // is `Some`), `CDeltaBlast::Run` opens `-rpsdb` and checks the domain search options
             // before the query splitter (`CHUNK_SIZE`) and before `BlastSetup_Validate`
-            // (`Sequence contains no data` / `Bad argument to function detected`).
+            // (`Sequence contains no data` / `Bad argument to function detected`). The start of
+            // the XML2 and JSON documents comes before (`PrintProlog`, deltablast_app.cpp:288, as
+            // in `run_queries`).
             if let Some(delta) = args
                 .delta
                 .as_deref()
                 .filter(|_| batches.stop_batch.is_some())
             {
+                start_round_documents(outputs, &Default::default())?;
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
@@ -601,8 +604,7 @@ fn round_io(
 /// `Iteration` after them and writes its header with the first), whether its outfmt 0 report starts
 /// with the prolog (`prolog`), its round (`io`), the query records in NCBI's scope for the
 /// batch (`scope_records`), and the XML2 and JSON documents of the run's formats that every round's
-/// call continues (`xml2_carries`, `run_queries`' one per run; `None` for deltablast's batch,
-/// whose outfmt 13 to 16 LOSAT refuses, `psiblast::args::writes_outfmt`).
+/// call continues (`xml2_carries`, `run_queries`' one per run, psiblast's and deltablast's).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -1237,6 +1239,13 @@ fn search_delta_batch(
         // The run's first round-1 search starts here (`refuse_at_round_one`).
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args, subject_source)?;
+            super::refuse_held_xml2_reports(
+                args,
+                outputs,
+                subject_source.database(),
+                searched_queries,
+                batches,
+            )?;
         }
         for result_index in 0..results.count {
             let (call_args, call_source, call_placements) =
@@ -1685,10 +1694,15 @@ fn run_queries(
             start: input_start,
             end: input_end,
             in_pssm: args.psi_search.as_deref(),
-            // The batch's last query (psiblast's batches are of one query); a deltablast batch of
-            // several queries with rounds ends otherwise (`search_delta_batch`, and the later
-            // rounds below).
-            dropped: Some(batch_queries.end - 1),
+            // The query of the batch's last report: the batch's last query (psiblast's batches are
+            // of one query); with rounds, the first query's, whose later rounds (below) end a
+            // deltablast batch of several queries where its round 1 has alignments (else
+            // `search_delta_batch` names the last query's round 1).
+            dropped: Some(if delta.is_some() && plan.num_iterations != 1 {
+                batch_queries.start
+            } else {
+                batch_queries.end - 1
+            }),
         };
         let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {

@@ -192,7 +192,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `freeze` keeps only those N bytes (`own_cut`), and stops where NCBI wrote fewer. A rejection row whose
   `covers` cell has a part ` | ncbi-stderr` checks its whole stderr too: LOSAT's minus its last line (the
   refusal) must be NCBI's stderr of the row's own command up to its exception report
-  (`Error: NCBI C++ Exception:`), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
+  (`Error: NCBI C++ Exception:`, or the application's `BLAST engine error: ` of an engine exception,
+  exit 3, `CATCH_ALL` as cited at `cli::NativeError`; line RG item X7-1r: BLASTP's XML of a found
+  query), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
   (`ncbi_stderr`; a run without that report stops it). A rejection row of outfmt 13 or 14 (`files`
   `xinclude`) expects the master and the side files of NCBI's run of its own command, compared as an
   `ncbi` row's (`xinclude.problems`), with its own rc and stderr (LOSAT's): NCBI writes each side file
@@ -798,8 +800,16 @@ def near_cut(row: dict[str, str]) -> int | None:
     return near[1] if near else None
 
 
-# What starts NCBI's report of the exception at which it stops (`ncbi_stderr`).
-EXCEPTION_REPORT = b"Error: NCBI C++ Exception:"
+# What starts NCBI's report of the exception at which it stops (`ncbi_stderr`): a C++ exception's, or the
+# application's report of an engine exception (`CATCH_ALL`'s `CBlastException` clause, exit 3, as cited at
+# `cli::NativeError`).
+EXCEPTION_REPORTS = (b"Error: NCBI C++ Exception:", b"BLAST engine error: ")
+
+
+def exception_report_at(stderr: bytes) -> int:
+    """Where NCBI's first report of the exception at which it stops starts in its stderr (`EXCEPTION_REPORTS`),
+    or -1 where it has none."""
+    return min((at for at in (stderr.find(report) for report in EXCEPTION_REPORTS) if at >= 0), default=-1)
 
 
 def ncbi_stderr(row: dict[str, str]) -> bool:
@@ -1369,6 +1379,25 @@ def refuse_engine_ncbirc() -> None:
                          "the directory of its cwd= token)")
 
 
+def no_core_dumps() -> None:
+    """Sets the soft `RLIMIT_CORE` of the harness to 1 byte, which every run it starts inherits: a run that a
+    signal ends (the rows of exit status -6: NCBI's aborts, and LOSAT's, which end as NCBI's do) ends at once,
+    without a core dump. Linux gives the core to the program of a `core_pattern` that starts with `|` whatever
+    the limit, 0 included, but for the limit 1, which it takes as no dump (core(5)); 1 byte is also below
+    every core file. On WSL the pattern is `|/wsl-capture-crash`, which sends the core to Windows: on
+    2026-11-30 a run of db.device.rps.q40outfull.6 took 0.13 s with it and 0.02 s without it (medians of 100),
+    up to 20 s under load, and one run did not end in the 600 s of `TIMEOUT` after its abort (line PS item
+    PS-RPSFULL). The run's exit status and output do not change. Nothing to do off POSIX, or where the hard
+    limit is 0 (the soft limit stays 0)."""
+    if os.name != "posix":
+        return
+    import resource  # POSIX
+
+    _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    if hard == resource.RLIM_INFINITY or hard >= 1:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, hard))
+
+
 def freeze(args: argparse.Namespace) -> int:
     refuse_engine_ncbirc()
     comments, rows = read_manifest()
@@ -1428,7 +1457,7 @@ def freeze(args: argparse.Namespace) -> int:
             if not device_mode(row):
                 refuse_signal(row, run.returncode)
             if ncbi_stderr(row):
-                cut = got.err.find(EXCEPTION_REPORT)
+                cut = exception_report_at(got.err)
                 if cut < 0:
                     raise SystemExit(f"{row['row_id']}: ncbi-stderr, but NCBI wrote no exception report")
                 err, err_path = got.err[:cut], FROZEN / f"{row['row_id']}.err"
@@ -1529,6 +1558,23 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     row.update(side_sha256=source.get("side_sha256", ""))
 
 
+# NCBI 2.17.0's release build tree, the prefix of the source paths in its exception lines (`T0 "<prefix>src/...cpp", line N`)
+# that every frozen file carries: LOSAT's `NCBI_BUILD_ROOT` (src/ncbi_exception.rs, read from there so the tree has one
+# owner) plus `/`. The Bioconda build of the same release (ws's NCBI) names its own tree,
+# `/opt/conda/conda-bld/blast_<n>/work/c++/`, which `release_tree` rewrites to this, so that a freeze made with either
+# build writes the same bytes.
+RELEASE_TREE = re.search(r'pub const NCBI_BUILD_ROOT: &str = "([^"]+)";',
+                         (ENGINE / "src" / "ncbi_exception.rs").read_text(encoding="utf-8")).group(1).encode() + b"/"
+BIOCONDA_TREE = re.compile(rb"/opt/conda/conda-bld/blast_\d+/work/c\+\+/(?=src/)")
+
+
+def release_tree(data: bytes) -> bytes:
+    """`data` (NCBI's stdout or stderr) with a Bioconda build's source-tree prefix (`BIOCONDA_TREE`) written as the
+    release tree's (`RELEASE_TREE`); the one place where a freeze takes it, for `freeze` and `freeze --threads N`
+    (`ncbi_row_run`) alike. Text without the prefix is returned as it is."""
+    return BIOCONDA_TREE.sub(lambda _: RELEASE_TREE, data)
+
+
 @dataclass
 class NcbiRun:
     """NCBI's run of an own `ncbi` row as `freeze` keeps it (`ncbi_row_run`): the process, its stdout and stderr as
@@ -1572,7 +1618,7 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         out, err = run.stdout, run.stderr
         if rps_dir_token(row):
             out, err = out.replace(str(db_dir).encode(), b"{db_dir}"), err.replace(str(db_dir).encode(), b"{db_dir}")
-        return NcbiRun(run, out, err, written)
+        return NcbiRun(run, release_tree(out), release_tree(err), written)
     run_env, stack = row_env(row, env), ncbi_stack(row)
     if files:
         written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
@@ -1597,7 +1643,7 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
     err = run.stderr
     if cwd_dir_token(row):
         err = err.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
-    return NcbiRun(run, out, err, written, pssms)
+    return NcbiRun(run, release_tree(out), release_tree(err), written, pssms)
 
 
 def side_cells(row: dict[str, str], got: NcbiRun) -> dict[str, str]:
@@ -2005,6 +2051,7 @@ def main() -> int:
     ck.add_argument("--library", action="store_true",
                     help="--losat is examples/library_command_line (the search through the library API)")
     args = parser.parse_args()
+    no_core_dumps()
     return freeze(args) if args.command == "freeze" else check(args)
 
 

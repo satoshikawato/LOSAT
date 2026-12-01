@@ -1,0 +1,956 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">x1"
+                  }
+                }
+              },
+              title "x1"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 58,
+              seq-data ncbieaa "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXXXXXX"
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">P69905.2 RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Homo sapiens] >P69906.2 RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ paniscus] >P69907.2 RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Pan troglodytes]"
+                  }
+                }
+              },
+              title "P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Homo sapiens] >P69906.2 RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Pan paniscus] >P69907.2 RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ troglodytes]"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 142,
+              seq-data ncbieaa "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPH
+FDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHA
+SLDKFLASVSTVLTSKYR"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P69905.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Homo sapiens] >sp|P69906.2| RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ paniscus] >sp|P69907.2| RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Pan troglodytes]\1sp|P01972.1| RecName: Full=Hemoglobin
+ subunit alpha-1/2; AltName: Full=Alpha-1/2-globin; AltName: Full=Hemoglobin
+ alpha-1/2 chain [Odocoileus virginianus virginianus]"
+                }
+              }
+            },
+            title "sp|P69905.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Homo sapiens] >sp|P69906.2| RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ paniscus] >sp|P69907.2| RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Pan troglodytes]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFD
+LSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASL
+DKFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01923.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Gorilla gorilla gorilla]\1sp|P01979.1|
+ RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin
+ [Ornithorhynchus anatinus]"
+                }
+              }
+            },
+            title "sp|P01923.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Gorilla gorilla gorilla]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDL
+SHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLD
+KFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|Q9TS35.2| RecName: Full=Hemoglobin subunit
+ alpha-1; AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1
+ chain; Contains: RecName: Full=Hemopressin [Hylobates lar]\1sp|Q7LZC3.1|
+ RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=Alpha-A-globin;
+ AltName: Full=Hemoglobin alpha-A chain [Streptopelia orientalis]"
+                }
+              }
+            },
+            title "sp|Q9TS35.2| RecName: Full=Hemoglobin subunit alpha-1;
+ AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1 chain;
+ Contains: RecName: Full=Hemopressin [Hylobates lar]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFD
+LSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPAEFTPAVHASL
+DKFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P63107.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Macaca fuscata fuscata] >sp|P63108.2|
+ RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Macaca
+ mulatta]\1sp|P01986.2| RecName: Full=Hemoglobin subunit alpha-A; AltName:
+ Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Anas
+ platyrhynchos]"
+                }
+              }
+            },
+            title "sp|P63107.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Macaca fuscata fuscata] >sp|P63108.2| RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Macaca
+ mulatta]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFD
+LSHGSAQVKGHGKKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASL
+DKFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_5"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P67818.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Saguinus oedipus]"
+                }
+              }
+            },
+            title "sp|P67818.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Saguinus oedipus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLSPADKSNVKAAWGKVGGHAGDYGAEALERMFLSFPTTKTYFPHFDL
+SHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPADFTPAVHASLD
+KFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_6"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01935.1| RecName: Full=Hemoglobin subunit
+ alpha-3; AltName: Full=Alpha-3-globin; AltName: Full=Hemoglobin alpha-2 chain
+ [Pan troglodytes]"
+                }
+              }
+            },
+            title "sp|P01935.1| RecName: Full=Hemoglobin subunit alpha-3;
+ AltName: Full=Alpha-3-globin; AltName: Full=Hemoglobin alpha-2 chain [Pan
+ troglodytes]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLSPADKTNVKAAWGKVGAHAGZYGAEALERMFLSFPTTKTYFPHFDL
+SHGSAZVKGHGKKVAKALSBAVZHLDDMPNALSALSBLHAHKLRVBPVBFKLLNHCLLVTLAABFPSZFTPAVHASVD
+KFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_7"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01942.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Mus musculus]"
+                }
+              }
+            },
+            title "sp|P01942.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Mus musculus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSGEDKSNIKAAWGKIGGHGAEYGAEALERMFASFPTTKTYFPHFD
+VSHGSAQVKGHGKKVADALASAAGHLDDLPGALSALSDLHAHKLRVDPVNFKLLSHCLLVTLASHHPADFTPAVHASL
+DKFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_8"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01966.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Bos taurus]"
+                }
+              }
+            },
+            title "sp|P01966.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Bos taurus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFD
+LSHGSAQVKGHGAKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTPAVHASL
+DKFLANVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_9"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P07405.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Felis catus]"
+                }
+              }
+            },
+            title "sp|P07405.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Felis catus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLSAADKSNVKACWGKIGSHAGEYGAEALERTFCSFPTTKTYFPHFDL
+SHGSAQVKAHGQKVADALTQAVAHMDDLPTAMSALSDLHAYKLRVDPVNFKFLSHCLLVTLACHHPAEFTPAVHASLD
+KFFSAVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_10"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P60529.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Canis lupus familiaris]"
+                }
+              }
+            },
+            title "sp|P60529.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains:
+ RecName: Full=Hemopressin [Canis lupus familiaris]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLSPADKTNIKSTWDKIGGHAGDYGGEALDRTFQSFPTTKTYFPHFDL
+SPGSAQVKAHGKKVADALTTAVAHLDDLPGALSALSDLHAYKLRVDPVNFKLLSHCLLVTLACHHPTEFTPAVHASLD
+KFFAAVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_11"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01946.3| RecName: Full=Hemoglobin subunit
+ alpha-1/2; AltName: Full=Alpha-1/2-globin; AltName: Full=Hemoglobin alpha-1/2
+ chain; Contains: RecName: Full=Hemopressin [Rattus norvegicus]"
+                }
+              }
+            },
+            title "sp|P01946.3| RecName: Full=Hemoglobin subunit alpha-1/2;
+ AltName: Full=Alpha-1/2-globin; AltName: Full=Hemoglobin alpha-1/2 chain;
+ Contains: RecName: Full=Hemopressin [Rattus norvegicus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSADDKTNIKNCWGKIGGHGGEYGEEALQRMFAAFPTTKTYFSHID
+VSPGSAQVKAHGKKVADALAKAADHVEDLPGALSTLSDLHAHKLRVDPVNFKFLSHCLLVTLACHHPGDFTPAMHASL
+DKFLASVSTVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_12"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01994.2| RecName: Full=Hemoglobin subunit
+ alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain
+ [Gallus gallus]"
+                }
+              }
+            },
+            title "sp|P01994.2| RecName: Full=Hemoglobin subunit alpha-A;
+ AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain [Gallus
+ gallus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSAADKNNVKGIFTKIAGHAEEYGAETLERMFTTYPPTKTYFPHFD
+LSHGSAQIKGHGKKVVAALIEAANHIDDIAGTLSKLSDLHAHKLRVDPVNFKLLGQCFLVVVAIHHPAALTPEVHASL
+DKFLCAVGTVLTAKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_13"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P01999.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain
+ [Alligator mississippiensis]"
+                }
+              }
+            },
+            title "sp|P01999.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Alligator
+ mississippiensis]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLSMEDKSNVKAIWGKASGHLEEYGAEALERMFCAYPQTKIYFPHFD
+MSHNSAQIRAHGKKVFSALHEAVNHIDDLPGALCRLSELHAHSLRVDPVNFKFLAHCVLVVFAIHHPSALSPEIHASL
+DKFLCAVSAVLTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_14"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P83135.2| RecName: Full=Hemoglobin subunit
+ alpha-A; AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain
+ [Chelonoidis niger]"
+                }
+              }
+            },
+            title "sp|P83135.2| RecName: Full=Hemoglobin subunit alpha-A;
+ AltName: Full=Alpha-A-globin; AltName: Full=Hemoglobin alpha-A chain
+ [Chelonoidis niger]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MVLTAGDKANVKTVWSKVGSHLEEYGSETLERLFIVYPSTKTYFPHFD
+LHHDSAQVRAHGRKVLSALGEAVNHIDDIPGALSKLSDLHAQTLRVDPVNFKLLNLCFVVVVGRHHPTILTPEVHVSL
+DKFLSAVATALTSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_15"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P06638.2| RecName: Full=Hemoglobin subunit
+ alpha-5; AltName: Full=Alpha-5-globin; AltName: Full=Alpha-T5; AltName:
+ Full=Hemoglobin alpha-5 chain [Xenopus laevis]"
+                }
+              }
+            },
+            title "sp|P06638.2| RecName: Full=Hemoglobin subunit alpha-5;
+ AltName: Full=Alpha-5-globin; AltName: Full=Alpha-T5; AltName:
+ Full=Hemoglobin alpha-5 chain [Xenopus laevis]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MTFSSAEKAAIASLWGKVSGHTDEIGAEALERLFLSYPQTKTYFSHFD
+LSHGSKDLRSHGGKVVKAIGNAATHIDDIPHALSALSDLHAFKLKVDPGNFKLLSHAIQVTLAIHFPAEFNADAQAAW
+DKFLAVVSAVLVSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_16"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P09105.2| RecName: Full=Hemoglobin subunit
+ theta-1; AltName: Full=Hemoglobin theta-1 chain; AltName: Full=Theta-1-globin
+ [Homo sapiens]"
+                }
+              }
+            },
+            title "sp|P09105.2| RecName: Full=Hemoglobin subunit theta-1;
+ AltName: Full=Hemoglobin theta-1 chain; AltName: Full=Theta-1-globin [Homo
+ sapiens]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MALSAEDRALVRALWKKLGSNVGVYTTEALERTFLAFPATKTYFSHLD
+LSPGSSQVRAHGQKVADALSLAVERLDDLPHALSALSHLHACQLRVDPASFQLLGHCLLVTLARHYPGDFSPALQASL
+DKFLSHVISALVSEYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_17"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P02008.2| RecName: Full=Hemoglobin subunit
+ zeta; AltName: Full=HBAZ; AltName: Full=Hemoglobin zeta chain; AltName:
+ Full=Zeta-globin [Homo sapiens]"
+                }
+              }
+            },
+            title "sp|P02008.2| RecName: Full=Hemoglobin subunit zeta;
+ AltName: Full=HBAZ; AltName: Full=Hemoglobin zeta chain; AltName:
+ Full=Zeta-globin [Homo sapiens]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MSLTKTERTIIVSMWAKISTQADTIGTETLERLFLSHPQTKTYFPHFD
+LHPGSAQLRAHGSKVVAAVGDAVKSIDDIGGALSKLSELHAYILRVDPVNFKLLSHCLLVTLAARFPADFTAEAHAAW
+DKFLSVVSSVLTEKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_18"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|Q9PRL9.1| RecName: Full=Hemoglobin subunit
+ alpha-1; AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1
+ chain; AltName: Full=Hemoglobin alpha-I chain [Naja naja]"
+                }
+              }
+            },
+            title "sp|Q9PRL9.1| RecName: Full=Hemoglobin subunit alpha-1;
+ AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1 chain;
+ AltName: Full=Hemoglobin alpha-I chain [Naja naja]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 141,
+            seq-data ncbieaa "VLTDEDKARVRASWVPVGKNAELYGSETLTRMFAAHPTTKTYFPHFDL
+SPGSNNLRAHGKKVIDAITEAVNNLDDVAGTLSKLSDLHAQKLRVDPVNFKLLAHCLLVTIAAHNGGVLKPEVIVSLD
+KFLGDLSKDLVSKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_19"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P06467.2| RecName: Full=Hemoglobin subunit
+ zeta; AltName: Full=Alpha-like embryonic globin chain x; AltName:
+ Full=Hemoglobin zeta chain; AltName: Full=Zeta-globin [Mus musculus]"
+                }
+              }
+            },
+            title "sp|P06467.2| RecName: Full=Hemoglobin subunit zeta;
+ AltName: Full=Alpha-like embryonic globin chain x; AltName: Full=Hemoglobin
+ zeta chain; AltName: Full=Zeta-globin [Mus musculus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "MSLMKNERAIIMSMWEKMAAQAEPIGTETLERLFCSYPQTKTYFPHFD
+LHHGSQQLRAHGFKIMTAVGDAVKSIDNLSSALTKLSELHAYILRVDPVNFKLLSHCLLVTMAARFPADFTPEVHEAW
+DKFMSILSSILTEKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_20"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P11748.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain
+ [Thunnus thynnus]"
+                }
+              }
+            },
+            title "sp|P11748.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Thunnus
+ thynnus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 143,
+            seq-data ncbieaa "TTLSDKDKSTVKALWGKISKSADAIGADALGRMLAVYPQTKTYFSHWP
+DMSPGSGPVKAHGKKVMGGVALAVTKIDDLTTGLGDLSELHAFKMRVDPSNFKILSHCILVVVAKMFPKEFTPDAHVS
+LDKFLASVALALAERYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_21"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P02018.1| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain
+ [Carassius auratus]"
+                }
+              }
+            },
+            title "sp|P02018.1| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Carassius
+ auratus]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 142,
+            seq-data ncbieaa "SLSDKDKAVVKALWAKIGSRADEIGAEALGRMLTVYPQTKTYFSHWSD
+LSPGSGPVKKHGKTIMGAVGDAVSKIDDLVGALSALSELHAFKLRIDPANFKILAHNVIVVIGMLFPGDFTPEVHMSV
+DKFFQNLALALSEKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_22"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|Q90487.3| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin aa1; AltName: Full=Hemoglobin alpha chain
+ [Danio rerio]"
+                }
+              }
+            },
+            title "sp|Q90487.3| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin aa1; AltName: Full=Hemoglobin alpha chain [Danio
+ rerio]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 143,
+            seq-data ncbieaa "MSLSDTDKAVVKAIWAKISPKADEIGAEALARMLTVYPQTKTYFSHWA
+DLSPGSGPVKKHGKTIMGAVGEAISKIDDLVGGLAALSELHAFKLRVDPANFKILSHNVIVVIAMLFPADFTPEVHVS
+VDKFFNNLALALSEKYR"
+          }
+        },
+        {
+          id {
+            local str "Subject_23"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sp|P11251.2| RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain
+ [Salmo salar]"
+                }
+              }
+            },
+            title "sp|P11251.2| RecName: Full=Hemoglobin subunit alpha;
+ AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain [Salmo salar]"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 143,
+            seq-data ncbieaa "MSLTARDKSVVNAFWGKIKGKADVVGAEALGRMLTAYPQTKTYFSHWA
+DLSPGSAPVKKHGGVIMGAIGNAVGLMDDLVGGMSGLSDLHAFKLRVDPGNFKILSHNILVTLAIHFPADFTPEVHIA
+VDKFLAALSAALADKYR"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 1000000
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 2
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 733
+          },
+          {
+            id str "blast_score",
+            value int 733
+          },
+          {
+            id str "e_value",
+            value real { 438472157177603, 10, -95 }
+          },
+          {
+            id str "bit_score",
+            value real { 286959521427464, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 142
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 142
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            local str "Subject_1"
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            142
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 721
+          },
+          {
+            id str "blast_score",
+            value int 721
+          },
+          {
+            id str "e_value",
+            value real { 929385598637844, 10, -94 }
+          },
+          {
+            id str "bit_score",
+            value real { 282337126516456, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 140
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 141
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 992957746478873, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            local str "Subject_2"
+          },
+          starts {
+            1,
+            0
+          },
+          lens {
+            141
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 0",
+      "Effective search space used: 0",
+      "Length adjustment: 0"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastp] Examining 5 or more matches is recommended"
+    }
+  }
+}

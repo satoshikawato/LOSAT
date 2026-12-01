@@ -371,6 +371,12 @@ and ambiguity codes come from a seeded generator):
   `tblastn -subject tslice.fna` prints 36 (D1: a database answers 3 as the shortest subject length, a FASTA
   set its real shortest; the extra row is BDT62092.1 against `m_plus`, E value 0.11).
 - `tslice_q_lc.faa`: LvMJNV BDT62095.1 with residues 41-100 and 191-230 in lower case.
+- `tbnunr/tslice_cut` (rows `db.tbnunr.*`, line RG series D, item tbn-unr-fold): copies of `tslice.nhr` and
+  `tslice.nin` with the first half of `tslice.nsq` (4,322 of 8,644 bytes), so that the index names bytes past the
+  last 4 KiB page of the cut file: LOSAT refuses the database at the first query batch with a valid context, after
+  the reports of the batches before; NCBI BLAST+ 2.17.0 searches it (exit status 0). `tbnunr/xq.faa`: `xx all X`
+  (32 `X`, no valid context: a batch that does not read the database) and BDT61857.1 of `tslice_q.faa`, two query
+  batches under `BATCH_SIZE=1`.
 - `tslice_nohit.faa`: a random protein of 40 residues with no hit in `tslice` or `tgc4`;
   `tslice_nohit_masked.faa`: a 72-residue glycine/serine sequence that SEG masks completely (NCBI warns that it
   cannot calculate Karlin-Altschul parameters).
@@ -3140,6 +3146,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
   pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
   TBLASTX's second query batch a holder that only the first reported.
+- `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
+  query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
+  no taxonomy database; `pcnc/README.md` says how they were built.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 
@@ -3159,3 +3168,9 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+Rows `db.xo.bp.*` (line RG series D, item bp-SF1 review L2, `blastp.xo.tsv`): `xonly/q_x1.faa` (one X-only query of 58 letters)
+and `xonly/q_x1_hba.faa` (that query, then hba, in one batch; `-max_target_seqs 2`) against `taxfilter/tfp` and, as a subject set,
+`taxfilter/tfp.faa`, with and without `-searchsp 1000000`, in outfmt 0, 5, 7, 11 and 16 (NCBI 2.17.0 `-num_threads 1`): the
+context that is not valid keeps the options' space and a length adjustment of 0 (`blast_setup.c:778-848`); the rows that
+fit `Int8` complement the `l55` rows, where the same context's valid-style space overflowed.

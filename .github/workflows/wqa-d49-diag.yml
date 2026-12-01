@@ -1,0 +1,174 @@
+name: WQA D49 WebKit stall diagnostic
+
+# Diagnostic of the WebKit "preparing" stall (line WQA, item D49, DECISIONS 113). Never merged: this file exists only on
+# the branch diag/wqa-d49-webkit-stall, which is deleted when the diagnostic ends. It builds the reactors and the native
+# CLI as web.yml does, then loads Playwright's WebKit in the same image as web.yml's browser-engine job with three loops
+# (a micro page that ends 32 nested workers over and over, the n=32 -> n=1 stress spec, and V-BR), under a watcher that
+# runs gdb on every WebKit process when a web process's main thread stops for 30 s. At most two runs in all.
+on:
+  push:
+    branches: [diag/wqa-d49-webkit-stall]
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of load
+        default: '55'
+
+permissions:
+  contents: read
+
+jobs:
+  reactors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1, wasm32-wasip1-threads
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Reactors
+        run: python3 web/adapter/tools/build_reactors.py --target-dir ${{ runner.temp }}/adapter-target --output-dir ${{ runner.temp }}/reactors
+      - name: Keep the reactors for the diagnostic job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reactors
+          path: |
+            ${{ runner.temp }}/reactors/artifacts.json
+            ${{ runner.temp }}/reactors/losat-web-serial.wasm
+            ${{ runner.temp }}/reactors/losat-web-threads.wasm
+          retention-days: 3
+
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      - name: Native LOSAT, the V-BR expectation
+        working-directory: LOSAT
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --release --locked
+      - name: Keep the native CLI for the diagnostic job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native
+          path: LOSAT/target/release/losat
+          retention-days: 3
+
+  diag:
+    needs: [reactors, native]
+    runs-on: ubuntu-24.04
+    # Setup about 10 minutes, the load 55 (workflow_dispatch can change it), the stack dump of a stall and the upload.
+    timeout-minutes: 90
+    # web.yml's browser-engine job: Playwright's image, with SYS_PTRACE added for gdb.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      options: --ipc=host --init --security-opt seccomp=unconfined --cap-add SYS_PTRACE
+    env:
+      HOME: /root
+    defaults:
+      run:
+        working-directory: web/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reactors
+          path: ${{ runner.temp }}/reactors
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native
+          path: ${{ runner.temp }}/native
+      - run: |
+          echo "LOSAT_WEB_REACTORS=$RUNNER_TEMP/reactors" >> "$GITHUB_ENV"
+          echo "LOSAT_WEB_NATIVE=$RUNNER_TEMP/native/losat" >> "$GITHUB_ENV"
+          chmod +x "$RUNNER_TEMP/native/losat"
+      - run: npm ci
+      - name: gdb, python and zstd
+        working-directory: .
+        run: |
+          for attempt in 1 2 3; do
+            timeout 300 apt-get update && timeout 600 apt-get install -y --no-install-recommends gdb python3 zstd && break
+            echo "apt attempt $attempt failed"
+          done
+          gdb --version | head -1
+          python3 --version
+          zstd --version
+      - name: Machine, kernel, WebKit build
+        working-directory: .
+        run: |
+          uname -a
+          nproc
+          free -m
+          df -h / "$RUNNER_TEMP"
+          echo "ptrace_scope $(cat /proc/sys/kernel/yama/ptrace_scope)"
+          sysctl -w kernel.yama.ptrace_scope=0 || echo "sysctl refused in the container (SYS_PTRACE is added instead)"
+          echo "ulimit core $(ulimit -c)"
+          ls "${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}"
+          find "${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}"/webkit-* -name 'libWPEWebKit*' -exec ls -l {} +
+      - name: gdb can attach (self-test)
+        working-directory: .
+        continue-on-error: true
+        run: |
+          sleep 120 &
+          pid=$!
+          timeout 120 gdb -batch -nx -p "$pid" -ex 'thread apply all bt 3' -ex detach 2>&1 | tail -12
+          kill "$pid"
+      - name: Load (micro page, stress spec, V-BR) under the watcher
+        timeout-minutes: 75
+        env:
+          MINUTES: ${{ inputs.minutes || '55' }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/d49-out"
+          mkdir -p "$OUT"
+          W="$GITHUB_WORKSPACE/.github/wqa-d49"
+          end=$(( $(date +%s) + MINUTES * 60 ))
+          echo "$(date +%T) start end=$end minutes=$MINUTES" >> "$OUT/status"
+          export BLOCK_S=30 IDLE_S=60 RSS_CAP_GB=4
+          LOSAT_WEB_E2E_PORT=4473 bash "$W/loop.sh" vbr "$OUT" "$end" "$W/d49watch.py" -- \
+            npx playwright test tests/e2e/engine.spec.ts -g "V-BR" --project=webkit --workers=1 --repeat-each=2 --reporter=line --trace=off &
+          D49_MODE=terminate D49_N=32 D49_OUTERS=2 D49_MICRO_MINUTES=8 bash "$W/loop.sh" micro "$OUT" "$end" "$W/d49watch.py" -- \
+            npx playwright test -c d49.config.ts tests/e2e/zz-d49-micro.spec.ts --project=webkit --workers=1 --reporter=line --trace=off &
+          D49_PAIRS=40 bash "$W/loop.sh" stress "$OUT" "$end" "$W/d49watch.py" -- \
+            npx playwright test -c d49.config.ts tests/e2e/zz-d49-stress.spec.ts --project=webkit --workers=1 --repeat-each=2 --reporter=line --trace=off &
+          wait
+          cat "$OUT/status"
+          {
+            echo "### WebKit stall diagnostic"
+            if [ -e "$OUT/STALL" ]; then echo "STALL: $(cat "$OUT/STALL")"; else echo "No stall."; fi
+            echo '```'
+            cat "$OUT/status"
+            for w in "$OUT"/*/w*/watch.log; do echo "--- $w"; { grep -v sample "$w" || true; } | tail -5; done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the WebKit libraries after a stall
+        if: always()
+        working-directory: .
+        run: |
+          OUT="$GITHUB_WORKSPACE/d49-out"
+          if [ -e "$OUT/STALL" ]; then
+            for f in $(find "${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}"/webkit-* -name 'libWPEWebKit*' -o -name 'libJavaScriptCoreGTK*' -o -name 'WPEWebProcess' | head -8); do
+              zstd -q -T0 -3 "$f" -o "$OUT/lib-$(basename "$f").zst" || true
+            done
+          fi
+          find "$OUT" -name 'core.*' ! -name '*.zst' -delete
+          du -sh "$OUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wqa-d49-diag
+          path: d49-out/
+          retention-days: 7

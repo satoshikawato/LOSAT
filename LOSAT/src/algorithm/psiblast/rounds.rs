@@ -365,7 +365,7 @@ impl RoundFiles {
         asn: Option<super::pssm_save::AsnText<'_>>,
         ascii: Option<&super::pssm_save::InsertedText>,
     ) -> Result<()> {
-        use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+        use crate::report::run_files::{Opening, PssmTarget, RunFileOption, RunFiles};
         if let RunFiles::Receiver(_) = &self.run_files {
             let deliver = |option: RunFileOption,
                            file: &super::pssm::PssmFile,
@@ -384,6 +384,17 @@ impl RoundFiles {
                     PssmTarget::File(target) => {
                         let written = file
                             .open_in(&self.run_files, &target, option)
+                            .and_then(|mut out| out.write_all(bytes));
+                        if checked {
+                            written.map_err(cannot_write)?;
+                        }
+                    }
+                    // The standard output or the standard error, a pipe in LOSAT Web: every save
+                    // appends to the run's file of the stream.
+                    PssmTarget::Stream(target) => {
+                        let written = self
+                            .run_files
+                            .open_file(&target, Opening::Append, option)
                             .and_then(|mut out| out.write_all(bytes));
                         if checked {
                             written.map_err(cannot_write)?;

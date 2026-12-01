@@ -1376,6 +1376,14 @@ fn open_search_database(
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
+            )
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:191-194
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154
+            // NCBI's tblastx has no `-mt_mode`: its search runs `-num_threads` (capped at the
+            // host's CPUs) on the database, so at more than one its scan stops at the first
+            // sequence of negative length.
+            .with_mt_stop_at_negative(
+                crate::algorithm::common::database::ncbi_effective_threads(args.num_threads) > 1,
             );
             crate::algorithm::common::database::note_archive_database_filter(
                 args.archive.as_ref(),
@@ -2307,32 +2315,6 @@ fn write_tblastx_outputs(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    // Outfmt 0's refusal, each such output's (`refuse_shared_masks_in`; formats 1 to 4 write a
-    // query's own record in its section, `query_anchored::aln_mix`, and end with NCBI's exception
-    // where NCBI's merge throws, `query_anchored::write_section`).
-    if args.parse_deflines {
-        crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-            outputs
-                .formats
-                .iter_mut()
-                .zip(&output_formats)
-                .filter(|(_, output_format)| {
-                    **output_format
-                        == report::TblastxOutputFormat::Pairwise(
-                            crate::report::pairwise::PairwiseView::Pairwise,
-                        )
-                })
-                .map(|(format, _)| &mut format.refusal),
-            run.queries,
-            |query| {
-                run.query_stats
-                    .get(query)
-                    .is_some_and(|stats| stats.seg_masks.iter().any(|(_, masks)| !masks.is_empty()))
-            },
-            args.lcase_masking,
-            args.app().name(),
-        )?;
-    }
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
     let records_parsed = if args.parse_deflines && run.database.is_none() {
         crate::report::db_subject::parsed_records(
@@ -2473,7 +2455,7 @@ fn write_tblastx_outputs(
             subjects: run.subjects,
             subject_letters: run.subject_letters,
             subject_placements: run.ranges.subject_placements,
-            database: run.database,
+            names: seqalign_subjects(run),
             show_gis: args.show_gis,
             query_masks: run
                 .query_stats
@@ -2725,6 +2707,7 @@ fn write_tblastx_outputs(
                                 &db_code,
                                 &run.ranges.input.placements,
                                 run.ranges.subject_placements,
+                                || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
                             // lists come in query order (`HitCollector::finish`, `culled_hit_order`)
@@ -3160,6 +3143,7 @@ fn report_counts<S: TbxScore>(
                     db_code,
                     &run.ranges.input.placements,
                     run.ranges.subject_placements,
+                    || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
                 pairwise_masks.as_mut(),
             ),
@@ -3174,6 +3158,7 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 &run.ranges.input.placements,
                 run.ranges.subject_placements,
+                || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
             ),
         });
@@ -4796,7 +4781,8 @@ fn run_batch_loop(
             // (`report_stream`), from its lists numbered from its first query as it made them.
             // Its lists and its queries' warnings are not kept: a later batch's stop does not find
             // its hits among those the loop holds (the prefetches' `before`), so the report call
-            // records what NCBI's data loader loaded for the batch (`database::batch_loads_before`).
+            // records what NCBI's data loader loaded for the batch after its walk
+            // (`database::batch_loads_before`, `database::reported_subjects`).
             debug_assert_eq!(reports.queries_written.get(), start);
             let count = end - start;
             let batch_done = SearchedBatches {
@@ -5033,10 +5019,8 @@ impl BatchReports<'_> {
                 // (`database::batch_loads_before`).
                 let before = super::super::database::batch_loads_before(
                     database,
-                    &hits,
-                    (first, done.searched.len()),
-                    &self.titles.borrow(),
-                    (prefetch_format, first_format_rows(outputs)),
+                    first,
+                    first_format_rows(outputs),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
                 reported_subjects = super::super::database::reported_subjects(

@@ -13,6 +13,7 @@ fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
         help_full: None,
         short_description: None,
         dry_run: None,
+        closed_pipe_ends_run: true,
     };
     fn body(
         args: &Args,
@@ -129,6 +130,7 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
         help_full: None,
         short_description: None,
         dry_run: None,
+        closed_pipe_ends_run: true,
     };
     let mut stderr = Vec::new();
     let mut diag = Diag::new(&DiagTarget::Stderr, &mut stderr, &TOOL);
@@ -155,4 +157,100 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
                  m\n"
         )
     );
+}
+
+/// A run of blastdb_aliastool and blastdbcheck in the process (`run_with`, `run_app_target`) is no
+/// process that SIGPIPE ends (line RG item T8c, review 3's N1): a diagnostics writer that returns
+/// `BrokenPipe` gives the exit status and the output that a `Vec` writer gives. In both runs the
+/// command line's process with a closed standard error ends with exit status 0 at the first post
+/// (`Diag::closed`): blastdb_aliastool's database error (2 in the process), and blastdbcheck's
+/// first post of the reader (`Error: (803.7)`, a title with bytes that are not text: case
+/// d_p4_badchar of `tests/fixtures/blastdbcheck`), after which the run in the process goes on to
+/// write the rest of its report (review 4's N2). blastdbcheck's status is its MetaData test's: 0
+/// when the search path (the current directory, `BLASTDB`, the configuration) holds a taxonomy
+/// database with taxid 9606, as the case's `tax good` does, else 1; the test process's search path
+/// is not the case's, so its row pins only that the closed pipe keeps the status of the open run.
+#[test]
+fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
+    /// A diagnostics writer whose reader has closed.
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    type Run = fn(&[OsString], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> i32;
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-ncbi-app-closed-diag-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("none").join("x");
+    let alias = dir.join("alias");
+    // The database of case d_p4_badchar (`setup.tsv`: `db p4`, `poke p4.phr 9 0180`).
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/blastdb_aliastool/in");
+    for entry in std::fs::read_dir(&base).unwrap() {
+        let name = entry.unwrap().file_name();
+        if name.to_string_lossy().starts_with("p4.") {
+            std::fs::copy(base.join(&name), dir.join(&name)).unwrap();
+        }
+    }
+    let mut header = std::fs::read(dir.join("p4.phr")).unwrap();
+    header[9..11].copy_from_slice(&[0x01, 0x80]);
+    std::fs::write(dir.join("p4.phr"), header).unwrap();
+    let badchar = dir.join("p4");
+    let words = |words: &[&std::ffi::OsStr]| -> Vec<OsString> {
+        words.iter().map(|word| word.to_os_string()).collect()
+    };
+    let runs: [(&str, Run, Vec<OsString>, Option<i32>); 2] = [
+        (
+            "blastdb_aliastool",
+            crate::blastdb_aliastool::run_with,
+            words(&[
+                "-dblist".as_ref(),
+                missing.as_os_str(),
+                "-dbtype".as_ref(),
+                "prot".as_ref(),
+                "-out".as_ref(),
+                alias.as_os_str(),
+                "-title".as_ref(),
+                "t".as_ref(),
+            ]),
+            Some(2),
+        ),
+        (
+            "blastdbcheck",
+            crate::blastdbcheck::run_with,
+            words(&[
+                "-db".as_ref(),
+                badchar.as_os_str(),
+                "-full".as_ref(),
+                "-verbosity".as_ref(),
+                "4".as_ref(),
+            ]),
+            None,
+        ),
+    ];
+    for (name, run, words, status) in runs {
+        let (mut out, mut diagnostics) = (Vec::new(), Vec::new());
+        let open = run(&words, &mut std::io::empty(), &mut out, &mut diagnostics);
+        if let Some(status) = status {
+            assert_eq!(open, status, "{name}");
+        }
+        assert!(!diagnostics.is_empty(), "{name}");
+        let mut closed_out = Vec::new();
+        let closed = run(&words, &mut std::io::empty(), &mut closed_out, &mut Closed);
+        assert_eq!(closed, open, "{name}: a closed pipe");
+        assert_eq!(
+            String::from_utf8_lossy(&closed_out),
+            String::from_utf8_lossy(&out),
+            "{name}: a closed pipe"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

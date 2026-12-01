@@ -650,6 +650,20 @@ impl OpenFiles {
         self
     }
 
+    /// The side-file sink of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) when this run
+    /// writes its files to a `FileReceiver` (LOSAT Web); `None` on `Disk` (where the files are
+    /// written next to `out` on the file system).
+    pub(crate) fn side_file_sink(
+        &self,
+        out: &std::path::Path,
+    ) -> Option<crate::report::blast_xml2::SideFileSink> {
+        let table = self.table.as_ref()?;
+        Some(crate::report::blast_xml2::SideFileSink::new(
+            out,
+            table.receiver.clone(),
+        ))
+    }
+
     /// Marks the run's files as sharing standard output with `-logfile /dev/stdout`
     /// (`ToolLog::Stdout` in `ncbi_app::run_app`).
     pub(crate) fn with_tool_log_stdout(mut self) -> Self {
@@ -702,6 +716,29 @@ impl OpenFiles {
             closed |= stream.finish_tool().is_err() || stream.closed();
         }
         closed
+    }
+
+    /// Ends the tools' output streams of a run that ended at a write that met a closed pipe
+    /// (`ncbi_app::Diag::closed`): in the command line's process NCBI's process, ended there by
+    /// SIGPIPE, writes nothing more, so each stream makes NCBI's writes so far and drops what
+    /// NCBI's buffer holds (`ReportStream::end_at_closed_pipe`; an `-out` file of blastdbcmd keeps
+    /// only the blocks its buffer wrote before a post to a closed `-logfile`, line RG item T8d); a
+    /// library run is no process that the signal ends, and its streams end as `finish_streams`
+    /// ends them.
+    pub(crate) fn end_streams_at_closed_pipe(&self) {
+        if !self.command_line {
+            self.finish_streams();
+            return;
+        }
+        let streams = std::mem::take(
+            &mut *self
+                .streams
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for stream in streams {
+            stream.end_at_closed_pipe();
+        }
     }
 
     /// The target of the `-logfile` value `name` (`RunFiles::log_target`), whose file, for a

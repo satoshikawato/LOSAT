@@ -36,7 +36,7 @@ algorithm/blastp/blast_engine/database.rs	loop	1	1
 algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
 algorithm/blastp/blast_engine/psi_round.rs	prolog	4	4	
 algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
+algorithm/blastp/blast_engine/redo_run.rs	wrap	5	4	line PS-SW (feature/ps-sw-tback, psiblast -use_sw_tback): adds `sw_list_without_hsps`, the refusal of PD 1.143's list without HSPs
 algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
 algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	

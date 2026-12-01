@@ -551,8 +551,8 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
             &databases,
             "DELTABLAST",
         )
-            .err()
-            .map(|error| error.to_string())
+        .err()
+        .map(|error| error.to_string())
     };
     let shown = later("ref|NP_999999.1|").unwrap();
     assert!(

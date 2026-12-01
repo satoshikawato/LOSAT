@@ -691,14 +691,31 @@ struct MrnaFeature {
     loc: CompactLoc,
     /// The local Feat-ids its cross-references name.
     feat_id_xrefs: Vec<FeatObjId>,
-    /// Whether a cross-reference of it is not a Feat-id (a Gene-ref, say).
+    /// The Gene-ref its first cross-reference with gene data gives.
+    gene_ref: Option<CompactGeneRef>,
+    /// Whether a cross-reference of it has data that is not a Gene-ref.
     other_xref: bool,
+    /// Whether its exception text names trans-splicing.
+    trans_splicing: bool,
+}
+
+/// The feature whose gene `overlap_gene` picks: a CDS, or the mRNA it names. Its address names
+/// the feature in the keys of the order ties.
+struct PickChild<'a> {
+    addr: usize,
+    loc: &'a CompactLoc,
+    trans_splicing: bool,
 }
 
 /// What the chain from a CDS through the mRNA it names gives (`mrna_chain`).
 enum MrnaChain {
     /// The gene (an index of `genes`) the mRNA names.
     Gene(usize),
+    /// The CDS has no gene: the mRNA names a gene that is not among those of the tree, or none
+    /// of them holds the mRNA.
+    NoGene,
+    /// The gene of the overlap scan of the mRNA (an index of `mrnas`).
+    Mrna(usize),
     /// The gene the CDS has by itself.
     Own,
     /// The gene the CDS has by itself, when no gene other than it touches the CDS or the mRNA.
@@ -1866,20 +1883,34 @@ impl TseFeatureIndex {
                 .unwrap_or_default();
             let mut feat_id_xrefs = Vec::new();
             let mut other_xref = false;
+            let mut gene_ref = None;
             for xr in feat
                 .member(member::seq_feat::XREF.index())
                 .and_then(as_list)
                 .unwrap_or_default()
             {
+                let data = xr
+                    .member(member::seqfeatxref::DATA.index())
+                    .and_then(as_choice);
                 match xr
                     .member(member::seqfeatxref::ID.index())
                     .and_then(local_feat_id)
                 {
                     Some(fid) => feat_id_xrefs.push(fid),
-                    None => other_xref = true,
+                    None => other_xref |= data.is_none(),
                 }
-                other_xref |= xr.member(member::seqfeatxref::DATA.index()).is_some();
+                match data {
+                    Some((dc, dv)) if dc == member::seqfeatdata::GENE.index() => {
+                        gene_ref.get_or_insert_with(|| extract_gene_ref(dv));
+                    }
+                    Some(_) => other_xref = true,
+                    None => {}
+                }
             }
+            let trans_splicing = match feat.member(member::seq_feat::EXCEPT_TEXT.index()) {
+                Some(Value::Str(t)) => contains_bytes(t, b"trans-splicing"),
+                _ => false,
+            };
             let at = self.mrnas.len();
             for fid in local_feat_ids(feat) {
                 self.mrna_by_feat_id.entry(fid).or_default().push(at);
@@ -1887,7 +1918,9 @@ impl TseFeatureIndex {
             self.mrnas.push(MrnaFeature {
                 loc,
                 feat_id_xrefs,
+                gene_ref,
                 other_xref,
+                trans_splicing,
             });
         }
         if fchoice != member::seqfeatdata::PROT.index()
@@ -3640,8 +3673,19 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
     fn best_gene_for_cds(&self, cds: &CdsFeature) -> Result<Option<&GeneFeature>, Thrown> {
         let chain = self.mrna_chain(cds)?;
-        if let MrnaChain::Gene(gi) = chain {
-            return Ok(Some(&self.genes[gi]));
+        match chain {
+            MrnaChain::Gene(gi) => return Ok(Some(&self.genes[gi])),
+            MrnaChain::NoGene => return Ok(None),
+            MrnaChain::Mrna(mi) => {
+                let m = &self.mrnas[mi];
+                let child = PickChild {
+                    addr: m as *const MrnaFeature as usize,
+                    loc: &m.loc,
+                    trans_splicing: m.trans_splicing,
+                };
+                return self.overlap_gene(cds, &child);
+            }
+            MrnaChain::Own | MrnaChain::OwnIfAlone => {}
         }
         let own = self.own_gene_for_cds(cds)?;
         if let MrnaChain::OwnIfAlone = chain {
@@ -3691,13 +3735,18 @@ impl TseFeatureIndex {
     }
 
     /// A Feat-id cross-reference to an mRNA makes it the CDS's parent, and the gene the mRNA
-    /// has (`t7_mx_*`, `t7_mm_*`) the CDS's, ahead of a gene the CDS names itself: the gene the
-    /// mRNA names by Feat-id when it holds the mRNA and the CDS, else the gene of the mRNA's own
-    /// overlap, which is the CDS's own when the mRNA has the range of the CDS (a CDS in a longer
-    /// mRNA, or an mRNA that names a gene by a Gene-ref, is the CDS's own only when no other gene
-    /// touches them). LOSAT refuses the rest.
+    /// has (`t7_mx_*`, `t7_mm_*`, `t7e_*`) the CDS's, ahead of a gene the CDS names itself. The
+    /// genes are those of the tree of the CDS (`cds_tree_genes`). The mRNA's gene is the one it
+    /// names by Feat-id; else the first of those a Gene-ref of it names by locus tag and locus
+    /// (none: the CDS has no gene); else the gene of the overlap scan of the mRNA's own ranges
+    /// (`overlap_gene`), which is none when no gene holds the mRNA. The scan of an mRNA with
+    /// the range of the CDS is the CDS's own. LOSAT refuses a Gene-ref that names several genes
+    /// of the tree, and an mRNA it does not scan (its strand or place differs from the CDS's,
+    /// the CDS is not inside it, or either is trans-spliced), whose gene is the CDS's own when no
+    /// other gene touches them.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1493-1560,2106-2232
+    /// NCBI reference (598d8ae6): c++/src/objmgr/tse_handle.cpp:890-948
     fn mrna_chain(&self, cds: &CdsFeature) -> Result<MrnaChain, Thrown> {
         let Some(mi) = self.named_mrna(cds)? else {
             return Ok(MrnaChain::Own);
@@ -3713,25 +3762,54 @@ impl TseFeatureIndex {
                 }
             }
         }
-        // A gene the CDS names itself comes second in NCBI's order, which LOSAT does not follow.
+        let cds_bios = self.range_bios(&self.loc_ranges_by_rev(&cds.loc, false));
+        if let Some(r) = &m.gene_ref {
+            if r.locus.is_none() && r.locus_tag.is_none() {
+                return Ok(MrnaChain::OwnIfAlone);
+            }
+            let named: Vec<usize> = self
+                .cds_tree_genes(cds, &cds_bios)
+                .into_iter()
+                .filter(|&gi| {
+                    let g = &self.genes[gi].gene;
+                    (r.locus_tag.is_some() && g.locus_tag == r.locus_tag)
+                        || (r.locus.is_some() && g.locus == r.locus)
+                })
+                .collect();
+            return match named[..] {
+                [] => Ok(MrnaChain::NoGene),
+                [one] => Ok(MrnaChain::Gene(one)),
+                _ => Err(Thrown::Unmodeled(FEAT_MRNA_REF)),
+            };
+        }
+        let plain = |l: &CompactLoc| l.exact && !l.feat_ref;
         let names_gene = cds
             .feat_id_xrefs
             .iter()
             .any(|fid| self.gene_by_feat_id.contains_key(fid));
-        if names_gene {
-            return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
-        }
-        let plain = |l: &CompactLoc| l.exact && !l.feat_ref;
         let same_range = !m.other_xref
             && plain(&m.loc)
             && plain(&cds.loc)
             && handle_range_strands_flag(&m.loc) == handle_range_strands_flag(&cds.loc)
             && self.loc_ranges_by_rev(&m.loc, false) == self.loc_ranges_by_rev(&cds.loc, false);
-        Ok(if same_range {
-            MrnaChain::Own
-        } else {
-            MrnaChain::OwnIfAlone
-        })
+        if same_range && !names_gene {
+            return Ok(MrnaChain::Own);
+        }
+        let throws = |loc: &CompactLoc| loc.exact && loc.bio_ends == BioEnds::Throws;
+        let scanned = !m.other_xref
+            && !m.trans_splicing
+            && !cds.trans_splicing
+            && !throws(&m.loc)
+            && self.test_for_overlap_subset(&m.loc, &cds.loc).is_some()
+            && self.range_bios(&self.loc_ranges_by_rev(&m.loc, false)) == cds_bios;
+        if scanned {
+            return Ok(MrnaChain::Mrna(mi));
+        }
+        // A gene the CDS names itself comes second in NCBI's order, which LOSAT does not follow.
+        if names_gene {
+            return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
+        }
+        Ok(MrnaChain::OwnIfAlone)
     }
 
     fn own_gene_for_cds(&self, cds: &CdsFeature) -> Result<Option<&GeneFeature>, Thrown> {
@@ -3746,12 +3824,27 @@ impl TseFeatureIndex {
                 }
             }
         }
-        let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
+        let child = PickChild {
+            addr: cds as *const CdsFeature as usize,
+            loc: &cds.loc,
+            trans_splicing: cds.trans_splicing,
+        };
+        self.overlap_gene(cds, &child)
+    }
+
+    /// The gene `CFeatTree` gives the feature `child` (a CDS, or the mRNA it names) by the
+    /// overlap scan of its ranges against the genes of the tree of the CDS `cds`.
+    fn overlap_gene(
+        &self,
+        cds: &CdsFeature,
+        child: &PickChild<'_>,
+    ) -> Result<Option<&GeneFeature>, Thrown> {
+        let cds_ranges = self.loc_ranges_by_rev(child.loc, false);
         // `CFeatTree` reads `GetStrand` of each location under one Seq-id in the tree: the CDS's
         // and that of every gene `AddGenesForCds` collected. When one throws, so does the lookup,
         // which the title catches: it names no gene.
         let throws = |loc: &CompactLoc| loc.exact && loc.bio_ends == BioEnds::Throws;
-        if throws(&cds.loc) {
+        if throws(&cds.loc) || throws(child.loc) {
             return Ok(None);
         }
         let bios = self.range_bios(&cds_ranges);
@@ -3766,8 +3859,8 @@ impl TseFeatureIndex {
         {
             return Ok(None);
         }
-        let cds_sflag = handle_range_strands_flag(&cds.loc);
-        let first_bio = OrderLookup::FirstBio.of_feature(cds, &[OrderLookup::GenePair as usize]);
+        let cds_sflag = handle_range_strands_flag(child.loc);
+        let first_bio = OrderLookup::FirstBio.of(child.addr, &[OrderLookup::GenePair as usize]);
         let best = self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| {
             let (Some(gene_index), Some((cds_from, cds_to))) = (
                 self.genes_by_bioseq.get(&bi),
@@ -3779,7 +3872,7 @@ impl TseFeatureIndex {
             // through the gene ranges that intersect it by end (`PLessByEnd`). `CheckBest` keeps
             // the first of equal scores, so the best pair of a gene is its least (quality,
             // overlap, child rank, range end, range start), and the gene of the least pair wins.
-            let cds_entries = self.cfeat_tree_entries(&cds.loc, bi)?;
+            let cds_entries = self.cfeat_tree_entries(child.loc, bi)?;
             let mut children = cds_entries.ranges().to_vec();
             children.sort_unstable();
             let mut refused = None;
@@ -3809,14 +3902,14 @@ impl TseFeatureIndex {
                         let full = (p.0 <= c.0 && c.1 <= p.1)
                             .then(|| {
                                 *subset.get_or_insert_with(|| {
-                                    self.test_for_overlap_subset(&g.loc, &cds.loc)
+                                    self.test_for_overlap_subset(&g.loc, child.loc)
                                 })
                             })
                             .flatten();
                         let (neg_quality, diff) = match full {
                             Some(d) => (0i8, d),
                             None => match *forced
-                                .get_or_insert_with(|| self.trans_splicing_subset(cds, g))
+                                .get_or_insert_with(|| self.trans_splicing_subset(child, g))
                             {
                                 Some(d) => (1i8, d),
                                 None => continue,
@@ -3846,6 +3939,7 @@ impl TseFeatureIndex {
                 .collect();
             let found = self.least_pair_gene(
                 cds,
+                child.addr,
                 bi,
                 &bios,
                 if known.is_empty() { &passed } else { &known },
@@ -3864,7 +3958,7 @@ impl TseFeatureIndex {
                 return Ok(found);
             }
             let gis: Vec<usize> = passed.iter().map(|p| p.1).collect();
-            let key = OrderLookup::GenePair.of_feature(cds, &[&[bi][..], &gis[..]].concat());
+            let key = OrderLookup::GenePair.of(child.addr, &[&[bi][..], &gis[..]].concat());
             Ok(picks[self.order_pick(key, picks.len(), code)])
         })?;
         Ok(best.map(|gi| &self.genes[gi]))
@@ -3878,6 +3972,7 @@ impl TseFeatureIndex {
     fn least_pair_gene(
         &self,
         cds: &CdsFeature,
+        child_addr: usize,
         bi: usize,
         bios: &[usize],
         passed: &[(GenePair, usize, Option<&'static str>)],
@@ -3912,7 +4007,7 @@ impl TseFeatureIndex {
                 (views.iter().find_map(|v| v.2), odd)
             };
         let gis: Vec<usize> = views.iter().map(|v| v.0).collect();
-        let key = OrderLookup::GeneTie.of_feature(cds, &[&[bi][..], &gis[..]].concat());
+        let key = OrderLookup::GeneTie.of(child_addr, &[&[bi][..], &gis[..]].concat());
         self.odd_order_pick(key, code, &odd, |order| order.first().map(|&i| gis[i]))
     }
 
@@ -3939,8 +4034,12 @@ impl TseFeatureIndex {
     /// the gene's strand is not mixed and the CDS's is.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2234-2250,2654-2700
-    fn trans_splicing_subset(&self, cds: &CdsFeature, g: &GeneFeature) -> Option<u64> {
-        if !(cds.trans_splicing && cds.loc.exact && g.loc.exact && cds.loc.strand_free() == 255) {
+    fn trans_splicing_subset(&self, child: &PickChild<'_>, g: &GeneFeature) -> Option<u64> {
+        if !(child.trans_splicing
+            && child.loc.exact
+            && g.loc.exact
+            && child.loc.strand_free() == 255)
+        {
             return None;
         }
         let g_strand = self.loc_strand(&g.loc);
@@ -3948,7 +4047,7 @@ impl TseFeatureIndex {
             return None;
         }
         let pstrand = if g_strand == 0 { 1 } else { g_strand };
-        self.test_for_overlap_subset(&g.loc, &force_loc_strand(&cds.loc, pstrand))
+        self.test_for_overlap_subset(&g.loc, &force_loc_strand(child.loc, pstrand))
     }
 
     /// The genes `AddGenesForCds` puts in the tree of a CDS on the Bioseqs `bios`: those the
@@ -6655,8 +6754,9 @@ const FEAT_LOC_REF: &str = "orders a feature whose location has a piece that is 
 /// RNA-ref.type mRNA.
 const RNA_TYPE_MRNA: i32 = 2;
 const FEAT_MRNA_REF: &str = "gives a CDS a gene through a feature that its Feat-id \
-     cross-reference names (an mRNA, whose gene NCBI gives the CDS), when more than one gene \
-     could be the gene of the mRNA";
+     cross-reference names (an mRNA, whose gene NCBI gives the CDS), when the mRNA names two genes \
+     by a Gene-ref, or is on another strand than the CDS, does not hold the CDS, is trans-spliced \
+     or has other cross-references, and more than one gene could be the gene of the mRNA";
 const FEAT_SORT_ORDER: &str = "picks among genes that hold a CDS alike out of more than 16 \
      gene ranges, which NCBI's sort puts in an order of its own";
 const FEAT_LABEL_SORT: &str = "picks among genes that hold a CDS alike, two of them of the same \

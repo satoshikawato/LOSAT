@@ -326,7 +326,7 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
 // the definition lines before `AddSequence` publishes the sequence before), the end's error and
 // `~CBuildDatabase`'s messages. LOSAT ends there with exit status 0 and no message, the files
 // written before the post as NCBI's ended process leaves them and none after it
-// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, version 1.40); an argument error keeps its exit
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, version 1.41); an argument error keeps its exit
 // status 1 (version 1.19).
 //
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697

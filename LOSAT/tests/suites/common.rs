@@ -175,6 +175,8 @@ mod protein_db_32bit_lengths;
 mod protein_db_hard_long;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
+#[path = "../redo_sw_inc.rs"]
+mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]

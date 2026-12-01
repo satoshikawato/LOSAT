@@ -950,7 +950,9 @@ pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Ve
             .read_sequence(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
-        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+        crate::seqdb::SeqType::Nucleotide => db
+            .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
+            .ok(),
     }
 }
 
@@ -1218,8 +1220,9 @@ pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or th
 /// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
 /// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
 /// the round, so the caller writes the round's report first and gives the refusal where the
-/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`), or none where the round
-/// makes no PSSM (review 2 of line RG item X7-1, S4).
+/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`; the PSSM that one round of
+/// `-save_pssm_after_last_round` saves, after its query's report, `psiblast::pssm::PssmStop`,
+/// line RG item X7-1r), or none where the round makes no PSSM (review 2 of line RG item X7-1, S4).
 #[derive(Debug)]
 pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
 

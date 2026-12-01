@@ -2518,30 +2518,89 @@ fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D40 (review r3 L1): `kernel_sticky_answer` from its openings' results, as a second
-// user to own a FIFO is not there: `ENOTDIR` (Linux up to 6.3) and `EACCES` answer without a
-// second opening; after `EINVAL` (6.4 and later), the opening with access mode 3 where the user
-// may read and write the FIFO: `EINVAL` lets it open, `EACCES` (the rule) and the errors that
-// `create` gets too do not; where the user may not, the FIFO counts as opened.
+// Line WQA D40 (review r3 L1, r4 L1 L2): `kernel_sticky_answer` from the kernel's answers given
+// (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
+// sticky folder of another, is not there in a test: `ENOTDIR` (Linux up to 6.3) and `EACCES`
+// answer without another question; after `EINVAL` (6.4 and later), where the user may read and
+// write the FIFO, the opening with access mode 3: its `EACCES` (the rule refuses) and the errors
+// that `create` gets too refuse, its `EINVAL` lets the FIFO open; a success of an opening (the
+// rule let it open) and a FIFO the user may not read and write count as opened.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn the_kernel_s_answer_reads_its_openings() {
+    use rustix::fs::OFlags;
     use rustix::io::Errno;
-    let never = || -> Option<rustix::io::Result<()>> { panic!("a second opening") };
-    assert_eq!(sticky_answer(Err(Errno::NOTDIR), never), Ok(()));
-    assert_eq!(sticky_answer(Err(Errno::ACCESS), never), Err(Unopened));
-    for (asked, answer) in [
-        (None, Ok(())),
-        (Some(Err(Errno::INVAL)), Ok(())),
-        (Some(Err(Errno::ACCESS)), Err(Unopened)),
-        (Some(Err(Errno::PERM)), Err(Unopened)),
-        (Some(Err(Errno::NOMEM)), Err(Unopened)),
+    let fifo = std::path::Path::new("dir/p");
+    for (directory, rights, mode3, answer, asked) in [
+        (Err(Errno::NOTDIR), None, None, Ok(()), "directory"),
+        (Err(Errno::ACCESS), None, None, Err(Unopened), "directory"),
+        (Ok(()), None, None, Ok(()), "directory"),
+        (
+            Err(Errno::INVAL),
+            Some(Err(Errno::ACCESS)),
+            None,
+            Ok(()),
+            "directory rights",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::INVAL)),
+            Ok(()),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::ACCESS)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::PERM)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Err(Errno::NOMEM)),
+            Err(Unopened),
+            "directory rights mode3",
+        ),
+        (
+            Err(Errno::INVAL),
+            Some(Ok(())),
+            Some(Ok(())),
+            Ok(()),
+            "directory rights mode3",
+        ),
     ] {
-        assert_eq!(
-            sticky_answer(Err(Errno::INVAL), || asked),
-            answer,
-            "{asked:?}"
+        let questions = std::cell::RefCell::new(Vec::new());
+        let got = kernel_sticky_answer_with(
+            fifo,
+            |path| {
+                assert_eq!(path, fifo);
+                questions.borrow_mut().push("rights");
+                rights.expect("rights asked")
+            },
+            |path, access| {
+                assert_eq!(path, fifo);
+                if access == OFlags::WRONLY | OFlags::DIRECTORY {
+                    questions.borrow_mut().push("directory");
+                    directory
+                } else {
+                    assert_eq!(access, OFlags::RDWR | OFlags::WRONLY);
+                    questions.borrow_mut().push("mode3");
+                    mode3.expect("access mode 3 asked")
+                }
+            },
         );
+        let row = format!("{directory:?} {rights:?} {mode3:?}");
+        assert_eq!(got, answer, "{row}");
+        assert_eq!(questions.into_inner().join(" "), asked, "{row}");
     }
 }
 

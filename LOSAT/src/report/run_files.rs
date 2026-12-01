@@ -990,12 +990,13 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// of sticky folders `fs.protected_regular`; line WQA D40 review r2 L1), without blocking and
 /// without becoming the controlling terminal (`open_as_create`; but not a FIFO, which such an
 /// opening refuses without a reader and wakes a reader that waits, while `create` waits for one:
-/// where the user may write it and, on Linux, the rule of sticky folders `fs.protected_fifos`
-/// lets `create` open it, `sticky_folder_can_create_fifo`); a missing name, after the symbolic
-/// links that point nowhere (the system makes the file that such a link names,
-/// `last_part_target`), where `missing_can_create` makes it. Every other failure of the lookup (a
-/// folder that is missing or no directory, a name too long for its file system, a loop of links,
-/// a folder the user may not search) fails `create` too.
+/// where the user may write it and, on Linux, it is not append-only (`is_append_only`) and the
+/// rule of sticky folders `fs.protected_fifos` lets `create` open it,
+/// `sticky_folder_can_create_fifo`); a missing name, after the symbolic links that point nowhere
+/// (the system makes the file that such a link names, `last_part_target`), where
+/// `missing_can_create` makes it. Every other failure of the lookup (a folder that is missing or
+/// no directory, a name too long for its file system, a loop of links, a folder the user may not
+/// search) fails `create` too.
 #[cfg(unix)]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
     use rustix::fs::{Access, AtFlags, OFlags, CWD};
@@ -1006,7 +1007,12 @@ fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
             rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)
                 .map_err(|_| Unopened)?;
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            sticky_folder_can_create_fifo(path, &meta)?;
+            {
+                if is_append_only(path) {
+                    return Err(Unopened);
+                }
+                sticky_folder_can_create_fifo(path, &meta)?;
+            }
             Ok(())
         }
         Ok(_) => open_as_create(path, OFlags::WRONLY).map_err(|_| Unopened),
@@ -1049,6 +1055,18 @@ fn last_part_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
         }
     }
     Err(rustix::io::Errno::LOOP.into())
+}
+
+// No NCBI counterpart (the append-only rule of Linux's `may_open`, fs/namei.c).
+/// Whether the file `path` is append-only (`chattr +a`: `STATX_ATTR_APPEND` in `statx`'s
+/// attributes), which Linux opens for writing only with `O_APPEND` (`may_open`, `EPERM`), so not
+/// as `create` opens it, while its `access` does not ask that rule; `false` where `statx` does not
+/// tell (Linux before 4.11, a file system that does not report the attribute).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_append_only(path: &std::path::Path) -> bool {
+    use rustix::fs::{AtFlags, StatxAttributes, StatxFlags, CWD};
+    rustix::fs::statx(CWD, path, AtFlags::empty(), StatxFlags::empty())
+        .is_ok_and(|stat| stat.stx_attributes.contains(StatxAttributes::APPEND))
 }
 
 // No NCBI counterpart (`system_can_create` of an existing FIFO on Linux).
@@ -1139,7 +1157,7 @@ fn proc_sys_number(name: &str) -> Option<u32> {
 /// write), asked without opening it or waking a reader or a writer that waits for it, from
 /// openings as `create`'s (`open_as_create`: `O_CREAT`, which on a file that is there runs the
 /// rule in `do_open`, fs/namei.c, `EACCES` where it refuses, before the file's own checks), as
-/// `sticky_answer` reads them:
+/// `kernel_sticky_answer_with` asks and reads them:
 /// - with `O_DIRECTORY`, which after the rule fails with `ENOTDIR` before the FIFO opens, up to
 ///   Linux 6.3; Linux 6.4 and later refuse `O_CREAT` and `O_DIRECTORY` together (`EINVAL`,
 ///   `build_open_flags`, fs/open.c) before the rule;
@@ -1147,8 +1165,8 @@ fn proc_sys_number(name: &str) -> Option<u32> {
 ///   the mask that `may_open` asks of the next opening), with access mode 3, which asks for both
 ///   rights and opens for neither: after the rule and `may_open`, `fifo_open` (fs/pipe.c) fails
 ///   with `EINVAL` before it counts a reader or a writer or wakes one. Its other errors are ones
-///   that `create` gets too (`EPERM` of an append-only FIFO, `ENOMEM` past the pipe pages that a
-///   user may have).
+///   that `create` gets too (`EPERM` of an append-only FIFO that `statx` did not tell,
+///   `is_append_only`; `ENOMEM` past the pipe pages that a user may have).
 ///
 /// Left without the kernel's answer: on Linux 6.4 and later, a FIFO that the user may write and
 /// not read (where that opening's `EACCES` may be the rule's or `may_open`'s). It counts as one
@@ -1157,41 +1175,47 @@ fn proc_sys_number(name: &str) -> Option<u32> {
 /// error at reading time.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn kernel_sticky_answer(path: &std::path::Path) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, OFlags, CWD};
-    sticky_answer(
-        open_as_create(path, OFlags::WRONLY | OFlags::DIRECTORY),
-        || {
+    use rustix::fs::{Access, AtFlags, CWD};
+    kernel_sticky_answer_with(
+        path,
+        |path| {
             rustix::fs::accessat(
                 CWD,
                 path,
                 Access::READ_OK | Access::WRITE_OK,
                 AtFlags::EACCESS,
             )
-            .ok()
-            .map(|()| open_as_create(path, OFlags::RDWR | OFlags::WRONLY))
         },
+        open_as_create,
     )
 }
 
-// No NCBI counterpart (`kernel_sticky_answer` from the results of its openings).
-/// `kernel_sticky_answer` from the result of its opening with `O_DIRECTORY` (`directory`) and,
-/// asked only after that opening's `EINVAL`, `asked`: the result of its opening with access mode
-/// 3, or `None` where the user may not read and write the FIFO. `ENOTDIR`, `EINVAL` of the
-/// second opening and `None` (the case left in `kernel_sticky_answer`) count the FIFO as one that
-/// `create` opens; every other result as one that it does not.
+// No NCBI counterpart (`kernel_sticky_answer` with the kernel's answers given).
+/// `kernel_sticky_answer` of the FIFO `path` from `opening` (an opening as `open_as_create` with
+/// the access mode given) and `rights` (whether the user may read and write the FIFO), asked in
+/// that order: the opening with `O_DIRECTORY`; only after its `EINVAL`, `rights`; only where the
+/// user may, the opening with access mode 3. A success of either opening (the rule ran and let it
+/// open), `ENOTDIR` of the first, `EINVAL` of the second and a FIFO that the user may not read and
+/// write (the case left in `kernel_sticky_answer`) count the FIFO as one that `create` opens;
+/// every other result as one that it does not.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn sticky_answer(
-    directory: rustix::io::Result<()>,
-    asked: impl FnOnce() -> Option<rustix::io::Result<()>>,
+fn kernel_sticky_answer_with(
+    path: &std::path::Path,
+    rights: impl FnOnce(&std::path::Path) -> rustix::io::Result<()>,
+    opening: impl Fn(&std::path::Path, rustix::fs::OFlags) -> rustix::io::Result<()>,
 ) -> Result<(), Unopened> {
+    use rustix::fs::OFlags;
     use rustix::io::Errno;
-    match directory {
-        Err(Errno::NOTDIR) => Ok(()),
-        Err(Errno::INVAL) => match asked() {
-            None | Some(Err(Errno::INVAL)) => Ok(()),
-            Some(_) => Err(Unopened),
+    match opening(path, OFlags::WRONLY | OFlags::DIRECTORY) {
+        Ok(()) | Err(Errno::NOTDIR) => Ok(()),
+        Err(Errno::INVAL) => match rights(path) {
+            Err(_) => Ok(()),
+            Ok(()) => match opening(path, OFlags::RDWR | OFlags::WRONLY) {
+                Ok(()) | Err(Errno::INVAL) => Ok(()),
+                Err(_) => Err(Unopened),
+            },
         },
-        _ => Err(Unopened),
+        Err(_) => Err(Unopened),
     }
 }
 

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
 
+use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
 use crate::algorithm::tblastx::translation::{x_generate_frames_in_windows, QueryFrame};
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -209,13 +210,16 @@ impl<'a> Subjects<'a> {
                     XSequence::Block { block, i, .. } if !hard => Some((Arc::clone(block), *i)),
                     _ => None,
                 };
+                // A sequence whose ambiguity data cannot be read has no runs here; its letters are
+                // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
+                let unread = stream.ambiguity_unread(oid);
                 let (frames, of_letters) = sequence.with_view(|view| {
                     let frames = x_generate_frames_in_windows(
                         view.len(),
                         &mut |from, out| view.bases_into(from, out),
                         table,
                     );
-                    (frames, !hard && view.ambiguity_runs().is_empty())
+                    (frames, !hard && !unread && view.ambiguity_runs().is_empty())
                 });
                 Ok(Some((
                     length,
@@ -233,7 +237,9 @@ impl<'a> Subjects<'a> {
     // record's letters, or a stored sequence's letters of its codes (`letters_to`, the
     // upper-case letters of `ascii_into`; the translation reads both cases alike).
     /// The frames of the letters of subject `oid` (the ungapped re-evaluation's); `kept` is what
-    /// `x_preliminary_frames` kept of it. A read of a `-db` stream that fails is an `XReadError`.
+    /// `x_preliminary_frames` kept of it. A read of a `-db` stream that fails is an `XReadError`,
+    /// also the re-evaluation's fetch of ambiguity data that cannot be read
+    /// (`XDbStream::fetched`, `AmbiguityFetch::Preliminary`).
     pub(crate) fn x_letter_frames(
         &self,
         oid: usize,
@@ -260,6 +266,7 @@ impl<'a> Subjects<'a> {
             Self::Stream(stream) => match kept {
                 Some((block, i)) => {
                     let (length, runs) = stream.parts_in(&block, i, oid)?;
+                    stream.fetched(oid, AmbiguityFetch::Preliminary)?;
                     XSequence::Block {
                         block: &block,
                         i,
@@ -269,7 +276,11 @@ impl<'a> Subjects<'a> {
                     .with_view(of_view)
                 }
                 // With `-db_hard_mask`, the sequence as the later stages read it.
-                None => of_view(stream.read_stage(oid)?.view()),
+                None => {
+                    let store = stream.read_stage(oid)?;
+                    stream.fetched(oid, AmbiguityFetch::Preliminary)?;
+                    of_view(store.view())
+                }
             },
             Self::Unreadable => unreachable!("an unreadable database has no subject to search"),
         })

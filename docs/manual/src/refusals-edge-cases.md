@@ -35,6 +35,7 @@ Two queries or two subjects with one id (`-parse_deflines`):
 - The refusal comes also where the second query's ids meet two earlier queries or only some of an earlier query's ids, and in `blastn` where the second query is longer than the first.
 - With `-export_search_strategy`, LOSAT writes no search strategy for the refused batch. With one query batch, the file stays empty.
 - A query and a subject with one id are refused unless they are one record: the same definition line and the same letters.
+- A subject whose `pir` or `prf` accession, with no name and no version, is the name of a query that has nothing else (`pir|ABCD|` and a query `pir||ABCD` or `gb||abcd`) counts as a query and a subject of one id, because NCBI takes the query for that subject. A query `sp||ABCD` or `tr||ABCD` is not such a name.
 - `blastx` and `tblastn` refuse even one record that is both query and subject.
 - With `-outfmt 1` to `4`, `tblastx` writes NCBI's report (apart from the version line, which names LOSAT), whose sections show the record's alignments with itself on the query's rows.
 - Where NCBI's merge of such a section throws, `tblastx` writes NCBI's report (apart from the version line, which names LOSAT) up to that query's description table and then NCBI's error, exit status 255. This happens for a repeat whose copies `-query_loc` and `-subject_loc` keep apart, a palindrome or a tandem repeat (`Start iterator already exists for seq2` or `Infinite loop detected`).
@@ -308,6 +309,7 @@ These inputs are refused where NCBI BLAST+ 2.17.0 crashes, writes outside its al
 - A database date that NCBI does not read for `-metadata`, an empty index file of `-list` with `%t`, and damaged column files are refused. NCBI crashes or prints a path.
 - A database whose volume of an alias has masks but not the algorithm is refused.
 - `%m` digits that overflow NCBI's `int` are refused.
+- The FASTA output of a nucleotide (also `%f` and `-range`) is refused where an ambiguity entry of the sequence reaches past the sequence's letters. NCBI rebuilds the whole sequence for FASTA and writes such an entry outside its buffer; `%s` and `%h` rebuild only the letters they write, and are written as NCBI writes them. The same entry is refused by `blastdbcheck`, and by `windowmasker`, `dustmasker` and `makembindex` with a database input.
 - LOSAT stops with an error where NCBI crashes or writes uninitialised values. Details are in [the decision record on blastdbcmd output that NCBI gets wrong](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
 
 ## dustmasker

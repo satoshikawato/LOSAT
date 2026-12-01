@@ -11,8 +11,8 @@
 //! - [`SubjectPlan`]: the scan ranges (`-db_soft_mask`) or the hard chunks (`-db_hard_mask`) of a
 //!   sequence with masks, from the complement of its masks (`core::subject_split`);
 //! - [`mask_protein_letters`]: the letters of NCBI's later fetches with `-db_hard_mask`;
-//! - [`shown_subject_masks`], [`read_shown_stored`], [`shown_db_masks`] and
-//!   [`shown_db_subject_masks`]: the masks that the pairwise report shows in lower case, by
+//! - [`shown_subject_masks`] (on [`mask_meets_hsps`], which a subject set's rows use too),
+//!   [`read_shown_stored`], [`shown_db_masks`] and [`shown_db_subject_masks`]: the masks that the pairwise report shows in lower case, by
 //!   NCBI's Seq-id ([`subject_id_keys`]); BLASTN's rows read them too (`blastn::pairwise::Rows`).
 //!
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
@@ -276,13 +276,24 @@ pub(crate) fn shown_subject_masks(
     masks
         .iter()
         .map(|&(start, end)| (start as usize, end as usize))
-        .filter(|&(start, end)| {
-            start < end
-                && hsp_ranges
-                    .iter()
-                    .any(|&(offset, hsp_end)| start <= hsp_end && offset < end)
-        })
+        .filter(|&(start, end)| mask_meets_hsps(start, end, hsp_ranges.iter().copied()))
         .collect()
+}
+
+// seqinfosrc_seqdb.cpp:121-133 and seqinfosrc_seqvec.cpp:109-125: the one test of which masks a
+// sequence's HSPs show, for a database (`shown_subject_masks`) and a subject set alike.
+/// Whether the mask `[start, end)` holds a letter and meets the closed range `[offset, end]` of
+/// one of the HSPs whose subject ranges are `hsp_ranges` (`(offset, end)` each, end one past the
+/// last letter).
+pub(crate) fn mask_meets_hsps(
+    start: usize,
+    end: usize,
+    hsp_ranges: impl IntoIterator<Item = (usize, usize)>,
+) -> bool {
+    start < end
+        && hsp_ranges
+            .into_iter()
+            .any(|(offset, hsp_end)| start <= hsp_end && offset < end)
 }
 
 /// The stored masks of the algorithm `algo_id` of each subject rank of `hits` (the pairwise rows),

@@ -750,10 +750,12 @@ fn subject_mask_regions<'m>(
     masks
         .iter()
         .filter(|mask| {
-            mask.start < mask.end
-                && hsps.iter().any(|hsp| {
-                    mask.start <= hsp.internal_s_end_0 && hsp.internal_s_offset_0 < mask.end
-                })
+            crate::algorithm::common::db_mask_search::mask_meets_hsps(
+                mask.start,
+                mask.end,
+                hsps.iter()
+                    .map(|hsp| (hsp.internal_s_offset_0, hsp.internal_s_end_0)),
+            )
         })
         .cloned()
 }

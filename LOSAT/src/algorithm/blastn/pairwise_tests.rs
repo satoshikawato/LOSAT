@@ -121,7 +121,10 @@ fn database_rows_read_the_masks_by_the_seq_align_id() {
         version: Some(1),
         ..Default::default()
     });
+    // Two sequences of one `-db` share no Seq-id here: a shared one lets the later sequence's
+    // masks reach the earlier row (`a_row_reads_the_masks_by_its_seq_align_id`, the `x*` rows).
     let gi = ParsedSeqId::Gi(1234);
+    let other_gi = ParsedSeqId::Gi(5678);
     let subject = |ids: Vec<ParsedSeqId>| {
         let deflines = vec![BlastDefline {
             title: Some(b"s".to_vec()),
@@ -138,7 +141,7 @@ fn database_rows_read_the_masks_by_the_seq_align_id() {
     };
     let parsed = [
         subject(vec![gb.clone(), gi.clone()]),
-        subject(vec![gi, gb]),
+        subject(vec![other_gi, gb]),
         None,
     ];
     let hsps: Vec<BlastnHsp> = (0..3)

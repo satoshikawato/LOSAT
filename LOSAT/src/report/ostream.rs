@@ -2752,7 +2752,7 @@ pub fn write_side_file(
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896 (`COStreamBuffer::FlushBuffer`)
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:339-354, :373-402
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247 (eWrite: exit status 0)
-/// `stream << MSerial_AsnText << object` into a file that NCBI's `GetStream` opened for it
+/// An object's ASN.1 text (`MSerial_AsnText`) into a file that NCBI's `GetStream` opened for it
 /// (psiblast's and deltablast's `-out_pssm`, `algorithm::psiblast::pssm_save`): `file` is that
 /// open, `document` the object's bytes, `pieces` its object stream's writes of its buffer
 /// (`back_limit` that buffer's `m_BackLimit`). NCBI's writes of the report so far are made first

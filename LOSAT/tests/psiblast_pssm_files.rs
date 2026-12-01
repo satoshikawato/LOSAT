@@ -43,9 +43,7 @@ fn losat_psiblast(home: &Path) -> Command {
 /// change a search.
 fn losat(program: &str, home: &Path) -> Command {
     let mut command = Command::new(BIN);
-    command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg(program);
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).arg(program);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
             || name == "LOSAT_TIMING"

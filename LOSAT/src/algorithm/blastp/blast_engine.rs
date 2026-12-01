@@ -3345,7 +3345,7 @@ fn psiblast_pssms(
         // after its read messages.
         let made = match found_refusal(query) {
             Some(refusal) => Err(refusal),
-            None => made.and_then(|pssm| {
+            None => made.map(|pssm| {
                 files.add_file_posts(
                     query,
                     crate::algorithm::psiblast::pssm::file_posts(
@@ -3354,7 +3354,6 @@ fn psiblast_pssms(
                     ),
                 );
                 files.add(query, pssm.asn, pssm.object, pssm.ascii);
-                Ok(())
             }),
         };
         if let Err(error) = made {

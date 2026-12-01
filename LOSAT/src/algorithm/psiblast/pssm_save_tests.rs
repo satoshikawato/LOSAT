@@ -28,7 +28,7 @@ fn padded_char_fills_by_sputc_before_the_character() {
 
 #[test]
 fn ascii_pssm_header_is_inserted_as_ncbi_inserts_it() {
-    // blastfmtutil.cpp:191-193: three `<<` of the long header; :244: `setw(width) << char`.
+    // blastfmtutil.cpp:191-193: three `<<` of the long header; :244: a character in a field.
     let scores = vec![[0i32; crate::utils::matrix::BLASTAA_SIZE]];
     let text = crate::algorithm::psiblast::pssm::write_ascii_pssm(&scores, &[1], None, &[]);
     let parts: Vec<(&[u8], bool)> = text.insertions().collect();
@@ -64,24 +64,25 @@ fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
     // The next one ends past 8191: the buffer and it are written at once.
     file.insert(&InsertedText::whole(vec![b'b'; 81]));
     assert_eq!(len(&path), 8262);
-    // Then 8190 held by `sputn`, the 8191st by `sputc` (the buffer is full, nothing written),
-    // and the next `sputc` overflows: 8192 bytes written.
+    // Then 8190 held by `sputn` and the 8191st by the fill's `sputc` (the buffer is full, nothing
+    // written); the character's `sputn` finds no room: the buffer and it are written at once.
     let mut text = InsertedText::default();
     for _ in 0..90 {
         text.sputn(&[b'c'; 91]);
     }
     text.padded_char(2, b'd');
     file.insert(&text);
-    assert_eq!(len(&path), 8262);
+    assert_eq!(len(&path), 8262 + 8192);
+    // Small insertions into the empty buffer are held,
     file.insert(&{
         let mut text = InsertedText::default();
         text.padded_char(2, b'e');
         text
     });
     assert_eq!(len(&path), 8262 + 8192);
-    // The stream's deletion writes what is held.
+    // and the stream's deletion writes them.
     drop(file);
-    assert_eq!(len(&path), 8262 + 8192 + 1);
+    assert_eq!(len(&path), 8262 + 8192 + 2);
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(&bytes[8262 + 8190..], b" d e");
 }

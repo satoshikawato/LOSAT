@@ -2,7 +2,7 @@
 //! `pssm::PssmFiles`): each save opens its file anew as NCBI's `GetStream`
 //! (`pssm::PssmFile::open`), after NCBI's writes of the report so far (what NCBI's buffer of the
 //! report holds stays there), and gives it NCBI's bytes in NCBI's writes. The ASN.1 text is
-//! written whole at the save (`stream << MSerial_AsnText << object` flushes at the object's end);
+//! written whole at the save (NCBI's ASN.1 text insertion flushes at the object's end);
 //! a file that cannot be written ends the run as NCBI's does (`report::ostream::write_object_file`).
 //! The ASCII PSSM goes through a model of the file's `ofstream` buffer (`NcbiStdio::File`) by
 //! `PrintAsciiPssm`'s insertions (`InsertedText`): its bytes reach the file where that buffer
@@ -34,6 +34,7 @@ const SPUTC: u32 = 0;
 
 impl InsertedText {
     /// A text that NCBI inserts at once (one `sputn`).
+    #[cfg(test)]
     pub(crate) fn whole(bytes: Vec<u8>) -> Self {
         let mut text = Self::default();
         text.sputn(&bytes);
@@ -54,8 +55,8 @@ impl InsertedText {
         self.sputn(text.as_bytes());
     }
 
-    /// `<< setw(width) << byte` (a `char`): `__ostream_insert` fills with `sputc` before the
-    /// character's `sputn`.
+    /// The insertion of the character `byte` in a field of `width`: `__ostream_insert` fills
+    /// with `sputc` before the character's `sputn`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:244
     pub(crate) fn padded_char(&mut self, width: usize, byte: u8) {
         for _ in 1..width {
@@ -175,18 +176,22 @@ impl<'a> AsnText<'a> {
     }
 }
 
-/// The ASN.1 save into `file` (`GetCheckpointStream() << MSerial_AsnText << *pssm`) for the program
+/// The ASN.1 save into `file` (the PSSM's ASN.1 text into `GetCheckpointStream`) for the program
 /// `app` (`BlastpApp::ncbi_name`): the file is opened anew and written whole; one that cannot be
 /// written ends the run as NCBI's (`write_object_file`: exit status 0 with NCBI's post, the report
 /// cut at the save). A library call, which has no stream of NCBI's, refuses it (no partial file).
 pub(crate) fn save_asn(file: &PssmFile, asn: AsnText<'_>, app: &'static str) -> Result<()> {
+    let opened = file.open();
+    // Only a file that this save opened (and so emptied) and could not fill is removed: an
+    // existing file that does not open stays as it is.
+    let made = opened.is_ok();
     crate::report::ostream::write_object_file(
-        file.open(),
+        opened,
         asn.bytes,
         || asn.pieces(),
         crate::report::serial::out_buffer::Stream::AsnText.back_limit(),
         |error| {
-            if super::pssm::is_regular_file(&file.path) {
+            if made && super::pssm::is_regular_file(&file.path) {
                 let _ = std::fs::remove_file(&file.path);
             }
             cannot_write(&file.path, &error, app)
@@ -209,7 +214,7 @@ fn cannot_write(path: &std::path::Path, error: &std::io::Error, app: &str) -> an
     )
 }
 
-/// The ASCII save into `file` (`PrintAsciiPssm(..., *GetAsciiPssmStream())`) of the run's stream
+/// The ASCII save into `file` (`PrintAsciiPssm` into `GetAsciiPssmStream`) of the run's stream
 /// `stream`: NCBI's writes of the report so far are made, the file opens (a failed open takes
 /// nothing), then the last save's stream is deleted (its buffer writes what it holds), and the
 /// text goes into the new stream's buffer.

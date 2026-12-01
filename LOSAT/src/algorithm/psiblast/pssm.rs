@@ -7,7 +7,6 @@
 //! (`blast_engine.rs` `psiblast_pssms`).
 
 use crate::wording::OPTIONS_ERROR;
-use std::io::Write as _;
 
 use anyhow::Result;
 
@@ -1323,26 +1322,17 @@ impl PssmFile {
     }
 }
 
-/// What a PSSM file's name is before the run, for NCBI's `GetStream` on it (`PssmFile::open`).
+/// What a PSSM file's name is before the run: what `PssmFileCheck::check` refuses and what
+/// `is_regular_file` asks.
 #[derive(Debug)]
 enum TargetKind {
-    /// No file: `ofstream` makes it in its directory.
-    Absent,
     /// A regular file, also through a symbolic link.
     Regular,
-    /// A character device (`/dev/null`, `/dev/full`): opened for writing as it is; `null`: it is
-    /// `/dev/null`.
-    #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "constructed only on unix (special_target_kind)")
-    )]
-    Device { null: bool },
-    /// A directory or a socket: `ofstream` cannot open it.
-    Unopenable,
     /// A named pipe, a block device or a symbolic link to no file: not supported.
     Unsupported(&'static str),
-    /// A name whose directories cannot be read: `ofstream` fails the same way.
-    Unreachable(std::io::Error),
+    /// No file, a character device, a directory, a socket, or a name whose directories cannot
+    /// be read: the open says what NCBI's `ofstream` does with it.
+    Other,
 }
 
 fn target_kind(path: &std::path::Path) -> TargetKind {
@@ -1353,10 +1343,10 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
             if std::fs::symlink_metadata(path).is_ok() {
                 TargetKind::Unsupported("a symbolic link to a missing file")
             } else {
-                TargetKind::Absent
+                TargetKind::Other
             }
         }
-        Err(error) => TargetKind::Unreachable(error),
+        Err(_) => TargetKind::Other,
     }
 }
 
@@ -1368,81 +1358,14 @@ fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
         TargetKind::Unsupported("a named pipe")
     } else if file_type.is_block_device() {
         TargetKind::Unsupported("a block device")
-    } else if file_type.is_char_device() {
-        TargetKind::Device {
-            null: device_number(metadata).is_some_and(|rdev| Some(rdev) == null_device()),
-        }
     } else {
-        TargetKind::Unopenable
+        TargetKind::Other
     }
 }
 
 #[cfg(not(unix))]
 fn special_target_kind(_metadata: &std::fs::Metadata) -> TargetKind {
-    TargetKind::Unopenable
-}
-
-/// The device number of a character device.
-#[cfg(unix)]
-fn device_number(metadata: &std::fs::Metadata) -> Option<u64> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    metadata
-        .file_type()
-        .is_char_device()
-        .then(|| metadata.rdev())
-}
-
-/// `/dev/null`'s device number.
-#[cfg(unix)]
-fn null_device() -> Option<u64> {
-    std::fs::metadata("/dev/null")
-        .ok()
-        .as_ref()
-        .and_then(device_number)
-}
-
-/// Whether the test open of an existing file failed with `EPERM`: an immutable or append-only file
-/// (`open(2)`), whose name cannot be removed either (`unlink(2)`, `EPERM`).
-#[cfg(unix)]
-fn immutable(error: &std::io::Error) -> bool {
-    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::PERM)
-}
-
-#[cfg(not(unix))]
-fn immutable(_error: &std::io::Error) -> bool {
-    false
-}
-
-/// Whether removing `path` succeeds, given that its directory takes a new file (the staging file
-/// made there by the user `uid`): in a directory with the sticky bit only the owner of the file or
-/// of the directory, or root, removes a name (`unlink(2)`, `EPERM`).
-#[cfg(unix)]
-fn removable(path: &std::path::Path, directory: &std::path::Path, uid: u32) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let (Ok(entry), Ok(directory)) = (
-        std::fs::symlink_metadata(path),
-        std::fs::metadata(directory),
-    ) else {
-        return false;
-    };
-    directory.mode() & 0o1000 == 0 || uid == 0 || entry.uid() == uid || directory.uid() == uid
-}
-
-/// Elsewhere a file that cannot be opened for writing is taken as one that cannot be removed
-/// either (a refusal where NCBI might remove it).
-#[cfg(not(unix))]
-fn removable(_path: &std::path::Path, _directory: &std::path::Path, _uid: u32) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn owner(metadata: &std::fs::Metadata) -> u32 {
-    std::os::unix::fs::MetadataExt::uid(metadata)
-}
-
-#[cfg(not(unix))]
-fn owner(_metadata: &std::fs::Metadata) -> u32 {
-    0
+    TargetKind::Other
 }
 
 /// The PSSM files of psiblast's one-round run (`-out_pssm`, `-out_ascii_pssm`): made with the

@@ -14,9 +14,7 @@ use std::io::Write as _;
 use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
-use super::pssm::{
-    is_regular_file, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
-};
+use super::pssm::{OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest};
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
 

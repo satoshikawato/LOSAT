@@ -928,6 +928,8 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
         ..request(&file, false)
     };
     write_files(&both, &[b"asn 1\n", b"asn 2\n"], &pssms).unwrap();
+    // The last ASCII save's buffer is written at the run's end (its argument object's deletion).
+    drop(both);
     assert_eq!(std::fs::read(&file).unwrap(), b"second\n");
 }
 
@@ -1035,19 +1037,6 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     assert_eq!(names(&dir), ["p.asn", "p.asn.1"]);
 }
 
-// The re-review of PS3 (RS1): the staging file's name is short, so a target name that NCBI can
-// make (up to NAME_MAX, 255 bytes here) is staged; a longer one fails as NCBI's open does
-// (`ENAMETOOLONG` from the target's `stat`).
-#[cfg(unix)]
-// The re-review of PS3 (RS2): an existing file that opens for writing in a directory that takes no
-// new file is written in place after the reports, as NCBI's version 0 (which cannot remove its
-// name) and numbered files are (NCBI 2.17.0 `rodir`); nothing changes before the commit.
-#[cfg(unix)]
-// The re-review of PS3 (RN1): `/dev/null` keeps no PSSM bytes; another device keeps them for the
-// commit. RN2: `EPERM` from the test open (an immutable or append-only file) is not removable.
-#[cfg(target_os = "linux")]
-// The review of PS3 (B2): NCBI writes a PSSM file that is also a report stream among the reports'
-// bytes, in an order of their buffers; refused before the search.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:302-321 and 440-450
 // (cited at `input_msa`): each included Seq-align's subject is read in turn, the scope loading
 // its sequence (and looking its taxids up) before the letters, whose failure warns.
@@ -1275,11 +1264,12 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         );
     }
     save_all(&mut files).unwrap();
+    // Each query's ASN.1 file, then its ASCII one: out.pssm is closed first.
     assert_eq!(
         drain(&run_files),
         vec![
-            ("out.ascii".to_string(), b"ascii-2".to_vec()),
             ("out.pssm".to_string(), b"asn-2".to_vec()),
+            ("out.ascii".to_string(), b"ascii-2".to_vec()),
         ]
     );
 

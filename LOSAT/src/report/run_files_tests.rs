@@ -2430,7 +2430,11 @@ fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
     }
     for save in [b"first".as_slice(), b" second"] {
         files
-            .open_file(&stream("/dev/stdout"), Opening::Append, RunFileOption::OutPssm)
+            .open_file(
+                &stream("/dev/stdout"),
+                Opening::Append,
+                RunFileOption::OutPssm,
+            )
             .unwrap()
             .write_all(save)
             .unwrap();

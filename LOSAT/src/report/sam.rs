@@ -234,6 +234,9 @@ struct Rendered {
     bytes: std::ops::Range<usize>,
     /// The subject of the record (index into the call's subjects).
     subject: usize,
+    /// Where NCBI's formatter throws as it makes the record (`SamDocument::query_aligns`): the
+    /// index of the exception among the query's, `bytes` then empty.
+    stop: Option<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
@@ -336,7 +339,7 @@ impl SamDocument {
                 }
                 scratch.rows.last_mut().expect("a row was rendered").subject = subject;
             }
-            self.add_rows(query, subjects, &mut scratch)?;
+            self.add_rows(query, subjects, &mut scratch, Vec::new())?;
             Ok(failed)
         })();
         self.keep_scratch(scratch);
@@ -370,18 +373,38 @@ impl SamDocument {
                 offset_gaps: false,
                 std_segs: false,
             };
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
+            // NCBI's exceptions as the records read their letters (`AddRow`, a Bioseq of the
+            // archive whose letters do not read): the formatter sorts first and makes the records
+            // in that order, so a record that throws is kept in its place (`Rendered::stop`).
+            let mut stops: Vec<anyhow::Error> = Vec::new();
             for align in aligns {
                 scratch
                     .segments
                     .set_dense_seg(align.starts, align.lens, align.strands);
-                self.render_segments(
+                let begin = scratch.buf.len();
+                match self.render_segments(
                     [query, &subjects[align.subject]],
                     read,
                     &align.scores,
                     align.sort_evalue.unwrap_or(-1.0),
                     letters,
                     &mut scratch,
-                )?;
+                ) {
+                    Ok(()) => {}
+                    Err(error) if error.downcast_ref::<crate::cli::NativeError>().is_some() => {
+                        scratch.buf.truncate(begin);
+                        scratch.rows.push(Rendered {
+                            start: query_row_start(&scratch.segments, 0, true),
+                            evalue: align.sort_evalue.unwrap_or(-1.0),
+                            bytes: begin..begin,
+                            subject: 0,
+                            stop: Some(stops.len()),
+                        });
+                        stops.push(error);
+                    }
+                    Err(error) => return Err(error),
+                }
                 scratch.rows.last_mut().expect("a row was rendered").subject = align.subject;
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
@@ -407,7 +430,7 @@ impl SamDocument {
                     return Ok(false);
                 }
             }
-            self.add_rows(query, subjects, &mut scratch)?;
+            self.add_rows(query, subjects, &mut scratch, stops)?;
             Ok(true)
         })();
         self.keep_scratch(scratch);
@@ -446,12 +469,15 @@ impl SamDocument {
     /// Adds the rendered records of one query (`scratch.rows`) to the document: sorted by the
     /// start of the query row and the e-value in the default mode (`x_Print` with `m_refRow` 1,
     /// `SortHspByMasterStartAscending`), each record's reference listed in `@SQ` the first time it
-    /// is seen.
+    /// is seen. A record that threw (`Rendered::stop`, an index into `stops`) ends the query there
+    /// with its exception, after its reference is listed (`AddRow` lists it before it reads the
+    /// letters): the records before it stay in the document.
     fn add_rows(
         &mut self,
         query: &SamSequence<'_>,
         subjects: &[SamSequence<'_>],
         scratch: &mut Scratch,
+        mut stops: Vec<anyhow::Error>,
     ) -> Result<()> {
         if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
@@ -478,6 +504,9 @@ impl SamDocument {
                 query
             };
             self.list_reference(reference, &mut scratch.name);
+            if let Some(stop) = row.stop {
+                return Err(stops.swap_remove(stop));
+            }
             self.body.push(&scratch.buf[row.bytes.clone()]);
         }
         Ok(())
@@ -828,14 +857,17 @@ impl SamDocument {
             evalue: sort_evalue,
             bytes: begin..end,
             subject: 0,
+            stop: None,
         });
         Ok(())
     }
 
-    /// Writes the document and empties it: nothing when no record was added; else `@HD`, the
-    /// `@SQ` lines, `@PG` and the records. A second call writes nothing.
+    /// Writes the document and empties it: nothing when no record was added and no reference
+    /// listed; else `@HD`, the `@SQ` lines, `@PG` and the records. A second call writes nothing.
     pub fn finish(&mut self, out: &mut dyn Write) -> io::Result<()> {
-        if self.body.is_empty() {
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:409
+        // A reference listed without a record (its record threw) writes the header too.
+        if self.body.is_empty() && self.sq.is_empty() {
             return Ok(());
         }
         if self.spec.subject_as_reference {

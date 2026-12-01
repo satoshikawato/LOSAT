@@ -268,6 +268,8 @@ pub(super) fn print_object(
                 break;
             }
             Err(error) if error.downcast_ref::<Refusal>().is_some() => return Err(error),
+            // NCBI's exception at a record: the records before it in the document, then the
+            // exception.
             Err(error) => {
                 ended = Some(error);
                 break;
@@ -407,10 +409,13 @@ impl ArchiveLetters<'_, '_, '_> {
             } else {
                 "a -subject Bioseq"
             };
+            // NCBI's exception (`CSeqVector`'s, exit status 255) ends the object at the record
+            // (`SamDocument::query_aligns`; NCBI BLAST+ 2.17.0, zz_qlong `-outfmt "17 SQ SR"` of
+            // review R-5B-1).
             let letters = read_bioseq(bioseq, what).map_err(|end| match end {
-                LetterEnd::Exception(_) => refused(
-                    "letters of a Bioseq that NCBI BLAST+'s SAM formatter reads with an exception",
-                ),
+                LetterEnd::Exception(exception) => {
+                    crate::cli::NativeError::exception(&exception).into()
+                }
                 LetterEnd::Refusal(error) => error,
             })?;
             self.store.bioseq = Some((at, query, letters));

@@ -153,7 +153,7 @@ batch-driver	LOSAT/src/api/batches.rs	reader	1	1
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
 db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
-db-u32	LOSAT/src/algorithm/common/database.rs	as u32	7	7	
+db-u32	LOSAT/src/algorithm/common/database.rs	as u32	5	7	
 db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
@@ -161,9 +161,9 @@ db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
-db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	9	9	
-db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
-db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	7	9	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	8	9	
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	4	3	NCBI Int4: CSeqVector TSeqPos for request Bioseq (ls P1)
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
 db-u32	LOSAT/src/blastdbcheck/work.rs	as u32	1	1	
@@ -177,7 +177,7 @@ db-u32	LOSAT/src/dbindex/format.rs	as i32	1	1
 db-u32	LOSAT/src/dbindex/search.rs	as u32	9	9	
 db-u32	LOSAT/src/dbindex/stream.rs	as i32	1	1	
 db-u32	LOSAT/src/dbindex/stream.rs	as u32	2	2	
-db-u32	LOSAT/src/report/query_bioseq.rs	as i32	1	1	
+db-u32	LOSAT/src/report/query_bioseq.rs	as i32	2	1	NCBI Int4: frame in -3..=3 (ls P1)
 db-u32	LOSAT/src/seqdb/alias.rs	as i32	4	4	
 db-u32	LOSAT/src/seqdb/alias.rs	as u32	4	4	
 db-u32	LOSAT/src/seqdb/column.rs	as i32	2	2	

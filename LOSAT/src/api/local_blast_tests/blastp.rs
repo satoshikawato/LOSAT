@@ -896,14 +896,14 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
     );
 }
 
-// Line WQA's sweep, D7, 2026-11-19: with `-parse_deflines`, LOSAT refuses outfmt 0 of a query that
-// is also a subject and has masks (`believed::refuse_shared_masks_in`), that format's alone. Over
-// queries that would make blocks, a call in which outfmt 0 fails alone (`FormatRefusal::FailsAlone`,
-// LOSAT Web's outfmt 0 when the argv asks for another format) takes the search of all queries
-// (`x_query_block_plan`), refuses outfmt 0 and writes outfmt 6 as the call of outfmt 6 alone does;
-// a call in which outfmt 0 fails the call (the command line's one format) fails with the refusal.
+// Line RG-KB item 12d (2026-11-29): with `-parse_deflines`, outfmt 0 of a query that is also a
+// subject and has masks is written, each mask at the first row whose Seq-id matches its id and
+// whose range meets it, as NCBI BLAST+ draws it (it was refused, line WQA's sweep, D7,
+// 2026-11-19). Over queries that would make blocks, a call of outfmt 6 and 0, whether outfmt 0
+// fails alone (`FormatRefusal::FailsAlone`, LOSAT Web's outfmt 0 when the argv asks for another
+// format) or fails the call, writes each format as the call of that format alone does.
 #[test]
-fn outfmt_0_alone_refuses_the_masks_of_a_query_that_is_also_a_subject() {
+fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
     use crate::api::local_blast::FormatRefusal;
     let (query, _) = block_inputs();
     let first = read_records(&query.0).remove(0);
@@ -930,22 +930,23 @@ fn outfmt_0_alone_refuses_the_masks_of_a_query_that_is_also_a_subject() {
     assert!(queries[0]
         .believed()
         .is_some_and(|ids| ids.shared.is_some()));
-    let refusal = "is both a query and a subject under -parse_deflines and has masks";
-    let alone = run_formats(&["6"], false, |outputs| {
-        run_local_blastp(
-            args(),
-            &queries,
-            &crate::api::QueryEnd::Input,
-            &subjects,
-            "",
-            "",
-            outputs,
-        )
-    });
-    assert!(
-        !alone.outputs[0].is_empty(),
-        "the fixture must produce hits"
-    );
+    let alone = |format: &str| {
+        let run = run_formats(&[format], false, |outputs| {
+            run_local_blastp(
+                args(),
+                &queries,
+                &crate::api::QueryEnd::Input,
+                &subjects,
+                "",
+                "",
+                outputs,
+            )
+        });
+        run.outputs.into_iter().next().unwrap()
+    };
+    let (six_alone, zero_alone) = (alone("6"), alone("0"));
+    assert!(!six_alone.is_empty(), "the fixture must produce hits");
+    assert!(!zero_alone.is_empty(), "outfmt 0 is written");
     for fails_alone in [true, false] {
         let (mut six, mut zero, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
         let mut outputs = ReportOutputs {
@@ -981,21 +982,13 @@ fn outfmt_0_alone_refuses_the_masks_of_a_query_that_is_also_a_subject() {
             "",
             &mut outputs,
         );
-        if fails_alone {
-            result.expect("outfmt 0 fails alone");
-            let error = outputs.formats[1]
-                .refusal
-                .take_refused()
-                .expect("outfmt 0 refused");
-            assert!(format!("{error:#}").contains(refusal), "{error:#}");
-            drop(outputs);
-            assert!(
-                six == alone.outputs[0],
-                "outfmt 6 as the call of outfmt 6 alone"
-            );
-        } else {
-            let error = result.expect_err("outfmt 0 fails the call");
-            assert!(format!("{error:#}").contains(refusal), "{error:#}");
-        }
+        result.expect("the call");
+        assert!(
+            outputs.formats[1].refusal.take_refused().is_none(),
+            "outfmt 0 is written"
+        );
+        drop(outputs);
+        assert!(six == six_alone, "outfmt 6 as the call of outfmt 6 alone");
+        assert!(zero == zero_alone, "outfmt 0 as the call of outfmt 0 alone");
     }
 }

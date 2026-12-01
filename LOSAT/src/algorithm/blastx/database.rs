@@ -620,10 +620,13 @@ fn shown_records(
     if !loads.writes_any_shown() {
         return Ok(records);
     }
+    // The holders' loads come after the batches before, whose lookups the run recorded
+    // (`shared::PrefetchLookups`).
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Blastx, None),
         database.program,
+        shared::PrefetchLookups::now(&database.taxdb),
     );
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
@@ -862,7 +865,7 @@ impl ReportedSubjects {
             Option<crate::report::pairwise::PairwiseReading>,
         ),
         holder_tables: shared::HolderTables,
-        prefetch_scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Self> {
         let BatchTitles {
             listed,
@@ -1063,11 +1066,12 @@ impl ReportedSubjects {
                             )
                         })?;
                 } else if reports && prefetched {
+                    // Before the batch's prefetch, after the lookups of the batches before.
                     shared::check_prefetched_parsed(
                         &database.db,
                         subject,
                         load,
-                        ordinal,
+                        (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                         seen_by_scope,
                         database.program,
                     )?;

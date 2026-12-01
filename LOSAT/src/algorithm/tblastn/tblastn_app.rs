@@ -42,7 +42,9 @@ fn fails_one_batch(error: &anyhow::Error) -> bool {
 /// The failure of a batch whose search failed where NCBI's fails it with its engine error: a
 /// read of the database (`common::x_db_stream::XReadError`), as the check's error fails the first
 /// batch with a valid context (`database::batch_read_error`: NCBI's engine error when the reader's
-/// error is NCBI's own, else LOSAT's refusal as it is, as TBLASTX's), and the batch's setup
+/// error is NCBI's own, else the error as it is: LOSAT's refusal, as TBLASTX's, or NCBI's own
+/// error of a later stage's read, `NativeError`, such as the traceback's fetch of ambiguity data
+/// that cannot be read, `AmbiguityFetch::Traceback`), and the batch's setup
 /// (`stage_d_pipeline::SetupEngineError`: a PSSM query whose `kbp_psi` is not valid, the average
 /// subject length); and where LOSAT refuses a step at which NCBI's search of the batch crashes,
 /// does not finish or stops, after it has printed the reports of the batches before
@@ -743,6 +745,30 @@ fn open_out_file(args: &TblastnArgs) -> Result<Option<std::fs::File>> {
         .transpose()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:95-168
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+/// Whether NCBI's tblastn searches the database of `-db` (of `total_length` letters) in
+/// multithreaded DB-split mode, so that its scan stops at the first sequence of negative length
+/// (`common::database::ncbi_mt_splits_db`), with tblastn's cutoffs: a database of 280,000,000
+/// letters (350,000,000 above a word size of 4, the compressed lookup table) and a query file of
+/// 200,000 bytes. A PSSM query (`-in_pssm`) has no query file, so it is never split by queries.
+fn splits_db(args: &TblastnArgs, resolved: &ResolvedTblastnArgs, total_length: u64) -> bool {
+    let max_db_size = if resolved.word_size > 4 {
+        350_000_000
+    } else {
+        280_000_000
+    };
+    crate::algorithm::common::database::ncbi_mt_splits_db(
+        resolved.num_threads,
+        args.mt_mode,
+        total_length,
+        resolved.pssm.is_none().then_some(args.query.as_path()),
+        max_db_size,
+        200_000,
+    )
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports and requests ask of it, which a run whose
@@ -753,6 +779,7 @@ fn open_out_file(args: &TblastnArgs) -> Result<Option<std::fs::File>> {
 /// a database named `n/a`: line RG D3-1 fix 4).
 fn open_search_database(
     args: &mut TblastnArgs,
+    resolved: &ResolvedTblastnArgs,
     list: Option<&crate::seqdb::DbList>,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     joins_scope: bool,
@@ -782,6 +809,8 @@ fn open_search_database(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
             );
+            let splits_db = splits_db(args, resolved, database.db.total_length());
+            let database = database.with_mt_stop_at_negative(splits_db);
             if !joins_scope {
                 return Ok(Some(database));
             }
@@ -901,7 +930,14 @@ fn search_cli(
         .pssm
         .as_deref()
         .is_none_or(crate::algorithm::pssm_search::PsiSearch::joins_scope);
-    let database = open_search_database(&mut args, list.as_ref(), &settings, joins_scope, outputs)?;
+    let database = open_search_database(
+        &mut args,
+        &resolved,
+        list.as_ref(),
+        &settings,
+        joins_scope,
+        outputs,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:194-238
     // `-in_pssm` (PSI-TBLASTN): the PSSM's Bioseq is the one query, read with the options; no
     // FASTA input, no `Query is Empty!` and no query batches (one search of the PSSM,
@@ -1315,8 +1351,15 @@ fn search_database(
         .pssm
         .as_deref()
         .is_none_or(crate::algorithm::pssm_search::PsiSearch::joins_scope);
-    let database = open_search_database(&mut args, list.as_ref(), &settings, joins_scope, outputs)?
-        .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let database = open_search_database(
+        &mut args,
+        &resolved,
+        list.as_ref(),
+        &settings,
+        joins_scope,
+        outputs,
+    )?
+    .ok_or_else(crate::blastinput::app::missing_subject_error)?;
     // `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No subject
     // record holds an id (the database's sequences are checked against the query's,
     // `QueryScopes`).
@@ -1656,12 +1699,12 @@ fn scope_of_batch(
     input_records: &[FastaRecord],
     input: std::ops::Range<usize>,
     xml_end: Option<usize>,
-) -> crate::blastinput::query_batch::QueryScope {
+) -> crate::seqid::relation::QueryIndex {
     if let Some(psi) = pssm {
         return psi.query_scope();
     }
     let input = xml_end.map_or(input, |end| 0..end.min(input_records.len()));
-    crate::blastinput::query_batch::QueryScope::of_shown_records(&input_records[input])
+    crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
 /// The check of line RG item X7 in a TBLASTN database search: what every batch's check reads.

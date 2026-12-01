@@ -50,6 +50,10 @@ pub(crate) struct SeqMap<'a> {
 }
 
 impl<'a> SeqMap<'a> {
+    /// Whether this sequence map reads a protein Bioseq.
+    pub(crate) fn is_protein(&self) -> bool {
+        self.protein
+    }
     /// The map of `bioseq`, or the constructor's throw. A Bioseq without its length is LOSAT's
     /// refusal (NCBI's reader of the archive keeps none); so are segments whose positions reach
     /// 2^32 - 1 (`Sequence position overflow`, which LOSAT does not reproduce).

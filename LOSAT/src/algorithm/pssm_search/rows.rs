@@ -12,8 +12,20 @@ use crate::core::blast_util::BLASTAA_SIZE;
 pub(crate) trait PssmRows: Sync {
     /// The scores of query position `pos` against each residue.
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE];
-    /// The number of rows (the query length).
+    /// The number of the query's rows (the query length).
     fn len(&self) -> usize;
+    /// The number of rows of NCBI's matrix where it ends after them, so that a read past them is
+    /// undefined: a query's PSSM (`QueryPssm`), whose `data` has one row per column of the PSSM
+    /// and no sentinel row. The gapped start's window of a one-hit HSP of negative length can
+    /// read past `len()` (`gapalign::pssm_gapped_start`, which refuses a window past these
+    /// rows). `None` (the default) for the other rows: RPS-BLAST's profiles, whose searches never
+    /// run that check (their preliminary stage calls the unchecked
+    /// `gapalign::pssm_get_start_for_gapped_alignment`, `rps_search::prelim`), and whose rows go
+    /// on past each profile's last one in the matrix of every profile.
+    #[inline(always)]
+    fn matrix_rows(&self) -> Option<usize> {
+        None
+    }
     /// Called by the extension to the right (`pssm_extend_right`) when it scored every position
     /// up to its bound without stopping: `end` is the query position after the last one scored,
     /// `letter` the subject's letter after it (`None` at the subject's end). Where NCBI's bound
@@ -43,13 +55,47 @@ pub(crate) trait PssmRows: Sync {
     fn letters_read(&self, _row: &[i32; BLASTAA_SIZE], _letters: impl Iterator<Item = u8>) {}
 }
 
-/// The PSSM of a query: `rows[position][residue]`, as NCBI's `psi_matrix->pssm->data`.
+/// The PSSM of a query: `rows[position][residue]`, as NCBI's `psi_matrix->pssm->data`, one row
+/// per column of the PSSM. The query's positions are the first `len()` rows; the rows after them
+/// (`past`, 0 but for `QueryPssm::of_range`) are NCBI's too and are read only where NCBI reads
+/// past the query: the gapped start's window of a one-hit HSP of negative length, and the
+/// alignment from a start it puts past the query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QueryPssm {
     pub(crate) rows: Vec<[i32; BLASTAA_SIZE]>,
+    past: usize,
 }
 
+impl QueryPssm {
+    /// The PSSM whose rows are the query's positions.
+    pub(crate) fn new(rows: Vec<[i32; BLASTAA_SIZE]>) -> Self {
+        Self { rows, past: 0 }
+    }
+
+    /// The PSSM of a record whose query is its first `query_len` positions' offsets: psiblast's
+    /// and deltablast's rounds 2 and later with `-query_loc`, where the query stays round 1's
+    /// range while the PSSM is the whole record's, one row per letter of the record
+    /// (NCBI's `PsiBlastSetupScoreBlock` builds its score matrix with one column per letter of
+    /// the record, psiblast_aux_priv.cpp:130-144), and the range's offset q reads the record's
+    /// row q (`pssm_search::PsiSearch::from_engine`). Every row is kept, as NCBI's matrix holds
+    /// it.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:130-144
+    pub(crate) fn of_range(rows: Vec<[i32; BLASTAA_SIZE]>, query_len: usize) -> Self {
+        assert!(query_len <= rows.len(), "a range longer than its PSSM");
+        let past = rows.len() - query_len;
+        Self { rows, past }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:805-814
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:65-85
 impl PssmRows for QueryPssm {
+    #[inline(always)]
+    fn matrix_rows(&self) -> Option<usize> {
+        Some(self.rows.len())
+    }
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]
@@ -57,6 +103,6 @@ impl PssmRows for QueryPssm {
 
     #[inline(always)]
     fn len(&self) -> usize {
-        self.rows.len()
+        self.rows.len() - self.past
     }
 }

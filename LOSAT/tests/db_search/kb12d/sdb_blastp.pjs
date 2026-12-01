@@ -1,0 +1,27 @@
+{
+  "version": "1.2",
+  "dbname": "sdb_blastp",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "kd12d s blastp",
+  "number-of-letters": 480,
+  "number-of-sequences": 3,
+  "last-updated": "2026-11-29T21:50:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50427,
+  "bytes-to-cache": 612,
+  "files": [
+    "sdb_blastp.paa",
+    "sdb_blastp.pab",
+    "sdb_blastp.pac",
+    "sdb_blastp.pdb",
+    "sdb_blastp.phr",
+    "sdb_blastp.pin",
+    "sdb_blastp.pog",
+    "sdb_blastp.pos",
+    "sdb_blastp.pot",
+    "sdb_blastp.psq",
+    "sdb_blastp.ptf",
+    "sdb_blastp.pto"
+  ]
+}

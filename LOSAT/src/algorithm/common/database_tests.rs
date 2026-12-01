@@ -1358,8 +1358,10 @@ fn a_loaded_line_holds_the_seq_align_id_in_other_letter_case() {
 }
 
 // Line DBID hr-2 (rows db.hr2.bp.zpA.{txbm,txbm0,txoe}.*): a load looks the positive tax ids of
-// its record's lines up, so a taxonomy database's texts of opening need one in the held subject's
-// or the holder's lines, and its offset error one of the error tax id's slot (`taxid & 255`).
+// its record's lines up, so the texts of a taxonomy database's opening differ between the held
+// subject's load and the holder's where one of them looks a tax id up and the other none (both:
+// the text at the same load), its offset error where one holds the error tax id; line DBID item
+// pcnc (review of session 5, F1): the holder writer asks the shared check's question.
 #[test]
 fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
     let record = |name: &str, ordinal: u32| {
@@ -1367,33 +1369,42 @@ fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
             .join("tests/db_search/hr2")
             .join(name);
         let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
-        crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap()
+        crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap())
+            .unwrap()
+            .volume_taxids()
     };
     // pP4 and zpApP4 have no tax id; pPt4 has 100001, zpApPt4 100002 and 100003.
     let (plain, holder) = (record("pP4", 1), record("zpApP4", 0));
     let (taxed, taxed_holder) = (record("pPt4", 1), record("zpApPt4", 0));
+    assert_eq!(
+        (&taxed[..], &taxed_holder[..]),
+        (&[100_001][..], &[100_002, 100_003][..])
+    );
     let open = LookupTexts {
         open: true,
         ..LookupTexts::default()
     };
-    assert!(!open.written_at([&plain, &holder]));
-    assert!(open.written_at([&plain, &taxed_holder]));
-    assert!(open.written_at([&taxed, &holder]));
+    assert!(!open.differ(&plain, &holder));
+    assert!(open.differ(&plain, &taxed_holder));
+    assert!(open.differ(&taxed, &holder));
+    assert!(!open.differ(&taxed, &taxed_holder));
     let unknown = LookupTexts {
         unknown: true,
         ..LookupTexts::default()
     };
-    assert!(!unknown.written_at([&plain, &holder]));
-    assert!(unknown.written_at([&taxed, &taxed_holder]));
-    let slot = |taxid| LookupTexts {
+    assert!(!unknown.differ(&plain, &holder));
+    assert!(unknown.differ(&taxed, &taxed_holder));
+    let error = |taxid| LookupTexts {
         offset_error_taxid: Some(taxid),
         ..LookupTexts::default()
     };
-    // 100003 & 255 = 163: the holder's second line; 100001 + 256 shares pPt4's slot.
-    assert!(slot(100_003).written_at([&plain, &taxed_holder]));
-    assert!(slot(100_001 + 256).written_at([&taxed, &holder]));
-    assert!(!slot(100_004).written_at([&taxed, &taxed_holder]));
-    assert!(!LookupTexts::default().written_at([&taxed, &taxed_holder]));
+    assert!(error(100_003).differ(&plain, &taxed_holder));
+    assert!(error(100_001).differ(&taxed, &holder));
+    // Another tax id of the error's slot (`100_001 + 256`) differs only under a taxonomy cache
+    // collision (`PrefetchLookups::differ`).
+    assert!(!error(100_001 + 256).differ(&taxed, &holder));
+    assert!(!error(100_004).differ(&taxed, &taxed_holder));
+    assert!(!LookupTexts::default().differ(&taxed, &taxed_holder));
 }
 
 #[test]
@@ -1459,4 +1470,72 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         assert_eq!(tables(&[Some(&ids)]).search_identities, search);
         assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
     }
+}
+
+// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
+// start, merged unless it starts more than 1024 bases after the range before.
+#[test]
+fn partial_ranges_are_ncbis() {
+    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
+    assert_eq!(
+        x_partial_ranges_padded([(10, 20)], 100, 1024),
+        vec![(0, 100)]
+    );
+    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
+        vec![(3976, 11124)]
+    );
+    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
+    assert_eq!(
+        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
+        vec![(0, 1124), (3172, 5500)]
+    );
+    // 0..1124 and 2148..: exactly 1024 apart merges.
+    assert_eq!(
+        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
+        vec![(0, 4224)]
+    );
+    // A range inside the one before.
+    assert_eq!(
+        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
+        vec![(3976, 10024)]
+    );
+}
+
+// blast_traceback.c:1346-1363: a translated HSP's span, turned over the sequence for a frame
+// below 0, clipped to it.
+#[test]
+fn translated_partial_spans_are_ncbis() {
+    assert_eq!(translated_partial_span(10, 20, 1, 100), (24, 66));
+    assert_eq!(translated_partial_span(0, 20, 2, 100), (0, 66));
+    assert_eq!(translated_partial_span(10, 33, 3, 100), (24, 100));
+    // 24..66 turned over 100 bases.
+    assert_eq!(translated_partial_span(10, 20, -1, 100), (34, 76));
+    assert_eq!(translated_partial_span(0, 31, -3, 100), (1, 100));
+}
+
+#[test]
+fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
+    // A plus range [4465, 4705) of 70,000 bases: read as it is, flipped by a prefetch to end at
+    // L - s + 2, mirrored by a minus subject row's strings to end at L - s.
+    let read = |prefetch, strings| {
+        let mut parts = LoadedParts::default();
+        parts.add((4465, 4705), prefetch, strings);
+        parts.to(70_000)
+    };
+    assert_eq!(LoadedParts::default().to(70_000), 0);
+    assert_eq!(read(Some(false), None), 4705);
+    assert_eq!(read(Some(true), None), 65_537);
+    assert_eq!(read(None, Some(false)), 4705);
+    assert_eq!(read(None, Some(true)), 65_535);
+    // A flipped prefetch reads no plus range; the ends stay inside the sequence.
+    let mut right = LoadedParts::default();
+    right.add((65_400, 65_640), Some(true), None);
+    assert_eq!(right.to(70_000), 4602);
+    right.add((0, 240), Some(true), None);
+    assert_eq!(right.to(70_000), 70_000);
+    let mut merged = LoadedParts::default();
+    merged.merge(right);
+    assert_eq!(merged, right);
 }

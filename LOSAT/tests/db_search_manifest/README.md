@@ -25,6 +25,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   files must be the 1-thread ones) and removes them where NCBI's N-thread run is its 1-thread run; a plain `freeze`
   refreezes them. The rows of rpsblast and rpstblastn (NCBI's `-num_threads 1` output at every count), copy, device,
   valgrind and near rows and `-subject` searches (NCBI runs them on one thread) have none.
+  Both freezes read NCBI's stdout and stderr with the source path of the Bioconda build of NCBI 2.17.0
+  (`/opt/conda/conda-bld/blast_<n>/work/c++/`, as on ws) rewritten to the release tree's (`db_search_fixtures.release_tree`), so
+  that a freeze with either build compares and writes the same bytes.
   Four rules of the N-thread freezes (`db_search_fixtures.py`, module docstring):
   - A covers part ` | ncbi-threads: 1` records a row where NCBI's run at `-num_threads N` ends by a signal or its
     three runs differ (an NCBI-defect exception that PD-LOSAT-NCBI-DEFECTS must list): the row keeps the 1-thread

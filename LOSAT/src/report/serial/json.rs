@@ -77,14 +77,10 @@ impl JsonThrow {
     /// The exception as it leaves the stream: thrown by `WriteDouble2` (its NaN or its infinity
     /// branch) with the position and the message, the frames' names added.
     pub fn exception(&self) -> crate::ncbi_exception::NcbiException {
-        let line = match self.error {
-            super::real::JsonDoubleError::NotANumber => 213,
-            super::real::JsonDoubleError::Infinite => 216,
-        };
         let mut exception = crate::ncbi_exception::NcbiException::new(
             crate::ncbi_exception::ThrowSite {
                 file: "src/serial/objostrjson.cpp",
-                line,
+                line: self.error.throw_line(),
                 kind: "CSerialException::eInvalidData",
                 function: Some("ncbi::CObjectOStreamJson::WriteDouble2"),
             },

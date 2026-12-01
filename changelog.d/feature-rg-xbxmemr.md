@@ -2,8 +2,8 @@
   `7`. With more than one thread, BLASTP also uses less memory where it builds the compressed table on the search's
   threads (4 bytes per word instead of 8), except its tables built ahead of their query block (query sets of more
   than 50,000 letters), which keep 8; TBLASTN builds its table on one thread. Where BLASTX builds its table on the
-  search's threads, its tables of query batches of more than 65,536 letters in their six frames are now built there
-  too, instead of on one thread. On Linux, against NCBI BLAST+ 2.17.0: BLASTX `-word_size 6 -threshold 10` on two
+  search's threads, its tables of query batches of 65,537 to 4,194,303 letters in their six frames are now built
+  there too, instead of on one thread. On Linux, against NCBI BLAST+ 2.17.0: BLASTX `-word_size 6 -threshold 10` on two
   queries of 93 and 8,714 bases searched one at a time (`BATCH_SIZE=1`), 1 thread: 4,567 MiB of maximum RSS instead
   of 6,072 MiB (NCBI 4,694 MiB) in 0.66 of the time; TBLASTN `-word_size 6 -threshold 11` on an 18,960-letter query
   batch, 1 thread: 2,579 MiB instead of 5,083 MiB (NCBI 3,971 MiB) in 0.59 of the time; BLASTP `-word_size 6

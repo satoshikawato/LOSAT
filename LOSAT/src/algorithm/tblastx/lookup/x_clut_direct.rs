@@ -2376,10 +2376,10 @@ impl XSlotsOut {
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix; `BLOCK` is the
-// record's (`XRecord`; a unit test takes smaller blocks), `CHUNK` the appends a run makes between
-// its reports to `appended` (`X_COUNT_CHUNK`; a unit test takes 1, so that the runs' stops before
-// the build's end show), `max_appends` the bound on the appends (`None`: `x_max_appends`; a unit
-// test takes smaller ones, as `x_flat_of`).
+// record's (`XRecord`; a unit test takes smaller blocks), `CHUNK` the least appends a run makes
+// between its reports to `appended` (`X_COUNT_CHUNK`; a unit test takes 1, so that the runs'
+// stops before the build's end show), `max_appends` the bound on the appends (`None`:
+// `x_max_appends`; a unit test takes smaller ones, as `x_flat_of`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`)
 // NCBI builds a query chunk's table on one thread before the search threads start
@@ -3121,8 +3121,8 @@ fn x_bucket_pieces(parts: usize) -> usize {
 /// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
 /// those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
 /// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`), `CHUNK` the
-/// appends a run makes between its reports to `appended` (as `x_buckets_with`'s). `word_of` gives
-/// `scores`' query word type of a word of the word length.
+/// least appends a run makes between its reports to `appended` (as `x_buckets_with`'s).
+/// `word_of` gives `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn x_bx_buckets_with<S, H, Q, const CHUNK: usize>(

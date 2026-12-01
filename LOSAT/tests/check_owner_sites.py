@@ -87,7 +87,7 @@ with `#[cfg_attr(..., path = "...")]`, stops the check (exit 2).
 
 The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per family, file and key,
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
-count allowed now (above 0), the count of 2026-12-01 (origin/dev 784f11fa04) and, optional, free
+count allowed now (above 0), the count of 2026-12-01 (origin/dev 90bc3762c4) and, optional, free
 text (a row may end after `frozen`). `frozen` is the number the ratchet started from and only
 falls. Its `#` header holds one policy line per family, `#policy<TAB><family><TAB>reasons` or
 `shrink-only`. Policy `reasons`: a change may add a site by raising the `count` of its row (or
@@ -525,7 +525,10 @@ def ncbi_env_sites(source: Text) -> Iterator[tuple[int, str]]:
 OS_TEXT_RE = re.compile(r"\.\s*(display|to_string_lossy)\s*\(\s*\)")
 DEBUG_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?:verbose|debug)(?![A-Za-z0-9])", re.I)
 NEGATED_PAREN_RE = re.compile(r"!\s*\(\s*$")
-NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*\))?\s*\.\s*)*$")
+# `!`, then `name.`, `name().` or `name ( ) .` steps. The space before `(` belongs to the optional
+# call and the space before `.` to the step, so no two neighbouring repeats can take the same
+# space (CodeQL py/redos #53 on the form that put `\s*` on both sides of the optional call).
+NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\s*\))?\s*\.\s*)*$")
 XDIAG_RE = re.compile(r"\bxdiag\s*::")
 CONTROL_RE = re.compile(r"\b(?:if|while)\b")
 LOSAT_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"LOSAT_')

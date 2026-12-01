@@ -577,7 +577,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 31] = [
+const REFUSED_ROWS: [RefusedRow; 33] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -871,6 +871,27 @@ const REFUSED_ROWS: [RefusedRow; 31] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a translated (Std-seg) Seq-align whose rows translate",
+    },
+    // A database sequence whose display id names a query of the archive (line RG-KB X7-3 PR-A):
+    // NCBI's description line takes the query's title `, ,`, which its x_CleanAndCompress reads
+    // past the end of, and crashes (SIGSEGV) in outfmt 0 to 4: a tblastn query (a protein) and a
+    // blastx query (a nucleotide, whose stop at the end of the string approved exception 2 of
+    // PD-LOSAT-NCBI-DEFECTS gives only where the subjects are nucleotides).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbx73_tn_t6w_pd_0",
+        kind: "ParsedHeader",
+        ncbi_status: -11,
+        ncbi_err: "",
+        losat_err: "the title of the query that its display id names, of punctuation",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbx73_bx_t6w_pd_0",
+        kind: "ParsedHeader",
+        ncbi_status: -11,
+        ncbi_err: "",
+        losat_err: "the title of the query that its display id names, of punctuation",
     },
 ];
 

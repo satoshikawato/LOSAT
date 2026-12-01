@@ -3229,6 +3229,12 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   `../blast_formatter` (the archive keeps that database path).
 - Rows `kbx73_<p>_<k>_<pd|np>_<fmt>`: `pd` = `-parse_deflines`, `np` = without; `fmt` = `0`, `0h` (`-html`), `0g`
   (`-show_gis`), `1`, `2`, `3`, `4` (84 rows of the `disp` cells), and `kbx73_<p>_own1_pd_0` (3 controls).
+- Fix round 1 (review A1, 2026-12-01; `K/kb/ix73/a5/probe_a5.py`, `freeze_a5.py`): `q_tn_<k>.faa` (the protein of `kcd8`,
+  tblastn on `kcn`) and `q_bx_<k>.fna` (its nucleotide, blastx on `kcp`), each `>lcl|kcd8` with the title `k` = `t1c`
+  `q, [y]`, `t2d` `q. [y]`, `t3e` none, `t4p` `...`, `t5p` `, ;`, `t6w` `, ,`: NCBI writes the query's title by the rules
+  of the query's molecule (rows `kbx73_tn_*`, `kbx73_bx_*`; `t6w` crashes NCBI and is LOSAT's refusal, `refused/`).
+  `q_bp_xq.faa` (`lcl|kcz9` then `lcl|kcd8`, blastp on `kcp`, one object): query 1's line writes query 2's title (rows
+  `kbx73_bp_xq_*`).
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

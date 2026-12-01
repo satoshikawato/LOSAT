@@ -53,11 +53,12 @@ pub struct ParsedSubject {
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
     /// target but where a holder's record names another, [`HitLoads::described_line`]).
     described: u32,
-    /// The record of another Bioseq whose title the description line writes, where its second
-    /// lookup, by the display id, finds a Bioseq that LOSAT holds as a record, not a line of this
-    /// sequence (`described_as`: a query of the request, in blast_formatter); `None` for the
-    /// lines' own title (`described`).
-    described_other: Option<std::sync::Arc<ParsedSubject>>,
+    /// The record of another Bioseq whose title the description line writes, and whether that
+    /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
+    /// holds as a record, not a line of this sequence (`described_as`: a query of the request, in
+    /// blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
+    /// the lines' own title (`described`).
+    described_other: Option<std::sync::Arc<(ParsedSubject, bool)>>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -4176,16 +4177,32 @@ impl ParsedSubject {
     /// writes the title of `record`: the Bioseq that the description's second lookup, by the
     /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
-    /// subject's).
-    pub fn described_as(mut self, record: ParsedSubject) -> Self {
-        self.described_other = Some(std::sync::Arc::new(record));
+    /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
+    /// applies to its title ([`ParsedSubject::description_protein`]).
+    pub fn described_as(mut self, record: ParsedSubject, protein: bool) -> Self {
+        self.described_other = Some(std::sync::Arc::new((record, protein)));
         self
+    }
+
+    /// Whether the description line writes the title of another Bioseq
+    /// ([`ParsedSubject::described_as`]).
+    pub fn described_by_other(&self) -> bool {
+        self.described_other.is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
+    /// Whether the Bioseq whose title the description line writes is a protein: that of
+    /// [`ParsedSubject::described_as`], else this sequence's (`protein`, the database's).
+    pub fn description_protein(&self, protein: bool) -> bool {
+        self.described_other
+            .as_deref()
+            .map_or(protein, |&(_, described)| described)
     }
 
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
     /// one, or its view by the described line.
     fn described_record(&self) -> std::borrow::Cow<'_, ParsedSubject> {
-        if let Some(record) = &self.described_other {
+        if let Some((record, _)) = self.described_other.as_deref() {
             return std::borrow::Cow::Borrowed(record);
         }
         if self.described == self.target {
@@ -5696,7 +5713,10 @@ impl ParsedSubject {
             let (start, title) = self.thrown_description();
             return (start, title, true);
         } else {
-            match self.described_record().bioseq_title(protein, true) {
+            match self
+                .described_record()
+                .bioseq_title(self.description_protein(protein), true)
+            {
                 Ok(title) if !self.description_meets_lineless_line(&title.text) => title,
                 _ => {
                     let (start, title) = self.thrown_description();
@@ -5725,20 +5745,22 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1585-1604
     /// Whether `description_line` can take NCBI's `catch` branch (whose start is the Seq-align
     /// id's, not the display id's): a definition line without a Seq-id, or a non-ASCII byte in the
-    /// target's title, source name, or empty-title PDB/patent id fields (the only inputs for which
-    /// `html_decode` can return `UnknownEncoding`).
+    /// title, source name, or empty-title PDB/patent id fields of the Bioseq whose title the line
+    /// writes (`described_record`; the only inputs for which `html_decode` can return
+    /// `UnknownEncoding`).
     pub fn description_may_throw(&self) -> bool {
         if self.has_lineless_line() {
             return true;
         }
-        let title = self.target().title.as_deref().unwrap_or_default();
+        let described = self.described_record();
+        let title = described.target().title.as_deref().unwrap_or_default();
         if !title.is_ascii() {
             return true;
         }
         if !title.iter().all(|byte| b".,;~ ".contains(byte)) {
             return false;
         }
-        if self
+        if described
             .source
             .name()
             .ok()
@@ -5747,7 +5769,7 @@ impl ParsedSubject {
         {
             return true;
         }
-        self.target().ids.iter().any(|id| match id {
+        described.target().ids.iter().any(|id| match id {
             ParsedSeqId::Pdb(pdb) => pdb.chain_id.as_deref().is_some_and(|s| !s.is_ascii()),
             ParsedSeqId::Patent(patent) => {
                 let number = match &patent.cit.id {

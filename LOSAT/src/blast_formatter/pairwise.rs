@@ -1710,23 +1710,28 @@ fn source_shown(
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's
-/// title (`ParsedSubject::described_as`; the heading, `Length=` and rows stay the sequence's).
+/// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`: a tblastn or
+/// blastx query is not of the database's; `ParsedSubject::described_as`), and the heading,
+/// `Length=` and rows stay the sequence's.
 fn described_by_query(
     subject: &Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,
 ) -> Result<Arc<ParsedSubject>> {
-    match scope.display_holding(subject).as_slice() {
-        [] => Ok(Arc::clone(subject)),
-        [query] => {
-            let bioseq = scope.queries[*query].bioseq().expect("a query Bioseq");
+    match scope.display_holding(subject) {
+        None => Ok(Arc::clone(subject)),
+        Some(Finds::One(query)) => {
+            let query = &scope.queries[query];
+            let bioseq = query.bioseq().expect("a query Bioseq");
             let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
                 bioseq.ids().cloned().collect(),
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
-            Ok(Arc::new(ParsedSubject::clone(subject).described_as(record)))
+            Ok(Arc::new(
+                ParsedSubject::clone(subject).described_as(record, !query.nucleotide),
+            ))
         }
-        [_, _, ..] => Err(refused(
+        Some(Finds::Several) => Err(refused(
             "a display id that names several query Bioseqs of the request",
         )),
     }

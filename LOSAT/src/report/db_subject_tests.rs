@@ -4604,7 +4604,7 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     let (_, query_title, _) = query.description_line(true);
     let (start, title, caught) = subject.description_line(true);
     assert_eq!(title.text, b"t");
-    let described = subject.clone().described_as(query);
+    let described = subject.clone().described_as(query, true);
     let (described_start, described_title, described_caught) = described.description_line(true);
     // The start is the sequence's (its display id), the title the query Bioseq's.
     assert_eq!(described_start, start);
@@ -4613,6 +4613,33 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     assert_eq!((described_caught, caught), (false, false));
     assert_eq!(described.first_title(), subject.first_title());
     assert_eq!(described.alignment_fasta(), subject.alignment_fasta());
+}
+
+// Line RG-KB item X7-3 PR-A fix round 1 (review A1 M2; NCBI BLAST+ 2.17.0 rows
+// `kbx73_tn_*`/`kbx73_bx_*` of tests/blast_formatter/cases.tsv): the described query's title
+// takes the rules of the query's molecule, not the database's: a tblastn query (a protein) drops
+// `,` before ` [` and writes `unnamed protein product` for no title; a blastx query (a
+// nucleotide) keeps `.` before ` [` and writes nothing for no title.
+#[test]
+fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
+    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local("kcd8")]]);
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![local("kcd8")],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
+        let query = ParsedSubject::of_record(&ids, query_title);
+        let described = subject.clone().described_as(query, query_protein);
+        assert_eq!(described.description_protein(db_protein), query_protein);
+        described.description_line(db_protein).1.text
+    };
+    assert_eq!(title_of(b"q, [y]", true, false), b"q [y]");
+    assert_eq!(title_of(b"q. [y]", false, true), b"q. [y]");
+    assert_eq!(title_of(b"", true, false), b"unnamed protein product");
+    assert_eq!(title_of(b"", false, true), b"");
+    assert!(!subject.description_protein(false));
+    assert!(subject.description_protein(true));
 }
 
 // Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject

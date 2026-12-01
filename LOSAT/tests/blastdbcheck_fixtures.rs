@@ -4166,7 +4166,7 @@ fn descending_ambiguity_runs_parity() {
         }
         ran += 1;
     }
-    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
+    assert_eq!(threads.len(), 341, "pf_rows.tsv rows");
     assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
 }

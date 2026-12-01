@@ -312,3 +312,31 @@ pf_r22_x9_tblastn_dm_fw_of6s_t1	pf_r22_x9	1	tblastn	-query	q.faa	-seg	no	-db	dm/
 pf_r22_x9_tblastx_dm_plus_e10_of6_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6
 pf_r22_x9_tblastx_dm_plus_e10_of6s_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
 pf_r22_x9_tblastx_dm_plus_e10_of6s_t4	pf_r22_x9	4	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	4	-outfmt	6 std sseq qseq
+pf_bf1_bn_m4466_of0_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m4466.asn	-outfmt	0
+pf_bf1_bn_m4466_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m4466.asn	-outfmt	6
+pf_bf1_bn_m65400_of20_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m65400.asn	-outfmt	20
+pf_bf1_bn_m65400_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m65400.asn	-outfmt	6
+pf_bf1_bn_m65400_of7_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m65400.asn	-outfmt	7
+pf_bf1_bn_p4400_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_p4400.asn	-outfmt	6
+pf_bf1_bn_p65400_of12_t1	pf_r22_x9	1	blast_formatter	-archive	bn_p65400.asn	-outfmt	12
+pf_bf1_bn_p65400_of8_t1	pf_r22_x9	1	blast_formatter	-archive	bn_p65400.asn	-outfmt	8
+pf_bf1_refuse_bn_bm4465_of6s_t1	pf_r22_x9	1	blast_formatter	-archive	bn_bm4465.asn	-outfmt	6 std sseq qseq
+pf_bf1_refuse_bn_bp65400_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_bp65400.asn	-outfmt	6
+pf_bf1_refuse_bn_m0_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m0.asn	-outfmt	6
+pf_bf1_refuse_bn_m1000_of0_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m1000.asn	-outfmt	0
+pf_bf1_refuse_bn_m1000_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m1000.asn	-outfmt	6
+pf_bf1_refuse_bn_m4465_of0_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m4465.asn	-outfmt	0
+pf_bf1_refuse_bn_m4465_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_m4465.asn	-outfmt	6
+pf_bf1_refuse_bn_p65400_of20_t1	pf_r22_x9	1	blast_formatter	-archive	bn_p65400.asn	-outfmt	20
+pf_bf1_refuse_bn_p65400_of6_t1	pf_r22_x9	1	blast_formatter	-archive	bn_p65400.asn	-outfmt	6
+pf_bf1_refuse_tbn_tm1000_of6_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tm1000.asn	-outfmt	6
+pf_bf1_refuse_tbn_tm4463_of6s_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tm4463.asn	-outfmt	6 std sseq qseq
+pf_bf1_refuse_tbn_tp65400_of6e_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tp65400.asn	-outfmt	6 qseqid sseqid evalue
+pf_bf1_refuse_tbx_mp1000_of6s_t1	pf_r22_x9	1	blast_formatter	-archive	tbx_mp1000.asn	-outfmt	6 std sseq qseq
+pf_bf1_refuse_tbx_mpf1000_of6e_t1	pf_r22_x9	1	blast_formatter	-archive	tbx_mpf1000.asn	-outfmt	6 qseqid sseqid evalue
+pf_bf1_refuse_tbx_pm1000_of6_t1	pf_r22_x9	1	blast_formatter	-archive	tbx_pm1000.asn	-outfmt	6
+pf_bf1_refuse_tbx_pp65400_of6e_t1	pf_r22_x9	1	blast_formatter	-archive	tbx_pp65400.asn	-outfmt	6 qseqid sseqid evalue
+pf_bf1_tbn_tm1000_of6e_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tm1000.asn	-outfmt	6 qseqid sseqid evalue
+pf_bf1_tbn_tm4464_of6s_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tm4464.asn	-outfmt	6 std sseq qseq
+pf_bf1_tbn_tp1000_of6s_t1	pf_r22_x9	1	blast_formatter	-archive	tbn_tp1000.asn	-outfmt	6 std sseq qseq
+pf_bf1_tbx_pm1000_of6e_t1	pf_r22_x9	1	blast_formatter	-archive	tbx_pm1000.asn	-outfmt	6 qseqid sseqid evalue

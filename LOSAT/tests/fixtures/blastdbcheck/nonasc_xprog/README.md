@@ -359,6 +359,20 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   subject's before the slice that reads past its data, `tblastn -evalue 1e-10 -outfmt 6` at 1 and
   4 threads (NCBI prints, valgrind 0 errors). The 9 `_refuse_` rows are reads past (valgrind: an
   invalid read for each shape).
+- `pf_bf1_*` (RG-D2 item 6b "pf-bf", frozen 2026-12-01; rows in `pf_rows.tsv`, 28 rows, in
+  `pf_r22_x9/`; test `descending_ambiguity_runs_parity`): `blast_formatter` on archives that NCBI
+  2.17.0 wrote (`-outfmt 11`) of searches on `dm/a` (`dm/ab` for `bn_bp65400`, `bn_bm4465`):
+  `bn_*` blastn (`p`: plus hit at the base named, `m`: minus hit, its plus range starting there),
+  `tbn_*` tblastn (`tp` plus frame, `tm` minus frame) and `tbx_*` tblastx (query and subject strands:
+  `pm` = q+/s-, `mp` = q-/s-, `mpf` = q-/s+, `pp` = q+/s+). NCBI's `blast_formatter` fetches the
+  subject range of every Seq-align ahead (every format but 8, 9, 11 and 12; flipped to
+  `[L - e - 1, L - s + 1]` for a minus query row over a plus subject row) and reads the aligned
+  strings of the formats that show them (the mirrored bases `[L - e - 1, L - s)` too for a subject
+  row on the minus strand); a read ending past base 65,536 reads past the ambiguity data (valgrind:
+  one invalid read). The 16 `_refuse_` rows are such reads (`-outfmt` 0, 6, 20,
+  `6 std sseq qseq`, `6 qseqid sseqid evalue`); the 12 NCBI rows end at or before base 65,536
+  (`bn_m4466`, `tbn_tm4464`), lie where no read reaches slice 2 (`bn_m65400`: the prefetch is
+  flipped, BLASTN's tables read no strings), or read nothing ahead (`-outfmt` 8 and 12).
 - `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
   `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
   three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids

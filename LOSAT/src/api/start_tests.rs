@@ -655,16 +655,10 @@ fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
             assert!(!text.contains("valid seqid"), "{name} {call}: {text}");
             std::fs::remove_file(&log).unwrap();
         };
-        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
-        run(
-            &search,
-            inputs,
-            &mut [("6", &mut report as &mut (dyn Write + Send))],
-            &mut diagnostics,
-        )
-        .unwrap();
+        let (mut report, mut diagnostics) = (Vec::<u8>::new(), Vec::<u8>::new());
+        run(&search, inputs, &mut [("6", &mut report)], &mut diagnostics).unwrap();
         checked("run", &diagnostics);
-        let mut diagnostics = Vec::new();
+        let mut diagnostics = Vec::<u8>::new();
         run_to_file(&search, inputs, "6", &dir.join("out"), &mut diagnostics).unwrap();
         checked("run_to_file", &diagnostics);
         checked(

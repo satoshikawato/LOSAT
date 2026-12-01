@@ -537,7 +537,7 @@ impl Batches<'_> {
             true => observer.queries_begin.unwrap_or(0),
             false => 0,
         };
-        let (bytes, cerr) = diagnostics.from(start);
+        let (bytes, cerr) = diagnostics.since(start);
         let mut bytes = self.log.route(bytes, &cerr);
         if !self.searched_one {
             bytes.splice(0..0, std::mem::take(&mut self.start_messages));

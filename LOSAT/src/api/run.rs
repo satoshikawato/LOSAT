@@ -298,8 +298,8 @@ impl CountingWriter {
         }
     }
 
-    /// The bytes from `start` on, and where their `cerr` texts are (`cerr`, from `start`).
-    pub(super) fn from(mut self, start: usize) -> (Vec<u8>, Vec<Range<usize>>) {
+    /// The bytes from `start` on, and where their `cerr` texts are (`cerr`, counted from `start`).
+    pub(super) fn since(mut self, start: usize) -> (Vec<u8>, Vec<Range<usize>>) {
         let start = start.min(self.bytes.len());
         self.bytes.drain(..start);
         let cerr = self

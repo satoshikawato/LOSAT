@@ -6,7 +6,7 @@
   "description": "dust_noparse.fa",
   "number-of-letters": 830,
   "number-of-sequences": 1,
-  "last-updated": "2026-12-01T12:40:00",
+  "last-updated": "2026-12-01T15:13:00",
   "number-of-volumes": 1,
   "bytes-total": 37487,
   "bytes-to-cache": 329,

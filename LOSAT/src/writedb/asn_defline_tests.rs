@@ -1841,6 +1841,96 @@ fn equal_score_features_follow_the_handle_range_keys() {
     }
 }
 
+/// `GetCDSForProduct` takes the first CDS of a feature iterator by product: of two CDSs that
+/// name one protein with the same product range, strand and form, the one of the lower frame (a
+/// frame not set is the first), then the one with no label (qualifiers and comment) before one
+/// with a label, then the one first in the entry; the source of that CDS names the protein
+/// (`review6C3` s21, s21b, s21c, s21d; NCBI BLAST+ 2.17.0, P's title of each probe).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2585
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1031-1183
+#[test]
+fn the_cds_of_a_product_follows_the_by_product_order() {
+    let probe = |cds_b: &str, cds_c: &str| {
+        format!(
+            r#"{{ {{ data biosrc {{ org {{ taxname "Ob" }} }}, location int {{ from 0, to 9, strand plus, id local str "N" }} }},
+            {{ data biosrc {{ org {{ taxname "Oc" }} }}, location int {{ from 15, to 24, strand plus, id local str "N" }} }},
+            {cds_b}, {cds_c} }}"#
+        )
+    };
+    let cds = |extra: &str, comment: &str, from: u32, to: u32| {
+        format!(
+            "{{ data cdregion {{ {extra} }}{comment}, product whole local str \"P\", location int {{ from {from}, to {to}, strand plus, id local str \"N\" }} }}"
+        )
+    };
+    let cm = r#", comment "c""#;
+    let probes = [
+        // file order when nothing separates them (s21c)
+        (
+            "plain_bc",
+            cds("frame one", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Ob",
+        ),
+        (
+            "plain_cb",
+            cds("frame one", "", 17, 22),
+            cds("frame one", "", 2, 7),
+            "Oc",
+        ),
+        // a frame not set is frame one
+        (
+            "notset_vs_one",
+            cds("", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Ob",
+        ),
+        // the lower frame first (s21b)
+        (
+            "frame_two_first",
+            cds("frame two", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Oc",
+        ),
+        (
+            "frame_two_second",
+            cds("frame one", "", 2, 7),
+            cds("frame two", "", 17, 22),
+            "Ob",
+        ),
+        // a label after no label (s21)
+        (
+            "label_first",
+            cds("frame one", cm, 2, 7),
+            cds("frame one", "", 17, 22),
+            "Oc",
+        ),
+        (
+            "label_second",
+            cds("frame one", "", 2, 7),
+            cds("frame one", cm, 17, 22),
+            "Ob",
+        ),
+        // the frame before the label
+        (
+            "frame_over_label",
+            cds("frame two", "", 2, 7),
+            cds("frame one", cm, 17, 22),
+            "Oc",
+        ),
+    ];
+    for (name, b, c, want) in probes {
+        let titles =
+            titles_of(&tie_probe(&probe(&b, &c))).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles.len(), 4, "{name}: {titles:?}");
+        assert_eq!(
+            titles[2],
+            format!("unnamed protein product [{want}]"),
+            "{name}"
+        );
+    }
+}
+
 /// Features NCBI orders by a range LOSAT does not model make an order tie: a source with pieces
 /// under two Seq-ids of `N` among two (NCBI BLAST+ 2.17.0 names `Csrc` and `Nsrc`); a circular
 /// source is modelled, and gets its title alone. The title is made with each first; the texts differ alone, so the

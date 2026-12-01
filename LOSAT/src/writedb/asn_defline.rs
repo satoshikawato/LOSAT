@@ -901,6 +901,9 @@ struct AnnotView<'a> {
     data: AnnotData<'a>,
     annot: &'a AnnotKey,
     seq_order: usize,
+    /// The feature is found by its product (`SetByProduct`): `loc` is the product, and the
+    /// order has no step by the product's Seq-id.
+    by_product: bool,
 }
 
 impl AnnotView<'_> {
@@ -946,6 +949,7 @@ impl AnnotView<'_> {
                 _ => std::cmp::Ordering::Equal,
             })
             .then_with(|| match (&x.annot.product, &y.annot.product) {
+                _ if x.by_product => std::cmp::Ordering::Equal,
                 (Some(a), Some(b)) => (!a.is_empty())
                     .cmp(&!b.is_empty())
                     .then_with(|| cmp_nocase(a, b)),
@@ -970,6 +974,7 @@ impl GeneFeature {
             data: AnnotData::Gene(&self.gene),
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -983,7 +988,25 @@ impl CdsFeature {
             data: AnnotData::Cdregion { frame: self.frame },
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
+    }
+}
+
+impl CdsFeature {
+    /// The CDS as a feature iterator by product finds it on a Bioseq, with the range `range`
+    /// of its product's index key there; `None` for a CDS with no product.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:745-747,1031-1183
+    fn product_view(&self, range: (u64, u64)) -> Option<AnnotView<'_>> {
+        Some(AnnotView {
+            range,
+            loc: self.product.as_ref()?,
+            data: AnnotData::Cdregion { frame: self.frame },
+            annot: &self.annot,
+            seq_order: self.seq_order,
+            by_product: true,
+        })
     }
 }
 
@@ -998,6 +1021,7 @@ impl ProtFeature {
             },
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -1011,6 +1035,7 @@ impl BiosrcFeature {
             data: AnnotData::Biosrc,
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -4762,6 +4787,7 @@ enum OrderLookup {
     NrGene,
     LongestProt,
     SegCds,
+    ProductCds,
 }
 
 impl OrderLookup {
@@ -7136,6 +7162,37 @@ impl BioseqFeatureView<'_> {
             })
     }
 
+    /// The CDS that `GetCDSForProduct` finds for the title's Bioseq: the first CDS of a feature
+    /// iterator by product (`CFeat_CI` order of the products' index keys: the range, the minus
+    /// strand last, a `mix` or `packed-int` product, the frame, the label, then the order in the
+    /// TSE; `AnnotView::cfeat_ci_cmp`). One CDS, the usual case, needs no order. An order tie
+    /// (`TseFeatureIndex::odd_order_pick`) when LOSAT does not model the place of some.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2585
+    fn first_cds_by_product(&self) -> Option<usize> {
+        let ids = self.index.cds_by_product.get(&self.bio_idx)?;
+        if let [only] = ids[..] {
+            return Some(only);
+        }
+        let mut candidates: Vec<((u64, u64), usize, Option<&'static str>)> = Vec::new();
+        for &ci in ids {
+            let Some(prod) = &self.index.cds[ci].product else {
+                continue;
+            };
+            let key = self.index.handle_range_on(prod, self.bio_idx, true);
+            // The annotation index has no key by product for an empty range.
+            let Some(range) = key.view else { continue };
+            candidates.push((range, ci, key.odd()));
+        }
+        let all_cds = &self.index.cds;
+        let view = |c: &((u64, u64), usize, Option<&'static str>)| all_cds[c.1].product_view(c.0);
+        candidates.sort_by(|a, b| match (view(a), view(b)) {
+            (Some(x), Some(y)) => x.cfeat_ci_cmp(&y),
+            _ => std::cmp::Ordering::Equal,
+        });
+        self.first_in_order(OrderLookup::ProductCds, &candidates)
+    }
+
     /// The walk of a feature iterator on the title's Bioseq.
     fn whole_self(&self) -> [WalkStart; 1] {
         [WalkStart {
@@ -8039,7 +8096,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         if !self.by_product() {
             return None;
         }
-        let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         Some(CdsForProductInfo {
             has_low_quality_exception: self.index.cds[ci].low_quality_except,
         })
@@ -8049,7 +8106,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         if !self.by_product() {
             return None;
         }
-        let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         let cds = &self.index.cds[ci];
         // `CFeatTree` finds the gene with an adaptive depth, which stops at level 0: the CDS is
         // a trigger there.
@@ -8083,7 +8140,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             return None;
         }
         let index = self.index;
-        let &ci = index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         let cds = &index.cds[ci];
         let mut src = self.biosrc_via(cds, &cds.loc)?;
         if src.is_none() {

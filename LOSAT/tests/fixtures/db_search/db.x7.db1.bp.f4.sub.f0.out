@@ -1,0 +1,91 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x7db1/s_blastp_f4tiefirst.fa).
+           1 sequences; 364 total letters
+
+
+
+Query= AB000004.1 query1
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000003.1 subject1                                                   595     0.0  
+
+
+>AB000003.1 subject1
+Length=364
+
+ Score = 595 bits (1534),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 312/364 (86%), Positives = 313/364 (86%), Gaps = 0/364 (0%)
+
+Query  1    ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDE  60
+            ENN FELDLY QLAKWE DERVVF SLSIAW LALPYL AKGETR QLRKAL LPWLDD 
+Sbjct  1    ENNLFELDLYWQLAKWEYDERVVFDSLSIAWILALPYLPAKGETRQQLRKALPLPWLDDM  60
+
+Query  61   GVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANP  120
+            GVHQAI SLLWSL DWEKGV LKLARR FVTKGL AKEDFP LAKNYY AHVESV FANP
+Sbjct  61   GVHQAISSLLWSLSDWEKGVQLKLARRTFVTKGLEAKEDFPLLAKNYYLAHVESVPFANP  120
+
+Query  121  HAAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPF  180
+            HA AATINN AEEKTR KIKGLL PGALDP TRLVPV AIDFKG CKTPFG ELTVKR F
+Sbjct  121  HAIAATINNGAEEKTRPKIKGLLDPGALDPPTRLVPVWAIDFKGSCKTPFGYELTVKRYF  180
+
+Query  181  DVSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEK  240
+            DVSEG SVQVSM+YQYGKF DAEDEH DAQALE PDKGSD SMLIML KEATGL HLEEK
+Sbjct  181  DVSEGQSVQVSMVYQYGKFCDAEDEHTDAQALETPDKGSDYSMLIMLYKEATGLIHLEEK  240
+
+Query  241  PSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEP  300
+            P AEKPDD LWNLKE EVEVYL KFNIES PDLKEA QALKIT LISPSA LSSIWS EP
+Sbjct  241  PDAEKPDDTLWNLKEFEVEVYLYKFNIESDPDLKEATQALKITLLISPSAPLSSIWSLEP  300
+
+Query  301  PYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILF  360
+            PYVS AIHKAI EVNHEG EEAAAT VSIVSR PSSPVE NADRPI FLIVDD TKTILF
+Sbjct  301  PYVSSAIHKAIREVNHEGEEEAAATMVSIVSRCPSSPVENNADRPITFLIVDDETKTILF  360
+
+Query  361  PGRV  364
+             GRV
+Sbjct  361  YGRV  364
+
+
+
+Lambda      K        H        a         alpha
+   0.315    0.134    0.396    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 112225
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x7db1/s_blastp_f4tiefirst.fa).
+    Posted date:  Unknown
+  Number of letters in database: 364
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

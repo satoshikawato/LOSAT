@@ -12,9 +12,9 @@
 //!   sequence with masks, from the complement of its masks (`core::subject_split`);
 //! - [`mask_protein_letters`]: the letters of NCBI's later fetches with `-db_hard_mask`;
 //! - [`shown_subject_masks`] (on [`mask_meets_hsps`], which a subject set's rows use too),
-//!   [`read_shown_stored`], [`shown_db_masks`] and [`shown_db_subject_masks`]: the masks that the
-//!   pairwise report shows in lower case, by NCBI's Seq-id ([`subject_id_keys`]); BLASTN's rows
-//!   read them too (`blastn::pairwise::Rows`).
+//!   [`read_shown_stored`], [`shown_db_mask_runs`] ([`ShownDbMasks`], which BLASTN's rows read:
+//!   `blastn::pairwise::Rows`), [`shown_db_masks`] and [`shown_db_subject_masks`]: the masks that
+//!   the pairwise report shows in lower case, by NCBI's Seq-id ([`subject_id_keys`]).
 //!
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
 //! per call.
@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::blastinput::db_mask::{MaskKind, ResolvedMask};
 use crate::core::subject_split::{complement_masks, HardChunk, HardSplitState};
@@ -270,15 +271,14 @@ pub(crate) fn mask_nucleotide_store(
 /// with the HSPs whose subject ranges are `hsp_ranges` (`[offset, end)` each, end one past the
 /// last letter): each mask with a letter that meets the closed range `[offset, end]` of one of
 /// them, in the order stored.
-pub(crate) fn shown_subject_masks(
-    masks: &[(u32, u32)],
-    hsp_ranges: &[(usize, usize)],
-) -> Vec<(usize, usize)> {
+pub(crate) fn shown_subject_masks<'a>(
+    masks: &'a [(u32, u32)],
+    hsp_ranges: &'a [(usize, usize)],
+) -> impl Iterator<Item = (usize, usize)> + 'a {
     masks
         .iter()
         .map(|&(start, end)| (start as usize, end as usize))
-        .filter(|&(start, end)| mask_meets_hsps(start, end, hsp_ranges.iter().copied()))
-        .collect()
+        .filter(move |&(start, end)| mask_meets_hsps(start, end, hsp_ranges.iter().copied()))
 }
 
 // seqinfosrc_seqdb.cpp:121-133 and seqinfosrc_seqvec.cpp:109-125: the one test of which masks a
@@ -343,10 +343,13 @@ pub(crate) fn subject_id_keys(
 ) -> (Vec<u8>, Vec<u8>) {
     match parsed {
         Some(parsed) => {
-            let alignment = ordered_key(parsed.alignment_id());
-            let first = parsed
-                .first_seq_id()
-                .map_or_else(|| alignment.clone(), ordered_key);
+            let alignment_id = parsed.alignment_id();
+            let alignment = ordered_key(alignment_id);
+            // A first Seq-id equal to the Seq-align id has its key.
+            let first = match parsed.first_seq_id() {
+                Some(first) if first != alignment_id => ordered_key(first),
+                _ => alignment.clone(),
+            };
             (first, alignment)
         }
         None => {
@@ -390,58 +393,150 @@ pub(crate) fn shown_db_subject_masks<'a>(
 }
 
 /// The subject masks that the pairwise rows of the HSPs `hsps` show in lower case, by (query,
-/// subject rank), inclusive. `hsps` gives each HSP's query, subject rank and subject range
-/// (`[offset, end)`, end one past the last letter) in the order of the hit lists: each subject's
-/// stored masks (`stored`, by rank) that meet its HSPs with the query ([`shown_subject_masks`]),
-/// under the first Seq-id of its [`subject_id_keys`] (`id_keys`), read back by its Seq-align id.
+/// subject rank), inclusive: [`shown_db_mask_runs`], each pair's runs its own.
 pub(crate) fn shown_db_masks<'a>(
     hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
     stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
-    mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+    id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
-    // Each query's subject ranks in the order of the rows, and the HSP ranges of each pair.
-    let mut queries: Vec<(u32, Vec<u32>)> = Vec::new();
-    let mut query_at: HashMap<u32, usize> = HashMap::new();
-    let mut hsp_ranges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
-    for (query, rank, range) in hsps {
-        let ranges = hsp_ranges.entry((query, rank)).or_insert_with(|| {
-            let at = *query_at.entry(query).or_insert_with(|| {
-                queries.push((query, Vec::new()));
-                queries.len() - 1
-            });
-            queries[at].1.push(rank);
-            Vec::new()
-        });
-        ranges.push(range);
-    }
-    let mut keys: HashMap<u32, (Vec<u8>, Vec<u8>)> = HashMap::new();
-    let mut shown = HashMap::new();
-    for (query, ranks) in &queries {
-        let mut by_id: HashMap<Vec<u8>, Vec<(i32, i32)>> = HashMap::new();
-        for &rank in ranks {
-            let Some(masks) = stored(rank) else {
-                continue;
-            };
-            let runs: Vec<(i32, i32)> = shown_subject_masks(masks, &hsp_ranges[&(*query, rank)])
-                .into_iter()
-                .map(|(start, end)| (start as i32, end as i32 - 1))
-                .collect();
-            if !runs.is_empty() {
-                let first = keys.entry(rank).or_insert_with(|| id_keys(rank)).0.clone();
-                by_id.insert(first, runs);
-            }
-        }
-        if by_id.is_empty() {
-            continue;
-        }
-        for &rank in ranks {
-            let alignment = &keys.entry(rank).or_insert_with(|| id_keys(rank)).1;
-            if let Some(runs) = by_id.get(alignment) {
-                shown.insert((*query, rank), runs.clone());
-            }
-        }
-    }
+    let shown = shown_db_mask_runs(hsps, stored, id_keys);
     shown
+        .pairs()
+        .map(|(pair, runs)| (pair, runs.to_vec()))
+        .collect()
+}
+
+/// The subject masks that the pairwise rows of a masked database search show in lower case
+/// ([`shown_db_mask_runs`]): the runs, inclusive, of each (query, subject rank) whose rows show
+/// some, kept once for every row that shows them.
+#[derive(Debug)]
+pub(crate) struct ShownDbMasks {
+    /// The range in `runs` of the runs that the rows of each (query, rank) show, where they show
+    /// some.
+    shown: FxHashMap<(u32, u32), (usize, usize)>,
+    /// The runs of each (query, rank) whose stored masks meet its HSPs, one pair after another.
+    runs: Vec<(i32, i32)>,
+}
+
+impl ShownDbMasks {
+    /// The runs that the rows of the query `query` and the subject rank `rank` show, inclusive;
+    /// none where they show no masks.
+    pub(crate) fn get(&self, query: u32, rank: u32) -> &[(i32, i32)] {
+        match self.shown.get(&(query, rank)) {
+            Some(&(from, to)) => &self.runs[from..to],
+            None => &[],
+        }
+    }
+
+    /// Each (query, rank) whose rows show masks, with its runs, in no order.
+    fn pairs(&self) -> impl Iterator<Item = ((u32, u32), &[(i32, i32)])> {
+        self.shown
+            .iter()
+            .map(|(&pair, &(from, to))| (pair, &self.runs[from..to]))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
+// Each query's map of NCBI's Seq-ids, as said at `shown_db_subject_masks`.
+/// The subject masks that the pairwise rows of the HSPs `hsps` show in lower case, by (query,
+/// subject rank), inclusive. `hsps` gives each HSP's query, subject rank and subject range
+/// (`[offset, end)`, end one past the last letter) in the order of the hit lists: each subject's
+/// stored masks (`stored`, by rank) that meet its HSPs with the query ([`shown_subject_masks`])
+/// go under the first Seq-id of its [`subject_id_keys`] (`id_keys`, asked once for each rank),
+/// and each row reads them by its Seq-align id. The keys are numbered once, so each query's map
+/// is one of numbers.
+pub(crate) fn shown_db_mask_runs<'a>(
+    hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
+    stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
+    mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+) -> ShownDbMasks {
+    let (pairs, ranges, starts) = hsp_ranges_by_pair(hsps);
+    // The runs of each pair: its rank's stored masks that meet its HSPs.
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    let pair_runs: Vec<(usize, usize)> = pairs
+        .iter()
+        .zip(starts.windows(2))
+        .map(|(&(_, rank), at)| {
+            let from = runs.len();
+            if let Some(masks) = stored(rank) {
+                runs.extend(
+                    shown_subject_masks(masks, &ranges[at[0]..at[1]])
+                        .map(|(start, end)| (start as i32, end as i32 - 1)),
+                );
+            }
+            (from, runs.len())
+        })
+        .collect();
+    // The numbers of each rank's first Seq-id and Seq-align id: one number for each key.
+    let mut numbers: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    let mut rank_numbers: FxHashMap<u32, (u32, u32)> = FxHashMap::default();
+    let mut numbers_of = |rank: u32| {
+        *rank_numbers.entry(rank).or_insert_with(|| {
+            let (first, alignment) = id_keys(rank);
+            let mut number = |key: Vec<u8>| {
+                let next = numbers.len() as u32;
+                *numbers.entry(key).or_insert(next)
+            };
+            (number(first), number(alignment))
+        })
+    };
+    // Each query's map: by the first Seq-id of each sequence whose runs are not empty, the last
+    // such pair in the order of the rows.
+    let mut owners: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+    let mut owning: FxHashSet<u32> = FxHashSet::default();
+    for (pair, (&(query, rank), &(from, to))) in pairs.iter().zip(&pair_runs).enumerate() {
+        if from < to {
+            owners.insert((query, numbers_of(rank).0), pair);
+            owning.insert(query);
+        }
+    }
+    let mut shown = FxHashMap::default();
+    for &(query, rank) in pairs.iter().filter(|(query, _)| owning.contains(query)) {
+        if let Some(&owner) = owners.get(&(query, numbers_of(rank).1)) {
+            shown.insert((query, rank), pair_runs[owner]);
+        }
+    }
+    ShownDbMasks { shown, runs }
+}
+
+/// The pairs (query, subject rank) of the HSPs `hsps` ([`shown_db_mask_runs`]) in the order of
+/// their first HSPs, and the HSPs' subject ranges by pair, each pair's in their order: those of
+/// pair `i` are `ranges[starts[i]..starts[i + 1]]`.
+fn hsp_ranges_by_pair(
+    hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
+) -> (Vec<(u32, u32)>, Vec<(usize, usize)>, Vec<usize>) {
+    let mut pair_at: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    let mut hsp_pairs: Vec<(u32, (usize, usize))> = Vec::new();
+    for (query, rank, range) in hsps {
+        let pair = *pair_at.entry((query, rank)).or_insert_with(|| {
+            pairs.push((query, rank));
+            pairs.len() as u32 - 1
+        });
+        hsp_pairs.push((pair, range));
+    }
+    // A counting sort by pair, which keeps each pair's order: a pair's HSPs come together in
+    // the hit lists, but nothing here needs that.
+    let mut starts = vec![0; pairs.len()];
+    for &(pair, _) in &hsp_pairs {
+        starts[pair as usize] += 1;
+    }
+    let mut total = 0;
+    for start in &mut starts {
+        let count = *start;
+        *start = total;
+        total += count;
+    }
+    let mut next = starts.clone();
+    starts.push(total);
+    let mut ranges = vec![(0, 0); hsp_pairs.len()];
+    for (pair, range) in hsp_pairs {
+        let at = &mut next[pair as usize];
+        ranges[*at] = range;
+        *at += 1;
+    }
+    (pairs, ranges, starts)
 }
 
 #[cfg(test)]

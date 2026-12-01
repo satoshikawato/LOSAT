@@ -31,25 +31,18 @@ fn hard_masked_residues_are_x() {
 #[test]
 fn shown_masks_meet_the_closed_range_of_an_hsp() {
     let masks = [(10, 20), (21, 30), (5, 5), (0, 2), (40, 50)];
+    let shown = |ranges: &[(usize, usize)]| -> Vec<(usize, usize)> {
+        shown_subject_masks(&masks, ranges).collect()
+    };
     assert_eq!(
-        shown_subject_masks(&masks, &[(2, 10)]),
+        shown(&[(2, 10)]),
         [(10, 20)],
         "a mask starting at the HSP's end"
     );
-    assert_eq!(
-        shown_subject_masks(&masks, &[(1, 10)]),
-        [(10, 20), (0, 2)],
-        "in the order stored"
-    );
-    assert_eq!(
-        shown_subject_masks(&masks, &[(30, 35)]),
-        [(21, 30)].repeat(0)
-    );
-    assert_eq!(
-        shown_subject_masks(&masks, &[(29, 35), (45, 46)]),
-        [(21, 30), (40, 50)]
-    );
-    assert!(shown_subject_masks(&masks, &[]).is_empty());
+    assert_eq!(shown(&[(1, 10)]), [(10, 20), (0, 2)], "in the order stored");
+    assert_eq!(shown(&[(30, 35)]), [(21, 30)].repeat(0));
+    assert_eq!(shown(&[(29, 35), (45, 46)]), [(21, 30), (40, 50)]);
+    assert!(shown(&[]).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-311
@@ -296,4 +289,24 @@ fn a_row_reads_the_masks_by_its_seq_align_id() {
     assert_eq!(shown.get(&(0, 1)), Some(&vec![(10, 39)]));
     let hits = [row(0, 1, 91, 140), row(0, 0, 1, 50)];
     assert_eq!(shown_db_subject_masks(&hits, stored_of, keys), shown);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
+// (cited at `shown_db_subject_masks`)
+// The HSPs of one pair need not come together: the masks that meet any of them are shown, in
+// the order stored, and the pair keeps the place of its first HSP among the query's sequences.
+#[test]
+fn the_hsps_of_a_pair_apart_show_the_masks_of_all() {
+    let stored: [Vec<(u32, u32)>; 2] = [vec![(10, 40), (60, 70), (200, 220)], vec![(100, 130)]];
+    let stored_of = |rank: u32| stored.get(rank as usize).map(Vec::as_slice);
+    let hsps = [(0, 0, (0, 20)), (0, 1, (90, 140)), (0, 0, (205, 210))];
+    let own = |rank: u32| (vec![rank as u8], vec![rank as u8]);
+    let shown = shown_db_masks(hsps, stored_of, own);
+    assert_eq!(shown.get(&(0, 0)), Some(&vec![(10, 39), (200, 219)]));
+    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
+    // One Seq-id: rank 1 comes after rank 0 (whose first HSP is first), so both rows show its.
+    let shared = |_: u32| (b"p".to_vec(), b"p".to_vec());
+    let shown = shown_db_masks(hsps, stored_of, shared);
+    assert_eq!(shown.get(&(0, 0)), Some(&vec![(100, 129)]));
+    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
 }

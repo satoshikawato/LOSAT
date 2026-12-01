@@ -110,7 +110,7 @@ enum ShownSubjectMasks {
     Records(Vec<Vec<MaskedInterval>>),
     /// Of a masked database search: those that the rows of each (query, rank) show, inclusive,
     /// by NCBI's Seq-ids (`database_shown_masks`).
-    Database(std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>),
+    Database(crate::algorithm::common::db_mask_search::ShownDbMasks),
 }
 
 impl<'a> Rows<'a> {
@@ -338,9 +338,8 @@ impl Rows<'_> {
                 subject_mask_regions(&records[hsp.s_idx as usize], hsps).collect()
             }
             (Some(ShownSubjectMasks::Database(shown)), Some(hsp)) => shown
-                .get(&(hsp.q_idx, hsp.s_idx))
-                .into_iter()
-                .flatten()
+                .get(hsp.q_idx, hsp.s_idx)
+                .iter()
                 .map(|&(from, to)| MaskedInterval::new(from as usize, to as usize + 1))
                 .collect(),
             _ => Vec::new(),
@@ -367,9 +366,8 @@ impl Rows<'_> {
                 )),
                 ShownSubjectMasks::Database(shown) => MaskSeek::new(
                     shown
-                        .get(&(hsp.q_idx, hsp.s_idx))
-                        .into_iter()
-                        .flatten()
+                        .get(hsp.q_idx, hsp.s_idx)
+                        .iter()
                         .map(|&(from, to)| (from as usize, to as usize)),
                 ),
             })
@@ -763,17 +761,18 @@ fn subject_mask_regions<'m>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1586-1601
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
 // A masked database search keeps each sequence's masks that meet its HSPs with a query under its
-// first Seq-id, and each row shows those of its Seq-align id (`db_mask_search::shown_db_masks`):
-// a sequence whose first Seq-id is not its Seq-align id (a GI after another Seq-id) shows none.
+// first Seq-id, and each row shows those of its Seq-align id
+// (`db_mask_search::shown_db_mask_runs`): a sequence whose first Seq-id is not its Seq-align id
+// (a GI after another Seq-id) shows none.
 /// The masks that the rows of each (query, rank) of the final hit lists `hit_lists` show in a
 /// masked database search, inclusive: the stored masks `stored` (by rank) that meet the pair's
 /// HSPs, by NCBI's Seq-ids of each rank (`id_keys`, `db_mask_search::subject_id_keys`;
-/// `db_mask_search::shown_db_masks`).
+/// `db_mask_search::shown_db_mask_runs`).
 fn database_shown_masks(
     stored: &[Vec<(u32, u32)>],
     hit_lists: &[Option<BlastnHitList>],
     id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
-) -> std::collections::HashMap<(u32, u32), Vec<(i32, i32)>> {
+) -> crate::algorithm::common::db_mask_search::ShownDbMasks {
     use crate::algorithm::common::db_mask_search as db_mask;
     let hsps = hit_lists
         .iter()
@@ -784,7 +783,7 @@ fn database_shown_masks(
             let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
             (hsp.q_idx, hsp.s_idx, range)
         });
-    db_mask::shown_db_masks(
+    db_mask::shown_db_mask_runs(
         hsps,
         |rank| stored.get(rank as usize).map(Vec::as_slice),
         id_keys,

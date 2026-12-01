@@ -1053,7 +1053,7 @@ impl<R: Read> FastaReader<R> {
             )
         });
         let shared = scope
-            .add_record(&believed.ids, mark, self.config.role, self.config.program)
+            .add_record(believed, mark, self.config.role, self.config.program)
             .map_err(ReadError::Unsupported)?;
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {

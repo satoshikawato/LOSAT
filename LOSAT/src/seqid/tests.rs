@@ -25,6 +25,14 @@ use crate::report::tabular::{
 };
 use crate::seqdb::{SeqDb, SeqType};
 
+/// A record of the ids `ids` as `-parse_deflines` reads it (`IdScope::add_record`).
+fn believed(ids: &[ParsedSeqId]) -> crate::blastinput::fasta_reader::believed::BelievedIds {
+    crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        ids.to_vec(),
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    )
+}
+
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -2043,7 +2051,12 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
             order.iter().enumerate().any(|(n, (role, id))| {
                 let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
                 scope
-                    .add_record(std::slice::from_ref(*id), mark(letters), role, "BLASTP")
+                    .add_record(
+                        &believed(std::slice::from_ref(*id)),
+                        mark(letters),
+                        role,
+                        "BLASTP",
+                    )
                     .is_err()
             })
         });
@@ -2149,7 +2162,12 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
     {
         let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
         assert!(scope
-            .add_record(std::slice::from_ref(id), mark(letters), "subject", "BLASTP")
+            .add_record(
+                &believed(std::slice::from_ref(id)),
+                mark(letters),
+                "subject",
+                "BLASTP"
+            )
             .is_ok());
     }
     // The same record in both roles is one record.
@@ -2157,12 +2175,22 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
     let id = name("gb", "LOCUSY", None);
     assert_eq!(
         scope
-            .add_record(std::slice::from_ref(&id), mark(b"MKV"), "query", "BLASTP")
+            .add_record(
+                &believed(std::slice::from_ref(&id)),
+                mark(b"MKV"),
+                "query",
+                "BLASTP"
+            )
             .unwrap(),
         None
     );
     assert!(scope
-        .add_record(std::slice::from_ref(&id), mark(b"MKV"), "subject", "BLASTP")
+        .add_record(
+            &believed(std::slice::from_ref(&id)),
+            mark(b"MKV"),
+            "subject",
+            "BLASTP"
+        )
         .unwrap()
         .is_some());
 }
@@ -2196,10 +2224,15 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
             ))
         };
         scope
-            .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
+            .add_record(
+                &believed(std::slice::from_ref(query)),
+                mark(b"MKV"),
+                "query",
+                program,
+            )
             .and_then(|_| {
                 scope.add_record(
-                    std::slice::from_ref(subject),
+                    &believed(std::slice::from_ref(subject)),
                     mark(b"MKW"),
                     "subject",
                     program,
@@ -2268,7 +2301,7 @@ fn a_subject_meets_the_queries_by_its_best_ranked_id_only() {
             order.iter().enumerate().find_map(|(n, (role, ids))| {
                 let letters: &[u8] = if n == 0 { b"MKV" } else { b"MKW" };
                 scope
-                    .add_record(ids, mark(letters), role, "BLASTP")
+                    .add_record(&believed(ids), mark(letters), role, "BLASTP")
                     .err()
                     .map(|error| error.to_string())
             })

@@ -240,7 +240,7 @@ pub(crate) fn scope_of_subjects(
     }
     let scope = crate::seqid::id_scope::IdScope::default();
     for believed in subjects.iter().filter_map(FastaRecord::believed) {
-        scope.add_record(&believed.ids, None, "subject", program)?;
+        scope.add_record(believed, None, "subject", program)?;
     }
     Ok(Some(scope))
 }
@@ -364,7 +364,7 @@ impl PsiSearch {
     ) -> anyhow::Result<FastaRecord> {
         let query = self.query_record(parse_deflines);
         if let (Some(scope), Some(believed), true) = (scope, query.believed(), searches) {
-            scope.add_record(&believed.ids, None, "query", program)?;
+            scope.add_record(believed, None, "query", program)?;
         }
         Ok(query)
     }

@@ -313,44 +313,45 @@ fn read_in(
 // its versions, a name alone and an accession with that name find each other. A subject's version
 // beside the query's accession without one is the subject's own record (NCBI BLAST+ 2.17.0's
 // BLASTN and BLASTP: rc 0, the subject shown as itself, and the reverse shown as the query; probe
-// of fix round 1 of line RG-X item X7-1w, fix1/tests_probe).
+// of fix round 1 of line RG-X item X7-1w, fix1/tests_probe). The refusal says which: a weak find
+// is not an id that both records have (`IdScope::add_record`).
 #[test]
 fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     const QUERY: &[u8] =
         b">q1 t\nACGT\n>NM_000001 t\nACGT\n>ref|NM_000002.1| t\nACGT\n>NM_000003.1 t\nACGT\n\
               >gb|AAA00007.1|NAMEA t\nACGT\n>gb||NAMEB t\nACGT\n";
-    for (subject, refused) in [
-        (&b">s1 t\nACGT\n"[..], false),
-        (b">NM_000002.2 t\nACGT\n", false),
-        (b">q1 t\nACGT\n", false),
-        (b">ref|NM_000002.1| t\nACGT\n", false),
-        (b">lcl|q1 t\nACGT\n", true),
-        (b">q1  t\nACGT\n", true),
-        (b">q1 t\nAC\nGT\n", false),
-        (b">q1 t\nacgu\n", false),
-        (b">q1 other\nACGT\n", true),
-        (b">q1\nACGT\n", true),
-        (b">q1 t\nACGA\n", true),
-        (b">NM_000001.1 t\nACGT\n", false),
-        (b">NM_000002 t\nACGT\n", true),
-        (b">NM_000002.1 t\nACGT\n", true),
-        (b">NM_000003 t\nACGT\n", true),
-        (b">gb|AAA00007.1|NAMEA t\nACGT\n", false),
-        (b">gb||NAMEB t\nACGT\n", false),
-        (b">gb|AAA00008.1|NAMEA t\nACGT\n", false),
-        (b">gb||NAMEA t\nACGT\n", true),
-        (b">gb|AAA00009.1|NAMEB t\nACGT\n", true),
+    const SHARED: Option<&str> = Some("a query and a subject record have the Seq-id ");
+    const WEAK: Option<&str> = Some(" of a subject record finds a query record");
+    for (subject, refusal) in [
+        (&b">s1 t\nACGT\n"[..], None),
+        (b">NM_000002.2 t\nACGT\n", None),
+        (b">q1 t\nACGT\n", None),
+        (b">ref|NM_000002.1| t\nACGT\n", None),
+        (b">lcl|q1 t\nACGT\n", SHARED),
+        (b">q1  t\nACGT\n", SHARED),
+        (b">q1 t\nAC\nGT\n", None),
+        (b">q1 t\nacgu\n", None),
+        (b">q1 other\nACGT\n", SHARED),
+        (b">q1\nACGT\n", SHARED),
+        (b">q1 t\nACGA\n", SHARED),
+        (b">NM_000001.1 t\nACGT\n", None),
+        (b">NM_000002 t\nACGT\n", WEAK),
+        (b">NM_000002.1 t\nACGT\n", SHARED),
+        (b">NM_000003 t\nACGT\n", WEAK),
+        (b">gb|AAA00007.1|NAMEA t\nACGT\n", None),
+        (b">gb||NAMEB t\nACGT\n", None),
+        (b">gb|AAA00008.1|NAMEA t\nACGT\n", None),
+        (b">gb||NAMEA t\nACGT\n", WEAK),
+        (b">gb|AAA00009.1|NAMEB t\nACGT\n", WEAK),
     ] {
         let scope = std::sync::Arc::new(IdScope::default());
         read_in(&scope, "query", "BLASTN", false, QUERY).unwrap();
         let read = read_in(&scope, "subject", "BLASTN", false, subject);
         let text = String::from_utf8_lossy(subject).into_owned();
-        assert_eq!(read.is_err(), refused, "{text}");
-        if refused {
-            assert!(
-                read.unwrap_err().contains("a query and a subject"),
-                "{text}"
-            );
+        match (read, refusal) {
+            (Ok(_), None) => {}
+            (Err(error), Some(want)) => assert!(error.contains(want), "{text}: {error}"),
+            (read, _) => panic!("{text}: {:?} where {refusal:?}", read.map(|_| ())),
         }
     }
 }

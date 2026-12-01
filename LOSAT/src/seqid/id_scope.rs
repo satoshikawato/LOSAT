@@ -16,8 +16,7 @@ use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
 use super::label;
-use super::model::ParsedSeqId;
-use super::rank::{best_rank_score, find_best};
+use crate::blastinput::fasta_reader::believed::BelievedIds;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
@@ -121,7 +120,7 @@ impl IdScope {
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:886 and 951-958,
     // c++/src/objmgr/scope_impl.cpp:2195-2202 (the subjects' scope at priority 10, after the
     // queries' data source at 9: a lookup finds a query first)
-    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
+    /// LOSAT's refusal of a record with the ids `believed` and the mark `mark` when NCBI's scope finds a
     /// subject as a query and they are not the same record; else that record, if there is one. Adds
     /// the ids. NCBI looks a subject up only by the id of its Seq-loc, its best-ranked id
     /// (`BelievedIds::best`, `rank::best_rank_score`), and among the queries first, every id of
@@ -146,7 +145,7 @@ impl IdScope {
     /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
     pub fn add_record(
         &self,
-        ids: &[ParsedSeqId],
+        believed: &BelievedIds,
         mark: Option<RecordMark>,
         role: &str,
         program: &str,
@@ -162,11 +161,11 @@ impl IdScope {
         } else {
             (subjects, queries)
         };
-        // A subject meets the queries by its best-ranked id only; a query by all of its ids.
+        // A subject meets the queries by the id of its Seq-loc only; a query by all of its ids.
         let ids = if query {
-            ids
+            &believed.ids[..]
         } else {
-            find_best(ids, best_rank_score).map_or(&[][..], std::slice::from_ref)
+            std::slice::from_ref(&believed.best)
         };
         let mut shared = None;
         let (mut keys, mut weak) = (Vec::new(), Vec::new());

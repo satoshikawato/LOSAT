@@ -254,9 +254,11 @@ pub use crate::report::archive::strategy::StrategyFile;
 
 /// What LOSAT Web reads of the arguments of a search that may write `-export_search_strategy`
 /// (`search_files`): the name of the strategy file, the program's label in NCBI's messages, the
-/// files of `-query`, `-subject` and BLASTN's `-window_masker_db`, and what the search reads from
-/// the run's working directory: the filters of the database of `-db` (`filter`, `None` without
-/// `-db`) and BLASTN's `-filtering_db` (`repeats`).
+/// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`) and
+/// BLASTN's `-window_masker_db`, and what the search reads from the run's working directory: the
+/// filters of the database of `-db` (`filter`, `None` without `-db`) and BLASTN's `-filtering_db`
+/// (`repeats`). The files that the run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are
+/// files of its table, which the strategy file shares as on the command line (line WQA D37).
 struct SearchFiles<'a> {
     strategy: Option<&'a std::path::Path>,
     label: &'a str,
@@ -264,8 +266,6 @@ struct SearchFiles<'a> {
     subject: Option<&'a std::path::Path>,
     in_pssm: Option<&'a std::path::Path>,
     in_msa: Option<&'a std::path::Path>,
-    out_pssm: Option<&'a std::path::Path>,
-    out_ascii_pssm: Option<&'a std::path::Path>,
     masker: Option<&'a std::ffi::OsStr>,
     filter: Option<&'a crate::blastinput::db_filter::DbFilterArgs>,
     repeats: Option<&'a std::ffi::OsStr>,
@@ -286,8 +286,6 @@ impl<'a> SearchFiles<'a> {
             subject,
             in_pssm: None,
             in_msa: None,
-            out_pssm: None,
-            out_ascii_pssm: None,
             masker: None,
             filter,
             repeats: None,
@@ -314,8 +312,6 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             if let Some(pssm) = args.psiblast_pssm.as_ref() {
                 files.in_pssm = pssm.in_pssm.as_deref();
                 files.in_msa = pssm.in_msa.as_ref().map(|m| m.path.as_path());
-                files.out_pssm = pssm.out_pssm.as_deref();
-                files.out_ascii_pssm = pssm.out_ascii_pssm.as_deref();
             }
             Some(files)
         }
@@ -323,8 +319,6 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             let mut files = base_files!("PSIBLAST", args);
             files.in_pssm = args.in_pssm.as_deref();
             files.in_msa = args.in_msa.as_deref();
-            files.out_pssm = args.out_pssm.as_deref();
-            files.out_ascii_pssm = args.out_ascii_pssm.as_deref();
             Some(files)
         }
         Commands::Blastn(args) => {
@@ -343,22 +337,23 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
     }
 }
 
-/// The `-export_search_strategy` file of the arguments `command` (`words`: the arguments after the
-/// program's name) of a run whose files go to `run_files` (LOSAT Web: `RunFiles::Receiver`), made
-/// where the command line makes it (`strategy::open_strategy_file_in`, as the command line's
-/// `open_strategy_file`): after the settings and a dry run's end, before `-outfmt` is read. `None`
-/// without the option. The error is the command line's (NCBI's `File is not accessible` for a name
-/// that the command line cannot open, also a name in a folder that the run's files do not have);
-/// the file is named as the command line's file (`s.asn` for `./s.asn`). The run's other files that
-/// the name may be, which LOSAT Web refuses under their option, are its `-query`, `-subject`,
-/// the PSSM files (`-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`), `-logfile`, BLASTN's
+/// The `-export_search_strategy` file of the arguments `command` of a run whose files go to
+/// `run_files` (LOSAT Web: `RunFiles::Receiver`), made where the command line makes it
+/// (`strategy::open_strategy_file_in`, as the command line's `open_strategy_file`): after the
+/// settings and a dry run's end, before `-outfmt` is read. `None` without the option. The error is
+/// the command line's (NCBI's `File is not accessible` for a name that the command line cannot
+/// open, also a name in a folder that the run's files do not have); the file is named as the
+/// command line's file (`s.asn` for `./s.asn`). The files that the search reads, which the command
+/// line's strategy file empties before the search reads them and LOSAT Web refuses under their
+/// option, are its `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`), BLASTN's
 /// `-window_masker_db`, and the files of the run's working directory that the search reads (`-db`,
 /// the lists of its filters, BLASTN's `-filtering_db`); any other file of the run's files and a
 /// file that the search reads or checks, present or missing, is LOSAT Web's refusal of a file of
-/// the run's directory (`RunFiles::strategy_target`, `StrategyTarget::Existing`).
+/// the run's directory (`RunFiles::strategy_target`, `StrategyTarget::Existing`). A file that the
+/// run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) is one file with the strategy file of
+/// its name, as on the command line (the run's table, `RunFiles::open_file`; line WQA D37).
 pub fn open_strategy_file(
     command: &Commands,
-    words: &[&str],
     run_files: &RunFiles,
 ) -> anyhow::Result<Option<StrategyFile>> {
     use crate::report::run_files::RunFileName;
@@ -380,18 +375,6 @@ pub fn open_strategy_file(
     others.extend(files.in_msa.map(|in_msa| RunFileName {
         option: "in_msa",
         name: in_msa.as_os_str(),
-    }));
-    others.extend(files.out_pssm.map(|out_pssm| RunFileName {
-        option: "out_pssm",
-        name: out_pssm.as_os_str(),
-    }));
-    others.extend(files.out_ascii_pssm.map(|out_ascii_pssm| RunFileName {
-        option: "out_ascii_pssm",
-        name: out_ascii_pssm.as_os_str(),
-    }));
-    others.extend(log_file(words).map(|name| RunFileName {
-        option: "logfile",
-        name,
     }));
     others.extend(files.masker.map(|masker| RunFileName {
         option: "window_masker_db",
@@ -582,11 +565,13 @@ fn check_tool_in(
     Err(String::from_utf8_lossy(&err).into_owned())
 }
 
-/// Checks `words` (the command line after `windowmasker`) as the command line reads them before
-/// `windowmasker` reads its input or opens a file (`windowmasker::check_in`; line NP WW3a,
-/// D-WW3-10, 2026-11-23). `Err` with what the command line writes for the words that it refuses:
-/// its standard error, then the file of `-logfile` where the argv has one, without the last line
-/// end.
+/// Checks `words` (the command line after `windowmasker`) as the command line reads them, up to
+/// where `windowmasker` reads an input past its start (`windowmasker::check_in`; line NP WW3a,
+/// D-WW3-10, 2026-11-23; line NP WW4f): the masking up to its opening of `-out`, which opens `-in`
+/// and reads its start; `-mk_counts` without an id list up to its opening of `-out`; `-convert` and
+/// `-mk_counts` with an id list before they read the counts or the list. `Err` with what the
+/// command line writes for the words that it refuses: its standard error, then the file of
+/// `-logfile` where the argv has one, without the last line end.
 pub fn check_windowmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
@@ -622,8 +607,9 @@ pub fn run_dustmasker(
     crate::dustmasker::run_in(&words, run_files, input, out, err)
 }
 
-/// Checks `words` (the command line after `dustmasker`) as the command line reads them before
-/// `dustmasker` opens a file (`dustmasker::check_in`; line NP WW4c). `Err` with what the command line
+/// Checks `words` (the command line after `dustmasker`) as the command line reads them, up to
+/// where `dustmasker` reads its input past the start: `-out` opened, the writer made, `-in` opened
+/// (`dustmasker::check_in`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_dustmasker(words: &[&str]) -> Result<(), String> {
@@ -656,8 +642,8 @@ pub fn run_segmasker(
     crate::segmasker::run_in(&words, run_files, input, out, err)
 }
 
-/// Checks `words` (the command line after `segmasker`) as the command line reads them before
-/// `segmasker` opens a file (`segmasker::check_in`; line NP WW4c). `Err` with what the command line
+/// Checks `words` (the command line after `segmasker`) as the command line reads them, up to
+/// `segmasker`'s opening of `-out` (`segmasker::check_in`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_segmasker(words: &[&str]) -> Result<(), String> {
@@ -690,8 +676,8 @@ pub fn run_convert2blastmask(
     crate::convert2blastmask::run_in(&words, run_files, input, out, err)
 }
 
-/// Checks `words` (the command line after `convert2blastmask`) as the command line reads them before
-/// `convert2blastmask` opens a file (`convert2blastmask::check_in`; line NP WW4c). `Err` with what the command line
+/// Checks `words` (the command line after `convert2blastmask`) as the command line reads them, up
+/// to `convert2blastmask`'s opening of `-out` (`convert2blastmask::check_in`; line NP WW4c, WW4f). `Err` with what the command line
 /// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
 /// the last line end.
 pub fn check_convert2blastmask(words: &[&str]) -> Result<(), String> {

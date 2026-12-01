@@ -10,8 +10,9 @@
 // database named with a space shown in Run details as a command that works when pasted. With the real engine
 // (LOSAT_WEB_REACTORS) and the native binary (LOSAT_WEB_NATIVE): blastn -db on a folder `my dbs` (and an alias `my
 // nslice`), BLASTN's Repeats database in a folder `rep dbs`, WindowMasker and dustmasker -infmt blastdb on a folder
-// `my db`, and
-// makeblastdb's -out and -input_type blastdb with a space write what the native command line writes on the same files.
+// `my db` write what the native command line writes on the same files, and makeblastdb's -out with a space and
+// -input_type blastdb -in "my dbs/ndb" are refused by the check and by Run LOSAT with the native command line's message
+// (line NP WW4f: the check takes the build's steps up to the log's opening).
 //
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the changed screens at 1280 and 390 px.
 import { spawnSync } from 'node:child_process';
@@ -21,7 +22,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { nativeRun } from './support/makeblastdb-native';
+import { nativeRun, type Written } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openParameters, openSearch, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -87,6 +88,22 @@ async function toolRun(page: Page, run: number, status: 'completed' | 'failed'):
   const exitText = status === 'failed' ? ((await page.getByTestId('tool-exit-status').textContent()) ?? '') : 'Exit status 0';
   const exit = Number(/Exit status (\d+)/.exec(exitText)?.[1] ?? -1);
   return { exit, stdout: await download('tool-tab-stdout'), stderr: await download('tool-tab-stderr') };
+}
+
+/**
+ * makeblastdb's error that the check finds (line NP WW4f, D2: the check takes the build's steps up to the log's opening,
+ * the checks of the database's name and the title read of an input database included, with the run's error): the
+ * native run's standard error, one line, is the check's refusal, and Run LOSAT says it and starts no run (`runs`: the
+ * runs so far).
+ */
+async function refusedByCheck(page: Page, run: Written, runs: number, label: string): Promise<void> {
+  const refused = run.stderr.toString('utf8');
+  expect(refused, `${label} stderr`).toMatch(/^[^\n]+\n$/);
+  await checked(page, 'mk-panel', 'invalid');
+  await expect(page.getByTestId('mk-argv-validation')).toHaveText(refused.trimEnd());
+  await page.getByTestId('mk-run-losat').click();
+  await expect(page.getByTestId('mk-message')).toHaveText(refused.trimEnd());
+  await expect(page.getByTestId(`run-${runs + 1}-option`)).toHaveCount(0);
 }
 
 test('a database named with a double quote is refused where it is chosen, with the reason; one named with a space is searched as "my ndb" (line WW, WW4d)', async ({
@@ -350,7 +367,8 @@ test.describe('real engine: database names with a space are the native command l
       expect(counts.stdout, 'windowmasker -in "my db/wm" stdout').toBe(countsNative.stdout);
       expect(counts.stderr, 'windowmasker -in "my db/wm" stderr').toBe(countsNative.stderr);
 
-      // 2. makeblastdb -out "my db": the command line takes no name with a space there (NCBI's message, exit status 1).
+      // 2. makeblastdb -out "my db": the command line takes no name with a space there (NCBI's message, exit status 1),
+      // which the check finds (`refusedByCheck`).
       const nucl = readFileSync(join(LOSAT, 'tests/dropin_corpus/ns.fna'));
       await page.getByTestId('tab-makeblastdb').click();
       await described(page, 'mk-panel', 'ready');
@@ -360,13 +378,11 @@ test.describe('real engine: database names with a space are the native command l
       await expect(page.getByTestId('mk-command')).toHaveText(`losat makeblastdb -in input.fa -dbtype nucl -out 'my db'`);
       const outNative = nativeRun(['makeblastdb', '-in', 'input.fa', '-dbtype', 'nucl', '-out', 'my db'], new Map([['input.fa', nucl]]), ZONE);
       expect(outNative.status).toBe(1);
-      await checked(page, 'mk-panel');
-      await page.getByTestId('mk-run-losat').click();
-      const out = await toolRun(page, 2, 'failed');
-      expect(out.exit).toBe(outNative.status);
-      expect(out.stderr, 'makeblastdb -out "my db" stderr').toBe(outNative.stderr.toString('utf8'));
+      await refusedByCheck(page, outNative, 1, 'makeblastdb -out "my db"');
 
-      // 3. makeblastdb -input_type blastdb on a database in a folder "my dbs": -in "my dbs/ndb", NCBI's result.
+      // 3. makeblastdb -input_type blastdb on a database in a folder "my dbs": -in "my dbs/ndb", NCBI's result: the
+      // title of the input database, read before the log opens, is looked up as the database "my" (exit status 2; WW4d
+      // probe row makeblastdb_blastdb__quoted), which the check finds (`refusedByCheck`).
       const corpus = join(LOSAT, 'tests/dropin_corpus');
       const ndb = filesOf(corpus, 'ndb');
       await page.getByTestId('tab-makeblastdb').click();
@@ -378,12 +394,9 @@ test.describe('real engine: database names with a space are the native command l
       await expect(page.getByTestId('mk-command')).toHaveText(`losat makeblastdb -in '"my dbs/ndb"' -input_type blastdb -dbtype nucl -out copy`);
       const inputs = new Map(ndb.map((name) => [`my dbs/${name}`, readFileSync(join(corpus, name))] as const));
       const dbNative = nativeRun(['makeblastdb', '-in', '"my dbs/ndb"', '-input_type', 'blastdb', '-dbtype', 'nucl', '-out', 'copy'], inputs, ZONE);
-      await checked(page, 'mk-panel');
-      await page.getByTestId('mk-run-losat').click();
-      const db = await toolRun(page, 3, dbNative.status === 0 ? 'completed' : 'failed');
-      expect(db.exit).toBe(dbNative.status);
-      expect(db.stdout, 'makeblastdb -input_type blastdb -in "my dbs/ndb" stdout').toBe(dbNative.stdout.toString('utf8'));
-      expect(db.stderr, 'makeblastdb -input_type blastdb -in "my dbs/ndb" stderr').toBe(dbNative.stderr.toString('utf8'));
+      expect(dbNative.status).toBe(2);
+      expect(dbNative.stdout.toString('utf8')).toBe('');
+      await refusedByCheck(page, dbNative, 1, 'makeblastdb -input_type blastdb -in "my dbs/ndb"');
 
       // 4. The Masking tab's dustmasker -infmt blastdb on the database in the folder "my db" (WW4c; WW4d R1).
       await page.getByTestId('tab-masking').click();
@@ -394,7 +407,7 @@ test.describe('real engine: database names with a space are the native command l
       await expect(page.getByTestId('ms-command')).toContainText(`-in '"my db/wm"'`);
       await checked(page, 'ms-panel', 'ok');
       await page.getByTestId('ms-run-losat').click();
-      const dust = await toolRun(page, 4, 'completed');
+      const dust = await toolRun(page, 2, 'completed');
       const dustNative = native(['dustmasker', '-in', '"my db/wm"', '-infmt', 'blastdb'], work);
       expect(dustNative.status).toBe(0);
       expect(dust.stdout, 'dustmasker -in "my db/wm" stdout').toBe(dustNative.stdout);

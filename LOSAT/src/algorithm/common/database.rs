@@ -404,17 +404,38 @@ pub(crate) fn resolve_database_masking(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:153
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:123-129
-/// The error of the first volume of `db` (in the order NCBI reads them) whose sequence file
-/// cannot be opened, as NCBI's first read of a sequence meets it. A PSSM search (psiblast's and
-/// tblastn's `-in_pssm`, `CPsiBlast`) runs its preliminary stage without `CLocalBlast`, whose catch
-/// makes such an error `Database memory map file error` for a FASTA query (local_blast.cpp:229-252,
-/// cited at `seqdb::SeqDbError`): the reader's own text reaches the application
-/// (`database_error`: `BLAST Database error: Error: File (<path>) not found.`, exit status 2; NCBI
-/// 2.17.0, probe `y.g.ps.tk.nopsq.0` of line PS PS5c, and review 4 of line RG F1b-2 for tblastn).
+/// The error of the first sequence file of `db` that the search's scan cannot open, in the order
+/// NCBI's scan reads the volumes (`SeqDb::search_scan_open_error`: one thread opens the volumes
+/// that hold an included OID; the multithreaded scan every volume of the iteration range up to
+/// the first negative length), as NCBI's first read of a sequence there meets it. A PSSM search
+/// (psiblast's and tblastn's `-in_pssm`, `CPsiBlast`) runs its preliminary stage without
+/// `CLocalBlast`, whose catch makes such an error `Database memory map file error` for a FASTA
+/// query (local_blast.cpp:229-252, cited at `seqdb::SeqDbError`): at one thread the reader's own
+/// text reaches the application (`database_error`: `BLAST Database error: Error: File (<path>)
+/// not found.`, exit status 2; NCBI 2.17.0, probe `y.g.ps.tk.nopsq.0` of line PS PS5c, and review
+/// 4 of line RG F1b-2 for tblastn), with threads the thread's catch has replaced it
+/// (`PsiSearchReadFailure::of`).
 fn unopenable_sequence_file(db: &SeqDb) -> Option<SeqDbError> {
-    db.volumes()
-        .iter()
-        .find_map(|volume| volume.open_sequence_file().err())
+    db.search_scan_open_error()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_search_runner.hpp:138-151
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:188-201
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+/// The error that NCBI's multithreaded preliminary search gives for `error`, met by a read in
+/// one of its threads: the thread's catch keeps only the code of a `CSeqDBException` (too many
+/// open files, else a memory map failure, `SeqDbError::ncbi_search_message`), and the search
+/// throws a `CSeqDBException` of that code with the code's text (`BlastErrorCode2String`), which
+/// the application reports with its own text before it (`database_error`: `BLAST Database error:
+/// Database memory map file error - Database memory map file error`, exit status 2, for a missing
+/// and for an unreadable sequence file alike; NCBI 2.17.0, probe 23 of line RG-D2, psiblast and
+/// PSI-TBLASTN at 2 and 4 threads). An error that is not NCBI's exception (LOSAT's refusal where
+/// NCBI crashes) stays.
+fn thread_search_error(error: SeqDbError) -> SeqDbError {
+    match error.ncbi_search_message() {
+        Some(text) => SeqDbError::MemoryMap(text.as_bytes().to_vec()),
+        None => error,
+    }
 }
 
 /// The error of the first read of the sequences of `db` in the preliminary search of a query batch
@@ -435,25 +456,51 @@ pub(crate) fn sequence_file_read_error(db: &SeqDb, program: &str) -> Option<anyh
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:241-251 (the catch that a PSSM
 // search's preliminary stage has not)
 /// What the first read of the database of a search without `CLocalBlast` meets (psiblast, whose
-/// `CPsiBlast` searches FASTA queries too, and PSI-TBLASTN), in NCBI's order: no OID to read
-/// (`SeqDb::first_oid_read_fails`: the setup's `GetSeqLength` of OID 0, SeqDB's `OID not found`),
-/// else a sequence file that cannot be opened (`unopenable_sequence_file`). SeqDB's own exception
-/// reaches the application (`error`), where `CLocalBlast` gives a FASTA query of the other programs
-/// `Database memory map file error` (`PreliminaryReadError`).
+/// `CPsiBlast` searches FASTA queries too, deltablast, and PSI-TBLASTN), in NCBI's order: no OID
+/// to read (`SeqDb::first_oid_read_fails`: the setup's `GetSeqLength` of OID 0, SeqDB's `OID not
+/// found`), else a sequence file that the scan cannot open (`unopenable_sequence_file`). SeqDB's
+/// exception reaches the application (`error`): at one thread its own, with threads the one that
+/// the multithreaded search makes of it (`thread_search_error`), where `CLocalBlast` gives a FASTA
+/// query of the other programs, and PHI-BLAST's first round, `Database memory map file error`
+/// (`PreliminaryReadError`, `local_blast_error`).
 #[derive(Debug)]
-pub(crate) enum PsiSearchReadFailure {
-    EmptyDatabase,
-    Unopenable(SeqDbError),
+pub(crate) struct PsiSearchReadFailure {
+    /// SeqDB's exception of the read: the `OID not found` of OID 0, or the open of the sequence
+    /// file.
+    error: SeqDbError,
+    /// Whether the read is the setup's of OID 0 (`precedes_setup_checks`).
+    setup: bool,
+    /// Whether the search runs on threads (`SeqDb::mt_stop_at_negative`), whose catch replaces
+    /// the exception (`thread_search_error`).
+    threads: bool,
 }
 
 impl PsiSearchReadFailure {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:132-137
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154,304-309
+    // `CPsiBlastImpl::Run` gives the preliminary search its number of threads, which runs the
+    // multithreaded search (and sets the threads of `CSeqDB`, the scan's stop at a negative
+    // length) at more than one: `SeqDb::mt_stop_at_negative`, which each program sets from it
+    // (psiblast and deltablast, `blast_engine::open_search_database`).
+    // The setup's read of OID 0 runs in the threads too: an empty database gives `Database memory
+    // map file error - Database memory map file error` there (NCBI 2.17.0, rows
+    // `{psi,phi,delta}_empty_whole_t2` of `nonasc_xprog/psi_rows.tsv`; PSI-TBLASTN's too).
     /// The failure of the first read of `db`, if any.
     pub(crate) fn of(db: &SeqDb) -> Option<Self> {
-        if db.first_oid_read_fails() {
-            Some(PsiSearchReadFailure::EmptyDatabase)
+        let (error, setup) = if db.first_oid_read_fails() {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:53
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
+            // `GetSeqLength` of OID 0 throws the `CSeqDBException` `kOidNotFound`, NCBI's own
+            // error (`SeqDb::locate_oid`'s is LOSAT's, whose callers refuse it).
+            (SeqDbError::NotFound(b"OID not found".to_vec()), true)
         } else {
-            unopenable_sequence_file(db).map(PsiSearchReadFailure::Unopenable)
-        }
+            (unopenable_sequence_file(db)?, false)
+        };
+        Some(Self {
+            error,
+            setup,
+            threads: db.mt_stop_at_negative(),
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:930-961
@@ -464,19 +511,32 @@ impl PsiSearchReadFailure {
     /// read, after them. The one order of psiblast (`psiblast_stop_at_invalid_query`) and PSI-TBLASTN
     /// (`tblastn_app`; review 4 R7-1 of line RG F1b-2).
     pub(crate) fn precedes_setup_checks(&self) -> bool {
-        matches!(self, PsiSearchReadFailure::EmptyDatabase)
+        self.setup
     }
 
     /// NCBI's error (`BLAST Database error: ...`, exit status 2; `program` names LOSAT's program in
     /// a refusal of an error that is not NCBI's, `database_error`).
     pub(crate) fn error(self, program: &str) -> anyhow::Error {
-        match self {
-            PsiSearchReadFailure::EmptyDatabase => NativeError {
-                exit: 2,
-                message: format!("{DATABASE_ERROR} OID not found\n").into(),
-            }
-            .into(),
-            PsiSearchReadFailure::Unopenable(error) => database_error(error, program),
+        let error = match self.threads {
+            true => thread_search_error(self.error),
+            false => self.error,
+        };
+        database_error(error, program)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:251-255
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:229-252
+    /// The error of this failure where the round runs through `CLocalBlast` (PHI-BLAST's first
+    /// round): its catch makes every `CSeqDBException` of the preliminary stage (the empty
+    /// database's read of OID 0, a sequence file that does not open, and the one that the
+    /// multithreaded search throws for them) an engine error (`search_read_error`: `BLAST engine
+    /// error: Database memory map file error`, exit status 3; NCBI 2.17.0, rows `phi_*` of
+    /// `nonasc_xprog/psi_rows.tsv`, at 1, 2 and 4 threads), which stops the batch as NCBI's own
+    /// error (`NativeError`).
+    pub(crate) fn local_blast_error(self, program: &str) -> anyhow::Error {
+        match search_read_error(self.error, program).downcast::<PreliminaryReadError>() {
+            Ok(read) => crate::blastinput::app::engine_error(read.as_bytes()),
+            Err(error) => error,
         }
     }
 }
@@ -838,6 +898,20 @@ impl std::fmt::Display for PreliminaryReadError {
 }
 
 impl std::error::Error for PreliminaryReadError {}
+
+/// The error of a batch whose search meets a read of the database that failed (the check's error,
+/// or a read of `x_db_stream.rs`): NCBI's engine error of a reader error of NCBI's own
+/// (`PreliminaryReadError`, `BLAST engine error: <text>`), any other error as it is (LOSAT's
+/// refusal of the database, SeqDB's own error of `-in_pssm`). Both end the run where NCBI's read
+/// error of the batch does, after the reports of the batches before and the batch's reader
+/// messages (line RG series D, D-SO-5: TBLASTX; TBLASTN since item tbn-unr-fold). The one place
+/// of that choice for the search programs.
+pub(crate) fn batch_read_error(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<PreliminaryReadError>() {
+        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
+        Err(error) => error,
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:304-309
 /// NCBI's first read, in a run of reported sequences' headers (`HeaderReader`), of a record that
@@ -1413,6 +1487,7 @@ fn header_read_error(
             error: database_error(error, program),
             utf8: utf8.cloned(),
             title_reads: read.into_iter().collect(),
+            prefetch_posts: Default::default(),
         })
     } else {
         database_error(error, program)
@@ -1546,7 +1621,7 @@ pub(crate) fn redo_fetches(evalue: f64, heaps: &[RedoHeap]) -> bool {
     !heaps.iter().all(|heap| {
         heap.ends_early
             && heap.inserted_before >= heap.heap_threshold
-            && evalue > EVALUE_STRETCH * heap.ecutoff
+            && crate::common::evalue_not_at_most(evalue, EVALUE_STRETCH * heap.ecutoff)
     })
 }
 
@@ -2267,20 +2342,24 @@ impl<'r> PrefetchLookups<'r> {
     /// `LookupTexts::differ`; on a database with a taxonomy cache collision
     /// ([`TaxdbRun::cache_collision`]) a load that looks up a taxid of the offset error's slot (it
     /// clears the offset error's taxid from there, so a later lookup of that taxid in its volume
-    /// writes the error again; review 2 of RG-D bp-taxgate, R2-H1); and NCBI's load of the other
-    /// sequence faults ([`PrefetchLookups::load_faults`]; review 2 of line DBID item pcnc, N1).
+    /// writes the error again; review 2 of RG-D bp-taxgate, R2-H1); and the load of `own` or NCBI's
+    /// load of the other sequence faults ([`PrefetchLookups::load_faults`]; review 2 of line DBID
+    /// item pcnc, N1; review 3, N-c: where only LOSAT's load faults, the refusal names the
+    /// taxonomy database's texts and not the crash of [`TaxdbRun::volume_load`]; NCBI's load of
+    /// the other sequence is then answered, and LOSAT does not reach its bytes).
     fn apart(self, db: &SeqDb, texts: LookupTexts, own: &[i32], other: &[i32]) -> bool {
         let slot = |taxids: &[i32]| taxids.iter().any(|&taxid| texts.takes_error_slot(taxid));
         texts.differ(own, other)
             || (self.run.cache_collision(db).is_some() && (slot(own) || slot(other)))
             || self.load_faults(db, other)
+            || self.load_faults(db, own)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-300
     // (cited at `TaxDb::lookup`: a lookup that reads a record of an empty `taxdb.btd`, mapped as
     // a null pointer, faults)
-    /// Whether NCBI's load of a sequence that looks up the positive taxids `taxids` in its volume
-    /// faults: the taxonomy database of `db` maps `taxdb.btd` as a null pointer
+    /// Whether a load (NCBI's, and LOSAT's: [`TaxdbRun::volume_load`] fails alike) of a sequence
+    /// that looks up the positive taxids `taxids` in its volume faults: the taxonomy database of `db` maps `taxdb.btd` as a null pointer
     /// (`TaxDb::maps_null`) and the lookup of one of them reads a record (`TaxDb::lookup`'s `Err`,
     /// as the taxid alone decides). Such a lookup never stores its taxid in the volume's cache, so
     /// the load asks it whatever the run looked up before; LOSAT's own load of it fails
@@ -2292,7 +2371,7 @@ impl<'r> PrefetchLookups<'r> {
         if taxids.is_empty() || !self.run.prefetch_texts(db).maps_null {
             return false;
         }
-        let Some(Ok(taxdb)) = db.search_path().map(crate::seqdb::taxdb::TaxDb::open) else {
+        let Some(taxdb) = self.run.apart_taxdb(db) else {
             return true;
         };
         taxids
@@ -5829,6 +5908,9 @@ pub(crate) struct TaxdbRun {
     found: std::sync::OnceLock<bool>,
     /// What the lookups of the run can write ([`TaxdbRun::prefetch_texts`]).
     texts: std::sync::OnceLock<PrefetchTexts>,
+    /// The taxonomy database opened apart from the run's handle for the checks of NCBI's loads
+    /// that fault ([`TaxdbRun::apart_taxdb`]), at the first of them; `None` where it does not open.
+    apart: std::sync::OnceLock<Option<crate::seqdb::taxdb::TaxDb>>,
     /// The refusal of the reads of a run with a volume where NCBI's cache can make the fetches
     /// write the offset error more than once, as a reader's refusal ([`TaxdbRun::cache_collision`]).
     collision: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
@@ -7493,10 +7575,25 @@ impl TaxdbRun {
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
-    /// loads do not follow, so such a run keeps LOSAT's refusal of it
-    /// (`report::query_bioseq::check`).
+    /// prefetch follows ([`batch_prefetch_reading`]) and its reports' loads do not, so such a run
+    /// keeps LOSAT's refusal of it (`report::query_bioseq::check`: of a generated id, its
+    /// `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as such a run shows no
+    /// query for a database sequence, `SeenRun::shows`), after the batch's prefetch.
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
+    }
+
+    /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
+    /// use writes the texts of opening, once per run: `None` where it does not open. Its lookups
+    /// keep no state (`TaxDb::lookup`), so every check asks the same answers of it
+    /// ([`PrefetchLookups::load_faults`]; review 3 of line DBID item pcnc, N-b).
+    fn apart_taxdb(&self, db: &SeqDb) -> Option<&crate::seqdb::taxdb::TaxDb> {
+        self.apart
+            .get_or_init(|| {
+                db.search_path()
+                    .and_then(|search_path| crate::seqdb::taxdb::TaxDb::open(search_path).ok())
+            })
+            .as_ref()
     }
 
     /// [`PrefetchTexts`] of the run, read once ([`PrefetchTexts::of`]): none without `taxdb.bti`
@@ -10024,8 +10121,33 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     }
     let (map, mut subjects) = prefetched_subjects(db, subjects, queries);
     let stops = stops_before_failure(db, &subjects, map);
-    // The loads that it reads; not a stopping one after the failure.
-    subjects.retain(|subject| reads(subject.ordinal) && (stops || !subject.stops()));
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `prefetched_subjects`)
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject whose
+    // own key (`seqid::defline_set::scope_keys`) a query of the batch's scope has and whose load
+    // would write a text (`ParsedSubject::load_writes_text`): for a generated id, that query is
+    // the one NCBI's scope finds, which loads nothing of the sequence (such a sequence is refused
+    // at its batch's reports, after this prefetch's texts: line RG item X7-1r). The key of a
+    // name-only text Seq-id holds neither its alternative nor its release (line RG item X7-1w).
+    // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
+    // those of the list, and a stopping one that a query may take is refused
+    // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
+    // such a subject asks.
+    let load_texts = std::cell::OnceCell::new();
+    let query_scope = std::cell::OnceCell::new();
+    let taken_by_query = |subject: &PrefetchSubject<'_>| {
+        subject.parsed.is_some_and(|parsed| {
+            !subject.stops()
+                && !parsed.prefetch_fails()
+                && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
+                && query_scope
+                    .get_or_init(|| (queries.scope)())
+                    .has_key(&parsed.query_scope_keys().own)
+        })
+    };
+    subjects.retain(|subject| {
+        reads(subject.ordinal) && (stops || !subject.stops()) && !taken_by_query(subject)
+    });
     if stops {
         let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
@@ -11546,6 +11668,7 @@ fn prefetch_stop(
         .into(),
         utf8: None,
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     })
 }
 

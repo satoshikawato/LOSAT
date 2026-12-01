@@ -120,7 +120,7 @@ impl XPending {
 pub(super) struct KappaBatch<'a> {
     pub(super) batch: &'a PreparedQueryBatch,
     pub(super) full: &'a [ContextParameters],
-    pub(super) state: &'a mut KappaState,
+    pub(super) state: KappaState,
     pub(super) stream: &'a mut HspStream,
     pub(super) queries: &'a mut [HitList],
     pub(super) heaps: &'a mut [CompoHeap],
@@ -251,6 +251,7 @@ impl Runtime<'_> {
                 path,
             }),
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
         .into()
     }
@@ -347,7 +348,7 @@ impl Runtime<'_> {
         #[cfg(feature = "parallel")]
         let x_flow = self.observer.x_redo_flow().unwrap_or_else(x_redo_flow);
         #[cfg(feature = "parallel")]
-        let x_workers = if x_bx_par_rule(|| {
+        let x_par_workers = if x_bx_par_rule(|| {
             self.observer.x_passive()
                 && !x_inner_serial()
                 && rayon::current_thread_index().is_some()
@@ -359,25 +360,25 @@ impl Runtime<'_> {
             // per match). Not the share the cap leaves a batch of one task for its subject flow
             // (`x_bx_mem::flow_threads`): a redo that ends a search alone would keep that share
             // (4 of 32 threads at the end of q200k `-use_sw_tback`, 2.5 times the batches' time).
-            (0..x_kappa_workers(rayon::current_num_threads(), matches.len()))
-                .map(|_| {
-                    Ok(std::sync::Mutex::new(XKappaWorker(state.x_for_thread(
-                        batch,
-                        full,
-                        self.options,
-                    )?)))
-                })
-                .collect::<Result<Vec<_>>>()?
+            x_kappa_workers(rayon::current_num_threads(), matches.len())
+        } else {
+            0
+        };
+        // With `LOSAT_X_BXREDOFLOW=0` (fork-join batches), allocate all `x_par_workers` up front
+        // as before. With the flow on, workers are pooled on the run-scoped board (`x_redo_board.rs`)
+        // and built lazily on first use.
+        #[cfg(feature = "parallel")]
+        let x_workers = if x_par_workers > 0 && !x_flow {
+            (0..x_par_workers)
+                .map(|_| std::sync::Mutex::new(XKappaWorker(Box::new(state.x_for_thread()))))
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
-        // `x_workers` has one entry per pool thread, or one per match where there are fewer
-        // matches (`x_kappa_workers`); none outside a pool (asking Rayon for the thread count
-        // there would start its global pool).
         // No NCBI counterpart: size of one speculative batch (scheduling only); it does not
         // change any value NCBI computes.
         #[cfg(feature = "parallel")]
-        let x_batch = x_workers.len().saturating_mul(32).max(64);
+        let x_batch = x_par_workers.saturating_mul(32).max(64);
         // No NCBI counterpart: stage report for the thread-use statistics; it does not change
         // any value NCBI computes.
         #[cfg(feature = "parallel")]
@@ -385,41 +386,33 @@ impl Runtime<'_> {
             "blastx",
             "kappa_redo",
             matches.len(),
-            !x_workers.is_empty(),
+            x_par_workers > 0,
         );
         // EXPERIMENT (LOSAT_X_BXREDOFLOW, in the strict set: on unless `=0`): the matches ahead
-        // are redone as a flow (`utils::xahead`) instead of in the fork-join batches below: the
-        // loop's thread offers the next `x_batch` matches as it walks the stream (those the guess
-        // `XPending` lets through, up to the first it cannot tell yet; the batches take the same
-        // guess), each worker takes the next one offered, and the loop takes a match's result when
-        // it reaches it (redoing other offered matches while one is still being redone). No
-        // thread waits for the longest match of a batch. The workers (`x_kappa_workers`: one per
-        // thread of the pool, at most one per match) are the loop's thread's and one per helper.
-        // A thread with nothing to redo spins, yields, then sleeps 50 us at a time
-        // (`Ahead::x_new_napping`). A match's result does not depend on who redoes it or when
-        // (`x_speculate_match`), so the schedule changes the time only.
+        // are redone as a flow (`utils::xahead`) registered on the run's `XRedoBoard`
+        // (`x_redo_board.rs`) instead of in the fork-join batches below: the loop's thread offers
+        // the next `x_batch` matches as it walks the stream (those the guess `XPending` lets
+        // through, up to the first it cannot tell yet; the batches take the same guess), each
+        // helper job takes one match from the active batch with the most remaining unclaimed
+        // matches and returns to Rayon (yielding to newly spawned batches first), and when the
+        // owner waits for a helper in `take_or` with nothing left in its own ring it helps another
+        // active batch on the board instead of idling. A match's result does not depend on who
+        // redoes it or when (`x_speculate_match`), so the schedule changes the time only.
         #[cfg(feature = "parallel")]
-        let (x_workers, mut x_own, x_helpers) = if !x_workers.is_empty() && x_flow {
-            let mut all = x_workers
-                .into_iter()
-                .map(|worker| worker.into_inner().unwrap_or_else(|p| p.into_inner()));
-            let own = all.next();
-            (Vec::new(), own, all.collect::<Vec<_>>())
-        } else {
-            (x_workers, None, Vec::new())
-        };
+        let x_flow_on = x_par_workers > 0 && x_flow;
         #[cfg(feature = "parallel")]
-        let x_ahead = x_own
-            .is_some()
-            .then(|| crate::utils::xahead::Ahead::x_new_napping(x_batch));
+        let x_ahead = x_flow_on
+            .then(|| std::sync::Arc::new(crate::utils::xahead::Ahead::x_new_napping(x_batch)));
+        #[cfg(feature = "parallel")]
+        let x_template = x_flow_on.then(|| state.x_template());
         #[cfg(feature = "parallel")]
         let (x_options, x_subjects, x_db_length) = (self.options, self.subjects, self.db_length);
-        // No NCBI counterpart: the flow's redo of one match ahead, by the statements of the
-        // batches' (`x_speculate_match`).
+        // No NCBI counterpart: the flow's redo of one match ahead on a pooled run-scoped worker
+        // (`XRedoBoard::take_worker`), by the statements of the batches' (`x_speculate_match`).
         #[cfg(feature = "parallel")]
-        let x_compute = |index: usize, worker: &mut XKappaWorker| {
+        let x_compute = |index: usize, worker: &mut KappaState| {
             x_speculate_match(
-                &mut worker.0,
+                worker,
                 &matches[index],
                 batch,
                 full,
@@ -427,6 +420,49 @@ impl Runtime<'_> {
                 x_subjects,
                 x_db_length,
             )
+        };
+        #[cfg(feature = "parallel")]
+        let x_board = x_flow_on.then(|| {
+            self.x_redo_board
+                .clone()
+                .unwrap_or_else(|| std::sync::Arc::new(super::x_redo_board::XRedoBoard::new()))
+        });
+        // On the flow path, hand the owner's `KappaState` to this thread's board slot (or drop it
+        // if this thread already has a pooled worker) and keep only the stream-order predecessor
+        // matrix on the owner's stack.
+        #[cfg(feature = "parallel")]
+        enum OwnerKappa {
+            Owned(Box<KappaState>),
+            MatrixOnly(Option<XMatrixLeft>),
+        }
+        #[cfg(feature = "parallel")]
+        let mut owner_kappa = if let Some(board) = &x_board {
+            board.seed_thread_worker(state);
+            OwnerKappa::MatrixOnly(None)
+        } else {
+            OwnerKappa::Owned(Box::new(state))
+        };
+        #[cfg(not(feature = "parallel"))]
+        let mut state = state;
+        #[cfg(feature = "parallel")]
+        let x_step = || -> bool {
+            let (Some(ahead), Some(board), Some(template)) = (&x_ahead, &x_board, &x_template)
+            else {
+                return false;
+            };
+            let Some(index) = ahead.claim() else {
+                return false;
+            };
+            let mut worker = board.take_worker(template);
+            ahead.evaluate(index, worker.as_mut(), &x_compute);
+            true
+        };
+        #[cfg(feature = "parallel")]
+        let x_guard = match (&x_board, &x_ahead) {
+            (Some(board), Some(ahead)) => {
+                Some(board.register(std::sync::Arc::clone(ahead) as _, &x_step))
+            }
+            _ => None,
         };
         // No NCBI counterpart: counters of speculative results used and matches redone in
         // order; it does not change any value NCBI computes.
@@ -450,9 +486,14 @@ impl Runtime<'_> {
                 // first match the guess cannot tell yet and goes on from there at a later match.
                 #[cfg(feature = "parallel")]
                 if let Some(ahead) = &x_ahead {
-                    ahead.x_announce_while(match_index, matches.len(), |next| {
+                    let opened = ahead.x_announce_while(match_index, matches.len(), |next| {
                         x_pending.offer(next, &matches[next], SW && marks.excluded(next), heaps)
                     });
+                    if opened {
+                        if let Some(board) = &x_board {
+                            board.spawn_helper();
+                        }
+                    }
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3448-3451
                 // A batch of the following matches is redone ahead of time on the pool. The early-
@@ -531,10 +572,21 @@ impl Runtime<'_> {
                     continue;
                 }
                 #[cfg(feature = "parallel")]
-                let x_ready = if let Some(ahead) = &x_ahead {
+                let x_ready = if let (Some(ahead), Some(board), Some(template)) =
+                    (&x_ahead, &x_board, &x_template)
+                {
                     let x_t = x_timing::lap();
-                    let own = x_own.as_mut().expect("the flow's loop keeps a redo worker");
-                    let ready = ahead.take(match_index, own, &x_compute).flatten();
+                    let ready = ahead
+                        .take_or(
+                            match_index,
+                            &mut (),
+                            &|idx, _| {
+                                let mut worker = board.take_worker(template);
+                                x_compute(idx, worker.as_mut())
+                            },
+                            || board.run_one(x_guard.as_ref().map(|g| g.set())),
+                        )
+                        .flatten();
                     x_timing::end(XEnd::KappaSpec, x_t);
                     ready
                 } else if x_workers.is_empty() {
@@ -555,6 +607,12 @@ impl Runtime<'_> {
                 let (output, best_score) = if let Some((output, best_score, matrix)) = x_ready {
                     x_reused += 1;
                     if let Some(matrix) = matrix {
+                        #[cfg(feature = "parallel")]
+                        match &mut owner_kappa {
+                            OwnerKappa::Owned(owner) => owner.x_set_matrix(Some(*matrix)),
+                            OwnerKappa::MatrixOnly(pred) => *pred = Some(matrix),
+                        }
+                        #[cfg(not(feature = "parallel"))]
                         state.x_set_matrix(Some(*matrix));
                     }
                     if SW {
@@ -567,12 +625,58 @@ impl Runtime<'_> {
                     let x_t = x_timing::lap();
                     let encoded = self.subjects.read_searched(list.oid, self.options)?;
                     let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
+                    // On the flow path, borrow this thread's run-scoped pooled worker for in-order
+                    // redo too (swapping the stream-order predecessor matrix in and back out).
+                    #[cfg(feature = "parallel")]
+                    enum ActiveState<'o, 'b> {
+                        Owner(&'o mut KappaState),
+                        Borrowed {
+                            pred: &'o mut Option<XMatrixLeft>,
+                            worker: super::x_redo_board::XBoardWorker<'b>,
+                        },
+                    }
+                    #[cfg(feature = "parallel")]
+                    impl ActiveState<'_, '_> {
+                        fn as_mut(&mut self) -> &mut KappaState {
+                            match self {
+                                Self::Owner(owner) => owner,
+                                Self::Borrowed { worker, .. } => worker.as_mut(),
+                            }
+                        }
+                    }
+                    #[cfg(feature = "parallel")]
+                    impl Drop for ActiveState<'_, '_> {
+                        fn drop(&mut self) {
+                            if let Self::Borrowed { pred, worker } = self {
+                                **pred = worker.as_mut().x_take_matrix().map(Box::new);
+                            }
+                        }
+                    }
+                    #[cfg(feature = "parallel")]
+                    let mut x_active = match &mut owner_kappa {
+                        OwnerKappa::Owned(owner) => ActiveState::Owner(owner),
+                        OwnerKappa::MatrixOnly(pred) => {
+                            let board = x_board
+                                .as_ref()
+                                .expect("board exists when owner_kappa is MatrixOnly");
+                            let template = x_template
+                                .as_ref()
+                                .expect("template exists when owner_kappa is MatrixOnly");
+                            let mut worker = board.take_worker(template);
+                            worker.as_mut().x_set_matrix(pred.take().map(|m| *m));
+                            ActiveState::Borrowed { pred, worker }
+                        }
+                    };
+                    #[cfg(feature = "parallel")]
+                    let active_state: &mut KappaState = x_active.as_mut();
+                    #[cfg(not(feature = "parallel"))]
+                    let active_state: &mut KappaState = &mut state;
                     let redone = if SW {
                         // NCBI's heap test in e-value mode, with the subject's OID
                         // (`matchingSeq->index`), on the heap that the window's query context
                         // indexes (`CompoHeap::would_insert_at`).
                         let oid = list.oid;
-                        let result = state.redo_list_tested(
+                        let result = active_state.redo_list_tested(
                             &input,
                             batch,
                             &encoded,
@@ -599,8 +703,10 @@ impl Runtime<'_> {
                             None => continue,
                         }
                     } else {
-                        state.redo_list_observed(&input, batch, &encoded)?
+                        active_state.redo_list_observed(&input, batch, &encoded)?
                     };
+                    #[cfg(feature = "parallel")]
+                    drop(x_active);
                     let finalized = finalize_redone(
                         &redone,
                         batch,
@@ -615,7 +721,13 @@ impl Runtime<'_> {
                     x_timing::end(XEnd::KappaSerial, x_t);
                     finalized?
                 };
-                if output.hsps.is_empty() {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687
+                // The match is kept when its best e-value is at most `-evalue`; an `-evalue` of NaN
+                // (NCBI's option check lets it pass) keeps none, though the reaping keeps every
+                // HSP. (An empty list is not kept either: its best e-value is DBL_MAX, above every
+                // `-evalue` that LOSAT runs with the redo.)
+                let significant = output.best_evalue <= self.options.evalue;
+                if output.hsps.is_empty() || !significant {
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:252-275
@@ -649,11 +761,21 @@ impl Runtime<'_> {
             }
             Ok(())
         };
-        // The loop on this thread; with the flow, its helpers on the pool's other threads.
+        // The loop on this thread; with the flow, helpers on the pool run matches through `x_board`.
+        let x_walk_result = x_walk();
         #[cfg(feature = "parallel")]
-        crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_compute, &mut x_walk)?;
-        #[cfg(not(feature = "parallel"))]
-        x_walk()?;
+        if let Some(guard) = x_guard {
+            if let Some(panic) = guard.finish() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        // No NCBI counterpart (memory only): the pooled workers let go of this batch's query
+        // information, which is then freed with the batch.
+        #[cfg(feature = "parallel")]
+        if let (Some(board), Some(template)) = (&x_board, &x_template) {
+            board.x_release_batch(template);
+        }
+        x_walk_result?;
         #[cfg(feature = "parallel")]
         if let Some(ahead) = &x_ahead {
             x_timing::end_add(XEnd::Ahead, ahead.counts().0);

@@ -73,6 +73,15 @@ impl NcbiStdio {
             lines: stdout_is_terminal(),
         }
     }
+
+    /// The stream of a library run's or LOSAT Web's standard output, the caller's writer: a
+    /// standard output with the buffer of a pipe or of `/dev/full` (4,096 bytes), not a terminal.
+    pub(crate) fn caller() -> NcbiStdio {
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        }
+    }
 }
 
 fn stdout_is_terminal() -> bool {

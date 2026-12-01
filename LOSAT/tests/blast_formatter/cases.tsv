@@ -122,7 +122,9 @@ out_full_rtn_12	-archive in/rtn.asn -outfmt 12 -out /dev/full
 real_pinf_8	-archive in/real_pinf.asn -outfmt 8
 real_nan_8	-archive in/real_nan.asn -outfmt 8
 real_pinf_9	-archive in/real_pinf.asn -outfmt 9
-refused_real_12	-archive in/real_nan.asn -outfmt 12
+# Rows real_nan_12 and real_pinf_12 (line RG, X-evalue-nan fix round 2, 2026-11-29; real_nan_12 was refused_real_12, NCBI's record unchanged): NCBI's JSON stream throws at the NaN or the infinity of the Seq-annot (objostrjson.cpp:210-217): the bytes before the value, its 802.5 post, then the loop's catch of the CSerialException, `Invalid input format for BLAST Archive.` (exit status 1). real_pinf_12 frozen by NCBI BLAST+ 2.17.0 (official build, local, under unshare -rn), remaining-gaps-20261112/X/xt/evnan/fix5/bf12/freeze_bf12.py.
+real_nan_12	-archive in/real_nan.asn -outfmt 12
+real_pinf_12	-archive in/real_pinf.asn -outfmt 12
 opt_bho09_8	-archive in/opt_bho09.asn -outfmt 8
 opt_bhse_neg_8	-archive in/opt_bhse_neg.asn -outfmt 8
 opt_cull_besthit_8	-archive in/opt_cull_besthit.asn -outfmt 8

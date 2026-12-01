@@ -338,7 +338,7 @@ pub(crate) fn read_web_subjects(
             Ok(Some(record)) => records.push(record),
             Ok(None) => break,
             Err(Failure::Write(written)) => return Err(written),
-            Err(Failure::Reader(failure)) => return Err(failure.into()),
+            Err(Failure::Reader(failure, _)) => return Err(failure.into()),
         }
     }
     Ok(records)

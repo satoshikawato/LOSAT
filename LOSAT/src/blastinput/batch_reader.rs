@@ -9,13 +9,13 @@ use std::io::Read;
 use std::ops::DerefMut;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
-use crate::blastinput::fasta_reader::{FastaInputSource, ParseErrorCode, ReadError};
+use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ParseErrorCode, ReadError};
 use crate::blastinput::query_batch::BatchCount;
 use crate::blastinput::seq_range::{record_interval, RecordInterval, SequenceRange};
 
 /// A program's query record as the batch reader reads and cuts it (`BatchCutter::add_record`):
 /// BLASTX's (`algorithm::blastx::input::FastaRecord`, cut to its `-query_loc` interval as it is
-/// read).
+/// read) and the shared reader's (`fasta_reader::FastaRecord`, TBLASTN's: kept whole).
 pub(crate) trait BatchRecord: Sized {
     /// What a batch keeps of a record that the range skips (`CutSettings::keep_skipped`), given to
     /// the batch's first record (`attach_skipped`).
@@ -49,6 +49,44 @@ pub(crate) trait BatchRecord: Sized {
     /// The end of a batch read: the records that the range skipped (`skipped`, taken) go with its
     /// first record.
     fn attach_skipped(batch: &mut [Self], skipped: &mut Vec<Self::Skipped>);
+}
+
+/// TBLASTN's query record: its reader messages kept on the record (`FastaRecord::warnings`,
+/// written with its batch's), its letters as read (lowercase kept), and the record kept whole in
+/// its batch, a record that `-query_loc` skips too (the searched queries are cut from the batch's
+/// records, `seq_range::cut_queries`).
+impl BatchRecord for FastaRecord {
+    type Skipped = ();
+
+    fn read<R: Read>(
+        source: &mut FastaInputSource<R>,
+        _lowercase: bool,
+        warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> std::result::Result<Self, ReadError> {
+        source.next_sequence(warn)
+    }
+
+    fn length(&self) -> usize {
+        self.seq().len()
+    }
+
+    fn believed(&self) -> Option<&BelievedIds> {
+        FastaRecord::believed(self)
+    }
+
+    fn cut_into(
+        self,
+        _interval: Option<RecordInterval>,
+        _settings: &CutSettings,
+        batch: &mut Vec<Self>,
+        _skipped: &mut Vec<()>,
+    ) {
+        batch.push(self);
+    }
+
+    fn attach_skipped(_batch: &mut [Self], skipped: &mut Vec<()>) {
+        skipped.clear();
+    }
 }
 
 /// How a reader batch is cut: the range that cuts each record (`-query_loc`), whether a cut
@@ -182,7 +220,6 @@ impl<T: BatchRecord> BatchCutter<T> {
 
     /// The batch cut last, taken out (its records are moved, not copied): the cutter holds no
     /// batch until the next is cut.
-    #[cfg(feature = "parallel")]
     pub(crate) fn take_batch(&mut self) -> Vec<T> {
         std::mem::take(&mut self.batch)
     }
@@ -277,6 +314,20 @@ enum ReaderAt {
     End,
 }
 
+/// The end of a reader batch at the reader's error (`BatchReader::next_batch_ended`): the error,
+/// with the messages of the read that failed (NCBI writes them with the batch's, before its error).
+pub(crate) struct ReadFailure {
+    pub(crate) error: ReadError,
+    pub(crate) warnings: Vec<u8>,
+}
+
+/// A reader batch taken out of the reader (`BatchReader::next_batch_ended`): its records and the
+/// reader's error that ended it (`failure`; the records are those read before it).
+pub(crate) struct ReaderBatch<T> {
+    pub(crate) records: Vec<T>,
+    pub(crate) failure: Option<ReadFailure>,
+}
+
 impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchReader<S, T> {
     pub(crate) fn new(
         source: S,
@@ -292,22 +343,35 @@ impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchRe
             at: ReaderAt::First,
         }
     }
-}
 
-impl<R, S, T> NextBatch<T> for BatchReader<S, T>
-where
-    R: Read,
-    S: DerefMut<Target = FastaInputSource<R>>,
-    T: BatchRecord + Send + 'static,
-    T::Skipped: Send + 'static,
-{
-    /// The size in the reader's `CutSettings` is not read.
-    fn next_batch(
+    /// `NextBatch::next_batch`, the batch taken out with how its reading ended (`ReaderBatch`): a
+    /// reader error ends the reading with the batch of the records read before it, which NCBI's
+    /// loop reads in the turn that fails (the error of a read after a full batch: a batch without
+    /// a record).
+    pub(crate) fn next_batch_ended(
         &mut self,
         batch_size: usize,
         warn: &mut dyn FnMut(&[u8]) -> Result<()>,
         wait: Wait<'_>,
-    ) -> Result<Option<&[T]>> {
+    ) -> Result<Option<ReaderBatch<T>>> {
+        let Some(failure) = self.read_batch(batch_size, warn, wait)? else {
+            return Ok(None);
+        };
+        Ok(Some(ReaderBatch {
+            records: self.cutter.take_batch(),
+            failure,
+        }))
+    }
+
+    /// The next reader batch read into the cutter (`next_batch`): `None` once the reading has
+    /// ended, else the batch with the reader's error that ended it, if any (the batch then holds
+    /// the records read before the error).
+    fn read_batch(
+        &mut self,
+        batch_size: usize,
+        warn: &mut dyn FnMut(&[u8]) -> Result<()>,
+        wait: Wait<'_>,
+    ) -> Result<Option<Option<ReadFailure>>> {
         self.cutter.clear();
         match std::mem::replace(&mut self.at, ReaderAt::End) {
             ReaderAt::End => return Ok(None),
@@ -320,7 +384,7 @@ where
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
                 if batch_size == 0 {
-                    return Ok(Some(&[]));
+                    return Ok(Some(None));
                 }
             }
             ReaderAt::AfterBatch => {
@@ -334,18 +398,44 @@ where
                 Ok(Some(record)) => {
                     if self.cutter.add_record(record, batch_size) {
                         self.at = ReaderAt::AfterBatch;
-                        return Ok(Some(self.cutter.batch()));
+                        return Ok(Some(None));
                     }
                 }
                 Ok(None) => break,
                 Err(Failure::Write(written)) => return Err(written),
-                Err(Failure::Reader(failure)) => return Err((self.error)(failure)),
+                Err(Failure::Reader(error, warnings)) => {
+                    return Ok(Some(Some(ReadFailure { error, warnings })))
+                }
             }
         }
         if !self.cutter.finish_batch() {
             return Ok(None);
         }
-        Ok(Some(self.cutter.batch()))
+        Ok(Some(None))
+    }
+}
+
+impl<R, S, T> NextBatch<T> for BatchReader<S, T>
+where
+    R: Read,
+    S: DerefMut<Target = FastaInputSource<R>>,
+    T: BatchRecord + Send + 'static,
+    T::Skipped: Send + 'static,
+{
+    /// The size in the reader's `CutSettings` is not read. A reader error is the run's error
+    /// (`error`), after the records of its batch read before it.
+    fn next_batch(
+        &mut self,
+        batch_size: usize,
+        warn: &mut dyn FnMut(&[u8]) -> Result<()>,
+        wait: Wait<'_>,
+    ) -> Result<Option<&[T]>> {
+        let error = self.error;
+        match self.read_batch(batch_size, warn, wait)? {
+            None => Ok(None),
+            Some(Some(failure)) => Err(error(failure.error)),
+            Some(None) => Ok(Some(self.cutter.batch())),
+        }
     }
 
     #[cfg(feature = "parallel")]
@@ -397,8 +487,8 @@ where
 
 /// Why `next_record` read no record.
 pub(crate) enum Failure {
-    /// The reader's error.
-    Reader(ReadError),
+    /// The reader's error, with the messages of the read that failed.
+    Reader(ReadError, Vec<u8>),
     /// The error of the writer of the messages.
     Write(anyhow::Error),
 }
@@ -412,7 +502,10 @@ pub(crate) fn next_record<R: Read, T: BatchRecord>(
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> std::result::Result<Option<T>, Failure> {
     let mut written = None;
+    // The messages of this read, for a read that fails (`Failure::Reader`).
+    let mut messages = Vec::new();
     let read = T::read(source, lowercase, &mut |message| {
+        messages.extend_from_slice(message);
         warn(message).map_err(|error| {
             written = Some(error);
             std::io::Error::other("a reader message was not written")
@@ -425,7 +518,7 @@ pub(crate) fn next_record<R: Read, T: BatchRecord>(
             code: ParseErrorCode::Eof,
             ..
         }) => Ok(None),
-        Err(error) => Err(Failure::Reader(error)),
+        Err(error) => Err(Failure::Reader(error, messages)),
     }
 }
 

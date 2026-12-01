@@ -898,9 +898,7 @@ fn search_cli(
     choice: crate::blastinput::app::EarlyFormat,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    use crate::blastinput::fasta_reader::{
-        read_queries, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
-    };
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
     let resolved = args.check_options(outputs.diagnostics)?;
     // The options' handlers have read a value that the early reading left to them (`Deferred`).
     let choice =
@@ -987,17 +985,12 @@ fn search_cli(
     // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs). No NCBI
     // counterpart.
     let t_read_fasta = crate::utils::xtiming::clock();
-    let QueryRecords { records, end } = match &mut query_source {
-        QuerySource::File(source) => read_queries(source),
-        QuerySource::Bytes(source) => read_queries(source),
+    let (records, reading) = match &mut query_source {
+        QuerySource::File(source) => read_query_input(source)?,
+        QuerySource::Bytes(source) => read_query_input(source)?,
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);
-    let reading = match end {
-        QueryEnd::Input => QueryReading::End,
-        QueryEnd::EofError => QueryReading::BlankLines,
-        QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
-    };
     search(
         &args,
         resolved,
@@ -1010,6 +1003,42 @@ fn search_cli(
         database.as_ref(),
         outputs,
     )
+}
+
+/// The query records of `source` (`search_cli`), read through the shared batch reader
+/// (`batch_reader::BatchReader`) as one reader batch, and how their reading ended: the reader's
+/// error with the messages of the read that failed, or an `eEOF` before any record (blank and
+/// comment lines alone: the one batch holds no record), which the batches meet where NCBI reads
+/// them (`query_batch::read_query_batches`).
+fn read_query_input<R: std::io::Read>(
+    source: &mut crate::blastinput::fasta_reader::FastaInputSource<R>,
+) -> Result<(Vec<FastaRecord>, QueryReading)> {
+    use crate::blastinput::batch_reader::{no_wait, BatchReader, CutSettings, ReadFailure};
+    let settings = CutSettings {
+        range: None,
+        keep_whole: true,
+        around: 0,
+        keep_skipped: false,
+        batch_size: usize::MAX,
+        count: None,
+        blank_batch: true,
+    };
+    let mut reader = BatchReader::<_, FastaRecord>::new(
+        source,
+        false,
+        settings,
+        crate::blastinput::fasta_reader::ReadError::into_app_error,
+    );
+    // The messages are kept on the records (`FastaRecord::warnings`).
+    let Some(batch) = reader.next_batch_ended(usize::MAX, &mut |_| Ok(()), &mut no_wait)? else {
+        return Ok((Vec::new(), QueryReading::End));
+    };
+    let reading = match batch.failure {
+        Some(ReadFailure { error, warnings }) => QueryReading::Error { error, warnings },
+        None if batch.records.is_empty() => QueryReading::BlankLines,
+        None => QueryReading::End,
+    };
+    Ok((batch.records, reading))
 }
 
 /// tblastn `-in_pssm` (PSI-TBLASTN): the search of the PSSM's query (the file read with the

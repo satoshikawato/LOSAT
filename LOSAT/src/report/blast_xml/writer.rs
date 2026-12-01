@@ -20,6 +20,7 @@ use super::names::NO_DEFINITION_LINE;
 use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
 use crate::core::subject_pos::SubjectPos;
+use crate::ncbi_exception::program_prefix;
 
 pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
     enc.member(name, tag);
@@ -69,6 +70,10 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>) {
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:620-622
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
+    }
     enc.end_sequence();
     enc.end_member();
 }
@@ -93,7 +98,7 @@ pub(crate) fn replaced_posts(
         .into_iter()
         .map(|post| DocumentPost {
             at: at(&post),
-            text: post.replaced.post(Some(program)),
+            text: post.replaced.post(program_prefix(program)),
         })
         .collect()
 }
@@ -134,7 +139,7 @@ pub fn caught_post<D: StructuredXml + ?Sized>(
             Ok(super::CaughtException(exception)) => {
                 Ok(Some(crate::ncbi_exception::error_post_line(
                     None,
-                    Some(app),
+                    program_prefix(app),
                     &document.caught_message(&exception),
                 )))
             }
@@ -210,7 +215,7 @@ fn iteration_post(at: usize, app: &str, thrown: &XmlThrow) -> DocumentPost {
         .what_after(b"Failed s_BlastXMLAddIteration Q(0/1");
     DocumentPost {
         at,
-        text: crate::ncbi_exception::error_post_line(None, Some(app), &message),
+        text: crate::ncbi_exception::error_post_line(None, program_prefix(app), &message),
     }
 }
 
@@ -888,7 +893,13 @@ pub(crate) fn count_hsp(
         &mut scratch.masked,
         &mut scratch.columns,
     );
-    let (identity, positive) = recount(hsp.qrow, hsp.srow, positives, &mut scratch.midline);
+    let (identity, positive) = recount(
+        hsp.qrow,
+        hsp.srow,
+        positives,
+        hsp.blastn,
+        &mut scratch.midline,
+    );
     let ops = hsp.ops.unwrap_or_default();
     end_gaps_as_spaces(&mut scratch.masked, ops, AlignRow::Query);
     // The subject row is written as it is (`HspCounts::hseq`), copied only where it has end gaps.
@@ -956,7 +967,7 @@ impl HspWrite for Xml5Hsps<'_, '_> {
             run.positives,
             self.masks,
             hsp.query_frame,
-            MaskLetter::Fixed(run.mask_char),
+            MaskLetter::Fixed(if hsp.blastn { b'N' } else { b'X' }),
             scratch,
         );
         let enc = &mut *self.hit;

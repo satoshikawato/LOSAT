@@ -941,7 +941,10 @@ pub(super) fn prefetch_reported_subjects(
                                 )?
                             }
                             None => {
-                                if !prefetch_taxids && prefetch_only {
+                                // With or without `taxdb.bti`: `batch_prefetch` writes the texts
+                                // of the subject's own lookup, never those of a holder that NCBI's
+                                // places give (`ListedTitles::check_prefetched`).
+                                if prefetch_only {
                                     titles.check_prefetched(
                                         database,
                                         batch.searched.start,
@@ -2129,7 +2132,7 @@ pub(super) fn report_values<'a>(
     // Whether that prefetch reads the subjects though the first format reads nothing of them
     // (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields that read nothing
     // of the subject): a subject with parsed Seq-ids that it cannot read as NCBI does is refused
-    // also without `taxdb.bti` (`ListedTitles::check_prefetched`).
+    // with or without `taxdb.bti` (`ListedTitles::check_prefetched`).
     let prefetch_only = batches_prefetch
         && requested_formats
             .first()

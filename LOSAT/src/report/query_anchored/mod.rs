@@ -594,6 +594,13 @@ pub(crate) trait Sequences {
     /// which `aln_vec::AlnMap::seq_string` reverse-complements or translates for a row.
     fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>);
 
+    /// Whether `seq` is a protein sequence: on a minus-strand row NCBI's `CSeqVector` reverses
+    /// protein letters without nucleotide complementing (`seq_vector_ci.cpp`).
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        false
+    }
+
     /// The genetic code of a translated row (`CAlnVec::SetGenCode`, showalign.cpp:2100-2101): the
     /// query's `m_MasterGeneticCode` for row 0 (`master`), the database's `m_SlaveGeneticCode` for
     /// every other row, whatever its sequence (a row of the query other than row 0 too: BLASTX's

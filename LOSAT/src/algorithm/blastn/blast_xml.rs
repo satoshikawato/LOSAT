@@ -256,6 +256,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                             ops: hsp.gap_info.as_deref(),
                             query_first: hsp.q_start as i32 - 1,
                             query_step: 1,
+                            blastn: true,
                             alignment_identities: identities,
                         })?;
                     }

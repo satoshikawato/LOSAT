@@ -236,9 +236,20 @@ impl Volume {
         &self.index
     }
 
-    /// Number of sequences in the volume.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
+    // NCBI gives the volume the OIDs `[start, start + GetNumOIDs())`: none for a negative count
+    // (a stored count of 2^31 or more), whose loops `0..GetNumOIDs()` run zero times and whose
+    // `FindVol` finds no OID (line RG item T8m).
+    /// The number of sequences the volume holds as NCBI reads them: its count
+    /// ([`Volume::ncbi_num_oids`]), 0 when that is negative.
     pub fn num_oids(&self) -> u32 {
-        self.index.num_oids
+        u32::try_from(self.ncbi_num_oids()).unwrap_or(0)
+    }
+
+    /// `CSeqDBVol::GetNumOIDs`: the count of the index file as NCBI's `int`
+    /// ([`IndexFile::ncbi_num_oids`]), negative for a stored count of 2^31 or more.
+    pub fn ncbi_num_oids(&self) -> i32 {
+        self.index.ncbi_num_oids()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
@@ -293,10 +304,10 @@ impl Volume {
     }
 
     fn check_range(&self, first: u32, end: u32) -> Result<(), SeqDbError> {
-        if first >= end || end > self.index.num_oids {
+        if first >= end || end > self.num_oids() {
             return Err(SeqDbError::Range(format!(
                 "sequences {first}..{end} are not a non-empty range of the {} sequences of {}",
-                self.index.num_oids,
+                self.num_oids(),
                 self.base.display()
             )));
         }
@@ -586,8 +597,8 @@ impl Volume {
             self.index.sequence_start(first)?,
             self.index.sequence_start(end)?,
         );
-        // Ascending when the arrays are held (checked at open); read from the file, the two
-        // entries can disagree only if the file changed after the open.
+        // The open does not check that the offsets ascend: a pair that does not is refused here,
+        // where the block is read (`checked_sub`), as the offsets are read from the file.
         let bytes = stop.checked_sub(start).ok_or_else(|| {
             self.index
                 .sequence_changed(first, (end - first) as usize + 1)
@@ -1382,7 +1393,8 @@ impl Volume {
         self.check_range(first, end)?;
         let offsets = self.index.sequence_offsets(first, end)?;
         // The residues end before the sentinel byte at the start of the next sequence's offset;
-        // read from the file, the entries can break that only if the file changed after the open.
+        // the open does not check the order of the offsets, so a pair that breaks it (or leaves
+        // no room for the sentinel) is refused here, where the lengths are read.
         offsets
             .windows(2)
             .map(|pair| {

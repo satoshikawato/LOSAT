@@ -250,6 +250,21 @@ class OsText(Sites):
             "}\n",
             {"display": 2}, "os-text")
 
+    def test_negated_chain_with_spaces_is_not_debug(self) -> None:
+        self.code(
+            "fn f(p: &Path) {\n"
+            "    if ! args . opts ( ) . verbose { eprintln!(\"{}\", p.display()); }\n"
+            "    if !args.opts().verbose { eprintln!(\"{}\", p.display()); }\n"
+            "}\n",
+            {"display": 2}, "os-text")
+
+    def test_long_spaced_chain_before_debug_name_is_linear(self) -> None:
+        # `!a .a .a ... || verbose`: the chain never reaches the name, so `verbose` is a debug
+        # guard. An ambiguous NEGATED_RE (two `\s*` around the optional call) backtracks 2^n here.
+        chain = "!a" + " .a" * 60
+        self.assertTrue(ratchet.names_debug(f"{chain} || verbose "))
+        self.assertFalse(ratchet.names_debug(f"{chain} .verbose "))
+
     def test_tagged_debug_macros(self) -> None:
         self.code(
             "fn f(p: &Path) {\n"

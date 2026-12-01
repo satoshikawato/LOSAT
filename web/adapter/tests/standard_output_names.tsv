@@ -15,6 +15,7 @@
 /var/run/../dev/stdout	stdout
 /bin/../../dev/stdout	stdout
 /proc/self/fd/../fd/1	stdout
+/proc/net/../fd/1	stdout
 m.asnb	other
 ./m.asnb	other
 /tmp/m.asnb	other
@@ -26,3 +27,13 @@ m.asnb	other
 /bin/../dev/stdout	other
 dev/stdout	other
 /dev/stdout/	other
+/proc/mounts/../fd/1	other
+/proc/self/status/../fd/1	other
+/proc/2/../self/fd/1	other
+/x/../dev/stdout	other
+/etc/passwd/../../dev/stdout	stdout
+/etc/ssl/private/../../../dev/stdout	other
+/dev/null/../stdout	other
+/root/../dev/stdout	other
+/tmp/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../../dev/stdout	other
+/sys/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../../dev/stdout	other

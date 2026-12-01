@@ -5010,26 +5010,29 @@ fn each_batch_keeps_one_prefetch_answer() {
 }
 
 #[test]
-fn a_report_notes_its_batchs_answers_from_the_walk() {
-    // Review M1-r7 of RG-D pf-batch: the record keeps no `Loaded` answer, so a report of the
-    // walk takes its batch's answers, `Loaded` too, from that batch's prefetch: another sequence
-    // writes its holder, and a later load of the subject itself clears it.
+fn a_report_takes_no_answer_as_its_batchs_own_load() {
+    // Review M1-r7 of RG-D pf-batch: the record keeps no `Loaded` answer, so a report of the walk
+    // takes no answer for a subject that its batch's prefetch read as the subject itself: another
+    // sequence writes its holder, a later batch's load of the subject itself clears it, and a
+    // report of no subject that the prefetch read changes nothing.
     let mut loads = HitLoads::default();
-    let keys = ReportKeys::Entries(vec![Some(0)]);
     let loaded = std::collections::HashSet::new();
+    let holder = Some((DbSequence::of_unrestricted(1), 0));
     let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
-    let batch = |load: HitLoad| std::collections::HashMap::from([(0, load)]);
-    loads.note_batch_answers((&batch(HitLoad::Shown(shown)), &keys), &loaded);
-    assert_eq!(
-        loads.written.get(&0),
-        Some(&Some((DbSequence::of_unrestricted(1), 0)))
-    );
-    loads.note_batch_answers((&batch(HitLoad::Loaded), &keys), &loaded);
+    loads.note_prefetched(Some(1), 0, HitLoad::Shown(shown));
+    loads.note_batch_answers((Some(1), [0]), &loaded);
+    assert_eq!(loads.written.get(&0), Some(&holder));
+    loads.note_prefetched(Some(2), 0, HitLoad::Loaded);
+    loads.note_batch_answers((Some(2), std::iter::empty()), &loaded);
+    assert_eq!(loads.written.get(&0), Some(&holder));
+    loads.note_batch_answers((Some(2), [0]), &loaded);
     assert_eq!(loads.written.get(&0), Some(&None));
-    // A subject that the batch's prefetch did not read keeps what it had.
-    loads.note_batch_answers((&std::collections::HashMap::new(), &keys), &loaded);
-    assert_eq!(loads.written.get(&0), Some(&None));
-    assert!(loads.prefetched_batches(0).is_empty());
+    let batches: Vec<Option<usize>> = loads
+        .prefetched_batches(0)
+        .iter()
+        .map(|answer| answer.batch())
+        .collect();
+    assert_eq!(batches, [Some(1)]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360

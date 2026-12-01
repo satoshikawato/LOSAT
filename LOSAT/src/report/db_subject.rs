@@ -7332,13 +7332,14 @@ impl PrefetchAnswer {
 /// writer is `HitLoads::note_prefetched` (RG-D pf-batch D1). No answer reads as `Loaded` or as no
 /// prefetch, which every reader after the walk takes alike: each acts on `Shown` alone or takes
 /// no answer as `Loaded` (BLASTP's `prefetched_ranks` and `check_prefetched`, the reads after a
-/// report of `HitLoads::unordered`, `common::database::PrefetchLookups::each_shown`); the walk's
-/// reports take their batch's answers from its prefetch (`HitLoads::note_batch_answers`). A
-/// subject with one such answer has it in `one`, in a slot of 24 bytes (the keys, ordinal ids or
-/// their ranks among a call's subjects, are `u32`s); one with such answers of K batches has them
-/// in `several` instead, in a vector by batch number (the walk notes its batches in that order;
-/// a note of an earlier batch is put in its place too), read by batch in O(log K) (reviews of
-/// RG-D pf-batch, M1 and M2: K answers of 20 bytes; M1-r7: a loaded subject costs nothing).
+/// report of `HitLoads::unordered`, `common::database::PrefetchLookups::each_shown`), as do the
+/// walk's reports for the subjects that their batch's prefetch read
+/// (`HitLoads::note_batch_answers`). A subject with one such answer has it in `one`, in a slot of
+/// 24 bytes (the keys, ordinal ids or their ranks among a call's subjects, are `u32`s); one with
+/// such answers of K batches has them in `several` instead, in a vector by batch number (the walk
+/// notes its batches in that order; a note of an earlier batch is put in its place too), read by
+/// batch in O(log K) (reviews of RG-D pf-batch, M1 and M2: K answers of 20 bytes; M1-r7: a loaded
+/// subject costs nothing).
 ///
 /// Its size: one answer for each parsed subject of each batch's prefetch set (the subjects of its
 /// reports, its further ones, `CallReads::prefetched`, and those of the stopping batch,
@@ -7725,10 +7726,8 @@ impl HitLoads {
         // The reports given, of which the run reaches those before the first that comes after
         // its end (`reached`).
         let mut given = 0;
-        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report,
-        // with its answers, which its reports find in the scope's cache (`note_batch_answers`;
-        // the record keeps those that are not `Loaded`), until the next batch's prefetch.
-        let mut prefetched: Option<(usize, std::collections::HashMap<usize, HitLoad>)> = None;
+        // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report.
+        let mut prefetched = None;
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
@@ -7754,12 +7753,8 @@ impl HitLoads {
                 // ended before.
                 if ended.get() {
                     passed.extend(keys.keys());
-                } else if prefetched
-                    .as_ref()
-                    .is_none_or(|&(first, _)| !same_batch(&reports, first, report))
-                {
-                    // The batch before's answers go before this batch's prefetch.
-                    drop(prefetched.take());
+                } else if prefetched.is_none_or(|first| !same_batch(&reports, first, report)) {
+                    prefetched = Some(report);
                     let (shown_keys, further) = batch_prefetch_set(&reports, report, call);
                     let subjects: Vec<(usize, &ParsedSubject)> = shown_keys
                         .iter()
@@ -7816,11 +7811,12 @@ impl HitLoads {
                             true,
                         );
                     }
-                    prefetched = Some((report, answers));
                 }
                 if !ended.get() {
-                    if let Some((_, answers)) = &prefetched {
-                        loads.note_batch_answers((answers, keys), &loaded);
+                    if let Some(first) = prefetched {
+                        // The batch's prefetch read each subject with parsed Seq-ids.
+                        let subjects = keys.keys().into_iter().filter(|&key| parsed(key).is_some());
+                        loads.note_batch_answers((reports[first].0.batch, subjects), &loaded);
                     }
                     loaded.extend(keys.keys());
                 }
@@ -7935,8 +7931,6 @@ impl HitLoads {
             loads.load_after(last, call, (ended, &mut *walk), &parsed);
             loads.keep_held(last, walk);
         }
-        // The last batch's answers go before the stopping batch's prefetch.
-        drop(prefetched);
         if ended.get() {
             loads.reached.get_or_insert(given);
         } else if let Some((batch, keys)) = &call.stop {
@@ -7976,21 +7970,21 @@ impl HitLoads {
         loads
     }
 
-    /// The answers `answers` of the prefetch of a report's batch ([`ScopeWalk::bulk`], by key,
-    /// `Loaded` included: the walk's, not the record's, which keeps no `Loaded` answer) that the
-    /// report finds in the scope's cache for its subjects `keys`, after the loads `loaded` of the
-    /// reports before: each another sequence (`note_shown`), or anything else (`note_own`: the
-    /// subject itself, a throw); none for a subject that the prefetch did not read.
+    /// The answers of the prefetch of the batch `batch` ([`ScopeWalk::bulk`], named by its first
+    /// report's number; [`HitLoads::prefetched`]) that a report of that batch finds in the scope's
+    /// cache for its subjects `read` that the prefetch read (it answers each), after the loads
+    /// `loaded` of the reports before: each another sequence (`note_shown`), or anything else
+    /// (`note_own`: a throw, or no answer, the subject itself, which the record keeps as no
+    /// answer).
     fn note_batch_answers(
         &mut self,
-        (answers, keys): (&std::collections::HashMap<usize, HitLoad>, &ReportKeys),
+        (batch, read): (Option<usize>, impl IntoIterator<Item = usize>),
         loaded: &std::collections::HashSet<usize>,
     ) {
-        for key in keys.keys() {
-            match answers.get(&key) {
-                Some(&HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
-                Some(_) => self.note_own(key),
-                None => {}
+        for key in read {
+            match self.prefetched(batch, key) {
+                Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
+                _ => self.note_own(key),
             }
         }
     }

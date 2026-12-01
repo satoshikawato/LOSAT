@@ -3462,11 +3462,24 @@ impl<'a> ShownQueries<'a> {
         args: &'a ResolvedBlastpArgs,
         phi: Option<&'a phi_hooks::PhiCall>,
     ) -> Self {
+        Self::of_shown(
+            records,
+            args,
+            phi.map_or(&[][..], |phi| &phi.shown_gaps[..]),
+        )
+    }
+
+    /// The queries `records` of the run `args` whose PHI-BLAST call shows the letters `phi_shown`
+    /// (`phi_hooks::PhiCall::shown_gaps`; empty without a pattern).
+    fn of_shown(
+        records: &'a [FastaRecord],
+        args: &'a ResolvedBlastpArgs,
+        phi_shown: &'a [Option<Box<[u8]>>],
+    ) -> Self {
         let bioseq = args
             .psi_search
             .as_deref()
             .and_then(|psi| psi.bioseq_letters.as_deref());
-        let phi_shown = phi.map_or(&[][..], |phi| &phi.shown_gaps[..]);
         Self {
             records,
             bioseq,
@@ -11667,17 +11680,13 @@ fn prefetch_call<'a>(
     // (`psi_round::report_contexts`).
     let report_contexts = psi_round::report_contexts(&args, &contexts, query_records);
     let no_holders = report_prep::HeldLetters::default();
-    let row_inputs = RowBuildInputs {
-        held: &no_holders,
-        ranges,
-        report_contexts: &report_contexts,
-        subjects,
-        matrix: args.shown_matrix(),
-        is_phi: phi_call.is_some(),
-        shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
+    let row_inputs = RowBuildInputs::of(
+        &no_holders,
+        (ranges, &report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
-    };
+    );
     let rows_of =
         |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1585
@@ -11844,20 +11853,24 @@ fn prefetch_call<'a>(
         database::ListedTitles::show_holders(parsed, &prefetched.shown_records);
     }
     // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
-    // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount);
-    // the rows made before (`pairwise_hits`) again where they show such a subject.
+    // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount),
+    // in the call's lists and PHI-BLAST's occurrence lists; the rows made before
+    // (`pairwise_hits`) again where they show such a subject.
     let held = report_prep::HeldLetters::recounted(
         &prefetched.shown_records,
         &ranges.query_input.placements,
         database,
         (&mut hit_lists, &mut engine_counts),
-        (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),
-        (args.app.name(), row_inputs.is_phi),
+        phi_call.as_mut(),
+        (query_records, &args, shown_subjects),
     )?;
-    let row_inputs = RowBuildInputs {
-        held: &held,
-        ..row_inputs
-    };
+    let row_inputs = RowBuildInputs::of(
+        &held,
+        (ranges, &report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
+        shown_subjects,
+        x_rows_pool,
+    );
     let pairwise_hits = match pairwise_hits {
         Some(_) if !held.is_empty() => Some(std::sync::Arc::new(row_inputs.rows(
             &hit_lists,
@@ -12086,17 +12099,14 @@ fn report_call(
     let filtered_empty = database.is_some_and(|database| database.filtered_empty());
     let no_alignment_set = no_alignment_sets(&query_batch_skipped, rps_multi_volume);
     let format_plans: &[BlastpReport] = &requested_formats;
-    let row_inputs = RowBuildInputs {
-        held: &held,
-        ranges,
-        report_contexts,
-        subjects,
-        matrix: args.shown_matrix(),
-        is_phi: phi_call.is_some(),
-        shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
+    let row_inputs = RowBuildInputs::of(
+        &held,
+        (ranges, report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
-    };
+    );
+    // PHI-BLAST's occurrence lists, with the call's engine counts (`EngineCounts::of_call`).
     let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
         row_inputs.build(lists, first, &engine_counts)
     };
@@ -12667,7 +12677,7 @@ fn shift_and_split_hit_lists(
         if is_subject_input {
             phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
-        for occ_lists in phi.occurrence_lists_mut() {
+        for occ_lists in phi.occurrences_mut().0 {
             shift(occ_lists);
         }
     }
@@ -12692,7 +12702,40 @@ struct RowBuildInputs<'a> {
     x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
 }
 
-impl RowBuildInputs<'_> {
+impl<'a> RowBuildInputs<'a> {
+    /// The inputs of the rows with the holders' letters `held` (none before the reports' checks),
+    /// the call's ranges, report contexts and subjects' letters, the queries `query_records` of the
+    /// run `args` and of its PHI-BLAST call `phi` (`ShownQueries::of`), and the rows' matrix
+    /// (`ResolvedBlastpArgs::shown_matrix`): each phase's (`prefetch_call` before and after the
+    /// holders' recount, `report_call`).
+    fn of(
+        held: &'a report_prep::HeldLetters,
+        (ranges, report_contexts, subjects): (
+            &'a BlastpRanges<'a>,
+            &'a [QueryContext],
+            &'a [EncodedProtein],
+        ),
+        (query_records, args, phi): (
+            &'a [FastaRecord],
+            &'a ResolvedBlastpArgs,
+            Option<&'a phi_hooks::PhiCall>,
+        ),
+        shown_subjects: ShownSubjects<'a>,
+        x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
+    ) -> Self {
+        Self {
+            held,
+            ranges,
+            report_contexts,
+            subjects,
+            matrix: args.shown_matrix(),
+            is_phi: phi.is_some(),
+            shown_queries: ShownQueries::of(query_records, args, phi),
+            shown_subjects,
+            x_rows_pool,
+        }
+    }
+
     /// The rows of the queries `window` of `hit_lists` (`build`), the window cut to the lists.
     fn rows(
         &self,

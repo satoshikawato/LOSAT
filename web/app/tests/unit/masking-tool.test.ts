@@ -26,6 +26,12 @@ import {
   isStandardOutputName,
   maskDataName,
   maskOutfmtDefault,
+  PROCFS_LINKS,
+  PROCFS_ENTRIES,
+  ROOT_DIRECTORIES,
+  LOST_DEVICES,
+  CLOSED_DIRECTORIES,
+  LENGTH_LIMITED_MOUNTS,
   runFileName,
   toolFileOptionLabel,
 } from '../../src/domain/tool-argv';
@@ -281,8 +287,45 @@ describe('the standard output names (review of WW4c, F5)', () => {
   it("are the engine's: the names of web/adapter/tests/standard_output_names.tsv, which the engine's test reads too", () => {
     const list = readFileSync(new URL('../../../adapter/tests/standard_output_names.tsv', import.meta.url), 'utf8');
     const rows = list.split('\n').filter((line) => line !== '' && !line.startsWith('#')).map((line) => line.split('\t'));
-    expect(rows).toHaveLength(24);
+    expect(rows).toHaveLength(35);
     for (const [name, kind] of rows) expect(isStandardOutputName(name!), name).toBe(kind === 'stdout');
+  });
+
+  it("follow the engine's procfs links: the `l` rows of LOSAT/src/report/procfs_fixed.txt (line WQA D34 review r3, M-c)", () => {
+    const table = readFileSync(new URL('../../../../LOSAT/src/report/procfs_fixed.txt', import.meta.url), 'utf8');
+    const links = table
+      .split('\n')
+      .filter((row) => row.startsWith('l '))
+      .map((row): [string, string] => {
+        const [, key, target] = row.split(' ');
+        const link = `/proc/${key!}`;
+        return [link, target!.startsWith('/') ? target! : `${link.slice(0, link.lastIndexOf('/'))}/${target!}`];
+      });
+    expect(links.length).toBeGreaterThan(0);
+    expect(new Map(links)).toEqual(PROCFS_LINKS);
+  });
+
+  it("walk the engine's model of LOSAT Web's Linux: its lists of run_files.rs and the rows of procfs_fixed.txt (line WQA DECISIONS 81)", () => {
+    const table = readFileSync(new URL('../../../../LOSAT/src/report/procfs_fixed.txt', import.meta.url), 'utf8').split('\n');
+    const source = readFileSync(new URL('../../../../LOSAT/src/report/run_files.rs', import.meta.url), 'utf8');
+    const list = (name: string): string[] => {
+      const body = new RegExp(`const ${name}: \\[&\\[u8\\]; (\\d+)\\] = \\[([^\\]]*)\\];`).exec(source);
+      expect(body, name).not.toBeNull();
+      const entries = [...body![2]!.matchAll(/b"([^"]*)"/g)].map((entry) => entry[1]!);
+      expect(entries, name).toHaveLength(Number(body![1]));
+      return entries;
+    };
+    expect(ROOT_DIRECTORIES).toEqual(list('ROOT_DIRECTORIES'));
+    expect(LOST_DEVICES).toEqual(list('LOST_DEVICES'));
+    expect(CLOSED_DIRECTORIES).toEqual(list('CLOSED_DIRECTORIES'));
+    const rows = table.filter((row) => /^[dmnwo] /.test(row)).map((row): [string, string] => [row.split(' ')[1]!, row[0]!]);
+    expect(rows.length).toBeGreaterThan(100);
+    expect(PROCFS_ENTRIES).toEqual(new Map(rows));
+    const mounts = [
+      ...table.filter((row) => row.startsWith('m ')).map((row) => `/proc/${row.split(' ')[1]!}`),
+      ...table.filter((row) => row.startsWith('s ')).map((row) => row.split(' ')[1]!),
+    ];
+    expect(LENGTH_LIMITED_MOUNTS).toEqual(mounts);
   });
 });
 

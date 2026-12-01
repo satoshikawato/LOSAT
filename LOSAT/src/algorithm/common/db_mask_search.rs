@@ -344,10 +344,7 @@ pub(crate) fn subject_id_keys(
         Some(parsed) => {
             let alignment = ordered_key(parsed.alignment_id());
             let first = parsed
-                .deflines()
-                .iter()
-                .flat_map(|defline| defline.ids.iter())
-                .next()
+                .first_seq_id()
                 .map_or_else(|| alignment.clone(), ordered_key);
             (first, alignment)
         }

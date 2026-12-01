@@ -1,0 +1,61 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: dust_gbgi.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           1 sequences; 830 total letters
+
+
+
+Query= q1 query
+
+Length=170
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB123456.1 subj                                                       185     2e-51
+
+
+>AB123456.1 subj
+Length=830
+
+ Score = 185 bits (100),  Expect = 2e-51
+ Identities = 100/100 (100%), Gaps = 0/100 (0%)
+ Strand=Plus/Plus
+
+Query  31   TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  90
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
+
+Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG  130
+            ||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG  100
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 131200
+
+
+  Database: dust_gbgi.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 1, 2026  12:40 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -1,0 +1,88 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: lc_embgi.fa
+Masked using: 'repeat', options: 'repeatmasker,default'
+           1 sequences; 830 total letters
+
+
+
+<b>Query=</b> q1 query
+
+Length=390
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for CAA12345.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/CAA12345.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >CAA12345.1 </a>subj                                                       <a href=#5555>665</a>     0.0  
+
+
+><a title="Show report for CAA12345.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/CAA12345.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >CAA12345.1</a><a name=5555></a> subj
+Length=830
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Minus
+
+Query  1    GTTAACGGTGTTGTCGTTAGACCTTGCGAGTCAGCCCCGGGCACAAAAATGAGAGACGTC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  360  GTTAACGGTGTTGTCGTTAGACCTTGCGAGTCAGCCCCGGGCACAAAAATGAGAGACGTC  301
+
+Query  61   GTACCCCGGTTTAGCGCAGGCCATGCCTGCTGAAGGAGTGTAAGGAAGGTTGACAGGATA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  300  GTACCCCGGTTTAGCGCAGGCCATGCCTGCTGAAGGAGTGTAAGGAAGGTTGACAGGATA  241
+
+Query  121  TAAGTGCGCAGTATTCAAATTGACTCTTTTAAATAAAATTAGAATGCCCACCGCAGGGCC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  240  TAAGTGCGCAGTATTCAAATTGACTCTTTTAAATAAAATTAGAATGCCCACCGCAGGGCC  181
+
+Query  181  TCCTAACTTCGGCGAGGATC<font color="#000000">tttttttttttttttttttttttttttttttttttttttt</font>  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  180  TCCTAACTTCGGCGAGGATCTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT  121
+
+Query  241  <font color="#000000">tttttttttttttttttttt</font>CTTGAGATTATCCCCTTCGGACACTGCACCACAGGGTCTA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  120  TTTTTTTTTTTTTTTTTTTTCTTGAGATTATCCCCTTCGGACACTGCACCACAGGGTCTA  61
+
+Query  301  TGGGACTAAAACACGACCTCTAACAAGTAATCGGTAGATCTTGGCCTAGTTTGAATCAAA  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  60   TGGGACTAAAACACGACCTCTAACAAGTAATCGGTAGATCTTGGCCTAGTTTGAATCAAA  1
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 310401
+
+
+  Database: lc_embgi.fa
+  Masked using: 'repeat', options: 'repeatmasker,default'
+    Posted date:  Dec 1, 2026  12:40 PM
+  Number of letters in database: 830
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

@@ -91,6 +91,11 @@ pub struct ParsedSubject {
     query_scope_keys: std::sync::OnceLock<QueryScopeKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
+    /// The first Seq-id of the database sequence whose own header this is not: a record that
+    /// NCBI's places give for another sequence's Seq-align id (`shown_by`) is the holder's
+    /// Bioseq, but the masks of the sequence are kept under the first Seq-id of its own header
+    /// (`first_seq_id`, `owned_by`); `None` for a sequence's own record.
+    own_first: Option<ParsedSeqId>,
 }
 
 /// The keys by which NCBI's scope finds a query for the Seq-align id of a reported database
@@ -4119,6 +4124,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             query_scope_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            own_first: None,
         })
     }
 
@@ -4160,6 +4166,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             query_scope_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            own_first: holder.own_first.clone(),
         })
     }
 
@@ -4239,6 +4246,7 @@ impl ParsedSubject {
             saccver: std::sync::OnceLock::new(),
             query_scope_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
+            own_first: None,
         }
     }
 
@@ -5281,6 +5289,28 @@ impl ParsedSubject {
     /// Seq-ids as `x_FillSeqid` reads them, with `-show_gis` (`report::query_anchored::fill_seqid`).
     pub(crate) fn anchored_label(&self, out: &mut Vec<u8>) {
         crate::report::query_anchored::fill_seqid(&self.target().ids, self.show_gis, out);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
+    /// The first Seq-id of the database sequence's own header (`CSeqDB::GetSeqIDs` of its OID,
+    /// its first), under which NCBI keeps its subject masks: that of this record's definition
+    /// lines, or, for a holder's Bioseq written for another sequence ([`ParsedSubject::shown_by`]),
+    /// that sequence's own.
+    pub fn first_seq_id(&self) -> Option<&ParsedSeqId> {
+        self.own_first.as_ref().or_else(|| {
+            self.set
+                .deflines
+                .iter()
+                .flat_map(|defline| defline.ids.iter())
+                .next()
+        })
+    }
+
+    /// This record, a holder's Bioseq, written for the sequence `own`: its masks stay under
+    /// `own`'s first Seq-id ([`ParsedSubject::first_seq_id`]).
+    pub fn owned_by(mut self, own: &ParsedSubject) -> Self {
+        self.own_first = own.first_seq_id().cloned();
+        self
     }
 
     /// The definition lines.

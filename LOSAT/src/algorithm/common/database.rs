@@ -5072,7 +5072,8 @@ impl<'d> ShownHolders<'d> {
             line,
             subject.alignment_id(),
         )
-        .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
+        .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?
+        .owned_by(subject);
         if self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",

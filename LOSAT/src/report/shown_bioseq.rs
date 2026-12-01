@@ -48,6 +48,16 @@ impl ShownBioseq {
         })
     }
 
+    /// This Bioseq written for the database sequence `own`, whose masks stay under the first
+    /// Seq-id of its own header ([`ParsedSubject::owned_by`]).
+    pub fn owned_by(self, own: &ParsedSubject) -> Self {
+        let record = Arc::unwrap_or_clone(self.record).owned_by(own);
+        Self {
+            record: Arc::new(record),
+            holder: self.holder,
+        }
+    }
+
     /// This Bioseq whose description line (outfmt 0 to 4) writes the title of the holder's line
     /// `line` ([`ParsedSubject::described_by`]). `Err` as that function's.
     pub fn described_by(self, line: usize) -> Result<Self, String> {

@@ -43,6 +43,20 @@ impl ReportWrite for RoundWriter<'_> {
     fn ncbi_flush(&mut self) -> io::Result<()> {
         self.0.ncbi_flush()
     }
+
+    fn ncbi_put(&mut self, byte: u8) -> io::Result<()> {
+        self.0.ncbi_put(byte)
+    }
+
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, crate::report::ostream::Cut)],
+        to: usize,
+    ) -> io::Result<()> {
+        self.0.insert_cut_run(report, from, cuts, to)
+    }
 }
 
 impl Write for RoundWriter<'_> {

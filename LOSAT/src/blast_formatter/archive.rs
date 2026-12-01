@@ -1013,6 +1013,10 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         Ok(self.output.writer().ncbi_flush()?)
     }
 
+    fn put(&mut self, byte: u8) -> anyhow::Result<()> {
+        Ok(self.output.writer().ncbi_put(byte)?)
+    }
+
     fn site(&mut self, site: Site) -> anyhow::Result<()> {
         Ok(self.output.writer().site(site)?)
     }

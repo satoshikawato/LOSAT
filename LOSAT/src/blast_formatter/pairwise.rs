@@ -2155,6 +2155,11 @@ impl ReportWrite for StreamOut<'_, '_> {
         self.0.keep(result)
     }
 
+    fn ncbi_put(&mut self, byte: u8) -> io::Result<()> {
+        let result = self.0.sink.borrow_mut().put(byte);
+        self.0.keep(result)
+    }
+
     fn badbit(&mut self) -> io::Result<()> {
         let result = self.0.sink.borrow_mut().badbit();
         self.0.keep(result)

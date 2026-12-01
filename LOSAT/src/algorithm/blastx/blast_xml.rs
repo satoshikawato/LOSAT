@@ -506,6 +506,13 @@ impl crate::report::ostream::ReportWrite for HeldTarget<'_> {
         self.report.map_or(Ok(()), |report| report.ncbi_flush())
     }
 
+    fn ncbi_put(&mut self, byte: u8) -> std::io::Result<()> {
+        match self.report {
+            Some(report) => report.put(byte),
+            None => self.inner.write_all(&[byte]),
+        }
+    }
+
     fn resolve_object(
         &mut self,
         pieces: &[crate::report::serial::encoder::BufferPiece],
@@ -703,6 +710,27 @@ impl crate::report::ostream::ReportWrite for HeldOutput {
 
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         self.declare(crate::report::ostream::Cut::Flush)
+    }
+
+    /// A `put`: held with its cut, or made at once.
+    fn ncbi_put(&mut self, byte: u8) -> std::io::Result<()> {
+        let mut state = self.0.borrow_mut();
+        if state.discarded {
+            return Ok(());
+        }
+        if state.holding {
+            state.held.push(byte);
+            let at = state.held.len();
+            let texts = state.stderr.as_ref().map_or(0, |(_, texts)| texts.len());
+            state
+                .events
+                .push((at, texts, crate::report::ostream::Cut::Put));
+            return Ok(());
+        }
+        match &state.report {
+            Some(report) => report.put(byte),
+            None => state.inner.write_all(&[byte]),
+        }
     }
 }
 

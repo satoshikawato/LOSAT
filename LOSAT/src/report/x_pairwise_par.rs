@@ -1224,7 +1224,8 @@ fn format_piece<S: QuerySections>(
     piece: Piece,
     marks: bool,
 ) -> Formatted {
-    let mut buffer = crate::report::ostream::CutBuffer::default();
+    // Each write is one of NCBI's insertions, as `ReportChunks` takes the serial writer's.
+    let mut buffer = crate::report::ostream::CutBuffer::of_writes(0);
     let mut places: Vec<(usize, ReportPlace)> = Vec::new();
     let mut mark = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
         if marks {

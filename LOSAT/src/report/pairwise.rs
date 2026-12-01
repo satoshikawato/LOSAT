@@ -2155,7 +2155,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     // (`row_letters::QueryCase`), and a row's end gaps are spaces (`query_span`, `subject_span`).
     let compared = query_case.compared_letters();
     let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
-    let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
+    let write_middle = |writer: &mut Vec<u8>, columns: std::ops::Range<usize>| {
         if has_end_gaps {
             return write_middle_end_gaps(
                 writer,
@@ -2257,6 +2257,7 @@ thread_local! {
         super::serial::seqalign::Segments,
         super::query_anchored::HspAlnVec,
         Vec<u8>,
+        Vec<u8>,
     )> = std::cell::RefCell::default();
 }
 
@@ -2290,7 +2291,7 @@ const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
 #[allow(clippy::too_many_arguments)]
 fn write_hsp_rows<W: Write, D: RowDecoration>(
-    writer: &mut W,
+    out: &mut W,
     segments_of: impl FnOnce(
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -2299,11 +2300,11 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
     letters: [&[u8]; 2],
     masks: Option<&super::query_anchored::HspMasks>,
     width: usize,
-    mut write_middle: impl FnMut(&mut W, std::ops::Range<usize>) -> io::Result<()>,
+    mut write_middle: impl FnMut(&mut Vec<u8>, std::ops::Range<usize>) -> io::Result<()>,
     decoration: &D,
 ) -> io::Result<()> {
     let columns = letters[0].len();
-    HSP_ROWS.with_borrow_mut(|(segments, rows, buffer)| {
+    HSP_ROWS.with_borrow_mut(|(segments, rows, buffer, block)| {
         let strands = segments_of(segments);
         let widths = if strands.no_widths { [1, 1] } else { widths };
         rows.set(
@@ -2332,7 +2333,12 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
             }
         };
         let mut prev_stop = [0i32; 2];
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1465,1551-1553
+        // Each line's rows and blank line are one string (`x_DisplayRowDataSet`'s
+        // `CNcbiOstrstream`), inserted once (`out << rowdata`).
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
+            block.clear();
+            let writer = &mut *block;
             let line = aln_start..(aln_start + line_length).min(aln_len);
             let cur_range = (aln_start as i64, line.end as i64 - 1);
             for (row, label) in labels.into_iter().enumerate() {
@@ -2343,7 +2349,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                     feature.filter(|&(from, to)| from < line.end && line.start <= to)
                 {
                     if row == 0 {
-                        write_feature_row::<W, D>(
+                        write_feature_row::<_, D>(
                             writer,
                             label.len() + 2 + width + 2,
                             line.clone(),
@@ -2379,7 +2385,8 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 }
                 prev_stop[row] = end;
             }
-            writer.write_all(b"\n")?;
+            writer.push(b'\n');
+            out.write_all(block)?;
         }
         Ok(())
     })

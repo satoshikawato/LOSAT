@@ -653,18 +653,21 @@ enum Open {
 
 /// The rows of a Seq-align that the positions being read (`Storage::Position`,
 /// `Storage::UnsignedPosition`) belong to, where the Seq-align is one of a BLAST archive's results
-/// (`TypedReader::position_rows`): which of them are a subject's (`subject`), read to 2^63 - 1
-/// (a subject of 2^31 letters or more, which LOSAT's search programs write at its true positions:
-/// Owner 2026-11-30 Q-LS-OUT=A); every other position is read as NCBI's storage.
+/// of two rows, a query's (row 0) and a subject's (row 1) (`TypedReader::position_rows`): which
+/// of them are the subject's (`subject`), read to 2^63 - 1 (a subject of 2^31 letters or more,
+/// which LOSAT's search programs write at its true positions: Owner 2026-11-30 Q-LS-OUT=A); every
+/// other position, and every position of a Seq-align of another dimension, is read as NCBI's
+/// storage.
 #[derive(Clone, Copy)]
 enum PositionRows {
-    /// No Seq-align's rows of the results (a query's location or mask, or anything else).
+    /// No subject row of a two-row Seq-align of the results (a query's location or mask, a
+    /// Seq-align of another dimension, or anything else).
     Other,
-    /// A Dense-seg's starts of `dim` rows (`dim` DEFAULT 2): the start `i` is row `i % dim`'s.
-    DenseSeg(usize),
-    /// A Dense-diag's starts: the start `i` is row `i`'s.
+    /// A Dense-seg's starts, `dim` 2: the start `i` is row `i % 2`'s.
+    DenseSeg,
+    /// A Dense-diag's starts, `dim` 2: the start `i` is row `i`'s.
     DenseDiag,
-    /// The `from` and `to` of a Std-seg's Seq-interval in a row past the first.
+    /// The `from` and `to` of the Seq-interval of a Std-seg's second location (row 1), `dim` 2.
     SubjectInterval,
 }
 
@@ -686,6 +689,21 @@ impl Open {
         held.is_some_and(|held| held.is_choice(variant))
     }
 
+    /// Whether this is a SEQUENCE of two rows (a Seq-align's segments): its member `dim`, read
+    /// before its rows (DEFAULT 2), is absent or 2.
+    fn two_rows(&self, dim: super::M) -> bool {
+        let Open::Sequence { values, .. } = self else {
+            return false;
+        };
+        match values
+            .iter()
+            .find(|(at, _)| usize::from(*at) == dim.index())
+        {
+            None => true,
+            Some((_, value)) => matches!(value, Value::Int(2)),
+        }
+    }
+
     /// The place of the element that `held`, a list, is reading (the elements before it are
     /// kept: a BLAST archive's are), or `None` for anything else.
     fn element(held: Option<&Open>) -> Option<usize> {
@@ -697,14 +715,14 @@ impl Open {
 }
 
 impl PositionRows {
-    /// Whether the position `index` (of a list of starts; 0 for a Seq-interval's) is a subject
-    /// row's: every row but the first, the query's.
+    /// Whether the position `index` (of a list of starts; 0 for a Seq-interval's) is the subject
+    /// row's: row 1 of the two.
     #[inline(always)]
     fn subject(self, index: usize) -> bool {
         match self {
             PositionRows::Other => false,
-            PositionRows::DenseSeg(dim) => !index.is_multiple_of(dim),
-            PositionRows::DenseDiag => index != 0,
+            PositionRows::DenseSeg => index % 2 == 1,
+            PositionRows::DenseDiag => index == 1,
             PositionRows::SubjectInterval => true,
         }
     }
@@ -1733,11 +1751,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
 
     /// The rows of a Seq-align of a BLAST archive's results (`Blast4-archive.results.alignments`,
     /// or the Seq-aligns of a `disc` there at any depth) that the positions about to be read
-    /// belong to, by the values being read (`open`, innermost first): a Dense-seg's starts (of the
-    /// `dim` read before them, DEFAULT 2; one below 1 is no rows), a Dense-diag's starts, or the
-    /// `from` or `to` of the Seq-interval of a Std-seg's location past the first. Any other
-    /// position (the request's queries, subjects and masks, the results' masks, a Seq-align
-    /// anywhere else) is `PositionRows::Other`, read as NCBI's storage.
+    /// belong to, by the values being read (`open`, innermost first): the starts of a Dense-seg or
+    /// a Dense-diag, or the `from` or `to` of the Seq-interval of a Std-seg's second location, in
+    /// a Seq-align of two rows (the `dim` read before them, DEFAULT 2, is 2: `Open::two_rows`). Any
+    /// other position (the request's queries, subjects and masks, the results' masks, a Seq-align
+    /// of another dimension or anywhere else) is `PositionRows::Other`, read as NCBI's storage.
     #[inline(never)]
     fn walk_position_rows(&self) -> PositionRows {
         use super::table::member::{blast4_archive, blast4_get_search_results_reply as reply};
@@ -1751,29 +1769,16 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             )
         });
         let rows = match held.next() {
-            Some(Open::Sequence {
-                ty,
-                reading,
-                values,
-                ..
-            }) if *ty == dense_seg::STARTS.of && *reading == dense_seg::STARTS.index() => {
-                let dim = match values
-                    .iter()
-                    .find(|(at, _)| usize::from(*at) == dense_seg::DIM.index())
+            Some(starts) if starts.reads(dense_seg::STARTS) => {
+                if !starts.two_rows(dense_seg::DIM) || !Open::is_variant(held.next(), segs::DENSEG)
                 {
-                    None => Some(2),
-                    Some((_, Value::Int(dim))) => usize::try_from(*dim).ok().filter(|&dim| dim > 0),
-                    Some(_) => None,
-                };
-                match dim {
-                    Some(dim) if Open::is_variant(held.next(), segs::DENSEG) => {
-                        PositionRows::DenseSeg(dim)
-                    }
-                    _ => return PositionRows::Other,
+                    return PositionRows::Other;
                 }
+                PositionRows::DenseSeg
             }
             Some(starts) if starts.reads(dense_diag::STARTS) => {
-                if Open::element(held.next()).is_none()
+                if !starts.two_rows(dense_diag::DIM)
+                    || Open::element(held.next()).is_none()
                     || !Open::is_variant(held.next(), segs::DENDIAG)
                 {
                     return PositionRows::Other;
@@ -1782,8 +1787,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             Some(int) if int.reads(seq_interval::FROM) || int.reads(seq_interval::TO) => {
                 let subject_row = Open::is_variant(held.next(), seq_loc::INT)
-                    && Open::element(held.next()).is_some_and(|row| row > 0)
-                    && held.next().is_some_and(|seg| seg.reads(std_seg::LOC))
+                    && Open::element(held.next()) == Some(1)
+                    && held
+                        .next()
+                        .is_some_and(|seg| seg.reads(std_seg::LOC) && seg.two_rows(std_seg::DIM))
                     && Open::element(held.next()).is_some()
                     && Open::is_variant(held.next(), segs::STD);
                 if !subject_row {

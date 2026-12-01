@@ -2071,6 +2071,125 @@ fn a_binary_position_is_ncbis_integer_or_a_subject_rows_wider_one() {
     }
 }
 
+/// The positions of a Seq-align of other than two rows (its `dim`, read before its rows, is not
+/// 2) are read as NCBI's storage in every row: no row of it is a subject's (Owner 2026-11-30
+/// Q-LS-OUT=A widens the subject row of a two-row alignment, the query's and a subject's). Probe
+/// D3 of line RG-D2 item ls (`blastn_multi.asn` with its first Dense-seg's `dim 3` and row 1's
+/// start 2^31; ls/probe_fixC/D3.ncbi.err): NCBI 2.17.0's blast_formatter ends in "number overflow
+/// in line 178" in the Dense-seg's starts; the same start of a Dense-seg of `dim 2`, stated or
+/// DEFAULT, is read. A Dense-diag's and a Std-seg's of `dim 3` overflow NCBI's `TSeqPos`; in an
+/// archive's binary, a Dense-seg's of `dim 3` is NCBI's `Int4`.
+#[test]
+fn a_position_of_an_alignment_of_other_than_two_rows_is_read_as_ncbis() {
+    use crate::report::serial::seqalign_read::read_set;
+    let what = |edited: &str, label: &str| {
+        let (read, error) = archives(edited.as_bytes());
+        assert!(read.is_empty(), "{label}");
+        match error {
+            Some(ReadError::Exception(e) | ReadError::Serial(e)) => {
+                String::from_utf8_lossy(&e.what()).into_owned()
+            }
+            other => panic!("{label}: {other:?}"),
+        }
+    };
+    let line_of = |text: &str, at: usize| 1 + text[..at].matches('\n').count();
+    // A Dense-seg (probe D3 and its controls).
+    let multi = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    let starts = |query: &str, subject: &str| {
+        format!("starts {{\n            {query},\n            {subject}\n          }}")
+    };
+    let dim = |text: &str, dim: &str| {
+        let denseg = "segs denseg {\n          dim 2,\n";
+        assert!(text.contains(denseg));
+        text.replacen(denseg, &format!("segs denseg {{\n{dim}"), 1)
+    };
+    let d3 = dim(
+        &multi.replacen(&starts("0", "50"), &starts("0", "2147483648"), 1),
+        "          dim 3,\n",
+    );
+    let error = what(&d3, "D3");
+    for part in [
+        "number overflow in line 178",
+        "Frame type= eFrameClassMember, Member name= starts",
+        "Frame type= eFrameClass, Object type= Dense-seg",
+    ] {
+        assert!(error.contains(part), "D3: {part}: {error}");
+    }
+    let (read, error) = archives(dim(&multi, "          dim 3,\n").as_bytes());
+    assert_eq!((read.len(), error), (1, None), "D3 with its start 50");
+    for (dim_line, label) in [("          dim 2,\n", "dim 2"), ("", "dim DEFAULT 2")] {
+        let edited = dim(
+            &multi.replacen(&starts("0", "50"), &starts("0", "2147483648"), 1),
+            dim_line,
+        );
+        let (read, error) = archives(edited.as_bytes());
+        assert_eq!(error, None, "{label}");
+        let aligns = search_of(&read[0]).results.alignments();
+        let ds = read_set(&aligns[..1], false)[0]
+            .pair_dense_seg()
+            .unwrap_or_else(|stop| panic!("{label}: {stop:?}"));
+        assert_eq!(ds.starts, [0, 1 << 31], "{label}");
+    }
+    // A Dense-diag of `dim 3`: its starts are NCBI's `TSeqPos`.
+    let diag = dense_diag_archive();
+    let diag_at = diag.find("segs dendiag").expect("the Dense-diag");
+    let dim_at = diag_at + diag[diag_at..].find("dim 2,").expect("its dim");
+    let start_at = diag_at + diag[diag_at..].find("50\n").expect("its subject start");
+    let diag3 = |start: i64| {
+        format!(
+            "{}dim 3,{}{start}{}",
+            &diag[..dim_at],
+            &diag[dim_at + 6..start_at],
+            &diag[start_at + 2..]
+        )
+    };
+    let (_, error) = archives(diag3((1 << 32) - 1).as_bytes());
+    assert_eq!(error, None, "Dense-diag dim 3, start 2^32 - 1");
+    let edited = diag3(1 << 32);
+    let line = line_of(&edited, start_at);
+    let error = what(&edited, "Dense-diag dim 3, start 2^32");
+    assert!(
+        error.contains(&format!("number overflow in line {line}")),
+        "{error}"
+    );
+    // A Std-seg of `dim 3`: its second location's interval is NCBI's `TSeqPos`.
+    let rps = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let std = "segs std {\n          {\n            dim 2,";
+    let interval = |from: i64| {
+        format!(
+            "from {from},\n                to {},\n                strand unknown",
+            from + 15
+        )
+    };
+    assert!(rps.contains(std) && rps.contains(&interval(135)));
+    let std3 = |from: i64| {
+        rps.replacen(std, "segs std {\n          {\n            dim 3,", 1)
+            .replacen(&interval(135), &interval(from), 1)
+    };
+    let (_, error) = archives(std3((1 << 32) - 16).as_bytes());
+    assert_eq!(error, None, "Std-seg dim 3, to 2^32 - 1");
+    let edited = std3(1 << 32);
+    let line = line_of(
+        &edited,
+        edited.find(&interval(1 << 32)).expect("the interval"),
+    );
+    let error = what(&edited, "Std-seg dim 3, from 2^32");
+    assert!(
+        error.contains(&format!("number overflow in line {line}")),
+        "{error}"
+    );
+    // In binary: 2^31 in five bytes, a Dense-seg's row 1 of `dim 3` is NCBI's `Int4` (its sign
+    // check, objistrasnb.cpp:499, at the second byte); of `dim 2` it is read.
+    let mark = MARK.to_string();
+    let marked = multi.replacen(&starts("0", "50"), &starts("0", &mark), 1);
+    let p31 = [0, 0x80, 0, 0, 0];
+    assert_eq!(
+        ber_integer(&dim(&marked, "          dim 3,\n"), &p31),
+        Ber::Thrown(499, 1)
+    );
+    assert_eq!(ber_integer(&marked, &p31), Ber::Read(1 << 31));
+}
+
 /// A Dense-seg start in an archive's XML: the subject row's of 2^31 is read (a long subject's,
 /// Owner 2026-11-30 Q-LS-OUT=A); the query row's of 2^31 and the subject row's below -2^31 end
 /// the read in NCBI's "number overflow" on their line.

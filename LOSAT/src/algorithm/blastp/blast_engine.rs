@@ -3032,26 +3032,29 @@ pub(crate) fn set_row_masks(
         // TBLASTN's row in blast_formatter (a protein query, `query_frame` none, and a frame of the
         // subject): its nucleotides on the frame's strand, three to a column, as the TBLASTN
         // search places them (`tblastn::stage_e_report`).
-        let (seq_range, plus, width) = match (hit.query_frame, hit.subject_frame) {
-            (None, Some(frame)) => {
-                let (start, end) = (hit.hit.s_start as u32, hit.hit.s_end as u32);
-                ((start.min(end) - 1, start.max(end) - 1), frame > 0, 3)
+        // Only a row with letters has a range (a row the formatter could not convert has none).
+        let subject_loc = subject_row.map(|row| {
+            let (seq_range, plus, width) = match (hit.query_frame, hit.subject_frame) {
+                (None, Some(frame)) => {
+                    let (start, end) = (hit.hit.s_start as u32, hit.hit.s_end as u32);
+                    ((start.min(end) - 1, start.max(end) - 1), frame > 0, 3)
+                }
+                _ => (
+                    (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                    true,
+                    1,
+                ),
+            };
+            LocRow {
+                letters: row.as_bytes(),
+                // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
+                residue: move |column: usize| {
+                    row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
+                },
+                seq_range,
+                plus,
+                width,
             }
-            _ => (
-                (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
-                true,
-                1,
-            ),
-        };
-        let subject_loc = subject_row.map(|row| LocRow {
-            letters: row.as_bytes(),
-            // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-            residue: move |column: usize| {
-                row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
-            },
-            seq_range,
-            plus,
-            width,
         });
         let pair = pairs.matches(key.0, key.1);
         let set_query = match query_loc {

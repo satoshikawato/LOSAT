@@ -849,7 +849,7 @@ pub(super) fn print_object(
         ancillary: Some(Box::new(ancillary)),
     };
     let blastp_queries: Vec<BlastpPairwiseQuery> =
-        if !nucleotide || rows == Some(Translated::Blastx) {
+        if !nucleotide || matches!(rows, Some(Translated::Blastx | Translated::Tblastn)) {
             queries
                 .iter()
                 .map(|query| BlastpPairwiseQuery {
@@ -1266,13 +1266,13 @@ fn write_query_range(
     anchored: Option<&dyn ReportSequences>,
     row_masks: Option<&[crate::report::query_anchored::HspMasks]>,
 ) -> io::Result<()> {
-    // BLASTX's Seq-aligns of a file whose first object is a BLASTN archive: BLASTX's writer shows
-    // the HSPs (with BLASTN's display flags, `PairwiseConfig::nucleotide_display`), BLASTN's
-    // report writes the epilog.
+    // BLASTX's or TBLASTN's Seq-aligns of a file whose first object is a BLASTN archive: that
+    // program's writer shows the HSPs (with BLASTN's display flags,
+    // `PairwiseConfig::nucleotide_display`), BLASTN's report writes the epilog.
     let mut blastn_epilog = None;
     if let Some(report) = blastn_report {
         report.epilog = epilog;
-        if rows == Some(Translated::Blastx) {
+        if matches!(rows, Some(Translated::Blastx | Translated::Tblastn)) {
             blastn_epilog = Some(report);
         } else {
             return write_blastn_pairwise_report(
@@ -1363,24 +1363,14 @@ fn write_query_range(
             write_blastx_epilog(out, blastp_report, options, database, config.html.is_some())?;
         }
         if let Some(report) = blastn_epilog {
-            // BLASTN's epilog: its writer of no query (the epilog follows the last of the queries).
-            if !epilog {
-                return Ok(());
-            }
-            return write_blastn_pairwise_report(
-                &[],
+            return write_blastn_epilog(
                 out,
                 config,
                 blastn_queries,
-                blastn_queries.len()..blastn_queries.len(),
                 subject_titles,
                 report,
-                None,
-                Some(warnings),
-                None,
-                anchored,
-                row_masks,
-                loads,
+                warnings,
+                (anchored, row_masks, loads),
             );
         }
         return write_program_epilog(out, other_epilog, blastx, blastp_report, database, html);
@@ -1410,6 +1400,17 @@ fn write_query_range(
             loads,
             subject_oids,
         )?;
+        if let Some(report) = blastn_epilog {
+            return write_blastn_epilog(
+                out,
+                config,
+                blastn_queries,
+                subject_titles,
+                report,
+                warnings,
+                (anchored, row_masks, loads),
+            );
+        }
         return write_program_epilog(out, other_epilog, blastx, blastp_report, database, html);
     }
     if psi_task {
@@ -1512,6 +1513,42 @@ fn object_rows(
 /// description table and the sorts read the Seq-align's scores and ranges alone.
 fn untranslatable(widths: [u32; 2], codes: &GeneticCodes) -> bool {
     (0..2).any(|row| widths[row] == 3 && codes.display(row).is_none())
+}
+
+/// BLASTN's epilog after another program's writer showed the HSPs of a file whose first object is a
+/// BLASTN archive (`write_query_range`): BLASTN's writer of no query, whose epilog follows the
+/// last of the queries (`report.epilog`).
+fn write_blastn_epilog(
+    out: &mut StreamOut<'_, '_>,
+    config: &PairwiseConfig,
+    blastn_queries: &[BlastnPairwiseQuery],
+    subject_titles: &[Arc<[u8]>],
+    report: &mut BlastnPairwiseReport,
+    warnings: &mut QueryWarnings<'_>,
+    (anchored, row_masks, loads): (
+        Option<&dyn ReportSequences>,
+        Option<&[crate::report::query_anchored::HspMasks]>,
+        &HitLoads,
+    ),
+) -> io::Result<()> {
+    if !report.epilog {
+        return Ok(());
+    }
+    write_blastn_pairwise_report(
+        &[],
+        out,
+        config,
+        blastn_queries,
+        blastn_queries.len()..blastn_queries.len(),
+        subject_titles,
+        report,
+        None,
+        Some(warnings),
+        None,
+        anchored,
+        row_masks,
+        loads,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2288

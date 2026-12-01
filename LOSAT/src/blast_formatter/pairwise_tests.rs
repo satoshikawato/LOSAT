@@ -190,7 +190,12 @@ fn translated_rows_show_the_masks_of_their_frame() {
         translated_query_hit("ACDEFGHIK", (2, 28), 2),
     ];
     let mut html = Vec::new();
-    blastx_row_masks(&mut hits, &masks, Some(&mut html));
+    blastx_row_masks(
+        &mut hits,
+        &masks,
+        &crate::seqid::relation::RowPairs::default(),
+        Some(&mut html),
+    );
     assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
     assert_eq!(hits[1].query_seq.as_deref(), Some("acdefghik"));
     assert_eq!(html.len(), 2);
@@ -199,7 +204,12 @@ fn translated_rows_show_the_masks_of_their_frame() {
         translated_query_hit("ACDEFGHIKL", (1, 30), 1),
         translated_query_hit("ACDEFGHIKL", (1, 30), 3),
     ];
-    tblastx_row_masks(&mut hits, &masks, None);
+    tblastx_row_masks(
+        &mut hits,
+        &masks,
+        &crate::seqid::relation::RowPairs::default(),
+        None,
+    );
     assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
 }

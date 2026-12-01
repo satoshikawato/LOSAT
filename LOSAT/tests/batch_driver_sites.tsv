@@ -27,14 +27,14 @@ algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	1
 algorithm/blastp/blast_engine.rs	wrap	8	8	
 algorithm/blastp/blast_engine.rs	reader	7	7	
 algorithm/blastp/blast_engine.rs	prolog	7	7	
-algorithm/blastp/blast_engine.rs	loop	3	3	
+algorithm/blastp/blast_engine.rs	loop	4	3	PS15b-6 (line PS: deltablast -outfmt 13-16, adds `for &(_, first) in &batches.starts` in refuse_held_xml2_reports)
 algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
 algorithm/blastp/blast_engine/call_setup.rs	reader	2	2	
 algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
 algorithm/blastp/blast_engine/database.rs	wrap	2	2	
 algorithm/blastp/blast_engine/database.rs	loop	1	1	
 algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	PS8b (line PS: psiblast -phi_pattern rows by occurrence; adds PhiCall::library_rows and PhiCall::first_hsp)
-algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
+algorithm/blastp/blast_engine/psi_round.rs	prolog	1	1	
 algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
 algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
 algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	

@@ -1,5 +1,5 @@
 use super::{overlay_ambiguity_runs, AmbiguityRun, NucleotideAmbiguity, SequenceBlock};
-use crate::seqdb::SeqType;
+use crate::seqdb::{RebuildDna, SeqType};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:896-945
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:403-442
@@ -827,7 +827,7 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
         Some(-4)
     );
     assert!(ndb
-        .nucleotide_ambiguity(2)
+        .nucleotide_ambiguity(2, RebuildDna::Na8)
         .unwrap_err()
         .is_ambiguity_data_error());
 
@@ -1338,7 +1338,13 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     let volume = &db.volumes()[0];
     assert_eq!(volume.nucleotide_sequence_or_null_i64(0, 0).unwrap(), None);
     assert_eq!(volume.nucleotide_letters_len(0, 0).unwrap(), -1);
-    assert_eq!(volume.nucleotide_ambiguity(0, 0).unwrap().length, 0);
+    assert_eq!(
+        volume
+            .nucleotide_ambiguity(0, 0, RebuildDna::Na8)
+            .unwrap()
+            .length,
+        0
+    );
     assert!(matches!(
         volume.nucleotide_length_i64(0, 0),
         Err(SeqDbError::NcbiCrashes { .. })

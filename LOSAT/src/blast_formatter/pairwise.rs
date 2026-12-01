@@ -62,7 +62,7 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{read_set, AlnScores, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
-use crate::seqdb::SeqType;
+use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
@@ -997,7 +997,9 @@ fn validate_object_hits<'r>(
                             let covers = checked_nucl[source_at]
                                 .is_some_and(|(lo, hi)| lo <= from && to <= hi);
                             if !covers {
-                                let ambiguity = db.nucleotide_ambiguity(ordinal).map_err(db_err)?;
+                                let ambiguity = db
+                                    .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+                                    .map_err(db_err)?;
                                 let length = ambiguity.length();
                                 let lo = (from as usize).min(length);
                                 let hi = (to as usize).saturating_add(1).min(length);
@@ -1288,7 +1290,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                         .is_none_or(|(id, _)| *id != ordinal)
                     {
                         let ambiguity = db
-                            .nucleotide_ambiguity(ordinal)
+                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                             .expect("database nucleotide validated in pre-pass");
                         cache.ambiguity = Some((ordinal, ambiguity));
                     }

@@ -230,13 +230,22 @@ struct Rendered {
     /// Seq-align's e-value: its last HSP's (`SortHspByMasterStartAscending`).
     start: Option<i32>,
     evalue: f64,
-    /// The bytes of the record in `Scratch::buf`.
+    /// The bytes of the record in `Scratch::buf` (never empty: a record ends with its newline),
+    /// or, empty, where NCBI's formatter throws as it makes the record
+    /// (`SamDocument::query_aligns`): its start is then the index of the exception among the
+    /// query's ([`Rendered::stop`]; no field of its own, so that the searches' records, which
+    /// never throw, take no more memory).
     bytes: std::ops::Range<usize>,
     /// The subject of the record (index into the call's subjects).
     subject: usize,
-    /// Where NCBI's formatter throws as it makes the record (`SamDocument::query_aligns`): the
-    /// index of the exception among the query's, `bytes` then empty.
-    stop: Option<usize>,
+}
+
+impl Rendered {
+    /// The index of the exception among the query's where NCBI's formatter throws as it makes
+    /// the record, or `None` for a record of bytes.
+    fn stop(&self) -> Option<usize> {
+        self.bytes.is_empty().then_some(self.bytes.start)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
@@ -397,9 +406,8 @@ impl SamDocument {
                         scratch.rows.push(Rendered {
                             start: query_row_start(&scratch.segments, 0, true),
                             evalue: align.sort_evalue.unwrap_or(-1.0),
-                            bytes: begin..begin,
+                            bytes: stops.len()..stops.len(),
                             subject: 0,
-                            stop: Some(stops.len()),
                         });
                         stops.push(error);
                     }
@@ -504,7 +512,7 @@ impl SamDocument {
                 query
             };
             self.list_reference(reference, &mut scratch.name);
-            if let Some(stop) = row.stop {
+            if let Some(stop) = row.stop() {
                 return Err(stops.swap_remove(stop));
             }
             self.body.push(&scratch.buf[row.bytes.clone()]);
@@ -857,7 +865,6 @@ impl SamDocument {
             evalue: sort_evalue,
             bytes: begin..end,
             subject: 0,
-            stop: None,
         });
         Ok(())
     }

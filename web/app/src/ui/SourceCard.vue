@@ -37,6 +37,10 @@ const duplicateCount = computed(() => records.value.filter((record) => duplicate
 const otherKind = computed(
   () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
 );
+/** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
+const readingText = computed(() =>
+  props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent} %`,
+);
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
 const programLabel = computed(() => programById(props.state.program).label);
 /**
@@ -312,7 +316,7 @@ watch(verdict, (now) => {
     </div>
 
     <p v-if="source.status === 'indexing'" class="muted" :data-testid="`${testid}-reading`">
-      <LosatLoader />Reading the records…<template v-if="source.readPercent !== undefined"> {{ source.readPercent }} %</template>
+      <LosatLoader />{{ readingText }}
     </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>

@@ -6626,7 +6626,8 @@ fn blastp_xml_failing_query(
 ///   query's round 1 has alignments, else with its last query's round 1, which the search
 ///   decides: both are refused (`searched_queries` by `batches`). With `-parse_deflines`, the
 ///   lookup asks first the queries of the batch whose result makes the report (NCBI's scope then,
-///   `held_report_scope`).
+///   `held_report_scope`). deltablast's `-show_domain_hits` adds the domain database (`domain`)
+///   to the scope ahead of `-db` (`deltablast_app.cpp:252-256`).
 /// - With `-parse_deflines` and rounds, where that batch or the next has several queries, the
 ///   next batch's first query with the Seq-id of a query whose report may end the batch
 ///   (`refuse_rounds_join`).
@@ -6636,6 +6637,7 @@ fn refuse_held_xml2_reports(
     args: &ResolvedBlastpArgs,
     outputs: &ReportOutputs<'_>,
     database: Option<&database::BlastpDatabase>,
+    domain: Option<&database::BlastpDatabase>,
     searched_queries: &[FastaRecord],
     batches: &crate::blastinput::query_batch::QueryBatches,
 ) -> Result<()> {
@@ -6673,12 +6675,33 @@ fn refuse_held_xml2_reports(
         return Ok(());
     }
     let program = args.app.name();
-    let lookup = database.seqdb().seqid_lookup().ok();
-    let indexed = database
-        .seqdb()
-        .seqid_lookup()
-        .ok()
-        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    type Lookup<'d> = Option<crate::seqdb::lookup::SeqidLookup<'d>>;
+    fn lookups(database: &database::BlastpDatabase) -> (Lookup<'_>, Lookup<'_>) {
+        let lookup = database.seqdb().seqid_lookup().ok();
+        let indexed = database
+            .seqdb()
+            .seqid_lookup()
+            .ok()
+            .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+        (lookup, indexed)
+    }
+    let domain = domain.map(lookups);
+    let main = lookups(database);
+    use crate::report::query_bioseq::{ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
+    let mut databases = Vec::with_capacity(2);
+    if let Some((lookup, indexed)) = &domain {
+        databases.push(ScopeDatabase {
+            sequence: DOMAIN_DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: indexed.as_ref(),
+        });
+    }
+    databases.push(ScopeDatabase {
+        sequence: DATABASE_SEQUENCE,
+        lookup: main.0.as_ref(),
+        indexed: main.1.as_ref(),
+    });
     let rounds = args
         .psi_rounds
         .as_ref()
@@ -6695,8 +6718,7 @@ fn refuse_held_xml2_reports(
             crate::report::query_bioseq::refuse_found_dropped_query(
                 &id,
                 held_report_scope(batches, searched, &id, span.end),
-                lookup.as_ref(),
-                indexed.as_ref(),
+                &databases,
                 program,
             )?;
         }
@@ -7059,7 +7081,7 @@ fn search(
         // psiblast's XML2 and JSON reports against a database are held, and those of FASTA
         // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
         if args.app == BlastpApp::Psiblast {
-            refuse_held_xml2_reports(&args, outputs, database, &searched_queries, &batches)?;
+            refuse_held_xml2_reports(&args, outputs, database, None, &searched_queries, &batches)?;
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523

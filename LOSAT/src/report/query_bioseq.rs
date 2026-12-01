@@ -1200,9 +1200,12 @@ pub(crate) fn check(
 /// report in it (`scope`; `None` where the epilog makes it). A lookup of the query's Seq-id
 /// (`query_id`, the Seq-id of its Seq-loc: the generated `lcl|Query_N` or the best of the ids that
 /// `-parse_deflines` read) finds a query of that scope by it (`QueryScope::has_key` of its
-/// `defline_set::scope_keys`), else reaches the BLAST database data loader, which serves the
-/// database sequence that the database's lookup gives (`lookup`, `SeqidLookup::seqid_to_oid`):
-/// NCBI's report shows the found sequence's id, title and letters for the query, and the report of
+/// `defline_set::scope_keys`), else reaches the BLAST database data loaders (`databases`, in the
+/// scope's order), each of which serves the database sequence that its database's lookup gives
+/// (`ScopeDatabase::lookup`, `SeqidLookup::seqid_to_oid`): deltablast's `-show_domain_hits` puts
+/// the domain database's loader ahead of `-db`'s (probes `x.q2.nd0.15` and `x.qpd.16` of the
+/// second review of line PS item PS15b-6). NCBI's report shows the found sequence's id, title and
+/// letters for the query, and the report of
 /// the query before shows its hit with that id as this query (NCBI BLAST+ 2.17.0, probes
 /// `x.ps.qid`, `x.ps.q2n`, `x.pd.nohitE` of line PS item PS15b-4; a query of a later batch with
 /// the id: `C.dup.it1.15` and `C2.gap.it1.15` of the review of item PS15b-6). LOSAT refuses such a
@@ -1215,7 +1218,7 @@ pub(crate) fn check(
 /// the run first, line DBID's `common::database::batch_prefetch`), but the data loader gives a
 /// sequence that the run has loaded for any id that it holds (`common::database` at
 /// `stop_lookup_unsure`). So such a query is `Ok` where no sequence of the databases with the
-/// table holds its id (`indexed`, the lookup in those files,
+/// table holds its id (`ScopeDatabase::indexed`, the lookup in those files,
 /// `SeqidLookup::in_indexed_files`), and refused where one does. LOSAT also refuses a query whose
 /// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). The
 /// callers ask for every searched FASTA query of a run that writes those reports
@@ -1223,8 +1226,7 @@ pub(crate) fn check(
 pub(crate) fn refuse_found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
     scope: Option<&crate::blastinput::query_batch::QueryScope>,
-    lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
-    indexed: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
+    databases: &[ScopeDatabase<'_, '_>],
     program: &str,
 ) -> anyhow::Result<()> {
     let mut id = Vec::new();
@@ -1234,42 +1236,65 @@ pub(crate) fn refuse_found_dropped_query(
     crate::seqid::defline_set::scope_keys(query_id, &mut keys);
     if scope.is_some_and(|scope| scope.has_key(&keys)) {
         anyhow::bail!(
-            "the query {id} has the Seq-id of a query read in a later batch: NCBI BLAST+ makes \
-             the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA \
-             queries against a database after it drops the query from its scope, with that \
-             batch's queries in it, and shows the later query for this one; this is not \
-             supported by LOSAT's {program}"
+            "the query {id} has a Seq-id that NCBI BLAST+'s scope matches with a query read in a \
+             later batch: NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) of \
+             psiblast's and deltablast's FASTA queries against a database after it drops the \
+             query from its scope, with that batch's queries in it, and shows the later query for \
+             this one; this is not supported by LOSAT's {program}"
         );
     }
-    let fails = || "a database sequence (the lookup of the id fails)".to_string();
-    let found = match lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
-        Some(Ok(None)) => return Ok(()),
-        Some(Ok(Some(oid))) => format!("the database sequence {oid}"),
-        Some(Err(error))
-            if error.ncbi_message().as_deref()
-                == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
-        {
-            match indexed.map(|indexed| indexed.seqid_to_oids(query_id, true)) {
-                Some(Ok(oids)) => match oids.first() {
-                    None => return Ok(()),
-                    Some(oid) => format!(
-                        "the database sequence {oid} (NCBI BLAST+'s lookup of the id fails on a \
-                         database without the accession table, but gives that sequence once the \
-                         run has loaded it)"
-                    ),
-                },
-                Some(Err(_)) | None => fails(),
+    for database in databases {
+        let sequence = database.sequence;
+        let fails = || format!("a {sequence} (the lookup of the id fails)");
+        let found = match database.lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
+            Some(Ok(None)) => continue,
+            Some(Ok(Some(oid))) => format!("the {sequence} {oid}"),
+            Some(Err(error))
+                if error.ncbi_message().as_deref()
+                    == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+            {
+                match database
+                    .indexed
+                    .map(|indexed| indexed.seqid_to_oids(query_id, true))
+                {
+                    Some(Ok(oids)) => match oids.first() {
+                        None => continue,
+                        Some(oid) => format!(
+                            "the {sequence} {oid} (NCBI BLAST+'s lookup of the id fails on a database \
+                             without the accession table, but gives that sequence once the run \
+                             has loaded it)"
+                        ),
+                    },
+                    Some(Err(_)) | None => fails(),
+                }
             }
-        }
-        Some(Err(_)) | None => fails(),
-    };
-    anyhow::bail!(
-        "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON reports \
-         (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database \
-         after it drops the query from its scope, and shows that database sequence for the \
-         query; this is not supported by LOSAT's {program}"
-    )
+            Some(Err(_)) | None => fails(),
+        };
+        anyhow::bail!(
+            "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON \
+             reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a \
+             database after it drops the query from its scope, and shows that database sequence \
+             for the query; this is not supported by LOSAT's {program}"
+        )
+    }
+    Ok(())
 }
+
+/// A BLAST database whose data loader NCBI's scope asks for a dropped query's Seq-id
+/// ([`refuse_found_dropped_query`]): the lookup of its ids (`lookup`, `None` where its lookup files
+/// do not open), that lookup in its files with the accession table (`indexed`), and the words that
+/// name its sequences in the refusal (`sequence`: [`DATABASE_SEQUENCE`] for `-db`).
+pub(crate) struct ScopeDatabase<'l, 'd> {
+    pub(crate) sequence: &'static str,
+    pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
+    pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
+}
+
+/// [`ScopeDatabase::sequence`] of `-db`.
+pub(crate) const DATABASE_SEQUENCE: &str = "database sequence";
+
+/// [`ScopeDatabase::sequence`] of deltablast's domain database (`-show_domain_hits`).
+pub(crate) const DOMAIN_DATABASE_SEQUENCE: &str = "domain database (-rpsdb) sequence";
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
 /// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::finds`), noted in

@@ -331,6 +331,9 @@ fn tblastx_qseq_throws_matches_seqvector_clipping() {
 /// on a list of version 5 databases with and without the accession table (`tests/db_search/multidb`:
 /// `pP` has it, `pU` does not), where NCBI's lookup of a text id throws: the query is refused only
 /// where a database with the table holds its id; alone, `pP` refuses the id that its lookup finds.
+/// deltablast's domain database (`-show_domain_hits`, `tests/db_search/x7r/domqid` with the ids
+/// `lcl|Query_1`, `lcl|myprof`, `lcl|Query_2`) comes before `-db` (`x.q2.nd0.15` of the second
+/// review of line PS item PS15b-6).
 #[test]
 fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_its_id() {
     use crate::seqdb::lookup::SeqidLookup;
@@ -354,15 +357,14 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     let refusal = |db: &SeqDb, text: &str| {
         let lookup = db.seqid_lookup().ok();
         let indexed = db.seqid_lookup().ok().map(SeqidLookup::in_indexed_files);
-        refuse_found_dropped_query(
-            &id(text),
-            None,
-            lookup.as_ref(),
-            indexed.as_ref(),
-            "PSIBLAST",
-        )
-        .err()
-        .map(|error| error.to_string())
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: indexed.as_ref(),
+        }];
+        refuse_found_dropped_query(&id(text), None, &databases, "PSIBLAST")
+            .err()
+            .map(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
     assert!(mixed
@@ -397,15 +399,20 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[id("ref|NP_999999.1|")]);
     let later = |text: &str| {
         let lookup = indexed.seqid_lookup().ok();
-        refuse_found_dropped_query(&id(text), Some(&scope), lookup.as_ref(), None, "DELTABLAST")
+        let databases = [ScopeDatabase {
+            sequence: DATABASE_SEQUENCE,
+            lookup: lookup.as_ref(),
+            indexed: None,
+        }];
+        refuse_found_dropped_query(&id(text), Some(&scope), &databases, "DELTABLAST")
             .err()
             .map(|error| error.to_string())
     };
     let shown = later("ref|NP_999999.1|").unwrap();
     assert!(
         shown.starts_with(
-            "the query ref|NP_999999.1| has the Seq-id of a query read in a later batch: NCBI \
-             BLAST+ makes the XML2 and JSON reports"
+            "the query ref|NP_999999.1| has a Seq-id that NCBI BLAST+'s scope matches with a \
+             query read in a later batch: NCBI BLAST+ makes the XML2 and JSON reports"
         ),
         "{shown}"
     );
@@ -413,6 +420,46 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     assert!(later("ref|NP_100001.1|")
         .unwrap()
         .contains("the database sequence 1"));
+    // The domain database, then `-db`: each finds the ids that it holds.
+    let domain_db = SeqDb::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x7r/domqid")
+            .to_str()
+            .unwrap(),
+        SeqType::Protein,
+    )
+    .unwrap();
+    let with_domain = |text: &str| {
+        let domain = domain_db.seqid_lookup().ok();
+        let main = indexed.seqid_lookup().ok();
+        let databases = [
+            ScopeDatabase {
+                sequence: DOMAIN_DATABASE_SEQUENCE,
+                lookup: domain.as_ref(),
+                indexed: None,
+            },
+            ScopeDatabase {
+                sequence: DATABASE_SEQUENCE,
+                lookup: main.as_ref(),
+                indexed: None,
+            },
+        ];
+        refuse_found_dropped_query(&id(text), None, &databases, "DELTABLAST")
+            .err()
+            .map(|error| error.to_string())
+    };
+    let domain = with_domain("lcl|Query_2").unwrap();
+    assert!(
+        domain.starts_with(
+            "the query lcl|Query_2 has the Seq-id of the domain database (-rpsdb) sequence 2: \
+             NCBI BLAST+ makes"
+        ),
+        "{domain}"
+    );
+    assert!(with_domain("ref|NP_100001.1|")
+        .unwrap()
+        .contains("the database sequence 1"));
+    assert_eq!(with_domain("lcl|Query_3"), None);
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).

@@ -75,6 +75,9 @@ def write_inputs(root: Path) -> None:
         "nmap.txt": "".join(f"gnl|x|n{i} 9606\n" for i in range(12)),
         "pmap.txt": "".join(f"gnl|x|p{i} 9606\n" for i in range(12)),
         "nids.txt": "gnl|x|n3\n",
+        # blastdb_aliastool -seqidlist finds a version 5 sequence by its LMDB form only (NCBI 2.17.0:
+        # "No seqs in SEQIDLIST were found" for gnl|x|n3, exit 2).
+        "ids5.txt": "x:n3\n",
         "gis.txt": "1\n2\n",
         "fa.list": "n.fa\n",
         ".ncbirc": "[BLAST]\n",

@@ -25,7 +25,7 @@ use crate::report::sam::{
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
-use crate::seqdb::{NucleotideAmbiguity, SeqDb};
+use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
 use crate::seqid::ParsedSeqId;
 
 /// The refusal of a form that the SAM format does not write yet.
@@ -462,7 +462,7 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                     let held = matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
                     if !held {
                         let ambiguity = db
-                            .nucleotide_ambiguity(ordinal)
+                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                             .map_err(|error| database_error(error, PROGRAM))?;
                         self.store.ambiguity = Some((ordinal, ambiguity));
                     }

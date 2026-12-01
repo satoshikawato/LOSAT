@@ -34,3 +34,9 @@ PS15b-6 (2026-12-01) adds the queries of deltablast's XML2 and JSON rows (`../..
 the record of `q_serpin.faa`; with `-parse_deflines` their Seq-id is a title word of `dbs`, which has no Seq-ids),
 `q_two.faa` (the first and third records of `q_three.faa`), and `q_nzp_first.faa` and `q_nzp_last.faa` (the record of
 `../../fasta/psiblast/ps15b4_nzp_self.faa`, whose Seq-id `../nz_p` holds, before and after the record of `q_serpin.faa`).
+
+PS15b-6 fix round 1 (2026-12-01) adds the queries of the rows that read them in batches of `BATCH_SIZE=400` letters
+(a FASTA query's Seq-id with `-parse_deflines` shared across two batches): `q_dup.faa` (`qserp`, `dupA` with a kinase,
+`dupA` with a serpin, `qtail`: the batches `qserp dupA` and `dupA qtail`), `q_dup_gap.faa` (`qserp`, `dupA`, `qY`, `dupA`:
+the second `dupA` is not the next batch's first query), `q_dup_join1.faa` (`qserp`, `dupA`, `dupA`: the second batch is the
+second `dupA` alone) and `q_dup_join2.faa` (`dupB`, `k1`, `dupB`: the second batch is the second `dupB` alone).

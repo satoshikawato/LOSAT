@@ -383,7 +383,7 @@ impl RunFiles {
             OutputName::Stdout => Some(STANDARD_OUTPUT_LOG.to_vec()),
             OutputName::StandardError => Some(STANDARD_ERROR.to_vec()),
             OutputName::File { name, .. } => Some(name),
-            OutputName::Unopened
+            OutputName::Unopened(_)
             | OutputName::Discard
             | OutputName::Full
             | OutputName::Special

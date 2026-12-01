@@ -86,6 +86,21 @@ fn test_adjust_subject_range_shifts_long_subject_ncbi_style() {
     );
 }
 
+// A query offset past the query's length (a PSSM's gapped start past a `-query_loc` range, PSP1
+// fix round B1): NCBI's `Int4` sum `query_length - query_offset + MAX_TOTAL_GAPS`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4176-4190
+#[test]
+fn test_adjust_subject_range_query_offset_past_query() {
+    let (adjusted_offset, adjusted_length, start_shift) =
+        adjust_subject_range(7_000, 100_000, 98, 94);
+    assert_eq!(adjusted_offset, 98 + MAX_TOTAL_GAPS);
+    assert_eq!(start_shift, 7_000 - (98 + MAX_TOTAL_GAPS));
+    assert_eq!(
+        adjusted_length,
+        7_000 + 94 - 98 + MAX_TOTAL_GAPS - start_shift
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2488-2533
 #[test]
 fn test_prelim_edit_ops_to_gap_edit_script_reverses_forward_ops_ncbi_style() {

@@ -206,10 +206,11 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
     let run = LoaderRun::default();
     let (one, two) = (gi(900011), gi(900012));
     run.note_load_in(&database, 4, [&one]);
-    // This object's load is read before it has become an earlier one.
+    // This object's load is not an earlier one yet: the scope finds the sequences that it holds
+    // before the loader is asked, so the lookup decides.
     assert_eq!(
         run.resolve_in(&database, &one, Some(0), "x").ok(),
-        Some(Some(4))
+        Some(None)
     );
     run.next_object();
     // The load's OID, where the lookup says another, none, or the same; no load: the lookup.
@@ -242,8 +243,9 @@ fn a_later_lookup_of_a_registered_id_gives_the_oid_of_the_load_while_the_map_hol
         Some(Some(7))
     );
     // 1000 handles may have dropped one: the load's OID is kept only where the lookup agrees.
+    // (each of another sequence: the scope loads one sequence once, `loaded_oids`)
     for n in 0..MAP_HANDLES as i64 {
-        run.note_load_in(&database, 9, [&gi(1_000_000 + n)]);
+        run.note_load_in(&database, 100 + n as u32, [&gi(1_000_000 + n)]);
     }
     run.next_object();
     assert_eq!(

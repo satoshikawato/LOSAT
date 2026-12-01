@@ -1433,6 +1433,11 @@ qa4_cat_tn_bn_html	-archive in/cat_tn_bn.asn -outfmt 4 -html
 pw0_cat_bn_bx	-archive in/cat_bn_bx.asn
 qa1_cat_bn_bx	-archive in/cat_bn_bx.asn -outfmt 1
 qa4_cat_bn_bx_html	-archive in/cat_bn_bx.asn -outfmt 4 -html
+# Rows pw0_cat_bn_tn to qa4_cat_bn_tn_html (line RG item F3 PR 4c, agent 4C28 of ad-RG-F3-31, 2026-12-01; review R-4C-1's H1, a BLASTN archive then a TBLASTN archive in one file): in/cat_bn_tn.asn = in/minus.asn then in/tn.asn (BLASTN's program decides the display: its database genetic code 0 does not translate the TBLASTN rows, so NCBI writes their description table, one "no longer exists in database" line per HSP at outfmt 0 and no rows at 1-4; BLASTN's epilog). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, every NCBI run under unshare -rn, twice with identical bytes.
+pw0_cat_bn_tn	-archive in/cat_bn_tn.asn
+pw0_cat_bn_tn_html	-archive in/cat_bn_tn.asn -html
+qa1_cat_bn_tn	-archive in/cat_bn_tn.asn -outfmt 1
+qa4_cat_bn_tn_html	-archive in/cat_bn_tn.asn -outfmt 4 -html
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

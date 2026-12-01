@@ -4,5 +4,5 @@
   table. Where NCBI BLAST+ 2.17.0 runs to its end (a batch that needs exactly 1025 banks, whose extra pointer lands in
   spare bytes of the allocator's block), LOSAT writes NCBI BLAST+'s output; where NCBI BLAST+ crashes (`malloc():
   corrupted top size`, a batch that needs more banks), LOSAT writes the output NCBI BLAST+ writes with `BATCH_SIZE=1`,
-  which gives each query its own table. Searches that did not reach the limit are unchanged. See the manual's page of differences and approved
+  which gives each query its own table. Searches that did not reach the limit give the same output as before. See the manual's page of differences and approved
   exception 41 of the decision record on NCBI BLAST+ defects.

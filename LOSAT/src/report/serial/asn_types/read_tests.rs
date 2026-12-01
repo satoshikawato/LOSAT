@@ -795,10 +795,10 @@ fn a_read_value_holds_no_spare_room_and_shares_its_seq_ids() {
          ids { local str \"q\", local str \"s\" }, starts { 0, 0, 5, 6, 9, 10 }, lens { 5, 3, 2 } } }",
     );
     walk(&dense, &mut Vec::new());
-    let Value::SeqId(id) = value(named::SEQ_ID, "Seq-id ::= local str \"Query_1\"") else {
+    let Value::SeqId(ref id) = value(named::SEQ_ID, "Seq-id ::= local str \"Query_1\"") else {
         panic!()
     };
-    assert_eq!(Arc::strong_count(&id), 1);
+    assert_eq!(Arc::strong_count(id), 1);
 }
 
 /// Every recursive type of the PSSM, along each of its paths, nests to any depth (NCBI BLAST+

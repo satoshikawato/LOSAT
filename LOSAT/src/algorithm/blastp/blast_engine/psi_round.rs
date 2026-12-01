@@ -32,7 +32,9 @@ use super::{
     write_pairwise_prologs, write_reports_without_queries, BlastpRanges, BlastpReports,
     BlastpSubjectSource, ShownLetters, ShownSubjects, SubjectSet,
 };
-use crate::algorithm::blastp::args::{BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::{
+    BlastpApp, BlastpCompositionMode, ResolvedBlastpArgs, WholeSubjectSet,
+};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
@@ -288,36 +290,6 @@ fn refuse_at_round_one(
     Ok(())
 }
 
-/// deltablast's XML2 and JSON documents (outfmt 13 to 16) of a subject set (`-subject` of several
-/// records) whose subjects have Seq-ids (`-parse_deflines`): round 1 reports each subject in a call
-/// of its own (`RoundResults`), which knows its subject's id only, while the report lists the
-/// set's (`blast_xml2::subject_names`); the count alone is the set's
-/// (`ResolvedBlastpArgs::whole_subject_set`). LOSAT's refusal, before round 1.
-fn refuse_xml2_subject_set_names(
-    args: &ResolvedBlastpArgs,
-    outputs: &ReportOutputs<'_>,
-    subject_source: BlastpSubjectSource<'_>,
-) -> Result<()> {
-    let subjects = subject_source.fasta_records();
-    let named = subject_source.database().is_none()
-        && subjects.len() > 1
-        && subjects
-            .first()
-            .is_some_and(|record| record.believed().is_some());
-    let xml2 = outputs
-        .formats
-        .iter()
-        .any(|format| super::blastp_xml2_kind(format.outfmt).is_some());
-    if named && xml2 {
-        bail!(
-            "-outfmt 13 to 16 with -parse_deflines and a -subject of several records is not \
-             supported by LOSAT's {}",
-            args.app.name()
-        );
-    }
-    Ok(())
-}
-
 /// The composition-based modes of a run's rounds (`pssm_round_args`): the options' mode
 /// (`original`), the mode that a PSSM search sets the options to (`pssm`,
 /// `in_pssm::position_based_mode`), the mode of a round that searches a PSSM (`pssm_round`), and
@@ -542,7 +514,7 @@ fn pssm_round_args(
 /// not: a larger set is LOSAT's refusal, made where round 1 starts (`refuse_at_round_one`).
 struct RoundResults<'s> {
     count: usize,
-    whole_subject_set: Option<(i64, i32)>,
+    whole_subject_set: Option<WholeSubjectSet>,
     subject_records: &'s [FastaRecord],
 }
 
@@ -555,14 +527,15 @@ impl<'s> RoundResults<'s> {
         } else {
             1
         };
-        let whole_subject_set = (count > 1).then(|| {
-            (
-                subject_records
-                    .iter()
-                    .map(|record| record.seq().len() as i64)
-                    .sum::<i64>(),
-                i32::try_from(subject_records.len()).unwrap_or(i32::MAX),
-            )
+        let whole_subject_set = (count > 1).then(|| WholeSubjectSet {
+            letters: subject_records
+                .iter()
+                .map(|record| record.seq().len() as i64)
+                .sum::<i64>(),
+            count: i32::try_from(subject_records.len()).unwrap_or(i32::MAX),
+            names: crate::report::blast_xml2::subject_names(
+                subject_records.iter().map(FastaRecord::believed),
+            ),
         });
         Self {
             count,
@@ -588,7 +561,7 @@ impl<'s> RoundResults<'s> {
         if self.count == 1 {
             return (call_args, subject_source, subjects.placements.clone());
         }
-        call_args.whole_subject_set = self.whole_subject_set;
+        call_args.whole_subject_set = self.whole_subject_set.clone();
         (
             call_args,
             BlastpSubjectSource::Fasta(&self.subject_records[index..index + 1]),
@@ -1278,7 +1251,6 @@ fn search_delta_batch(
                 searched_queries,
                 batches,
             )?;
-            refuse_xml2_subject_set_names(args, outputs, subject_source)?;
         }
         for result_index in 0..results.count {
             let (call_args, call_source, call_placements) =

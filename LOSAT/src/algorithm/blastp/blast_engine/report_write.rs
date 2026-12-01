@@ -826,8 +826,8 @@ pub(super) fn write_xml(
 
 /// What the XML2 and JSON documents of blastp's, psiblast's and rpsblast's run need beyond outfmt
 /// 5's (`blast_xml2::Xml2Run`): the search's target (a `database`, else the `-subject` records
-/// `subject_records`, or the count of the set whose subjects deltablast's round 1 reports in calls
-/// of their own, `ResolvedBlastpArgs::whole_subject_set`), the gap costs of a gapped search, `cbs`
+/// `subject_records`, or the set whose subjects deltablast's round 1 reports in calls of their
+/// own, `ResolvedBlastpArgs::whole_subject_set`), the gap costs of a gapped search, `cbs`
 /// when the composition-based statistics are on (blastxml2_format.cpp:531-546), psiblast's
 /// iterative search (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's
 /// formatter dropped its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's
@@ -847,15 +847,16 @@ pub(super) fn blastp_xml2_run(
             // whose results join one report of the set (`PsiRoundIo::follows_query`).
             crate::report::blast_xml2::Xml2Target::Subjects(
                 args.whole_subject_set
-                    .map_or(subject_records.len(), |(_, count)| count as usize),
+                    .as_ref()
+                    .map_or(subject_records.len(), |set| set.count as usize),
             )
         },
-        subject_names: if database {
-            None
-        } else {
-            crate::report::blast_xml2::subject_names(
+        subject_names: match &args.whole_subject_set {
+            _ if database => None,
+            Some(set) => set.names.clone(),
+            None => crate::report::blast_xml2::subject_names(
                 subject_records.iter().map(FastaRecord::believed),
-            )
+            ),
         },
         gapped: !args.ungapped,
         cbs: match args.comp_based_stats.mode {

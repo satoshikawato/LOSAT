@@ -729,8 +729,8 @@ pub(super) fn db_extent<'a>(
     // The total length of a database is the one of its index files, not a sum over
     // sequences read; NCBI's `Int8` on every target (an alias file's `LENGTH` is not bounded by
     // the letters LOSAT holds). A subject set's lengths are in memory (at most `isize::MAX`).
-    let total_db_len = match (database, args.whole_subject_set) {
-        (None, Some((letters, _))) => letters,
+    let total_db_len = match (database, &args.whole_subject_set) {
+        (None, Some(set)) => set.letters,
         (None, None) => subjects
             .iter()
             .map(|subject| subject.aa_len as i64)
@@ -782,7 +782,7 @@ pub(super) fn db_extent<'a>(
     let num_subjects: i32 = match database {
         None if total_db_len == 0 => 1,
         None if args.whole_subject_set.is_some() => {
-            args.whole_subject_set.map_or(1, |(_, count)| count)
+            args.whole_subject_set.as_ref().map_or(1, |set| set.count)
         }
         None => i32::try_from(subjects.len().max(1)).unwrap_or(i32::MAX),
         Some(database) => rps_setup.map_or_else(

@@ -1399,10 +1399,16 @@ fn index_file_errors() {
         message(IndexFile::parse(&version3, SeqType::Protein, &path)),
         "Error: Not a valid version 4 or 5 database."
     );
-    // A 0-byte index cannot be mapped; a 3-byte index reads zeros from its first 4 KiB page and
-    // fails the version check; 20 bytes and len-1 read zero-filled fields inside the 4 KiB page.
+    // A 0-byte index has no page: NCBI maps it as a null pointer and crashes, LOSAT refuses it
+    // (`SeqDbError::NcbiCrashes`, the one refusal of every reader); a 3-byte index reads zeros
+    // from its first 4 KiB page and fails the version check; 20 bytes and len-1 read zero-filled
+    // fields inside the 4 KiB page.
     let field_eof = "index file ends inside a field";
-    assert!(message(IndexFile::parse(&bytes[..0], SeqType::Protein, &path)).starts_with(field_eof));
+    assert!(matches!(
+        IndexFile::parse(&bytes[..0], SeqType::Protein, &path),
+        Err(SeqDbError::NcbiCrashes { message, .. })
+            if message == "the index file has no bytes, which NCBI maps as a null pointer"
+    ));
     assert_eq!(
         message(IndexFile::parse(&bytes[..3], SeqType::Protein, &path)),
         "Error: Not a valid version 4 or 5 database."
@@ -3008,6 +3014,7 @@ fn check_search_path_row(
         };
         let matches = match (kind, &error) {
             ("unsupported", SeqDbError::Unsupported { message, .. })
+            | ("ncbi_crashes", SeqDbError::NcbiCrashes { message, .. })
             | ("format", SeqDbError::Format { message, .. }) => message.contains(text),
             _ => false,
         };

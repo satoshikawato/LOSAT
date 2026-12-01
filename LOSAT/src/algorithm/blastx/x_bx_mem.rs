@@ -571,13 +571,28 @@ pub(crate) fn cross_build_parts(pool: &crate::utils::threading::SearchPool<'_>) 
 pub(crate) struct XCapRun {
     batches: AtomicUsize,
     wave_chunks: AtomicUsize,
+    redo_board:
+        OnceLock<std::sync::Arc<crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard>>,
 }
 
 // No NCBI counterpart: the counts of the searches whose pool carries no `XCapRun`.
 static X_PROCESS_RUN: XCapRun = XCapRun {
     batches: AtomicUsize::new(0),
     wave_chunks: AtomicUsize::new(0),
+    redo_board: OnceLock::new(),
 };
+
+/// No NCBI counterpart (scheduling only): the run's composition-redo board (`x_redo_board.rs`)
+/// when `XCapRun` is attached to `pool`.
+pub(crate) fn redo_board<'a>(
+    pool: &crate::utils::threading::SearchPool<'a>,
+) -> Option<&'a std::sync::Arc<crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard>> {
+    pool.x_ext::<XCapRun>().map(|run| {
+        run.redo_board.get_or_init(|| {
+            std::sync::Arc::new(crate::algorithm::blastx::runtime::x_redo_board::XRedoBoard::new())
+        })
+    })
+}
 
 impl XCapRun {
     /// No NCBI counterpart: `pool` with `self` attached, so that the run's batches count here and

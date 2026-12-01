@@ -1165,3 +1165,19 @@ kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
 kb12d_bn_G_ap_flt_1	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 1
 kb12d_bp_G_ap_lc_0	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 0
 kb12d_bp_G_ap_lc_3	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 3
+# Rows from of18_t5b_skip_good on (line RG item F3 PR 5b, review R-5B-1 H-3 and D1, agent 5B-F8 of ad-RG-F3-29, 2026-12-01): organism reports (and 17 and 6) of in/t5b_vn_{skip,throw,throw1}.asn = in/t5b_vn.asn with a copy of one HSP, whose e_value is stored as an integer (its scores do not read), inserted: skip after an HSP of the same subject (NCBI skips an HSP whose id matches the previous id that its lookups found names for, and reads no scores), throw after an HSP of another subject (GetAlnScores throws after the lookups before it: the header, the lookups' posts, `Invalid input format for BLAST Archive.`, exit status 1), throw1 after the first HSP of the query. Same official build and conditions as the rows before (unshare -rn, twice with identical bytes; remaining-gaps-20261112/F/f3/tmp/5b/f8/fix8.py). Without a taxonomy database (notax) every lookup throws, so NCBI skips nothing.
+of18_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
+of18_t5b_skip_good_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18 -html
+of18_t5b_skip_offset	BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
+of18_t5b_skip_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
+of18_t5b_throw_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_throw.asn -outfmt 18
+of18_t5b_throw_good_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_throw.asn -outfmt 18 -html
+of18_t5b_throw_offset	BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_throw.asn -outfmt 18
+of18_t5b_throw_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_throw.asn -outfmt 18
+of18_t5b_throw1_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_throw1.asn -outfmt 18
+of18_t5b_throw1_good_html	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_throw1.asn -outfmt 18 -html
+of18_t5b_throw1_offset	BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_throw1.asn -outfmt 18
+of18_t5b_throw1_offset_pf1	PRE_FETCH_SEQS_LIMIT=1 BLASTDB=../seqdb/taxdb/offset_last_past_end:../db_search/t5b -archive in/t5b_vn_throw1.asn -outfmt 18
+of18_t5b_skip_notax	BLASTDB=../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 18
+of17_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 17
+of6_t5b_skip_good	BLASTDB=../seqdb/taxdb/good:../db_search/t5b -archive in/t5b_vn_skip.asn -outfmt 6

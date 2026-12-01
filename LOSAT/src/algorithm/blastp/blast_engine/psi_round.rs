@@ -1243,8 +1243,8 @@ fn search_delta_batch(
         // The run's first round-1 search starts here (`refuse_at_round_one`).
         if index == 0 && *calls == 0 {
             refuse_at_round_one(args, subject_source)?;
-            // `-show_domain_hits`' domain database is in NCBI's scope (`domain_reports`, `None`
-            // only where no XML2 or JSON report is formatted).
+            // With `-show_domain_hits` the domain database is in NCBI's scope (`domain_reports`,
+            // which with the option is `None` only where no XML2 or JSON report is formatted).
             super::refuse_held_xml2_reports(
                 args,
                 outputs,

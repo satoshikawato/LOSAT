@@ -1220,7 +1220,10 @@ pub(crate) fn check(
 /// `stop_lookup_unsure`). So such a query is `Ok` where no sequence of the databases with the
 /// table holds its id (`ScopeDatabase::indexed`, the lookup in those files,
 /// `SeqidLookup::in_indexed_files`), and refused where one does. LOSAT also refuses a query whose
-/// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). The
+/// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). Where
+/// the domain database's lookup throws and its files with the table do not hold the id, LOSAT
+/// asks `-db` next, and so refuses a query that `-db` holds whether NCBI's object manager goes on
+/// to `-db`'s loader after that throw or stops there. The
 /// callers ask for every searched FASTA query of a run that writes those reports
 /// (`blast_xml2::queries_dropped`) before its search.
 pub(crate) fn refuse_found_dropped_query(

@@ -2127,7 +2127,7 @@ impl ListedTitles<'_> {
     /// finds such a subject there: its reports show the query's title and letters in the
     /// subject's place, and the query-anchored merge of the query's own Bioseq can abort (`double
     /// free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
-    /// (`QueryScopeKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
+    /// (`ReportedKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
     /// stops the check; the first refusal of psiblast's next PSSM alone
     /// (`query_bioseq::AfterRoundReport`) is held and given (`Ok(Some)`) where no report differs.
     pub(super) fn refuse_generated_ids(
@@ -2215,14 +2215,14 @@ impl ListedTitles<'_> {
     /// it: `described(query)`
     /// gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryScopeKeys::display`). The scope is asked for only
+    /// whose display id the scope has (`QueryFinds::display_found`). The scope is asked for only
     /// where such a subject may be found in it (with `generated`, one with a local display id, as
     /// `common::database::refuse_display_ids_of_queries`).
     pub(super) fn refuse_display_ids<'s>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
-        scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
+        scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
         generated: bool,
         mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
@@ -2245,7 +2245,7 @@ impl ListedTitles<'_> {
                     continue;
                 }
                 let scope = *asked.get_or_insert_with(|| scope_of(query));
-                if !scope.has_key(&subject.query_scope_keys().display) {
+                if scope.display_found(subject.reported_keys()).is_none() {
                     continue;
                 }
                 let shown = match &mut shown {
@@ -2504,7 +2504,7 @@ impl ListedTitles<'_> {
         batches: &[std::ops::Range<usize>],
         prefetch: &shared::BatchPrefetch,
         ranks: impl Fn(std::ops::Range<usize>) -> I,
-        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
+        batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
     ) -> Option<std::ops::Range<usize>> {
         if self.parsed.is_empty() {
             return None;
@@ -2622,7 +2622,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         ranks: &[usize],
         (taxids, hit_loads): (bool, &HitLoads),
-        scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Vec<usize>> {
         let mut kept = Vec::with_capacity(ranks.len());
         let held = std::cell::OnceCell::new();

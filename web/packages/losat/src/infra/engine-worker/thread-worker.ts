@@ -79,19 +79,26 @@ function start(command: ThreadStart): void {
   Atomics.notify(started, 0);
   if (thread === undefined || outcome !== START_PENDING) return;
   try {
-    // The files of the run that spawned the thread; the descriptors that its threads opened are in the shared table.
-    directory?.take(command.files);
+    // The files of the run that spawned the thread and the run's kept bytes; the descriptors that its threads opened are in
+    // the shared table.
+    directory?.take(command.files, command.kept);
     thread.start(command.tid, command.startArg);
   } catch (error) {
     // The search cannot finish: the Engine worker may wait for this thread for ever, and
     // its own thread is inside the engine, so the main thread ends the runtime.
     const fault: ThreadFault = { type: 'fault', tid: command.tid, message: stopMessage(error, thread.wasi.output()) };
     faults?.postMessage(fault);
-    finish(SLOT_FAILED);
+    // Its files and its place in the run's kept bytes go back, as when a thread returns (review of R3, nit 5).
+    try {
+      directory?.take([], undefined);
+    } finally {
+      finish(SLOT_FAILED);
+    }
     return;
   }
-  // The thread has returned: the worker keeps no File of the run while it waits for the next (review of D12a, low 6).
-  directory?.take([]);
+  // The thread has returned: the worker keeps no File of the run, nor its kept bytes, while it waits for the next (review of
+  // D12a, low 6).
+  directory?.take([], undefined);
   if (finish(SLOT_PREPARING)) void prepare();
 }
 

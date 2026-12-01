@@ -2448,7 +2448,8 @@ fn prefetch_off_at(limit: Option<i32>, seq_aligns: usize) -> bool {
 /// BLASTN's and TBLASTN's final hit lists by query, TBLASTX's reported hits in report order), the
 /// queries of each batch (`spans`), the first format, whose prefetch the batches ask
 /// (`format`, [`PrefetchFormat`]), the `PRE_FETCH_SEQS_LIMIT` that decides whether each batch's
-/// prefetch is off (`limit`, [`prefetch_seqs_limit`] as the run read it, so that the walk reads no
+/// prefetch is off (`limit`, [`prefetch_seqs_limit`] as the caller read it: once for the call in
+/// BLASTP, TBLASTN and TBLASTX, where the record is built in BLASTN, so that the walk reads no
 /// environment: review 6 of line RG-KB item 9b-2, R6-N1), which rows of the first format read a
 /// subject where a batch's prefetch is off (`rows`, `TabularSpec::subject_fetch`), and the outfmt
 /// 5 reports that NCBI's XML stream cuts before their hits (`cuts`, the call's [`XmlCuts`], which

@@ -577,7 +577,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 33] = [
+const REFUSED_ROWS: [RefusedRow; 31] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -605,26 +605,6 @@ const REFUSED_ROWS: [RefusedRow; 33] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "output format 18 is not supported",
-    },
-    // The same of an archive searched against an alias file whose SEQIDLIST holds a token NCBI
-    // drops (line RG-F3, item O-4): NCBI's lines of the database written before the format's
-    // place (`aff_g4_5`: the open's two; `aff_g4n_5`: none, the lazy list is built later), then
-    // LOSAT's message.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "aff_g4_5",
-        kind: "OutputFormat",
-        ncbi_status: 0,
-        ncbi_err: "is not a valid seqid string",
-        losat_err: "output format 5 is not supported",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "aff_g4n_5",
-        kind: "OutputFormat",
-        ncbi_status: 0,
-        ncbi_err: "is not a valid seqid string",
-        losat_err: "output format 5 is not supported",
     },
     // Queries given as locations that neither the database nor the subjects hold (a protein
     // query's Seq-id in a nucleotide database, an accession that it lacks): NCBI asks its servers

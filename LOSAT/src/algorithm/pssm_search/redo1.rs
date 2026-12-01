@@ -1192,7 +1192,7 @@ impl RedoMatch<'_> {
         let incoming: Vec<Align> = hsps
             .iter()
             .map(|hsp| Align {
-                score: (hsp.raw_score as f64 * SCALING_FACTOR) as i32,
+                score: (hsp.raw_score as f64 * run.scale.factor) as i32,
                 rule: EMatrixAdjustRule::DontAdjustMatrix,
                 query_start: hsp.query_start,
                 query_end: hsp.query_end,

@@ -1129,6 +1129,21 @@ enum Part {
     Foot,
 }
 
+impl Part {
+    /// The estimated bytes of text per cut (`CutBuffer::cuts`: an insertion of NCBI's) of a piece
+    /// of this part, for its buffer's room (`format_piece`): a query's head about 2 (NCBI pads a
+    /// description row's columns a space an insertion: about 50 insertions in a row of 84 bytes),
+    /// its footer about 8, BLASTN's alignments about 36 (32 leaves a little room; a protein
+    /// report's alignments have one in 6 to 15 bytes, and their cuts grow past the room).
+    fn bytes_per_cut(self) -> usize {
+        match self {
+            Part::Head => 2,
+            Part::Foot => 8,
+            Part::Alignments(..) | Part::Section => 32,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     query: usize,
@@ -1224,7 +1239,15 @@ fn format_piece<S: QuerySections>(
     piece: Piece,
     marks: bool,
 ) -> Formatted {
-    let mut buffer = crate::report::ostream::CutBuffer::default();
+    // Room for the piece's estimated bytes and cuts, so that neither buffer is copied as it grows
+    // (at most a thread's window: a larger piece, one long HSP or a query-anchored section, grows
+    // past it).
+    let room = piece.estimate.min(WINDOW_BYTES_PER_THREAD);
+    let mut buffer = crate::report::ostream::CutBuffer {
+        bytes: Vec::with_capacity(room),
+        ..Default::default()
+    };
+    buffer.cuts.reserve(room / piece.part.bytes_per_cut());
     let mut places: Vec<(usize, ReportPlace)> = Vec::new();
     let mut mark = |place: ReportPlace, buffer: &mut crate::report::ostream::CutBuffer| {
         if marks {

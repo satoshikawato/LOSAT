@@ -3856,6 +3856,167 @@ fn the_loaders_ids_keep_the_1000_most_recently_used_handles() {
     assert_eq!(ids.held(7), Held::Present(Registrant::of(b)));
 }
 
+/// The handles of `ids` with their registrants and times, by handle, the counts of their times,
+/// by sequence and of the unsure registrants, and the clock, for comparing two maps.
+fn loader_ids_state(ids: &LoaderIds) -> String {
+    let mut entries: Vec<_> = ids
+        .entries
+        .iter()
+        .map(|(&handle, entry)| (handle, entry.registrant, entry.lo, entry.hi))
+        .collect();
+    entries.sort_unstable_by_key(|&(handle, ..)| handle);
+    let mut seq_counts: Vec<_> = ids.seq_counts.iter().collect();
+    seq_counts.sort_unstable();
+    let mut ambiguous: Vec<_> = ids.ambiguous.iter().collect();
+    ambiguous.sort_unstable_by_key(|&(&handle, _)| handle);
+    format!(
+        "{entries:?} {:?} {:?} {seq_counts:?} {ambiguous:?} {}",
+        ids.by_lo, ids.by_hi, ids.clock
+    )
+}
+
+// Line DBID hr2w2 (cost recovery): `LoaderIds::gc` does not repeat a scan that dropped nothing
+// until a set re-arms it (`gc_idle`), and drops the same handles as a scan at every use: the
+// reference clears `gc_idle` before each use, so each of its uses scans, as before. A walk's uses
+// (half of them of new handles, the rest of the 3,000 before), sets that keep or move the times,
+// and rare forced scans (the batch boundary), so that unforced scans drop handles too.
+#[test]
+fn the_loaders_ids_drop_the_same_handles_without_repeating_a_scan_that_dropped_none() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let mut ids = LoaderIds::default();
+    ids.register(0..10, DbSequence::of_unrestricted(0));
+    let mut reference = ids.clone();
+    let mut fresh: u64 = 10;
+    let (mut skipped, mut dropped, mut unforced) = (0usize, 0usize, 0usize);
+    for step in 0..30_000 {
+        reference.gc_idle = false;
+        let scans = ids.entries.len() > 2 * LOADER_IDS;
+        skipped += usize::from(scans && ids.gc_idle);
+        let before = ids.entries.len();
+        let new = next(2) == 0;
+        let back = next(3_000);
+        let handle = HandleKey::from(if new {
+            fresh
+        } else {
+            fresh.saturating_sub(1 + back)
+        });
+        fresh += u64::from(new);
+        let registrant = Registrant {
+            sequence: DbSequence::of_unrestricted(next(50) as u32),
+            sure: next(4) != 0,
+        };
+        let kind = next(10_000);
+        let (lo, hi) = {
+            let hi = [ids.clock, 1 + next(ids.clock)][next(2) as usize];
+            let kept = ids.entries.get(&handle).map_or(0, |entry| entry.lo);
+            ([0, 1 + next(hi), kept, kept][next(4) as usize].min(hi), hi)
+        };
+        let unordered: Vec<(HandleKey, Registrant)> = (0..1 + next(20))
+            .map(|_| {
+                (
+                    HandleKey::from(fresh.saturating_sub(1 + next(3_000))),
+                    registrant,
+                )
+            })
+            .collect();
+        for ids in [&mut ids, &mut reference] {
+            match kind {
+                0..=6_999 => ids.maybe_use(handle, registrant),
+                7_000..=9_799 => ids.use_now(handle, registrant),
+                // A set that keeps or moves `lo` and `hi` (now or before), then a scan.
+                9_800..=9_989 => {
+                    ids.set(handle, registrant, lo, hi);
+                    ids.gc(false);
+                }
+                9_990..=9_994 => ids.use_unordered(&unordered),
+                _ => {
+                    ids.gc(true);
+                }
+            }
+        }
+        let fell = ids.entries.len() < before;
+        dropped += usize::from(fell);
+        unforced += usize::from(fell && kind < 9_990);
+        assert_eq!(ids.entries.len(), reference.entries.len(), "step {step}");
+        if step % 1_000 == 999 {
+            assert_eq!(
+                loader_ids_state(&ids),
+                loader_ids_state(&reference),
+                "step {step}"
+            );
+        }
+    }
+    assert_eq!(loader_ids_state(&ids), loader_ids_state(&reference));
+    assert!(
+        skipped > 10_000 && dropped > 10 && unforced > 0,
+        "{skipped} {dropped} {unforced}"
+    );
+}
+
+// Line DBID hr2w2 (cost recovery): what may and may not re-arm the scan of `LoaderIds::gc`
+// (`LoaderIds::set`). 1,200 handles used in turn, then 900 new ones maybe used (`lo` 0): the scan
+// at the 2,001st handle finds 200 evictable (used before the 1,000th latest `lo`), fewer than
+// 1,000, and drops nothing; the uses after do not scan again.
+#[test]
+fn a_scan_of_the_loaders_ids_that_dropped_none_is_re_armed_only_by_a_set_that_can_change_it() {
+    let a = DbSequence::of_unrestricted(1);
+    let b = DbSequence::of_unrestricted(2);
+    let mut idle = LoaderIds::default();
+    idle.register(0..1_200, a);
+    assert!(!idle.gc_idle);
+    for handle in 5_000..5_900 {
+        idle.maybe_use(handle, Registrant::of(b));
+    }
+    assert!(idle.gc_idle);
+    assert_eq!(idle.entries.len(), 2_100);
+    // A use that keeps `lo` and moves `hi` to now (a held handle, or a new one maybe used) does
+    // not re-arm it.
+    let mut ids = idle.clone();
+    ids.maybe_use(7, Registrant::of(b));
+    ids.maybe_use(9_000, Registrant::of(a));
+    assert!(ids.gc_idle);
+    // One that moves `lo` (the threshold may move) or puts `hi` before now (the least `hi` may
+    // fall, the evictable count rise) re-arms it.
+    for (handle, lo, hi) in [(5_000, idle.clock, idle.clock), (5_001, 0, 1), (7, 8, 300)] {
+        let mut ids = idle.clone();
+        ids.set(handle, Registrant::of(b), lo, hi);
+        assert!(!ids.gc_idle, "{handle} {lo} {hi}");
+    }
+    // 800 uses of the maybe-used handles move the threshold past 1,000 handles used before: the
+    // last one's scan drops them (the 1,000 used first), as a scan at every use does.
+    let mut ids = idle.clone();
+    let mut reference = idle.clone();
+    for handle in 5_000..5_800 {
+        reference.gc_idle = false;
+        for ids in [&mut ids, &mut reference] {
+            ids.use_now(handle, Registrant::of(b));
+        }
+    }
+    assert_eq!(loader_ids_state(&ids), loader_ids_state(&reference));
+    assert_eq!(ids.entries.len(), 1_100);
+    assert!(!ids.entries.contains_key(&999) && ids.entries.contains_key(&1_000));
+    // 800 sets that keep `lo` and put `hi` before the threshold make 1,000 evictable: the scan
+    // after drops them.
+    let mut ids = idle.clone();
+    for handle in 5_000..5_800 {
+        ids.set(handle, Registrant::of(b), 0, 1);
+    }
+    assert!(ids.gc(false));
+    assert_eq!(ids.entries.len(), 1_100);
+    assert!(!ids.entries.contains_key(&5_000) && ids.entries.contains_key(&5_800));
+    // A forced scan (the batch boundary) scans while idle: it drops the 200 evictable handles.
+    let mut ids = idle.clone();
+    assert!(ids.gc(true));
+    assert_eq!(ids.entries.len(), 1_900);
+    assert!(!ids.entries.contains_key(&199) && ids.entries.contains_key(&200));
+}
+
 #[test]
 fn an_id_that_resolved_to_nothing_stays_unresolved_in_its_scope() {
     // Review 1 of line DBID holdrec, `ahA1`: A's lookup gives Y, whose line does not hold A's
@@ -5538,15 +5699,24 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
         ids.register([1, 2], seq(2));
         ids.register([1, 3], seq(3));
         ids.register(100..100 + others, seq(5));
-        let order = WalkOrder {
+        // The walk's `m_Ids` that the note keeps (`WalkIds`, `LoaderIds::used_after`) tells the
+        // same of every handle.
+        let kept = ids.clone().used_after(start);
+        assert!(kept.entries.len() < ids.entries.len());
+        let full = WalkOrder {
             ids: &ids,
             answers: &answers,
             batch: Some(0),
             start,
         };
-        assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
-        assert_eq!(order.last(1, 1), None);
-        assert_eq!(order.last(0, 7), None);
+        for order in [full, WalkOrder { ids: &kept, ..full }] {
+            assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
+            assert_eq!(order.last(1, 1), None);
+            assert_eq!(order.last(0, 7), None);
+            for handle in (1..4).chain(100..100 + others) {
+                assert_eq!(order.last(0, handle), full.last(0, handle), "{handle}");
+            }
+        }
     }
 }
 

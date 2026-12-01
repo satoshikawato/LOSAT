@@ -604,6 +604,10 @@ struct LoaderIds {
     ambiguous: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>>,
     /// The number of uses so far (each use takes the next time, starting at 1).
     clock: u64,
+    /// The last scan of [`Self::gc`] dropped nothing, and no [`Self::set`] since can have made a
+    /// scan drop anything: `gc(false)` returns at once, as its scan would (see `set`; a forced
+    /// `gc` scans).
+    gc_idle: bool,
 }
 
 /// One handle of [`LoaderIds`].
@@ -739,10 +743,44 @@ impl LoaderIds {
         Held::Maybe(entry.registrant)
     }
 
+    /// What [`Self::held`] reads for the handles surely used after the time `start` (`lo > start`;
+    /// [`WalkOrder::last`]): those handles, the counts of the times after `start` (`held` of such
+    /// a handle counts only times after its `lo` or its `hi`) and the clock; not the other
+    /// handles, the counts by sequence nor the unsure registrants. A walk's `m_Ids` kept for the
+    /// note of its batch ([`WalkIds`]), which no use changes and only `held` of those handles
+    /// reads: the record's handles from before the batch, as large as the batch before made it,
+    /// are dropped with the walk.
+    fn used_after(mut self, start: u64) -> Self {
+        self.entries.retain(|_, entry| entry.lo > start);
+        self.entries.shrink_to_fit();
+        LoaderIds {
+            entries: self.entries,
+            by_lo: self.by_lo.split_off(&(start + 1)),
+            by_hi: self.by_hi.split_off(&(start + 1)),
+            seq_counts: Default::default(),
+            ambiguous: Default::default(),
+            clock: self.clock,
+            gc_idle: false,
+        }
+    }
+
     /// Moves `handle`'s times to `lo` (`0` for `None`) and `hi`, with the registrant `registrant`.
+    ///
+    /// A scan of [`Self::gc`] that dropped nothing stays so (`gc_idle`) after a set that keeps the
+    /// handle's `lo` (a new handle: none, `lo == 0`) and moves its `hi` to now (`clock`, the
+    /// latest time that any handle holds): `by_lo` is unchanged, so the threshold (the 1,000th
+    /// latest `lo`) is; `hi` goes from its old time, if any, to one at or after the threshold, so
+    /// the least `hi` does not fall below it and the evictable count (`hi` before the threshold)
+    /// does not rise; the entry count does not fall. Every other set (a `lo` that moves, a `hi`
+    /// before now) may make a scan drop handles, so it re-arms the scan (`maybe_use` keeps `lo`
+    /// and moves `hi` to now; `use_now` and `use_unordered_map` move `lo`).
     fn set(&mut self, handle: HandleKey, registrant: Registrant, lo: u64, hi: u64) {
         let new_ord = registrant.sequence.ordinal();
-        if let Some(old) = self.entries.insert(handle, IdEntry { registrant, lo, hi }) {
+        let old = self.entries.insert(handle, IdEntry { registrant, lo, hi });
+        if old.map_or(0, |old| old.lo) != lo || hi != self.clock {
+            self.gc_idle = false;
+        }
+        if let Some(old) = old {
             if old.lo != 0 {
                 Self::dec_time(&mut self.by_lo, old.lo);
             }
@@ -875,11 +913,21 @@ impl LoaderIds {
     /// handles were surely used (the 1,000th latest earliest use is after it). When `force` is
     /// false, runs only once at least `max(LOADER_IDS, entries.len() / 4)` handles are evictable
     /// so every use pays O(1) amortized cost; when `force` is true (batch boundary), drops every
-    /// surely-evicted handle immediately. Returns whether any entry was removed.
+    /// surely-evicted handle immediately. Returns whether any entry was removed. A scan that drops
+    /// nothing is not repeated by `gc(false)` until a set re-arms it (`gc_idle`, [`Self::set`]),
+    /// which gives the same handles as scanning each time.
     fn gc(&mut self, force: bool) -> bool {
-        if !force && self.entries.len() <= 2 * LOADER_IDS {
+        if !force && (self.gc_idle || self.entries.len() <= 2 * LOADER_IDS) {
             return false;
         }
+        let dropped = self.drop_gone(force);
+        self.gc_idle = !dropped;
+        dropped
+    }
+
+    /// The scan of [`Self::gc`]: drops the handles that are surely gone where `force` or enough of
+    /// them are; whether it dropped any.
+    fn drop_gone(&mut self, force: bool) -> bool {
         let mut seen = 0usize;
         let mut threshold = None;
         for (&lo, &cnt) in self.by_lo.iter().rev() {
@@ -2507,7 +2555,9 @@ impl WalkOrder<'_> {
 
 /// The loader's `m_Ids` after a call's walk ([`HitLoads::of_noted`]), moved out of the walk, which
 /// ends with the call, with its query batch and the clock at that batch's start: the order of the
-/// walk's loads for the note of the batch ([`WalkIds::order`]).
+/// walk's loads for the note of the batch ([`WalkIds::order`]). It keeps only the handles that
+/// the walk's loads of its batch used surely ([`LoaderIds::used_after`]), the only ones whose
+/// last registrant the order tells.
 #[derive(Debug)]
 pub struct WalkIds {
     batch: Option<usize>,
@@ -7689,11 +7739,16 @@ impl HitLoads {
             parsed,
             identities,
         );
-        let ids = (walk.other.is_none() && !unordered).then_some(WalkIds {
-            batch: walk.batch,
-            start: walk.batch_start,
-            ids: walk.ids,
-            answers: walk.scope.cache,
+        // Kept until the note: what the order reads of the walk's `m_Ids` and its cache, no more.
+        let ids = (walk.other.is_none() && !unordered).then(|| {
+            let mut answers = walk.scope.cache;
+            answers.shrink_to_fit();
+            WalkIds {
+                batch: walk.batch,
+                start: walk.batch_start,
+                ids: walk.ids.used_after(walk.batch_start),
+                answers,
+            }
         });
         (loads, ids)
     }

@@ -63,14 +63,15 @@ Rows `db.hr2.bx.w2a.0` and `.7` use `-db "xa_a xb_a"` with `PRE_FETCH_SEQS_LIMIT
 `PRE_FETCH_SEQS_LIMIT=1`, outfmt 0. NCBI 2.17.0 exits 0: the first batch's report registers a record for
 `ref|NP_800001.1|` and the later batch's report reads that record, whichever of the holders it came from. LOSAT
 refused these (rc 1, "database sequence 0 has the Seq-align id ref|NP_800001.1|, for which LOSAT cannot list whether
-database sequence 1, which also holds it, is loaded before it") until BLASTX's note of a batch took the walk's held
-loads and order, as the nucleotide programs' did.
+database sequence 1, which also holds it, is loaded before it") until BLASTX's note of a batch took the walk's order,
+as the nucleotide programs' did (the first batch has no held load, so these rows pin the order only).
 
 The `.fa` files are the sources (from `R/ad54/hr2w2rv2/work2/gen.py`; `xc.fa` is A's letters with W at 31 and 101).
-Built with NCBI BLAST+ 2.17.0 in this directory:
+Built with NCBI BLAST+ 2.17.0 from a directory that holds the `.fa` files in `in/bx/` (the DB title is the `-in`
+path, so the frozen outfmt 0 `Database:` lines read `in/bx/xa_a.fa; in/bx/xb_a.fa`):
 
-    makeblastdb -in xa_a.fa -dbtype prot -parse_seqids -out xa_a
-    makeblastdb -in xb_a.fa -dbtype prot -parse_seqids -out xb_a
-    makeblastdb -in xc.fa -dbtype prot -parse_seqids -out xc
+    makeblastdb -in in/bx/xa_a.fa -dbtype prot -parse_seqids -out xa_a
+    makeblastdb -in in/bx/xb_a.fa -dbtype prot -parse_seqids -out xb_a
+    makeblastdb -in in/bx/xc.fa -dbtype prot -parse_seqids -out xc
 
 From review 2's probes (`R/ad54/hr2w2rv2/work2/pr/in/bx`, 2026-11-30).

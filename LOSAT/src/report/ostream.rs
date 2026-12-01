@@ -2346,16 +2346,23 @@ pub struct CutBuffer {
     pub bytes: Vec<u8>,
     /// The part's regions and flushes.
     pub cuts: Cuts,
+    /// Whether each write (`Write::write`, `write_all`, each piece of `write!`) ends one insertion
+    /// of NCBI's (`of_writes`); else a write adds its bytes to the insertion that `insertion`,
+    /// `end_insertion` or another cut ends.
+    writes_cut: bool,
 }
 
 impl std::io::Write for CutBuffer {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.bytes.extend_from_slice(buf);
+        self.write_all(buf)?;
         Ok(buf.len())
     }
 
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         self.bytes.extend_from_slice(buf);
+        if self.writes_cut && !buf.is_empty() {
+            self.cuts.push(self.bytes.len(), Cut::Insertion);
+        }
         Ok(())
     }
 
@@ -2386,6 +2393,24 @@ impl ReportWrite for CutBuffer {
 }
 
 impl CutBuffer {
+    /// An empty buffer of `capacity` bytes in which every write is one insertion of NCBI's: each
+    /// non-empty `Write::write` or `write_all` (each piece of a `write!`) ends with a
+    /// `Cut::Insertion`, as each write into the report's stream is one insertion there
+    /// (`ReportStream`'s `Write`). A part of the report that the serial writer's own functions
+    /// format away from the stream (on a pool's thread) is then written (`CutCursor::write`,
+    /// `query_warnings::write_marked`) in the insertions those functions make when they write into
+    /// the stream, so that the stream's buffer writes where the serial writer's does. `insertion`,
+    /// `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a `CutBuffer::default()`
+    /// instead adds its writes to the insertion that the next cut ends (writers that cut their
+    /// insertions themselves).
+    pub fn of_writes(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            cuts: Cuts::default(),
+            writes_cut: true,
+        }
+    }
+
     /// An insertion of NCBI's of `bytes` (`operator<<` of a string or a number): its end is cut.
     #[inline]
     pub fn insertion(&mut self, bytes: &[u8]) {

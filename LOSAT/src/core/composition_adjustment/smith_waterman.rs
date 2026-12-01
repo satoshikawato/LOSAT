@@ -146,10 +146,17 @@ impl CodedColumn {
 /// `step = checkpoint_rows(rows, columns)`; only the rows below `rows`, as only those are read),
 /// each column coded in 4 bytes (`CodedColumn`) or kept whole where it does not fit. Sized at the
 /// window's first scan, on the thread's scratch, and kept for the thread's later windows
-/// (`finish`): the buffers only grow, so the thread holds the record of its largest window, below
-/// `28 * columns + 65,536` bytes of coded columns (`checkpoint_rows`), 12 bytes a segment and
-/// 8 bytes a column kept whole (34,350 x 34,350, titin's length: 0.96 MB), besides the scans' own
-/// `columns * 9` bytes (`score_vector`, `letters`), which the scratch keeps.
+/// (`finish`): the buffers only grow, and each keeps its own largest size, which may come from
+/// different windows. Per thread: coded columns below `28 * C + 65,536` bytes (`checkpoint_rows`),
+/// C the columns of its widest window; segment bests 12 bytes a segment, at most
+/// `7 + ceil(16384 / columns)` a window (196,692 bytes at most, for 1-column windows; under 7 KB
+/// from 30 columns); one list header of 24 bytes a checkpoint (393,360 bytes at most; under 14 KB
+/// from 30 columns); 8 bytes a column kept whole, whose capacity the kept-whole lists keep from
+/// earlier windows where columns did not fit (columns fit in 4 bytes unless scores and gap costs
+/// are far beyond NCBI's accepted ones). So below `28 * C + 65,536` bytes plus about 20 KB from
+/// 30 columns, and under 0.6 MB more in any case (34,350 x 34,350, titin's length: 961,896
+/// bytes), besides the scans' own `columns * 9` bytes (`score_vector`, `letters`), which the
+/// scratch keeps.
 // No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
 // the scan compute only the rows a new forbidden range can change, with the same values.
 #[derive(Debug, Default)]
@@ -1550,8 +1557,8 @@ where
         rounds,
     );
     // Only the window's own rounds read its record (`ScanRecord`): the thread keeps the record's
-    // memory for its next window (its largest window's, about 28 bytes a column and 64 KiB:
-    // `ScanRecord`), but no window reads another's record.
+    // memory for its next window (each buffer keeps its own largest size: the bound is in the
+    // `ScanRecord` doc), but no window reads another's record.
     rounds.scan.record.finish();
     redo
 }

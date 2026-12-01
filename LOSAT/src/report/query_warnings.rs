@@ -641,11 +641,12 @@ impl<'a> ReadCursor<'a> {
 /// and flushes `cuts`, with the texts of the subjects it reads one by one at its `reads` (the
 /// buffer's length where the serial writer reads each, and the subject;
 /// `QueryWarnings::subject_read`): `write_hit_posts` of those marks alone (no texts of the
-/// writer's own).
+/// writer's own). It takes the part's cuts and reads, which its posts hold: no copy of them (one cut
+/// per insertion of NCBI's, remaining-gaps T8g).
 pub fn write_marked(
     report: &[u8],
-    cuts: &crate::report::ostream::Cuts,
-    reads: &[(usize, u32)],
+    cuts: crate::report::ostream::Cuts,
+    reads: Vec<(usize, u32)>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
@@ -654,9 +655,9 @@ pub fn write_marked(
         Some(warnings) => {
             let posts = HitPosts {
                 every: true,
-                marks: reads.to_vec(),
                 ends: vec![0; reads.len()],
-                cuts: cuts.clone(),
+                marks: reads,
+                cuts,
                 ..HitPosts::default()
             };
             let QueryWarnings { reads, sink, .. } = warnings;

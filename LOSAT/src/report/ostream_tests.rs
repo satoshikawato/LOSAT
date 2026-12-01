@@ -1582,3 +1582,216 @@ fn a_side_files_pieces_are_written_as_the_out_files_stream_writes_them() {
         assert_eq!(*lock(&side.0), *lock(&kinds.0), "{sizes:?}");
     }
 }
+
+/// A device that records each write call: whether it is a gathered write (`writev`), and its
+/// bytes.
+#[derive(Clone, Default)]
+struct Calls2(std::sync::Arc<std::sync::Mutex<Vec<(bool, Vec<u8>)>>>);
+
+impl std::io::Write for Calls2 {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).push((false, buf.to_vec()));
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let bytes: Vec<u8> = bufs.iter().flat_map(|buf| buf.iter().copied()).collect();
+        let n = bytes.len();
+        lock(&self.0).push((true, bytes));
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One operation of a formatter on NCBI's stream: an insertion of `report[start..end]` (empty
+/// ones too), a `put` of the byte at `start`, or a flush.
+#[derive(Clone, Copy, Debug)]
+enum StreamOp {
+    Insertion(usize, usize),
+    Put(usize),
+    Flush,
+}
+
+/// The device's writes of `ops` on `report` made on a report stream of `stream`: each operation
+/// inserted directly, or (`cut`) formatted into a `CutBuffer` and written with its cuts.
+fn writes_of(
+    stream: NcbiStdio,
+    report: &[u8],
+    ops: &[StreamOp],
+    cut: bool,
+) -> Vec<(bool, Vec<u8>)> {
+    let calls = Calls2::default();
+    let mut out = ReportStream::new(
+        Box::new(calls.clone()),
+        Some(NcbiBuffer::new(stream)),
+        stream != NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
+    let mut buffer = CutBuffer::default();
+    {
+        let writer: &mut dyn ReportWrite = if cut { &mut buffer } else { &mut out };
+        for &op in ops {
+            match op {
+                StreamOp::Insertion(start, end) => writer.insertion(&report[start..end]),
+                StreamOp::Put(at) => writer.put(report[at]),
+                StreamOp::Flush => writer.ncbi_flush(),
+            }
+            .unwrap();
+        }
+    }
+    if cut {
+        buffer.write_to(&mut out).unwrap();
+    }
+    drop(out);
+    let writes = lock(&calls.0).clone();
+    writes
+}
+
+/// A part formatted into a `CutBuffer` is written as its insertions, puts and flushes made on
+/// the stream one by one: the same write calls, of the same bytes, on every stream (the `-out`
+/// file, standard output on a pipe, a terminal, a device of a few bytes), with runs of
+/// insertions that NCBI's buffer takes whole (`Core::insert_cut_run`'s room) and runs that
+/// cross its end, empty insertions at a full file buffer, and puts that fill it.
+#[test]
+fn a_cut_buffers_runs_are_written_as_their_insertions_one_by_one() {
+    let report: Vec<u8> = (0..120_000u32)
+        .map(|i| {
+            if i % 61 == 60 {
+                b'\n'
+            } else {
+                b'a' + (i % 26) as u8
+            }
+        })
+        .collect();
+    let sizes = [
+        1usize, 2, 7, 13, 60, 61, 300, 4_095, 4_096, 4_097, 8_189, 8_190, 8_191, 8_192, 9_000,
+    ];
+    let mut cases: Vec<Vec<StreamOp>> = Vec::new();
+    // The file buffer filled to 8,190 and 8,191 bytes by a put, then an empty insertion
+    // (`insert_empty`), a put at the full buffer, and insertions after it.
+    for fill in [8_189usize, 8_190, 8_191] {
+        cases.push(vec![
+            StreamOp::Insertion(0, fill),
+            StreamOp::Put(fill),
+            StreamOp::Insertion(fill + 1, fill + 1),
+            StreamOp::Put(fill + 1),
+            StreamOp::Insertion(fill + 2, fill + 2),
+            StreamOp::Insertion(fill + 2, fill + 9),
+        ]);
+    }
+    // Pseudo-random operations: mostly short insertions and puts (runs that the buffer takes
+    // whole), some long ones, empty ones, and flushes.
+    for seed in 1..=12u64 {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut ops = Vec::new();
+        let mut at = 0;
+        while at < report.len() {
+            let pick = next() % 100;
+            let op = if pick < 45 {
+                StreamOp::Insertion(at, (at + (next() % 12) as usize).min(report.len()))
+            } else if pick < 75 {
+                StreamOp::Put(at)
+            } else if pick < 85 {
+                StreamOp::Insertion(at, at)
+            } else if pick < 98 {
+                let size = sizes[(next() % sizes.len() as u64) as usize];
+                StreamOp::Insertion(at, (at + size).min(report.len()))
+            } else {
+                StreamOp::Flush
+            };
+            at = match op {
+                StreamOp::Insertion(_, end) => end,
+                StreamOp::Put(at) => at + 1,
+                StreamOp::Flush => at,
+            };
+            ops.push(op);
+        }
+        cases.push(ops);
+    }
+    let streams = [
+        NcbiStdio::File,
+        STANDARD_OUTPUT,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: true,
+        },
+        NcbiStdio::Cout {
+            block: 100,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 100,
+            lines: true,
+        },
+    ];
+    for stream in streams {
+        for (case, ops) in cases.iter().enumerate() {
+            let direct = writes_of(stream, &report, ops, false);
+            assert!(!direct.is_empty(), "{stream:?}: case {case}");
+            let cut = writes_of(stream, &report, ops, true);
+            assert!(direct == cut, "{stream:?}: case {case}");
+        }
+    }
+}
+
+/// `Cuts::extend` keeps the regions and flushes of the cuts it appends, at their new indexes:
+/// the cuts are those pushed one by one.
+#[test]
+fn extended_cuts_are_the_cuts_pushed_one_by_one() {
+    let first = [
+        (0, Cut::Insertion),
+        (3, Cut::Site(Site::Report)),
+        (5, Cut::Put),
+        (5, Cut::Flush),
+    ];
+    let second = [
+        (7, Cut::Flush),
+        (9, Cut::Insertion),
+        (9, Cut::Site(Site::Report)),
+        (12, Cut::Put),
+        (12, Cut::Flush),
+    ];
+    let pushed = |cuts: &[(usize, Cut)]| {
+        let mut out = Cuts::default();
+        for &(at, cut) in cuts {
+            out.push(at, cut);
+        }
+        out
+    };
+    let mut whole = first.to_vec();
+    whole.extend(second);
+    let mut extended = pushed(&first);
+    extended.extend(pushed(&second));
+    assert_eq!(extended, pushed(&whole));
+    let mut from_empty = Cuts::default();
+    from_empty.extend(pushed(&second));
+    assert_eq!(from_empty, pushed(&second));
+    // The runs that a cursor writes end at the same cuts.
+    let report = [b'x'; 12];
+    let (calls_a, calls_b) = (Calls2::default(), Calls2::default());
+    for (cuts, calls) in [(&extended, &calls_a), (&pushed(&whole), &calls_b)] {
+        let mut out = ReportStream::new(
+            Box::new(calls.clone()),
+            Some(NcbiBuffer::new(NcbiStdio::File)),
+            false,
+            "blastn",
+            Site::Report,
+        );
+        cuts.cursor()
+            .write(&mut out, &report, 0, report.len())
+            .unwrap();
+        drop(out);
+    }
+    assert!(!lock(&calls_a.0).is_empty());
+    assert!(*lock(&calls_a.0) == *lock(&calls_b.0));
+}

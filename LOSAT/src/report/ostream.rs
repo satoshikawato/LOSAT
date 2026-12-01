@@ -783,14 +783,32 @@ impl Core {
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
-        for (index, &(cut_end, cut)) in cuts.iter().chain(&[(to, Cut::Insertion)]).enumerate() {
+        let mut index = 0;
+        while index <= cuts.len() {
+            // NCBI's buffer takes each insertion of fewer bytes than its room with no write, and
+            // its room is then that many bytes less (`Core::insert`; a `put` too, `Core::put`):
+            // it takes every insertion that ends before `at` and the room, which are taken in one
+            // step (their bytes stay in the run, as those of any insertion it takes).
+            let room = buffer.room();
+            if room > 0 {
+                let taken = cuts[index..].partition_point(|&(cut_end, _)| cut_end < at + room);
+                if taken > 0 {
+                    let end = cuts[index + taken - 1].0.max(at);
+                    buffer.set_held(buffer.held() + (end - at));
+                    at = end;
+                    index += taken;
+                }
+            }
+            let tail = index == cuts.len();
+            let (cut_end, cut) = cuts.get(index).copied().unwrap_or((to, Cut::Insertion));
+            index += 1;
             let end = cut_end.max(at);
             let n = end - at;
             // An empty insertion (two cuts at one offset, `CutBuffer::insertion` of no byte) is
             // written by the `-out` file's full buffer alone (`insert_empty`); the run's tail
             // after its last cut is no insertion when it is empty.
             if n == 0
-                && (index == cuts.len()
+                && (tail
                     || cut != Cut::Insertion
                     || buffer.stream() != NcbiStdio::File
                     || buffer.held() < NCBI_BUFSIZ - 1)
@@ -2257,37 +2275,61 @@ pub enum Cut {
 /// one write of the stream (`insert`), so that the stream's buffer (`ReportStream`) writes and
 /// fails where NCBI's does. A buffer without cuts is one insertion.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Cuts(Vec<(usize, Cut)>);
+pub struct Cuts {
+    cuts: Vec<(usize, Cut)>,
+    /// The indexes in `cuts` of the regions and flushes (no `Cut::Insertion` or `Cut::Put`), in
+    /// order: where each run of insertions ends (`CutCursor::write_until`), found with no pass
+    /// over the insertions' cuts.
+    others: Vec<usize>,
+}
 
 impl Cuts {
     /// `cut` at `at`, after the cuts so far.
     pub fn push(&mut self, at: usize, cut: Cut) {
-        debug_assert!(self.0.last().is_none_or(|&(last, _)| last <= at));
-        self.0.push((at, cut));
+        debug_assert!(self.cuts.last().is_none_or(|&(last, _)| last <= at));
+        if !matches!(cut, Cut::Insertion | Cut::Put) {
+            self.others.push(self.cuts.len());
+        }
+        self.cuts.push((at, cut));
     }
 
     /// Room for `additional` more cuts (one allocation for a document's cuts).
     pub fn reserve(&mut self, additional: usize) {
-        self.0.reserve(additional);
+        self.cuts.reserve(additional);
     }
 
     /// The cuts of `other`, after these.
     pub fn extend(&mut self, other: Cuts) {
-        if self.0.is_empty() {
-            self.0 = other.0;
+        if self.cuts.is_empty() {
+            *self = other;
             return;
         }
         debug_assert!(other
-            .0
+            .cuts
             .first()
-            .is_none_or(|&(first, _)| { self.0.last().is_none_or(|&(last, _)| last <= first) }));
-        self.0.extend(other.0);
+            .is_none_or(|&(first, _)| { self.cuts.last().is_none_or(|&(last, _)| last <= first) }));
+        let offset = self.cuts.len();
+        self.others
+            .extend(other.others.iter().map(|&index| index + offset));
+        self.cuts.extend(other.cuts);
+    }
+
+    /// The last cut's offset (0 for none).
+    #[inline]
+    fn last_at(&self) -> usize {
+        self.cuts.last().map_or(0, |&(at, _)| at)
+    }
+
+    /// No cut.
+    fn clear(&mut self) {
+        self.cuts.clear();
+        self.others.clear();
     }
 
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
-        self.0
+        self.cuts
             .iter()
             .filter(|(_, cut)| matches!(cut, Cut::Insertion | Cut::Put))
             .map(|&(at, _)| at)
@@ -2297,7 +2339,9 @@ impl Cuts {
     /// A cursor that writes the buffer from its start.
     pub fn cursor(&self) -> CutCursor<'_> {
         CutCursor {
-            cuts: &self.0,
+            cuts: &self.cuts,
+            others: &self.others,
+            other: 0,
             next: 0,
             region: (0, Site::Report),
             skipping: false,
@@ -2400,7 +2444,7 @@ impl CutBuffer {
     /// (`ReportWrite::end_insertion`).
     #[inline]
     fn end_open(&mut self) {
-        let last = self.cuts.0.last().map_or(0, |&(at, _)| at);
+        let last = self.cuts.last_at();
         if self.bytes.len() > last {
             self.cuts.push(self.bytes.len(), Cut::Insertion);
         }
@@ -2429,7 +2473,7 @@ impl CutBuffer {
             .cursor()
             .write(writer, &self.bytes, 0, self.bytes.len());
         self.bytes.clear();
-        self.cuts.0.clear();
+        self.cuts.clear();
         result
     }
 }
@@ -2449,6 +2493,10 @@ pub(crate) fn report_pieces(site: Site, report: &[u8]) -> Vec<BufferPiece> {
 /// The writing of a buffer with its `Cuts`, part by part (`write`).
 pub struct CutCursor<'c> {
     cuts: &'c [(usize, Cut)],
+    /// `Cuts::others`.
+    others: &'c [usize],
+    /// The first of `others` at or after `next`, or before it (`write_until` moves it on).
+    other: usize,
     next: usize,
     /// Where the region being written starts, and its site.
     region: (usize, Site),
@@ -2488,14 +2536,23 @@ impl CutCursor<'_> {
         let cuts = &self.cuts[..cuts_end.min(self.cuts.len())];
         let mut at = from;
         loop {
-            // The run of insertions up to the next region or flush (or `to`), in one call.
+            // The run of insertions up to the next region or flush (or `to`), in one call: the
+            // insertions' cuts before the next of the others (`Cuts::others`) at or before `to`.
             let run = self.next;
-            let mut next = run;
-            while cuts.get(next).is_some_and(|&(cut_at, cut)| {
-                cut_at <= to && matches!(cut, Cut::Insertion | Cut::Put)
-            }) {
-                next += 1;
+            while self
+                .others
+                .get(self.other)
+                .is_some_and(|&index| index < run)
+            {
+                self.other += 1;
             }
+            let other_index = self
+                .others
+                .get(self.other)
+                .map_or(cuts.len(), |&index| index.min(cuts.len()));
+            let next = run
+                + cuts[run.min(other_index)..other_index]
+                    .partition_point(|&(cut_at, _)| cut_at <= to);
             let other = cuts.get(next).copied().filter(|&(cut_at, _)| cut_at <= to);
             let stop = other.map_or(to, |(cut_at, _)| cut_at).max(at);
             if !self.skipping && (stop > at || next > run) {
@@ -2652,33 +2709,122 @@ pub fn insert(out: &mut (impl ReportWrite + ?Sized), bytes: &[u8]) -> std::io::R
     out.insertion(bytes)
 }
 
-/// NCBI's insertions of `parts`, an `operator<<` chain: each part one insertion of its `Display`
-/// (a string, or a number as NCBI's `num_put` formats it into its bytes first). A part that shows
-/// no byte is no insertion (an empty string NCBI inserts is `ReportWrite::insertion(b"")`).
+/// NCBI's insertions of `parts`, an `operator<<` chain: each part one insertion of its text
+/// (`InsertionPart`: a string, or a number as NCBI's `num_put` formats it into its bytes first). A
+/// part that shows no byte is no insertion (an empty string NCBI inserts is
+/// `ReportWrite::insertion(b"")`).
 pub fn insert_each(
     out: &mut (impl ReportWrite + ?Sized),
-    parts: &[&dyn std::fmt::Display],
+    parts: &[&dyn InsertionPart],
 ) -> std::io::Result<()> {
     out.end_insertion()?;
     for part in parts {
-        // Formatted first, as `num_put` formats a number: one insertion whatever the writes of
-        // its `Display` (a negative number's sign and digits are two).
-        let mut text = [0u8; 64];
-        let mut cursor = std::io::Cursor::new(&mut text[..]);
-        if std::io::Write::write_fmt(&mut cursor, format_args!("{part}")).is_ok() {
-            let len = cursor.position() as usize;
-            if len > 0 {
-                out.insertion(&text[..len])?;
+        match part.text() {
+            PartText::Bytes(bytes) => {
+                if !bytes.is_empty() {
+                    out.insertion(bytes)?;
+                }
             }
-        } else {
-            let text = part.to_string();
-            if !text.is_empty() {
-                out.insertion(text.as_bytes())?;
+            // Formatted first, as `num_put` formats a number: one insertion (a negative
+            // number's sign and digits too).
+            PartText::Integer(magnitude, negative) => {
+                let mut digits = [0u8; 21];
+                out.insertion(crate::utils::decimal::decimal_digits(
+                    magnitude,
+                    negative,
+                    &mut digits,
+                ))?;
             }
+            PartText::Shown(shown) => insert_shown(out, shown)?,
         }
     }
     Ok(())
 }
+
+/// One insertion of the bytes of `shown`'s `Display` (`PartText::Shown`), formatted first: one
+/// insertion whatever the writes of its `Display`, none where it shows no byte.
+fn insert_shown(
+    out: &mut (impl ReportWrite + ?Sized),
+    shown: &dyn std::fmt::Display,
+) -> std::io::Result<()> {
+    let mut text = [0u8; 64];
+    let mut cursor = std::io::Cursor::new(&mut text[..]);
+    if std::io::Write::write_fmt(&mut cursor, format_args!("{shown}")).is_ok() {
+        let len = cursor.position() as usize;
+        if len > 0 {
+            out.insertion(&text[..len])?;
+        }
+    } else {
+        let text = shown.to_string();
+        if !text.is_empty() {
+            out.insertion(text.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// A part of an `operator<<` chain of NCBI's (`insert_each`): its text as NCBI's stream inserts it.
+pub trait InsertionPart {
+    /// The part's text (`PartText`).
+    fn text(&self) -> PartText<'_>;
+}
+
+/// The text of a part of `insert_each`'s chain (`InsertionPart::text`).
+pub enum PartText<'a> {
+    /// A string's bytes.
+    Bytes(&'a [u8]),
+    /// An integer: its magnitude and whether it is negative, which `insert_each` writes in decimal
+    /// (`utils::decimal::decimal_digits`, the bytes of its `Display`) with no `core::fmt`.
+    Integer(u64, bool),
+    /// Any other value's `Display` (a `double` as LOSAT writes NCBI's), formatted first.
+    Shown(&'a dyn std::fmt::Display),
+}
+
+impl InsertionPart for str {
+    #[inline]
+    fn text(&self) -> PartText<'_> {
+        PartText::Bytes(self.as_bytes())
+    }
+}
+
+impl InsertionPart for String {
+    #[inline]
+    fn text(&self) -> PartText<'_> {
+        PartText::Bytes(self.as_bytes())
+    }
+}
+
+impl InsertionPart for dyn std::fmt::Display + '_ {
+    fn text(&self) -> PartText<'_> {
+        PartText::Shown(self)
+    }
+}
+
+impl<T: InsertionPart + ?Sized> InsertionPart for &T {
+    #[inline]
+    fn text(&self) -> PartText<'_> {
+        (**self).text()
+    }
+}
+
+macro_rules! integer_parts {
+    ($($unsigned:ty),* ; $($signed:ty),*) => {
+        $(impl InsertionPart for $unsigned {
+            #[inline]
+            fn text(&self) -> PartText<'_> {
+                PartText::Integer(*self as u64, false)
+            }
+        })*
+        $(impl InsertionPart for $signed {
+            #[inline]
+            fn text(&self) -> PartText<'_> {
+                PartText::Integer(self.unsigned_abs() as u64, *self < 0)
+            }
+        })*
+    };
+}
+
+integer_parts!(u8, u16, u32, u64, usize; i8, i16, i32, i64, isize);
 
 /// One insertion of NCBI's of `len` bytes that LOSAT streams instead of holding (the organism
 /// report, whose runs of about 4 GiB of spaces `tax_report` keeps as counts): `fill` gives the bytes to

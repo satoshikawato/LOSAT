@@ -368,8 +368,8 @@ fn write_on_pool<W: crate::report::ostream::ReportWrite>(
             let (buffer, reads) = buffer?;
             crate::report::query_warnings::write_marked(
                 &buffer.bytes,
-                &buffer.cuts,
-                &reads,
+                buffer.cuts,
+                reads,
                 piece.q_idx,
                 &mut *writer,
                 warnings.as_deref_mut(),

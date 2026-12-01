@@ -3669,9 +3669,9 @@ fn write_gap_penalties<W: ReportWrite + ?Sized>(
         writer,
         &[
             &"Gap Penalties: Existence: ",
-            existence,
+            &existence,
             &", Extension: ",
-            extension,
+            &extension,
             &"\n",
         ],
     )

@@ -222,15 +222,15 @@ test('an input that the CLI refuses under -parse_deflines is refused in the form
   expect(cli.stderr.toString('utf8')).toBe(`Error: ${message}\n`);
 });
 
-// One record as the query and the subject, with lower-case letters and -lcase_masking: LOSAT refuses
-// outfmt 0 of a record that is both a query and a subject under -parse_deflines and has masks, that
-// format's alone (round 2 of line WQA's sweep, D7, 2026-11-19). With -outfmt 6 the run writes the
-// CLI's outfmt 6 and 7, outfmt 0 stays empty and the warnings end with the CLI's error of outfmt 0;
-// without -outfmt (outfmt 0) the run fails with that error, as the CLI fails.
-test('a record that is both a query and a subject and has masks: outfmt 0 alone is refused, as the CLI refuses it', async ({ page }, testInfo) => {
+// One record as the query and the subject, with lower-case letters and -lcase_masking: outfmt 0
+// draws the record's masks as NCBI BLAST+ 2.17.0 draws them, through the first row whose Seq-id
+// matches (line RG-KB item 12d, 2026-11-29; LOSAT refused that format alone before, round 2 of line
+// WQA's sweep, D7). With -outfmt 6 the run writes the CLI's outfmt 0, 6 and 7; without -outfmt it
+// writes the CLI's outfmt 0. The notices of an outfmt 0 that could not be written are in
+// results.spec.ts ('outfmt 0 that could not be written ...').
+test('a record that is both a query and a subject and has masks: outfmt 0 is the CLI\'s', async ({ page }, testInfo) => {
   const record = `>gb|AB000001.1| shared record\n${DNA.slice(0, 40).toLowerCase()}${DNA.slice(40)}\n`;
   const words = ['blastn', '-parse_deflines', '-lcase_masking'] as const;
-  const message = "the record gb|AB000001.1| is both a query and a subject under -parse_deflines and has masks (NCBI BLAST+ draws them at the other record's places in outfmt 0); this is not supported by LOSAT's BLASTN";
   for (const [run, extra] of [[1, ' -outfmt 6'], [2, '']] as const) {
     if (run > 1) await page.getByTestId('tab-search').click();
     await program(page, 'blastn');
@@ -243,41 +243,35 @@ test('a record that is both a query and a subject and has masks: outfmt 0 alone 
     await page.getByTestId('param-extra').fill(`-parse_deflines${extra}`);
     await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
     await submit(page);
-    await waitStatus(page, run, run === 1 ? 'completed' : 'failed');
+    await waitStatus(page, run, 'completed');
   }
-  await pickRun(page, 2);
-  await expect(page.getByTestId('results-status')).toContainText(message);
-  // The results of run 1 say that outfmt 0 could not be written, from the engine's report of the outputs that
-  // failed (ABI v2 §5, stream 9; round 3 of D7), not that it shows the alignments of a first 0 subjects.
   await chooseRun(page, 1);
-  const notices = page.getByTestId('results-notice');
-  await expect(notices.and(page.locator('[data-kind="outfmt0-failed"]'))).toHaveText(
-    "outfmt 0 could not be written (its error is under Warnings in Run details), so no alignment is linked to this query's 1 subject. outfmt 6 and 7 hold the HSPs.",
-  );
-  await expect(notices.and(page.locator('[data-kind="outfmt0-partial"]'))).toHaveCount(0);
-  await page.getByTestId('results-view-hits').click();
-  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveText(
-    'No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is under Warnings in Run details. The outfmt 6 row below and outfmt 7 hold the HSP.',
-  );
+  await expect(page.getByTestId('results-notice').and(page.locator('[data-kind="outfmt0-failed"]'))).toHaveCount(0);
   await showOutput(page, 1, 0, false);
-  await expect(page.getByTestId('outputs-not-written')).toHaveText('outfmt 0 could not be written: its error is under Warnings in Run details.');
-  await showOutput(page, 1, 6, false);
   await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
-  const { outputs, warnings } = await storedOutputs(page, 1);
-  expect(outputs[0].length, 'outfmt 0 is refused').toBe(0);
-  expect(outputs[6].toString('utf8').split('\t').slice(0, 2)).toEqual(['AB000001.1', 'AB000001.1']);
+  // Each run's command gives the pasted inputs the run's own names, which outfmt 0 and 7 show (the
+  // subject's): the CLI's runs take the names of the run that they are compared with, from the run
+  // details that storedOutputs leaves open.
+  const second = await storedOutputs(page, 2);
+  const secondNames = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
+  const first = await storedOutputs(page, 1);
+  const firstNames = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
+  expect(first.outputs[0].toString('utf8'), 'outfmt 0 is written').toContain('Query=');
+  expect(second.outputs[0].toString('utf8'), 'run 2: outfmt 0 is written').toContain('Query=');
+  expect(first.outputs[6].toString('utf8').split('\t').slice(0, 2)).toEqual(['AB000001.1', 'AB000001.1']);
   if (NATIVE === undefined) {
     testInfo.annotations.push({ type: 'skip', description: `The bytes of the outputs: ${NO_NATIVE_REASON}` });
     return;
   }
-  const names = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
-  const zero = nativeRun(words, record, record, 0, names);
-  expect(zero.status).toBe(1);
-  expect(zero.stderr.toString('utf8')).toBe(`Error: ${message}\n`);
-  for (const format of [6, 7] as const) {
-    const cli = nativeRun(words, record, record, format, names);
+  for (const format of [0, 6, 7] as const) {
+    const cli = nativeRun(words, record, record, format, firstNames);
     expect(cli.status, `-outfmt ${format}: ${cli.stderr}`).toBe(0);
-    expect(outputs[format].equals(cli.stdout), `-outfmt ${format}`).toBe(true);
-    if (format === 6) expect(warnings, 'the warnings: outfmt 6\'s, then the error of outfmt 0').toBe(`${cli.stderr.toString('utf8')}Error: ${message}\n`);
+    expect(first.outputs[format].equals(cli.stdout), `run 1, -outfmt ${format}`).toBe(true);
+    // The warnings are those of the run's own format (-outfmt 6).
+    if (format === 6) expect(first.warnings, 'run 1: the warnings of -outfmt 6').toBe(cli.stderr.toString('utf8'));
   }
+  const cli = nativeRun(words, record, record, 0, secondNames);
+  expect(cli.status, `run 2: ${cli.stderr}`).toBe(0);
+  expect(second.outputs[0].equals(cli.stdout), 'run 2, outfmt 0').toBe(true);
+  expect(second.warnings, 'run 2: the warnings of outfmt 0').toBe(cli.stderr.toString('utf8'));
 });

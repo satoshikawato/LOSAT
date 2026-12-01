@@ -1921,6 +1921,26 @@ fn posts_from_failed<T>(
     from_failed
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
+/// The search's first request of the database's OIDs (`-db`'s `database`), in the first batch
+/// NCBI searches (not one of invalid queries only: `skipped`, each query's batch's): NCBI's lines
+/// of the alias files' id lists where it builds the OID list there (none after), with that batch's
+/// first query (`common::database::first_search_start`); none where it searches none.
+fn first_search_start(
+    database: Option<&TblastnDatabase>,
+    skipped: &[bool],
+) -> Option<(usize, crate::report::diag_log::Posts)> {
+    database.and_then(|database| {
+        crate::algorithm::common::database::first_search_start(
+            &database.db,
+            skipped
+                .iter()
+                .enumerate()
+                .map(|(query, &skipped)| (query, !skipped)),
+        )
+    })
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -3264,19 +3284,7 @@ fn search(
                 .collect(),
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),
-            // The search's first request of the database's OIDs, in the first batch NCBI searches
-            // (not one of invalid queries only, `query_batch_skipped`; none where it searches
-            // none): NCBI's lines of the alias files' id lists where it builds the OID list there
-            // (none after).
-            database.and_then(|database| {
-                crate::algorithm::common::database::first_search_start(
-                    &database.db,
-                    query_batch_skipped
-                        .iter()
-                        .enumerate()
-                        .map(|(query, &skipped)| (query, !skipped)),
-                )
-            }),
+            first_search_start(database, &query_batch_skipped),
         );
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);

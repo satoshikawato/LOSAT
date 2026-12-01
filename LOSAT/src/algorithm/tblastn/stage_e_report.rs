@@ -166,6 +166,21 @@ impl<'a> ShownSubjects<'a> {
             Self::Database { reported, .. } => reported.parsed_subject(rank),
         }
     }
+
+    /// The Seq-align id of the subject of rank `rank` (`records`, the subject set's records): its
+    /// parsed Seq-align id (`parsed_subject`), else the OID's `gnl|BL_ORD_ID|n` or the record's
+    /// local id.
+    pub(super) fn seq_id(
+        &self,
+        rank: usize,
+        records: &'a [FastaRecord],
+    ) -> crate::report::seqid::SeqId<'a> {
+        match (self.parsed_subject(rank), self.oid(rank)) {
+            (Some(parsed), _) => crate::report::seqid::SeqId::Db(parsed.alignment_id()),
+            (None, Some(oid)) => crate::report::seqid::SeqId::BlOrdId(oid),
+            (None, None) => crate::report::seqid::SeqId::Local(&records[rank].local_id),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:759-835,1411-1458:
@@ -559,6 +574,7 @@ pub(super) fn render(
         Some(std::sync::Arc::new(pairwise_hits(
             query_records,
             subject_records,
+            shown,
             subject_letters,
             hitlists,
             scoring,
@@ -572,16 +588,6 @@ pub(super) fn render(
             query_bioseq,
             anchored_formats.then_some(&mut section_masks),
             html_masks.as_mut(),
-            &|q_idx: u32, s_idx: u32| -> bool {
-                crate::report::query_anchored::alignment_ids_match(
-                    query_records,
-                    subject_records,
-                    matches!(shown, ShownSubjects::Database { .. })
-                        .then(|| shown.parsed_subjects()),
-                    q_idx,
-                    s_idx,
-                )
-            },
         )?))
     } else {
         None
@@ -1494,6 +1500,9 @@ pub(super) fn hsp_scores(
 fn pairwise_hits(
     query_records: &[FastaRecord],
     subject_records: &[FastaRecord],
+    // The subjects' Seq-align ids (`ShownSubjects::seq_id`), which `query_row_masks` compares with
+    // the query's.
+    shown: &ShownSubjects<'_>,
     subject_letters: SubjectLetters<'_>,
     hitlists: &[KappaResultHitList],
     scoring: LocalStageDScoring,
@@ -1514,9 +1523,6 @@ fn pairwise_hits(
     // Under `-html`, the rows' masks of each hit, in the order of the hits
     // (`report::pairwise::HtmlRowMasks`).
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
-    // Whether a query's and a subject's Seq-align ids `CSeq_id::Match`
-    // (`query_anchored::alignment_ids_match`), by `q_idx` and `s_idx`.
-    ids_match: &dyn Fn(u32, u32) -> bool,
 ) -> Result<Vec<PairwiseHit>> {
     let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
     let mut hits = Vec::new();
@@ -1547,6 +1553,13 @@ fn pairwise_hits(
             // The subject's letters, or (EXPERIMENT, LOSAT_X_TBNSTORE) its packed form, of which
             // the translations and the rows below read windows.
             let subject_seq = subject_letters.nt(oid);
+            // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
+            // misses the query's row then goes through the subject's (`query_row_masks`).
+            let pair = !report_masks.is_empty()
+                && crate::seqid::relation::row_matches(
+                    query_records[q_idx].seq_id(),
+                    shown.seq_id(oid, subject_records),
+                );
             let mut translation = TargetTranslation::of(subject_seq, &code);
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 let hsp = &linked.hsp;
@@ -1595,28 +1608,26 @@ fn pairwise_hits(
                         if html_masks.is_some() {
                             row_masks.clear();
                         }
-                        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
-                        // Where the ids `Match`, a query mask that misses the query row goes to
-                        // the subject row's columns, its positions read as the subject's
-                        // nucleotides (`query_anchored::mask_row`).
-                        let s_residue = |column: usize| sseq.as_bytes()[column] != b'-';
-                        let subject_row = (!report_masks.is_empty()
-                            && ids_match(q_idx as u32, oid as u32))
-                        .then(|| crate::report::query_anchored::RowPlace {
-                            letters: sseq.as_bytes(),
-                            residue: &s_residue,
-                            seq_range: (
-                                (s_start.min(s_end) - 1) as u32,
-                                (s_start.max(s_end) - 1) as u32,
-                            ),
-                            plus: hsp.frame > 0,
-                            width: 3,
+                        // The subject's row in its record's nucleotides (`record_coordinates`).
+                        let s_shift = ranges.subjects.offset(oid) as u32;
+                        let sbjct_letters = sseq.as_bytes();
+                        let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
+                            crate::report::query_anchored::LocRow {
+                                letters: sbjct_letters,
+                                residue: move |column: usize| sbjct_letters[column] != b'-',
+                                seq_range: (
+                                    (s_start.min(s_end) - 1) as u32 + s_shift,
+                                    (s_start.max(s_end) - 1) as u32 + s_shift,
+                                ),
+                                plus: frame > 0,
+                                width: 3,
+                            }
                         });
                         let qseq = query_row_masks(
                             qseq,
                             &report_masks,
-                            hsp.q_start,
-                            hsp.q_end,
+                            (hsp.q_start, hsp.q_end),
+                            ranges.queries.offset(q_idx) as u32,
                             subject_row,
                             &mut row_masks,
                         )?;
@@ -1944,44 +1955,43 @@ fn write_pairwise(
 /// and the Web adapter show it (and outfmt 0, which gets no lists, `query_anchored::output_seq`).
 /// A query with masks is a FASTA record, which holds no `-` (a PSSM query's search sets none).
 /// The subject row has no masks: it is a translation (width 3, a frame of ±1 to 3), and the
-/// subjects' masks have no frame (`anchored`), so NCBI shows none of them there. With
-/// `subject_row` (the subject's id `Match`es the query's) a mask that misses the query row's
-/// range takes the subject row's columns where it meets that row's range, in nucleotides
-/// (`HspMasks::set_row_across`; probe of fix round 1 of line RG-X item X7-1w, fix1/tr).
-fn query_row_masks(
+/// subjects' masks have no frame (`anchored`), so NCBI shows none of them there. The masks and the
+/// row are placed in the query record's positions (`q_shift`, `-query_loc`'s start), which
+/// `x_FillLocList` compares with the subject's row `subject` (in its record's nucleotides, given
+/// where the rows' Seq-ids match): a mask that misses the query's row and meets the subject's goes
+/// to the subject row's columns (line RG-KB item 12d).
+fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
     report_masks: &[(usize, usize)],
-    q_start: i32,
-    q_end: i32,
-    subject_row: Option<crate::report::query_anchored::RowPlace<'_>>,
+    (q_start, q_end): (i32, i32),
+    q_shift: u32,
+    subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
     masks: &mut crate::report::query_anchored::HspMasks,
 ) -> Result<String> {
     if report_masks.is_empty() {
         return Ok(row);
     }
     let range = (
-        u32::try_from(q_start)?,
-        u32::try_from(q_end)?.saturating_sub(1),
+        u32::try_from(q_start)? + q_shift,
+        u32::try_from(q_end)?.saturating_sub(1) + q_shift,
     );
     let letters = row.as_bytes();
-    let shown = report_masks
-        .iter()
-        .filter(|&&(left, right)| left < right)
-        .map(|&(left, right)| (left as u32, right as u32 - 1, 0));
-    let residue = |column: usize| letters[column] != b'-';
-    match subject_row {
-        Some(subject_row) => {
-            let query_row = crate::report::query_anchored::RowPlace {
-                letters,
-                residue: &residue,
-                seq_range: range,
-                plus: true,
-                width: 1,
-            };
-            masks.set_row_across(0, 0, [query_row, subject_row], shown);
-        }
-        None => masks.set_row(0, 0, letters, residue, range, true, 1, shown),
-    }
+    masks.set_row(
+        0,
+        0,
+        crate::report::query_anchored::LocRow {
+            letters,
+            residue: |column: usize| letters[column] != b'-',
+            seq_range: range,
+            plus: true,
+            width: 1,
+        },
+        subject,
+        report_masks
+            .iter()
+            .filter(|&&(left, right)| left < right)
+            .map(|&(left, right)| (left as u32 + q_shift, right as u32 - 1 + q_shift, 0)),
+    );
     if masks.row(0).is_none() {
         return Ok(row);
     }

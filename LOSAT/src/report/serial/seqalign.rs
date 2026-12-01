@@ -1505,11 +1505,25 @@ pub(crate) fn subject_remap_exception() -> NcbiException {
     )
 }
 
+/// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
+/// `-parse_deflines`, whose `CSeq_loc_Mapper_Base::CollectSynonyms` `subject_remap_stop` asks
+/// (`seqid::relation::mapper_synonyms`): its best id (`FindBestChoice` with `BestRank`; a PSSM's
+/// first id). `None` without the option (a generated id): the batch goes on.
+fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
+    records: &[R],
+    index: usize,
+) -> Option<&crate::seqid::model::ParsedSeqId> {
+    records
+        .get(index)
+        .and_then(|record| record.names().believed)
+        .map(|ids| &ids.best)
+}
+
 /// The stop of a BLASTX or TBLASTN query batch searched against `-subject`'s records
 /// (`subject_remap_exception`): `aligned` names the query and the subject (indices of `queries`
 /// and `subjects`) of each of the batch's hit lists that gets a Seq-align, and the batch stops
 /// where one of them has a query and a subject whose Seq-align ids
-/// (`query_anchored::record_alignment_id`) the remap's mapper takes for one sequence
+/// (`record_alignment_id`) the remap's mapper takes for one sequence
 /// (`seqid::relation::mapper_synonyms`; not every pair that `CSeq_id::Match`es: `tr||N` and
 /// `sp||N` run). NCBI makes a batch's Seq-aligns at the end of its search, so the run ends there,
 /// rc 255, before any byte of the batch's reports, after those of the batches before (no epilog).
@@ -1520,7 +1534,6 @@ pub(crate) fn subject_remap_stop<R: crate::blastinput::fasta_reader::NamedRecord
     subjects: &[R],
     aligned: impl IntoIterator<Item = (usize, usize)>,
 ) -> Option<anyhow::Error> {
-    use crate::report::query_anchored::record_alignment_id;
     let stops = aligned.into_iter().any(|(query, subject)| {
         match (
             record_alignment_id(queries, query),
@@ -2631,7 +2644,7 @@ pub(crate) fn write_query_to(
             writer.site(Site::Serial { whole: false })?;
             writer.write_all(buf)?;
             writer.ncbi_flush()?;
-            diagnostics.write_all(&thrown.post(Some(app)))?;
+            diagnostics.write_all(&thrown.post(crate::ncbi_exception::program_prefix(app)))?;
             return Err(crate::report::blast_xml::writer::run_ending_exception(
                 &thrown.exception(),
             ));

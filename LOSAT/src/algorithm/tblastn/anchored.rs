@@ -21,8 +21,7 @@ use crate::algorithm::tblastx::report::DisplayCode;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
-    alignment_keys_match, database_label, query_record_letters, record_label, Mask,
-    ReportSequences, SeqKey,
+    database_label, query_record_letters, record_label, Mask, ReportSequences,
 };
 use crate::report::row_letters::QueryLetters;
 
@@ -88,6 +87,14 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.shown.seq_id(s_idx as usize, self.subject_records)
+    }
+
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
         if let Some(masks) = self.query_masks.get(q_idx) {
             out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
@@ -95,20 +102,6 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
-
-    /// The query's and the subjects' Seq-align ids, as the query rows of outfmt 0 compare them
-    /// (`stage_e_report`): a database sequence's of its parsed deflines.
-    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
-        alignment_keys_match(
-            self.queries,
-            self.subject_records,
-            matches!(self.shown, ShownSubjects::Database { .. })
-                .then(|| self.shown.parsed_subjects()),
-            q_idx as u32,
-            a,
-            b,
-        )
-    }
 
     fn subject_genetic_code(&self) -> Option<DisplayCode> {
         Some(self.code)

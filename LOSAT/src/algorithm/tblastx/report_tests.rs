@@ -59,7 +59,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &code,
         &placements,
         &placements,
-        None,
+        Default::default,
         None,
     );
     let counts: Vec<(usize, i64)> = rows

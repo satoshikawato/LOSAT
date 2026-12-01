@@ -30,8 +30,6 @@ pub struct RecordMark {
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
     /// nucleotide record: NCBI's packed letters do not tell them apart).
     digest: u64,
-    /// Whether it has lower-case letters.
-    lowercase: bool,
 }
 
 impl RecordMark {
@@ -42,7 +40,6 @@ impl RecordMark {
         protein: bool,
         letters: &[u8],
         gaps: impl Iterator<Item = (u32, u32)>,
-        lowercase: bool,
     ) -> Self {
         let mut hasher = DefaultHasher::new();
         protein.hash(&mut hasher);
@@ -64,17 +61,13 @@ impl RecordMark {
         }
         Self {
             digest: hasher.finish(),
-            lowercase,
         }
     }
 }
 
 /// A record that a reader of the other role has read too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SharedRecord {
-    /// Whether one of the two copies has lower-case letters.
-    pub lowercase: bool,
-}
+pub struct SharedRecord;
 
 /// The ids of the records of one role (`IdScope::add_record`).
 #[derive(Clone, Debug, Default)]
@@ -170,8 +163,8 @@ impl IdScope {
                     .copied()
                     .flatten()
                     .zip(mark)
-                    .filter(|(theirs, mine)| theirs.digest == mine.digest);
-                let Some((theirs, mine)) = copy else {
+                    .is_some_and(|(theirs, mine)| theirs == mine);
+                if !copy {
                     let mut fasta = Vec::new();
                     label::fasta(id, &mut fasta);
                     let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
@@ -184,10 +177,8 @@ impl IdScope {
                          ({ncbi}); this is not supported by LOSAT's {program}",
                         String::from_utf8_lossy(&fasta)
                     );
-                };
-                shared = Some(SharedRecord {
-                    lowercase: theirs.lowercase || mine.lowercase,
-                });
+                }
+                shared = Some(SharedRecord);
             }
             own.own.extend(keys.iter().map(|&key| (key, mark)));
             own.weak.extend(weak.iter().copied());

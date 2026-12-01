@@ -11,8 +11,8 @@ fn encode(text: &str) -> Vec<u8> {
 
 fn rows_of(query: &[u8]) -> QueryPssm {
     let matrix = crate::utils::matrix::protein_score_rows(ScoringMatrix::Blosum62);
-    QueryPssm {
-        rows: query
+    QueryPssm::new(
+        query
             .iter()
             .map(|&q| {
                 let mut row = [0i32; BLASTAA_SIZE];
@@ -22,7 +22,7 @@ fn rows_of(query: &[u8]) -> QueryPssm {
                 row
             })
             .collect(),
-    }
+    )
 }
 
 /// The scores of the gap residue (the zero bytes after the query's letters) against each letter.

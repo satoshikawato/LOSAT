@@ -11,18 +11,16 @@
 //! - Masks: the query's `TMaskedQueryRegions` (`pairwise::Rows::query_masks`) and each subject's
 //!   masks of its HSP list with the query (`GetSubjectMasks`, `pairwise::Rows::subject_masks`).
 
-use std::sync::Arc;
-
 use super::hsp::BlastnHitList;
 use super::pairwise::{QueryRecords, Rows};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
-use crate::report::db_subject::ParsedSubject;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, subject_is_query_record, Mask,
-    ReportSequences, SeqKey,
+    ReportSequences,
 };
+use crate::report::record::SubjectNames;
 
 /// What the sections of a BLASTN report read (module doc).
 pub(crate) struct AnchoredSequences<'a> {
@@ -32,11 +30,10 @@ pub(crate) struct AnchoredSequences<'a> {
     /// The subjects' letters by subject index (a database's by rank).
     pub(crate) subjects: SubjectLetters<'a>,
     pub(crate) subject_placements: &'a Placements,
-    /// The database sequences with parsed Seq-ids by rank (a `-db` search).
-    pub(crate) parsed: &'a [Option<Arc<ParsedSubject>>],
-    /// The ordinal id of each rank and the database's OID of each ordinal id (a `-db` search;
-    /// `None` for `-subject` records).
-    pub(crate) listed_ordinals: Option<(&'a [u32], crate::seqdb::OidMap<'a>)>,
+    /// The subjects as the report names them: the `-subject` records, or a `-db` search's
+    /// ordinal ids with their OIDs and parsed Seq-ids by rank (`report_write::subject_names_of`,
+    /// which outfmt 0's rows read too).
+    pub(crate) names: SubjectNames<'a>,
     pub(crate) show_gis: bool,
     /// The masks that the report shows (outfmt 0's `Rows`).
     pub(crate) rows: &'a Rows<'a>,
@@ -65,14 +62,15 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// (`subject_is_query_record`; a database sequence with the query's id is refused before the
     /// reports).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.listed_ordinals.is_none()
-            && match (
-                self.queries.get(q_idx),
-                self.subjects.records().get(s_idx as usize),
-            ) {
-                (Some(query), Some(subject)) => subject_is_query_record(query, subject),
-                _ => false,
+        match self.names {
+            SubjectNames::Records(records) => {
+                match (self.queries.get(q_idx), records.get(s_idx as usize)) {
+                    (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                    _ => false,
+                }
             }
+            SubjectNames::Database { .. } => false,
+        }
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
@@ -106,14 +104,27 @@ impl ReportSequences for AnchoredSequences<'_> {
 
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
-        match self.listed_ordinals {
-            Some((ordinals, oids)) => database_label(
-                self.parsed.get(s_idx).and_then(Option::as_deref),
+        match self.names {
+            SubjectNames::Database {
+                ordinals,
+                oids,
+                parsed,
+                ..
+            } => database_label(
+                parsed.get(s_idx).and_then(Option::as_deref),
                 oids.oid(ordinals[s_idx]),
                 out,
             ),
-            None => record_label(&self.subjects.records()[s_idx], self.show_gis, out),
+            SubjectNames::Records(records) => record_label(&records[s_idx], self.show_gis, out),
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.names.seq_id(s_idx as usize)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
@@ -131,10 +142,5 @@ impl ReportSequences for AnchoredSequences<'_> {
         {
             push_masks(&self.rows.subject_masks(&hsp_list.hsps), out);
         }
-    }
-
-    /// The Seq-align ids of outfmt 0's rows (`pairwise::Rows::ids_match`).
-    fn ids_match(&self, q_idx: usize, a: SeqKey, b: SeqKey) -> bool {
-        self.rows.ids_match(q_idx, a, b)
     }
 }

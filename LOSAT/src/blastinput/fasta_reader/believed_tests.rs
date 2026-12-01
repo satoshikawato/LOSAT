@@ -423,19 +423,20 @@ fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
     }
 }
 
-// The order of the readers does not change it, and the second reader's record knows.
+// The order of the readers does not change it, the case of the letters neither, and the second
+// reader's record knows.
 #[test]
-fn one_record_is_marked_with_the_lower_case_of_either_copy() {
-    for (first, second, lowercase) in [
-        (&b">q1 t\nACGT\n"[..], &b">q1 t\nACGT\n"[..], false),
-        (b">q1 t\nacGT\n", b">q1 t\nACGT\n", true),
-        (b">q1 t\nACGT\n", b">q1 t\nacGT\n", true),
+fn one_record_is_marked_whatever_the_case_of_either_copy() {
+    for (first, second) in [
+        (&b">q1 t\nACGT\n"[..], &b">q1 t\nACGT\n"[..]),
+        (b">q1 t\nacGT\n", b">q1 t\nACGT\n"),
+        (b">q1 t\nACGT\n", b">q1 t\nacGT\n"),
     ] {
         let scope = std::sync::Arc::new(IdScope::default());
         let subjects = read_in(&scope, "subject", "BLASTN", false, first).unwrap();
         assert_eq!(ids_of(&subjects[0]).shared, None);
         let queries = read_in(&scope, "query", "BLASTN", false, second).unwrap();
-        assert_eq!(ids_of(&queries[0]).shared, Some(SharedRecord { lowercase }));
+        assert_eq!(ids_of(&queries[0]).shared, Some(SharedRecord));
     }
 }
 
@@ -456,28 +457,6 @@ fn the_ids_of_a_search_do_not_reach_the_next_search() {
     read_in(&first, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap_err();
     let second = std::sync::Arc::new(IdScope::default());
     read_in(&second, "subject", "BLASTN", false, b">kept1 u\nACGT\n").unwrap();
-}
-
-// Masks of a shared query: the masks of the query, or with `-lcase_masking` the lower case of
-// either copy (DECISIONS 19).
-#[test]
-fn outfmt_0_refuses_the_masks_of_a_shared_record_only() {
-    let scope = std::sync::Arc::new(IdScope::default());
-    read_in(&scope, "subject", "BLASTN", false, b">same1 t\nACgt\n").unwrap();
-    let queries = read_in(
-        &scope,
-        "query",
-        "BLASTN",
-        false,
-        b">other1 t\nACGT\n>same1 t\nACGT\n",
-    )
-    .unwrap();
-    let refused = |masked: usize, lcase: bool| {
-        refuse_shared_masks(&queries, |index| index == masked, lcase, "BLASTN").is_err()
-    };
-    assert!(!refused(0, false));
-    assert!(refused(1, false));
-    assert!(refused(0, true));
 }
 
 // NCBI BLAST+ 2.17.0 (probe `DI7/ws/pd_sub.py` `subjname`, `noid`): a `-subject` record with a

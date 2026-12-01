@@ -765,19 +765,82 @@ fn textseq_match(a: &TextseqId, b: &TextseqId) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:158-163
 fn dbtag_match(a: &Dbtag, b: &Dbtag) -> bool {
-    a.db.eq_ignore_ascii_case(&b.db) && object_id_match(&a.tag, &b.tag)
+    dbtag_parts_match(&a.db, || ObjectKey::of(&a.tag), b)
+}
+
+/// `CDbtag::Match` of the Dbtag of the database `db` and the tag `tag` (asked only where the
+/// databases match) with `b` (`dbtag_match`, `general_id_match`).
+fn dbtag_parts_match<'a>(db: &[u8], tag: impl FnOnce() -> ObjectKey<'a>, b: &Dbtag) -> bool {
+    db.eq_ignore_ascii_case(&b.db) && tag().matches(ObjectKey::of(&b.tag))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:93-161
 fn object_id_match(a: &ObjectId, b: &ObjectId) -> bool {
-    match (object_id_number(a), object_id_number(b)) {
-        (Some(x), Some(y)) => x == y,
-        (None, None) => match (a, b) {
-            (ObjectId::Str(x), ObjectId::Str(y)) => x.eq_ignore_ascii_case(y),
+    ObjectKey::of(a).matches(ObjectKey::of(b))
+}
+
+/// An Object-id as `CObject_id::Match` compares it (`object_id_match`): the integer that
+/// `GetIdType` reads (`object_id_number`), else its string. It borrows the string, so that the
+/// generated ids of reported sequences (`report::seqid::SeqId`) are compared without building
+/// their Seq-ids (`local_str_match`, `general_id_match`, `object_str_match`).
+#[derive(Clone, Copy)]
+enum ObjectKey<'a> {
+    Number(i64),
+    Str(&'a [u8]),
+}
+
+impl<'a> ObjectKey<'a> {
+    fn of(tag: &'a ObjectId) -> Self {
+        match tag {
+            ObjectId::Id(id) => Self::Number(i64::from(*id)),
+            ObjectId::Str(text) => Self::of_str(text),
+        }
+    }
+
+    /// The `str` Object-id `text`.
+    fn of_str(text: &'a [u8]) -> Self {
+        str_number(text).map_or(Self::Str(text), Self::Number)
+    }
+
+    /// `CObject_id::Match`: two integers by value, two strings in any letter case, an integer and
+    /// a string never.
+    fn matches(self, other: ObjectKey<'_>) -> bool {
+        match (self, other) {
+            (Self::Number(x), ObjectKey::Number(y)) => x == y,
+            (Self::Str(x), ObjectKey::Str(y)) => x.eq_ignore_ascii_case(y),
             _ => false,
-        },
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
+/// `compare(a, b) == Sic::Yes` for `a` the `local` id of the string `text`, without building that
+/// Seq-id (`seqid::relation::row_matches`): a `local` id is no text Seq-id, so `Compare` gives
+/// `e_DIFF` against every other alternative, and `CObject_id::Match` against a `local` id
+/// (`compare`'s arm, `object_id_match`).
+pub(crate) fn local_str_match(text: &[u8], b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::Local(tag) => ObjectKey::of_str(text).matches(ObjectKey::of(tag)),
         _ => false,
     }
+}
+
+/// `compare(a, b) == Sic::Yes` for `a` the `general` id of the database `db` and the integer tag
+/// `tag`, without building that Seq-id (`seqid::relation::row_matches`): `e_DIFF` against every
+/// other alternative, `CDbtag::Match` against a `general` id (`compare`'s arm, `dbtag_match`).
+pub(crate) fn general_id_match(db: &[u8], tag: i32, b: &ParsedSeqId) -> bool {
+    match b {
+        ParsedSeqId::General(dbtag) => {
+            dbtag_parts_match(db, || ObjectKey::Number(i64::from(tag)), dbtag)
+        }
+        _ => false,
+    }
+}
+
+/// `compare(a, b) == Sic::Yes` for the `local` ids of the strings `a` and `b`
+/// (`CObject_id::Match`, `object_id_match`), without building them.
+pub(crate) fn object_str_match(a: &[u8], b: &[u8]) -> bool {
+    ObjectKey::of_str(a).matches(ObjectKey::of_str(b))
 }
 
 /// The value of an Object-id that `GetIdType` reads as an integer: an `id`, or a `str` that
@@ -788,21 +851,24 @@ fn object_id_match(a: &ObjectId, b: &ObjectId) -> bool {
 fn object_id_number(tag: &ObjectId) -> Option<i64> {
     match tag {
         ObjectId::Id(id) => Some(i64::from(*id)),
-        ObjectId::Str(text) => {
-            // `StringToInt8` with no flags fails at a first byte other than a digit or a sign
-            // (no spaces): such a text is `e_Str` without the conversion and its exception.
-            if !text
-                .first()
-                .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
-            {
-                return None;
-            }
-            match crate::ncbi_str::string_to_int8(text, 0).ok()? {
-                0 => (text.len() == 1).then_some(0),
-                value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
-                value => (text[1] != b'0').then_some(value),
-            }
-        }
+        ObjectId::Str(text) => str_number(text),
+    }
+}
+
+/// The integer that `GetIdType` reads of the `str` Object-id `text` (`object_id_number`).
+fn str_number(text: &[u8]) -> Option<i64> {
+    // `StringToInt8` with no flags fails at a first byte other than a digit or a sign (no
+    // spaces): such a text is `e_Str` without the conversion and its exception.
+    if !text
+        .first()
+        .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
+    {
+        return None;
+    }
+    match crate::ncbi_str::string_to_int8(text, 0).ok()? {
+        0 => (text.len() == 1).then_some(0),
+        value if value > 0 => (!matches!(text[0], b'0' | b'+')).then_some(value),
+        value => (text[1] != b'0').then_some(value),
     }
 }
 

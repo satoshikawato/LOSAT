@@ -985,10 +985,10 @@ fn write_run(
                     match (database, reported.as_ref()) {
                         (Some(run), Some(reported)) => (
                             None,
-                            super::seqalign::SeqalignSubjects::Database {
+                            super::seqalign::SeqalignSubjects::database(
                                 reported,
-                                title: &run.pairwise.definition,
-                            },
+                                &run.pairwise.definition,
+                            ),
                             reported.records(),
                         ),
                         _ => (

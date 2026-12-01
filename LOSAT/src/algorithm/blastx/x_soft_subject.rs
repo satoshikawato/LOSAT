@@ -152,18 +152,16 @@ pub(super) fn x_scan(
 /// (`query_anchored::output_seq`): one `HspMasks` serves every row, except under `-html`, where
 /// each subject row's go to its hit's entry of `html_masks` (by the place in `hits`,
 /// `HspMasks::copy_row_from`). With `-subject_loc` the runs lie where they lie in the record, as
-/// the hits' positions. Where the query's and the subject's Seq-align ids `CSeq_id::Match`
-/// (`ids_match`), a mask takes the query row's columns first where it meets that row's range, its
-/// residue positions read as the query's nucleotides (`query_anchored::mask_row`; probe of fix
-/// round 1 of line RG-X item X7-1w, fix1/tr).
+/// the hits' positions.
 #[cold]
 #[inline(never)]
 pub(super) fn x_set_subject_row_masks(
     hits: &mut [PairwiseHit],
     kept: &std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>,
+    pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
-    ids_match: impl Fn(u32, u32) -> bool,
 ) {
+    use crate::report::query_anchored::LocRow;
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for (index, hit) in hits.iter_mut().enumerate() {
         let Some(runs) = kept.get(&(hit.hit.q_idx, hit.hit.s_idx)) else {
@@ -176,40 +174,37 @@ pub(super) fn x_set_subject_row_masks(
         let mut letters = std::mem::take(row).into_bytes();
         // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`, in order).
         let stored = &hit.subject_stored_gaps;
-        let residue = |column: usize| {
-            letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-        };
-        let range = (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1);
-        let shown = runs.iter().map(|&(from, to)| (from as u32, to as u32, 0));
-        let query_row = hit
+        // Where the rows' Seq-ids match, `x_FillLocList` tries the query's row first: its
+        // nucleotides from the first to the last, three a residue, on the frame's strand.
+        let query = hit
             .query_seq
             .as_deref()
-            .filter(|row| !row.is_empty() && ids_match(hit.hit.q_idx, hit.hit.s_idx));
-        match query_row {
-            Some(query_row) => {
-                let query_letters = query_row.as_bytes();
-                let query_residue = |column: usize| query_letters[column] != b'-';
-                let (q_start, q_end) = (hit.hit.q_start as u32, hit.hit.q_end as u32);
-                let rows = [
-                    crate::report::query_anchored::RowPlace {
-                        letters: query_letters,
-                        residue: &query_residue,
-                        seq_range: (q_start.min(q_end) - 1, q_start.max(q_end) - 1),
-                        plus: hit.query_frame.is_some_and(|frame| frame > 0),
-                        width: 3,
-                    },
-                    crate::report::query_anchored::RowPlace {
-                        letters: &letters,
-                        residue: &residue,
-                        seq_range: range,
-                        plus: true,
-                        width: 1,
-                    },
-                ];
-                masks.set_row_across(1, 0, rows, shown);
-            }
-            None => masks.set_row(1, 0, &letters, residue, range, true, 1, shown),
-        }
+            .filter(|row| !row.is_empty() && pairs.matches(hit.hit.q_idx, hit.hit.s_idx))
+            .map(|row| LocRow {
+                letters: row.as_bytes(),
+                residue: move |column: usize| row.as_bytes()[column] != b'-',
+                seq_range: (
+                    hit.hit.q_start.min(hit.hit.q_end) as u32 - 1,
+                    hit.hit.q_start.max(hit.hit.q_end) as u32 - 1,
+                ),
+                plus: hit.query_frame.is_none_or(|frame| frame > 0),
+                width: 3,
+            });
+        masks.set_row(
+            1,
+            0,
+            LocRow {
+                letters: &letters,
+                residue: |column: usize| {
+                    letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
+                },
+                seq_range: (hit.hit.s_start as u32 - 1, hit.hit.s_end as u32 - 1),
+                plus: true,
+                width: 1,
+            },
+            query,
+            runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
+        );
         masks.lower_row(1, &mut letters);
         *row = String::from_utf8(letters).expect("ASCII alignment row");
         if let Some(entry) = html_masks

@@ -5530,7 +5530,7 @@ fn post_process_hits_and_write(
     };
     // The shown masks of every query and subject, made once for every window of queries.
     let rows = wants_rows.then(|| {
-        let rows = PairwiseRows::new(
+        PairwiseRows::new(
             report.query_records,
             report.subjects,
             &DisplayMasks {
@@ -5539,12 +5539,9 @@ fn post_process_hits_and_write(
                 subject: subject_masks.as_deref(),
                 database: database_masks.as_deref(),
             },
+            report_write::subject_names_of(report),
             report.ungapped,
-        );
-        match report.database_reader {
-            Some(_) => rows.with_database_ids(report.database_parsed),
-            None => rows,
-        }
+        )
     });
     // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
     // `html_masks` (`pairwise_hits`).
@@ -5776,10 +5773,7 @@ fn post_process_hits_and_write(
                             query_records: report.query_records,
                             subjects: report.subjects,
                             subject_placements: report.ranges.subjects.placements,
-                            parsed: report.database_parsed,
-                            listed_ordinals: report
-                                .database_ordinals
-                                .zip(report.database_reader.map(|reader| reader.oid_map())),
+                            names: report_write::subject_names_of(report),
                             show_gis: report.show_gis,
                             rows: rows
                                 .as_ref()
@@ -10113,32 +10107,6 @@ fn write_reports_untimed(
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
     let query_records = queries.searched;
-    // Outfmt 0 only, each such output's refusal (`refuse_shared_masks_in`): the query-anchored
-    // sections (outfmt 1 to 4) draw these masks as NCBI does (`query_anchored::fill_loc_list`).
-    if args.parse_deflines {
-        crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-            outputs
-                .formats
-                .iter_mut()
-                .zip(output_formats)
-                .filter(|(_, output_format)| {
-                    **output_format
-                        == BlastnOutputFormat::Pairwise(
-                            crate::report::pairwise::PairwiseView::Pairwise,
-                        )
-                })
-                .map(|(format, _)| &mut format.refusal),
-            query_records,
-            |query| {
-                results
-                    .query_masks
-                    .get(query)
-                    .is_some_and(|m| !m.is_empty())
-            },
-            args.lcase_masking,
-            args.app().name(),
-        )?;
-    }
     let megablast = args.structured_megablast_reference();
     let config = configure_task(args);
     let mut hit_lists = results.hit_lists;

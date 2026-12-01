@@ -983,12 +983,17 @@ fn tools_refuse_the_database_files_that_they_read() {
     std::fs::write(&bad, "nosuch\n").unwrap();
     let (nosuch, none) = (dir.join("nosuch"), dir.join("none.txt"));
     let made_gis = [&made_out[..], &gi_list].concat();
-    // An `-out` in a folder, named from the run's folder: the run writes `sub/made.n.gil` there
-    // and reads `sub/sub/made.n.gil` (the name in the alias file, from the file's folder).
+    // An `-out` in a folder, named from the run's folder (`..` up to the folder that both share,
+    // then down): the run writes `<out>.n.gil` there and reads back the name in the alias file
+    // from the file's folder. That folder is deeper than the run's, so the name read back is
+    // another file on every layout (its `..` do not stop at the root).
     #[cfg(unix)]
     let in_sub = {
-        std::fs::create_dir(dir.join("sub")).unwrap();
-        let sub_made = named_from_cwd(&dir.join("sub").join("made"));
+        let depth = std::env::current_dir().unwrap().components().count();
+        // Not `sub`, which a later row makes.
+        let sub = (0..depth).fold(dir.join("deep"), |sub, _| sub.join("d"));
+        std::fs::create_dir_all(&sub).unwrap();
+        let sub_made = named_from_cwd(&sub.join("made"));
         let sub_out = [
             "-out",
             sub_made.to_str().unwrap(),
@@ -999,23 +1004,25 @@ fn tools_refuse_the_database_files_that_they_read() {
         ];
         let stdin = std::path::Path::new("-");
         let in_sub = aliastool("-dblist_file", stdin, &[&sub_out[..], &gi_list].concat());
-        Some((in_sub, "sub/made.n.gil"))
+        Some((in_sub, sub.join("made.n.gil")))
     };
     #[cfg(not(unix))]
     let in_sub = None;
-    let written: Vec<(Vec<OsString>, &str)> = vec![
-        (aliastool("-dblist", &nosuch, &made_gis), "made.n.gil"),
-        (aliastool("-dblist_file", &none, &made_gis), "made.n.gil"),
-        (aliastool("-dblist_file", &bad, &made_gis), "made.n.gil"),
-        (aliastool("-db", &nosuch, &made_gis), "made.n.gil"),
-        (made_gis.iter().map(OsString::from).collect(), "made.n.gil"),
+    let made_gil = dir.join("made.n.gil");
+    let written: Vec<(Vec<OsString>, PathBuf)> = [
+        aliastool("-dblist", &nosuch, &made_gis),
+        aliastool("-dblist_file", &none, &made_gis),
+        aliastool("-dblist_file", &bad, &made_gis),
+        aliastool("-db", &nosuch, &made_gis),
+        made_gis.iter().map(OsString::from).collect(),
     ]
     .into_iter()
+    .map(|argv| (argv, made_gil.clone()))
     .chain(in_sub)
     .collect();
     let allowed: Vec<_> = written
         .iter()
-        .filter(|(argv, name)| !refused("blastdb_aliastool", argv, &dir.join(name)))
+        .filter(|(argv, gil)| !refused("blastdb_aliastool", argv, gil))
         .collect();
     assert!(allowed.is_empty(), "converted GI list allowed: {allowed:?}");
     // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then

@@ -2164,7 +2164,9 @@ const REPORT_CHUNK: usize = 8192;
 /// that made the bytes: the parallel writer's replay of the parts it formatted ahead
 /// (`CutCursor::write`) inserts what the serial writer inserts, at any number of threads. On
 /// standard output (C's `stdout`, blocks of 4,096 bytes) an insertion of two blocks or fewer is
-/// written a block at a time, as NCBI's shorter insertions are.
+/// written a block at a time, as NCBI's shorter insertions are. In a `-out` file (8,191 bytes held)
+/// the file buffer writes the same bytes at other points than NCBI's, whose insertions are its
+/// formatters' own (line RG item T8s).
 pub struct ReportChunks<W: ReportWrite> {
     inner: W,
     held: Vec<u8>,

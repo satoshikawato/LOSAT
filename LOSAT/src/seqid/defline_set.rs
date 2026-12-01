@@ -1060,7 +1060,7 @@ fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
 }
 
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
-fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+pub(crate) fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.iter()
         .map(u8::to_ascii_lowercase)
         .cmp(b.iter().map(u8::to_ascii_lowercase))

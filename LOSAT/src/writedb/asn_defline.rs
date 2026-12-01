@@ -30,7 +30,7 @@ use crate::report::defline::{classify_seq_ids_full, generate_defline_core};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
-use crate::seqid::defline_set::{compare, object_id_number, Sic};
+use crate::seqid::defline_set::{cmp_nocase, compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
     handle_tree, mask_handle_key, pdb_normalized, textseq_pack_prefix, textseq_packs, GiimTree,
@@ -78,6 +78,21 @@ fn local_feat_id(val: &Value) -> Option<FeatObjId> {
     as_choice(val)
         .filter(|(c, _)| *c == member::feat_id::LOCAL.index())
         .and_then(|(_, v)| feat_obj_id(v))
+}
+
+/// The local Feat-ids of a feature: its `id`, then its `ids`.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:1234-1241
+fn local_feat_ids(feat: &Value) -> Vec<FeatObjId> {
+    let mut out: Vec<FeatObjId> = feat
+        .member(member::seq_feat::ID.index())
+        .and_then(local_feat_id)
+        .into_iter()
+        .collect();
+    if let Some(ids) = feat.member(member::seq_feat::IDS.index()).and_then(as_list) {
+        out.extend(ids.iter().filter_map(local_feat_id));
+    }
+    out
 }
 
 fn obj_id_str(val: &Value) -> Option<&[u8]> {
@@ -278,6 +293,100 @@ struct LocMark {
     empty: Option<IdRef>,
 }
 
+impl LocPiece {
+    /// The piece's range, a `whole` one 0..2^32-1.
+    fn range(&self) -> (u64, u64) {
+        if self.is_whole {
+            (0, WHOLE_TO_OPEN)
+        } else {
+            (self.from, self.to_open)
+        }
+    }
+}
+
+/// `TRange::GetEmpty()` of `TSeqPos` ranges.
+const EMPTY_RANGE: (u64, u64) = (WHOLE_TO_OPEN, WHOLE_TO_OPEN);
+
+/// `CSeq_loc::GetStrand` of a location with one Seq-id, then its `GetStart` and `GetStop` with
+/// `eExtreme_Biological`, which `CFeatTree` reads in that order to split a range over the
+/// origin of a circular Bioseq. `GetStrand` gives `other` for a sub-location of a `mix` with no
+/// Seq-id and for a `feat` inside a `mix`; it throws for a top-level `equiv` or `feat` and for an
+/// `equiv` with a Seq-id that the fold of a `mix` reaches; when it gives neither, the ends throw
+/// for none. A `mix` starts at its first sub-location that is not `null` and stops
+/// at its last one; a minus `int` starts at `to`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:882-1008
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-117,219-273
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-89,190-235
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:56-59,230-241
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BioEnds {
+    /// `GetStrand` throws.
+    Throws,
+    /// `GetStrand` gives `other`: NCBI reads no ends.
+    #[default]
+    Other,
+    /// The start and stop (`kInvalidSeqPos` = u32::MAX for `null`, `empty` and empty lists),
+    /// and whether `GetStrand` is reverse (minus or both-rev).
+    Ends {
+        start: u32,
+        stop: u32,
+        reverse: bool,
+    },
+}
+
+impl BioEnds {
+    /// The ends of a location whose `GetStrand` is `strand` (`None`: it throws) and whose first
+    /// and last sub-locations that are not `null` start and stop at `ends`.
+    fn of(strand: Option<i32>, ends: (u32, u32)) -> BioEnds {
+        match strand {
+            None => BioEnds::Throws,
+            Some(255) => BioEnds::Other,
+            Some(s) => BioEnds::Ends {
+                start: ends.0,
+                stop: ends.1,
+                reverse: s == 2 || s == 4,
+            },
+        }
+    }
+}
+
+/// The `GetStart` and `GetStop` with `eExtreme_Biological` of a location of kind `choice` with
+/// no nested locations, from its pieces `leaf` (`BioEnds`).
+fn leaf_bio_ends(choice: usize, leaf: &[LocPiece]) -> (u32, u32) {
+    let pos = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+    let reverse = |p: &LocPiece| p.strand == 2 || p.strand == 4;
+    let start = |p: &LocPiece| {
+        if reverse(p) {
+            p.to_open.saturating_sub(1)
+        } else {
+            p.from
+        }
+    };
+    let stop = |p: &LocPiece| {
+        if reverse(p) {
+            p.from
+        } else {
+            p.to_open.saturating_sub(1)
+        }
+    };
+    let (Some(first), Some(last)) = (leaf.first(), leaf.last()) else {
+        return (u32::MAX, u32::MAX);
+    };
+    if choice == member::seq_loc::WHOLE.index() {
+        (0, u32::MAX - 1)
+    } else if choice == member::seq_loc::INT.index()
+        || choice == member::seq_loc::PACKED_INT.index()
+    {
+        (pos(start(first)), pos(stop(last)))
+    } else if choice == member::seq_loc::BOND.index() {
+        let (a, b) = (first.from, last.from);
+        (pos(a.min(b)), pos(a.max(b)))
+    } else {
+        (pos(first.from), pos(last.from))
+    }
+}
+
 /// How `s_GetId` finds the Seq-ids of a location on one Bioseq.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-357
@@ -312,8 +421,17 @@ pub(crate) struct CompactLoc {
     strand: i32,
     /// Whether the top-level `Seq-loc` is `mix` or `packed-int` (`CAnnotObjectType_Less`).
     is_complex: bool,
+    /// What `CFeatTree` reads of the location to split a range over the origin of a circular
+    /// Bioseq (`TseFeatureIndex::cfeat_tree_entries`).
+    bio_ends: BioEnds,
+    /// The total range of each sub-location of a top-level `mix`, in order, when one of them is
+    /// not the range of one piece of its own (`CompactLoc::sub_loc_ranges`).
+    sub_ranges: Option<Box<[(u64, u64)]>>,
     /// Whether every Seq-id `Equals` the first (`CSeq_loc::GetId` is set).
     exact: bool,
+    /// Whether a piece of the location is a reference to a feature (the choice `feat`), which
+    /// has no Seq-id and no range of its own here.
+    feat_ref: bool,
     /// The first Seq-id in `CSeq_loc_CI` order, `empty` sub-locations included (`s_GetId`).
     first_id: Option<IdRef>,
     ids: LocIds,
@@ -326,6 +444,9 @@ pub(crate) struct CompactLoc {
     /// What `GetOverlappingFeatures` reads of the location and of its reverse complement
     /// (`query_reads`, `overlap_query`).
     query: [QueryReads; 2],
+    /// The except text of a feature's location, which changes what the annotation index adds
+    /// of its map of ranges (`handle_range_map`).
+    except: ExceptMode,
 }
 
 /// What `GetOverlappingFeatures` reads of a location before it makes its feature iterator
@@ -372,6 +493,109 @@ enum LocAdd<'a> {
     Member,
 }
 
+/// The except text that makes the annotation index add a location without `MoreBefore` and
+/// `MoreAfter` (trans-splicing), or without the circular test as well (circular RNA).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:432-441
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ExceptMode {
+    #[default]
+    None,
+    TransSplicing,
+    CircularRna,
+}
+
+impl ExceptMode {
+    /// The mode of a feature's except text (substrings, case-sensitive).
+    fn of(text: Option<&[u8]>) -> ExceptMode {
+        let has = |t: &[u8], w: &[u8]| t.windows(w.len()).any(|x| x == w);
+        match text {
+            Some(t) if has(t, b"trans-splicing") => ExceptMode::TransSplicing,
+            Some(t) if has(t, b"circular RNA") => ExceptMode::CircularRna,
+            _ => ExceptMode::None,
+        }
+    }
+}
+
+/// `TRange::GetWhole().GetToOpen()` and `TRange::GetEmpty()` of `TSeqPos` ranges.
+const WHOLE_TO_OPEN: u64 = u32::MAX as u64;
+
+/// `CHandleRange::GetOverlappingRange` of a location's handles on one Bioseq
+/// (`TseFeatureIndex::handle_range_on`): the union, and whether LOSAT orders the location as
+/// NCBI does (`odd` names the form when it does not).
+#[derive(Clone, Copy, Debug, Default)]
+struct HandleRangeOn {
+    range: Option<(u64, u64)>,
+    /// The range by which `CFeat_CI` orders the feature (`AnnotView::range`): `range`, or for
+    /// one circular handle `HandleMore::circular_ref_range`.
+    view: Option<(u64, u64)>,
+    /// A handle on the Bioseq is circular (`HandleMore::circular`).
+    circular: bool,
+    /// A circular handle whose `view` LOSAT does not model.
+    circular_odd: bool,
+    /// More than one handle of the location is on the Bioseq.
+    multi: bool,
+    /// A piece of the location is a reference to a feature (`CompactLoc::feat_ref`).
+    feat_ref: bool,
+}
+
+impl HandleRangeOn {
+    /// What LOSAT does not model when this feature is one of several that NCBI orders by
+    /// their ranges.
+    fn odd(&self) -> Option<&'static str> {
+        if self.multi {
+            Some(FEAT_MULTI_HANDLE)
+        } else if self.circular_odd {
+            Some(FEAT_CIRCULAR)
+        } else if self.feat_ref {
+            Some(FEAT_LOC_REF)
+        } else {
+            None
+        }
+    }
+
+    /// What LOSAT does not model of a search for features by this location: the ranges NCBI
+    /// searches for a circular one, and the key of each handle of several.
+    fn query_odd(&self) -> Option<&'static str> {
+        if self.circular {
+            Some(FEAT_CIRCULAR)
+        } else if self.multi {
+            Some(FEAT_MULTI_HANDLE)
+        } else if self.feat_ref {
+            Some(FEAT_LOC_REF)
+        } else {
+            None
+        }
+    }
+}
+
+/// The ranges `CFeatTree` gives a feature location on one Bioseq
+/// (`TseFeatureIndex::cfeat_tree_entries`): none, one, or two for a location split at the origin
+/// of a circular Bioseq.
+#[derive(Clone, Copy, Debug, Default)]
+struct TreeEntries {
+    ranges: [(u64, u64); 2],
+    len: u8,
+    /// What LOSAT does not model when this feature is one of several that NCBI orders by
+    /// their ranges.
+    odd: Option<&'static str>,
+}
+
+impl TreeEntries {
+    /// No range or one.
+    fn of(range: Option<(u64, u64)>, odd: Option<&'static str>) -> TreeEntries {
+        TreeEntries {
+            ranges: [range.unwrap_or_default(); 2],
+            len: u8::from(range.is_some()),
+            odd,
+        }
+    }
+
+    fn ranges(&self) -> &[(u64, u64)] {
+        &self.ranges[..usize::from(self.len)]
+    }
+}
+
 impl CompactLoc {
     /// The pieces and marks of the location in `CSeq_loc_CI` order, as NCBI's `AddLocation`
     /// adds them to a map of ranges (`BioseqFeatureView::loc_walk`).
@@ -398,6 +622,23 @@ impl CompactLoc {
         } else {
             self.strand
         }
+    }
+
+    /// The total range of each sub-location of a top-level `mix` (`sub_ranges`, else the range
+    /// of each piece) or of each interval of a top-level `packed-int`, which `CompareSubLoc`
+    /// compares; none for any other location.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:688-858
+    fn sub_loc_ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let (stored, pieces): (&[(u64, u64)], &[LocPiece]) = match &self.sub_ranges {
+            Some(ranges) => (ranges, &[]),
+            None if self.is_complex => (&[], &self.pieces),
+            None => (&[], &[]),
+        };
+        stored
+            .iter()
+            .copied()
+            .chain(pieces.iter().map(LocPiece::range))
     }
 }
 
@@ -447,6 +688,7 @@ struct ProtFeature {
     first_activity: Option<Vec<u8>>,
     first_db_label: Option<Vec<u8>>,
     processed: i32,
+    annot: AnnotKey,
 }
 
 impl ProtFeature {
@@ -467,6 +709,26 @@ impl ProtFeature {
     }
 }
 
+/// An RNA feature of type mRNA that a CDS may name by Feat-id (`best_gene_for_cds`).
+#[derive(Clone, Debug)]
+struct MrnaFeature {
+    loc: CompactLoc,
+    /// The local Feat-ids its cross-references name.
+    feat_id_xrefs: Vec<FeatObjId>,
+    /// Whether a cross-reference of it is not a Feat-id (a Gene-ref, say).
+    other_xref: bool,
+}
+
+/// What the chain from a CDS through the mRNA it names gives (`mrna_chain`).
+enum MrnaChain {
+    /// The gene (an index of `genes`) the mRNA names.
+    Gene(usize),
+    /// The gene the CDS has by itself.
+    Own,
+    /// The gene the CDS has by itself, when no gene other than it touches the CDS or the mRNA.
+    OwnIfAlone,
+}
+
 #[derive(Clone, Debug)]
 struct GeneFeature {
     seq_order: usize,
@@ -474,6 +736,7 @@ struct GeneFeature {
     loc: CompactLoc,
     gene: CompactGeneRef,
     qual_comment_fallback: Vec<u8>,
+    annot: AnnotKey,
 }
 
 impl GeneFeature {
@@ -506,6 +769,7 @@ struct CdsFeature {
     xref_gene: Option<CompactGeneRef>,
     feat_id_xrefs: Vec<FeatObjId>,
     qual_comment_fallback: Vec<u8>,
+    annot: AnnotKey,
 }
 
 #[derive(Clone, Debug)]
@@ -514,7 +778,251 @@ struct BiosrcFeature {
     loc: CompactLoc,
     taxname: Option<Vec<u8>>,
     has_clone: bool,
-    qual_comment_fallback: Vec<u8>,
+    annot: AnnotKey,
+}
+
+/// What `CAnnotObjectType_Less` reads of a feature besides its location and data: the
+/// `AsFastaString` of its product's Seq-id (`None`: no product; empty: `GetId` of the product
+/// is null) and `CCreateFeat::GetFeatLabel` (empty: `HasFeatLabel` is false).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:909-969,1130-1164
+#[derive(Clone, Debug, Default)]
+struct AnnotKey {
+    product: Option<Box<[u8]>>,
+    label: Box<[u8]>,
+}
+
+impl AnnotKey {
+    /// The key of the feature `feat`, whose product is `product` with its Seq-ids interned in
+    /// `interner`. Its label joins the quals, the first after `/` and the others after a space,
+    /// then the comment after `; `.
+    fn of(feat: &Value, product: Option<&CompactLoc>, interner: &SeqIdInterner) -> AnnotKey {
+        let product = product.map(|p| {
+            let mut fasta = Vec::new();
+            if let (true, Some(id)) = (p.exact, p.first_id) {
+                label::fasta(interner.id(id), &mut fasta);
+            }
+            fasta.into_boxed_slice()
+        });
+        let mut label = Vec::new();
+        for q in feat
+            .member(member::seq_feat::QUAL.index())
+            .and_then(as_list)
+            .unwrap_or_default()
+        {
+            label.push(if label.is_empty() { b'/' } else { b' ' });
+            if let Some(Value::Str(name)) = q.member(member::gb_qual::QUAL.index()) {
+                label.extend_from_slice(name);
+            }
+            if let Some(Value::Str(val)) = q.member(member::gb_qual::VAL.index()) {
+                if !val.is_empty() {
+                    label.push(b'=');
+                    label.extend_from_slice(val);
+                }
+            }
+        }
+        if let Some(Value::Str(comment)) = feat.member(member::seq_feat::COMMENT.index()) {
+            if !label.is_empty() {
+                label.extend_from_slice(b"; ");
+            }
+            label.extend_from_slice(comment);
+        }
+        AnnotKey {
+            product,
+            label: label.into_boxed_slice(),
+        }
+    }
+
+    /// `of` for a feature whose product LOSAT does not index (its Seq-ids are interned apart).
+    fn of_unindexed(feat: &Value) -> AnnotKey {
+        let mut interner = SeqIdInterner::default();
+        let product = feat
+            .member(member::seq_feat::PRODUCT.index())
+            .map(|p| extract_loc(p, &mut interner));
+        AnnotKey::of(feat, product.as_ref(), &interner)
+    }
+}
+
+/// The feature data `CAnnotObjectType_Less` compares.
+#[derive(Clone, Copy)]
+enum AnnotData<'a> {
+    Gene(&'a CompactGeneRef),
+    Cdregion { frame: i32 },
+    Prot { processed: i32 },
+    Biosrc,
+}
+
+impl AnnotData<'_> {
+    /// `CSeqFeatData::GetSubtype`.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/objects/seqfeat/SeqFeatData.hpp:128-139,225,236
+    /// NCBI reference (598d8ae6): c++/src/objects/seqfeat/SeqFeatData.cpp:185-197
+    fn subtype(self) -> u8 {
+        match self {
+            AnnotData::Gene(_) => 1,
+            AnnotData::Cdregion { .. } => 3,
+            AnnotData::Prot { processed } => match processed {
+                1 => 5,
+                2 => 6,
+                3 => 7,
+                4 => 8,
+                5 => 105,
+                _ => 4,
+            },
+            AnnotData::Biosrc => 94,
+        }
+    }
+}
+
+/// A feature that a `CFeat_CI` finds on one Bioseq, as `CAnnotObject_Less` orders it
+/// (`AnnotView::cfeat_ci_cmp`).
+#[derive(Clone, Copy)]
+struct AnnotView<'a> {
+    /// The range of its index key on the Bioseq (`TseFeatureIndex::handle_range_on`).
+    range: (u64, u64),
+    loc: &'a CompactLoc,
+    data: AnnotData<'a>,
+    annot: &'a AnnotKey,
+    seq_order: usize,
+}
+
+impl AnnotView<'_> {
+    /// `CAnnotObject_Less`: a circular range (from at or past its end) first, then the smallest
+    /// start and the longest range; then `CAnnotObjectType_Less`: the minus strand of
+    /// `CSeq_loc::GetStrand` last (`strand_free` is reverse just when it is); a `mix` or `packed-int` after a simple location on the plus
+    /// strand and before it on the minus strand, two of them by `CompareSubLoc` (`compare_sub_loc`);
+    /// the subtype; the frame of a CDS (not set as one), the locus and then the description of a
+    /// gene without case; the product (none first, then no Seq-id, then its Seq-id without case);
+    /// the label (none first, then without case); and the order in the TSE.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:820-827,1031-1183,1360-1383
+    fn cfeat_ci_cmp(&self, y: &AnnotView<'_>) -> std::cmp::Ordering {
+        let x = self;
+        let circular = |r: (u64, u64)| r.0 >= r.1;
+        let minus = is_reverse_strand(x.loc.strand_free());
+        circular(y.range)
+            .cmp(&circular(x.range))
+            .then(x.range.0.cmp(&y.range.0))
+            .then(y.range.1.cmp(&x.range.1))
+            .then(minus.cmp(&is_reverse_strand(y.loc.strand_free())))
+            .then((x.loc.is_complex ^ minus).cmp(&(y.loc.is_complex ^ minus)))
+            .then_with(|| {
+                if x.loc.is_complex {
+                    compare_sub_loc(x.loc.sub_loc_ranges(), y.loc.sub_loc_ranges(), minus)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then(x.data.subtype().cmp(&y.data.subtype()))
+            .then_with(|| match (x.data, y.data) {
+                (AnnotData::Cdregion { frame: a }, AnnotData::Cdregion { frame: b }) => {
+                    let order = |f: i32| if f == 0 { 1 } else { f };
+                    order(a).cmp(&order(b))
+                }
+                (AnnotData::Gene(a), AnnotData::Gene(b)) => {
+                    fn text(v: &Option<Vec<u8>>) -> &[u8] {
+                        v.as_deref().unwrap_or_default()
+                    }
+                    cmp_nocase(text(&a.locus), text(&b.locus))
+                        .then_with(|| cmp_nocase(text(&a.desc), text(&b.desc)))
+                }
+                _ => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| match (&x.annot.product, &y.annot.product) {
+                (Some(a), Some(b)) => (!a.is_empty())
+                    .cmp(&!b.is_empty())
+                    .then_with(|| cmp_nocase(a, b)),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            })
+            .then_with(|| {
+                let (a, b) = (&x.annot.label, &y.annot.label);
+                (!a.is_empty())
+                    .cmp(&!b.is_empty())
+                    .then_with(|| cmp_nocase(a, b))
+            })
+            .then(x.seq_order.cmp(&y.seq_order))
+    }
+}
+
+impl GeneFeature {
+    /// The feature with the range `range` of its index key on a Bioseq (`AnnotView`).
+    fn annot_view(&self, range: (u64, u64)) -> AnnotView<'_> {
+        AnnotView {
+            range,
+            loc: &self.loc,
+            data: AnnotData::Gene(&self.gene),
+            annot: &self.annot,
+            seq_order: self.seq_order,
+        }
+    }
+}
+
+impl CdsFeature {
+    /// The feature with the range `range` of its index key on a Bioseq (`AnnotView`).
+    fn annot_view(&self, range: (u64, u64)) -> AnnotView<'_> {
+        AnnotView {
+            range,
+            loc: &self.loc,
+            data: AnnotData::Cdregion { frame: self.frame },
+            annot: &self.annot,
+            seq_order: self.seq_order,
+        }
+    }
+}
+
+impl ProtFeature {
+    /// The feature with the range `range` of its index key on a Bioseq (`AnnotView`).
+    fn annot_view(&self, range: (u64, u64)) -> AnnotView<'_> {
+        AnnotView {
+            range,
+            loc: &self.loc,
+            data: AnnotData::Prot {
+                processed: self.processed,
+            },
+            annot: &self.annot,
+            seq_order: self.seq_order,
+        }
+    }
+}
+
+impl BiosrcFeature {
+    /// The feature with the range `range` of its index key on a Bioseq (`AnnotView`).
+    fn annot_view(&self, range: (u64, u64)) -> AnnotView<'_> {
+        AnnotView {
+            range,
+            loc: &self.loc,
+            data: AnnotData::Biosrc,
+            annot: &self.annot,
+            seq_order: self.seq_order,
+        }
+    }
+}
+
+/// `CSeq_loc::CompareSubLoc` of two `mix` or `packed-int` locations by the total ranges of
+/// their sub-locations in order: on the plus strand the smallest start and then the longest
+/// first, on the minus strand the smallest end and then the shortest first; then the location
+/// with fewer sub-locations.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:722-858
+fn compare_sub_loc(
+    mut x: impl Iterator<Item = (u64, u64)>,
+    mut y: impl Iterator<Item = (u64, u64)>,
+    minus: bool,
+) -> std::cmp::Ordering {
+    loop {
+        let (a, b) = match (x.next(), y.next()) {
+            (Some(a), Some(b)) => (a, b),
+            (a, b) => return a.is_some().cmp(&b.is_some()),
+        };
+        let diff = if minus {
+            a.1.cmp(&b.1).then(b.0.cmp(&a.0))
+        } else {
+            a.0.cmp(&b.0).then(b.1.cmp(&a.1))
+        };
+        if diff.is_ne() {
+            return diff;
+        }
+    }
 }
 
 /// Sorted interval index per Bioseq enabling `O(log N + k)` covering-feature lookup
@@ -563,6 +1071,20 @@ impl SpanIndex {
             }
         }
     }
+
+    /// Calls `f(feat_idx)` for every indexed feature whose total span on this Bioseq
+    /// intersects `[from, to_open)`.
+    fn for_each_overlapping(&self, from: u64, to_open: u64, mut f: impl FnMut(usize)) {
+        let end = self.entries.partition_point(|e| e.min_from < to_open);
+        for e in self.entries[..end].iter().rev() {
+            if e.prefix_max_to <= from {
+                break;
+            }
+            if e.max_to > from {
+                f(e.idx);
+            }
+        }
+    }
 }
 
 /// Compact per-TSE index of Bioseqs and defline-relevant features (`Prot`, `Cdregion`, `Gene`,
@@ -580,10 +1102,15 @@ pub(crate) struct TseFeatureIndex {
     biosrcs: Vec<BiosrcFeature>,
     prots_by_bioseq: HashMap<usize, Vec<usize>>,
     genes_by_bioseq: HashMap<usize, SpanIndex>,
+    /// Whether `GetStrand` throws for a gene location under one Seq-id (`best_gene_for_cds`).
+    gene_loc_throws: bool,
     cds_by_bioseq: HashMap<usize, Vec<usize>>,
     cds_by_product: HashMap<usize, Vec<usize>>,
     biosrcs_by_bioseq: HashMap<usize, SpanIndex>,
     gene_by_feat_id: HashMap<FeatObjId, Vec<usize>>,
+    /// The RNA features of type mRNA, and by their local Feat-ids (`mrna_chain`).
+    mrnas: Vec<MrnaFeature>,
+    mrna_by_feat_id: HashMap<FeatObjId, Vec<usize>>,
     /// The number of Bioseqs of the TSE (keys of unresolved Seq-ids in `seq_key` follow them).
     n_bioseqs: usize,
     /// Per interned Seq-id: the Bioseq the scope finds for it (`resolve_ids`).
@@ -631,6 +1158,8 @@ pub(crate) struct TseFeatureIndex {
     progress: RefCell<Progress>,
     /// The TSE's segmented-set master (`note_segset_master`).
     segset_master: Option<usize>,
+    /// The Bioseqs of the master's segments that a feature's location skips (`master_gap_bios`).
+    master_gaps: Vec<u32>,
 }
 
 /// A segment of a Bioseq's sequence map as NCBI's `CSeqMap` builds it (`record_bioseq`): a
@@ -846,6 +1375,17 @@ struct TieState {
     kept: Vec<((u32, u32), Option<u64>)>,
     kept_passes: HashMap<(u32, u32), u32>,
     kept_lens: HashMap<(u32, u32), Option<u64>>,
+    /// The order ties the title being made met (`TseFeatureIndex::order_pick`): tie
+    /// `ties.len() + i` of `pick` and `read` is `order[i]`.
+    order: Vec<OrderTie>,
+}
+
+/// A pick among the features of a lookup (`key`) that NCBI orders in a way LOSAT does not model
+/// (`code`): the title is made at each of its `n` picks (`TseFeatureIndex::order_pick`).
+struct OrderTie {
+    key: Vec<usize>,
+    n: usize,
+    code: &'static str,
 }
 
 impl TieState {
@@ -855,6 +1395,19 @@ impl TieState {
             None => &ties[t].picks,
             Some(d) => &self.dynamic_picks[d],
         }
+    }
+
+    /// The number of picks of the tie `t`: a Seq-id's (`ties`) or an order tie's.
+    fn n_picks(&self, ties: &[Tie], t: usize) -> usize {
+        match t.checked_sub(ties.len()) {
+            Some(o) => self.order[o].n,
+            None => self.picks(ties, t).len(),
+        }
+    }
+
+    /// The code of the tie `t` when it is an order tie.
+    fn order_code(&self, ties: &[Tie], t: usize) -> Option<&'static str> {
+        t.checked_sub(ties.len()).map(|o| self.order[o].code)
     }
 
     /// Counts the pass just made, the `DynamicName`s it read and the handles it made.
@@ -913,10 +1466,12 @@ enum Picks<T> {
     /// Every pick gives this title.
     Same(T),
     /// The picks give titles that differ only in what the caller's `same_rest` ignores: the
-    /// title of the first pick and the other titles.
-    TextDiffers(T, Vec<T>),
-    /// The picks give titles that differ otherwise.
-    Differ,
+    /// title of the first pick, the other titles, and the code of the first order tie whose
+    /// picks gave another title (`None`: the ties of Seq-ids did).
+    TextDiffers(T, Vec<T>, Option<&'static str>),
+    /// The picks give titles that differ otherwise, with the code of the order tie whose pick
+    /// did (`None`: a tie of Seq-ids).
+    Differ(Option<&'static str>),
 }
 
 /// Whether the `GetStrand` with the scope of a location waits for the picks of its ties
@@ -1387,6 +1942,45 @@ impl TseFeatureIndex {
                 self.note_indexed_ids(loc);
             }
         }
+        // NCBI follows only a feature of the RNA type mRNA from the CDS to its gene; a
+        // cross-reference to any other feature (another RNA type, an imported feature) leaves the
+        // gene to the overlap.
+        if fchoice == member::seqfeatdata::RNA.index()
+            && matches!(
+                fval.member(member::rna_ref::TYPE.index()),
+                Some(Value::Enum(RNA_TYPE_MRNA))
+            )
+        {
+            let loc = feat
+                .member(member::seq_feat::LOCATION.index())
+                .map(|l| extract_loc(l, &mut self.interner))
+                .unwrap_or_default();
+            let mut feat_id_xrefs = Vec::new();
+            let mut other_xref = false;
+            for xr in feat
+                .member(member::seq_feat::XREF.index())
+                .and_then(as_list)
+                .unwrap_or_default()
+            {
+                match xr
+                    .member(member::seqfeatxref::ID.index())
+                    .and_then(local_feat_id)
+                {
+                    Some(fid) => feat_id_xrefs.push(fid),
+                    None => other_xref = true,
+                }
+                other_xref |= xr.member(member::seqfeatxref::DATA.index()).is_some();
+            }
+            let at = self.mrnas.len();
+            for fid in local_feat_ids(feat) {
+                self.mrna_by_feat_id.entry(fid).or_default().push(at);
+            }
+            self.mrnas.push(MrnaFeature {
+                loc,
+                feat_id_xrefs,
+                other_xref,
+            });
+        }
         if fchoice != member::seqfeatdata::PROT.index()
             && fchoice != member::seqfeatdata::GENE.index()
             && fchoice != member::seqfeatdata::CDREGION.index()
@@ -1396,9 +1990,18 @@ impl TseFeatureIndex {
         }
         let seq_order = self.next_order;
         self.next_order += 1;
+        // NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:425-447
+        let except = ExceptMode::of(match feat.member(member::seq_feat::EXCEPT_TEXT.index()) {
+            Some(Value::Str(t)) => Some(t.as_slice()),
+            _ => None,
+        });
+        let with_except = |mut loc: CompactLoc| {
+            loc.except = except;
+            loc
+        };
         let loc = feat
             .member(member::seq_feat::LOCATION.index())
-            .map(|l| extract_loc(l, &mut self.interner))
+            .map(|l| with_except(extract_loc(l, &mut self.interner)))
             .unwrap_or_default();
 
         if fchoice == member::seqfeatdata::PROT.index() {
@@ -1443,23 +2046,11 @@ impl TseFeatureIndex {
                 first_activity,
                 first_db_label,
                 processed,
+                annot: AnnotKey::of_unindexed(feat),
             });
         } else if fchoice == member::seqfeatdata::GENE.index() {
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:1234-1241
-            let mut feat_ids = Vec::new();
-            if let Some(fid) = feat
-                .member(member::seq_feat::ID.index())
-                .and_then(local_feat_id)
-            {
-                feat_ids.push(fid);
-            }
-            if let Some(ids) = feat.member(member::seq_feat::IDS.index()).and_then(as_list) {
-                for item in ids {
-                    if let Some(fid) = local_feat_id(item) {
-                        feat_ids.push(fid);
-                    }
-                }
-            }
+            let feat_ids = local_feat_ids(feat);
             let gene = extract_gene_ref(fval);
             let qual_comment_fallback = extract_qual_comment_fallback(feat);
             self.genes.push(GeneFeature {
@@ -1468,11 +2059,12 @@ impl TseFeatureIndex {
                 loc,
                 gene,
                 qual_comment_fallback,
+                annot: AnnotKey::of_unindexed(feat),
             });
         } else if fchoice == member::seqfeatdata::CDREGION.index() {
             let product = feat
                 .member(member::seq_feat::PRODUCT.index())
-                .map(|p| extract_loc(p, &mut self.interner));
+                .map(|p| with_except(extract_loc(p, &mut self.interner)));
             let partial_is_set = feat.member(member::seq_feat::PARTIAL.index()).is_some();
             let is_except = matches!(
                 feat.member(member::seq_feat::EXCEPT.index()),
@@ -1520,6 +2112,7 @@ impl TseFeatureIndex {
                 }
             }
             let qual_comment_fallback = extract_qual_comment_fallback(feat);
+            let annot = AnnotKey::of(feat, product.as_ref(), &self.interner);
             self.cds.push(CdsFeature {
                 seq_order,
                 loc,
@@ -1533,6 +2126,7 @@ impl TseFeatureIndex {
                 xref_gene,
                 feat_id_xrefs,
                 qual_comment_fallback,
+                annot,
             });
         } else if fchoice == member::seqfeatdata::BIOSRC.index() {
             let taxname = fval
@@ -1553,13 +2147,12 @@ impl TseFeatureIndex {
                         ) && sbs.member(member::subsource::NAME.index()).is_some()
                     })
                 });
-            let qual_comment_fallback = extract_qual_comment_fallback(feat);
             self.biosrcs.push(BiosrcFeature {
                 seq_order,
                 loc,
                 taxname,
                 has_clone,
-                qual_comment_fallback,
+                annot: AnnotKey::of_unindexed(feat),
             });
         }
     }
@@ -1851,6 +2444,7 @@ impl TseFeatureIndex {
             kept: Vec::new(),
             kept_passes: HashMap::new(),
             kept_lens: HashMap::new(),
+            order: Vec::new(),
         });
     }
 
@@ -1989,18 +2583,22 @@ impl TseFeatureIndex {
         self.scope().strand(loc)
     }
 
-    /// Makes a title with `make` at the first pick of every tie and, when it read ties, again at
-    /// every combination of the picks of the ties it read; gives the first title and whether all
-    /// are the same (NCBI makes one of them, `Picks::Same`), differ only where `same_rest` holds
-    /// (`Picks::TextDiffers`: the passes go on, so what they make stays complete), or differ
-    /// otherwise (`Picks::Differ`).
+    /// Makes a title with `make` at the first pick of every tie and, when it read ties (of
+    /// Seq-ids or order ties, `order_pick`), again at every combination of the picks of the ties
+    /// it read; gives the first title and whether all are the same (NCBI makes one of them,
+    /// `Picks::Same`), differ only where `same_rest` holds (`Picks::TextDiffers`: the passes go
+    /// on, so what they make stays complete), or differ otherwise (`Picks::Differ`).
     fn same_at_every_pick<T: PartialEq>(
         &self,
         mut make: impl FnMut() -> T,
         same_rest: impl Fn(&T, &T) -> bool,
     ) -> Picks<T> {
-        if self.ties.is_empty() {
-            return Picks::Same(make());
+        let n_ties = self.ties.len();
+        {
+            let mut state = self.tie_state.borrow_mut();
+            state.order.clear();
+            state.pick.truncate(n_ties);
+            state.read.truncate(n_ties);
         }
         let set_picks = |read: &[usize], digits: &[usize]| {
             let mut state = self.tie_state.borrow_mut();
@@ -2022,6 +2620,7 @@ impl TseFeatureIndex {
         let mut read = newly_read(&[]);
         let mut same = true;
         let mut others: Vec<T> = Vec::new();
+        let mut reason = None;
         'restart: while !read.is_empty() {
             let mut digits = vec![0usize; read.len()];
             loop {
@@ -2031,7 +2630,7 @@ impl TseFeatureIndex {
                         break 'restart;
                     }
                     digits[k] += 1;
-                    let n_picks = self.tie_state.borrow().picks(&self.ties, read[k]).len();
+                    let n_picks = self.tie_state.borrow().n_picks(&self.ties, read[k]);
                     if digits[k] < n_picks {
                         break;
                     }
@@ -2042,10 +2641,19 @@ impl TseFeatureIndex {
                 let title = make();
                 self.tie_state.borrow_mut().end_pass();
                 if title != first {
+                    let code = {
+                        let state = self.tie_state.borrow();
+                        read.iter()
+                            .zip(&digits)
+                            .filter(|&(_, &d)| d > 0)
+                            .find_map(|(&t, _)| state.order_code(&self.ties, t))
+                    };
                     if !same_rest(&title, &first) {
+                        reason = code.or(reason);
                         same = false;
                         break 'restart;
                     }
+                    reason = reason.or(code);
                     if !others.contains(&title) {
                         others.push(title);
                     }
@@ -2059,10 +2667,75 @@ impl TseFeatureIndex {
         }
         set_picks(&[], &[]);
         match (same, others.is_empty()) {
-            (false, _) => Picks::Differ,
-            (true, false) => Picks::TextDiffers(first, others),
+            (false, _) => Picks::Differ(reason),
+            (true, false) => Picks::TextDiffers(first, others, reason),
             (true, true) => Picks::Same(first),
         }
+    }
+
+    /// The pick that the title is made with of the order tie of the lookup `key` with `n` picks
+    /// (`OrderTie`, with `code`), noting that the title read it (`same_at_every_pick` then makes
+    /// the title at each of them).
+    fn order_pick(&self, key: Vec<usize>, n: usize, code: &'static str) -> usize {
+        let mut state = self.tie_state.borrow_mut();
+        let o = match state.order.iter().position(|o| o.key == key && o.n == n) {
+            Some(o) => o,
+            None => {
+                state.order.push(OrderTie { key, n, code });
+                state.pick.push(0);
+                state.read.push(false);
+                state.order.len() - 1
+            }
+        };
+        let t = self.ties.len() + o;
+        state.read[t] = true;
+        state.pick[t]
+    }
+
+    /// What `choose` gives for the `odd.len()` candidates of a lookup (`key`) in the order NCBI
+    /// puts them in, where `choose` takes an order (indices into the candidates, which come in
+    /// LOSAT's order) and gives the first of the least in it (of those it can pick at all) under
+    /// a strict weak order of values that each candidate has alone. When LOSAT does not model the
+    /// place of some candidates (`odd`, with `code`), NCBI may put each of them anywhere, and
+    /// LOSAT's value of such a candidate may be other than NCBI's too: the picks are the choice
+    /// among the other candidates (among all when every one is odd) and each odd candidate alone,
+    /// and the title is made at each (`order_pick`).
+    /// That set holds NCBI's pick in every such order: when it is an odd candidate it is one of
+    /// the picks, and when it is another candidate, its value is the least of all and so of the
+    /// others, and every other before it in NCBI's order (which keeps the others' order) has a
+    /// greater value, so it is the choice among the others. An odd candidate never changes which
+    /// of the others wins, since the order of values does not depend on the candidates beside
+    /// them. Where NCBI's order of values may not be strict weak, every candidate is odd
+    /// (`label_sort_odd`).
+    fn odd_order_pick<R: PartialEq>(
+        &self,
+        mut key: Vec<usize>,
+        code: Option<&'static str>,
+        odd: &[bool],
+        choose: impl Fn(&[usize]) -> R,
+    ) -> R {
+        let n = odd.len();
+        let code = match code {
+            Some(code) if n > 1 && odd.contains(&true) => code,
+            _ => return choose(&(0..n).collect::<Vec<_>>()),
+        };
+        let mut others: Vec<usize> = (0..n).filter(|&i| !odd[i]).collect();
+        if others.is_empty() {
+            others = (0..n).collect();
+        }
+        let mut picks = vec![choose(&others)];
+        for c in (0..n).filter(|&i| odd[i]) {
+            let pick = choose(&[c]);
+            if !picks.contains(&pick) {
+                picks.push(pick);
+            }
+        }
+        if picks.len() == 1 {
+            return picks.swap_remove(0);
+        }
+        key.push(n);
+        let p = self.order_pick(key, picks.len(), code);
+        picks.swap_remove(p)
     }
 
     /// Sets the picks of every `DynamicName` for the title of Bioseq `bio_idx`: those of the
@@ -2411,6 +3084,7 @@ impl TseFeatureIndex {
         };
         let locs = self.genes.iter_mut().map(|g| &mut g.loc);
         let locs = locs.chain(self.cds.iter_mut().map(|c| &mut c.loc));
+        let locs = locs.chain(self.mrnas.iter_mut().map(|m| &mut m.loc));
         for loc in locs.chain(self.biosrcs.iter_mut().map(|b| &mut b.loc)) {
             scope.apply_strand(loc);
         }
@@ -2439,19 +3113,24 @@ impl TseFeatureIndex {
                 idx,
             );
         }
+        self.gene_loc_throws = self
+            .genes
+            .iter()
+            .any(|g| g.loc.exact && g.loc.bio_ends == BioEnds::Throws);
         for (bi, ids) in raw_genes {
+            // The annotation index keys each feature by its handle ranges, and has no key
+            // for an empty one.
             let entries = ids
                 .into_iter()
-                .map(|idx| {
-                    let (min_from, max_to) = self
-                        .loc_total_range_on(&self.genes[idx].loc, bi)
-                        .unwrap_or((0, 0));
-                    SpanEntry {
+                .filter_map(|idx| {
+                    let (min_from, max_to) =
+                        self.handle_range_on(&self.genes[idx].loc, bi, true).range?;
+                    Some(SpanEntry {
                         min_from,
                         max_to,
                         prefix_max_to: 0,
                         idx,
-                    }
+                    })
                 })
                 .collect();
             self.genes_by_bioseq
@@ -2486,23 +3165,26 @@ impl TseFeatureIndex {
             );
         }
         for (bi, ids) in raw_biosrcs {
+            // The annotation index keys each feature by its handle ranges, and has no key
+            // for an empty one.
             let entries = ids
                 .into_iter()
-                .map(|idx| {
+                .filter_map(|idx| {
                     let (min_from, max_to) = self
-                        .loc_total_range_on(&self.biosrcs[idx].loc, bi)
-                        .unwrap_or((0, 0));
-                    SpanEntry {
+                        .handle_range_on(&self.biosrcs[idx].loc, bi, true)
+                        .range?;
+                    Some(SpanEntry {
                         min_from,
                         max_to,
                         prefix_max_to: 0,
                         idx,
-                    }
+                    })
                 })
                 .collect();
             self.biosrcs_by_bioseq
                 .insert(bi, SpanIndex::from_spans(entries));
         }
+        self.master_gaps = self.master_gap_bios();
     }
 
     /// Resolves the ordered list of Bioseq indices targeted by `bio_idx` (itself, plus any
@@ -2543,15 +3225,19 @@ impl TseFeatureIndex {
         total
     }
 
-    /// The total range of a feature location `loc` among the features of Bioseq `bio_idx`
-    /// (`CFeat_CI`): its pieces under that Bioseq's Seq-ids.
-    fn loc_total_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
+    /// The total range on Bioseq `bio_idx` of the pieces of `loc` whose Seq-id `on` takes.
+    fn loc_total_range_by(
+        &self,
+        loc: &CompactLoc,
+        bio_idx: usize,
+        on: impl Fn(IdRef) -> bool,
+    ) -> Option<(u64, u64)> {
         let mut min_from = u64::MAX;
         let mut max_to = 0u64;
         let mut any = false;
         for p in &loc.pieces {
             let Some(r) = p.id else { continue };
-            if !self.attached(r).contains(&(bio_idx as u32)) {
+            if !on(r) {
                 continue;
             }
             let (from, to_open) = if p.is_whole {
@@ -2570,6 +3256,201 @@ impl TseFeatureIndex {
             any = true;
         }
         any.then_some((min_from, max_to))
+    }
+
+    /// The total range of a feature location `loc` among the features of Bioseq `bio_idx`
+    /// (`CFeat_CI`): its pieces under that Bioseq's Seq-ids.
+    fn loc_total_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
+        self.loc_total_range_by(loc, bio_idx, |r| {
+            self.attached(r).contains(&(bio_idx as u32))
+        })
+    }
+
+    /// `CHandleRange::GetOverlappingRange` of the handles of `loc` (`handle_range_map`) on Bioseq
+    /// `bio_idx`, as the annotation index keys the feature (`collector`, which keeps the
+    /// except-text mode) or as `CFeatTree` ranges a location under more than one Seq-id
+    /// (`cfeat_tree_entries`). `whole` pieces end at 2^32-1 and empty ranges add nothing. `None`
+    /// when the union is empty: the index then has no key for the feature on that Bioseq.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:331-374
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:752-763
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1728-1739,1810-1821
+    /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:446-451
+    fn handle_range_on(&self, loc: &CompactLoc, bio_idx: usize, collector: bool) -> HandleRangeOn {
+        let on = |r: IdRef| self.attached(r).contains(&(bio_idx as u32));
+        if loc.pieces.len() < 2 && loc.marks.is_empty() {
+            // One Seq-id, one range: no flag and no turn back.
+            let range = self.pieces_union_on(loc, bio_idx);
+            return HandleRangeOn {
+                range,
+                view: range,
+                feat_ref: loc.feat_ref,
+                ..HandleRangeOn::default()
+            };
+        }
+        let mut out = HandleRangeOn::default();
+        let (mut handles, mut circular) = (0, false);
+        let (mut circular_view, mut circular_odd) = (None, false);
+        for (_, h) in self
+            .handle_range_map(loc, collector)
+            .iter()
+            .filter(|h| on(h.0))
+        {
+            handles += 1;
+            let range = if h.circular {
+                circular = true;
+                circular_view = h.circular_ref_range();
+                circular_odd |= circular_view.is_none();
+                RANGE_WHOLE
+            } else {
+                h.overlapping()
+            };
+            if range.1 > range.0 {
+                let range = (range.0, range.1.min(WHOLE_TO_OPEN));
+                out.range = Some(
+                    out.range
+                        .map_or(range, |(f, t)| (f.min(range.0), t.max(range.1))),
+                );
+            }
+        }
+        out.circular = circular;
+        out.circular_odd = circular_odd;
+        out.feat_ref = loc.feat_ref;
+        out.multi = handles > 1;
+        out.view = match circular_view {
+            Some(view) if !out.multi && out.range.is_some() => Some(view),
+            _ => out.range,
+        };
+        out
+    }
+
+    /// The union of the ranges that are not empty of the pieces of `loc` under the Seq-ids of
+    /// Bioseq `bio_idx` (`whole` ones 0..2^32-1).
+    fn pieces_union_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
+        loc.pieces
+            .iter()
+            .filter(|p| {
+                p.id.is_some_and(|r| self.attached(r).contains(&(bio_idx as u32)))
+            })
+            .map(LocPiece::range)
+            .filter(|&(from, to_open)| to_open > from)
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// `sx_GetCircularLength`: the length of Bioseq `bio_idx` when its inst topology is
+    /// circular, `Some(None)` when its inst has no length (NCBI then takes the length of its
+    /// sequence map).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1290-1305
+    fn circular_len(&self, bio_idx: usize) -> Option<Option<u64>> {
+        self.circular
+            .contains(&bio_idx)
+            .then(|| self.bioseq_lengths.get(bio_idx).copied().flatten())
+    }
+
+    /// The ranges `CFeatTree` gives the location `loc` of a feature on Bioseq `bio_idx`. Under
+    /// one Seq-id: its total range, which a circular Bioseq splits in two when the location
+    /// starts after it stops on its strand (from the total range's start to the stop, and from
+    /// the start to the total range's end). Under more than one: the overlapping range of its
+    /// handles (`handle_range_on`). A location under one Seq-id whose `GetStrand` throws is not
+    /// split here (`best_gene_for_cds` names no gene for it). LOSAT refuses (`FEAT_CIRCULAR`)
+    /// one that NCBI splits on a circular Bioseq whose inst has no length.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1739,1762-1821
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1855-1875,2515-2529
+    fn cfeat_tree_entries(&self, loc: &CompactLoc, bio_idx: usize) -> Result<TreeEntries, Thrown> {
+        if !loc.exact {
+            let h = self.handle_range_on(loc, bio_idx, false);
+            let odd = h
+                .multi
+                .then_some(FEAT_MULTI_HANDLE)
+                .or(h.feat_ref.then_some(FEAT_LOC_REF));
+            return Ok(TreeEntries::of(h.range, odd));
+        }
+        let circular = self.circular_len(bio_idx);
+        let Some((from, to_open)) = self.pieces_union_on(loc, bio_idx) else {
+            return Ok(TreeEntries::default());
+        };
+        let split = match loc.bio_ends {
+            BioEnds::Ends {
+                start,
+                stop,
+                reverse,
+            } => {
+                let (start, stop) = if reverse {
+                    (stop, start)
+                } else {
+                    (start, stop)
+                };
+                (start > stop).then_some((u64::from(start), u64::from(stop)))
+            }
+            BioEnds::Throws | BioEnds::Other => None,
+        };
+        match (split, circular) {
+            (Some((start, stop)), Some(Some(_))) => Ok(TreeEntries {
+                ranges: [(from, stop + 1), (start, to_open)],
+                len: 2,
+                odd: None,
+            }),
+            (Some(_), Some(None)) => Err(Thrown::Unmodeled(FEAT_CIRCULAR)),
+            _ => Ok(TreeEntries::of(
+                Some((from, to_open)),
+                loc.feat_ref.then_some(FEAT_LOC_REF),
+            )),
+        }
+    }
+
+    /// The Bioseqs of the segmented-set master's segments that the annotation index adds,
+    /// with an empty range and `MoreBefore` and `MoreAfter`, to a feature whose location goes
+    /// from one segment to another that is not its neighbour (any direction: LOSAT refuses the
+    /// titles that search them, `FEAT_MASTER_GAP`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:246-279,359-370,428-433
+    fn master_gap_bios(&self) -> Vec<u32> {
+        let Some(master) = self.segset_master else {
+            return Vec::new();
+        };
+        let segs: Vec<IdRef> = self.map_pieces[&master]
+            .iter()
+            .filter(|p| !p.empty && p.id != NO_ID && p.len != Some(0))
+            .map(|p| p.id)
+            .collect();
+        let seg_of = |r: IdRef| -> Vec<usize> {
+            let bio = self.bio_of(r);
+            let key = self.interner.key(r);
+            (0..segs.len())
+                .filter(|&i| {
+                    (key.is_some() && self.interner.key(segs[i]) == key)
+                        || (bio.is_some() && self.bio_of(segs[i]) == bio)
+                })
+                .collect()
+        };
+        let mut out = Vec::new();
+        let locs = self.prots.iter().map(|f| &f.loc);
+        let locs = locs.chain(self.genes.iter().map(|f| &f.loc));
+        let locs = locs.chain(self.biosrcs.iter().map(|f| &f.loc));
+        let locs = locs.chain(
+            self.cds
+                .iter()
+                .flat_map(|f| [Some(&f.loc), f.product.as_ref()])
+                .flatten(),
+        );
+        let mut switches = Vec::new();
+        for loc in locs {
+            self.handle_range_map_with(loc, true, &mut switches);
+        }
+        for (q, h) in switches {
+            for p1 in seg_of(q) {
+                for p2 in seg_of(h) {
+                    for pos in p1.min(p2) + 1..p1.max(p2) {
+                        out.extend(self.bio_of(segs[pos]).map(|b| b as u32));
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The ranges of `loc` by sequence (`seq_key`) and orientation for `TestForOverlap64`; all on
@@ -2594,9 +3475,50 @@ impl TseFeatureIndex {
         out
     }
 
-    /// The first range of `loc` on a Bioseq the scope finds, and that Bioseq.
-    fn first_found_bio(&self, ranges: &[(usize, bool, u64, u64)]) -> Option<usize> {
-        ranges.iter().map(|r| r.0).find(|&key| key < self.n_bioseqs)
+    /// The feature that `pick` finds for a location with each Bioseq the scope finds for its
+    /// pieces (`ranges`) as the one NCBI searches first; `None` when the scope finds none.
+    /// `CFeat_CI` searches the location's handles, and `CFeatTree` scans the ranges, in the
+    /// order of the Seq-id handles in memory: a feature under more than one handle keeps the
+    /// index key of the first handle that finds it, and `CFeatTree` tests a pair of such
+    /// features once, on the first Seq-id where both have a range. A feature that holds the
+    /// location has a piece on each of its Bioseqs, so the first Bioseq alone decides. LOSAT
+    /// does not know that order: a pick that changes with it is an order tie of the lookup
+    /// `key` (`FEAT_HANDLE_ORDER`, `order_pick`) among the picks of the first Bioseqs.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2924-2925,3352-3366,3432-3442
+    /// NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:201-208
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2531-2580,2613-2617
+    fn pick_on_each_first_bio(
+        &self,
+        key: Vec<usize>,
+        ranges: &[(usize, bool, u64, u64)],
+        mut pick: impl FnMut(usize) -> Result<Option<usize>, Thrown>,
+    ) -> Result<Option<usize>, Thrown> {
+        let mut picks: Vec<Option<usize>> = Vec::new();
+        for bi in self.range_bios(ranges) {
+            let found = pick(bi)?;
+            if !picks.contains(&found) {
+                picks.push(found);
+            }
+        }
+        if picks.len() < 2 {
+            return Ok(picks.first().copied().flatten());
+        }
+        let mut key = key;
+        key.extend(picks.iter().map(|p| p.map_or(usize::MAX, |i| i)));
+        let p = self.order_pick(key, picks.len(), FEAT_HANDLE_ORDER);
+        Ok(picks[p])
+    }
+
+    /// The Bioseqs of the ranges `ranges` (`loc_ranges_by_rev`), each once, in order.
+    fn range_bios(&self, ranges: &[(usize, bool, u64, u64)]) -> Vec<usize> {
+        let mut bios: Vec<usize> = Vec::new();
+        for key in ranges.iter().map(|r| r.0) {
+            if key < self.n_bioseqs && !bios.contains(&key) {
+                bios.push(key);
+            }
+        }
+        bios
     }
 
     /// `s_SeqLocToTotalRangesInfoMapByStrand`: collapses consecutive same-Bioseq, same-orientation,
@@ -2716,6 +3638,10 @@ impl TseFeatureIndex {
         Some(uncovered_len_by_rev(&o_tot, &i_tot))
     }
 
+    /// The intervals of `loc` (Bioseq, from, to) in sorted order: `sequence::Compare` with
+    /// `fCompareOverlapping` returns `eSame` for two locations exactly when theirs are equal.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1045-1072
     fn sorted_bioseq_intervals(&self, loc: &CompactLoc) -> Vec<(usize, u64, u64)> {
         let mut out: Vec<(usize, u64, u64)> = self
             .loc_ranges_by_rev(loc, false)
@@ -2724,13 +3650,6 @@ impl TseFeatureIndex {
             .collect();
         out.sort_unstable();
         out
-    }
-
-    /// Whether `sequence::Compare` with `fCompareOverlapping` returns `eSame`.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1045-1072
-    fn locs_same_intervals(&self, a: &CompactLoc, b: &CompactLoc) -> bool {
-        self.sorted_bioseq_intervals(a) == self.sorted_bioseq_intervals(b)
     }
 
     /// Whether a feature iterator whose map of ranges is `query` collects the feature at `feat`.
@@ -2753,7 +3672,7 @@ impl TseFeatureIndex {
         intervals: bool,
         unresolved: bool,
     ) -> bool {
-        let feat_map = handle_range_map(feat);
+        let feat_map = self.handle_range_map(feat, true);
         query.iter().any(|(q, hr)| {
             let bio = self.bio_of(*q);
             if bio.is_none() && !unresolved {
@@ -2810,7 +3729,7 @@ impl TseFeatureIndex {
         }
         let Some(r) = loc.first_id.filter(|_| loc.exact) else {
             return Ok(OverlapQuery {
-                handles: handle_range_map(loc),
+                handles: self.handle_range_map(loc, false),
                 unresolved: true,
             });
         };
@@ -2820,7 +3739,7 @@ impl TseFeatureIndex {
         match loc.query[0] {
             QueryReads::Throws(LocThrow::Unmodeled) => return Err(Thrown::Unmodeled(QUERY_THROWS)),
             QueryReads::Throws(t) => return Err(Thrown::Loc(t)),
-            QueryReads::Whole => hr.add(RANGE_WHOLE, 0),
+            QueryReads::Whole => hr.add(RANGE_WHOLE, 0, true),
             QueryReads::At {
                 start,
                 stop,
@@ -2836,16 +3755,16 @@ impl TseFeatureIndex {
                 let first = (0, crange_pos(stop.wrapping_add(1)));
                 let second = (crange_pos(start), len);
                 if is_reverse_strand(strand) {
-                    hr.add(second, strand);
-                    hr.add(first, strand);
+                    hr.add(second, strand, true);
+                    hr.add(first, strand, true);
                 } else {
-                    hr.add(first, strand);
-                    hr.add(second, strand);
+                    hr.add(first, strand, true);
+                    hr.add(second, strand, true);
                 }
             }
             QueryReads::At { .. } if bio.is_none() => {
                 return Ok(OverlapQuery {
-                    handles: handle_range_map(loc),
+                    handles: self.handle_range_map(loc, false),
                     unresolved: true,
                 });
             }
@@ -2863,14 +3782,50 @@ impl TseFeatureIndex {
                 if range.0 >= range.1 && has_ref {
                     return Err(Thrown::Unmodeled(QUERY_EMPTY_WALK));
                 }
-                hr.add(range, strand);
+                hr.add(range, strand, true);
             }
-            QueryReads::Other | QueryReads::Equiv => hr.add(RANGE_WHOLE, self.loc_strand(loc)),
+            QueryReads::Other | QueryReads::Equiv => {
+                hr.add(RANGE_WHOLE, self.loc_strand(loc), true)
+            }
         }
         Ok(OverlapQuery {
             handles: vec![(r, hr)],
             unresolved,
         })
+    }
+
+    /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` for the feature
+    /// iterator on `query_loc` (`AddGenesForCds`, `feat_ci_collects`); LOSAT refuses
+    /// (`master_gap_on`) a search on a Bioseq that the annotation index adds features to that
+    /// LOSAT does not.
+    fn cfeat_tree_collects(
+        &self,
+        query_loc: &CompactLoc,
+        cand_loc: &CompactLoc,
+    ) -> Result<bool, Thrown> {
+        let query = self.handle_range_map(query_loc, false);
+        for &(q, _) in &query {
+            if let Some(bi) = self.bio_of(q) {
+                self.master_gap_on(bi)?;
+            }
+        }
+        Ok(self.feat_ci_collects(&query, cand_loc, false, false))
+    }
+
+    /// `CHandleRange::GetStrandsFlag` of all the handles of `loc`.
+    fn loc_strands_flag(&self, loc: &CompactLoc) -> u8 {
+        self.handle_range_map(loc, false)
+            .iter()
+            .fold(0, |flags, (_, h)| flags | h.strands_flag())
+    }
+
+    /// LOSAT's refusal of a search on Bioseq `bi` when the annotation index adds features to it
+    /// that LOSAT does not (`master_gap_bios`).
+    fn master_gap_on(&self, bi: usize) -> Result<(), Thrown> {
+        if self.master_gaps.contains(&(bi as u32)) {
+            return Err(Thrown::Unmodeled(FEAT_MASTER_GAP));
+        }
+        Ok(())
     }
 
     /// `s_GetCdregionLabel` + `feature::GetLabel` (`fFGL_Content`) for a `Cdregion` feature: the
@@ -2884,6 +3839,7 @@ impl TseFeatureIndex {
         cds: &CdsFeature,
         warn: Warn<'_>,
         product_walk: &mut dyn FnMut(usize),
+        throw: &mut dyn FnMut(Thrown),
     ) -> Vec<u8> {
         let mut tlabel = Vec::new();
         if let Some(prot_lbl) = &cds.xref_prot_label {
@@ -2894,16 +3850,34 @@ impl TseFeatureIndex {
                 if let Some(prod_bio) = self.bio_of(id) {
                     product_walk(prod_bio);
                     if let Some(prot_ids) = self.prots_by_bioseq.get(&prod_bio) {
-                        let mut sorted = prot_ids.clone();
-                        sorted.sort_by_key(|&pi| {
-                            let f = &self.prots[pi];
-                            let (from, to_open) =
-                                self.loc_total_range_on(&f.loc, prod_bio).unwrap_or((0, 0));
-                            (from, std::cmp::Reverse(to_open), f.seq_order)
+                        // `CFeat_CI` order of the index keys; a feature with none is not found.
+                        let mut sorted: Vec<_> = prot_ids
+                            .iter()
+                            .filter_map(|&pi| {
+                                let key = self.handle_range_on(&self.prots[pi].loc, prod_bio, true);
+                                Some((key.view?, pi, key.odd()))
+                            })
+                            .collect();
+                        sorted.sort_by(|a, b| {
+                            self.prots[a.1]
+                                .annot_view(a.0)
+                                .cfeat_ci_cmp(&self.prots[b.1].annot_view(b.0))
                         });
-                        if let Some(&first_pi) = sorted.first() {
-                            tlabel.extend_from_slice(&self.prots[first_pi].get_label());
-                            found_from_product = true;
+                        if let Err(t) = self.master_gap_on(prod_bio) {
+                            throw(t);
+                        } else {
+                            let odd: Vec<bool> = sorted.iter().map(|c| c.2.is_some()).collect();
+                            let pis: Vec<usize> = sorted.iter().map(|c| c.1).collect();
+                            let first = self.odd_order_pick(
+                                OrderLookup::ProductProt.of(prod_bio, &pis),
+                                sorted.iter().find_map(|c| c.2),
+                                &odd,
+                                |order| order.first().copied(),
+                            );
+                            if let Some(i) = first {
+                                tlabel.extend_from_slice(&self.prots[pis[i]].get_label());
+                                found_from_product = true;
+                            }
                         }
                     }
                 } else {
@@ -2948,66 +3922,386 @@ impl TseFeatureIndex {
         b"CDS".to_vec()
     }
 
-    /// `CFeatTree::GetBestGene` for a `Cdregion` feature (`AddGenesForCds` + `x_LookupParentByRef`
-    /// + `s_CollectBestOverlaps` with `PLessByEnd` and `CAnnotObject_Less` tie-breaking).
+    /// `CFeatTree::GetBestGene` for a `Cdregion` feature (`AddGenesForCds`, `x_LookupParentByRef`
+    /// and `s_CollectBestOverlaps`) on the first Bioseq (`pick_on_each_first_bio`): the scan of
+    /// the CDS's ranges against the gene ranges with the fast check and strict `CheckBest`;
+    /// genes whose best pairs are equal go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
+    /// Such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`) or with a gene
+    /// whose place LOSAT does not model (`HandleRangeOn::odd`), and pairs LOSAT does not model,
+    /// make an order tie (`least_pair_gene`, `order_pick`). No gene when `GetStrand` of a location under
+    /// one Seq-id in the tree throws (create_defline catches it).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1749-1759,2106-2142,2234-2250,2601-2700,3127-3143,3250-3256,3321-3337
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1647-1663,1741-1759,1762-1806,1850-1877
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2106-2142,2234-2250,2488-2491,2531-2700
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:3127-3143,3250-3256,3321-3337
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2106-2142,2174-2232
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2025-2033
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
-    fn best_gene_for_cds(&self, cds: &CdsFeature) -> Option<&GeneFeature> {
-        // `AddGenesForCds` collects the genes a feature iterator on the CDS's location finds
-        // into `m_InfoMap`; an explicit Feat-id xref only matches one of them.
-        let cds_map = handle_range_map(&cds.loc);
+    fn best_gene_for_cds(&self, cds: &CdsFeature) -> Result<Option<&GeneFeature>, Thrown> {
+        let chain = self.mrna_chain(cds)?;
+        if let MrnaChain::Gene(gi) = chain {
+            return Ok(Some(&self.genes[gi]));
+        }
+        let own = self.own_gene_for_cds(cds)?;
+        if let MrnaChain::OwnIfAlone = chain {
+            // The gene through the mRNA is the gene that holds the mRNA or one that names it,
+            // which LOSAT does not pick among: it is the CDS's own when it is the only candidate.
+            let mrna_loc = &self.mrnas[self.named_mrna(cds)?.unwrap_or(0)].loc;
+            let mut alone = true;
+            for g in &self.genes {
+                if own.is_some_and(|o| std::ptr::eq(o, g)) {
+                    continue;
+                }
+                if self.cfeat_tree_collects(&cds.loc, &g.loc)?
+                    || self.cfeat_tree_collects(mrna_loc, &g.loc)?
+                {
+                    alone = false;
+                    break;
+                }
+            }
+            if !alone || cds.trans_splicing {
+                return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
+            }
+            // The mRNA has no gene that does not hold it (`t7_mm_n`): the CDS has none then,
+            // whatever gene holds the CDS.
+            if own.is_some_and(|o| {
+                self.test_for_overlap_subset(&o.loc, mrna_loc, false)
+                    .is_none()
+            }) {
+                return Ok(None);
+            }
+        }
+        Ok(own)
+    }
+
+    /// The mRNA a CDS names by Feat-id (`None`: none); two refuse (`FEAT_MRNA_REF`).
+    fn named_mrna(&self, cds: &CdsFeature) -> Result<Option<usize>, Thrown> {
+        let mut named: Vec<usize> = cds
+            .feat_id_xrefs
+            .iter()
+            .filter_map(|fid| self.mrna_by_feat_id.get(fid))
+            .flatten()
+            .copied()
+            .collect();
+        named.sort_unstable();
+        named.dedup();
+        match named[..] {
+            [] => Ok(None),
+            [one] => Ok(Some(one)),
+            _ => Err(Thrown::Unmodeled(FEAT_MRNA_REF)),
+        }
+    }
+
+    /// A Feat-id cross-reference to an mRNA makes it the CDS's parent, and the gene the mRNA
+    /// has (`t7_mx_*`, `t7_mm_*`) the CDS's, ahead of a gene the CDS names itself: the gene the
+    /// mRNA names by Feat-id when it holds the mRNA and the CDS, else the gene of the mRNA's own
+    /// overlap, which is the CDS's own when the mRNA has the range of the CDS (a CDS in a longer
+    /// mRNA, or an mRNA that names a gene by a Gene-ref, is the CDS's own only when no other gene
+    /// touches them). LOSAT refuses the rest.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1493-1560,2106-2232
+    fn mrna_chain(&self, cds: &CdsFeature) -> Result<MrnaChain, Thrown> {
+        let Some(mi) = self.named_mrna(cds)? else {
+            return Ok(MrnaChain::Own);
+        };
+        let m = &self.mrnas[mi];
+        for fid in &m.feat_id_xrefs {
+            for &gi in self.gene_by_feat_id.get(fid).into_iter().flatten() {
+                let g = &self.genes[gi];
+                if self.cfeat_tree_collects(&m.loc, &g.loc)?
+                    && self.cfeat_tree_collects(&cds.loc, &g.loc)?
+                {
+                    return Ok(MrnaChain::Gene(gi));
+                }
+            }
+        }
+        // A gene the CDS names itself comes second in NCBI's order, which LOSAT does not follow.
+        let names_gene = cds
+            .feat_id_xrefs
+            .iter()
+            .any(|fid| self.gene_by_feat_id.contains_key(fid));
+        if names_gene {
+            return Err(Thrown::Unmodeled(FEAT_MRNA_REF));
+        }
+        let plain = |l: &CompactLoc| l.exact && !l.feat_ref;
+        let same_range = !m.other_xref
+            && plain(&m.loc)
+            && plain(&cds.loc)
+            && self.loc_strands_flag(&m.loc) == self.loc_strands_flag(&cds.loc)
+            && self.loc_ranges_by_rev(&m.loc, false) == self.loc_ranges_by_rev(&cds.loc, false);
+        Ok(if same_range {
+            MrnaChain::Own
+        } else {
+            MrnaChain::OwnIfAlone
+        })
+    }
+
+    fn own_gene_for_cds(&self, cds: &CdsFeature) -> Result<Option<&GeneFeature>, Thrown> {
+        // Explicit Feat-id xref only matches a gene that `AddGenesForCds` collected into `m_InfoMap`.
+        let cds_map = self.handle_range_map(&cds.loc, false);
         for fid in &cds.feat_id_xrefs {
             if let Some(gis) = self.gene_by_feat_id.get(fid) {
                 for &gi in gis {
                     let g = &self.genes[gi];
                     if self.feat_ci_collects(&cds_map, &g.loc, false, false) {
-                        return Some(g);
+                        return Ok(Some(g));
                     }
                 }
             }
         }
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let cds_bio = self.first_found_bio(&cds_ranges)?;
-        let gene_index = self.genes_by_bioseq.get(&cds_bio)?;
-        let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
-
-        let mut best: Option<(i8, u64, u64, u64, GeneAnnotTieKey, usize)> = None;
-        gene_index.for_each_covering(cds_from, cds_to, |gi| {
-            let g = &self.genes[gi];
-            if !self.feat_ci_collects(&cds_map, &g.loc, false, false) {
-                return;
-            }
-            let (neg_quality, diff) =
-                if let Some(d) = self.test_for_overlap_subset(&g.loc, &cds.loc, false) {
-                    (0i8, d)
-                } else if cds.trans_splicing
-                    && cds.loc.strand_free() == 255
-                    && self.loc_strand(&g.loc) != 255
-                {
-                    let g_strand = self.loc_strand(&g.loc);
-                    let pstrand = if g_strand == 0 { 1 } else { g_strand };
-                    let forced = force_loc_strand(&cds.loc, pstrand);
-                    let Some(d) = self.test_for_overlap_subset(&g.loc, &forced, false) else {
-                        return;
-                    };
-                    (1i8, d)
-                } else {
-                    return;
-                };
-            let (g_from, g_to) = self.loc_total_range_on(&g.loc, cds_bio).unwrap_or((0, 0));
-            let tie = gene_annot_tie_key(g, self.loc_strand(&g.loc));
-            let is_better = match &best {
-                None => true,
-                Some((bq, bd, bto, bfrom, btie, _)) => {
-                    (neg_quality, diff, g_to, g_from, &tie) < (*bq, *bd, *bto, *bfrom, btie)
-                }
+        // `CFeatTree` reads `GetStrand` of each location under one Seq-id in the tree: the CDS's
+        // and that of every gene `AddGenesForCds` collected. When one throws, so does the lookup,
+        // which the title catches: it names no gene.
+        let throws = |loc: &CompactLoc| loc.exact && loc.bio_ends == BioEnds::Throws;
+        if throws(&cds.loc) {
+            return Ok(None);
+        }
+        let bios = self.range_bios(&cds_ranges);
+        for &bi in &bios {
+            self.master_gap_on(bi)?;
+        }
+        if self.gene_loc_throws
+            && self
+                .cds_tree_genes(cds, &bios)
+                .iter()
+                .any(|&gi| throws(&self.genes[gi].loc))
+        {
+            return Ok(None);
+        }
+        let first_bio = OrderLookup::FirstBio.of_feature(cds, &[OrderLookup::GenePair as usize]);
+        let best = self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| {
+            let (Some(gene_index), Some((cds_from, cds_to))) = (
+                self.genes_by_bioseq.get(&bi),
+                ranges_span_on(&cds_ranges, bi),
+            ) else {
+                return Ok(None);
             };
-            if is_better {
-                best = Some((neg_quality, diff, g_to, g_from, tie, gi));
+            // The scan goes through the CDS's ranges by start (`PLessByStart`), and for each
+            // through the gene ranges that intersect it by end (`PLessByEnd`). `CheckBest` keeps
+            // the first of equal scores, so the best pair of a gene is its least (quality,
+            // overlap, child rank, range end, range start), and the gene of the least pair wins.
+            let cds_entries = self.cfeat_tree_entries(&cds.loc, bi)?;
+            let mut children = cds_entries.ranges().to_vec();
+            children.sort_unstable();
+            let mut refused = None;
+            let mut passed: GenePairs = Vec::new();
+            gene_index.for_each_covering(cds_from, cds_to, |gi| {
+                let g = &self.genes[gi];
+                if refused.is_some() || !self.feat_ci_collects(&cds_map, &g.loc, false, false) {
+                    return;
+                }
+                let entries = match self.cfeat_tree_entries(&g.loc, bi) {
+                    Ok(entries) => entries,
+                    Err(t) => {
+                        refused = Some(t);
+                        return;
+                    }
+                };
+                // Both tests give the same answer for every pair of the gene.
+                let (mut subset, mut forced) = (None, None);
+                let mut best = None;
+                for (rank, c) in children.iter().enumerate() {
+                    for p in entries.ranges() {
+                        if c.0.max(p.0) >= c.1.min(p.1) {
+                            continue;
+                        }
+                        // The fast check: a CDS range that is not a subrange of the gene's
+                        // fails the subset test without the full one.
+                        let full = (p.0 <= c.0 && c.1 <= p.1)
+                            .then(|| {
+                                *subset.get_or_insert_with(|| {
+                                    self.test_for_overlap_subset(&g.loc, &cds.loc, false)
+                                })
+                            })
+                            .flatten();
+                        let (neg_quality, diff) = match full {
+                            Some(d) => (0i8, d),
+                            None => match *forced
+                                .get_or_insert_with(|| self.trans_splicing_subset(cds, g))
+                            {
+                                Some(d) => (1i8, d),
+                                None => continue,
+                            },
+                        };
+                        let pair = (neg_quality, diff, rank, p.1, p.0);
+                        if best.is_none_or(|b| pair < b) {
+                            best = Some(pair);
+                        }
+                    }
+                }
+                if let Some(pair) = best {
+                    passed.push((pair, gi, entries.odd));
+                }
+            });
+            if let Some(t) = refused {
+                return Err(t);
             }
-        });
-        best.map(|(_, _, _, _, _, gi)| &self.genes[gi])
+            // The pairs of a gene whose ranges (or the CDS's) are the union of its handles'
+            // (`odd`) may be other: of two or more genes, each such gene may be the one, else
+            // the gene of the others (an order tie).
+            let odd = |p: &(GenePair, usize, Option<&'static str>)| cds_entries.odd.or(p.2);
+            let known: GenePairs = passed
+                .iter()
+                .filter(|p| odd(p).is_none())
+                .copied()
+                .collect();
+            let found = self.least_pair_gene(
+                cds,
+                bi,
+                &bios,
+                if known.is_empty() { &passed } else { &known },
+            );
+            let code = passed.iter().find_map(odd);
+            let (Some(code), true) = (code, passed.len() > 1) else {
+                return Ok(found);
+            };
+            let mut picks = vec![found];
+            for p in passed.iter().filter(|p| odd(p).is_some()) {
+                if !picks.contains(&Some(p.1)) {
+                    picks.push(Some(p.1));
+                }
+            }
+            if picks.len() < 2 {
+                return Ok(found);
+            }
+            let gis: Vec<usize> = passed.iter().map(|p| p.1).collect();
+            let key = OrderLookup::GenePair.of_feature(cds, &[&[bi][..], &gis[..]].concat());
+            Ok(picks[self.order_pick(key, picks.len(), code)])
+        })?;
+        Ok(best.map(|gi| &self.genes[gi]))
+    }
+
+    /// The gene of the least pair among `passed` (`best_gene_for_cds` on Bioseq `bi`): genes
+    /// of equal pairs go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`), where each may be
+    /// first (an order tie, `odd_order_pick`) when the tree sorts more than 16 gene ranges
+    /// (`FEAT_SORT_ORDER`), and each whose place LOSAT does not model may be when one is
+    /// (`HandleRangeOn::odd`).
+    fn least_pair_gene(
+        &self,
+        cds: &CdsFeature,
+        bi: usize,
+        bios: &[usize],
+        passed: &[(GenePair, usize, Option<&'static str>)],
+    ) -> Option<usize> {
+        let least = passed.iter().map(|p| p.0).min()?;
+        let tied: Vec<usize> = passed
+            .iter()
+            .filter(|p| p.0 == least)
+            .map(|p| p.1)
+            .collect();
+        if let [only] = tied[..] {
+            return Some(only);
+        }
+        let mut views: Vec<(usize, AnnotView<'_>, Option<&'static str>)> = tied
+            .iter()
+            .map(|&gi| {
+                let key = self.handle_range_on(&self.genes[gi].loc, bi, true);
+                let view = self.genes[gi].annot_view(key.view.unwrap_or((0, 0)));
+                (gi, view, key.odd())
+            })
+            .collect();
+        views.sort_by(|a, b| a.1.cfeat_ci_cmp(&b.1));
+        // Gene ranges with equal ends keep the order the tree got them in (`CFeat_CI`'s) while
+        // the sort of all of them is an insertion sort: NCBI BLAST+ 2.17.0 keeps it for 16
+        // ranges and not for 17 (impl/fix7/tie4/gen t5a_sort16 and t5a_sort17 of PR #1675's
+        // records).
+        let (code, odd): (_, Vec<bool>) =
+            if self.tree_range_count(&self.cds_tree_genes(cds, bios)) > 16 {
+                (Some(FEAT_SORT_ORDER), vec![true; views.len()])
+            } else {
+                let odd: Vec<bool> = views.iter().map(|v| v.2.is_some()).collect();
+                (views.iter().find_map(|v| v.2), odd)
+            };
+        let gis: Vec<usize> = views.iter().map(|v| v.0).collect();
+        let key = OrderLookup::GeneTie.of_feature(cds, &[&[bi][..], &gis[..]].concat());
+        self.odd_order_pick(key, code, &odd, |order| order.first().map(|&i| gis[i]))
+    }
+
+    /// The feature of the least diff among `cands` (diff, range, feature, what LOSAT does not
+    /// model of its place) in `CFeat_CI` order, NCBI's first of them: an order tie of the
+    /// lookup `key` (`odd_order_pick`) when a place is not modelled.
+    fn least_diff_pick(
+        &self,
+        mut key: Vec<usize>,
+        cands: &[(u64, (u64, u64), usize, Option<&'static str>)],
+    ) -> Option<usize> {
+        let odd: Vec<bool> = cands.iter().map(|c| c.3.is_some()).collect();
+        key.extend(cands.iter().map(|c| c.2));
+        self.odd_order_pick(key, cands.iter().find_map(|c| c.3), &odd, |order| {
+            order
+                .iter()
+                .min_by_key(|&&i| cands[i].0)
+                .map(|&i| cands[i].2)
+        })
+    }
+
+    /// The overlap `CFeatTree` gives a gene and a trans-spliced CDS whose own test failed: with
+    /// the CDS on the gene's strand (`plus` for an unset one), when both are under one Seq-id,
+    /// the gene's strand is not mixed and the CDS's is.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2234-2250,2654-2700
+    fn trans_splicing_subset(&self, cds: &CdsFeature, g: &GeneFeature) -> Option<u64> {
+        if !(cds.trans_splicing && cds.loc.exact && g.loc.exact && cds.loc.strand_free() == 255) {
+            return None;
+        }
+        let g_strand = self.loc_strand(&g.loc);
+        if g_strand == 255 {
+            return None;
+        }
+        let pstrand = if g_strand == 0 { 1 } else { g_strand };
+        self.test_for_overlap_subset(&g.loc, &force_loc_strand(&cds.loc, pstrand), false)
+    }
+
+    /// The genes `AddGenesForCds` puts in the tree of a CDS on the Bioseqs `bios`: those the
+    /// annotation index finds with the CDS's range and strands on one of them
+    /// (`SetOverlapTotalRange`), each once.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:3171-3209,3250-3256
+    fn cds_tree_genes(&self, cds: &CdsFeature, bios: &[usize]) -> Vec<usize> {
+        let sflag = self.loc_strands_flag(&cds.loc);
+        let mut out = Vec::new();
+        for &bi in bios {
+            let (Some(index), Some((from, to_open))) = (
+                self.genes_by_bioseq.get(&bi),
+                self.handle_range_on(&cds.loc, bi, true).range,
+            ) else {
+                continue;
+            };
+            index.for_each_overlapping(from, to_open, |gi| {
+                if (sflag & self.loc_strands_flag(&self.genes[gi].loc)) != 0 {
+                    out.push(gi);
+                }
+            });
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The number of gene ranges `CFeatTree` sorts at once for the genes `tree`: one per handle
+    /// of a location under more than one Seq-id, and for one under a single Seq-id its ranges
+    /// (`cfeat_tree_entries`; two when the location is split, and at least one). LOSAT counts
+    /// two for a location it refuses to split.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1739,1762-1823,1850-1877
+    fn tree_range_count(&self, tree: &[usize]) -> usize {
+        tree.iter()
+            .map(|&gi| {
+                let loc = &self.genes[gi].loc;
+                if !loc.exact {
+                    let mut ids: Vec<IdRef> = loc.pieces.iter().filter_map(|p| p.id).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let handles = self.handle_range_map(loc, false).len();
+                    return handles.max(ids.len()).max(1);
+                }
+                loc.first_id.and_then(|r| self.bio_of(r)).map_or(1, |bi| {
+                    self.cfeat_tree_entries(loc, bi)
+                        .map_or(2, |e| usize::from(e.len.max(1)))
+                })
+            })
+            .sum()
     }
 
     /// Whether the query location `target` has one Seq-id whose Bioseq the scope finds circular
@@ -3050,7 +4344,7 @@ impl TseFeatureIndex {
                 .collect();
             let before = out.len();
             for (i, loc) in locs.enumerate() {
-                let hit = handle_range_map(loc).iter().any(|(f, _)| {
+                let hit = self.handle_range_map(loc, true).iter().any(|(f, _)| {
                     self.bio_of(*f).is_none() && keys.contains(&self.unresolved_key[*f as usize])
                 });
                 if hit {
@@ -3069,6 +4363,7 @@ impl TseFeatureIndex {
     /// for `target`, the CDS's location or its reverse complement, among the features its
     /// iterator on `query` (`overlap_query`) collects (`source_taxname_via_cds`).
     ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,964-974,1092,1158-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2700-2735
     fn biosrc_overlapping(
@@ -3076,42 +4371,57 @@ impl TseFeatureIndex {
         cds: &CdsFeature,
         target: &CompactLoc,
         query: &OverlapQuery,
-    ) -> Option<&BiosrcFeature> {
+    ) -> Result<Option<&BiosrcFeature>, Thrown> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let cds_bio = self.first_found_bio(&cds_ranges);
         let circ = self.circular_query(target);
-        let cands = self.collect_candidates(
-            query,
-            &cds_ranges,
-            cds_bio,
-            &self.biosrcs_by_bioseq,
-            self.biosrcs.iter().map(|s| &s.loc),
-        );
-
-        let mut best: Option<(u64, u64, std::cmp::Reverse<u64>, BiosrcAnnotTieKey, usize)> = None;
-        for si in cands {
-            let src = &self.biosrcs[si];
-            if !self.feat_ci_collects(&query.handles, &src.loc, true, query.unresolved) {
-                continue;
+        let rev = !std::ptr::eq(target, &cds.loc);
+        // The best of the candidates of the iterator's search on `bio` (none: only the
+        // unresolved Seq-ids of `query`).
+        let pick = |bio: Option<usize>| -> Result<Option<usize>, Thrown> {
+            if let Some(bi) = bio {
+                self.master_gap_on(bi)?;
             }
-            let Some(diff) = self.test_for_overlap_subset(&src.loc, target, circ) else {
-                continue;
-            };
-            let (s_from, s_to) = cds_bio
-                .and_then(|b| self.loc_total_range_on(&src.loc, b))
-                .unwrap_or((0, 0));
-            let tie = biosrc_annot_tie_key(src, self.loc_strand(&src.loc));
-            let is_better = match &best {
-                None => true,
-                Some((bd, bfrom, bto, btie, _)) => {
-                    (diff, s_from, std::cmp::Reverse(s_to), &tie) < (*bd, *bfrom, *bto, btie)
+            let found = self.collect_candidates(
+                query,
+                &cds_ranges,
+                bio,
+                &self.biosrcs_by_bioseq,
+                self.biosrcs.iter().map(|s| &s.loc),
+            );
+            // `CFeat_CI` orders the candidates by their index keys; the first of the least diff
+            // wins.
+            let cds_odd = bio.and_then(|bi| self.handle_range_on(&cds.loc, bi, true).query_odd());
+            let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
+            for si in found {
+                let src = &self.biosrcs[si];
+                if !self.feat_ci_collects(&query.handles, &src.loc, true, query.unresolved) {
+                    continue;
                 }
-            };
-            if is_better {
-                best = Some((diff, s_from, std::cmp::Reverse(s_to), tie, si));
+                let Some(diff) = self.test_for_overlap_subset(&src.loc, target, circ) else {
+                    continue;
+                };
+                let key = bio
+                    .map(|bi| self.handle_range_on(&src.loc, bi, true))
+                    .unwrap_or_default();
+                cands.push((diff, key.view.unwrap_or((0, 0)), si, cds_odd.or(key.odd())));
             }
-        }
-        best.map(|(_, _, _, _, si)| &self.biosrcs[si])
+            cands.sort_by(|a, b| {
+                self.biosrcs[a.2]
+                    .annot_view(a.1)
+                    .cfeat_ci_cmp(&self.biosrcs[b.2].annot_view(b.1))
+            });
+            let key =
+                OrderLookup::Biosrc.of_feature(cds, &[bio.unwrap_or(usize::MAX), usize::from(rev)]);
+            Ok(self.least_diff_pick(key, &cands))
+        };
+        let first_bio = OrderLookup::FirstBio
+            .of_feature(cds, &[OrderLookup::Biosrc as usize, usize::from(rev)]);
+        let best = if self.range_bios(&cds_ranges).is_empty() {
+            pick(None)?
+        } else {
+            self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| pick(Some(bi)))?
+        };
+        Ok(best.map(|si| &self.biosrcs[si]))
     }
 
     /// Best overlapping `Gene` feature under `eOverlap_Contained` (`GetBestOverlappingFeat`,
@@ -3120,116 +4430,159 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2621-2638
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,958-962,1144-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
-    fn best_contained_gene(&self, cds: &CdsFeature, query: &OverlapQuery) -> Option<&GeneFeature> {
+    fn best_contained_gene(
+        &self,
+        cds: &CdsFeature,
+        query: &OverlapQuery,
+    ) -> Result<Option<&GeneFeature>, Thrown> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let cds_bio = self.first_found_bio(&cds_ranges);
         let circ = self.circular_query(&cds.loc);
-        let found = self.collect_candidates(
-            query,
-            &cds_ranges,
-            cds_bio,
-            &self.genes_by_bioseq,
-            self.genes.iter().map(|g| &g.loc),
-        );
-
-        let mut cands: Vec<(u64, u64, std::cmp::Reverse<u64>, GeneAnnotTieKey, usize)> = Vec::new();
-        for gi in found {
-            let g = &self.genes[gi];
-            if !self.feat_ci_collects(&query.handles, &g.loc, false, query.unresolved) {
-                continue;
+        // The best of the candidates of the iterator's search on `bio` (none: only the
+        // unresolved Seq-ids of `query`).
+        let pick = |bio: Option<usize>| -> Result<Option<usize>, Thrown> {
+            if let Some(bi) = bio {
+                self.master_gap_on(bi)?;
             }
-            let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc, circ) else {
-                continue;
-            };
-            let (g_from, g_to) = cds_bio
-                .and_then(|b| self.loc_total_range_on(&g.loc, b))
-                .unwrap_or((0, 0));
-            cands.push((
-                diff,
-                g_from,
-                std::cmp::Reverse(g_to),
-                gene_annot_tie_key(g, self.loc_strand(&g.loc)),
-                gi,
-            ));
-        }
-        if cands.is_empty() {
-            return None;
-        }
-        // Order into `CFeat_CI` (`CAnnotObject_Less`) order first, then stable-sort by
-        // `COverlapPairLess` (diff ASC, and `CGene_ref::GetLabel` ASC on `eSame` locations).
-        cands.sort_by(|a, b| (&a.1, &a.2, &a.3).cmp(&(&b.1, &b.2, &b.3)));
-        cands.sort_by(|a, b| {
-            if a.0 != b.0 {
-                return a.0.cmp(&b.0);
+            let found = self.collect_candidates(
+                query,
+                &cds_ranges,
+                bio,
+                &self.genes_by_bioseq,
+                self.genes.iter().map(|g| &g.loc),
+            );
+            // `CFeat_CI` orders the candidates by their index keys.
+            let cds_odd = bio.and_then(|bi| self.handle_range_on(&cds.loc, bi, true).query_odd());
+            let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
+            for gi in found {
+                let g = &self.genes[gi];
+                if !self.feat_ci_collects(&query.handles, &g.loc, false, query.unresolved) {
+                    continue;
+                }
+                let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc, circ) else {
+                    continue;
+                };
+                let key = bio
+                    .map(|bi| self.handle_range_on(&g.loc, bi, true))
+                    .unwrap_or_default();
+                cands.push((diff, key.view.unwrap_or((0, 0)), gi, cds_odd.or(key.odd())));
             }
-            let ga = &self.genes[a.4];
-            let gb = &self.genes[b.4];
-            if self.locs_same_intervals(&ga.loc, &gb.loc) {
-                return ga.gene.get_label().cmp(&gb.gene.get_label());
-            }
-            std::cmp::Ordering::Equal
-        });
-        cands.first().map(|c| &self.genes[c.4])
+            // Order into `CFeat_CI` (`CAnnotObject_Less`) order first; NCBI then takes the first
+            // of a stable sort by `COverlapPairLess` (diff ASC, and `CGene_ref::GetLabel` ASC on
+            // `eSame` locations), which is the first of the least unless `label_sort_odd` says.
+            cands.sort_by(|a, b| {
+                self.genes[a.2]
+                    .annot_view(a.1)
+                    .cfeat_ci_cmp(&self.genes[b.2].annot_view(b.1))
+            });
+            let intervals: Vec<_> = cands
+                .iter()
+                .map(|c| self.sorted_bioseq_intervals(&self.genes[c.2].loc))
+                .collect();
+            let labels: Vec<Vec<u8>> = cands
+                .iter()
+                .map(|c| self.genes[c.2].gene.get_label())
+                .collect();
+            let (code, odd) = label_sort_odd(&cands, &intervals, &labels);
+            let gis: Vec<usize> = cands.iter().map(|c| c.2).collect();
+            let key = OrderLookup::ContainedGene
+                .of_feature(cds, &[&[bio.unwrap_or(usize::MAX)][..], &gis[..]].concat());
+            Ok(self.odd_order_pick(key, code, &odd, |order| {
+                order
+                    .iter()
+                    .min_by(|&&a, &&b| {
+                        cands[a].0.cmp(&cands[b].0).then_with(|| {
+                            if intervals[a] == intervals[b] {
+                                labels[a].cmp(&labels[b])
+                            } else {
+                                std::cmp::Ordering::Equal
+                            }
+                        })
+                    })
+                    .map(|&i| cands[i].2)
+            }))
+        };
+        let first_bio =
+            OrderLookup::FirstBio.of_feature(cds, &[OrderLookup::ContainedGene as usize]);
+        let best = if self.range_bios(&cds_ranges).is_empty() {
+            pick(None)?
+        } else {
+            self.pick_on_each_first_bio(first_bio, &cds_ranges, |bi| pick(Some(bi)))?
+        };
+        Ok(best.map(|gi| &self.genes[gi]))
     }
 }
 
-/// `CAnnotObjectType_Less` tie-break key for `Gene` features with equal `(from, to_open)`.
+/// The code and the candidates of `best_contained_gene` (diff, range, gene, what LOSAT does not
+/// model of its place; in `CFeat_CI` order) whose place is odd for `odd_order_pick`, where
+/// `intervals` and `labels` are the genes' sorted intervals and labels. NCBI's stable sort
+/// orders them by diff, then by label between genes of the same intervals: a strict weak order,
+/// whose first is the first of the least, unless two genes of the same intervals and other
+/// labels have the diff of a gene of other intervals (each of the two is then equal to that one
+/// and not to the other). Then the first is the sort's own, and each candidate may be it
+/// (`FEAT_LABEL_SORT`). LOSAT's diff of a gene whose place it does not model may be other than
+/// NCBI's, so such a gene may have any diff here.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct GeneAnnotTieKey {
-    is_rev: bool,
-    complex_tie: bool,
-    locus_lower: Vec<u8>,
-    desc_lower: Vec<u8>,
-    has_qc: bool,
-    qc_lower: Vec<u8>,
-    seq_order: usize,
-}
-
-fn gene_annot_tie_key(g: &GeneFeature, strand: i32) -> GeneAnnotTieKey {
-    let is_rev = is_reverse_strand(strand);
-    GeneAnnotTieKey {
-        is_rev,
-        complex_tie: g.loc.is_complex ^ is_rev,
-        locus_lower: g
-            .gene
-            .locus
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-        desc_lower: g
-            .gene
-            .desc
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase(),
-        has_qc: !g.qual_comment_fallback.is_empty(),
-        qc_lower: g.qual_comment_fallback.to_ascii_lowercase(),
-        seq_order: g.seq_order,
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,1201-1205
+fn label_sort_odd<I: PartialEq>(
+    cands: &[(u64, (u64, u64), usize, Option<&'static str>)],
+    intervals: &[I],
+    labels: &[Vec<u8>],
+) -> (Option<&'static str>, Vec<bool>) {
+    let n = cands.len();
+    let diff = |i: usize| cands[i].3.is_none().then_some(cands[i].0);
+    let loose = (0..n).any(|a| {
+        (0..n).any(|b| intervals[b] == intervals[a] && labels[b] != labels[a])
+            && (0..n).any(|c| {
+                intervals[c] != intervals[a]
+                    && match (diff(a), diff(c)) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => true,
+                    }
+            })
+    });
+    if loose {
+        (Some(FEAT_LABEL_SORT), vec![true; n])
+    } else {
+        (
+            cands.iter().find_map(|c| c.3),
+            cands.iter().map(|c| c.3.is_some()).collect(),
+        )
     }
 }
 
-/// `CAnnotObjectType_Less` tie-break key for `Biosrc` features with equal `(from, to_open)`.
-///
-/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1091,1153-1183
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct BiosrcAnnotTieKey {
-    is_rev: bool,
-    complex_tie: bool,
-    has_qc: bool,
-    qc_lower: Vec<u8>,
-    seq_order: usize,
+/// The best pair of a gene with a CDS in `CFeatTree`'s scan (quality, overlap, child rank, range
+/// end, range start; `best_gene_for_cds`).
+type GenePair = (i8, u64, usize, u64, u64);
+
+/// Genes with their best pair and what LOSAT does not model of their ranges.
+type GenePairs = Vec<(GenePair, usize, Option<&'static str>)>;
+
+/// The lookups of the order ties (`OrderTie::key` starts with one, then what it looks for).
+#[derive(Clone, Copy)]
+enum OrderLookup {
+    FirstBio,
+    ProductProt,
+    GenePair,
+    GeneTie,
+    Biosrc,
+    ContainedGene,
+    NrGene,
+    LongestProt,
+    SegCds,
 }
 
-fn biosrc_annot_tie_key(s: &BiosrcFeature, strand: i32) -> BiosrcAnnotTieKey {
-    let is_rev = is_reverse_strand(strand);
-    BiosrcAnnotTieKey {
-        is_rev,
-        complex_tie: s.loc.is_complex ^ is_rev,
-        has_qc: !s.qual_comment_fallback.is_empty(),
-        qc_lower: s.qual_comment_fallback.to_ascii_lowercase(),
-        seq_order: s.seq_order,
+impl OrderLookup {
+    /// The key of this lookup for the feature `f` of the index (by its address, which stays
+    /// while the index lives) and the rest it names (`more`).
+    fn of_feature<T>(self, f: &T, more: &[usize]) -> Vec<usize> {
+        self.of(f as *const T as usize, more)
+    }
+
+    /// The key of this lookup for `what` (a Bioseq, or a feature's address) and `more`.
+    fn of(self, what: usize, more: &[usize]) -> Vec<usize> {
+        let mut key = vec![self as usize, what];
+        key.extend_from_slice(more);
+        key
     }
 }
 
@@ -3301,6 +4654,7 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
+        feat_ref: loc.feat_ref,
         first_id: loc.first_id,
         ids: loc.ids.clone(),
         deferred: match loc.deferred {
@@ -3312,6 +4666,12 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
         query: [loc.query[1], loc.query[0]],
+        except: ExceptMode::None,
+        bio_ends: BioEnds::default(),
+        sub_ranges: loc
+            .sub_ranges
+            .as_ref()
+            .map(|r| r.iter().rev().copied().collect()),
     }
 }
 
@@ -3335,12 +4695,16 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
         strand,
         is_complex: loc.is_complex,
         exact: loc.exact,
+        feat_ref: loc.feat_ref,
         first_id: loc.first_id,
         ids: loc.ids.clone(),
         deferred: Deferred::No,
         length_unknown: loc.length_unknown,
         revcomp_unsupported: loc.revcomp_unsupported,
         query: loc.query,
+        except: ExceptMode::None,
+        bio_ends: BioEnds::default(),
+        sub_ranges: loc.sub_ranges.clone(),
     }
 }
 
@@ -3928,6 +5292,41 @@ impl StrandFold {
     }
 }
 
+/// The `CSeq_loc::GetStrand` fold of a `mix` (`BioEnds`): `other` at the first sub-location
+/// with no Seq-id or with a strand that disagrees, a throw at the first one whose `GetStrand`
+/// throws; the sub-locations after either are not read.
+#[derive(Clone, Copy, Default)]
+struct OwnStrand {
+    strand: i32,
+    set: bool,
+    /// What the fold gave when it stopped (`None`: it threw).
+    end: Option<Option<i32>>,
+}
+
+impl OwnStrand {
+    /// Folds a sub-location that is neither `null` nor `empty`: whether it has a Seq-id
+    /// (`CSeq_loc::GetId`) and its `GetStrand` (`None`: it throws).
+    fn add(&mut self, has_id: bool, istrand: Option<i32>) {
+        if self.end.is_some() {
+            return;
+        }
+        match istrand {
+            _ if !has_id => self.end = Some(Some(255)),
+            None => self.end = Some(None),
+            Some(s) => {
+                if !advance_strand_state(&mut self.strand, &mut self.set, s) {
+                    self.end = Some(Some(255));
+                }
+            }
+        }
+    }
+
+    /// The `GetStrand` of the `mix` (`None`: it throws).
+    fn value(&self) -> Option<i32> {
+        self.end.unwrap_or(Some(self.strand))
+    }
+}
+
 /// Extracts a `CompactLoc` from a `Seq-loc` `Value`: its pieces, the Seq-ids of its `empty`
 /// sub-locations, its Seq-ids in `CSeq_loc_CI` order (`empty` sub-locations included, `null`
 /// skipped; `CSeq_loc::GetId`, `s_GetId`) and `sequence::GetStrand`, whose `s_GetStrand` gives a
@@ -3950,9 +5349,22 @@ fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     ci.clear();
     let node = if choice == member::seq_loc::MIX.index() || choice == member::seq_loc::EQUIV.index()
     {
-        NodeStrand::OneBioseq(extract_nested(root, interner, &mut out, &mut ci))
+        let nested = extract_nested(root, interner, &mut out, &mut ci);
+        out.bio_ends = nested.bio_ends;
+        out.sub_ranges = nested.sub_ranges;
+        out.feat_ref = nested.has_feat;
+        NodeStrand::OneBioseq(nested.strand)
     } else {
-        visit_flat(choice, inner, interner, &mut out, &mut ci)
+        let node = visit_flat(choice, inner, interner, &mut out, &mut ci);
+        out.feat_ref = choice == member::seq_loc::FEAT.index();
+        // `GetStrand` throws for a `feat`.
+        let own = match node {
+            _ if choice == member::seq_loc::FEAT.index() => None,
+            NodeStrand::Skip => Some(0),
+            NodeStrand::Direct(s) | NodeStrand::OneBioseq(s) => Some(s),
+        };
+        out.bio_ends = BioEnds::of(own, leaf_bio_ends(choice, &out.pieces));
+        node
     };
     let (first_id, exact, ids) = interner.loc_ids(&ci);
     interner.ci = ci;
@@ -4599,64 +6011,138 @@ fn unpacked_accession(id: &ParsedSeqId) -> Option<(u8, Box<[u8]>)> {
     ))
 }
 
+/// What `extract_nested` finds of a `mix` or `equiv` besides its pieces and Seq-ids.
+struct Nested {
+    /// `s_GetStrand` without a scope.
+    strand: i32,
+    bio_ends: BioEnds,
+    /// `CompactLoc::sub_ranges` of a `mix`.
+    sub_ranges: Option<Box<[(u64, u64)]>>,
+    /// A sub-location at any depth is a `feat`.
+    has_feat: bool,
+}
+
 /// Walks a `mix` or `equiv` location depth first in `CSeq_loc_CI` order, adding its pieces, its
-/// marks (`LocMark`) and its Seq-ids to `out` and `ci`, and returns its `s_GetStrand`.
+/// marks (`LocMark`) and its Seq-ids to `out` and `ci`, and returns its `s_GetStrand`, its
+/// `BioEnds` and, for a `mix`, the total range of each sub-location: `GetTotalRange` unites the ranges that are not empty and keeps an `int`'s
+/// own, and throws (`CompareSubLoc` then takes an empty range) for a sub-location with a `feat`
+/// or with Seq-ids that are not all `Equals`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:403-530,688-697,3541-3630
+/// NCBI reference (598d8ae6): c++/include/util/range.hpp:345-357
 fn extract_nested(
     root: &Value,
     interner: &mut SeqIdInterner,
     out: &mut CompactLoc,
     ci: &mut Vec<IdRef>,
-) -> i32 {
+) -> Nested {
     enum Frame<'a> {
         Visit(&'a Value),
-        /// The end of a `mix` or `equiv` whose Seq-ids start at `ci[start]`.
-        Close {
-            start: usize,
-        },
+        /// The end of the innermost open `mix` or `equiv`.
+        Close,
         /// The start of an `equiv` member after the first.
         Member,
     }
+    /// An open `mix` or `equiv`: its strand folds, and the numbers of pieces, Seq-ids, leaves
+    /// with a Seq-id and `feat` leaves before it.
+    struct Open {
+        fold: StrandFold,
+        own: OwnStrand,
+        pieces: usize,
+        ci: usize,
+        with_id: usize,
+        feats: usize,
+    }
+    let root_mix = matches!(as_choice(root), Some((c, _)) if c == member::seq_loc::MIX.index());
     let mut frames = vec![Frame::Visit(root)];
-    let mut folds: Vec<StrandFold> = Vec::new();
-    let mut top = 0;
+    let mut opens: Vec<Open> = Vec::new();
+    let (mut with_id, mut feats) = (0, 0);
+    // The start of the first leaf that is not `null`, and the stop of the last one.
+    let (mut start, mut stop) = (None, u32::MAX);
+    let mut sub_ranges: Option<Vec<(u64, u64)>> = None;
+    let mut res = Nested {
+        strand: 0,
+        bio_ends: BioEnds::default(),
+        sub_ranges: None,
+        has_feat: false,
+    };
     while let Some(frame) = frames.pop() {
-        let value = match frame {
-            Frame::Visit(loc) => match as_choice(loc) {
-                Some((c, inner))
-                    if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
-                {
-                    frames.push(Frame::Close { start: ci.len() });
-                    folds.push(StrandFold {
-                        sink: c == member::seq_loc::EQUIV.index(),
-                        ..StrandFold::default()
-                    });
-                    if let Some(items) = as_list(inner) {
+        // The finished sub-location: its `s_GetStrand` and `GetStrand` (`None` for `null` and
+        // `empty`, which both folds skip), whether it has a Seq-id (`CSeq_loc::GetId`), where
+        // its pieces and Seq-ids start, and whether it has a `feat` or is an `int`.
+        let (strands, has_id, at, from_ci, feat, int) = match frame {
+            Frame::Visit(loc) => {
+                let (at, from_ci) = (out.pieces.len(), ci.len());
+                let (c, node) = match as_choice(loc) {
+                    Some((c, inner))
+                        if c == member::seq_loc::MIX.index()
+                            || c == member::seq_loc::EQUIV.index() =>
+                    {
                         let equiv = c == member::seq_loc::EQUIV.index();
-                        for (k, item) in items.iter().enumerate().rev() {
-                            frames.push(Frame::Visit(item));
-                            if equiv && k > 0 {
-                                frames.push(Frame::Member);
+                        frames.push(Frame::Close);
+                        opens.push(Open {
+                            fold: StrandFold {
+                                sink: equiv,
+                                ..StrandFold::default()
+                            },
+                            own: OwnStrand {
+                                end: equiv.then_some(None),
+                                ..OwnStrand::default()
+                            },
+                            pieces: at,
+                            ci: from_ci,
+                            with_id,
+                            feats,
+                        });
+                        if let Some(items) = as_list(inner) {
+                            for (k, item) in items.iter().enumerate().rev() {
+                                frames.push(Frame::Visit(item));
+                                if equiv && k > 0 {
+                                    frames.push(Frame::Member);
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
+                    Some((c, inner)) => (Some(c), visit_flat(c, inner, interner, out, ci)),
+                    // A location of no kind: no Seq-id, no range, strand unknown.
+                    None => (None, NodeStrand::Direct(0)),
+                };
+                let is = |m: usize| c == Some(m);
+                if !is(member::seq_loc::NULL.index()) {
+                    let (s, t) = c.map_or((u32::MAX, u32::MAX), |c| {
+                        leaf_bio_ends(c, &out.pieces[at..])
+                    });
+                    start.get_or_insert(s);
+                    stop = t;
                 }
-                Some((c, inner)) => {
-                    let start = ci.len();
-                    match visit_flat(c, inner, interner, out, ci) {
-                        NodeStrand::Skip => continue,
-                        NodeStrand::Direct(strand) => strand,
-                        NodeStrand::OneBioseq(strand) => {
-                            if interner.one_free(&ci[start..]) {
-                                strand
-                            } else {
-                                0
-                            }
-                        }
+                let feat = is(member::seq_loc::FEAT.index());
+                // A `packed-pnt` has its Seq-id without any point.
+                let has_id = is(member::seq_loc::PACKED_PNT.index())
+                    || (c.is_some() && !feat && ci.len() > from_ci);
+                with_id += usize::from(has_id);
+                feats += usize::from(feat);
+                let strands = match node {
+                    NodeStrand::Skip => None,
+                    NodeStrand::Direct(s) => Some((s, Some(s))),
+                    NodeStrand::OneBioseq(s) => {
+                        let free = if interner.one_free(&ci[from_ci..]) {
+                            s
+                        } else {
+                            0
+                        };
+                        Some((free, Some(s)))
                     }
-                }
-                None => 0,
-            },
+                };
+                (
+                    strands,
+                    has_id,
+                    at,
+                    from_ci,
+                    feat,
+                    is(member::seq_loc::INT.index()),
+                )
+            }
             Frame::Member => {
                 out.marks.push(LocMark {
                     at: out.pieces.len() as u32,
@@ -4664,24 +6150,65 @@ fn extract_nested(
                 });
                 continue;
             }
-            Frame::Close { start } => {
-                let fold = folds.pop().expect("an open mix or equiv");
-                if folds.is_empty() {
-                    top = fold.value();
+            Frame::Close => {
+                let open = opens.pop().expect("an open mix or equiv");
+                if opens.is_empty() {
+                    res.strand = open.fold.value();
+                    res.has_feat = feats > 0;
+                    res.bio_ends = BioEnds::of(open.own.value(), (start.unwrap_or(u32::MAX), stop));
                     continue;
                 }
-                if fold.sink || !interner.one_free(&ci[start..]) {
+                let free = if open.fold.sink || !interner.one_free(&ci[open.ci..]) {
                     0
                 } else {
-                    fold.value()
-                }
+                    open.fold.value()
+                };
+                let feat = feats > open.feats;
+                (
+                    Some((free, open.own.value())),
+                    !feat && with_id > open.with_id,
+                    open.pieces,
+                    open.ci,
+                    feat,
+                    false,
+                )
             }
         };
-        if let Some(parent) = folds.last_mut() {
-            parent.add(value);
+        let parent = opens.last_mut().expect("an open mix or equiv");
+        if let Some((free, own)) = strands {
+            parent.fold.add(free);
+            parent.own.add(has_id, own);
+        }
+        if root_mix && opens.len() == 1 {
+            let item = &out.pieces[at..];
+            let one_id = ci[from_ci..]
+                .split_first()
+                .is_none_or(|(&first, rest)| rest.iter().all(|&r| interner.equals(first, r)));
+            let range = if feat || !one_id {
+                EMPTY_RANGE
+            } else if int {
+                item[0].range()
+            } else {
+                item.iter()
+                    .map(LocPiece::range)
+                    .filter(|&(from, to_open)| to_open > from)
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                    .unwrap_or(EMPTY_RANGE)
+            };
+            match &mut sub_ranges {
+                Some(ranges) => ranges.push(range),
+                None if item.len() == 1 && item[0].range() == range => {}
+                None => {
+                    let mut ranges: Vec<(u64, u64)> =
+                        out.pieces[..at].iter().map(LocPiece::range).collect();
+                    ranges.push(range);
+                    sub_ranges = Some(ranges);
+                }
+            }
         }
     }
-    top
+    res.sub_ranges = sub_ranges.map(Vec::into_boxed_slice);
+    res
 }
 
 /// Adds the pieces (or the `empty` Seq-id) and Seq-ids of a location with no nested locations to
@@ -5043,7 +6570,7 @@ impl HandleRange {
     /// `circular`, whose totals go to the first one's strands); on the first one's strand, a
     /// range that starts before (after, on minus) the last non-empty one makes the location
     /// `circular`, whose ranges from then on go to the minus total.
-    fn add(&mut self, range: (u64, u64), strand: i32) {
+    fn add(&mut self, range: (u64, u64), strand: i32, circular_test: bool) {
         if let Some(&(_, first)) = self.ranges.first() {
             if self.single_strand && strand != first {
                 if self.circular {
@@ -5061,7 +6588,7 @@ impl HandleRange {
                     self.circular = false;
                 }
                 self.single_strand = false;
-            } else if self.single_strand && !self.circular {
+            } else if circular_test && self.single_strand && !self.circular {
                 let last = self.ranges.iter().rev().find(|(r, _)| r.0 < r.1);
                 if let Some(&(last, _)) = last {
                     self.circular = if Self::includes_plus(strand) {
@@ -5087,6 +6614,33 @@ impl HandleRange {
                 self.minus = range_combine(self.minus, range);
             }
         }
+    }
+
+    /// The range by which the annotation collector orders a feature with this circular handle
+    /// (`AnnotView::cfeat_ci_cmp`): from the start of the ranges before the one that went back
+    /// (`plus`) to the stop of those from it on (`minus`), which starts at or past its end when
+    /// the two parts do not overlap; with a first range on a reverse strand, from the start of
+    /// the second part to the stop of the first. `None` when the handle is not circular or LOSAT
+    /// does not model it (no range after the one that went back). The whole range ends at
+    /// 2^32-1 here (`WHOLE_TO_OPEN`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:115-209,299-327
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3343-3384
+    fn circular_ref_range(&self) -> Option<(u64, u64)> {
+        let (before, after) = (self.plus, self.minus);
+        if !self.circular || after.1 <= after.0 {
+            return None;
+        }
+        let first_reverse = self
+            .ranges
+            .first()
+            .is_some_and(|&(_, s)| is_reverse_strand(s));
+        let (from, to) = if first_reverse {
+            (after.0, before.1)
+        } else {
+            (before.0, after.1)
+        };
+        Some((from.min(WHOLE_TO_OPEN), to.min(WHOLE_TO_OPEN)))
     }
 
     /// The range a walk of the Seq-id's map covers (`GetOverlappingRange` on both strands): the
@@ -5221,50 +6775,80 @@ fn strands_meet(a: i32, b: i32) -> bool {
     a == 0 || b == 0 || a == b
 }
 
-/// The feature iterator's map of ranges for a location (NCBI's `CHandleRangeMap::AddLocation`
-/// with no master sequence and no trans-splicing), in the order its Seq-ids first come: each
-/// piece or `empty` sub-location (`CompactLoc::adds`) adds its range (the empty one for
-/// `empty`, the whole one on the unknown strand for `whole`) to its Seq-id's `HandleRange`,
-/// and where the location goes from one Seq-id to another, the first goes on to
-/// (`more_after`) and the second comes from (`more_before`) another one; the start of an
-/// `equiv` member after the first is no such step.
-///
-/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208,246-281
-fn handle_range_map(loc: &CompactLoc) -> Vec<(IdRef, HandleRange)> {
-    let mut handles: Vec<(IdRef, HandleRange)> = Vec::new();
-    // The Seq-id of the last range added.
-    let mut prev: Option<IdRef> = None;
-    for add in loc.adds() {
-        let (id, range, strand) = match add {
-            LocAdd::Member => {
-                prev = None;
+impl TseFeatureIndex {
+    /// The feature iterator's map of ranges for a location (NCBI's `CHandleRangeMap::AddLocation`
+    /// with no master sequence), in the order its Seq-ids first come: each piece or `empty`
+    /// sub-location (`CompactLoc::adds`) adds its range (the empty one for `empty`, the whole
+    /// one on the unknown strand for `whole`) to the `HandleRange` of its Seq-id handle (Seq-ids
+    /// that are the same handle, `SeqIdInterner::key`, share one), and where the location goes
+    /// from one handle to another, the first goes on to (`more_after`) and the second comes from
+    /// (`more_before`) another one; the start of an `equiv` member after the first is no such
+    /// step. `indexed` is the map the annotation index adds a feature's location to
+    /// (`CAnnotObject_Info`): with the except text `trans-splicing` it sets neither
+    /// `more_before` nor `more_after`, and with `circular RNA` it does not test for a circular
+    /// handle either. Each step of handle (its first Seq-id before it and after it) is pushed to
+    /// `switches` where it sets the flags.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-208,246-281
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:432-441
+    fn handle_range_map_with(
+        &self,
+        loc: &CompactLoc,
+        indexed: bool,
+        switches: &mut Vec<(IdRef, IdRef)>,
+    ) -> Vec<(IdRef, HandleRange)> {
+        let (flags, circular_test) = match (indexed, loc.except) {
+            (true, ExceptMode::TransSplicing) => (false, true),
+            (true, ExceptMode::CircularRna) => (false, false),
+            _ => (true, true),
+        };
+        let same = |a: IdRef, b: IdRef| {
+            a == b
+                || self
+                    .interner
+                    .key(a)
+                    .is_some_and(|k| self.interner.key(b) == Some(k))
+        };
+        let mut handles: Vec<(IdRef, HandleRange)> = Vec::new();
+        // The handle of the last range added.
+        let mut prev: Option<usize> = None;
+        for add in loc.adds() {
+            let (id, range, strand) = match add {
+                LocAdd::Member => {
+                    prev = None;
+                    continue;
+                }
+                LocAdd::Empty(r) => (Some(r), RANGE_EMPTY, 0),
+                LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, 0),
+                LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
+            };
+            // A null or not-set part adds no range and keeps the last handle.
+            // NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-100
+            let Some(r) = id else {
                 continue;
+            };
+            let i = match handles.iter().position(|h| same(h.0, r)) {
+                Some(i) => i,
+                None => {
+                    handles.push((r, HandleRange::new()));
+                    handles.len() - 1
+                }
+            };
+            if let Some(q) = prev.filter(|&q| q != i && flags) {
+                handles[q].1.more_after = true;
+                handles[i].1.more_before = true;
+                switches.push((handles[q].0, handles[i].0));
             }
-            LocAdd::Empty(r) => (Some(r), RANGE_EMPTY, 0),
-            LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, 0),
-            LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
-        };
-        // A null or not-set part adds no range and keeps the last Seq-id.
-        // NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-100
-        let Some(r) = id else {
-            continue;
-        };
-        let i = match handles.iter().position(|h| h.0 == r) {
-            Some(i) => i,
-            None => {
-                handles.push((r, HandleRange::new()));
-                handles.len() - 1
-            }
-        };
-        let from = prev.filter(|&q| q != r);
-        if let Some(j) = from.and_then(|q| handles.iter().position(|h| h.0 == q)) {
-            handles[j].1.more_after = true;
-            handles[i].1.more_before = true;
+            handles[i].1.add(range, strand, circular_test);
+            prev = Some(i);
         }
-        handles[i].1.add(range, strand);
-        prev = Some(r);
+        handles
     }
-    handles
+
+    /// `handle_range_map_with` without the steps of handle.
+    fn handle_range_map(&self, loc: &CompactLoc, indexed: bool) -> Vec<(IdRef, HandleRange)> {
+        self.handle_range_map_with(loc, indexed, &mut Vec::new())
+    }
 }
 
 /// A map being walked (`BioseqFeatureView::walk_map`): its Bioseq, the range of it the walk
@@ -5289,6 +6873,7 @@ impl BioseqFeatureView<'_> {
             cds,
             &mut |msg: &[u8]| self.posts.borrow_mut().push(msg.to_vec()),
             &mut |product| self.product_walk(product),
+            &mut |t| self.throw(t),
         )
     }
 
@@ -5298,6 +6883,63 @@ impl BioseqFeatureView<'_> {
         if thrown.is_none() {
             *thrown = Some(t);
         }
+    }
+
+    /// The best overlapping `Biosrc` feature for `target`, the CDS's location or its reverse
+    /// complement, after the walk of its iterator (`overlap_walk`): `None` once a throw ended the
+    /// title (LOSAT's refusal of an order it does not model included).
+    fn biosrc_via(&self, cds: &CdsFeature, target: &CompactLoc) -> Option<Option<&BiosrcFeature>> {
+        let Some(query) = self.overlap_walk(target)? else {
+            return Some(None);
+        };
+        match self.index.biosrc_overlapping(cds, target, &query) {
+            Ok(src) => Some(src),
+            Err(t) => {
+                self.throw(t);
+                None
+            }
+        }
+    }
+
+    /// The range by which a feature iterator on the title's Bioseq orders a feature found on
+    /// Bioseq `bi`: its index key on the Bioseq itself, the plain total range of its
+    /// location on a segment that the iterator maps (the conversion keeps no key). Notes in
+    /// `odd` what LOSAT does not model of the key.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3352-3392
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_loc_cvt.cpp:1266-1316
+    fn cfeat_ci_range(
+        &self,
+        loc: &CompactLoc,
+        bi: usize,
+        odd: &mut Option<&'static str>,
+    ) -> (u64, u64) {
+        if bi != self.bio_idx {
+            // NCBI orders a feature it maps from a part of a sequence map by the converted range.
+            *odd = odd.or(Some(FEAT_MAPPED));
+            return self.index.loc_total_range_on(loc, bi).unwrap_or((0, 0));
+        }
+        let key = self.index.handle_range_on(loc, bi, true);
+        *odd = odd.or(key.odd());
+        key.view.unwrap_or((0, 0))
+    }
+
+    /// The first of `sorted` (range, feature, what LOSAT does not model of its place, in
+    /// `CFeat_CI` order as LOSAT models it) that a feature iterator of the lookup `lookup` on
+    /// the title's Bioseq gives: an order tie (`TseFeatureIndex::odd_order_pick`) when LOSAT
+    /// does not model the place of some.
+    fn first_in_order(
+        &self,
+        lookup: OrderLookup,
+        sorted: &[((u64, u64), usize, Option<&'static str>)],
+    ) -> Option<usize> {
+        let ids: Vec<usize> = sorted.iter().map(|c| c.1).collect();
+        let odd: Vec<bool> = sorted.iter().map(|c| c.2.is_some()).collect();
+        let code = sorted.iter().find_map(|c| c.2);
+        self.index
+            .odd_order_pick(lookup.of(self.bio_idx, &ids), code, &odd, |order| {
+                order.first().map(|&i| ids[i])
+            })
     }
 
     /// The walk of a feature iterator on the title's Bioseq.
@@ -6092,9 +7734,13 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         // (`reached_unmapped`).
         self.walk(&self.whole_self(), false)?;
         let targets = self.index.target_bioseqs(self.bio_idx);
-        let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
+        let mut candidates: Vec<((u64, u64), usize, Option<&'static str>)> = Vec::new();
         let mut seen = Vec::new();
         for &bi in &targets {
+            if let Err(t) = self.index.master_gap_on(bi) {
+                self.throw(t);
+                return None;
+            }
             if let Some(ids) = self.index.genes_by_bioseq.get(&bi) {
                 for gi in ids.iter_ids() {
                     if seen.contains(&gi) {
@@ -6102,15 +7748,22 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
                     }
                     seen.push(gi);
                     let f = &self.index.genes[gi];
-                    let (from, to_open) =
-                        self.index.loc_total_range_on(&f.loc, bi).unwrap_or((0, 0));
-                    candidates.push((from, std::cmp::Reverse(to_open), f.seq_order, gi));
+                    let mut odd = None;
+                    let range = self.cfeat_ci_range(&f.loc, bi, &mut odd);
+                    candidates.push((range, gi, odd));
                 }
             }
         }
-        candidates.sort();
-        let &(_, _, _, gi) = candidates.first()?;
-        Some(self.index.genes[gi].content_label())
+        let genes = &self.index.genes;
+        candidates.sort_by(|a, b| {
+            genes[a.1]
+                .annot_view(a.0)
+                .cfeat_ci_cmp(&genes[b.1].annot_view(b.0))
+        });
+        // The first in `CFeat_CI` order, which an order tie gives when LOSAT does not model the
+        // place of some (`odd_order_pick`).
+        let gi = self.first_in_order(OrderLookup::NrGene, &candidates)?;
+        Some(genes[gi].content_label())
     }
 
     fn longest_protein(&self) -> Option<ProteinFeatInfo> {
@@ -6120,43 +7773,65 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             return None;
         }
         let targets = self.index.target_bioseqs(self.bio_idx);
-        let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
+        let mut candidates: Vec<((u64, u64), usize, Option<&'static str>)> = Vec::new();
         let mut seen = Vec::new();
         for &bi in &targets {
+            if let Err(t) = self.index.master_gap_on(bi) {
+                self.throw(t);
+                return None;
+            }
             if let Some(ids) = self.index.prots_by_bioseq.get(&bi) {
                 for &pi in ids {
                     if seen.contains(&pi) {
                         continue;
                     }
-                    seen.push(pi);
                     let f = &self.index.prots[pi];
-                    let (from, to_open) =
-                        self.index.loc_total_range_on(&f.loc, bi).unwrap_or((0, 0));
-                    candidates.push((from, std::cmp::Reverse(to_open), f.seq_order, pi));
+                    if bi == self.bio_idx
+                        && self.index.handle_range_on(&f.loc, bi, true).range.is_none()
+                    {
+                        continue;
+                    }
+                    seen.push(pi);
+                    let mut odd = None;
+                    let range = self.cfeat_ci_range(&f.loc, bi, &mut odd);
+                    candidates.push((range, pi, odd));
                 }
             }
         }
-        candidates.sort();
-
-        let mut longest = 0u64;
-        let mut best_processed = 0i32;
-        let mut best_pi: Option<usize> = None;
-        for (_, _, _, pi) in candidates {
-            let f = &self.index.prots[pi];
-            // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:88-114
-            if f.loc.length_unknown {
-                self.throw(Thrown::UnknownLength);
-                return None;
-            }
-            let plen = self.index.loc_length(&f.loc);
-            if plen > longest
-                || (plen == longest && best_pi.is_some() && f.processed < best_processed)
-            {
-                best_pi = Some(pi);
-                longest = plen;
-                best_processed = f.processed;
-            }
+        let prots = &self.index.prots;
+        candidates.sort_by(|a, b| {
+            prots[a.1]
+                .annot_view(a.0)
+                .cfeat_ci_cmp(&prots[b.1].annot_view(b.0))
+        });
+        // The loop throws at the first protein of unknown length in `CFeat_CI` order, so at
+        // any one of them in every order.
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:88-114
+        if candidates.iter().any(|c| prots[c.1].loc.length_unknown) {
+            self.throw(Thrown::UnknownLength);
+            return None;
         }
+        let pis: Vec<usize> = candidates.iter().map(|c| c.1).collect();
+        let odd: Vec<bool> = candidates.iter().map(|c| c.2.is_some()).collect();
+        let key = OrderLookup::LongestProt.of(self.bio_idx, &pis);
+        let code = candidates.iter().find_map(|c| c.2);
+        let best_pi = self.index.odd_order_pick(key, code, &odd, |order| {
+            let mut longest = 0u64;
+            let mut best_processed = 0i32;
+            let mut best_pi: Option<usize> = None;
+            for &i in order {
+                let f = &prots[pis[i]];
+                let plen = self.index.loc_length(&f.loc);
+                if plen > longest
+                    || (plen == longest && best_pi.is_some() && f.processed < best_processed)
+                {
+                    best_pi = Some(pis[i]);
+                    longest = plen;
+                    best_processed = f.processed;
+                }
+            }
+            best_pi
+        });
         let pi = best_pi?;
         let f = &self.index.prots[pi];
         Some(ProteinFeatInfo {
@@ -6185,10 +7860,16 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         // `CFeatTree` finds the gene with an adaptive depth, which stops at level 0: the CDS is
         // a trigger there.
         // NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1762-1766,1905-1915
-        let gene = cds
-            .xref_gene
-            .as_ref()
-            .or_else(|| self.index.best_gene_for_cds(cds).map(|g| &g.gene))?;
+        let gene = match &cds.xref_gene {
+            Some(gene) => gene,
+            None => match self.index.best_gene_for_cds(cds) {
+                Ok(g) => &g?.gene,
+                Err(t) => {
+                    self.throw(t);
+                    return None;
+                }
+            },
+        };
         Some(GeneViaCdsInfo {
             locus: gene.locus.clone(),
             first_syn: gene.first_syn.clone(),
@@ -6210,9 +7891,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         let index = self.index;
         let &ci = index.cds_by_product.get(&self.bio_idx)?.first()?;
         let cds = &index.cds[ci];
-        let mut src = self
-            .overlap_walk(&cds.loc)?
-            .and_then(|query| index.biosrc_overlapping(cds, &cds.loc, &query));
+        let mut src = self.biosrc_via(cds, &cds.loc)?;
         if src.is_none() {
             // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2073-2077
             if cds.loc.revcomp_unsupported {
@@ -6220,9 +7899,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
                 return None;
             }
             let rev = reverse_loc(&cds.loc);
-            src = self
-                .overlap_walk(&rev)?
-                .and_then(|query| index.biosrc_overlapping(cds, &rev, &query));
+            src = self.biosrc_via(cds, &rev)?;
         }
         src?.taxname.clone()
     }
@@ -6254,29 +7931,41 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             }
         }
         let seg_loc = self.index.bioseq_seg_locs.get(&self.bio_idx)?;
-        self.loc_walk(&handle_range_map(seg_loc), None, false)?;
-        let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
+        self.loc_walk(&self.index.handle_range_map(seg_loc, false), None, false)?;
+        let mut candidates: Vec<((u64, u64), usize, Option<&'static str>)> = Vec::new();
         let mut seen = Vec::new();
+        // A feature iterator on the segments' Seq-ids: `CFeat_CI` order of the index keys.
         for p in &seg_loc.pieces {
             let Some(bi) = p.id.and_then(|r| self.index.bio_of(r)) else {
                 continue;
             };
+            if let Err(t) = self.index.master_gap_on(bi) {
+                self.throw(t);
+                return None;
+            }
             if let Some(ids) = self.index.cds_by_bioseq.get(&bi) {
                 for &ci in ids {
                     if seen.contains(&ci) {
                         continue;
                     }
-                    seen.push(ci);
                     let f = &self.index.cds[ci];
-                    let (from, to_open) =
-                        self.index.loc_total_range_on(&f.loc, bi).unwrap_or((0, 0));
-                    candidates.push((from, std::cmp::Reverse(to_open), f.seq_order, ci));
+                    let key = self.index.handle_range_on(&f.loc, bi, true);
+                    let Some(range) = key.view else {
+                        continue;
+                    };
+                    seen.push(ci);
+                    candidates.push((range, ci, key.odd()));
                 }
             }
         }
-        candidates.sort();
-        let &(_, _, _, ci) = candidates.first()?;
-        let cds = &self.index.cds[ci];
+        let all_cds = &self.index.cds;
+        candidates.sort_by(|a, b| {
+            all_cds[a.1]
+                .annot_view(a.0)
+                .cfeat_ci_cmp(&all_cds[b.1].annot_view(b.0))
+        });
+        let ci = self.first_in_order(OrderLookup::SegCds, &candidates)?;
+        let cds = &all_cds[ci];
         let product = self.content_label(cds);
         let mut locus = if let Some(g) = &cds.xref_gene {
             g.locus
@@ -6287,11 +7976,15 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             Vec::new()
         };
         if locus.is_empty() {
-            let gene = self
-                .overlap_walk(&cds.loc)?
-                .and_then(|query| self.index.best_contained_gene(cds, &query));
-            if let Some(gene) = gene {
-                locus = gene.content_label();
+            if let Some(query) = self.overlap_walk(&cds.loc)? {
+                match self.index.best_contained_gene(cds, &query) {
+                    Ok(Some(gene)) => locus = gene.content_label(),
+                    Ok(None) => {}
+                    Err(t) => {
+                        self.throw(t);
+                        return None;
+                    }
+                }
             }
         }
         Some(SegSeqCdsInfo {
@@ -6356,6 +8049,32 @@ const QUERY_TOP_LEVEL: &str = "starts from a location that is an equiv at its to
 const QUERY_CIRCULAR_LEN: &str = "crosses the origin of a circular Bioseq whose length is unset";
 const QUERY_THROWS: &str = "starts from a location whose start, stop or strand LOSAT does not \
      read (one with a feat part, a mix of null locations only, or packed points without points)";
+
+const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (a CDS \
+     location with a piece that goes back on the strand of its Seq-id, a location that goes \
+     back with no piece after it, or a location NCBI splits at the origin of a circular \
+     Bioseq whose inst has no length)";
+const FEAT_MAPPED: &str = "orders features that NCBI maps from the parts of a sequence map onto \
+     the Bioseq, by the converted range, which LOSAT does not map";
+const FEAT_LOC_REF: &str = "orders a feature whose location has a piece that is a reference to \
+     a feature (the choice feat), which NCBI takes the range of in a way LOSAT does not model";
+/// RNA-ref.type mRNA.
+const RNA_TYPE_MRNA: i32 = 2;
+const FEAT_MRNA_REF: &str = "gives a CDS a gene through a feature that its Feat-id \
+     cross-reference names (an mRNA, whose gene NCBI gives the CDS), when more than one gene \
+     could be the gene of the mRNA";
+const FEAT_SORT_ORDER: &str = "picks among genes that hold a CDS alike out of more than 16 \
+     gene ranges, which NCBI's sort puts in an order of its own";
+const FEAT_LABEL_SORT: &str = "picks among genes that hold a CDS alike, two of them of the same \
+     location with other names and one of another location, which NCBI's sort puts in an order \
+     of its own";
+const FEAT_MULTI_HANDLE: &str = "orders features one of which has pieces under two Seq-ids of \
+     the same Bioseq, which NCBI orders by the range of the Seq-id it searches first";
+const FEAT_HANDLE_ORDER: &str = "picks a feature for a location on more than one Bioseq, and \
+     the pick changes with the Bioseq NCBI searches first (in the order of Seq-id handles in \
+     memory)";
+const FEAT_MASTER_GAP: &str = "searches a segment of the segmented-set master that a feature's \
+     location skips over, which NCBI adds to that feature's ranges";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \
      never ends)";
 
@@ -6516,14 +8235,22 @@ impl Thrown {
 pub(crate) struct AsnTitle {
     /// The text at the first pick of every tie.
     pub(crate) text: Vec<u8>,
-    /// The other texts that picks of ties may give (the order of Seq-id handles in memory
-    /// decides which NCBI makes): empty when every pick gives `text`. A run where makeblastdb
-    /// uses the text is refused (`title_pick_refusal`).
+    /// The other texts that picks of ties may give (the order of Seq-id handles in memory, or
+    /// an order of features LOSAT does not model, decides which NCBI makes): empty when every
+    /// pick gives `text`. A run where makeblastdb uses the text is refused
+    /// (`title_pick_refusal`).
     pub(crate) alternatives: Vec<Vec<u8>>,
+    /// The code of the order tie that gave `alternatives` (`Picks::TextDiffers`), which LOSAT's
+    /// refusal names; `None` for the ties of Seq-ids.
+    pub(crate) pick_order: Option<&'static str>,
 }
 
-/// LOSAT's refusal of a title that NCBI picks by the order of Seq-id handles in memory.
-pub(crate) fn title_pick_refusal() -> WriteDbError {
+/// LOSAT's refusal of a title that NCBI picks by the order of Seq-id handles in memory, or
+/// (`order`, an order tie's code) by an order of features that LOSAT does not model.
+pub(crate) fn title_pick_refusal(order: Option<&'static str>) -> WriteDbError {
+    if let Some(what) = order {
+        return Thrown::Unmodeled(what).into_error();
+    }
     WriteDbError::Unsupported(
         "a title made from the features that changes with the Bioseq NCBI's object manager \
          finds for a location Seq-id, which two Bioseqs of the entry match alike (NCBI picks one \
@@ -6638,7 +8365,7 @@ pub(crate) fn generate_asn_bioseq_title(
         ));
     }
 
-    let ((defline, title_posts, thrown, _), others) = if let Some(index) = index {
+    let ((defline, title_posts, thrown, _), others, pick_order) = if let Some(index) = index {
         index.begin_title(bio_idx);
         // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
         let pass_maps: RefCell<Vec<Vec<(u32, bool)>>> = RefCell::new(Vec::new());
@@ -6679,9 +8406,9 @@ pub(crate) fn generate_asn_bioseq_title(
                 }
         };
         let res = match index.same_at_every_pick(make, same_rest) {
-            Picks::Same(title) => (title, Vec::new()),
-            Picks::TextDiffers(title, others) => (title, others),
-            Picks::Differ => return Err(title_pick_refusal()),
+            Picks::Same(title) => (title, Vec::new(), None),
+            Picks::TextDiffers(title, others, order) => (title, others, order),
+            Picks::Differ(order) => return Err(title_pick_refusal(order)),
         };
         index.note_maps(&pass_maps.into_inner());
         if res.0 .3 && res.0 .2.is_none() {
@@ -6698,7 +8425,7 @@ pub(crate) fn generate_asn_bioseq_title(
         let defline = generate_defline_core(&inp, None)
             .map(|d| (d.text, d.reads_past_end))
             .map_err(|_| ());
-        ((defline, Vec::new(), None, false), Vec::new())
+        ((defline, Vec::new(), None, false), Vec::new(), None)
     };
     let mut post_all = |posts: &[Vec<u8>]| {
         for msg in posts.iter().chain(&title_posts) {
@@ -6724,7 +8451,11 @@ pub(crate) fn generate_asn_bioseq_title(
                 .into_iter()
                 .filter_map(|(defline, ..)| defline.ok().map(|(text, _)| text))
                 .collect();
-            Ok(AsnTitle { text, alternatives })
+            Ok(AsnTitle {
+                text,
+                alternatives,
+                pick_order,
+            })
         }
         Err(()) => {
             post_all(&posts);

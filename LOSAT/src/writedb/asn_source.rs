@@ -196,6 +196,8 @@ pub(crate) struct AsnBioseq {
     pub(crate) title: Vec<u8>,
     /// The other titles that NCBI may make instead of `title` (`AsnTitle::alternatives`).
     pub(crate) title_alternatives: Vec<Vec<u8>>,
+    /// The code of the order tie that gave them (`AsnTitle::pick_order`).
+    pub(crate) title_pick_order: Option<&'static str>,
     pub(crate) descr_taxids: Vec<i32>,
 }
 
@@ -350,6 +352,7 @@ impl SeqEntrySource {
         let AsnTitle {
             text: generated_title,
             alternatives: title_alternatives,
+            pick_order: title_pick_order,
         } = generate_asn_bioseq_title(
             bio_idx,
             &slot.ids,
@@ -419,6 +422,7 @@ impl SeqEntrySource {
             cfastareader_defline,
             title,
             title_alternatives,
+            title_pick_order,
             descr_taxids,
         })
     }

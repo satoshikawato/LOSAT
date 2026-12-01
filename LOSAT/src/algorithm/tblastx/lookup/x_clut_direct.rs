@@ -112,11 +112,13 @@
 //! `query_offset << 16 | index & (2^10 - 1)`, and each bucket is filled from its chunks in the same
 //! order and by the same statements.
 //!
-//! With more than one thread the search's pool builds the same table: the bucket fill in parts, or
-//! where it declines (a query of 2^22 letters or more, a build ahead of its block) the
-//! count-and-fill builder in parts (`x_clut_par.rs`, exactness argument in its header); at one
-//! thread (and in builds without threads) the serial builder runs: the bucket fill, or the
-//! count-and-fill builder where it declines.
+//! With more than one thread BLASTP's and BLASTX's searches build the same table on their pool: the
+//! bucket fill in parts, or where it declines (a query of 2^22 letters or more) or does not run
+//! (BLASTP's tables built ahead of their block, `XFlatArgs::x_ahead`) the count-and-fill builder in
+//! parts (`x_clut_par.rs`, about 8 bytes per append; exactness argument in its header). TBLASTN
+//! builds its table in one part (`tblastn/search_seed.rs`). At one thread (and in builds without
+//! threads) the serial builder runs: the bucket fill, or the count-and-fill builder where it
+//! declines.
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!
@@ -2373,9 +2375,11 @@ impl XSlotsOut {
 /// serial fill's in order), each run partitioned by its task into its own slots; the buckets, in
 /// ranges of whole buckets (`x_bucket_ranges`), laid out and filled as on one thread. A run stops
 /// only where the build's appends pass `x_max_appends` (its own, the runs' together, or another
-/// run's stop, which follows one of those), where the serial fill stops: `TooLarge` at any part. The
-/// record left and the hits written hold one append each, 4 bytes, but for the block each run reads
-/// last (its first, `XRecord`): at most one block per part.
+/// run's stop, which follows one of those), where the serial fill stops: `TooLarge` at any part. Each
+/// run's task reads the run's record from its last append back and frees each block once read
+/// (`XRecord::pop_back`; the first block at the run's end in parts, and after the fill, as its
+/// scratch, at one part), so that an append holds a record slot and a slot of `hits` at once only
+/// from its write to `hits` until its block is freed.
 #[inline(always)]
 fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     scores: S,
@@ -2413,6 +2417,14 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
         let (starts, hits) =
             std::mem::take(&mut *spare.0.lock().unwrap_or_else(PoisonError::into_inner));
         drop(hits);
+        // `[X_STATS] BPLKPFLAT`'s `recycled` (`x_bplkpflat_print_summary`), counted as the
+        // count-and-fill builder in parts counts it: the earlier table's `starts` are used where they
+        // have the room for `backbone_size + 1` entries (`x_sized_on`, below). Its `hits` are freed,
+        // so `recycled_hits` is not counted.
+        X_LKPFLAT_RECYCLED.fetch_add(
+            u64::from(starts.capacity() > backbone_size),
+            Ordering::Relaxed,
+        );
         XFlatTableVectors {
             starts,
             ..XFlatTableVectors::default()
@@ -3001,7 +3013,7 @@ type XBucketRange<'v, H> = Mutex<
 
 // No NCBI counterpart: scheduling only (line NP SC9e, line RG item X-bxmem-r).
 /// The bucket fills' ranges of whole buckets (whole PV words at `PV_ARRAY_BTS`: 2^`X_BUCKET_SHIFT`
-/// cells) of about as many appends each, `X_BUCKET_RANGES_PER_PART` per part (one at one part), in
+/// cells) of about as many appends each, `X_BUCKET_PIECES_PER_PART` per part (one at one part), in
 /// order, each with its slices of the cells' `starts`, of `hits` and of `pv`; `bucket_starts` holds
 /// each bucket's first slot and then the number of hits.
 fn x_bucket_ranges<'v, H>(
@@ -3048,20 +3060,22 @@ fn x_bucket_ranges<'v, H>(
     slices
 }
 
-/// No NCBI counterpart: the items per part of a pass of the bucket fills in parts (line NP, SC9e):
-/// their bucket ranges in the layout and fill, and the runs of the record fill (`x_buckets_with`,
-/// line RG item X-bxmem-r); several per part, taken in turn, so that the tasks end close together.
+/// No NCBI counterpart: the items per part of a pass of the bucket fills in parts (line NP, SC9e),
+/// in both uses: the ranges of whole buckets of the layout and fill (`x_bucket_ranges`, BLASTX's
+/// fill and the record fill), and the runs of query offsets of the record fill's appends
+/// (`x_buckets_with`, line RG item X-bxmem-r); several per part, taken in turn, so that the tasks
+/// end close together.
 /// The record fill's runs, cut at equal query offsets, differ in their appends: at 4 threads
 /// (blastp-fast, 20 000 letters, threshold 8) the fill's tasks waited 83 ms of its 297 at one run
 /// per part, 26 ms at 4 and 7 ms at 8.
-const X_BUCKET_RANGES_PER_PART: usize = 8;
+const X_BUCKET_PIECES_PER_PART: usize = 8;
 
 // No NCBI counterpart: scheduling only (line NP SC9e, line RG item X-bxmem-r).
-/// The items of a pass of a bucket fill in `parts` parts: `X_BUCKET_RANGES_PER_PART` per part, one
-/// at one part.
+/// The items of a pass of a bucket fill in `parts` parts (its bucket ranges, or the record fill's
+/// runs): `X_BUCKET_PIECES_PER_PART` per part, one at one part.
 fn x_bucket_pieces(parts: usize) -> usize {
     if parts > 1 {
-        parts * X_BUCKET_RANGES_PER_PART
+        parts * X_BUCKET_PIECES_PER_PART
     } else {
         1
     }
@@ -3952,8 +3966,10 @@ pub(crate) fn x_bp_build_compressed_lookup(
 /// Item SC2d (LOSAT_X_BPLKPAHEAD): the first part of `x_bp_build_compressed_lookup` (of
 /// `x_bp_build_compressed_lookup_of` for another search matrix `matrix`, item SC2d-2) for a build
 /// ahead of its block (`XFlatArgs::x_ahead`): the appends pass of the pool's flat table, with the
-/// extra tasks (`x_clut_par.rs`). `None` where the build would give no table ahead (the switch off, a
-/// pool of one thread, `TooLarge`) or the build ends at the appends pass; the second part is
+/// extra tasks (`x_clut_par.rs`: the count-and-fill builder in parts, about 8 bytes per append; a
+/// build ahead does not run the bucket fill in parts, `x_bp_buckets_in_pool`, line RG item
+/// X-bxmem-r). `None` where the build would give no table ahead (the switch off, a pool of one
+/// thread, `TooLarge`) or the build ends at the appends pass; the second part is
 /// `x_bp_flat_ahead_table`.
 #[cfg(all(
     feature = "parallel",
@@ -4458,8 +4474,8 @@ pub(crate) fn x_pool_builds(pool: &SearchPool<'_>) -> bool {
 /// append, against the 8 of the count-and-fill builder in parts, `x_clut_par.rs`), with
 /// LOSAT_X_BPLKPFLAT's extra tasks and the spare's `starts` (`x_flat_args`; mode `Off`: neither).
 /// `None` where it does not run (LOSAT_X_BPFFILL off, a build ahead of its block,
-/// `XFlatArgs::x_ahead`) or declines (a query of 2^22 letters or more): the count-and-fill builder
-/// in parts then builds the table.
+/// `XFlatArgs::x_ahead`: `x_bp_flat_ahead_appends`) or declines (a query of 2^22 letters or more):
+/// the count-and-fill builder in parts (about 8 bytes per append) then builds the table.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

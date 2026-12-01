@@ -1578,6 +1578,222 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
     }
 }
 
+// No NCBI counterpart: the bound on the appends of the record fill in parts (`x_buckets_with`,
+// `x_max_appends`; line RG item X-bxmem-r, review 1): `TooLarge` exactly when the appends pass the
+// bound, else the one-part table slot for slot. In 2, 3 and 64 parts on a pool of 4 threads
+// (`x_bucket_pieces` runs), in record blocks of 64 and `X_RECORD_BLOCK` entries, BLOSUM62's and
+// BLOSUM45's tables at word size 6, at the bounds: none; one below a run's most appends (that run
+// stops); a run's most, which no run passes alone (the runs' appends together, at their end, stop
+// the build); one below, at and one above the appends. Then a table whose runs pass `X_COUNT_CHUNK`
+// appends, in 2 parts at the same bounds: every compressed word a neighbor (15^5 appends) of each of
+// 18 query offsets, 16 runs, the first and the ninth of 2 offsets, so that at a run's most the
+// runs' appends added together (`appended`) stop the build.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
+    fn record<S: CompressedScores + Send>(
+        pool: &rayon::ThreadPool,
+        scores: S,
+        word: usize,
+        threshold: i32,
+        query: &[u8],
+        segments: &[(i32, i32)],
+        parts: usize,
+        small: bool,
+        bound: Option<usize>,
+    ) -> XBucketBuild {
+        pool.install(|| {
+            let fill = XRecordFill {
+                parts,
+                ..XRecordFill::default()
+            };
+            if small {
+                x_buckets_with::<_, 64>(scores, word, threshold, query, segments, fill, bound)
+            } else {
+                x_buckets_with::<_, X_RECORD_BLOCK>(
+                    scores, word, threshold, query, segments, fill, bound,
+                )
+            }
+        })
+    }
+    // The number of `parts` at which the runs' appends added together stop the build at a run's
+    // most. The one-part table is `reference` where given; `blocks`: record blocks of 64 entries
+    // (`true`) or of `X_RECORD_BLOCK`.
+    fn check(
+        build: impl Fn(usize, bool, Option<usize>) -> XBucketBuild,
+        reference: Option<XFlatCompressedLookup>,
+        word: usize,
+        letters: usize,
+        segments: &[(i32, i32)],
+        parts: &[usize],
+        blocks: &[bool],
+        what: &str,
+    ) -> usize {
+        let XBucketBuild::Built(Some(XFlatBuild::Table(want))) = build(1, false, None) else {
+            panic!("{what}: the record fill builds this table");
+        };
+        if let Some(reference) = reference {
+            x_assert_same_flat_tables_as(&format!("{what}, one part"), &want, &reference);
+        }
+        let total = want.hits.len();
+        assert!(total > 0, "{what}: no appends");
+        let mut added_seen = 0;
+        for &parts in parts {
+            // Each run's appends: the table's hits at the run's query offsets.
+            let runs = x_offset_parts(word, segments, x_bucket_pieces(parts));
+            assert!(runs.len() > 1, "{what}: {parts} parts in one run");
+            let mut run_of = vec![usize::MAX; letters];
+            for (run, cuts) in runs.iter().enumerate() {
+                for &(left, right) in cuts {
+                    for offset in left..=right + 1 - word as i32 {
+                        run_of[offset as usize] = run;
+                    }
+                }
+            }
+            let mut appends = vec![0usize; runs.len()];
+            for &hit in &want.hits {
+                appends[run_of[hit as usize]] += 1;
+            }
+            let most = appends.iter().copied().max().unwrap_or(0);
+            assert!(
+                most < total,
+                "{what}, {parts} parts: one run makes the appends"
+            );
+            // At a run's most no run stops alone, and a run that does not stop adds to `appended`
+            // `X_COUNT_CHUNK` once it has made that many, and all but fewer than `X_COUNT_CHUNK` of
+            // its appends by its end.
+            let added: usize = appends
+                .iter()
+                .filter(|&&made| made >= X_COUNT_CHUNK)
+                .map(|&made| (made + 1 - X_COUNT_CHUNK).max(X_COUNT_CHUNK))
+                .sum();
+            if added > most {
+                added_seen += 1;
+            }
+            for &small in blocks {
+                let block = if small { 64 } else { X_RECORD_BLOCK };
+                for bound in [0, most.saturating_sub(1), most, total - 1, total, total + 1] {
+                    let what = format!(
+                        "{what}, {parts} parts, record blocks of {block}, bound {bound}, {total} \
+                         appends, a run's most {most}"
+                    );
+                    match build(parts, small, Some(bound)) {
+                        XBucketBuild::Built(Some(XFlatBuild::TooLarge)) => {
+                            assert!(total > bound, "{what}: TooLarge");
+                        }
+                        XBucketBuild::Built(Some(XFlatBuild::Table(got))) => {
+                            assert!(total <= bound, "{what}: a table");
+                            x_assert_same_flat_tables_as(&what, &got, &want);
+                        }
+                        _ => panic!("{what}: no table"),
+                    }
+                }
+            }
+        }
+        added_seen
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("test pool");
+    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let query = random_subject(&mut rng, 1_600, 0);
+    let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
+    check(
+        |parts, small, bound| {
+            record(
+                &pool,
+                Blosum62Compressed,
+                6,
+                2100,
+                &query,
+                &segments,
+                parts,
+                small,
+                bound,
+            )
+        },
+        Some(flat_table(x_flat_of(
+            Blosum62Compressed,
+            6,
+            2100,
+            &query,
+            &segments,
+            X_COUNT_CHUNK,
+            0,
+            None,
+        ))),
+        6,
+        query.len(),
+        &segments,
+        &[2, 3, 64],
+        &[true, false],
+        "BLOSUM62",
+    );
+    check(
+        |parts, small, bound| {
+            record(
+                &pool,
+                ScoringMatrix::Blosum45,
+                6,
+                2100,
+                &query,
+                &segments,
+                parts,
+                small,
+                bound,
+            )
+        },
+        Some(flat_table(x_flat_of(
+            ScoringMatrix::Blosum45,
+            6,
+            2100,
+            &query,
+            &segments,
+            X_COUNT_CHUNK,
+            0,
+            None,
+        ))),
+        6,
+        query.len(),
+        &segments,
+        &[2, 3, 64],
+        &[true, false],
+        "BLOSUM45",
+    );
+    let query = random_subject(&mut rng, 22, 0);
+    let segments = [(0, 21)];
+    let every = check(
+        |parts, small, bound| {
+            record(
+                &pool,
+                Blosum62Compressed,
+                5,
+                -1_000_000,
+                &query,
+                &segments,
+                parts,
+                small,
+                bound,
+            )
+        },
+        None,
+        5,
+        query.len(),
+        &segments,
+        &[2],
+        &[false],
+        "BLOSUM62, every word a neighbor",
+    );
+    assert_eq!(
+        every, 1,
+        "the runs' appends added together stop no build at a run's most"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
 // `x_try_build_flat_by_buckets`)
 // Line RG item X-bxmem-r: at word sizes 6 and 7, at the word size's threshold and at the first one

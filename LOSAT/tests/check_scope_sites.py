@@ -28,18 +28,23 @@ blanked, as `check_program_edges.py` masks them). A kind is what the site does:
   `.name(..)` (`.name::<..>(..)`) or a path through an owner (`Owner::name`, `<T as Owner>::name`;
   not through the owners whose paths `scope_walk`, `subject_keys`, `scope_index` and
   `query_index_new` count). A name counts only where the method can be called from (a private
-  method in its module, `pub(super)` in its parent's; trait methods everywhere). Not counted: the
+  method in its module, `pub(super)` in its parent's; trait methods everywhere). An owner's method
+  whose name std and other types use everywhere (`load`, `any`, `of`: a `typed` row) counts only as
+  a method call on a receiver that holds an owner that defines it. The receiver is the identifier
+  before the `.` (`name()` for a call's result); it holds an owner where the tree declares it with
+  the owner's type (`name: Owner`, `&Owner`, `&mut Owner`, `dyn Owner`, `impl Owner`, or the owner in
+  `Option`, `Box`, `Rc`, `Arc`, `Cow`, `RefCell`, `Cell`, `Mutex` or `RwLock`): a field (of a struct,
+  a union or an enum variant) or a function or method that returns one (`fn seen(&self) ->
+  FoundFrom` gives `seen()`) anywhere, a parameter or a `let` (`let x: Owner`, `let x =
+  Owner::f(..)`, `let x = Owner { .. }`) in its own file (`--names` prints them). Not counted: the
   code inside the owners' blocks (an owner's own code moves with it), the names that other kinds
   count (`loads`, `prefetched`, the keys and the refusals below), and what a `not-a-site` row of
   `scope_owners.tsv` takes out, each with its reason: a name (a getter such as `is_empty`, a
-  builder such as `add`, a constructor; or an owner's method whose name std and other types use
-  everywhere, such as `load` and `any`, whose owners' calls `site` rows keep by their receiver:
-  `site loads.load`), a receiver and a name (`taxdb.found`, a value of another type; the receiver
-  is the identifier before the `.`, or `name()` for a call's result) and a file and a type
-  (`algorithm/tblastn/database.rs:CallReads`, another type of an owner's name: its blocks define no
-  counted name). Every use of the free lookup functions `scope_finds` and `note_generated_find`
-  (a call, a path, an import) counts too, not their definitions. Not counted in
-  `seqid/relation.rs`, whose index types answer these lookups.
+  builder such as `add`, a constructor), a receiver and a name (`taxdb.found`, a value of another
+  type) and a file and a type (`algorithm/tblastn/database.rs:CallReads`, another type of an owner's
+  name: its blocks define no counted name). Every use of the free lookup functions `scope_finds`
+  and `note_generated_find` (a call, a path, an import) counts too, not their definitions. Not
+  counted in `seqid/relation.rs`, whose index types answer these lookups.
 - `subject_keys`: the keys a lookup asks with. Every use of `query_scope_keys` and `reported_keys`
   in the same way (a read of `ParsedSubject`'s cache field of that name counts: it bypasses the
   method), and a `QueryScopeKeys` or `ReportedKeys` built by a path (`ReportedKeys::of(..)`) or a
@@ -85,9 +90,13 @@ that; a `not-a-site` row takes a reviewed one out. These it does not see (known 
   often it is called;
 - a decision moved into a free function or into a type that is not an owner: its body counts, its
   callers do not (add the type to `scope_owners.tsv`);
-- a call of an owner's method whose name a `not-a-site` row takes out, on a receiver that no `site`
-  row names (a receiver renamed included), and a call on a receiver that a `not-a-site` row names,
-  whatever the receiver's type: the rows name variables, not types.
+- a call of a `typed` name through a path (`SeenFrom::any(&seen)`), or on a receiver whose type is
+  not written where it is declared (`let seen = report.seen();`, a closure's parameter without a
+  type, a pattern's binding) or is declared in another file (a parameter or a `let` there); a
+  `site receiver.name` row of `scope_owners.tsv` counts such a call;
+- a call on a receiver that a `not-a-site` row names, whatever the receiver's type: the rows name
+  variables, not types (and the receivers that hold an owner are names too: a variable of another
+  type named as an owner's field counts, a stable over-count).
 
 Test code is not counted:
 - a file under `LOSAT/src/` that only tests read: `check_crate_test_files.py` follows the `mod x;`
@@ -105,22 +114,33 @@ reaches is counted.
 `LOSAT/tests/scope_sites.tsv` lists the reviewed counts, `file<TAB>kind<TAB>count<TAB>case`: `count`
 is the number of sites the file may have of that kind (1 or more; remove a row at 0); `case` is `-`,
 or what the sites added to the row are for: the frozen fixture row and the pull request or branch,
-`<row> #<number>` or `<row> <branch>` (several joined by `; `). Without `--base` the check compares
-the tree with the list. With `--base <commit>` (CI: the pull request's base,
-`github.event.pull_request.base.sha`) it also compares the list with the list at that commit, read
-by `git show <commit>:LOSAT/tests/scope_sites.tsv`, so that a pull request cannot raise its own
-reference. One comment line of the list sets what a row above its count at the base needs, as data:
+`<row> #<number>` or `<row> <branch>` (a branch is a name with a `/`; several joined by `; `).
+Without `--base` the check compares the tree with the list. With `--base <commit>` (CI: the base
+of a pull request into `dev`, `github.event.pull_request.base.sha`; a promotion into `main` is
+checked against the list only, each of its changes was compared with its base when it merged into
+`dev`) it also compares the list and `scope_owners.tsv` with their copies at that commit (`git
+show <commit>:<path>`, read by the names of their header's columns, so that a pull request that
+changes a table's format still reads its base), so that a pull request cannot raise its own
+reference:
+- a row above its count at the base matters only when its kind's total (the sum of the kind's
+  rows) is above the base's: a site that moves to another file keeps the total;
+- an added `not-a-site` row, or an added `typed` row that is not the base's `not-a-site` row of
+  the name, takes sites out of the count: it names its case in its `case` cell (`#<number>` or
+  `<branch>`); a removed `owner` or `site` row is refused (a row that matches nothing may stay).
+One comment line of the list sets what such a row needs, as data:
 - `# growth: open-until-C5`: until v0.2.0's cut C5 the other lines fix v0.2.0's defects
   themselves, so a pull request may add a row or raise one when the row names its case (a case
-  other than the base's);
-- `# growth: closed`: no row may stand above its count at the base. Who sets it: line DBID, after
-  v0.2.0's C5 (2026-12-04 18:00 JST); nothing else changes then. While the list at the base says
-  `closed`, growth stays closed for the pull request whatever its own list says.
+  other than the base's), and add an owners' row that names its case;
+- `# growth: closed`: no row may stand above its count at the base in a kind whose total rose, and
+  no owners' row may be added that takes sites out. Who sets it: line DBID, after v0.2.0's C5
+  (2026-12-04 18:00 JST); nothing else changes then. While the list at the base says `closed`,
+  growth stays closed for the pull request whatever its own list says.
 The ratchet reports, one tab-separated line each with the lines of the file's sites of that kind:
 - UNEXPECTED: a file and kind that are not listed, or a count above its row (a new site: decide
   it at a listed site or in `LOSAT/src/scope/`; while growth is open, a row raised for it with its
-  case passes); a row above its count at the base without its case (growth open) or at all
-  (growth closed: remove the new site, or ask line DBID).
+  case passes; a call of another type's method of an owner's name: a `not-a-site receiver.name`
+  row takes it out); a row above its count at the base, or an owners' row added or removed, as
+  above (growth closed: remove the new site, or ask line DBID).
 - STALE: a count below its row (a site has gone): lower the row, or remove it at 0. Fewer sites
   are welcome; when the site only moved behind a name that no owner defines, list that owner.
 
@@ -129,7 +149,8 @@ Usage: python3 LOSAT/tests/check_scope_sites.py --root . [--base <commit>]
        python3 LOSAT/tests/check_scope_sites.py --root . --names
        (`--list` prints every counted file and kind with its count and lines, `--list | cut -f1-3`
        the `file`, `kind` and `count` of each row; `--names` prints each counted name of the
-       owners with where it is defined and called)
+       owners with where it is defined and can be called, then each receiver that holds an owner
+       with where it is declared)
 Exit status: 0 clean, 1 findings, 2 a source file, LOSAT/Cargo.toml, a list or the base could not
 be read, or a list is malformed.
 """
@@ -137,6 +158,7 @@ be read, or a list is malformed.
 from __future__ import annotations
 
 import argparse
+import bisect
 import functools
 import os
 import re
@@ -159,12 +181,16 @@ INDEX_OWNER = "seqid/relation.rs"  # under LOSAT/src
 LIST_PATH = "LOSAT/tests/scope_sites.tsv"
 OWNERS_PATH = "LOSAT/tests/scope_owners.tsv"
 LIST_HEADER = ("file", "kind", "count", "case")
-OWNERS_HEADER = ("entry", "name", "reason")
-OWNER, NOT_A_SITE, SITE = "owner", "not-a-site", "site"
+OWNERS_HEADER = ("entry", "name", "reason", "case")
+OWNER, TYPED, NOT_A_SITE, SITE = "owner", "typed", "not-a-site", "site"
 NO_CASE = "-"
 CASE_SEPARATOR = "; "
-# One case: the frozen fixture row and the pull request (`#1830`) or branch.
-CASE_RE = re.compile(r"[A-Za-z0-9_][^\s;]* (?:#[0-9]+|[A-Za-z0-9_][A-Za-z0-9_./-]*)")
+# The pull request (`#1830`) or the branch (`feature/rg-x7`: a name with a `/`) of a case.
+PULL_RE = r"(?:#[0-9]+|[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]*[A-Za-z0-9_])"
+# One case of a row of the list: the frozen fixture row and the pull request or branch.
+CASE_RE = re.compile(rf"[A-Za-z0-9_][^\s;#]* {PULL_RE}")
+# The case of a row of the owners' table: the pull request or branch that adds it.
+OWNER_CASE_RE = re.compile(PULL_RE)
 GROWTH_RE = re.compile(r"#\s*growth:\s*(\S+)\s*$")
 GROWTH_OPEN = "open-until-C5"
 GROWTH_CLOSED = "closed"
@@ -254,6 +280,30 @@ def names_with_aliases(masked: str, names: Sequence[str]) -> tuple[str, ...]:
 def name_re(names: Sequence[str]) -> re.Pattern[str]:
     alternatives = "|".join(sorted(map(re.escape, set(names)), key=len, reverse=True))
     return re.compile(rf"{NOT_IDENT_BEFORE}(?:{alternatives}){NOT_IDENT_AFTER}")
+
+
+IDENT_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+@functools.lru_cache(maxsize=8)
+def bare_names_re(names: tuple[str, ...]) -> re.Pattern[str]:
+    """`names` (identifiers) without `name_re`'s look-arounds: a pattern that does not start with
+    one is searched for its first characters, several times faster."""
+    return re.compile("|".join(sorted(map(re.escape, set(names)), key=len, reverse=True)))
+
+
+def name_starts(text: str, names: tuple[str, ...], first: bool = False) -> list[int]:
+    """Where `name_re(names)` matches in `text` (`first`: only the first match): a match of the
+    bare names with no identifier character on either side."""
+    found = []
+    for m in bare_names_re(names).finditer(text):
+        at, end = m.span()
+        if (at == 0 or text[at - 1] not in IDENT_CHARS) and (
+                end == len(text) or text[end] not in IDENT_CHARS):
+            found.append(at)
+            if first:
+                break
+    return found
 
 
 def is_definition_or_field(masked: str, at: int, end: int) -> bool:
@@ -385,14 +435,11 @@ RECEIVER_BEFORE_RE = re.compile(rf"({IDENT})\s*\??\s*$")
 class OwnerData:
     """The rows of `scope_owners.tsv`."""
     owners: frozenset[str]  # owner types and traits
-    not_names: frozenset[str] = frozenset()  # `not-a-site` names: counted only as `site` rows say
+    not_names: frozenset[str] = frozenset()  # `not-a-site` names: never counted
     not_calls: frozenset[tuple[str, str]] = frozenset()  # `not-a-site` (receiver, name)
     not_blocks: frozenset[tuple[str, str]] = frozenset()  # `not-a-site` (file, Type): no owner
-    sites: frozenset[tuple[str, str]] = frozenset()  # `site` (receiver, name) of a not-a-site name
-
-    @property
-    def site_names(self) -> frozenset[str]:
-        return frozenset(name for _, name in self.sites)
+    sites: frozenset[tuple[str, str]] = frozenset()  # `site` (receiver, name) of a typed name
+    typed: frozenset[str] = frozenset()  # `typed` names: counted on an owner's receivers
 
 
 @dataclass(frozen=True)
@@ -407,14 +454,27 @@ class Method:
 
 @dataclass
 class Derived:
-    """The counted names of the owners and where the owners' blocks lie."""
+    """The counted names of the owners, where the owners' blocks lie, and the receivers that
+    hold an owner (for the `typed` names)."""
     methods: dict[str, list[Method]] = field(default_factory=dict)
+    typed: dict[str, list[Method]] = field(default_factory=dict)  # the `typed` names' fns
     blocks: dict[str, list[tuple[int, int]]] = field(default_factory=dict)  # file -> spans
+    # receiver -> owner -> where it is declared (`file:line`): a field, or `name()` for a
+    # function that returns an owner, callable anywhere ...
+    receivers: dict[str, dict[str, str]] = field(default_factory=dict)
+    # ... and, per file, a parameter or a `let` of the file.
+    local: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
 
-    def names_for(self, rel: str) -> tuple[str, ...]:
-        """The counted names that code in `rel` can call."""
-        return tuple(sorted(name for name, defs in self.methods.items()
+    def names_for(self, rel: str, typed: bool = False) -> tuple[str, ...]:
+        """The counted names (`typed`: the `typed` names) that code in `rel` can call."""
+        table = self.typed if typed else self.methods
+        return tuple(sorted(name for name, defs in table.items()
                             if any(d.region is None or in_module(rel, d.region) for d in defs)))
+
+    def owners_of(self, rel: str, receiver: str) -> set[str]:
+        """The owners that `receiver` holds in code of `rel`."""
+        return set(self.receivers.get(receiver, ())) | set(
+            self.local.get(rel, {}).get(receiver, ()))
 
 
 def module_of(rel: str) -> str:
@@ -544,25 +604,196 @@ def block_fns(masked: str, open_: int, close: int) -> list[tuple[str, int, str |
     return fns
 
 
-def derive(sources: dict[str, "program_edges.SourceFile"], data: OwnerData) -> Derived:
-    """The counted names of the owners' blocks in `sources` (file under LOSAT/src -> file), and
-    the blocks of every owner by file; a block in test code is left out."""
-    derived = Derived()
-    owners_re = name_re(sorted(data.owners)) if data.owners else None
-    for rel, source in sorted(sources.items()):
-        if owners_re is None or not owners_re.search(source.masked):
+# What holds an owner, for the `typed` names: a declaration `name: Type` (a field, a parameter, a
+# `let`, a closure's parameter), a `let name = Owner::f(..)` or `Owner { .. }`, and a function
+# `fn name(..) -> Type`, where the type is an owner, a reference to one, or one in a wrapper.
+# The name of a declaration `name: Type` whose `:` ends before `end` (`holders` finds the `:`
+# first: a pattern that starts with a character is searched for that character, several times
+# faster than one that starts with a look-behind).
+DECLARED_BEFORE_RE = re.compile(rf"(?<![A-Za-z0-9_'.:])({IDENT})\s*\Z")
+SINGLE_COLON_RE = re.compile(r":(?<!::)(?!:)")
+LET_BUILT_RE = re.compile(rf"let(?<![A-Za-z0-9_]let)\s+(?:mut\s+)?({IDENT})\s*=\s*&?\s*(?:mut\s+)?"
+                          rf"(?:{IDENT}\s*::\s*)*({IDENT})\s*(?:<[^;{{}}()]*>\s*)?(?:::|\{{)")
+FN_NAME_RE = re.compile(rf"fn(?<![A-Za-z0-9_]fn)\s+({IDENT})\s*")
+RETURNS_RE = re.compile(r"\s*->\s*")
+LIFETIME_RE = re.compile(rf"'{IDENT}\s*,?\s*")
+TYPE_PREFIX_RE = re.compile(rf"^(?:&|\*\s*(?:const|mut){NOT_IDENT_AFTER}|(?:mut|dyn|impl){NOT_IDENT_AFTER}"
+                            rf"|\s)+")
+# The types that hold one value of their first argument (`Option<&HitLoads>`).
+WRAPPERS = frozenset({"Option", "Box", "Rc", "Arc", "Cow", "RefCell", "Cell", "Mutex", "RwLock"})
+STRUCT_HEADER_RE = re.compile(rf"{NOT_IDENT_BEFORE}(?:struct|union)\s+{IDENT}")
+ENUM_HEADER_RE = re.compile(rf"{NOT_IDENT_BEFORE}enum\s+{IDENT}")
+VARIANT_HEADER_RE = re.compile(rf"\s*(?:#\s*\[[^\]]*\]\s*)*{IDENT}\s*")
+
+
+TYPE_REACH = 240  # the most characters a type's text (`type_text`) spans
+
+
+def type_text(masked: str, at: int) -> str:
+    """The text of a type that starts at `at`, up to the `,`, `;`, `=`, `(`, `{`, `|` or the
+    closing bracket that ends it (`<..>` paired)."""
+    depth, i, end = 0, at, min(len(masked), at + TYPE_REACH)
+    while i < end:
+        c = masked[i]
+        if c == "<":
+            depth += 1
+        elif c == ">" and masked[i - 1] != "-":
+            if depth == 0:
+                break
+            depth -= 1
+        elif c in ",;=" and depth == 0 or c in "([{|)]}":
+            break
+        i += 1
+    return masked[at:i]
+
+
+def type_owner(text: str, owners: dict[str, str]) -> str | None:
+    """The owner (`owners`: a name or rename -> the owner) that a value of the type `text`
+    holds: the type, a reference to it, or a wrapper of it (`Option<&'a a::HitLoads>`)."""
+    text = TYPE_PREFIX_RE.sub("", LIFETIME_RE.sub("", text)).strip()
+    depth, i = 0, 0
+    while i < len(text) and not (text[i] == "+" and depth == 0):
+        depth += {"<": 1, ">": -1}.get(text[i], 0)
+        i += 1
+    text = text[:i].strip()
+    angle = text.find("<")
+    path = text if angle < 0 else text[:angle]
+    names = re.findall(IDENT, path)
+    if not names:
+        return None
+    if names[-1] in owners:
+        return owners[names[-1]]
+    if names[-1] in WRAPPERS and angle >= 0:
+        inner, depth = [], 0
+        for c in text[angle + 1:skip_angles(text, angle) - 1]:
+            depth += {"<": 1, ">": -1}.get(c, 0)
+            if c == "," and depth == 0:
+                break
+            inner.append(c)
+        return type_owner("".join(inner), owners)
+    return None
+
+
+@functools.lru_cache(maxsize=8)
+def openers_sorted(masked: str) -> list[int]:
+    return sorted(brackets_of(masked))
+
+
+def enclosing(masked: str, at: int) -> int | None:
+    """The offset of the innermost bracket that holds `at`."""
+    pairs, openers = brackets_of(masked), openers_sorted(masked)
+    i = bisect.bisect_left(openers, at) - 1
+    while i >= 0:
+        if pairs[openers[i]] > at:
+            return openers[i]
+        i -= 1
+    return None
+
+
+def header_before(masked: str, open_: int, stops: str = "{};") -> str:
+    return masked[max(masked.rfind(c, 0, open_) for c in stops) + 1:open_]
+
+
+def is_field(masked: str, at: int) -> bool:
+    """Whether the declaration at `at` is a field of a `struct`, a `union` or an enum variant."""
+    open_ = enclosing(masked, at)
+    if open_ is None or masked[open_] != "{":
+        return False
+    if STRUCT_HEADER_RE.search(header_before(masked, open_)):
+        return True
+    if VARIANT_HEADER_RE.fullmatch(header_before(masked, open_, "{};,")):
+        outer = enclosing(masked, open_)
+        return outer is not None and bool(ENUM_HEADER_RE.search(header_before(masked, outer)))
+    return False
+
+
+SELF_PARAM_RE = re.compile(rf"\s*(?:&\s*(?:'{IDENT}\s*)?)?(?:mut\s+)?self{NOT_IDENT_AFTER}")
+IMPL_OR_TRAIT_RE = re.compile(rf"{NOT_IDENT_BEFORE}(?:impl|trait){NOT_IDENT_AFTER}")
+
+
+def in_impl_or_trait(masked: str, at: int) -> bool:
+    open_ = enclosing(masked, at)
+    return open_ is not None and bool(IMPL_OR_TRAIT_RE.search(header_before(masked, open_)))
+
+
+def holders(rel: str, source: "program_edges.SourceFile", owners: dict[str, str],
+            blocks: list[tuple[str, bool, int, int]], derived: Derived) -> None:
+    """Adds to `derived` the receivers of `rel` that hold an owner (module doc)."""
+    masked = source.masked
+    # Where an owner's name (or `Self`) starts: a type can hold an owner only if one starts within
+    # its reach, so the other declarations are passed over without reading their types.
+    named = name_starts(masked, tuple(sorted(owners)))
+    selves = name_starts(masked, ("Self",)) if blocks else []
+
+    def near(starts: list[int], at: int) -> bool:
+        i = bisect.bisect_left(starts, at)
+        return i < len(starts) and starts[i] < at + TYPE_REACH
+
+    def add(name: str, owner: str | None, at: int, anywhere: bool) -> None:
+        if owner is None or source.in_test(at):
+            return
+        table = derived.receivers if anywhere else derived.local.setdefault(rel, {})
+        table.setdefault(name, {}).setdefault(owner, f"{CRATE}/{SRC}/{rel}:{source.line(at)}")
+
+    for colon in SINGLE_COLON_RE.finditer(masked):
+        if not near(named, colon.end()):
             continue
-        for owner, of_trait, open_, close in owner_blocks(source.masked, data.owners):
-            if source.in_test(open_) or (rel, owner) in data.not_blocks:
-                continue
+        owner = type_owner(type_text(masked, colon.end()), owners)
+        if owner is None:
+            continue
+        low = max(0, colon.start() - 256)  # an identifier and blanks longer than this: from 0
+        m = DECLARED_BEFORE_RE.search(masked, low, colon.start())
+        if m is None and low > 0 and re.fullmatch(r"[A-Za-z0-9_]*\s*", masked[low:colon.start()]):
+            m = DECLARED_BEFORE_RE.search(masked, 0, colon.start())
+        if m is not None:
+            add(m.group(1), owner, m.start(), is_field(masked, m.start()))
+    for m in LET_BUILT_RE.finditer(masked):
+        add(m.group(1), owners.get(m.group(2)), m.start(), False)
+    for m in FN_NAME_RE.finditer(masked):
+        open_ = m.end()
+        if masked.startswith("<", open_):
+            open_ = skip_angles(masked, open_)
+            open_ += len(masked[open_:]) - len(masked[open_:].lstrip())
+        if not masked.startswith("(", open_) or open_ not in source.pairs:
+            continue
+        arrow = RETURNS_RE.match(masked, source.pairs[open_] + 1)
+        if arrow is None:
+            continue
+        within = [o for o, _, a, b in blocks if a < m.start() < b] if near(
+            selves, arrow.end()) else []
+        if not (near(named, arrow.end()) or within):
+            continue
+        returned = type_text(masked, arrow.end())
+        returned = re.split(rf"{NOT_IDENT_BEFORE}where{NOT_IDENT_AFTER}", returned)[0]
+        owner = type_owner(returned, {**owners, **({"Self": within[-1]} if within else {})})
+        if owner is None or not (SELF_PARAM_RE.match(masked, open_ + 1)
+                                 or not in_impl_or_trait(masked, m.start())):
+            continue  # an associated function is called by its path (`T::new(..)`), not `new()`
+        add(f"{m.group(1)}()", owner, m.start(), True)
+
+
+def derive(sources: dict[str, "program_edges.SourceFile"], data: OwnerData) -> Derived:
+    """The counted names of the owners' blocks in `sources` (file under LOSAT/src -> file), the
+    blocks of every owner by file, and the receivers that hold an owner; a block or a
+    declaration in test code is left out."""
+    derived = Derived()
+    owners = tuple(sorted(data.owners))
+    for rel, source in sorted(sources.items()):
+        if not owners or not name_starts(source.masked, owners, first=True):
+            continue
+        blocks = [b for b in owner_blocks(source.masked, data.owners)
+                  if not source.in_test(b[2]) and (rel, b[0]) not in data.not_blocks]
+        for owner, of_trait, open_, close in blocks:
             derived.blocks.setdefault(rel, []).append((open_, close + 1))
             for name, at, visibility in block_fns(source.masked, open_, close):
-                if claimed_elsewhere(name) or (name in data.not_names
-                                               and name not in data.site_names):
+                if claimed_elsewhere(name) or name in data.not_names:
                     continue
                 region = None if of_trait else region_of(rel, visibility)
-                derived.methods.setdefault(name, []).append(
+                table = derived.typed if name in data.typed else derived.methods
+                table.setdefault(name, []).append(
                     Method(name, owner, rel, source.line(at), region))
+        renamed = {new: old for new, old, _, _ in aliases_of(source.masked) if old in data.owners}
+        holders(rel, source, {**{o: o for o in data.owners}, **renamed}, blocks, derived)
     return derived
 
 
@@ -600,8 +831,78 @@ PATHS_ELSEWHERE = frozenset(WALK_TYPES + QUERY_INDEX_TYPES + KEYS_TYPES)
 
 @functools.lru_cache(maxsize=64)
 def method_call_re(names: tuple[str, ...]) -> re.Pattern[str]:
-    """`.name(..)` or `.name::<..>(..)` of `names` (group 1: the name); not `..name` (a range)."""
-    return re.compile(rf"(?<!\.)\.\s*({name_re(names).pattern}){TURBOFISH_CALL_AFTER_RE.pattern}")
+    """`.name(..)` or `.name::<..>(..)` of `names` (group 1: the name); not `..name` (a range).
+    The `.` leads the pattern, the look back for a second `.` follows it: a pattern that starts
+    with a character is searched for that character first, several times faster."""
+    return re.compile(rf"\.(?<!\.\.)\s*({name_re(names).pattern}){TURBOFISH_CALL_AFTER_RE.pattern}")
+
+
+# A `typed` call in the unmasked text, to choose the files to mask (`read_sources`): what lies
+# between a call's parts may be a comment there (`x. // ..` then `of(`), so the pattern takes one
+# where `method_call_re` takes blanks, and only asks for a `(` or a `::` after the name.
+RAW_GAP = r"(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+RAW_MARK_RE = re.compile(r"[\"']|/[/*]|\*/")  # where a literal or a comment may start or end
+RAW_SCAN_RE = re.compile(r"[()\[\]{}\"']|/[/*]|\*/")
+COMMENT_LINE_RE = re.compile(r"[ \t]*//")
+
+
+@functools.lru_cache(maxsize=8)
+def raw_call_re(names: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(rf"\.(?<!\.\.){RAW_GAP}{name_re(names).pattern}{RAW_GAP}(?:\(|::)")
+
+
+def raw_word(text: str, end: int, suffix: str) -> str | None:
+    """`receiver`'s identifier before `end` read in the unmasked text, with `suffix`; `` for
+    none; None when a comment or a literal may lie between it and `end` or hold it (the masked
+    text could then give another receiver)."""
+    low = max(0, end - 200)
+    head = text[low:end].rstrip()
+    m = RECEIVER_BEFORE_RE.search(head)
+    first = low + (m.start(1) if m else len(head) - 1)
+    line = text.rfind("\n", 0, first) + 1
+    if RAW_MARK_RE.search(text, max(0, first - 1), end) or "//" in text[line:first]:
+        return None
+    return f"{m.group(1)}{suffix}" if m else ""
+
+
+def raw_receiver(text: str, dot: int) -> str | None:
+    """`receiver` of the call whose `.` is at `dot`, read in the unmasked text; None when a
+    comment or a literal may stand in the way. Where it gives a name, `receiver` on the masked
+    text gives the same: the characters it reads are code in both."""
+    low = max(0, dot - 200)
+    head = text[low:dot].rstrip()
+    if head.endswith("?"):
+        head = head[:-1].rstrip()
+    if not head.endswith(")"):
+        return raw_word(text, dot, "")
+    close = low + len(head) - 1
+    depth, stop = 0, close + 1
+    while stop > 0:  # back to the bracket that opens it, a chunk at a time
+        start = max(0, stop - 4096)
+        for token in reversed(list(RAW_SCAN_RE.finditer(text, start, stop))):
+            if len(token.group()) > 1 or token.group() in "\"'":
+                return None
+            depth += 1 if token.group() in ")]}" else -1
+            if depth == 0:
+                return raw_word(text, token.start(), "()")
+        stop = start
+    return ""
+
+
+def raw_typed_call(text: str, names: tuple[str, ...], receivers: frozenset[str]) -> bool:
+    """Whether `text` (unmasked) may call one of the `typed` `names` on one of `receivers`: a
+    call whose receiver `raw_receiver` cannot read counts; a `.` after a `//` that starts its
+    line, with no quote or comment mark between, does not (if the line is code, the `.` is in
+    that comment; else it is in a comment or a string begun above that has not ended)."""
+    for m in raw_call_re(names).finditer(text):
+        line = text.rfind("\n", 0, m.start()) + 1
+        comment = COMMENT_LINE_RE.match(text, line, m.start())
+        if comment is not None and not RAW_MARK_RE.search(text, comment.end(), m.start()):
+            continue
+        receiver_ = raw_receiver(text, m.start())
+        if receiver_ is None or receiver_ in receivers:
+            return True
+    return False
 
 
 @functools.lru_cache(maxsize=64)
@@ -617,15 +918,23 @@ def lookup_sites(masked: str, ctx: Context = Context()) -> list[int]:
     names = ctx.derived.names_for(ctx.rel)
     if names:
         for m in method_call_re(names).finditer(masked):
-            call = (receiver(masked, m.start()), m.group(1))
-            if (call in ctx.data.sites if call[1] in ctx.data.not_names
-                    else call not in ctx.data.not_calls):
+            if (receiver(masked, m.start()), m.group(1)) not in ctx.data.not_calls:
                 found.add(m.start(1))
         path_owners = tuple(sorted(n for n in names_with_aliases(masked, sorted(ctx.data.owners))
                                    if n not in PATHS_ELSEWHERE and not n.endswith(INDEX_SUFFIX)))
         if path_owners:
-            found.update(m.start(1) for m in owner_path_re(path_owners, names).finditer(masked)
-                         if m.group(1) not in ctx.data.not_names)
+            found.update(m.start(1) for m in owner_path_re(path_owners, names).finditer(masked))
+    typed = ctx.derived.names_for(ctx.rel, typed=True)
+    if typed:
+        for m in method_call_re(typed).finditer(masked):
+            call = (receiver(masked, m.start()), m.group(1))
+            if call in ctx.data.not_calls:
+                continue
+            held = ctx.derived.owners_of(ctx.rel, call[0])
+            if call in ctx.data.sites or any(
+                    d.owner in held and (d.region is None or in_module(ctx.rel, d.region))
+                    for d in ctx.derived.typed[call[1]]):
+                found.add(m.start(1))
     return [at for at in found if not ctx.in_owner_block(at)]
 
 
@@ -633,22 +942,31 @@ CALL_ENTRY_RE = re.compile(rf"({IDENT}(?:\(\))?)\.({IDENT})")
 BLOCK_ENTRY_RE = re.compile(rf"([A-Za-z0-9_/]+\.rs):({IDENT})")
 
 
-def load_owners(path: Path) -> OwnerData:
-    """The rows of `scope_owners.tsv` (`entry<TAB>name<TAB>reason`): `owner Type`, `not-a-site
-    name`, `not-a-site receiver.name`, `not-a-site file.rs:Type` and `site receiver.name`."""
-    owners, not_names, not_calls, not_blocks, sites = set(), set(), set(), set(), set()
-    rows = [(n, line.split("\t")) for n, line in
-            enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+@dataclass(frozen=True)
+class OwnerRow:
+    entry: str
+    name: str
+    case: str
+
+
+def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
+    """The rows of `scope_owners.tsv` (`entry<TAB>name<TAB>reason<TAB>case`): `owner Type`,
+    `typed name`, `not-a-site name`, `not-a-site receiver.name`, `not-a-site file.rs:Type` and
+    `site receiver.name`; `case` is `-` or the pull request or branch that adds the row."""
+    owners, typed, not_names, not_calls, not_blocks, sites = set(), set(), set(), set(), set(), set()
+    rows = [(n, line.split("\t")) for n, line in enumerate(text.splitlines(), start=1)
             if line.strip() and not line.startswith("#")]
     if not rows or tuple(rows[0][1]) != OWNERS_HEADER:
         raise ValueError(
-            f"{path}: the first row must be the header `{'<TAB>'.join(OWNERS_HEADER)}`")
+            f"{where}: the first row must be the header `{'<TAB>'.join(OWNERS_HEADER)}`")
+    parsed, seen = [], set()
     for number, cells in rows[1:]:
         entry, name = (cells + ["", ""])[:2]
-        ok = len(cells) == 3 and cells[2].strip()
+        ok = (len(cells) == 4 and cells[2].strip()
+              and (cells[3] == NO_CASE or OWNER_CASE_RE.fullmatch(cells[3])))
         call, block = CALL_ENTRY_RE.fullmatch(name), BLOCK_ENTRY_RE.fullmatch(name)
-        if ok and entry == OWNER and re.fullmatch(IDENT, name):
-            owners.add(name)
+        if ok and entry in (OWNER, TYPED) and re.fullmatch(IDENT, name):
+            (owners if entry == OWNER else typed).add(name)
         elif ok and entry == NOT_A_SITE and re.fullmatch(IDENT, name):
             not_names.add(name)
         elif ok and entry in (NOT_A_SITE, SITE) and call:
@@ -657,15 +975,28 @@ def load_owners(path: Path) -> OwnerData:
             not_blocks.add((block.group(1), block.group(2)))
         else:
             raise ValueError(
-                f"{path}:{number}: want `{OWNER}<TAB>Type<TAB>reason`, `{NOT_A_SITE}<TAB>name`, "
-                f"`{NOT_A_SITE}<TAB>receiver.name`, `{NOT_A_SITE}<TAB>file.rs:Type` or "
-                f"`{SITE}<TAB>receiver.name` (each with a reason)")
-    stray = sorted(f"{r}.{n}" for r, n in sites if n not in not_names)
+                f"{where}:{number}: want `{OWNER}<TAB>Type`, `{TYPED}<TAB>name`, "
+                f"`{NOT_A_SITE}<TAB>name`, `{NOT_A_SITE}<TAB>receiver.name`, "
+                f"`{NOT_A_SITE}<TAB>file.rs:Type` or `{SITE}<TAB>receiver.name`, each with a "
+                f"reason and a case (`{NO_CASE}`, or the pull request or branch that adds the "
+                f"row: `#<number>` or `<branch>`)")
+        if (entry, name) in seen:
+            raise ValueError(f"{where}:{number}: {entry} {name} is listed twice")
+        seen.add((entry, name))
+        parsed.append(OwnerRow(entry, name, cells[3]))
+    stray = sorted(f"{r}.{n}" for r, n in sites if n not in typed)
     if stray:
-        raise ValueError(f"{path}: `{SITE}` rows of a name that no `{NOT_A_SITE}` row names: "
+        raise ValueError(f"{where}: `{SITE}` rows of a name that no `{TYPED}` row names: "
                          f"{', '.join(stray)} (a name not listed counts on every receiver)")
+    both = sorted(typed & not_names)
+    if both:
+        raise ValueError(f"{where}: both `{TYPED}` and `{NOT_A_SITE}`: {', '.join(both)}")
     return OwnerData(frozenset(owners), frozenset(not_names), frozenset(not_calls),
-                     frozenset(not_blocks), frozenset(sites))
+                     frozenset(not_blocks), frozenset(sites), frozenset(typed)), parsed
+
+
+def load_owners(path: Path) -> OwnerData:
+    return parse_owners(path.read_text(encoding="utf-8"), str(path))[0]
 
 
 def literals(masked: str, types: Sequence[str], definitions: bool) -> list[int]:
@@ -789,8 +1120,9 @@ def test_files(crate: Path, files: set[str]) -> set[str]:
 def read_sources(root: Path, data: OwnerData
                  ) -> tuple[dict[str, "program_edges.SourceFile"], Derived]:
     """The counted files (under LOSAT/src; not test files, not the module `scope`) whose text
-    holds a name of a kind, an owner or a call of an owner's counted name, masked; and the
-    owners' counted names."""
+    holds a name of a kind, an owner or a call of an owner's counted name, or may call a `typed`
+    name on a receiver that holds an owner (`raw_typed_call`), masked; and the owners' counted
+    names."""
     crate = root / CRATE
     if not (crate / SRC / "lib.rs").is_file():
         raise ValueError(f"{crate / SRC}: no lib.rs (is --root the repository root?)")
@@ -805,16 +1137,20 @@ def read_sources(root: Path, data: OwnerData
             texts[rel] = (crate / path).read_text(encoding="utf-8")
         except UnicodeDecodeError as error:
             raise ValueError(f"{crate / path}: not UTF-8 ({error.reason} at byte {error.start})")
-    owners = name_re(sorted(data.owners)) if data.owners else None
+    owners = tuple(sorted(data.owners))
     owner_files = {rel: program_edges.SourceFile(rel, text) for rel, text in texts.items()
-                   if owners is not None and owners.search(text)}
+                   if owners and name_starts(text, owners, first=True)}
     derived = derive(owner_files, data)
-    words = STATIC_NAMES + tuple(sorted(data.owners))
-    candidate = re.compile("|".join(map(re.escape, words))
-                           + (rf"|\.\s*{name_re(sorted(derived.methods)).pattern}"
-                              if derived.methods else ""))
+    words = STATIC_NAMES + owners
+    calls_of = [rf"\.\s*{name_re(sorted(derived.methods)).pattern}"] if derived.methods else []
+    candidate = re.compile("|".join([*map(re.escape, words), *calls_of]))
+    # A `typed` name called on a field or a function's result that holds an owner (a parameter
+    # or a `let` that holds one is declared in a file that names the owner, one of `owner_files`).
+    typed = tuple(sorted(derived.typed))
+    held = frozenset(derived.receivers) | frozenset(r for r, _ in data.sites)
     sources = {rel: owner_files.get(rel) or program_edges.SourceFile(rel, text)
-               for rel, text in texts.items() if rel in owner_files or candidate.search(text)}
+               for rel, text in texts.items() if rel in owner_files or candidate.search(text)
+               or typed and held and raw_typed_call(text, typed, held)}
     return sources, derived
 
 
@@ -842,22 +1178,26 @@ class Row:
     case: str
 
 
-def parse_listed(text: str, where: str) -> tuple[str, dict[tuple[str, str], Row]]:
-    """The growth line (`open-until-C5` or `closed`) and the rows of a list: (file, kind) ->
-    row."""
-    rows: list[tuple[int, list[str]]] = []
-    growth: list[str] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if line.startswith("#"):
-            m = GROWTH_RE.match(line)
-            if m:
-                growth.append(m.group(1))
-            continue
-        if line.strip():
-            rows.append((number, line.split("\t")))
+def growth_of(text: str, where: str) -> str:
+    """The growth line of a list: `open-until-C5` or `closed`."""
+    growth = [m.group(1) for line in text.splitlines() if (m := GROWTH_RE.match(line))]
     if len(growth) != 1 or growth[0] not in (GROWTH_OPEN, GROWTH_CLOSED):
         raise ValueError(f"{where}: want one line `# growth: {GROWTH_OPEN}` or "
                          f"`# growth: {GROWTH_CLOSED}`")
+    return growth[0]
+
+
+def table_rows(text: str) -> list[tuple[int, list[str]]]:
+    """The rows of a tab-separated table (line number, cells), header first; `#` lines left out."""
+    return [(number, line.split("\t")) for number, line in enumerate(text.splitlines(), start=1)
+            if line.strip() and not line.startswith("#")]
+
+
+def parse_listed(text: str, where: str) -> tuple[str, dict[tuple[str, str], Row]]:
+    """The growth line (`open-until-C5` or `closed`) and the rows of a list: (file, kind) ->
+    row."""
+    growth = growth_of(text, where)
+    rows = table_rows(text)
     if not rows or tuple(rows[0][1]) != LIST_HEADER:
         raise ValueError(f"{where}: the first row must be the header `{'<TAB>'.join(LIST_HEADER)}`")
     listed: dict[tuple[str, str], Row] = {}
@@ -868,17 +1208,27 @@ def parse_listed(text: str, where: str) -> tuple[str, dict[tuple[str, str], Row]
                 f"{where}:{number}: want `file<TAB>kind<TAB>count<TAB>case` with kind one of "
                 f"{', '.join(KIND_NAMES)}, a count of 1 or more and a case: `{NO_CASE}`, or the "
                 f"frozen fixture row and the pull request or branch, `<row> #<number>` or "
-                f"`<row> <branch>` (several joined by `{CASE_SEPARATOR}`)"
+                f"`<row> <branch>` (a branch has a `/`; several joined by `{CASE_SEPARATOR}`)"
             )
         key = (cells[0], cells[1])
         if key in listed:
             raise ValueError(f"{where}:{number}: {cells[0]} {cells[1]} is listed twice")
         listed[key] = Row(int(cells[2]), cells[3])
-    return growth[0], listed
+    return growth, listed
 
 
 def case_ok(case: str) -> bool:
     return case == NO_CASE or all(CASE_RE.fullmatch(c) for c in case.split(CASE_SEPARATOR))
+
+
+def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]:
+    """The rows of a table at the base, read by the names of its header's columns (`names` must
+    be among them), so that a pull request that changes a table's format still reads its base."""
+    rows = table_rows(text)
+    header = rows[0][1] if rows else []
+    if not set(names) <= set(header):
+        raise ValueError(f"{where}: no header with the columns {', '.join(names)}")
+    return [dict(zip(header, cells)) for _, cells in rows[1:]]
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -886,17 +1236,49 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
                           encoding="utf-8", check=False)
 
 
-def base_listed(root: Path, base: str) -> tuple[str, dict[tuple[str, str], Row]] | None:
-    """The growth line and the rows of the list at the commit `base` (None: the list is not in
-    that commit, as in the pull request that adds it)."""
+def shown_at(root: Path, base: str, path: str) -> str | None:
+    """The text of `path` at the commit `base` (None: not in that commit)."""
+    shown = git(root, "show", f"{base}:{path}")
+    if shown.returncode != 0:
+        if git(root, "cat-file", "-e", f"{base}:{path}").returncode != 0:
+            return None
+        raise ValueError(f"base {base}: {path} could not be read: {shown.stderr.strip()}")
+    return shown.stdout
+
+
+@dataclass(frozen=True)
+class Base:
+    """The list and the owners' table at the pull request's base."""
+    growth: str
+    listed: dict[tuple[str, str], Row]
+    owner_rows: frozenset[tuple[str, str]] | None  # (entry, name); None: no table there
+
+
+def read_base(root: Path, base: str) -> Base | None:
+    """The list and the owners' table at the commit `base` (None: the list is not in that
+    commit, as in the pull request that adds it). Read by their columns' names; a row of the
+    list whose count is not a number is left out (0 there)."""
     if git(root, "cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
         raise ValueError(f"base {base}: no such commit in {root} (fetch it first)")
-    shown = git(root, "show", f"{base}:{LIST_PATH}")
-    if shown.returncode != 0:
-        if git(root, "cat-file", "-e", f"{base}:{LIST_PATH}").returncode != 0:
-            return None
-        raise ValueError(f"base {base}: {LIST_PATH} could not be read: {shown.stderr.strip()}")
-    return parse_listed(shown.stdout, f"{base}:{LIST_PATH}")
+    text = shown_at(root, base, LIST_PATH)
+    if text is None:
+        return None
+    where = f"{base}:{LIST_PATH}"
+    listed = {(row["file"], row["kind"]): Row(int(row["count"]), row.get("case") or NO_CASE)
+              for row in columns(text, where, ("file", "kind", "count"))
+              if row["count"].isdigit()}
+    owners = shown_at(root, base, OWNERS_PATH)
+    owner_rows = None if owners is None else frozenset(
+        (row["entry"], row["name"])
+        for row in columns(owners, f"{base}:{OWNERS_PATH}", ("entry", "name")))
+    return Base(growth_of(text, where), listed, owner_rows)
+
+
+def totals(listed: dict[tuple[str, str], Row]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for (_, kind), row in listed.items():
+        out[kind] = out.get(kind, 0) + row.count
+    return out
 
 
 def evaluate(
@@ -904,19 +1286,44 @@ def evaluate(
     base: dict[tuple[str, str], Row] | None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
     """(unexpected, raised, stale): the (file, kind) counted above its row (or not listed); the
-    rows above their count at the base that the growth line does not allow (without a case of
-    their own while open, any when closed); the rows counted below."""
+    rows above their count at the base, in a kind whose total rose above the base's (a site
+    that only moved to another file keeps the total), that the growth line does not allow
+    (without a case of their own while open, any when closed); the rows counted below."""
     unexpected = sorted(key for key, lines in found.items()
                         if len(lines) > (listed[key].count if key in listed else 0))
     raised = []
-    for key, row in sorted(listed.items()):
-        before = base.get(key) if base is not None else None
-        if base is None or row.count <= (before.count if before else 0):
-            continue
-        if growth == GROWTH_CLOSED or row.case == NO_CASE or (before and row.case == before.case):
-            raised.append(key)
+    if base is not None:
+        now, before_all = totals(listed), totals(base)
+        for key, row in sorted(listed.items()):
+            before = base.get(key)
+            if row.count <= (before.count if before else 0) or now[key[1]] <= before_all.get(
+                    key[1], 0):
+                continue
+            if growth == GROWTH_CLOSED or row.case == NO_CASE or (before and row.case == before.case):
+                raised.append(key)
     stale = sorted(key for key, row in listed.items() if len(found.get(key, ())) < row.count)
     return unexpected, raised, stale
+
+
+def narrowed(rows: Sequence[OwnerRow], at_base: frozenset[tuple[str, str]], growth: str
+             ) -> list[tuple[str, str, str]]:
+    """The rows of the owners' table that take sites out of the count against its rows at the
+    base, as (`added` or `removed`, entry, name): an added `not-a-site` row, an added `typed` row
+    (not when it replaces the base's `not-a-site` row of the name), each without a case of its
+    own while open, any when closed; and a removed `owner` or `site` row (a row that matches
+    nothing may stay)."""
+    now = {(row.entry, row.name) for row in rows}
+    found = []
+    for row in rows:
+        if (row.entry, row.name) in at_base or not (
+                row.entry == NOT_A_SITE
+                or row.entry == TYPED and (NOT_A_SITE, row.name) not in at_base):
+            continue
+        if growth == GROWTH_CLOSED or row.case == NO_CASE:
+            found.append(("added", row.entry, row.name))
+    found += [("removed", entry, name) for entry, name in sorted(at_base)
+              if entry in (OWNER, SITE) and (entry, name) not in now]
+    return found
 
 
 def sites(n: int) -> str:
@@ -930,12 +1337,21 @@ def print_list(found: dict[tuple[str, str], list[int]]) -> None:
 
 
 def print_names(derived: Derived) -> None:
-    """Each counted name of the owners: where it is defined and where it can be called from."""
-    print("\t".join(("name", "defined", "callable")))
-    for name, defs in sorted(derived.methods.items()):
-        where = " ".join(f"{d.owner}@{CRATE}/{SRC}/{d.file}:{d.line}" for d in defs)
-        regions = sorted({d.region or "*" for d in defs})
-        print(f"{name}\t{where}\t{','.join(regions)}")
+    """Each counted name of the owners (where it is defined, where it can be called from, on
+    which receivers), then each receiver that holds an owner (for the `typed` names)."""
+    print("\t".join(("name", "defined", "callable", "receivers")))
+    for typed, table in ((False, derived.methods), (True, derived.typed)):
+        for name, defs in sorted(table.items()):
+            where = " ".join(f"{d.owner}@{CRATE}/{SRC}/{d.file}:{d.line}" for d in defs)
+            regions = sorted({d.region or "*" for d in defs})
+            print(f"{name}\t{where}\t{','.join(regions)}\t{TYPED if typed else '*'}")
+    print("\t".join(("receiver", "holds", "declared", "callable")))
+    held = [(name, "*", owners) for name, owners in derived.receivers.items()]
+    held += [(name, f"{CRATE}/{SRC}/{rel}", owners) for rel, table in derived.local.items()
+             for name, owners in table.items()]
+    for name, where, owners in sorted(held):
+        for owner, declared in sorted(owners.items()):
+            print(f"{name}\t{owner}\t{declared}\t{where}")
 
 
 CLOSED_FIX = ("growth is closed: remove the new site (decide it at a listed site or in "
@@ -948,12 +1364,14 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--sites", type=Path, help=f"default: <root>/{LIST_PATH}")
     parser.add_argument("--owners", type=Path, help=f"default: <root>/{OWNERS_PATH}")
     parser.add_argument("--base", default="",
-                        help="the commit whose list the rows are compared with (a pull request's "
-                             "base); empty: compare the tree with the list only")
+                        help="the commit whose list and owners' table the pull request's are "
+                             "compared with (a pull request's base); empty: compare the tree "
+                             "with the list only")
     parser.add_argument("--list", action="store_true",
                         help="print every counted file and kind with its count and lines")
     parser.add_argument("--names", action="store_true",
-                        help="print the counted names of the owners and where they are defined")
+                        help="print the counted names of the owners and where they are defined, "
+                             "and the receivers that hold an owner")
     return parser.parse_args(argv)
 
 
@@ -961,44 +1379,62 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
     list_path = args.sites or root / LIST_PATH
+    owners_path = args.owners or root / OWNERS_PATH
     try:
-        data = load_owners(args.owners or root / OWNERS_PATH)
+        data, owner_rows = parse_owners(owners_path.read_text(encoding="utf-8"), str(owners_path))
         found, derived = find_sites(root, data)
         if args.list or args.names:
             (print_list(found) if args.list else print_names(derived))
             return 0
         growth, listed = parse_listed(list_path.read_text(encoding="utf-8"), str(list_path))
-        at_base = base_listed(root, args.base) if args.base else None
-        base = at_base[1] if at_base else None
-        if at_base and at_base[0] == GROWTH_CLOSED:
+        at_base = read_base(root, args.base) if args.base else None
+        if at_base and at_base.growth == GROWTH_CLOSED:
             growth = GROWTH_CLOSED  # a pull request cannot reopen growth for itself
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         print(f"scope-site ratchet error: {error}", file=sys.stderr)
         return 2
+    base = at_base.listed if at_base else None
     unexpected, raised, stale = evaluate(found, listed, growth, base)
-    name = list_path.name
+    changed = (narrowed(owner_rows, at_base.owner_rows, growth)
+               if at_base and at_base.owner_rows is not None else [])
+    name, owners_name = list_path.name, owners_path.name
     for key in unexpected:
         lines = found[key]
         row = listed.get(key)
         if growth == GROWTH_OPEN:
             how = (f"decide it at a listed site or in LOSAT/src/scope/, or, while growth is open, "
                    f"raise its row in {name} to `{key[0]} {key[1]} {len(lines)} <row> #<number>` "
-                   f"(tab-separated) naming the frozen fixture row and the pull request")
+                   f"(tab-separated) naming the frozen fixture row and the pull request; if a "
+                   f"call is another type's method of an owner's name, a `{NOT_A_SITE} "
+                   f"receiver.name <reason> #<number>` row in {owners_name} takes it out")
         else:
-            how = CLOSED_FIX
+            how = (f"{CLOSED_FIX} (also when a call is another type's method of an owner's name: "
+                   f"a `{NOT_A_SITE}` row in {owners_name})")
         print(f"UNEXPECTED\t{key[0]}\t{key[1]}\t{sites(len(lines))}, "
               f"{row.count if row else 0} listed\tlines {','.join(map(str, lines))}\tnew site "
               f"that decides which holder a Seq-id resolves to or whether a query takes a "
               f"subject: {how}")
+    now, before_all = totals(listed), totals(base or {})
     for key in raised:
         row = listed[key]
         before = base.get(key) if base else None
-        at_base = before.count if before else 0
         why = (f"name its case in the row's `case` cell (`<row> #<number>`, the frozen fixture "
                f"row and the pull request; not the base's case)" if growth == GROWTH_OPEN
                else CLOSED_FIX)
-        print(f"UNEXPECTED\t{key[0]}\t{key[1]}\trow {row.count} above its {at_base} at the base "
-              f"{args.base}\t-\t{why}")
+        print(f"UNEXPECTED\t{key[0]}\t{key[1]}\trow {row.count} above its "
+              f"{before.count if before else 0} at the base {args.base} ({key[1]}: "
+              f"{now[key[1]]} listed, {before_all.get(key[1], 0)} at the base)\t-\t{why}")
+    for change, entry, entry_name in changed:
+        if change == "removed":
+            what, why = f"removed, a row at the base {args.base} (the sites it counts would go " \
+                "uncounted)", "keep the row (a row that matches nothing may stay), or ask line DBID"
+        else:
+            what = f"added, not at the base {args.base} (it takes sites out of the count)"
+            why = ("name the pull request or branch that adds it in its `case` cell (`#<number>` "
+                   "or `<branch>`)" if growth == GROWTH_OPEN else
+                   "growth is closed: remove the row (and the site it would take out), or ask "
+                   "line DBID")
+        print(f"UNEXPECTED\t{OWNERS_PATH}\t{entry}\t{entry_name}: {what}\t-\t{why}")
     for key in stale:
         lines = found.get(key, [])
         row = listed[key]
@@ -1006,14 +1442,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         fix = "remove the row" if not lines else f"lower the row's count to {len(lines)}"
         print(f"STALE\t{key[0]}\t{key[1]}\t{sites(len(lines))}, {row.count} listed\t{where}\t"
               f"{fix} in {name} (fewer sites are welcome; if the site only moved behind a name "
-              f"that no owner defines, list that type in {Path(OWNERS_PATH).name} instead)")
+              f"that no owner defines, list that type in {owners_name} instead)")
     print(f"scope-site ratchet\tgrowth={growth}\tbase={args.base or '-'}"
           f"{'' if not args.base or base is not None else ' (no list there)'}\t"
           f"sites={sum(map(len, found.values()))}\t"
           f"listed={sum(row.count for row in listed.values())}\trows={len(listed)}\t"
-          f"names={len(derived.methods)}\tunexpected={len(unexpected) + len(raised)}\t"
-          f"stale={len(stale)}")
-    return 0 if not unexpected and not raised and not stale else 1
+          f"names={len(derived.methods) + len(derived.typed)}\t"
+          f"unexpected={len(unexpected) + len(raised) + len(changed)}\tstale={len(stale)}")
+    return 0 if not unexpected and not raised and not changed and not stale else 1
 
 
 if __name__ == "__main__":

@@ -6,11 +6,15 @@
   `hidden_by_query`, the database-load walks of `ScopeWalk`, `HitLoads` and `RunLoads`, the
   `ScopeIndex` key indexes, a `QueryScope` or `QueryIndex` built outside its owners). The counted
   method names are read from the owners' `impl` and `trait` blocks, so a decision moved behind a
-  new method name is counted at its callers and a rename moves a count instead of losing it;
-  reviewed calls that are not such sites (a getter, another type's method of the same name) are
-  rows of that file with their reasons. It fails when a file has more sites of a kind than
+  new method name is counted at its callers and a rename moves a count instead of losing it; an
+  owner's method whose name std uses everywhere (`any`, `of`, `load`) counts on the receivers that
+  the code declares with an owner's type (a field, a parameter, a `let`, a method that returns
+  one); reviewed calls that are not such sites (a getter, another type's method of the same name)
+  are rows of that file with their reasons. It fails when a file has more sites of a kind than
   `LOSAT/tests/scope_sites.tsv` lists and when it has fewer (lower the row), so the count falls as
-  these sites move into one scope (line DBID). A pull request's list is compared with the list at
-  its base commit, so a pull request cannot raise its own reference: until v0.2.0's cut C5 a raised
-  or new row names its case (the fixture row and the pull request); the list's
-  `# growth: closed` line, set by line DBID after C5, ends that.
+  these sites move into one scope (line DBID). The list and the owners' rows of a pull request into
+  `dev` are compared with those at its base commit, so a pull request cannot raise its own
+  reference: until v0.2.0's cut C5 a raised or new row, and an owners' row that takes sites out of
+  the count, names its case (the fixture row and the pull request); the list's
+  `# growth: closed` line, set by line DBID after C5, ends that (a site that moves to another file
+  keeps its kind's total and passes).

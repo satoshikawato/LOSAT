@@ -28,7 +28,7 @@ HAS_KEY = "fn f(scope: &Scope, keys: &[u64]) -> bool {\n    scope.has_key(keys)\
 # The owner of `has_key` in the ratchet's trees (`owner.rs`, under LOSAT/src).
 OWNER_RS = ("pub(crate) struct Scope;\nimpl Scope {\n"
             "    pub(crate) fn has_key(&self, k: &[u64]) -> bool { !k.is_empty() }\n}\n")
-OWNERS_TSV = "entry\tname\treason\nowner\tScope\tthe test's owner\n"
+OWNERS_TSV = "entry\tname\treason\tcase\nowner\tScope\tthe test's owner\t-\n"
 OPEN, CLOSED = "open-until-C5", "closed"
 
 # The owners of the kind tests, in `owners.rs` (a module of the crate root) and `x/inner.rs`.
@@ -62,13 +62,22 @@ OWNERS_FILES = {
         "}\n"
         "impl FoundShown {\n    pub(crate) fn conflicted(&self) -> bool { true }\n}\n"
     ),
+    # The receivers that hold an owner, for its `typed` name `load`: a field, a method and a free
+    # function that return one (callable anywhere); not an associated function without `self`.
+    "holders.rs": (
+        "pub(crate) struct Report<'a> {\n    pub(crate) seen: Option<&'a QueryScope>,\n"
+        "    pub(crate) other: Vec<QueryScope>,\n}\n"
+        "impl Report<'_> {\n    pub(crate) fn scope(&self) -> &QueryScope { self.seen.unwrap() }\n"
+        "    pub(crate) fn fresh() -> QueryScope { QueryScope }\n}\n"
+        "pub(crate) fn scope_of(r: &Report) -> &QueryScope { r.scope() }\n"
+    ),
 }
 DATA = ratchet.OwnerData(
     owners=frozenset({"QueryScope", "FindsQueries", "FoundShown"}),
-    not_names=frozenset({"len", "load"}),
+    not_names=frozenset({"len"}),
     not_calls=frozenset({("taxdb", "found")}),
     not_blocks=frozenset({("x/inner.rs", "FoundShown")}),
-    sites=frozenset({("loads", "load")}),
+    typed=frozenset({"load"}),
 )
 
 
@@ -104,17 +113,22 @@ def run(root: Path, rows: list[str] | None = None, *options: str,
     return code, out.getvalue()
 
 
-def derived(data: "ratchet.OwnerData" = DATA) -> "ratchet.Derived":
+def derived(data: "ratchet.OwnerData" = DATA,
+            more: dict[str, str] | None = None) -> "ratchet.Derived":
+    """What `derive` finds in OWNERS_FILES and `more` (file under LOSAT/src -> text)."""
+    files = {**OWNERS_FILES, **(more or {})}
     return ratchet.derive({rel: ratchet.program_edges.SourceFile(rel, text)
-                           for rel, text in OWNERS_FILES.items()}, data)
+                           for rel, text in files.items()}, data)
 
 
 def count(kind: str, code: str, rel: str = "a.rs", data: "ratchet.OwnerData" = DATA) -> int:
     """The sites of `kind` in `code`, a file `rel` under LOSAT/src of a crate with the owners
-    of OWNERS_FILES."""
+    of OWNERS_FILES (the receivers that `code` declares included; a file of OWNERS_FILES keeps
+    its blocks)."""
     masked = ratchet.program_edges.mask(code)
     (found,) = [k for k in ratchet.KINDS if k.name == kind]
-    return len(set(found.sites(masked, ratchet.Context(rel, data, derived(data)))))
+    more = {} if rel in OWNERS_FILES else {rel: code}
+    return len(set(found.sites(masked, ratchet.Context(rel, data, derived(data, more)))))
 
 
 def git(root: Path, *args: str) -> str:
@@ -166,9 +180,12 @@ class KindTests(unittest.TestCase):
     def test_names_are_derived_from_the_owners_impls_and_traits(self) -> None:
         names = derived()
         self.assertEqual(sorted(names.methods), [
-            "display_found", "finds", "finds_in", "found", "has_key", "hides", "load", "own",
-            "spells", "surely_finds",
+            "display_found", "finds", "finds_in", "found", "has_key", "hides", "own", "spells",
+            "surely_finds",
         ])
+        # A `typed` name is kept apart: it counts only on the receivers that hold its owner.
+        self.assertEqual([(m.owner, m.region) for m in names.typed["load"]],
+                         [("QueryScope", None)])
         (hides,) = names.methods["hides"]
         self.assertEqual((hides.owner, hides.file, hides.line, hides.region),
                          ("QueryScope", "x/inner.rs", 2, "x"))
@@ -203,10 +220,8 @@ class KindTests(unittest.TestCase):
 
     def test_not_a_site_rows_take_out_names_receivers_and_types(self) -> None:
         self.assertCounts("lookup", [
-            # A `not-a-site` name; a `site` row keeps an owner's call of it by its receiver.
+            # A `not-a-site` name.
             ("q.len()", 0),
-            ("cache.load(x)", 0),
-            ("loads.load(x)", 1),
             # A `not-a-site` receiver and name: another type's method of an owner's name.
             ("taxdb.found(db)", 0),
             ("taxdb.has_key(k)", 1),
@@ -214,33 +229,90 @@ class KindTests(unittest.TestCase):
             ("shown.conflicted()", 0),
         ])
         without = ratchet.OwnerData(DATA.owners, DATA.not_names, DATA.not_calls, frozenset(),
-                                    DATA.sites)
+                                    DATA.sites, DATA.typed)
         self.assertEqual(count("lookup", "shown.conflicted()", data=without), 1)
 
     def test_the_owners_list_is_read_and_checked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "scope_owners.tsv"
             path.write_text(
-                "# comment\nentry\tname\treason\nowner\tQueryScope\tr\nnot-a-site\tlen\tr\n"
-                "not-a-site\ttaxdb.found\tr\nnot-a-site\tx/inner.rs:FoundShown\tr\n"
-                "not-a-site\tload\tr\nsite\tloads.load\tr\nnot-a-site\trows().found\tr\n",
+                "# comment\nentry\tname\treason\tcase\nowner\tQueryScope\tr\t-\n"
+                "not-a-site\tlen\tr\t#1830\nnot-a-site\ttaxdb.found\tr\tfeature/rg-x7\n"
+                "not-a-site\tx/inner.rs:FoundShown\tr\t-\ntyped\tload\tr\t-\n"
+                "site\tloads.load\tr\t-\nnot-a-site\trows().found\tr\t-\n",
                 encoding="utf-8")
             data = ratchet.load_owners(path)
             self.assertEqual(data.owners, {"QueryScope"})
-            self.assertEqual(data.not_names, {"len", "load"})
+            self.assertEqual(data.not_names, {"len"})
+            self.assertEqual(data.typed, {"load"})
             self.assertEqual(data.not_calls, {("taxdb", "found"), ("rows()", "found")})
             self.assertEqual(data.not_blocks, {("x/inner.rs", "FoundShown")})
             self.assertEqual(data.sites, {("loads", "load")})
-            for bad in ("owner\tQueryScope\n", "owner\tQueryScope\t \n", "owner\ta.b\tr\n",
-                        "site\tlen\tr\n", "remove\tlen\tr\n",
-                        # A `site` row of a name that no `not-a-site` row names.
-                        "site\tq.found\tr\n"):
-                path.write_text("entry\tname\treason\n" + bad, encoding="utf-8")
+            _, rows = ratchet.parse_owners(path.read_text(encoding="utf-8"), str(path))
+            self.assertEqual([(r.entry, r.name, r.case) for r in rows[1:3]],
+                             [("not-a-site", "len", "#1830"),
+                              ("not-a-site", "taxdb.found", "feature/rg-x7")])
+            for bad in ("owner\tQueryScope\t-\n", "owner\tQueryScope\t \t-\n",
+                        "owner\tQueryScope\tr\n", "owner\ta.b\tr\t-\n", "site\tlen\tr\t-\n",
+                        "remove\tlen\tr\t-\n", "typed\tq.load\tr\t-\n",
+                        # A case that is not a pull request or a branch.
+                        "owner\tQueryScope\tr\tfix\n", "owner\tQueryScope\tr\t#18a\n",
+                        # A `site` row of a name that no `typed` row names.
+                        "site\tq.found\tr\t-\n",
+                        # A name both `typed` and `not-a-site`; a row twice.
+                        "typed\tload\tr\t-\nnot-a-site\tload\tr\t-\n",
+                        "owner\tQueryScope\tr\t-\nowner\tQueryScope\tr\t#1\n"):
+                path.write_text("entry\tname\treason\tcase\n" + bad, encoding="utf-8")
                 with self.assertRaises(ValueError, msg=bad):
                     ratchet.load_owners(path)
-            path.write_text("owner\tQueryScope\tr\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                ratchet.load_owners(path)
+            for header in ("owner\tQueryScope\tr\t-\n", "entry\tname\treason\n"):
+                path.write_text(header + "owner\tQueryScope\tr\t-\n", encoding="utf-8")
+                with self.assertRaises(ValueError, msg=header):
+                    ratchet.load_owners(path)
+
+    def test_a_typed_name_counts_on_the_receivers_that_hold_its_owner(self) -> None:
+        # Review 3's B1: `report.database_seen.any()`, `titles.seen().any()`,
+        # `queries.held(..)`: an owner's method of a std name counts on its owner's receivers.
+        self.assertCounts("lookup", [
+            # A field and a method or free function that return an owner (anywhere).
+            ("if report.seen.load() > 0 {}", 1),
+            ("let n = titles.scope().load();", 1),
+            ("scope_of(&r).load()", 1),
+            # A parameter and a `let` of the same file.
+            ("fn f(q: &QueryScope) -> u32 { q.load() }", 1),
+            ("fn f(q: Option<Box<QueryScope>>) -> u32 { q.load() }", 1),
+            # An owner that does not define the name.
+            ("fn f(q: &mut dyn FindsQueries, p: impl FindsQueries) { q.load(); p.load(); }", 0),
+            ("fn f() -> u32 { let q = QueryScope::of_shown(&x); q.load() }", 1),
+            ("fn f() -> u32 { let q = owners::QueryScope { }; q.load() }", 1),
+            ("fn f() -> u32 { let q: &QueryScope = &x; q.load() }", 1),
+            # Other receivers: another type, a slice or a `Vec` of owners, a function without
+            # `self` (called by its path: `T::fresh()` is any type's), a call through a path.
+            ("cache.load(x)", 0),
+            ("fn f(q: &[QueryScope]) { q.load() }", 0),
+            ("report.other.load()", 0),
+            ("Report::fresh().load()", 0),
+            ("QueryScope::load(&q)", 0),
+        ])
+        # A parameter of another file is not this file's receiver.
+        self.assertEqual(count("lookup", "fn g(o: &Other) -> u32 { q.load() }", "b.rs"), 0)
+        names = derived(more={"a.rs": "fn f(q: &QueryScope) {}\n"})
+        self.assertEqual(names.owners_of("a.rs", "q"), {"QueryScope"})
+        self.assertEqual(names.owners_of("b.rs", "q"), set())
+        self.assertEqual(names.owners_of("b.rs", "seen"), {"QueryScope"})
+        self.assertEqual(names.owners_of("b.rs", "scope()"), {"QueryScope"})
+        self.assertEqual(names.owners_of("b.rs", "scope_of()"), {"QueryScope"})
+        self.assertEqual(names.owners_of("b.rs", "fresh()"), set())
+        self.assertEqual(names.owners_of("b.rs", "other"), set())
+        # A `not-a-site` receiver and name; a `site` row counts a receiver that is not derived.
+        rows = ratchet.OwnerData(DATA.owners, DATA.not_names,
+                                 DATA.not_calls | {("seen", "load")}, DATA.not_blocks,
+                                 frozenset({("cache", "load")}), DATA.typed)
+        self.assertEqual(count("lookup", "report.seen.load()", data=rows), 0)
+        self.assertEqual(count("lookup", "cache.load(x)", data=rows), 1)
+        # Inside an owner's block the call is the owner's own code.
+        self.assertEqual(count("lookup", "impl QueryScope {\n    fn g(&self, q: &QueryScope) -> u32 "
+                                         "{ q.load() }\n}\n"), 0)
 
     def test_subject_keys_counts_uses_paths_and_literals(self) -> None:
         self.assertCounts("subject_keys", [
@@ -363,6 +435,45 @@ class KindTests(unittest.TestCase):
         )
         self.assertEqual(count("lookup", code), 1)
 
+    def test_the_receiver_is_read_in_the_unmasked_text_or_left_open(self) -> None:
+        # `read_sources` masks a file that names no owner when it may call a `typed` name on a
+        # receiver that holds one; it reads the receiver before masking, as `receiver` reads it
+        # after, and gives up (None: the file is masked) where a comment or a literal is in the
+        # way.
+        cases = [
+            ("report.seen.load()", "seen"),
+            ("titles.scope().load()", "scope()"),
+            ("scope_of(&r, (1, [2]))?.load()", "scope_of()"),
+            ("x = (1 + 2).load()", ""),
+            ("cache\n    .load()", "cache"),
+            ('scope_of("a)").load()', None),
+            ("scope_of('(').load()", None),
+            ("seen /* why */ .load()", None),
+            ("seen // why\n    .load()", None),
+            ("seen(/* ) */).load()", None),
+        ]
+        for code, want in cases:
+            dot = code.rindex(".load")
+            self.assertEqual(ratchet.raw_receiver(code, dot), want, code)
+            if want is not None:
+                masked = ratchet.program_edges.mask(code)
+                self.assertEqual(ratchet.receiver(masked, dot), want, code)
+        held = frozenset({"seen", "scope()"})
+        for code, want in [
+            ("r.seen.load()", True),
+            ("r.seen\n    // a comment\n    .load()", True),
+            ("r.seen. /* a comment */ load::<u8>()", True),
+            ("r.other.load()", False),
+            ("r.seen.loaded()", False),
+            ("r.seen.load", False),
+            ('call("x").load()', True),  # the receiver cannot be read
+            # In a `//` comment: its line starts with one and no mark follows.
+            ("fn f() {}\n    // r.seen.load()", False),
+            # A block comment that ends on the line: the call after it is code.
+            ("/* a\n // b */ r.seen.load()", True),
+        ]:
+            self.assertEqual(ratchet.raw_typed_call(code, ("load",), held), want, code)
+
 
 class RatchetTests(unittest.TestCase):
     def test_listed_counts_pass(self) -> None:
@@ -381,8 +492,26 @@ class RatchetTests(unittest.TestCase):
             tree(root, {"lib.rs": "mod a;\n", "a.rs": HAS_KEY})
             code, out = run(root, None, "--names")
             self.assertEqual(code, 0, out)
-            self.assertEqual(out.splitlines(), ["name\tdefined\tcallable",
-                                                "has_key\tScope@LOSAT/src/owner.rs:3\t*"])
+            self.assertEqual(out.splitlines(), [
+                "name\tdefined\tcallable\treceivers",
+                "has_key\tScope@LOSAT/src/owner.rs:3\t*\t*",
+                "receiver\tholds\tdeclared\tcallable",
+                "scope\tScope\tLOSAT/src/a.rs:1\tLOSAT/src/a.rs",
+            ])
+            # A `typed` name: counted on the receivers only; a field's receiver anywhere.
+            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV + "typed\tload\tr\t-\n")
+            write(root, "LOSAT/src/owner.rs", OWNER_RS + "impl Scope {\n    pub fn load(&self) {}\n}\n"
+                  "pub struct Run {\n    pub seen: Scope,\n}\n")
+            code, out = run(root, None, "--names")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out.splitlines(), [
+                "name\tdefined\tcallable\treceivers",
+                "has_key\tScope@LOSAT/src/owner.rs:3\t*\t*",
+                "load\tScope@LOSAT/src/owner.rs:6\t*\ttyped",
+                "receiver\tholds\tdeclared\tcallable",
+                "scope\tScope\tLOSAT/src/a.rs:1\tLOSAT/src/a.rs",
+                "seen\tScope\tLOSAT/src/owner.rs:9\t*",
+            ])
 
     def test_a_new_file_or_a_higher_count_is_unexpected_and_names_the_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,8 +558,11 @@ class RatchetTests(unittest.TestCase):
                          "db.a #1; db.b feature/x"):
                 code, out = run(root, [f"LOSAT/src/a.rs\tlookup\t1\t{case}"])
                 self.assertEqual(code, 0, case + out)
+            # Review 3's N1: the second word is a pull request (`#<n>`) or a branch (with a `/`),
+            # not any word.
             for case in ("", "db.hr2.x7.n", "#1830", "db.x #18a", "db.a #1;db.b #2", "db.a #1; ",
-                         "db.a  #1", "- #1"):
+                         "db.a  #1", "- #1", "a b", "fix it", "dummy main", "new site",
+                         "db.a #1 x", "db#1 #2", "db.a feature/"):
                 code, out = run(root, [f"LOSAT/src/a.rs\tlookup\t1\t{case}"])
                 self.assertEqual(code, 2, case)
                 self.assertIn("scope-site ratchet error", out)
@@ -471,9 +603,9 @@ class BaseTests(unittest.TestCase):
         code, out = run(self.root, rows, "--base", self.base)
         self.assertEqual(code, 1)
         self.assertIn(f"UNEXPECTED\tLOSAT/src/a.rs\tlookup\trow 2 above its 1 at the base "
-                      f"{self.base}\t-\tname its case", out)
+                      f"{self.base} (lookup: 3 listed, 1 at the base)\t-\tname its case", out)
         self.assertIn(f"UNEXPECTED\tLOSAT/src/b.rs\tlookup\trow 1 above its 0 at the base "
-                      f"{self.base}\t", out)
+                      f"{self.base} (lookup: 3 listed, 1 at the base)\t", out)
         self.assertIn("unexpected=2\tstale=0", out)
 
     def test_once_closed_any_rise_is_unexpected(self) -> None:
@@ -482,7 +614,8 @@ class BaseTests(unittest.TestCase):
         code, out = run(self.root, rows, "--base", self.base, growth=CLOSED)
         self.assertEqual(code, 1)
         self.assertIn(f"UNEXPECTED\tLOSAT/src/a.rs\tlookup\trow 2 above its 1 at the base "
-                      f"{self.base}\t-\tgrowth is closed: remove the new site", out)
+                      f"{self.base} (lookup: 3 listed, 1 at the base)\t-\tgrowth is closed: "
+                      f"remove the new site", out)
         self.assertIn("or ask line DBID", out)
         self.assertNotIn("lower", out)
         self.assertIn("unexpected=2\tstale=0", out)
@@ -536,6 +669,99 @@ class BaseTests(unittest.TestCase):
         self.assertIn(f"{bad}:LOSAT/tests/scope_sites.tsv", out)
 
 
+    def test_a_site_that_moves_to_another_file_keeps_its_kinds_total(self) -> None:
+        # Review 3's S3 (probe P2): the site of a.rs moves to b.rs; its row there needs no case.
+        write(self.root, "LOSAT/src/a.rs", "fn f() {}\n")
+        write(self.root, "LOSAT/src/b.rs", HAS_KEY)
+        for growth in (OPEN, CLOSED):
+            code, out = run(self.root, ["LOSAT/src/b.rs\tlookup\t1\t-"], "--base", self.base,
+                            growth=growth)
+            self.assertEqual(code, 0, out)
+        # A site that does not move raises the total: a case while open, refused when closed.
+        write(self.root, "LOSAT/src/a.rs", HAS_KEY)
+        rows = ["LOSAT/src/a.rs\tlookup\t1\tdb.old #1", "LOSAT/src/b.rs\tlookup\t1\t-"]
+        for growth in (OPEN, CLOSED):
+            code, out = run(self.root, rows, "--base", self.base, growth=growth)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"UNEXPECTED\tLOSAT/src/b.rs\tlookup\trow 1 above its 0 at the base "
+                          f"{self.base} (lookup: 2 listed, 1 at the base)\t", out)
+        rows[1] = "LOSAT/src/b.rs\tlookup\t1\tdb.new #1840"
+        self.assertEqual(run(self.root, rows, "--base", self.base)[0], 0)
+        # The base open, the pull request's own list closed (probe P3): checked as closed.
+        code, out = run(self.root, rows, "--base", self.base, growth=CLOSED)
+        self.assertEqual(code, 1, out)
+        self.assertIn("growth is closed", out)
+
+    def test_an_owners_row_that_takes_sites_out_is_compared_with_the_base(self) -> None:
+        # Review 3's S1 (probes P6b, P6c): a new method `takes` of the owner, called in b.rs and
+        # taken out by a new row instead of counted (a `typed` row takes out the calls on the
+        # receivers that are not derived, such as a function's result).
+        owners = Path(self.root, "LOSAT/tests/scope_owners.tsv")
+        write(self.root, "LOSAT/src/a.rs", HAS_KEY)
+        write(self.root, "LOSAT/src/b.rs", "fn g() -> bool { found().takes() }\n")
+        write(self.root, "LOSAT/src/owner.rs",
+              OWNER_RS + "impl Scope {\n    pub fn takes(&self) -> bool { true }\n}\n")
+        rows = ["LOSAT/src/a.rs\tlookup\t1\tdb.old #1"]
+        for entry, name in (("not-a-site", "takes"), ("not-a-site", "found().takes"),
+                            ("typed", "takes")):
+            for growth, case, rc in ((OPEN, "-", 1), (OPEN, "#1840", 0), (CLOSED, "#1840", 1)):
+                owners.write_text(OWNERS_TSV + f"{entry}\t{name}\tr\t{case}\n", encoding="utf-8")
+                code, out = run(self.root, rows, "--base", self.base, growth=growth)
+                self.assertEqual(code, rc, (entry, name, growth, case, out))
+                if rc:
+                    self.assertIn(f"UNEXPECTED\tLOSAT/tests/scope_owners.tsv\t{entry}\t{name}: "
+                                  f"added, not at the base {self.base} (it takes sites out of "
+                                  f"the count)\t-\t", out)
+                    self.assertIn("unexpected=1\tstale=0", out)
+        # Without the row the call counts: a new site in b.rs.
+        owners.write_text(OWNERS_TSV, encoding="utf-8")
+        code, out = run(self.root, rows, "--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("UNEXPECTED\tLOSAT/src/b.rs\tlookup\t1 site, 0 listed\t", out)
+        # A removed `owner` row, whatever the case and the growth line.
+        owners.write_text("entry\tname\treason\tcase\n", encoding="utf-8")
+        code, out = run(self.root, [], "--base", self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"UNEXPECTED\tLOSAT/tests/scope_owners.tsv\towner\tScope: removed, a row at "
+                      f"the base {self.base}", out)
+        # A `typed` row in place of the base's `not-a-site` row of the name takes nothing more
+        # out; a row's new reason or case is no new row.
+        owners.write_text(OWNERS_TSV + "not-a-site\ttakes\tr\t#1840\n", encoding="utf-8")
+        write(self.root, "LOSAT/tests/scope_sites.tsv", list_text(rows))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "takes")
+        base = git(self.root, "rev-parse", "HEAD")
+        for row in ("typed\ttakes\tr\t-\n", "not-a-site\ttakes\tanother reason\t-\n"):
+            owners.write_text(OWNERS_TSV + row, encoding="utf-8")
+            code, out = run(self.root, rows, "--base", base, growth=CLOSED)
+            self.assertEqual(code, 0, (row, out))
+
+    def test_the_base_is_read_by_its_columns_names(self) -> None:
+        # Review 3's N4: a base list in another format (another column, a count that is not a
+        # number) is read by its header's names.
+        write(self.root, "LOSAT/tests/scope_sites.tsv",
+              "# growth: open-until-C5\nfile\tbase\tkind\tcount\tcase\n"
+              "LOSAT/src/a.rs\t0\tlookup\t2\t-\nLOSAT/src/c.rs\t0\tlookup\tmany\t-\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "another format")
+        other = git(self.root, "rev-parse", "HEAD")
+        rows = ["LOSAT/src/a.rs\tlookup\t2\t-", "LOSAT/src/b.rs\tlookup\t1\tdb.x #1840"]
+        code, out = run(self.root, rows, "--base", other)
+        self.assertEqual(code, 0, out)
+        rows[1] = "LOSAT/src/b.rs\tlookup\t1\t-"
+        code, out = run(self.root, rows, "--base", other)
+        self.assertEqual(code, 1, out)
+        self.assertIn("(lookup: 3 listed, 2 at the base)", out)
+        # A base whose list has no `count` column stops the check.
+        write(self.root, "LOSAT/tests/scope_sites.tsv",
+              "# growth: open-until-C5\nfile\tkind\tsites\nLOSAT/src/a.rs\tlookup\t2\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "no count")
+        code, out = run(self.root, rows, "--base", git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("no header with the columns file, kind, count", out)
+
+
 class TreeTests(unittest.TestCase):
     def test_test_code_is_not_counted(self) -> None:
         lib = (
@@ -572,6 +798,27 @@ class TreeTests(unittest.TestCase):
                 "file\tkind\tcount\tlines",
                 "LOSAT/src/a.rs\tlookup\t3\t2,13,18",
                 "LOSAT/src/named_tests.rs\tlookup\t1\t2",
+            ])
+
+    def test_a_typed_call_counts_in_a_file_that_names_no_owner(self) -> None:
+        # `c.rs` names neither an owner nor a counted name: only its `typed` call on a field
+        # that holds an owner brings it in; `d.rs` has the call in a comment only.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tree(root, {
+                "lib.rs": "mod owner;\nmod held;\nmod c;\nmod d;\n",
+                "held.rs": ("pub(crate) struct R {\n    pub(crate) seen: Scope,\n}\n"
+                            "impl Scope {\n    pub(crate) fn load(&self) -> u32 { 0 }\n}\n"),
+                "c.rs": "fn f(r: &R) -> u32 {\n    r.seen\n        .load()\n}\n",
+                "d.rs": "fn f() {}\n// r.seen.load()\n",
+            })
+            write(root, "LOSAT/tests/scope_owners.tsv",
+                  OWNERS_TSV + "typed\tload\tthe test's typed name\t-\n")
+            code, out = run(root, None, "--list")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out.splitlines(), [
+                "file\tkind\tcount\tlines",
+                "LOSAT/src/c.rs\tlookup\t1\t3",
             ])
 
     def test_the_scope_module_and_the_owners_are_not_counted(self) -> None:
@@ -628,11 +875,10 @@ class TreeTests(unittest.TestCase):
                 self.assertEqual(code, 2, text)
                 self.assertIn("scope-site ratchet error", out)
             # A malformed owners list.
-            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV + "site\tq.has_key\tr\n")
+            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV + "site\tq.has_key\tr\t-\n")
             code, out = run(root, [row.strip()])
             self.assertEqual(code, 2)
-            self.assertIn("scope_owners.tsv: `site` rows of a name that no `not-a-site` row names",
-                          out)
+            self.assertIn("scope_owners.tsv: `site` rows of a name that no `typed` row names", out)
 
     def test_a_file_that_is_not_utf8_stops_the_check_and_is_named(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,13 +9,17 @@
 # a new site is decided at a listed site or in LOSAT/src/scope/.
 # Columns: file; kind; count (the sites the file may have of that kind, 1 or more); case (`-`, or
 # what the sites added to the row are for: the frozen fixture row and the pull request or branch,
-# `<row> #<number>` or `<row> <branch>`, several joined by `; `).
-# A pull request's rows are compared with this list at its base commit (CI passes the base). The
-# growth line below is the rule, as data:
+# `<row> #<number>` or `<row> <branch>` with a branch name that has a `/`, several joined by `; `).
+# The rows of a pull request into dev are compared with this list at its base commit (CI passes the
+# base), and scope_owners.tsv with its copy there. A row above its count at the base matters only
+# when its kind's total is above the base's (a site that moves to another file keeps the total).
+# The growth line below is the rule, as data:
 # - `open-until-C5`: until v0.2.0's cut C5 (2026-12-04 18:00 JST) a pull request may add a row or
-#   raise one above its count at the base when the row names its case (a case other than the base's);
-# - `closed`: no row may stand above its count at the base. Who sets it: line DBID, after v0.2.0's
-#   C5 (2026-12-04 18:00 JST); nothing else changes then.
+#   raise one above its count at the base when the row names its case (a case other than the
+#   base's), and add a scope_owners.tsv row that takes sites out of the count when that row names
+#   its case;
+# - `closed`: neither. Who sets it: line DBID, after v0.2.0's C5 (2026-12-04 18:00 JST); nothing
+#   else changes then.
 # A count below its row is STALE: lower the row (remove it at 0); fewer sites are welcome.
 # `check_scope_sites.py --root . --list | cut -f1-3` prints the file, kind and count of each row as
 # the code counts them now.
@@ -23,9 +27,9 @@
 file	kind	count	case
 LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	12	-
 LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	-
-LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	2	-
+LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	-
 LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	-
-LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	18	-
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	19	-
 LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	1	-
 LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	-
 LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	-
@@ -44,11 +48,11 @@ LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_refusal	2	-
 LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	lookup	1	-
 LOSAT/src/algorithm/blastp/tabular.rs	lookup	4	-
 LOSAT/src/algorithm/blastx/blast_xml.rs	lookup	3	-
-LOSAT/src/algorithm/blastx/database.rs	lookup	11	-
+LOSAT/src/algorithm/blastx/database.rs	lookup	12	-
 LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	-
 LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	-
 LOSAT/src/algorithm/blastx/local.rs	lookup	14	-
-LOSAT/src/algorithm/blastx/native.rs	lookup	14	-
+LOSAT/src/algorithm/blastx/native.rs	lookup	15	-
 LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	-
 LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	-
 LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	-
@@ -73,7 +77,7 @@ LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_index_new	1	-
 LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_refusal	1	-
 LOSAT/src/algorithm/tblastx/anchored.rs	lookup	3	-
 LOSAT/src/algorithm/tblastx/anchored.rs	query_refusal	1	-
-LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	26	-
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	lookup	27	-
 LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_index_new	1	-
 LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	4	-
 LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	scope_walk	1	-

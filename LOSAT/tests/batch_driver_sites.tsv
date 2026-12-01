@@ -40,7 +40,7 @@ algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4
 algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
 algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
-algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
+algorithm/blastp/blast_engine/report_prep.rs	loop	4	3	O-4 (line RG-F3: rpsblast's alias id-list lines of each batch's RPS search, `for batch in query_batches` in prefetch_reported_subjects)
 algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
 algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	

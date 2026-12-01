@@ -514,19 +514,87 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
         });
     }
 
+    /// Whether all 8 bytes of `w` are plain: `write_string` writes each of them as it is and
+    /// nothing else happens (`plain_xml_prefix`). A byte is plain if it is 0x20..=0x7f and not
+    /// one of `&`, `<`, `>`, `'`, `"`. Two tests of the whole word, each exact for "any byte
+    /// of the word": the bytes below 0x20 and from 0x80 (the borrow of the subtraction only
+    /// passes on from a byte that the test has flagged already), and the five escaped
+    /// characters (the zero-byte test of `w` xor the character).
+    #[inline(always)]
+    fn all_plain_xml(w: u64) -> bool {
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        #[inline(always)]
+        fn has_byte(w: u64, b: u8) -> u64 {
+            let x = w ^ (LO * u64::from(b));
+            x.wrapping_sub(LO) & !x & HI
+        }
+        let non_ascii_or_ctrl = (w | (w & !HI).wrapping_sub(0x20 * LO)) & HI;
+        let special = has_byte(w, b'&')
+            | has_byte(w, b'<')
+            | has_byte(w, b'>')
+            | has_byte(w, b'\'')
+            | has_byte(w, b'"');
+        (non_ascii_or_ctrl | special) == 0
+    }
+
+    /// The length of the run of plain bytes (`all_plain_xml`) that starts `value`, 8 bytes at a
+    /// time and then one by one.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/serial/objostrxml.cpp:502-549
+    /// (`WriteEscapedChar` writes every byte from 0x20 on that is not one of the five as it is,
+    /// 0x7f too: its only test of a byte is whether it is below 0x20; `x_VerifyChar` flags only the
+    /// control characters below 0x20 other than NUL, TAB, LF and CR, and `WriteEncodedChar`
+    /// takes its first branch for a byte without the 0x80 bit, objostrxml.cpp:559-565.)
+    #[inline(always)]
+    fn plain_xml_prefix(value: &[u8]) -> usize {
+        const PLAIN: [bool; 256] = {
+            let mut table = [false; 256];
+            let mut b = 0x20usize;
+            while b < 0x80 {
+                table[b] = !matches!(b as u8, b'&' | b'<' | b'>' | b'\'' | b'"');
+                b += 1;
+            }
+            table
+        };
+        let mut i = 0;
+        let len = value.len();
+        while i + 8 <= len {
+            let w = u64::from_ne_bytes(value[i..i + 8].try_into().expect("8 bytes"));
+            if !Self::all_plain_xml(w) {
+                break;
+            }
+            i += 8;
+        }
+        while i < len && PLAIN[usize::from(value[i])] {
+            i += 1;
+        }
+        i
+    }
+
     /// The loop of `WriteString` (cited at `visible_str`): the string ends at its first NUL. In
     /// the object mode a control character is the error `NonVisibleChar` without `REPLACE`, and
     /// with it the character is recorded (`replace`) and `#` written in its place; a byte >= 0x80
     /// is written as it is (the stream has no encoding). Outside it (outfmt 5 / 14 / 16) a
     /// control character is always replaced and posted, and a byte >= 0x80 starts a UTF-8
-    /// sequence (`encoded_tail`), whose failure ends the string.
+    /// sequence (`encoded_tail`), whose failure ends the string. The plain bytes in between
+    /// are copied as a run (`plain_xml_prefix`): the loop writes them as they are and keeps no
+    /// state of them.
     #[inline(always)]
-    fn write_string<const REPLACE: bool>(&mut self, value: &[u8]) {
+    fn write_string<const REPLACE: bool>(&mut self, mut value: &[u8]) {
         if OBJECT && self.pending_elem {
             self.open_element();
         }
-        let mut bytes = value.iter();
-        while let Some(&byte) = bytes.next() {
+        while !value.is_empty() {
+            let plain = Self::plain_xml_prefix(value);
+            if plain > 0 {
+                self.out.extend_from_slice(&value[..plain]);
+                value = &value[plain..];
+                if value.is_empty() {
+                    return;
+                }
+            }
+            let byte = value[0];
             match byte {
                 b'&' => self.out.extend_from_slice(b"&amp;"),
                 b'<' => self.out.extend_from_slice(b"&lt;"),
@@ -548,12 +616,12 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
                 0x80..=0xff => {
                     // The rest of the string goes through the cold path, which leaves the loop of
                     // an ASCII string as it was.
-                    let rest = bytes.as_slice();
-                    self.encoded_tail(&value[value.len() - rest.len() - 1..]);
+                    self.encoded_tail(value);
                     return;
                 }
-                _ => self.out.push(byte),
+                _ => unreachable!("plain_xml_prefix stopped at a plain byte"),
             }
+            value = &value[1..];
         }
     }
 
@@ -1180,3 +1248,7 @@ fn itoa_i64(value: i64) -> DecimalI64 {
     }
     DecimalI64 { buffer, start: pos }
 }
+
+#[cfg(test)]
+#[path = "xml_write_string_tests.rs"]
+mod write_string_tests;

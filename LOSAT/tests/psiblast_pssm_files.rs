@@ -313,6 +313,39 @@ fn deltablast_saves_a_pssm_into_the_standard_output_where_ncbi_does() {
     );
 }
 
+// NCBI 2.17.0 (line WQA, D48 probe h2/q3: q1b_gi.faa and a second record that the reader refuses,
+// -out_ascii_pssm /dev/stderr): the ASCII PSSM's stream ends with NCBI's application object, after
+// `Run`'s post of the second query's error (exit status 1), so standard error gets the post, then
+// the first query's PSSM.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_ascii_pssm_comes_after_the_runs_error_post() {
+    let (_base, dir, home) = scratch("ascii_after_post");
+    let (query, report) = (dir.join("q.faa"), dir.join("report"));
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut fasta = std::fs::read(manifest.join("tests/fasta/psiblast/q1b_gi.faa")).unwrap();
+    fasta.extend_from_slice(b">q2 bad\n1234567890\n");
+    std::fs::write(&query, fasta).unwrap();
+    let run = |ascii: &str| {
+        let output = losat_psiblast(&home)
+            .args(["-query", path(&query)])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "6", "-out", path(&report)])
+            .args(["-out_ascii_pssm", ascii])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(1), "{ascii}");
+        output.stderr
+    };
+    let ascii_file = dir.join("p.txt");
+    let post = run(path(&ascii_file));
+    assert!(post.starts_with(b"LOSAT query error: CFastaReader: Near line 4, "));
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    assert_eq!(ascii.len(), 6005);
+    assert!(run("/dev/stderr") == [&post[..], &ascii].concat());
+}
+
 // NCBI 2.17.0 (the review of PS4a, S3; probes s3.file.6, s3.stdin.6, s3.stdin.trunc and
 // s3.stdin.empty of `PS/tmp/fix4a`): `-in_pssm -` reads the PSSM from the standard input, as
 // `CArg_InputFile` reads `-` (ncbiargs.cpp:717-721); the search gives the bytes of the run that names

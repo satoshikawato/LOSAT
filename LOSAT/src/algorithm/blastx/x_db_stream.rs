@@ -103,18 +103,18 @@ impl std::fmt::Display for XPastHead {
 
 impl std::error::Error for XPastHead {}
 
-/// The reader's error `error` of a read during the search of a run of the application `app`
-/// (`XStreamDb::app`).
-fn read_error(error: crate::seqdb::SeqDbError, app: &str) -> anyhow::Error {
-    XReadError(search_read_error(error, app)).into()
+/// The reader's error `error` of a read during the search of a run of the program `program`
+/// (`XStreamDb::program`).
+fn read_error(error: crate::seqdb::SeqDbError, program: &str) -> anyhow::Error {
+    XReadError(search_read_error(error, program)).into()
 }
 
 /// The database of a search that reads its sequences in blocks.
 pub(crate) struct XStreamDb<'a> {
     db: &'a SeqDb,
-    /// The running application, which LOSAT's refusals of the reads name
-    /// (`database::BlastxDatabase::app`, `Program::name`: BLASTX also for RPSTBLASTN's runs).
-    app: &'static str,
+    /// The program that LOSAT's refusals of the reads name (`database::BlastxDatabase::program`:
+    /// RPSTBLASTN in RPSTBLASTN's runs).
+    program: &'static str,
     count: usize,
     /// The residues of the longest sequence (`BlastxDatabase::x_open_stream`).
     longest: usize,
@@ -138,16 +138,16 @@ pub(crate) struct XStreamDb<'a> {
 impl<'a> XStreamDb<'a> {
     /// The database `db` with `(longest, count)` computed by
     /// `BlastxDatabase::x_open_stream_with_long`, allowing subjects longer than `MAX_DBSEQ_LEN`
-    /// when `allow_long` is true (`-db_hard_mask`), read by the running application `app`
-    /// (`BlastxDatabase::app`).
+    /// when `allow_long` is true (`-db_hard_mask`), read by a run of the program `program`
+    /// (`BlastxDatabase::program`).
     pub(crate) fn with_scan_count_long(
         db: &'a SeqDb,
         longest: usize,
         count: usize,
         allow_long: bool,
-        app: &'static str,
+        program: &'static str,
     ) -> Self {
-        Self::with_block_bytes_and_count(db, longest, count, BLOCK_BYTES, allow_long, app)
+        Self::with_block_bytes_and_count(db, longest, count, BLOCK_BYTES, allow_long, program)
     }
 
     /// The database `db` with the longest of `BlastxDatabase::x_open_stream` (or of the check,
@@ -176,11 +176,11 @@ impl<'a> XStreamDb<'a> {
         count: usize,
         block_bytes: u64,
         allow_long: bool,
-        app: &'static str,
+        program: &'static str,
     ) -> Self {
         Self {
             db,
-            app,
+            program,
             count,
             longest,
             allow_long,
@@ -221,13 +221,13 @@ impl<'a> XStreamDb<'a> {
             // The name is taken on the error path only (`ProteinDefect::refusal`): this loop checks
             // every sequence of the database once.
             protein_defect(with_sentinels)
-                .map_err(|defect| XReadError(defect.refusal(self.db.oid(ordinal), self.app)))?;
+                .map_err(|defect| XReadError(defect.refusal(self.db.oid(ordinal), self.program)))?;
             let length = with_sentinels.len() - 2;
             if !self.allow_long && length > MAX_DBSEQ_LEN {
                 return Err(XReadError(too_long(
                     format_args!("database sequence {}", self.db.oid(ordinal)),
                     length,
-                    self.app,
+                    self.program,
                 ))
                 .into());
             }
@@ -271,9 +271,9 @@ impl<'a> XStreamDb<'a> {
         self.db
     }
 
-    /// The running application, which LOSAT's refusals of the database's reads name.
-    pub(crate) fn app(&self) -> &'static str {
-        self.app
+    /// The program that LOSAT's refusals of the database's reads name.
+    pub(crate) fn program(&self) -> &'static str {
+        self.program
     }
 
     /// `GetTotalLength` (`SeqDb::total_length`).
@@ -307,9 +307,8 @@ impl<'a> XStreamDb<'a> {
     /// ordinal order, which the check before the first query batch gave), run at most once for the
     /// stream; its error is kept for `x_first_error`.
     pub(crate) fn x_damaged(&self) -> bool {
-        *self
-            .x_damaged
-            .get_or_init(|| match x_check_whole(self.db, self.app, self.allow_long) {
+        *self.x_damaged.get_or_init(|| {
+            match x_check_whole(self.db, self.program, self.allow_long) {
                 Ok(_) => false,
                 Err(error) => {
                     *self
@@ -318,7 +317,8 @@ impl<'a> XStreamDb<'a> {
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
                     true
                 }
-            })
+            }
+        })
     }
 
     /// The whole check's first error (`x_damaged`), `None` where it finds none.
@@ -331,7 +331,7 @@ impl<'a> XStreamDb<'a> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        kept.or_else(|| x_check_whole(self.db, self.app, self.allow_long).err())
+        kept.or_else(|| x_check_whole(self.db, self.program, self.allow_long).err())
     }
 
     /// `CSeqDB::GetMinLength` (`SeqDb::min_length`).
@@ -349,7 +349,7 @@ impl<'a> XStreamDb<'a> {
         let part = self
             .db
             .read_protein_search_block(range)
-            .map_err(|error| read_error(error, self.app))?;
+            .map_err(|error| read_error(error, self.program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         // A multithreaded DB-split block may end early at a negative-length OID, so `end` reflects
         // `part.len()` rather than `range.end_ordinal()`.
@@ -374,7 +374,7 @@ impl<'a> XStreamDb<'a> {
             let part = self
                 .db
                 .read_protein_search_block(range)
-                .map_err(|error| read_error(error, self.app))?;
+                .map_err(|error| read_error(error, self.program))?;
             self.x_check(&part)?;
             parts.push(part);
             at = range.end_ordinal();
@@ -395,7 +395,7 @@ impl<'a> XStreamDb<'a> {
         self.db
             .x_protein_lengths_i32(first, end)
             .map(|lengths| lengths.into_iter().map(|len| len.max(0) as u32).collect())
-            .map_err(|error| read_error(error, self.app))
+            .map_err(|error| read_error(error, self.program))
     }
 
     /// EXPERIMENT (LOSAT_X_BXTASKRES): `read_lengths`, for the bounds of the subject flow's tasks
@@ -432,7 +432,7 @@ impl<'a> XStreamDb<'a> {
         let block = self
             .db
             .read_protein_search_sequence(u32::try_from(oid)?)
-            .map_err(|error| read_error(error, self.app))?;
+            .map_err(|error| read_error(error, self.program))?;
         self.x_check(&block)?;
         Ok(block.protein(0).to_vec())
     }

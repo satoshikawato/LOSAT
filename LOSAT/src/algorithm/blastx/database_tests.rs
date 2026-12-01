@@ -75,7 +75,6 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
         program: "BLASTX",
-        app: crate::blastinput::app::Program::Blastx,
     }
 }
 
@@ -419,7 +418,6 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
         program: "BLASTX",
-        app: crate::blastinput::app::Program::Blastx,
     };
     let read = |lists: &[(usize, i32)]| {
         let batches = one_query(lists);

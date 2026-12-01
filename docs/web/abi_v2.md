@@ -1,6 +1,6 @@
 # LOSAT Web ABI v2 (engine adapter ↔ application)
 
-Status: **version 17** (§10), implemented in `web/adapter/` (version 2 in session S05). Drafted in S01
+Status: **version 18** (§10), implemented in `web/adapter/` (version 2 in session S05). Drafted in S01
 ([`docs/losat_web_gui_plan.md`](../losat_web_gui_plan.md) §4, §7). The application
 depends on the TypeScript ports under `web/app/src/ports/` (the searches and the HSP record in
 `engine.ts`, the index scan in `scan.ts`, the inflation in `inflate.ts`), not on the exported

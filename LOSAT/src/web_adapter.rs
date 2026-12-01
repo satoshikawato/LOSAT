@@ -788,8 +788,10 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
 /// `dustmasker`, `segmasker` or `convert2blastmask`) with `words` (the command line after the
 /// tool's name) prints in place of its run, on its standard output (`ncbi_app::prints`):
 /// `"version"` or `"help"`; `None` for words that run or that the reader refuses, and for a program
-/// that is not one of these tools. LOSAT Web's *start* of a tool's argv (`losat_web2_start`,
-/// docs/web/abi_v2.md §4; line WQA WSR-B2, 2026-12-01).
+/// that is not one of these tools. Read from the words alone: the start cannot see the run's files,
+/// and a run whose configuration fails to load (a `-conffile` that it does not find or cannot read)
+/// ends with that error before the reader, where this says `"help"`. LOSAT Web's *start* of a
+/// tool's argv (`losat_web2_start`, docs/web/abi_v2.md §4; line WQA WSR-B2, 2026-12-01).
 pub fn tool_prints(program: &str, words: &[&str]) -> Option<&'static str> {
     let tool: &crate::ncbi_app::Tool = match program {
         "windowmasker" => &crate::windowmasker::TOOL,

@@ -1474,7 +1474,8 @@ export class SearchDraft {
       return;
     }
     this.askingStart = true;
-    this.answers.start(argv).then(
+    // The words shown now: their answer stays kept for the validation of the same argv (`ArgvAnswers.show`).
+    this.answers.show(this, argv).then(
       (started) => this.noteStart(key, started.ok ? started.start.prints : null),
       // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
       () => this.noteStart(key, null),

@@ -300,8 +300,10 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
 /// What a run of `words` (program name first) prints in place of a search (`STREAM_PRINTED`), as the
 /// command line does: `"version"` for a version word (`-version` or a full version), which NCBI's
 /// application reads before the arguments, `"help"` where the arguments' reader stops at a help
-/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read without the
-/// configuration, which does not change it.
+/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read from the words alone:
+/// the start cannot see the run's files, and a run whose configuration fails to load (a `-conffile`
+/// that it does not find or cannot read) ends with that error before the arguments' reader, where
+/// this says `"help"` (as `losat::web_adapter::tool_prints`).
 pub fn prints(words: &[&str]) -> Option<&'static str> {
     use losat::web_adapter::Preparsed;
     match losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])) {

@@ -1,7 +1,10 @@
 import type { PrintedKind } from 'losat/domain';
 import type { EngineGateway, StartResult } from 'losat/ports';
 
-/** How many argvs' answers are kept (the oldest goes first); an argv asked again after it went is asked again. */
+/**
+ * How many argvs' answers are kept (the oldest goes first, but never one that a form shows, `show`); an argv asked again
+ * after it went is asked again.
+ */
 const KEPT = 256;
 
 /**
@@ -17,6 +20,8 @@ export class ArgvAnswers {
   private readonly asked = new Map<string, Promise<StartResult>>();
   /** The answer of each argv that the engine has answered. */
   private readonly answers = new Map<string, StartResult>();
+  /** The argv (`keyOf`) that each form shows now (`show`), whose answer is kept whatever the number of other asks. */
+  private readonly shown = new Map<object, string>();
 
   constructor(private readonly engine: Pick<EngineGateway, 'start'>) {}
 
@@ -42,6 +47,17 @@ export class ArgvAnswers {
     return ask;
   }
 
+  /**
+   * `start`, for the words that the form `holder` shows now: their answer stays while the form shows them, however many
+   * other argvs the page asks meanwhile (the search asks at each change of its words), so the form's count of runs and its
+   * argv keep the engine's answer without asking it again. A form shows one argv: the one it showed before is no longer
+   * kept for it.
+   */
+  show(holder: object, argv: readonly string[]): Promise<StartResult> {
+    this.shown.set(holder, keyOf(argv));
+    return this.start(argv);
+  }
+
   /** The engine's answer of `argv`, if it has answered; undefined before (`start` asks it). */
   known(argv: readonly string[]): StartResult | undefined {
     return this.answers.get(keyOf(argv));
@@ -54,8 +70,11 @@ export class ArgvAnswers {
   }
 
   private trim(): void {
+    if (this.asked.size <= KEPT) return;
+    const shown = new Set(this.shown.values());
     for (const key of this.asked.keys()) {
       if (this.asked.size <= KEPT) return;
+      if (shown.has(key)) continue;
       this.asked.delete(key);
       this.answers.delete(key);
     }

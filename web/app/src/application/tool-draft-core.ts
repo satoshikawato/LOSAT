@@ -520,7 +520,11 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     await this.answers.start(this.printsArgv(state, extra));
   }
 
-  /** Asks it for a change of the form, and renders the form again when the answer for its words comes. */
+  /**
+   * Asks it for a change of the form, and renders the form again when the answer for its words comes. The form shows the
+   * answer for these words (`ArgvAnswers.show`), which stays kept while the form does not change, however many other
+   * argvs the page asks.
+   */
   private askPrintsSoon(state: S): void {
     let argv: readonly string[];
     try {
@@ -528,8 +532,10 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     } catch {
       return;
     }
-    if (this.answers.known(argv) !== undefined) return;
-    void this.answers.start(argv).then(
+    const known = this.answers.known(argv) !== undefined;
+    const asked = this.answers.show(this, argv);
+    if (known) return;
+    void asked.then(
       () => {
         const now = this.state.get();
         // The count of runs (`runCount`) and the argv shown read it: a new state for the same words, as the answer is no part of it.

@@ -63,24 +63,105 @@ const TOOL_XMLHELP: Readonly<Record<string, string>> = {
 
 export const FAKE_MARKER = 'FAKE ENGINE OUTPUT - not a LOSAT search result';
 
-/**
- * The fake's model of what a tool's argv prints in place of its run (the engine's `prints` of its start; a run of the
- * fake prints it): a version flag anywhere wins (NCBI BLAST+ 2.17.0 and LOSAT print the version for `-help -version`),
- * else a help flag (`toolHelpFlag`). The engine reads the words as the command line does (`-out -help` names a file); the
- * fake scans the flags only.
- */
-export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
-  const flags = argv.slice(1).map((word) => word.split('=', 1)[0]!);
-  if (flags.some((flag) => WINDOWMASKER_VERSION_FLAGS.has(flag))) return 'version';
-  return toolHelpFlag(argv) === undefined ? null : 'help';
+/** Each tool's options as its `-xmlhelp` lists them, read once (`describeTool` and the reading of a tool's argv). */
+const toolDescriptions = new Map<string, ToolDescription>();
+
+function fakeToolDescription(tool: string | undefined): ToolDescription | undefined {
+  const xml = tool !== undefined && Object.hasOwn(TOOL_XMLHELP, tool) ? TOOL_XMLHELP[tool] : undefined;
+  if (tool === undefined || xml === undefined) return undefined;
+  let description = toolDescriptions.get(tool);
+  if (description === undefined) {
+    description = parseToolDescription(xml);
+    toolDescriptions.set(tool, description);
+  }
+  return description;
 }
 
-/** The first help flag of a tool's argv (`-xmlhelp` prints the XML, the others the usage); undefined when there is none. */
-function toolHelpFlag(argv: readonly string[]): string | undefined {
-  return argv
-    .slice(1)
-    .map((word) => word.split('=', 1)[0]!)
-    .find((flag) => WINDOWMASKER_HELP_FLAGS.has(flag));
+/** What the fake's reading of a tool's argv gives (`readToolArgv`). */
+type ToolReading =
+  | { readonly kind: 'version' }
+  | { readonly kind: 'help'; readonly flag: string }
+  | { readonly kind: 'refused'; readonly message: string }
+  | { readonly kind: 'read'; readonly seen: ReadonlySet<string>; readonly values: ReadonlyMap<string, string> };
+
+/**
+ * The fake's one model of how the engine reads a tool's argv (`ncbi_app::prints` and the tool's argument reader), which its
+ * start (`prints`), its check and its run follow. First the words that NCBI's application reads before the reader, up to
+ * `--`: a version word (`-version`, `-version-full`, `-version-full-xml`, `-version-full-json`) anywhere prints the
+ * version, `-logfile` and `-conffile` take the next word whatever it is, and `-dryrun` is taken out. Then the reader, a
+ * word at a time: an option that takes a value takes `=value` or the next word whatever it is (`-out -help` names the file
+ * `-help`); a help word (`-h`, `-help`, `-help-full`, `-xmlhelp`, the whole word) ends the reading with the help; an
+ * unknown word, a word after `--`, a word that is no option, a flag with `=` (`-help=1`, `-version=1`) and a value outside
+ * the option's type, list or range end it refused, so a help word after them prints nothing. The dependencies (the
+ * mandatory options, the options that exclude each other) come after the words (`validateTool`), so a help word that the
+ * reader reaches wins over them. Not imitated: an option given twice, which the engine refuses; the messages are the
+ * fake's own.
+ */
+function readToolArgv(argv: readonly string[]): ToolReading {
+  const tool = argv[0];
+  const description = fakeToolDescription(tool);
+  if (description === undefined) return { kind: 'refused', message: `unknown tool: ${tool}` };
+  const words: string[] = [];
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (word === '--') {
+      words.push(...argv.slice(i));
+      break;
+    }
+    if (word === '-logfile' || word === '-conffile') {
+      if (i + 1 < argv.length) words.push(word, argv[++i]!);
+      continue;
+    }
+    if (word === '-dryrun') continue;
+    if (WINDOWMASKER_VERSION_FLAGS.has(word)) return { kind: 'version' };
+    words.push(word);
+  }
+  const byFlag = new Map(description.parameters.map((param) => [param.flag, param]));
+  const seen = new Set<string>();
+  const values = new Map<string, string>();
+  const refused = (message: string): ToolReading => ({ kind: 'refused', message: `Argument error: ${message}` });
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    // The words after `--` and a word that is no option are positional, and the tools have none: one too many.
+    const positional = word === '--' ? words[i + 1] : word.length <= 1 || !word.startsWith('-') ? word : undefined;
+    if (positional !== undefined) return refused(`Too many positional arguments (1), the offending value: ${positional}`);
+    if (word === '--') break;
+    const equals = word.indexOf('=');
+    const flag = equals < 0 ? word : word.slice(0, equals);
+    const inline = equals < 0 ? undefined : word.slice(equals + 1);
+    if (WINDOWMASKER_HELP_FLAGS.has(flag) && inline === undefined) return { kind: 'help', flag };
+    if (WINDOWMASKER_HELP_FLAGS.has(flag) || WINDOWMASKER_VERSION_FLAGS.has(flag)) return refused(`Invalid argument: ${word}`);
+    const param = byFlag.get(flag);
+    const extraValued = flag === '-logfile' || flag === '-conffile' || (tool === 'blast_formatter' && flag === '-rid');
+    if (param === undefined && !extraValued) return refused(`Unknown argument: "${word}"`);
+    seen.add(flag);
+    if (!(param?.takesValue ?? extraValued)) {
+      if (inline !== undefined) return refused(`Invalid argument: ${word}`);
+      continue;
+    }
+    let value = inline;
+    if (value === undefined) {
+      if (i + 1 >= words.length) return refused(`Missing value for "${flag}"`);
+      value = words[++i]!;
+    }
+    values.set(flag, value);
+    if (param?.choices !== undefined && !param.choices.includes(value)) return refused(`Invalid value "${value}" for "${flag}"`);
+    if (param?.kind === 'Integer' || param?.kind === 'Int8') {
+      if (!/^-?\d+$/.test(value)) return refused(`Invalid integer "${value}" for "${flag}"`);
+      const num = Number(value);
+      if (param.range !== undefined && (num < param.range.min || num > param.range.max)) {
+        return refused(`Value ${value} for "${flag}" is out of range`);
+      }
+    }
+    if (param?.kind === 'Boolean' && !/^(?:true|false|t|f|1|0)$/i.test(value)) return refused(`Invalid boolean "${value}" for "${flag}"`);
+  }
+  return { kind: 'read', seen, values };
+}
+
+/** What a tool's argv prints in place of its run, as the fake reads it (`readToolArgv`): the engine's `prints` of its start. */
+export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
+  const reading = readToolArgv(argv);
+  return reading.kind === 'version' || reading.kind === 'help' ? reading.kind : null;
 }
 
 export interface FakeEngineOptions {
@@ -91,7 +172,6 @@ export interface FakeEngineOptions {
 export class FakeEngine implements EngineGateway, ToolEngine {
   private readonly cancelled = new Set<string>();
   private readonly phaseDelayMs: number;
-  private readonly toolDescriptions = new Map<string, ToolDescription>();
 
   constructor(options: FakeEngineOptions = {}) {
     this.phaseDelayMs = options.phaseDelayMs ?? 0;
@@ -110,63 +190,25 @@ export class FakeEngine implements EngineGateway, ToolEngine {
   }
 
   async describeTool(tool: string): Promise<ToolDescription> {
-    const xml = Object.hasOwn(TOOL_XMLHELP, tool) ? TOOL_XMLHELP[tool] : undefined;
-    if (xml === undefined) throw new Error(`unknown tool: ${tool}`);
-    let description = this.toolDescriptions.get(tool);
-    if (description === undefined) {
-      description = parseToolDescription(xml);
-      this.toolDescriptions.set(tool, description);
-    }
+    const description = fakeToolDescription(tool);
+    if (description === undefined) throw new Error(`unknown tool: ${tool}`);
     return description;
   }
 
   /**
    * Refuses an unknown tool, a word that is not an option of the tool's `-xmlhelp`, a value outside its
-   * list or range, options that exclude each other, and a required option left out (NCBI's message);
-   * the engine's other checks are not imitated.
+   * list or range (the reading of the words, `readToolArgv`, which accepts words that print help or the
+   * version), options that exclude each other, and a required option left out (NCBI's message); the
+   * engine's other checks are not imitated.
    */
   async validateTool(argv: readonly string[]): Promise<ToolValidation> {
     const tool = argv[0];
-    if (tool === undefined || !Object.hasOwn(TOOL_XMLHELP, tool)) return { ok: false, message: `unknown tool: ${tool}` };
-    const description = await this.describeTool(tool);
-    const byFlag = new Map(description.parameters.map((param) => [param.flag, param]));
-    const seen = new Set<string>();
-    const values = new Map<string, string>();
-    for (let i = 1; i < argv.length; i++) {
-      const word = argv[i]!;
-      const [flag, inline] = word.split(/=(.*)/s, 2);
-      if (toolPrintsKind([tool, flag!]) !== null) return { ok: true };
-      const param = byFlag.get(flag!);
-      const extraValued = flag === '-logfile' || flag === '-conffile' || (tool === 'blast_formatter' && flag === '-rid');
-      if (param === undefined && !extraValued) {
-        return { ok: false, message: `Argument error: Unknown argument: "${word}"` };
-      }
-      seen.add(flag!);
-      const takesValue = param?.takesValue ?? extraValued;
-      if (takesValue) {
-        let value = inline;
-        if (value === undefined) {
-          if (i + 1 >= argv.length) return { ok: false, message: `Argument error: Missing value for "${flag}"` };
-          value = argv[++i]!;
-        }
-        values.set(flag!, value);
-        if (param?.choices !== undefined && !param.choices.includes(value)) {
-          return { ok: false, message: `Argument error: Invalid value "${value}" for "${flag}"` };
-        }
-        if (param?.kind === 'Integer' || param?.kind === 'Int8') {
-          if (!/^-?\d+$/.test(value)) {
-            return { ok: false, message: `Argument error: Invalid integer "${value}" for "${flag}"` };
-          }
-          const num = Number(value);
-          if (param.range !== undefined && (num < param.range.min || num > param.range.max)) {
-            return { ok: false, message: `Argument error: Value ${value} for "${flag}" is out of range` };
-          }
-        }
-        if (param?.kind === 'Boolean' && !/^(?:true|false|t|f|1|0)$/i.test(value)) {
-          return { ok: false, message: `Argument error: Invalid boolean "${value}" for "${flag}"` };
-        }
-      }
-    }
+    const description = fakeToolDescription(tool);
+    if (tool === undefined || description === undefined) return { ok: false, message: `unknown tool: ${tool}` };
+    const reading = readToolArgv(argv);
+    if (reading.kind === 'version' || reading.kind === 'help') return { ok: true };
+    if (reading.kind === 'refused') return { ok: false, message: reading.message };
+    const { seen, values } = reading;
     for (const [first, second] of description.excludes) {
       if (seen.has(first) && seen.has(second)) {
         return { ok: false, message: `Argument error: ${first} and ${second} are mutually exclusive` };
@@ -241,13 +283,13 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     }
 
     const toolName = argv[0] ?? 'windowmasker';
-    const prints = toolPrintsKind(argv);
-    if (prints === 'version') {
+    const reading = readToolArgv(argv);
+    if (reading.kind === 'version') {
       await writeStdout(`${toolName}: 0.2.0 (${FAKE_MARKER})\n`);
       return finish(0);
     }
-    if (prints === 'help') {
-      if (toolHelpFlag(argv) === '-xmlhelp') await writeStdout(TOOL_XMLHELP[toolName] ?? '');
+    if (reading.kind === 'help') {
+      if (reading.flag === '-xmlhelp') await writeStdout(TOOL_XMLHELP[toolName] ?? '');
       else await writeStdout(`USAGE\n  ${toolName} ... (${FAKE_MARKER})\n`);
       return finish(0);
     }
@@ -335,7 +377,8 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    * `validate` refuses `-conffile`, `-logfile` and `-dryrun`, which `describe` does not list), no
    * inputs read together (a run of `-parse_deflines` reads its records as one without it), and no help
    * or version printed (`validate` refuses their words, which `describe` does not list either). The start
-   * of a tool's argv (ABI 18) says what its run prints (`toolPrintsKind`), as a run of the fake prints it.
+   * of a tool's argv (ABI 18) says what its run prints (`toolPrintsKind`: the fake's reading of the words,
+   * `readToolArgv`, which its check and its run follow too).
    */
   async start(argv: readonly string[] = []): Promise<StartResult> {
     if (argv[0] !== undefined && Object.hasOwn(TOOL_XMLHELP, argv[0])) {

@@ -60,6 +60,7 @@ import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const DUST = parseToolDescription(DUSTMASKER_XMLHELP_DOC.xml);
 const SEG = parseToolDescription(SEGMASKER_XMLHELP_DOC.xml);
@@ -885,6 +886,49 @@ describe('MaskingDraft', () => {
     // Words that cannot be read start no run: the count is the inputs'.
     draft.setExtra("-outfmt 'fasta");
     expect(draft.runCount()).toBe(2);
+  });
+
+  // Review of WSR-B2 (F3): the argument reader takes the word after `-out` as the output file's name, `-help` too, so the engine's
+  // start says the words print nothing and the press runs the tool on each input, as the command line `dustmasker -in a.fa -out
+  // -help` does (before, the app found `-help` among the words and printed the help). A help word that the reader reaches prints it.
+  it('runs the tool for -out -help in Additional options, whose reader names the output file -help', async () => {
+    const { draft, queued } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    draft.addFastaFiles([new File(['>a\nACGT\n'], 'a.fa'), new File(['>b\nACGT\n'], 'b.fa')]);
+    await until(() => draft.state.get().fastaFiles.length === 2 && draft.state.get().fastaFiles.every((entry) => entry.status === 'ready'));
+    draft.setFastaMode('separate');
+    for (const [extra, count, prints] of [
+      ['-out -help', 2, undefined],
+      ['-xyz -help', 2, undefined],
+      ['-help=1', 2, undefined],
+      ['-version=1', 2, undefined],
+      ['-help', 1, 'help'],
+    ] as const) {
+      draft.setExtra(extra);
+      // The check waits for the engine's answer for the words, which the count reads (one run until it comes).
+      await draft.runValidationNow();
+      expect(draft.runCount(), extra).toBe(count);
+      queued.length = 0;
+      const submitted = await draft.submit();
+      if (count === 1) {
+        expect(submitted.ok, extra).toBe(true);
+        expect(queued.map((request) => [request.argv, request.prints]), extra).toEqual([[['dustmasker', '-help'], prints]]);
+      } else if (extra === '-out -help') {
+        expect(submitted.ok, extra).toBe(true);
+        expect(
+          queued.map((request) => [request.argv, request.prints]),
+          extra,
+        ).toEqual([
+          [['dustmasker', '-in', 'a.fa', '-out', '-help'], undefined],
+          [['dustmasker', '-in', 'b.fa', '-out', '-help'], undefined],
+        ]);
+      } else {
+        // The reader refuses the words before any help word: the check says why and the press starts nothing.
+        expect(submitted.ok, extra).toBe(false);
+        expect(queued, extra).toEqual([]);
+      }
+    }
   });
 
   // Line WQA's D33 R2 (H2): a FASTA file named with a space at its start or end is named so in -in, as the run directory holds it.

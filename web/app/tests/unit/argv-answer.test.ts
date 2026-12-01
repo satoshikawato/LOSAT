@@ -11,6 +11,7 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 function makeData() {
   let token = 0;
@@ -82,6 +83,42 @@ describe('ArgvAnswers', () => {
     // No argv was asked twice.
     expect(asked.length).toBeGreaterThan(2);
     expect(new Set(asked).size).toBe(asked.length);
+  });
+
+  // Review of WSR-B2 (F4): the answer that a form shows stays, however many other argvs the page asks (the search asks at each
+  // change of its words); before, the oldest of 257 went, and an unchanged form read its words as pending (one run) until a change.
+  it('keeps the answer that a form shows, however many other argvs are asked', async () => {
+    const fake = new FakeEngine();
+    const asked: string[] = [];
+    const engine = {
+      describeTool: fake.describeTool.bind(fake),
+      validateTool: fake.validateTool.bind(fake),
+      start: (argv: readonly string[]): Promise<StartResult> => {
+        asked.push(JSON.stringify(argv));
+        return fake.start(argv);
+      },
+    };
+    const answers = new ArgvAnswers(engine);
+    const masking = new MaskingDraft({
+      engine,
+      answers,
+      data: makeData(),
+      enqueueToolAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `t${i}`) }),
+      debounceMs: 0,
+    });
+    masking.ensureLoaded();
+    await until(() => masking.state.get().description?.tool === 'dustmasker');
+    masking.addFastaFiles([new File(['>a\nACGT\n'], 'a.fa'), new File(['>b\nACGT\n'], 'b.fa')]);
+    await until(() => masking.state.get().fastaFiles.length === 2 && masking.state.get().fastaFiles.every((entry) => entry.status === 'ready'));
+    masking.setFastaMode('separate');
+    masking.setExtra('-level 30');
+    await masking.runValidationNow();
+    // The engine answered that the words run: one run per input.
+    expect(masking.runCount()).toBe(2);
+    for (let i = 0; i < 300; i++) await answers.start(['blastn', '-evalue', String(i)]);
+    expect(answers.known(['blastn', '-evalue', '0'])).toBeUndefined();
+    expect(masking.runCount()).toBe(2);
+    expect(asked.filter((argv) => argv === JSON.stringify(['dustmasker', '-level', '30']))).toHaveLength(1);
   });
 
   it('keeps no failed ask: the next read asks the engine again', async () => {

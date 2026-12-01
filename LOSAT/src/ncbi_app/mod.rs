@@ -546,10 +546,13 @@ pub(crate) fn database_error(diag: &mut Diag, error: crate::seqdb::SeqDbError) -
 /// NCBI's application reads before the configuration and the arguments; `"help"` where the
 /// argument reader stops at a help word (`-h`, `-help`, `-help-full`, `-xmlhelp`), the words
 /// before it read as the reader reads them (`-out -help` names the file `-help`); `None` for words
-/// that run or that the reader refuses. Read without the configuration, which does not move where
-/// the reader stops. LOSAT Web's *start* of a tool's argv (`web_adapter::tool_prints`; line WQA
-/// WSR-B2, 2026-12-01): no tool of LOSAT Web has an `fPreOpen` argument, so the reading opens no
-/// file.
+/// that run or that the reader refuses. Read from the words alone, without the run's files: the
+/// configuration (`-conffile`, `<program>.ini`) is loaded after the version words and before the
+/// reader, so a run whose configuration fails (a `-conffile` that it does not find, exit status
+/// 255; a registry file that does not read, exit status 2) ends with that error where this says
+/// `"help"` (review of line WQA WSR-B2, F5: `-conffile missing.ini -help`, NCBI 2.17.0 and the run
+/// alike). LOSAT Web's *start* of a tool's argv (`web_adapter::tool_prints`; line WQA WSR-B2,
+/// 2026-12-01): no tool of LOSAT Web has an `fPreOpen` argument, so the reading opens no file.
 pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
     let words = match preparse(words) {
         Preparsed::Version(_) => return Some("version"),

@@ -299,7 +299,7 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     let batch: &[u8] = b">q1\nMKV\n>q1\nMK\n>q2\nMKV\n";
     assert_eq!(setup_records("BLASTP", &[batch]), own(&[1, 0, 1]));
     // The repeat of a batch before, shorter or longer than its first record.
-    let batches: [&[u8]; 2] = [b">q1\nMKV\n", b">q3\nMK\n>q1\nMKV\n"];
+    let batches: [&[u8]; 2] = [b">q1\nMKV\n", b">q3\nMK\n>q1\nMKI\n"];
     assert_eq!(setup_records("BLASTP", &batches), own(&[1, 0]));
     assert_eq!(setup_records("BLASTN", &batches), own(&[1, 0]));
     let batches: [&[u8]; 2] = [b">q1\nMK\n", b">q3\nMK\n>q1\nMKV\n"];
@@ -314,7 +314,7 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     assert_eq!(setup_records("BLASTN", &batches), own(&[1, 0]));
     // Nothing with its own letters: no set-up (`db.pd.q1c.bp.avgdup2.subj.6`).
     assert_eq!(
-        setup_records("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"]),
+        setup_records("BLASTP", &[b">q1\nMKV\n", b">q1\nMKI\n"]),
         None
     );
     // A record with a new id and an earlier one, or an earlier one's name with an accession.
@@ -451,7 +451,7 @@ fn a_refused_batch_gives_ncbis_set_up_error_or_the_refusal() {
         assert!(is_refusal(&error));
     }
     // No record of the batch to set up: the refusal without a set-up.
-    let alone: anyhow::Error = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"])
+    let alone: anyhow::Error = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKI\n"])
         .unwrap()
         .into();
     assert!(is_refusal(
@@ -501,9 +501,12 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
     let held = Some(XmlMatrixFailure::SecondQueryOrEnd);
     let at = |query| Some(XmlFailingQuery { query });
     let (one, two, three) = (&[false][..], &[false; 2][..], &[false; 3][..]);
-    let dup: &[u8] = b">q1\nMKV\n>q1\nMKV\n";
-    let dup3: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q1\nMKV\n";
+    let dup: &[u8] = b">q1\nMKV\n>q1\nMKI\n";
+    let dup3: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q1\nMKI\n";
     let (q1, q2): (&[u8], &[u8]) = (b">q1\nMKV\n", b">q2\nMKV\n");
+    // The repeats below have other letters than their first records: a record repeated as
+    // written is not refused (`a_query_record_repeated_as_written_is_the_record_its_scope_finds`).
+    let q1b: &[u8] = b">q1\nMKI\n";
     // FirstQuery: a repeat in the batch of the run's first searched query (`-db`: a scope per
     // batch; outfmt 5: one scope), not in a later batch (never read by NCBI).
     for span in [Batch, Run] {
@@ -511,11 +514,11 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
         assert_eq!(xml_refusal(first, span, &[(dup3, three)]).0, Some(true));
     }
     assert_eq!(
-        xml_refusal(first, Run, &[(q1, one), (q1, one)]).0,
+        xml_refusal(first, Run, &[(q1, one), (q1b, one)]).0,
         Some(false)
     );
     // The first searched query is the run's, past the records that a range skips.
-    let skipped_first: &[u8] = b">q0\nMKV\n>q1\nMKV\n>q1\nMKV\n";
+    let skipped_first: &[u8] = b">q0\nMKV\n>q1\nMKV\n>q1\nMKI\n";
     let skips = &[true, false, false][..];
     assert_eq!(
         xml_refusal(first, Run, &[(skipped_first, skips)]).0,
@@ -531,14 +534,14 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
         (Some(true), at(Some(1)))
     );
     // `q1 q1 q2`: the results of q1 are accumulated up to q2's batch.
-    let dup_then: &[u8] = b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n";
+    let dup_then: &[u8] = b">q1\nMKV\n>q1\nMKI\n>q2\nMKV\n";
     let accumulated = xml_refusal(held, Run, &[(dup_then, three)]);
     assert_eq!(accumulated, (Some(true), at(Some(2))));
     // A repeat after q2 in q2's batch.
-    let after: &[u8] = b">q2\nMKV\n>q1\nMKV\n";
+    let after: &[u8] = b">q2\nMKV\n>q1\nMKI\n";
     let later = xml_refusal(held, Run, &[(q1, one), (after, two)]);
     assert_eq!(later, (Some(true), at(Some(1))));
-    let repeat_of_second: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q2\nMKV\n";
+    let repeat_of_second: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q2\nMKI\n";
     assert_eq!(
         xml_refusal(held, Run, &[(repeat_of_second, three)]).0,
         Some(true)
@@ -546,17 +549,17 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
     // The first's id again in a later batch before q2 (probe 2's dup b1, the review's `short`,
     // `equal` and `mixed`): NCBI sets it up in the first's letters and accumulates its results.
     assert_eq!(
-        xml_refusal(held, Run, &[(q1, one), (q1, one)]),
+        xml_refusal(held, Run, &[(q1, one), (q1b, one)]),
         (Some(true), at(None))
     );
     let mixed = xml_refusal(held, Run, &[(dup, two), (b">q1\nMKVL\n>q3\nMK\n", two)]);
     assert_eq!(mixed, (Some(true), at(Some(3))));
     // Any repeat in a batch after q2's (dup3 b1, `q1 q2 | q1`): never read.
-    let dup3_b1 = xml_refusal(held, Run, &[(q1, one), (q2, one), (q1, one)]);
+    let dup3_b1 = xml_refusal(held, Run, &[(q1, one), (q2, one), (q1b, one)]);
     assert_eq!(dup3_b1, (Some(false), at(Some(1))));
     let pair: &[u8] = b">q1\nMKV\n>q2\nMKV\n";
     assert_eq!(
-        xml_refusal(held, Run, &[(pair, two), (q1, one)]).0,
+        xml_refusal(held, Run, &[(pair, two), (q1b, one)]).0,
         Some(false)
     );
     // A repeat that a range skips is never set up, searched or formatted (review F3).
@@ -762,7 +765,7 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
     assert!(error.is::<crate::cli::NativeError>(), "{error}");
     // Two batches of a scope each (`-db`, batches of 6 letters): the first's repeat waits for its
     // set-up, the second's (not the first searched query's) stops the reading.
-    let records = parsed_records(b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n>q2\nMKV\n");
+    let records = parsed_records(b">q1\nMKV\n>q1\nMKI\n>q2\nMKV\n>q2\nMKI\n");
     let input = QueryInput::whole(&records);
     let read = || {
         let scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP")
@@ -808,7 +811,7 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
 #[test]
 fn a_call_gets_the_refusal_of_its_batch_where_it_adds_the_batch() {
     use super::{QueryScopeSpan, QueryScopes, ScopeRefusal};
-    let refusal = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"]).unwrap();
+    let refusal = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKI\n"]).unwrap();
     let records = parsed_records(b">q1\nMKV\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_refusal(Some(refusal));
     let error = scopes.add_batch(&records, &[false], 0).unwrap_err();
@@ -1171,6 +1174,50 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     }
 }
 
+// Line DBID item U1d (2026-12-01; NCBI BLAST+ 2.17.0, probes R/ad59/u1dup and
+// R/ad60/u1dup/probe2 of line DBID): a query record repeated with its defline as written and its
+// letters (QIIME2 representative sequences of several runs joined) is the record that NCBI's scope
+// finds for it, in one batch and across the batches of one scope (`-subject`, outfmt 5), whatever
+// lower-case mask either has; a repeat with another title, other letters or its id written
+// another way stays refused, and so does a third record whose ids find two.
+#[test]
+fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let same = parsed_records(b">lcl|a x\nMKVL\n>b y\nMKV\n>lcl|a x\nmkVL\n>lcl|a x\nMKVL\n");
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut one = QueryScopes::new(span, "BLASTP");
+        one.add_batch(&same, &[false; 4], 0).unwrap();
+        let mut two = QueryScopes::new(span, "BLASTN");
+        two.add_batch(&same[..2], &[false; 2], 0).unwrap();
+        two.add_batch(&same[2..], &[false; 2], 2).unwrap();
+        assert!(two.of_query(3).has_key(&local_keys("a")));
+    }
+    for other in [
+        &b">lcl|a x\nMKVL\n>lcl|a z\nMKVL\n"[..],
+        b">lcl|a x\nMKVL\n>lcl|a x\nMKVI\n",
+        b">lcl|a x\nMKVL\n>a x\nMKVL\n",
+        b">lcl|a x\nMKVL\n>lcl|b x\nMKVL\n>lcl|a|lcl|b x\nMKVL\n",
+    ] {
+        let records = parsed_records(other);
+        let last = records.len() - 1;
+        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+            let mut scopes = QueryScopes::new(span, "BLASTP");
+            let error = scopes
+                .add_batch(&records, &vec![false; records.len()], 0)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("two query records have the Seq-id lcl|a"),
+                "{error}"
+            );
+        }
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+        run.add_batch(&records[..last], &vec![false; last], 0)
+            .unwrap();
+        assert!(run.add_batch(&records[last..], &[false], last).is_err());
+    }
+}
+
 /// Only an accession with and without its version, in any case, or a PDB molecule with and
 /// without its chain may be an earlier id of the scope in another form
 /// (`QueryScope::add_version_form`): two chains of one molecule, two versions or two accessions
@@ -1180,22 +1227,22 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
 fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
     let records = parsed_records(fasta);
-    let ids = |n: usize| &records[n].believed().unwrap().ids;
+    let believed = |n: usize| records[n].believed().unwrap();
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
-        .map(|n| scope.add(ids(n), (n, 3), "BLASTP", "BLASTP").unwrap())
+        .map(|n| scope.add(believed(n), (n, 3), "BLASTP", "BLASTP").unwrap())
         .collect();
     assert_eq!(
         others,
         [false, false, true, false, false, true, false, false]
     );
     let mut first = super::QueryScope::default();
-    assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
+    assert!(!first.add(believed(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();
-    first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
+    first.add(believed(0), (0, 3), "BLASTP", "BLASTP").unwrap();
     let mut whole = super::QueryScope::default();
     whole.extend(&first);
-    assert!(whole.add_after_refusal(ids(2), (1, 3)));
+    assert!(whole.add_after_refusal(&believed(2).ids, (1, 3)));
 }
 
 /// A run whose queries' Seq-ids all differ keeps nothing per query for the XML family formats

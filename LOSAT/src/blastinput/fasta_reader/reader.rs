@@ -333,8 +333,9 @@ pub(crate) struct FastaReader<R: Read> {
     believed_keys: std::collections::HashSet<u64>,
     /// The ids of the other role's records of the search (`set_id_scope`).
     id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
-    /// The defline of the record, as written, when its ids are too (`IdScope`'s records without a
-    /// mark have generated ids).
+    /// The defline of the record, as written, when its ids are too, for the mark of a query record
+    /// and of a record of the search's `IdScope` (`add_to_id_scope`; records without a mark have
+    /// generated ids).
     believed_written: Vec<u8>,
     /// The defline line as read, kept when the configuration asks for it
     /// (`ReaderConfig::keep_defline`).
@@ -686,7 +687,10 @@ impl<R: Read> FastaReader<R> {
         }
         self.believed_molecule = named_molecule(&parsed.ids);
         self.believed_written.clear();
-        if self.id_scope.is_some() && !parsed.ids.is_empty() && !parsed.range {
+        if (self.id_scope.is_some() || self.config.role == "query")
+            && !parsed.ids.is_empty()
+            && !parsed.range
+        {
             self.believed_written.extend_from_slice(defline);
         }
         let ids = if parsed.ids.is_empty() || parsed.range {
@@ -1035,14 +1039,20 @@ impl<R: Read> FastaReader<R> {
         ))
     }
 
-    /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
-    /// in `seq_data` are in upper case, whether or not they are packed next. Cold: no reader without
-    /// the option has an id scope.
+    /// `-parse_deflines`: the mark of a query record (`BelievedIds::mark`, by which the query
+    /// batches' scope tells the same record again, `query_batch::QueryScope::add`) and the record's
+    /// ids in the search's scope of both roles (`IdScope::add_record`). The record's letters are
+    /// complete and its letters in `seq_data` are in upper case, whether or not they are packed
+    /// next. Cold: no reader without the option has believed ids.
     fn add_to_id_scope(&mut self) -> Result<(), ReadError> {
         use crate::seqid::id_scope::RecordMark;
-        let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
+        let Some(believed) = &mut self.believed else {
             return Ok(());
         };
+        let query = self.config.role == "query";
+        if self.id_scope.is_none() && !query {
+            return Ok(());
+        }
         let mark = (!self.believed_written.is_empty() && !believed.subject_local()).then(|| {
             RecordMark::new(
                 &self.believed_written,
@@ -1051,12 +1061,18 @@ impl<R: Read> FastaReader<R> {
                 self.gaps.iter().map(|gap| (gap.position, gap.length)),
             )
         });
-        let shared = scope
-            .add_record(&believed.ids, mark, self.config.role, self.config.program)
-            .map_err(ReadError::Unsupported)?;
+        let shared = match &self.id_scope {
+            Some(scope) => scope
+                .add_record(&believed.ids, mark, self.config.role, self.config.program)
+                .map_err(ReadError::Unsupported)?,
+            None => None,
+        };
         // The defline made the only handle of the ids.
         if let Some(ids) = std::sync::Arc::get_mut(believed) {
             ids.shared = shared;
+            if query {
+                ids.mark = mark;
+            }
         }
         Ok(())
     }

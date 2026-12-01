@@ -310,6 +310,14 @@ fn a_reader_error_ends_the_search_in_its_batch_as_on_the_command_line() {
     }
 }
 
+/// `sequence` with another first letter (`A` or `C`, of both alphabets): the letters of a repeat
+/// that is not the earlier record again.
+fn other_letters(sequence: &[u8]) -> Vec<u8> {
+    let mut other = sequence.to_vec();
+    other[0] = if other[0] == b'A' { b'C' } else { b'A' };
+    other
+}
+
 /// FASTA of records named `names`, each of `sequence`, 60 letters a line.
 fn fasta_named(names: &[String], sequence: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
@@ -338,7 +346,10 @@ fn a_scope_holds_the_batches_that_the_reader_delivers() {
         let mut names: Vec<String> = (1..=count).map(|index| format!("q{index}")).collect();
         for (variant, other) in [("in its batch", count - 2), ("in the first batch", 0)] {
             names[count - 1] = names[other].clone();
-            let duplicate = fasta_named(&names, &case.query);
+            // The repeat has other letters: a record repeated as written is searched as read
+            // (`query_batch::QueryScope::repeats_record`).
+            let mut duplicate = fasta_named(&names[..count - 1], &case.query);
+            duplicate.extend_from_slice(&fasta_named(&names[count - 1..], &other_letters(&case.query)));
             let name = format!("{} {variant}", case.program.name());
             for outfmt in ["6", "5"] {
                 // The second id alone: LOSAT's refusal.
@@ -491,7 +502,9 @@ fn tblastx_refuses_two_queries_of_one_id_after_their_batch() {
         .iter()
         .map(|name| name.to_string())
         .collect();
-    let text = fasta_named(&names, &query);
+    // The second `q1` has other letters: a record repeated as written is searched as read.
+    let mut text = fasta_named(&names[..5], &query);
+    text.extend_from_slice(&fasta_named(&names[5..], &other_letters(&query)));
     // Subjects with letters: the reports of the first batch (`q1` to `q4`), then the refusal.
     let subject = fasta_named(&["s1".to_string()], &coding(&protein(1100)));
     ends_as_the_command_line(
@@ -543,10 +556,11 @@ fn an_error_of_ncbi_before_the_refusal_comes_first() {
     assert_eq!((report.is_empty(), error.as_deref()), (true, Some(ncbi)));
     let (rows, error) = batches_with(Program::Psiblast, &text, &subject, &options);
     assert_eq!((rows, error.as_deref()), (0, Some(ncbi)));
-    // `q1` with letters: the report of `q1` and `q2`, then the refusal of the second `q1`.
+    // `q1` with letters: the report of `q1` and `q2`, then the refusal of the second `q1` (of
+    // other letters: a record repeated as written is searched as read).
     let mut text = named("q1", protein);
     text.extend_from_slice(&named("q2", protein));
-    text.extend_from_slice(&named("q1", protein));
+    text.extend_from_slice(&named("q1", &other_letters(protein)));
     ends_as_the_command_line(
         "psiblast: the refusal after the batches before",
         Program::Psiblast,

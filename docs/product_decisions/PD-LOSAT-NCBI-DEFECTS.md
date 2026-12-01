@@ -1164,7 +1164,7 @@
   BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that make no
   PSSM write the found query in the tables, the organism report and BLASTN's SAM, as NCBI does, for the query's own,
   generated or weak id, RPSBLAST, psiblast's `-in_pssm` and psiblast's rounds after the first for the generated id
-  alone; what stays refused is narrowed in that item; inside the class accepted 2026-11-02, as 1.24, 1.28 and 1.39;
+  alone, and the generated id in a round that makes a PSSM (its next PSSM checked after the round's report); what stays refused is narrowed in that item; inside the class accepted 2026-11-02, as 1.24, 1.28 and 1.39;
   decisions XT-X7-2b-1 to XT-X7-2b-22 and XT-115-4 to XT-115-6, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
@@ -5864,7 +5864,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   it (a text id without an accession found by its own name, too: `sp||NAME`, whose id has a release, does not take a
   query `gb||NAME`, row `db.x72.bp.name_only.f6.reject`; `gb||NAME` takes `emb||NAME` and `sp||NAME`, rows
   `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
-  rounds after the first by the generated id (the PSSM query's) alone,
+  rounds after the first by the generated id (the PSSM query's) alone, and by the generated id in a round that makes a
+  PSSM (psiblast's round 1 of a multi-round or PSSM-saving FASTA run, deltablast's rounds that make a PSSM; its next
+  PSSM is checked after the round's report),
   not where the PSSM's query has iupacaa letters in lower case, which NCBI's found Bioseq shows and counts as they are
   (row `db.x72.ps.inpssm_lower.f6.reject`): the query's ids, `N/A` for its title and taxonomy, its length, and the
   rows and counts of its letters (in TBLASTX their translation at the sequence's frame; SAM names it by `GetAccVer`

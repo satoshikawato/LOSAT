@@ -515,8 +515,9 @@ pub(crate) enum WrittenFinds {
     All,
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
     /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
-    /// none) and psiblast's `-in_pssm` (whose one query is the PSSM's, found by its id through the
-    /// generated path; `Refused` where the PSSM query's Bioseq letters are not its record's).
+    /// none) and psiblast's other PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the
+    /// first, whose one query is the PSSM's, found by its id through the generated path;
+    /// `Refused` where the PSSM query's Bioseq letters are not its record's).
     GeneratedOnly,
     /// No find is written: psiblast's `-phi_pattern`, whose reports read the counts of the
     /// pattern's occurrence lists, cloned from the hit lists before `HeldLetters::recounted`

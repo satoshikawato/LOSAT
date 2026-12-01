@@ -2415,12 +2415,12 @@ impl BlastpReport {
 
     /// Which finds of a reported sequence as a query the reports of `args`' calls may write
     /// (`report::query_bioseq::WrittenFinds`): none with a pattern (`-phi_pattern`, decision
-    /// XT-X7-2b-12) or with a PSSM query (`-in_pssm`) of iupacaa letters with one in lower case
+    /// XT-X7-2b-12) or with a PSSM query (`-in_pssm`, `-in_msa`) of iupacaa letters with one in lower case
     /// (`BioseqLetters::LowerCasePssm`, which NCBI's found Bioseq shows and counts as they are
     /// while LOSAT's found query holds the capitals; review 1 A2 of line XT item X7-2b, B3,
     /// decisions XT-115-6, XT-X7-2b-17; deltablast's `-query_loc` letters,
     /// `BioseqLetters::QueryLocRecord`, are the found query's: XT-X7-2b-20), generated ids only
-    /// in rpsblast and psiblast's PSSM searches (`-in_pssm` and the later rounds), else all
+    /// in rpsblast and psiblast's PSSM searches (`-in_pssm`, `-in_msa` and the later rounds), else all
     /// (blastp, psiblast, and deltablast, which always reads FASTA queries into its scope,
     /// deltablast_app.cpp:293; a `-query_loc` range's own ids are the caller's refusal,
     /// `resolve_seen_queries`' `can_show`).

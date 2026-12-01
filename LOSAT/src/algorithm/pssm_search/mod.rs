@@ -48,7 +48,7 @@ pub(crate) struct PssmStats {
 /// decision XT-X7-2b-17; a deltablast range's are not, XT-X7-2b-20).
 #[derive(Debug, Clone)]
 pub(crate) enum BioseqLetters {
-    /// A PSSM query (`-in_pssm`) of iupacaa letters with one in lower case, as they are: the
+    /// A PSSM query (`-in_pssm`, `-in_msa`) of iupacaa letters with one in lower case, as they are: the
     /// search reads each as its capital (the record's letter), and the reports show and compare
     /// it as it is (`in_pssm::query_residues`, `report::row_letters::QueryLetters`).
     LowerCasePssm(std::sync::Arc<[u8]>),

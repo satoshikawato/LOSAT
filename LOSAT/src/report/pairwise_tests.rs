@@ -971,7 +971,7 @@ fn sbjct_positions_past_int4_are_their_values() {
     }
 }
 
-// The Sbjct rows of NCBI 2.17.0+'s outfmt 0 of the probes N5 and N6 (ls/probe_rvD/out/
+// The Sbjct rows of NCBI's outfmt 0 of the probes N5 and N6 (ls/probe_rvD/out/
 // ncbi.N5.f0.out, ncbi.N6.f0.out; the same in both): subject s8's letters 51..=650.
 const S8_SBJCT: [&str; 10] = [
     "Sbjct  51          TAGCATATCCGGATTTAATCAATGTATATCCTACCCTCGCCGTAGGTAATCTAGCGTTTA  110",
@@ -984,6 +984,20 @@ const S8_SBJCT: [&str; 10] = [
     "Sbjct  471         CAACGTCGCCGGCAAGGATCGAGCTAACGTCCTGACTTCATGCCGAATCTCTGGTCCTCG  530",
     "Sbjct  531         GCGGTCGATATGACTTCCAGCCTACCAACAAAGCTCGGGCCCCGTTGAGTCAATAATGAT  590",
     "Sbjct  591         GCCTACTGTCCAGGGATTTAAGTTGCCATCAACTGTCTCTAGGATCGTCGTTTTGCACAA  650",
+];
+// The Sbjct rows of NCBI's outfmt 0 of the minus-strand probes N5m and N6m (ls/probe_13f/out/
+// ncbi.N5m.f0.out, ncbi.N6m.f0.out; the same in both): subject s8's reverse complement 650..=51.
+const S8_MINUS_SBJCT: [&str; 10] = [
+    "Sbjct  650         TTGTGCAAAACGACGATCCTAGAGACAGTTGATGGCAACTTAAATCCCTGGACAGTAGGC  591",
+    "Sbjct  590         ATCATTATTGACTCAACGGGGCCCGAGCTTTGTTGGTAGGCTGGAAGTCATATCGACCGC  531",
+    "Sbjct  530         CGAGGACCAGAGATTCGGCATGAAGTCAGGACGTTAGCTCGATCCTTGCCGGCGACGTTG  471",
+    "Sbjct  470         GATAAAGCGAGGAAGGTCTCGATAGAAGCCAGATGTAACTGGCATAAGGCGTATCAGGGA  411",
+    "Sbjct  410         TTTTACAGCCCTCGCAGGTAGGAAGACAGCCAGCCAAACCTAATTGTCGAGAGAGCGCGT  351",
+    "Sbjct  350         CGCACACGTGAACGTGATTCCTAGGTAGGTTATGCTGATAGCCCTTGTTTAGTATCTGAG  291",
+    "Sbjct  290         TGGGCGCGCTGATGACGCGTGTCGAGGCCAGCTCGCGTAATAATTGAATATAGAGGCCTC  231",
+    "Sbjct  230         ATTGTTTTCCATATTCCAATTTTTGGAAATCTGTCGCCTACTCCGACTCACAGGTTAAGA  171",
+    "Sbjct  170         TAATGTCTTCTGTTATAGTAACTCGGCATCTTCCTGTTTTTATGAGCTTGGGACTTCTCT  111",
+    "Sbjct  110         TAAACGCTAGATTACCTACGGCGAGGGTAGGATATACATTGATTAAATCCGGATATGCTA  51",
 ];
 // The Query rows of N5: 600 columns from 2147483601, past the query (`-`).
 const N5_QUERY: [&str; 10] = [
@@ -1108,22 +1122,50 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
         );
     }
     // An archive's HSP on the minus strand (`blast_formatter`: query frame -1) whose query row
-    // ends past 2^31: the Dense-seg made again has the archive's starts (the query's counted from
-    // its 64-bit end, not from its wrapped `int`).
-    let minus = Hit {
-        length: 600,
-        q_start: 2_147_483_601,
-        q_end: 2_147_484_200,
-        s_start: 650,
-        s_end: 51,
-        query_frame: -1,
-        gap_info: None,
-        ..make_hit()
-    };
-    let mut segments = crate::report::serial::seqalign::Segments::default();
-    crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
-    assert_eq!(segments.starts(), [2_147_483_600, 50]);
-    assert_eq!(segments.lens(), [600]);
+    // ends past 2^31 (probes N5m and N6m, ls/probe_13f/out/ncbi.N5m.f0.out and ncbi.N6m.f0.out):
+    // the Dense-seg made again has the archive's starts (the query's counted from its 64-bit end,
+    // not from its wrapped `int`), and `write_alignment_with_sequences` matches NCBI's rows.
+    let s8_minus = row_letters(&S8_MINUS_SBJCT);
+    for (q_start, expected_query, label) in [
+        (2_147_483_601usize, &N5_QUERY, "N5m"),
+        (2_147_483_049, &N6_QUERY, "N6m"),
+    ] {
+        let minus = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start: 650,
+            s_end: 51,
+            query_frame: -1,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut segments = crate::report::serial::seqalign::Segments::default();
+        crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
+        assert_eq!(
+            segments.starts(),
+            [(q_start - 1) as crate::core::subject_pos::SubjectPos, 50],
+            "{label} starts"
+        );
+        assert_eq!(segments.lens(), [600], "{label} lens");
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &minus,
+            &gaps,
+            &s8_minus,
+            Default::default(),
+            None,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            rows_of_600(expected_query, &S8_MINUS_SBJCT),
+            "{label}"
+        );
+    }
 }
 
 // `write_buffered` writes every letter once and in order across its buffer's ends, `char`s of

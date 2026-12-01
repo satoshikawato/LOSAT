@@ -10,6 +10,7 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
         strands: [Strand::Unknown, Strand::Unknown],
         widths: [1, 1],
         first_minus: false,
+        wrapped: [false; 2],
         translated: false,
     };
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
@@ -28,6 +29,7 @@ fn subject_range_spans_row_one() {
         strands: [Strand::Plus, Strand::Plus],
         widths: [1, 1],
         first_minus: false,
+        wrapped: [false; 2],
         translated: false,
     };
     assert_eq!(subject_range(&ds), Some((20, 26)));

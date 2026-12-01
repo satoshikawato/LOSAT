@@ -115,6 +115,20 @@ impl AlignRow {
         }
     }
 
+    /// The highest position of the row (`GetSeqStop`) computed in 64 bits from a start and a
+    /// length, as the row holds it: where an interval of the row runs backwards (`wrapped`: a
+    /// Std-seg interval whose `to` is below its `from`, every position of the row below 2^32, so
+    /// that NCBI's `TSeqPos` length wraps), NCBI's `TSeqPos` in either row (the low 32 bits: that
+    /// interval's `to`), else [`AlignRow::seq_pos`].
+    #[inline]
+    pub(crate) const fn seq_stop(self, stop: u64, wrapped: bool) -> u64 {
+        if wrapped {
+            AlignRow::Query.seq_pos(stop)
+        } else {
+            self.seq_pos(stop)
+        }
+    }
+
     /// A signed position of the row computed in 64 bits, as the row holds it: the query's low 32
     /// bits as NCBI's `TSignedSeqPos` or `int` (2^31 is -2^31), a subject's value.
     #[inline]

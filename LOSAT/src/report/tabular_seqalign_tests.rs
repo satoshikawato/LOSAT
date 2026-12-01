@@ -421,6 +421,7 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
             widths: [1, 1],
             translated: false,
             first_minus: false,
+            wrapped: [false; 2],
         };
         assert_eq!(row_extent(&ds, 1), Some((base + 12, base + 15)));
         let letters = RowLetters {
@@ -442,8 +443,9 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062 (quoted at
 // `row_hsp`): the query row's first and last positions are NCBI's `int` of its `TSeqPos` plus 1,
 // wrapping where the row ends at 2^31 or past it (Owner Q-LS-OUT=A, 2026-11-30: the query row
-// keeps NCBI's values; `AlignRow`), a subject row's their values. NCBI 2.17.0+'s rows of the
-// probes N5 and N6 (ls/probe_rvD/out/ncbi.N5.f6.out, ncbi.N6.f6.out) and Q1
+// keeps NCBI's values; `AlignRow`), a subject row's their values. NCBI 2.17.0's rows of the
+// probes N5 and N6 (ls/probe_rvD/out/ncbi.N5.f6.out, ncbi.N6.f6.out), their minus-strand variants
+// N5m and N6m (ls/probe_13f/out/ncbi.N5m.f6.out, ncbi.N6m.f6.out) and Q1
 // (ls/probe_fixC/Q1.ncbi.out): a Dense-seg of 600 letters from query `q` and subject 50.
 #[test]
 fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
@@ -454,17 +456,39 @@ fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
         subject: RowSequence::NONE,
         codes: &BLASTN_CODES,
     };
-    for (q, expected) in [
-        (2_147_483_600, (2_147_483_601, -2_147_483_096, 51, 650)),
-        (2_147_483_048, (2_147_483_049, -2_147_483_648, 51, 650)),
-        (2_147_483_640, (2_147_483_641, -2_147_483_056, 51, 650)),
+    for (q, strands, expected) in [
+        (
+            2_147_483_600,
+            "plus, plus",
+            (2_147_483_601, -2_147_483_096, 51, 650),
+        ),
+        (
+            2_147_483_048,
+            "plus, plus",
+            (2_147_483_049, -2_147_483_648, 51, 650),
+        ),
+        (
+            2_147_483_640,
+            "plus, plus",
+            (2_147_483_641, -2_147_483_056, 51, 650),
+        ),
+        (
+            2_147_483_600,
+            "minus, plus",
+            (2_147_483_601, -2_147_483_096, 650, 51),
+        ),
+        (
+            2_147_483_048,
+            "minus, plus",
+            (2_147_483_049, -2_147_483_648, 650, 51),
+        ),
     ] {
         let align = value(&format!(
             "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 585 }}, \
              {{ id str \"e_value\", value real {{ 0, 10, 0 }} }}, \
              {{ id str \"bit_score\", value real {{ 1081, 10, 0 }} }} }}, segs denseg {{ dim 2, \
              numseg 1, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ {q}, 50 }}, \
-             lens {{ 600 }} }} }}"
+             lens {{ 600 }}, strands {{ {strands} }} }} }}"
         ));
         let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
         let mut buffers = RowBuffers::default();
@@ -472,7 +496,92 @@ fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
         assert_eq!(
             (row.q_start, row.q_end, row.s_start, row.s_end),
             expected,
-            "query start {q}"
+            "query start {q} ({strands})"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:780-790
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
+// A Std-seg row with an interval whose `to` is below `from` (`TXw`, ls/probe_fixC/TXw.ncbi.out:
+// `101 99 101 99`): its length wraps in `TSeqPos`, so its stop ends at NCBI's wrapped 32-bit
+// position (`PairDenseg::wrapped` and `AlignRow::seq_stop`). The wrap is per row: when only the
+// query row runs backwards, a non-reversed subject row past 2^32 keeps its true positions.
+#[test]
+fn a_std_seg_interval_that_runs_backwards_ends_where_ncbis_does() {
+    use crate::report::archive::read::ArchiveReader;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::stream::guess_encoding;
+    const P32: i64 = 1 << 32;
+    let spec = spec("qstart qend sstart send");
+    let ctx = blastn_context(&spec);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: &BLASTN_CODES,
+    };
+    let align = value(
+        "Seq-align ::= { type diags, segs std { { dim 2, ids { local str \"q1\", \
+         local str \"s1\" }, loc { int { from 100, to 98, strand plus, id local str \
+         \"q1\" }, int { from 100, to 98, strand plus, id local str \"s1\" } }, \
+         scores { { id str \"score\", value int 1060 }, { id str \"e_value\", value real \
+         { 0, 10, 0 } }, { id str \"bit_score\", value real { 488, 10, 0 } } } } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let mut buffers = RowBuffers::default();
+    let mut coords = |item: &crate::report::serial::seqalign_read::ReadAlign<'_>| {
+        let row = hsp(item, &ctx, &empty, &mut buffers).unwrap();
+        (row.q_start, row.q_end, row.s_start, row.s_end)
+    };
+    assert_eq!(coords(&read[0]), (101, 99, 101, 99));
+
+    // Per-row wrap in an archive: segment 1 aligns 15 bases at subject `P32 + 100..=P32 + 114`;
+    // segment 2 runs backwards on the query (`100..98`) opposite a subject gap, so only row 0
+    // wraps (`1..99`) while the non-reversed subject row keeps its true positions past 2^32.
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/rpstblastn_mixnh.asn"
+    ))
+    .expect("the fixture");
+    let first_seg = raw
+        .replacen(
+            "from 79,\n                to 126,\n                strand minus",
+            "from 0,\n                to 14,\n                strand plus",
+            1,
+        )
+        .replacen(
+            "from 135,\n                to 150,\n                strand unknown",
+            &format!(
+                "from {},\n                to {},\n                strand plus",
+                P32 + 100,
+                P32 + 114
+            ),
+            1,
+        );
+    let marker = "\n          }\n        }\n      },";
+    let at = first_seg
+        .find(&format!("from {},", P32 + 100))
+        .expect("edited subject");
+    let end = at + first_seg[at..].find(marker).expect("Std-seg end") + "\n          }".len();
+    let archive_text = format!(
+        "{},\n          {{ dim 2, loc {{ int {{ from 100, to 98, strand plus, id local str \
+         \"Query_1\" }}, empty general {{ db \"CDD\", tag id 101 }} }} }}{}",
+        &first_seg[..end],
+        &first_seg[end..]
+    );
+    let guessed = guess_encoding(archive_text.as_bytes());
+    let mut reader = ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE));
+    let (archive, posts) = reader.next_archive().expect("an archive");
+    assert!(posts.is_empty(), "{posts:?}");
+    let archive = archive.expect("archive read");
+    let aligns = archive
+        .search
+        .as_ref()
+        .expect("search")
+        .as_ref()
+        .expect("some search")
+        .results
+        .alignments();
+    let read = read_set(&aligns[..1], false);
+    assert_eq!(coords(&read[0]), (1, 99, P32 + 101, P32 + 115));
 }

@@ -104,6 +104,10 @@ pub(crate) struct PairDenseg {
     /// Whether the tabular formats reverse it (tabular.cpp:943-952): not translated, with
     /// strands, the first minus.
     pub(crate) first_minus: bool,
+    /// Whether a row has a Std-seg interval that runs backwards (its `to` below its `from`), whose
+    /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
+    /// (`AlignRow::seq_stop`).
+    pub(crate) wrapped: [bool; 2],
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
@@ -429,6 +433,9 @@ impl<'a> ReadAlign<'a> {
         let mut determined: Vec<bool> = Vec::with_capacity(segs.len());
         let mut ids: Vec<&ParsedSeqId> = Vec::new();
         let mut row_lens: Vec<u32> = Vec::new();
+        // By row: an interval that runs backwards, a position of 2^32 or more.
+        let mut wrapped: Vec<bool> = Vec::new();
+        let mut wide: Vec<bool> = Vec::new();
         let mut dim = 0usize;
         for (seg, ss) in segs.iter().enumerate() {
             lens.push(0);
@@ -439,6 +446,8 @@ impl<'a> ReadAlign<'a> {
                 if seg == 0 {
                     widths.push(0);
                     strands.push(0);
+                    wrapped.push(false);
+                    wide.push(false);
                 } else if row >= dim {
                     return Err(ReadStop::Unsupported(
                         "a Std-seg of more rows than the first, which NCBI BLAST+ reads past its \
@@ -461,7 +470,20 @@ impl<'a> ReadAlign<'a> {
                         }
                         starts.push(from as i64);
                         // NCBI's `TSeqPos` length (`to - from + 1` with its wrap, the low 32 bits
-                        // of the same sum in 64 bits): a segment's letters below 2^32.
+                        // of the same sum in 64 bits): a segment's letters below 2^32. Where the
+                        // interval runs backwards (`to` below `from`) the length wraps and the
+                        // row ends at NCBI's `TSeqPos` stop, the low 32 bits (`wrapped`,
+                        // `AlignRow::seq_stop`): in a row whose positions are all below 2^32,
+                        // the interval's `to`. A row that also holds a position of 2^32 or more,
+                        // which NCBI does not read, has no such stop.
+                        wrapped[row] |= to < from;
+                        wide[row] |= from.max(to) > u64::from(u32::MAX);
+                        if wrapped[row] && wide[row] {
+                            return Err(ReadStop::Unsupported(
+                                "a Std-seg row with an interval that runs backwards and a \
+                                 position past 2^32 - 1",
+                            ));
+                        }
                         let row_len = to.wrapping_sub(from).wrapping_add(1) as u32;
                         row_lens.push(row_len);
                         let seg_len = &mut lens[seg];
@@ -622,14 +644,16 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [widths[0], widths[1]];
         }
-        pair_of(
+        let mut ds = pair_of(
             starts,
             lens.into_iter().map(i64::from).collect(),
             [strand(strands[0]), strand(strands[1])],
             pair_widths,
             true,
             false,
-        )
+        )?;
+        ds.wrapped = [wrapped[0], wrapped[1]];
+        Ok(ds)
     }
 }
 
@@ -701,6 +725,7 @@ fn pair_of(
         widths,
         translated,
         first_minus,
+        wrapped: [false; 2],
     })
 }
 

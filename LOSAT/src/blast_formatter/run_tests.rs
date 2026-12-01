@@ -305,3 +305,58 @@ fn check_in_mirrors_run_before_opening_archive() {
         )
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230, 780-790
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
+// A Std-seg whose intervals run backwards (`from 100, to 98` on both rows, as in TXw): in tabular
+// output (`-outfmt "6 qstart qend sstart send"`) it prints NCBI's wrapped 32-bit stops (`101 99
+// 101 99`), and in `-outfmt 5` its empty range throws NCBI's `Row is empty`, which iteration 2
+// catches (empty `<Iteration_hits>`, exit status 0, iteration 3 continues).
+#[test]
+fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
+    ))
+    .expect("the fixture");
+    let start = text.find("segs denseg {").expect("first denseg");
+    let end = start
+        + text[start..]
+            .find("\n        }\n      }")
+            .expect("denseg end")
+        + "\n        }".len();
+    let std_seg = "segs std {\n          {\n            dim 2,\n            ids {\n              \
+                   local str \"Query_2\",\n              local str \"Subject_9\"\n            },\n\
+                   loc {\n              int {\n                from 100,\n                to 98,\n\
+                   strand plus,\n                id local str \"Query_2\"\n              },\n\
+                   int {\n                from 100,\n                to 98,\n                \
+                   strand plus,\n                id local str \"Subject_9\"\n              }\n\
+                   }\n          }\n        }";
+    let edited = format!("{}{std_seg}{}", &text[..start], &text[end..]);
+    let (status, out, err) = run_words(
+        &["-archive", "-", "-outfmt", "6 qstart qend sstart send"],
+        edited.as_bytes(),
+    );
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out.lines().next(), Some("101\t99\t101\t99"), "{out}");
+
+    let (status, out, err) = run_words(&["-archive", "-", "-outfmt", "5"], edited.as_bytes());
+    assert_eq!(status, 0, "{err}");
+    assert!(
+        out.contains(
+            "<Iteration_iter-num>2</Iteration_iter-num>\n  \
+             <Iteration_query-ID>Query_2</Iteration_query-ID>\n  \
+             <Iteration_query-def>mq1 query matching several subjects</Iteration_query-def>\n  \
+             <Iteration_query-len>600</Iteration_query-len>\n\
+             <Iteration_hits>\n\n\
+             <Iteration>\n  \
+             <Iteration_iter-num>3</Iteration_iter-num>"
+        ),
+        "{out}"
+    );
+    assert!(
+        err.contains("Error: Failed s_BlastXMLAddIteration Q(0/1")
+            && err.contains("CSeq_align::GetSeqRange(): Row is empty"),
+        "{err}"
+    );
+}

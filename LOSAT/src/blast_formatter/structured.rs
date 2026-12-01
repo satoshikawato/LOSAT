@@ -1567,6 +1567,20 @@ impl<'r> HspMaker<'_, '_, 'r> {
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
         let translated = align.variant() == "std";
         let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:243-246
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:231-234
+        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:262-264, 283-285
+        // A Std-seg's `GetSeqStart` and `GetSeqStop` are its `GetSeqRange` (`std_range`), read
+        // before the rows' letters: a row whose intervals all run backwards throws NCBI's `Row is
+        // empty`, which the report catches.
+        let std_ranges = if translated {
+            Some([
+                align.std_range(0).map_err(caught_read_stop)?,
+                align.std_range(1).map_err(caught_read_stop)?,
+            ])
+        } else {
+            None
+        };
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
             &ds.starts,
@@ -1603,6 +1617,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
         let hsp = build_xml_hsp(
             &ds,
             &aln,
+            std_ranges,
             scores,
             both_na && !translated,
             &row_letters,
@@ -1679,6 +1694,7 @@ struct HspScores {
 fn build_xml_hsp(
     ds: &PairDenseg,
     aln: &AlnMap<'_>,
+    std_ranges: Option<[(u64, u64); 2]>,
     scores: HspScores,
     blastn: bool,
     letters: &RowLetters<'_>,
@@ -1703,15 +1719,21 @@ fn build_xml_hsp(
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:216-247
-    // `GetSeqStart` / `GetSeqStop` of the Dense-seg (`AlnMap::seq_start` / `seq_stop`: a row's
-    // positions do not change with the order of its segments) plus one. The query's: NCBI's
-    // unsigned `TSeqPos` stored in an `int`, wrapping where the row ends at 2^31 or past
-    // (AGENTS.md); the subject's: their values past 2^31 (`AlignRow`; line RG-D2 item ls, Owner
-    // 2026-11-30 Q-LS-OUT=A).
-    let query_from = query_one_based(aln.seq_start(0));
-    let query_to = query_one_based(aln.seq_stop(0));
-    let mut hit_from: SubjectPos = AlignRow::Subject.one_based(aln.seq_start(1));
-    let mut hit_to: SubjectPos = AlignRow::Subject.one_based(aln.seq_stop(1));
+    // `GetSeqStart` / `GetSeqStop` of the Seq-align plus one: a Std-seg's `GetSeqRange`
+    // (`std_ranges`), else the Dense-seg's (`AlnMap::seq_start` / `seq_stop`: a row's positions
+    // do not change with the order of its segments). The query's: NCBI's unsigned `TSeqPos`
+    // stored in an `int`, wrapping where the row ends at 2^31 or past (AGENTS.md); the subject's:
+    // their values past 2^31 (`AlignRow`; line RG-D2 item ls, Owner 2026-11-30 Q-LS-OUT=A).
+    let [(q_start, q_stop), (s_start, s_stop)] = std_ranges.unwrap_or_else(|| {
+        [
+            (aln.seq_start(0), aln.seq_stop(0)),
+            (aln.seq_start(1), aln.seq_stop(1)),
+        ]
+    });
+    let query_from = query_one_based(q_start);
+    let query_to = query_one_based(q_stop);
+    let mut hit_from: SubjectPos = AlignRow::Subject.one_based(s_start);
+    let mut hit_to: SubjectPos = AlignRow::Subject.one_based(s_stop);
     // Frames 1 and the minus subject's range reversed for a `kIsBlastn` HSP (`blastn`), else 0.
     let (query_frame, hit_frame) = if blastn {
         if ds.first_minus {

@@ -1648,6 +1648,52 @@ fn a_std_seg_interval_past_uint4_is_read_from_an_archive() {
     assert!(overflow.contains("overflow"), "{overflow}");
 }
 
+/// A Std-seg subject interval that runs backwards (its `to` below its `from`) in a row that holds
+/// a position of 2^32 or more: NCBI reads no such position, and a stop of the row at NCBI's
+/// wrapped `TSeqPos` (`AlignRow::seq_stop`) is no position of it, so the alignment reader refuses
+/// it; the archive itself reads and writes back.
+#[test]
+fn a_std_seg_interval_that_runs_backwards_past_uint4_is_refused() {
+    use crate::report::serial::seqalign_read::{read_set, ReadStop};
+    const P32: i64 = 1 << 32;
+    const REFUSAL: &str = "a Std-seg row with an interval that runs backwards and a position \
+                           past 2^32 - 1";
+    let text = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let interval = |from: i64, to: i64| {
+        format!("from {from},\n                to {to},\n                strand unknown")
+    };
+    let first = interval(135, 150);
+    assert!(text.contains(&first));
+    let refusal = |edited: &str, label: &str| {
+        let read = round_trips(edited, label);
+        let aligns = search_of(&read[0]).results.alignments();
+        match read_set(&aligns[..1], false)[0].dense_seg(false) {
+            Err(ReadStop::Unsupported(what)) => what,
+            other => panic!("{label}: {other:?}"),
+        }
+    };
+    for (from, to) in [(P32 + 100, P32 + 98), (P32 + 5, 98)] {
+        let edited = text.replacen(&first, &interval(from, to), 1);
+        assert_eq!(refusal(&edited, &from.to_string()), REFUSAL, "{from}..{to}");
+    }
+    // The interval below 2^32 in a row whose other segment lies past it.
+    let segment = "\n          }\n        }\n      },";
+    let wide = text.replacen(&first, &interval(P32 + 135, P32 + 150), 1);
+    let at = wide.find(&interval(P32 + 135, P32 + 150)).unwrap();
+    let end = at + wide[at..].find(segment).expect("the Std-seg's end") + "\n          }".len();
+    let mixed = format!(
+        "{},\n          {{\n            dim 2,\n            loc {{\n              int {{\n                \
+         from 200,\n                to 198,\n                strand minus,\n                \
+         id local str \"Query_1\"\n              }},\n              int {{\n                \
+         from 100,\n                to 98,\n                strand unknown,\n                \
+         id general {{\n                  db \"CDD\",\n                  tag id 101\n                \
+         }}\n              }}\n            }}\n          }}{}",
+        &wide[..end],
+        &wide[end..]
+    );
+    assert_eq!(refusal(&mixed, "mixed"), REFUSAL);
+}
+
 /// `blastn_multi.asn` with its first Seq-align's Dense-seg made a Dense-diag (its starts
 /// `{ 0, 50 }`), as the writer writes it.
 fn dense_diag_archive() -> String {

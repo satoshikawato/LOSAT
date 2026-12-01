@@ -2351,7 +2351,8 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                         )?;
                     }
                 }
-                let (start, end) = (left.wrapping_add(1) as i64, right.wrapping_add(1) as i64);
+                let kind = AlignRow::of(row);
+                let (start, end) = (kind.one_based(left), kind.one_based(right));
                 write_sequence_row(
                     writer,
                     label,

@@ -31,7 +31,7 @@ use std::io::{self, Write};
 
 use aln_vec::AlnMap;
 
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{AlignRow, SubjectPos};
 
 /// A sequence of a query's section, as NCBI's `CAlnMix` tells sequences apart (by their Bioseq
 /// handle, `x_IdentifyAlnMixSeq`): the query, or a subject by the caller's key. The caller gives
@@ -1770,7 +1770,7 @@ fn display_row_data_set(
         if has_sequence {
             let front = |list: &VecDeque<u64>| -> io::Result<i64> {
                 list.front()
-                    .map(|&value| value.wrapping_add(1) as i64)
+                    .map(|&value| AlignRow::of(row).one_based(value))
                     .ok_or_else(|| internal("a row has no coordinates for a line"))
             };
             let end = front(&rows.strings[row].rights)?;

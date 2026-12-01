@@ -37,7 +37,7 @@ use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::common::GapEditOp;
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{query_one_based, AlignRow, SubjectPos};
 use crate::ncbi_app::Diag;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::report::archive::read::options::{BuiltOptions, EProgram};
@@ -1706,14 +1706,12 @@ fn build_xml_hsp(
     // `GetSeqStart` / `GetSeqStop` of the Dense-seg (`AlnMap::seq_start` / `seq_stop`: a row's
     // positions do not change with the order of its segments) plus one. The query's: NCBI's
     // unsigned `TSeqPos` stored in an `int`, wrapping where the row ends at 2^31 or past
-    // (AGENTS.md); the subject's: their values past 2^31 (line RG-D2 item ls, Owner 2026-11-30
-    // Q-LS-OUT=A).
-    let one_based = |pos: u64| (pos as u32).wrapping_add(1) as i32;
-    let query_from = one_based(aln.seq_start(0));
-    let query_to = one_based(aln.seq_stop(0));
-    let subject_one_based = |pos: u64| SubjectPos::try_from(pos + 1).unwrap_or(SubjectPos::MAX);
-    let mut hit_from = subject_one_based(aln.seq_start(1));
-    let mut hit_to = subject_one_based(aln.seq_stop(1));
+    // (AGENTS.md); the subject's: their values past 2^31 (`AlignRow`; line RG-D2 item ls, Owner
+    // 2026-11-30 Q-LS-OUT=A).
+    let query_from = query_one_based(aln.seq_start(0));
+    let query_to = query_one_based(aln.seq_stop(0));
+    let mut hit_from: SubjectPos = AlignRow::Subject.one_based(aln.seq_start(1));
+    let mut hit_to: SubjectPos = AlignRow::Subject.one_based(aln.seq_stop(1));
     // Frames 1 and the minus subject's range reversed for a `kIsBlastn` HSP (`blastn`), else 0.
     let (query_frame, hit_frame) = if blastn {
         if ds.first_minus {

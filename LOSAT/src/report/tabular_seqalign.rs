@@ -17,6 +17,7 @@
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
 
 use crate::algorithm::tblastx::report::DisplayCode;
+use crate::core::subject_pos::AlignRow;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
@@ -478,8 +479,15 @@ pub(crate) fn row_hsp<'r>(
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     // (translated: each row swapped where its own strand is minus; not translated: the query as
-    // it is, the subject swapped where its strand, or the query's, is minus.)
-    let first_last = |row: usize| (aln.seq_start(row) as i64 + 1, aln.seq_stop(row) as i64 + 1);
+    // it is, the subject swapped where its strand, or the query's, is minus.) The query's in
+    // NCBI's `int`, a subject's at their values (`AlignRow`).
+    let first_last = |row: usize| {
+        let kind = AlignRow::of(row);
+        (
+            kind.one_based(aln.seq_start(row)),
+            kind.one_based(aln.seq_stop(row)),
+        )
+    };
     let (q_first, q_last) = first_last(0);
     let (s_first, s_last) = first_last(1);
     let minus = |row: usize| ds.strands[row] == Strand::Minus;

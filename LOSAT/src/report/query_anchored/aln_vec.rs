@@ -11,6 +11,7 @@
 use std::io;
 
 use super::{Denseg, SeqKey, Sequences};
+use crate::core::subject_pos::AlignRow;
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:321-325
 #[derive(Clone, Copy)]
@@ -595,11 +596,13 @@ impl<'d> AlnMap<'d> {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:199-405
     /// (The arithmetic is that of NCBI's types: `TSeqPos` (`u32`) wraps, `TSignedSeqPos` and
-    /// `int` are `i32`, and a quotient stored in an `int` is cut to 32 bits.) A row of width 3 counts
-    /// its alignment positions and screens in its nucleotides (`scrn_width` multiplied by `width`). Without
-    /// `letters` the insert pointers are null (`record_inserts` is false) and no letter is read:
-    /// the coordinates do not depend on them. Inlined into its two callers, so that the one without
-    /// letters (`screen_coords`) has no code of theirs.
+    /// `int` are `i32`, and a quotient stored in an `int` is cut to 32 bits. The positions are the
+    /// row's (`AlignRow`): the query's `stop` and screen edges NCBI's `TSignedSeqPos`, its reads
+    /// and `scrn_lefts` / `scrn_rights` NCBI's `TSeqPos`; a subject's their values.) A row of
+    /// width 3 counts its alignment positions and screens in its nucleotides (`scrn_width`
+    /// multiplied by `width`). Without `letters` the insert pointers are null (`record_inserts` is
+    /// false) and no letter is read: the coordinates do not depend on them. Inlined into its two
+    /// callers, so that the one without letters (`screen_coords`) has no code of theirs.
     #[inline(always)]
     fn aln_seq_string(
         &self,
@@ -611,6 +614,9 @@ impl<'d> AlnMap<'d> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
         let (mut scrn_lft_seq_pos, mut scrn_rgt_seq_pos) = (-1i64, -1i64);
         let (mut prev_aln_pos, mut prev_start) = (-1i32, -1i64);
+        let kind = AlignRow::of(row);
+        let mut emit =
+            |left: i64, right: i64| emit(kind.seq_pos(left as u64), kind.seq_pos(right as u64));
         let plus = self.is_positive_strand(row);
         let width = self.width(row);
         let scrn_width = scrn_width.wrapping_mul(width);
@@ -662,10 +668,11 @@ impl<'d> AlnMap<'d> {
                 b'-'
             };
             if start >= 0 {
-                let stop = start.wrapping_add(i64::from(len)).wrapping_sub(1);
+                let stop = seg_stop(kind, start, len);
                 if let Some(letters) = letters.as_mut() {
                     buff.clear();
-                    self.seq_string(row, start as u64, stop as u64, letters.sequences, &mut buff)?;
+                    let (from, to) = (kind.seq_pos(start as u64), kind.seq_pos(stop as u64));
+                    self.seq_string(row, from, to, letters.sequences, &mut buff)?;
                     let buf_len = (buff.len() as u32).min(seg_len);
                     letters.buffer.extend_from_slice(&buff);
                     if buf_len < seg_len {
@@ -684,7 +691,7 @@ impl<'d> AlnMap<'d> {
                     }
                     let nscrns = (aln_pos.wrapping_sub(scrn_pos) / scrn_width) as i32;
                     for i in 0..nscrns {
-                        emit(scrn_lft_seq_pos as u64, scrn_rgt_seq_pos as u64);
+                        emit(scrn_lft_seq_pos, scrn_rgt_seq_pos);
                         if i == 0 {
                             scrn_lft_seq_pos = near;
                         }
@@ -709,18 +716,21 @@ impl<'d> AlnMap<'d> {
                         } else {
                             scrn_lft_seq_pos > stop
                         } {
-                            scrn_lft_seq_pos = near.wrapping_add(i64::from(delta));
-                            scrn_rgt_seq_pos = scrn_lft_seq_pos.wrapping_add(step);
+                            scrn_lft_seq_pos = kind.signed_pos(near.wrapping_add(i64::from(delta)));
+                            scrn_rgt_seq_pos = kind.signed_pos(scrn_lft_seq_pos.wrapping_add(step));
                         } else {
-                            scrn_rgt_seq_pos = scrn_lft_seq_pos
-                                .wrapping_add(step)
-                                .wrapping_add(i64::from(delta));
-                            scrn_lft_seq_pos = scrn_lft_seq_pos.wrapping_add(i64::from(delta));
+                            scrn_rgt_seq_pos = kind.signed_pos(
+                                scrn_lft_seq_pos
+                                    .wrapping_add(step)
+                                    .wrapping_add(i64::from(delta)),
+                            );
+                            scrn_lft_seq_pos =
+                                kind.signed_pos(scrn_lft_seq_pos.wrapping_add(i64::from(delta)));
                         }
                         if seg == left_seg && scrn_lft_seq_pos == scrn_rgt_seq_pos {
-                            scrn_rgt_seq_pos = scrn_rgt_seq_pos.wrapping_add(step);
+                            scrn_rgt_seq_pos = kind.signed_pos(scrn_rgt_seq_pos.wrapping_add(step));
                         }
-                        emit(left as u64, scrn_rgt_seq_pos as u64);
+                        emit(left, scrn_rgt_seq_pos);
                         scrn_pos = scrn_pos.wrapping_add(scrn_width);
                         curr_pos = scrn_pos;
                     }
@@ -744,7 +754,7 @@ impl<'d> AlnMap<'d> {
                     nscrns += 1;
                 }
                 for i in 0..nscrns {
-                    emit(scrn_lft_seq_pos as u64, scrn_rgt_seq_pos as u64);
+                    emit(scrn_lft_seq_pos, scrn_rgt_seq_pos);
                     if i == 0 {
                         scrn_lft_seq_pos = scrn_rgt_seq_pos;
                     }
@@ -785,7 +795,8 @@ impl<'d> AlnMap<'d> {
     /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
     /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
     /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the
-    /// unsigned `TSeqPos`), given to `read` (`aln_seq_string`'s calls of `seq_string`).
+    /// unsigned `TSeqPos`), in the row's positions (`AlignRow`), given to `read`
+    /// (`aln_seq_string`'s calls of `seq_string`).
     pub(crate) fn seq_string_reads<E>(
         &self,
         row: usize,
@@ -793,12 +804,13 @@ impl<'d> AlnMap<'d> {
     ) -> Result<(), E> {
         debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let width = self.width(row);
+        let kind = AlignRow::of(row);
         for seg in 0..self.num_segs {
             let start = self.raw_start(row, seg);
             if start >= 0 {
                 let len = self.ds.lens[seg].wrapping_mul(width);
-                let stop = start.wrapping_add(i64::from(len)).wrapping_sub(1);
-                read(start as u64, stop as u64)?;
+                let stop = seg_stop(kind, start, len);
+                read(kind.seq_pos(start as u64), kind.seq_pos(stop as u64))?;
             }
         }
         Ok(())
@@ -830,10 +842,11 @@ impl<'d> AlnMap<'d> {
     /// `TranslateNAToAA` throw is an internal error here.) A segment of length 0 (an HSP of length
     /// 0, `serial::seqalign::empty_row_segments`) reads `seq_from` to `seq_from - 1`, whose
     /// `GetSeqData` interval is empty (`seq_to + 1` is `seq_from` in the unsigned `TSeqPos`, also
-    /// at position 0): no letter, and still a translation, which `GetTransTable` makes of the
-    /// row's genetic code (`Sequences::genetic_code`, row 0's or the database's): without one
-    /// (`None`: BLASTX's database code 0; the XML2 and JSON reports' code 0 of a side that the
-    /// program does not translate) it throws (`UnknownGeneticCode`).
+    /// at position 0: the query row's 2^32 - 1, a subject row's `u64::MAX`, `AlignRow`): no
+    /// letter, and still a translation, which `GetTransTable` makes of the row's genetic code
+    /// (`Sequences::genetic_code`, row 0's or the database's): without one (`None`: BLASTX's
+    /// database code 0; the XML2 and JSON reports' code 0 of a side that the program does not
+    /// translate) it throws (`UnknownGeneticCode`).
     pub(crate) fn seq_string(
         &self,
         row: usize,
@@ -844,7 +857,7 @@ impl<'d> AlnMap<'d> {
     ) -> io::Result<()> {
         let key = self.ds.ids[row];
         let plus = self.is_positive_strand(row);
-        let empty = seq_to.wrapping_add(1) == seq_from;
+        let empty = AlignRow::of(row).seq_pos(seq_to.wrapping_add(1)) == seq_from;
         if self.width(row) == 3 {
             let mut nucleotides = Vec::new();
             if !empty {
@@ -876,6 +889,16 @@ impl<'d> AlnMap<'d> {
         }
         Ok(())
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-283
+/// NCBI's `stop = start + len - 1` of a segment of a row of kind `kind` that starts at `start`
+/// with `len` letters (`TSignedSeqPos` plus `TSeqPos`, stored in a `TSignedSeqPos`): the query
+/// row's `int`, a subject row's value (`AlignRow::signed_pos`). The stop of `aln_seq_string` and
+/// of `seq_string_reads`, which mirrors its reads.
+#[inline]
+fn seg_stop(kind: AlignRow, start: i64, len: u32) -> i64 {
+    kind.signed_pos(start.wrapping_add(i64::from(len)).wrapping_sub(1))
 }
 
 /// NCBI's `Unable to find genetic code number 0` (`CGen_code_table_imp::GetTransTable`), which a

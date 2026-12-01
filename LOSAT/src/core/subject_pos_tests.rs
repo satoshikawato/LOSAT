@@ -48,6 +48,67 @@ fn merged_bound_keeps_i32_values() {
     }
 }
 
+// The rows' positions (Owner 2026-11-30 Q-LS-OUT=A): row 0 holds NCBI's `TSeqPos` and
+// `TSignedSeqPos` (`int`) and prints its `TSeqPos` plus 1 in an `int` (N5 2147484199 ->
+// -2147483096, N6 2147483647 -> -2147483648); every other row keeps its value at and past 2^31
+// and 2^32.
+#[test]
+fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
+    assert_eq!(AlignRow::of(0), AlignRow::Query);
+    assert_eq!(AlignRow::of(1), AlignRow::Subject);
+    assert_eq!(AlignRow::of(2), AlignRow::Subject);
+    let (query, subject) = (AlignRow::Query, AlignRow::Subject);
+    for pos in [
+        0,
+        1,
+        599,
+        P31 - 1,
+        P31,
+        P32 - 1,
+        P32,
+        P32 + 5,
+        (1 << 33) + 5,
+    ] {
+        assert_eq!(query.seq_pos(pos), pos % P32, "{pos}");
+        assert_eq!(subject.seq_pos(pos), pos, "{pos}");
+        assert_eq!(subject.one_based(pos), pos as i64 + 1, "{pos}");
+        assert_eq!(
+            query.signed_pos(pos as i64),
+            i64::from(pos as u32 as i32),
+            "{pos}"
+        );
+        assert_eq!(subject.signed_pos(pos as i64), pos as i64, "{pos}");
+    }
+    // The stop of 0 less 1 (an HSP of length 0 at position 0): TSeqPos 2^32 - 1 and int -1.
+    assert_eq!(query.seq_pos(u64::MAX), P32 - 1);
+    assert_eq!(query.signed_pos(-1), -1);
+    assert_eq!(subject.signed_pos(-1), -1);
+    assert_eq!(subject.seq_pos(u64::MAX), u64::MAX);
+    // Printed: 0 for both -1 sentinels.
+    assert_eq!(query.one_based(P32 - 1), 0);
+    assert_eq!(query.one_based(u64::MAX), 0);
+    assert_eq!(subject.one_based(u64::MAX), 0);
+    // The query's NCBI ints: to 2^31 - 1 its values, from 2^31 - 1 (printed 2^31) negative.
+    let cases = [
+        (0, 1),
+        (2_147_483_600, 2_147_483_601),
+        (P31 - 2, i32::MAX),
+        (P31 - 1, i32::MIN),
+        (2_147_484_199, -2_147_483_096),
+        (2_147_484_239, -2_147_483_056),
+        (P32 - 2, -1),
+        (P32, 1),
+    ];
+    for (pos, printed) in cases {
+        assert_eq!(query_one_based(pos), printed, "{pos}");
+        assert_eq!(query.one_based(pos), i64::from(printed), "{pos}");
+    }
+    // NCBI's int of the screen arithmetic (N5's first right edge 2147483600 - 1 + 60).
+    assert_eq!(query.signed_pos(2_147_483_600 - 1 + 60), -2_147_483_637);
+    assert_eq!(query.seq_pos(-2_147_483_637i64 as u64), 2_147_483_659);
+    assert_eq!(query.one_based(2_147_483_659), -2_147_483_636);
+}
+
 // The sizes of the types that hold a `SubjectPos` or another 64-bit position of a long subject,
 // the first check of their memory (DESIGN_LS 4.5): each against dev 31bf4cd43e (2026-12-01).
 // HspRecord 96 -> 104, SubjectRecord 48 -> 56, SamSequence 72 -> 80, XmlHsp 112 -> 120 (their

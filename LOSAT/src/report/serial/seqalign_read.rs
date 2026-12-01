@@ -13,7 +13,7 @@
 //! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
 //! [`Stop::Exception`]s with NCBI's texts.
 
-use crate::core::subject_pos::SubjectPos;
+use crate::core::subject_pos::{AlignRow, SubjectPos};
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
@@ -815,8 +815,9 @@ pub(crate) fn gi_of_name(name: &[u8]) -> Option<i64> {
 /// letters and the end of its first, else the start of its first and the end of its last.
 /// `ds` comes from a Dense-seg Seq-align; a Dense-diag Seq-align combines its diagonals' ranges
 /// (`ReadAlign::seq_range`). The positions are 64-bit: a subject row's never wrap (Owner
-/// 2026-11-30 Q-LS-OUT=A), the query row's (0) are NCBI's `TSeqPos` (`row_pos`: a stop of 0 less
-/// 1 is NCBI's 2^32 - 1); a subject row's below 2^32 have NCBI's `TSeqPos` as their low 32 bits.
+/// 2026-11-30 Q-LS-OUT=A), the query row's (0) are NCBI's `TSeqPos` (`AlignRow::seq_pos`: a
+/// stop of 0 less 1 is NCBI's 2^32 - 1); a subject row's below 2^32 have NCBI's `TSeqPos` as
+/// their low 32 bits.
 fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
     let numseg = ds.lens.len();
     let with_letters = |seg: &usize| ds.starts[seg * 2 + row] >= 0;
@@ -835,18 +836,7 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
     let stop = (ds.starts[stop_seg * 2 + row] as u64)
         .wrapping_add(u64::from(ds.lens[stop_seg]))
         .wrapping_sub(1);
-    (start, row_pos(row, stop))
-}
-
-/// A position of `row` computed in 64 bits, as NCBI's `TSeqPos` holds it in the query's row (0):
-/// its low 32 bits (NCBI's wrap); a subject row's is its true value (Owner 2026-11-30
-/// Q-LS-OUT=A).
-fn row_pos(row: usize, pos: u64) -> u64 {
-    if row == 0 {
-        pos & u64::from(u32::MAX)
-    } else {
-        pos
-    }
+    (start, AlignRow::of(row).seq_pos(stop))
 }
 
 impl ReadAlign<'_> {
@@ -917,7 +907,7 @@ impl ReadAlign<'_> {
                         }
                         // (`to` is below 2^63, `seq_pos`; the query row's end wraps in its
                         // `TSeqPos`, a `to` of 2^32 - 1 there giving NCBI's empty range.)
-                        let to_open = row_pos(row, to + 1);
+                        let to_open = AlignRow::of(row).seq_pos(to + 1);
                         if to_open > from {
                             range = Some(match range {
                                 Some((low, high)) => (low.min(from), high.max(to_open)),
@@ -996,7 +986,7 @@ impl ReadAlign<'_> {
         for (seg, &len) in ds.lens.iter().enumerate() {
             // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
             let from = ds.starts[seg * 2 + row] as u64;
-            let to_open = row_pos(row, from.wrapping_add(u64::from(len)));
+            let to_open = AlignRow::of(row).seq_pos(from.wrapping_add(u64::from(len)));
             if to_open <= from {
                 continue;
             }

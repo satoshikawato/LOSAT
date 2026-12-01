@@ -971,6 +971,161 @@ fn sbjct_positions_past_int4_are_their_values() {
     }
 }
 
+// The Sbjct rows of NCBI 2.17.0+'s outfmt 0 of the probes N5 and N6 (ls/probe_rvD/out/
+// ncbi.N5.f0.out, ncbi.N6.f0.out; the same in both): subject s8's letters 51..=650.
+const S8_SBJCT: [&str; 10] = [
+    "Sbjct  51          TAGCATATCCGGATTTAATCAATGTATATCCTACCCTCGCCGTAGGTAATCTAGCGTTTA  110",
+    "Sbjct  111         AGAGAAGTCCCAAGCTCATAAAAACAGGAAGATGCCGAGTTACTATAACAGAAGACATTA  170",
+    "Sbjct  171         TCTTAACCTGTGAGTCGGAGTAGGCGACAGATTTCCAAAAATTGGAATATGGAAAACAAT  230",
+    "Sbjct  231         GAGGCCTCTATATTCAATTATTACGCGAGCTGGCCTCGACACGCGTCATCAGCGCGCCCA  290",
+    "Sbjct  291         CTCAGATACTAAACAAGGGCTATCAGCATAACCTACCTAGGAATCACGTTCACGTGTGCG  350",
+    "Sbjct  351         ACGCGCTCTCTCGACAATTAGGTTTGGCTGGCTGTCTTCCTACCTGCGAGGGCTGTAAAA  410",
+    "Sbjct  411         TCCCTGATACGCCTTATGCCAGTTACATCTGGCTTCTATCGAGACCTTCCTCGCTTTATC  470",
+    "Sbjct  471         CAACGTCGCCGGCAAGGATCGAGCTAACGTCCTGACTTCATGCCGAATCTCTGGTCCTCG  530",
+    "Sbjct  531         GCGGTCGATATGACTTCCAGCCTACCAACAAAGCTCGGGCCCCGTTGAGTCAATAATGAT  590",
+    "Sbjct  591         GCCTACTGTCCAGGGATTTAAGTTGCCATCAACTGTCTCTAGGATCGTCGTTTTGCACAA  650",
+];
+// The Query rows of N5: 600 columns from 2147483601, past the query (`-`).
+const N5_QUERY: [&str; 10] = [
+    "Query  2147483601  ------------------------------------------------------------  -2147483636",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+    "Query              ------------------------------------------------------------  ",
+];
+// The Query rows of N6: 600 columns from 2147483049, past the query (`-`).
+const N6_QUERY: [&str; 10] = [
+    "Query  2147483049  ------------------------------------------------------------  2147483108",
+    "Query  2147483109  ------------------------------------------------------------  2147483168",
+    "Query  2147483169  ------------------------------------------------------------  2147483228",
+    "Query  2147483229  ------------------------------------------------------------  2147483288",
+    "Query  2147483289  ------------------------------------------------------------  2147483348",
+    "Query  2147483349  ------------------------------------------------------------  2147483408",
+    "Query  2147483409  ------------------------------------------------------------  2147483468",
+    "Query  2147483469  ------------------------------------------------------------  2147483528",
+    "Query  2147483529  ------------------------------------------------------------  2147483588",
+    "Query  2147483589  ------------------------------------------------------------  -2147483648",
+];
+// The Query rows of N1 and N2 (ncbi.N1.f0.out, ncbi.N2.f0.out): mq1's letters 1..=600.
+const MQ1_QUERY: [&str; 10] = [
+    "Query  1           TTCCCCCAGTATCTCGTCCTCGAATGTAGATCGATCTAGCCCTCCAAACTTATACGATGC  60",
+    "Query  61          TCACTGTCGTACCTAAACGCCTCCGTCGAGCAGAAGCTTGTTTGACAGTTCGCGAGCCTG  120",
+    "Query  121         TATTGAGGTCGTGTCGTTCTGCGAGGCCGTCTGTAACAGCTCGTTGCAAGAAATGGGCAT  180",
+    "Query  181         TCGTGCCTTTCGGCGTTCTTCACTAAGTAGAGAGTGCCATAAGCGCTATCCATCGGGACC  240",
+    "Query  241         GAACCCAATCGCCGAGTCGCACTACTACTACCTGGGATAGCCAGGGATTAAGCGGGATGC  300",
+    "Query  301         CAGTTCCTACCGCATAACCCGAGCTCAATTACCGTCTAGCCTCATCCCTCCGCACCCTTA  360",
+    "Query  361         CGGGTCAAATAGCAGCGGAGCGACGTCGGCTAAGCCATAGGTCCAAACCCGGAATATAGT  420",
+    "Query  421         TTGGGAGCAACGGAGGCCTTAGATAAGTTTGCAGTCAGTTGAAAACTCTAAAGCCAATGC  480",
+    "Query  481         CGCTAGCTTAAGGGCGAAAGTTCGTCGTGGCTGCCGCCGACTCAGTAATATTAAACACGC  540",
+    "Query  541         ACGGCCAAGACGTGATGTGCGCAGCCTTCGCGAAGCCTAAGGGCGAGAGTCCACATTTTG  600",
+];
+
+/// The rows of an HSP of 600 columns at line length 60: each line's Query row, a middle line of
+/// 79 spaces (no column matches) and its Sbjct row, then a blank line.
+fn rows_of_600(query: &[&str], sbjct: &[impl AsRef<str>]) -> String {
+    query
+        .iter()
+        .zip(sbjct)
+        .map(|(query, sbjct)| format!("{query}\n{:79}\n{}\n\n", "", sbjct.as_ref()))
+        .collect()
+}
+
+/// The letters of the rows `rows` (their columns 20 to 79).
+fn row_letters(rows: &[&str]) -> String {
+    rows.iter().map(|row| &row[19..79]).collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1595-1627 (quoted at
+// `write_sequence_row`) and c++/src/objtools/alnmgr/alnvec.cpp:199-405 (`AlnMap::aln_seq_string`):
+// a query row that ends at 2^31 or past it keeps NCBI's `int` (Owner Q-LS-OUT=A, 2026-11-30;
+// `AlignRow`). N5's first right edge 2147483600 - 1 + 60 wraps to -2147483637 (printed
+// -2147483636) and every later line's wraps to it again, so it ends where the line before did and
+// its start and end are blank; N6's last end 2147483647 prints -2147483648. A subject row past
+// 2^31 (N1 and N2: query 1..=600) prints its values, where NCBI wraps them as N5's and N6's query.
+// The HSPs come as `blast_formatter` gives an archive's (`Hit` of the rows' true positions).
+#[test]
+fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        ..PairwiseConfig::default()
+    };
+    let text = |q_start: usize, s_start: usize, query: &str, subject: &str| {
+        let hit = Hit {
+            length: 600,
+            q_start,
+            q_end: q_start + 599,
+            s_start,
+            s_end: s_start + 599,
+            gap_info: None,
+            ..make_hit()
+        };
+        let mut output = Vec::new();
+        let decoration = &PlainRows;
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            query,
+            subject,
+            Default::default(),
+            None,
+            &config,
+            decoration,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let (gaps, s8) = ("-".repeat(600), row_letters(&S8_SBJCT));
+    let n5 = text(2_147_483_601, 51, &gaps, &s8);
+    assert_eq!(n5, rows_of_600(&N5_QUERY, &S8_SBJCT), "N5");
+    let n6 = text(2_147_483_049, 51, &gaps, &s8);
+    assert_eq!(n6, rows_of_600(&N6_QUERY, &S8_SBJCT), "N6");
+    let mq1 = row_letters(&MQ1_QUERY);
+    for (s_start, last) in [
+        (2_147_483_601, 2_147_484_200usize),
+        (2_147_483_049, 2_147_483_648),
+    ] {
+        let sbjct: Vec<String> = (0..10)
+            .map(|line| {
+                let from = s_start + 60 * line;
+                format!(
+                    "Sbjct  {from:<10}  {gaps60}  {}",
+                    from + 59,
+                    gaps60 = &gaps[..60]
+                )
+            })
+            .collect();
+        assert!(sbjct[9].ends_with(&format!("  {last}")));
+        let rows = text(1, s_start, &mq1, &gaps);
+        assert_eq!(
+            rows,
+            rows_of_600(&MQ1_QUERY, &sbjct),
+            "subject from {s_start}"
+        );
+    }
+    // An archive's HSP on the minus strand (`blast_formatter`: query frame -1) whose query row
+    // ends past 2^31: the Dense-seg made again has the archive's starts (the query's counted from
+    // its 64-bit end, not from its wrapped `int`).
+    let minus = Hit {
+        length: 600,
+        q_start: 2_147_483_601,
+        q_end: 2_147_484_200,
+        s_start: 650,
+        s_end: 51,
+        query_frame: -1,
+        gap_info: None,
+        ..make_hit()
+    };
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    crate::report::serial::seqalign::nucleotide_row_segments(&minus, &mut segments);
+    assert_eq!(segments.starts(), [2_147_483_600, 50]);
+    assert_eq!(segments.lens(), [600]);
+}
+
 // `write_buffered` writes every letter once and in order across its buffer's ends, `char`s of
 // two to four bytes included.
 #[test]

@@ -386,9 +386,16 @@ pub(crate) fn nucleotide_row_segments(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:114-140
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1520-1534
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1541-1547
+    // (The query row of an archive may end at 2^31 or past it, `blast_formatter`: its end is then
+    // NCBI's `int`, wrapped (`AlignRow`), whose difference with the start `collect_seq_align_data`
+    // takes in `int`; a minus row's starts count from that end, its 64-bit value.)
     let minus = hit.query_frame < 0;
     let (q_offset, q_end, query_length) = if minus {
-        (0, (hit.q_end + 1 - hit.q_start) as i32, hit.q_end as i32)
+        (
+            0,
+            (hit.q_end + 1 - hit.q_start) as i32,
+            hit.q_end as SubjectPos,
+        )
     } else {
         (hit.q_start as i32 - 1, hit.q_end as i32, 0)
     };
@@ -412,14 +419,7 @@ pub(crate) fn nucleotide_row_segments(
         ops: hit.gap_info.as_deref().unwrap_or(&[]),
         std_seg_nullb: None,
     };
-    collect_seq_align_data(
-        &record,
-        SubjectPos::from(query_length),
-        0,
-        false,
-        false,
-        segments,
-    );
+    collect_seq_align_data(&record, query_length, 0, false, false, segments);
     crate::report::query_anchored::HspStrands {
         query_minus: minus,
         ..Default::default()
@@ -673,7 +673,9 @@ fn collect_seq_align_data(
     }
     let m_strand = Strand::of_frame(hsp.q_frame);
     let s_strand = Strand::of_frame(hsp.s_frame);
-    let whole = [GapEditOp::Sub((hsp.q_end - hsp.q_offset) as u32)];
+    // (In `int`: the end of an archive's query row past 2^31 is wrapped,
+    // `nucleotide_row_segments`.)
+    let whole = [GapEditOp::Sub(hsp.q_end.wrapping_sub(hsp.q_offset) as u32)];
     let ops = if hsp.ops.is_empty() {
         &whole[..]
     } else {
@@ -1428,12 +1430,10 @@ pub(crate) fn ungapped_rows_empty(offset: i64, end: i64) -> bool {
     end == offset
 }
 
-/// A row of a pairwise Seq-align (`CSeq_align::TDim`): the query's, 0, and the subject's, 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AlignRow {
-    Query,
-    Subject,
-}
+/// A row of a pairwise Seq-align (`CSeq_align::TDim`): the query's, 0, and the subject's, 1;
+/// its owner, which also owns how the formatters hold the rows' positions, is
+/// `core::subject_pos`.
+pub(crate) use crate::core::subject_pos::AlignRow;
 
 /// Why `CSeq_align::GetSeqRange` throws on a row of a translated search's Seq-align (`segs std`,
 /// one Std-seg per segment of an HSP's edit script, `write_std_segs`): the exceptions of

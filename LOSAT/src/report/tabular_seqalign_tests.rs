@@ -438,3 +438,41 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
         assert_eq!(out, b"GTAC");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062 (quoted at
+// `row_hsp`): the query row's first and last positions are NCBI's `int` of its `TSeqPos` plus 1,
+// wrapping where the row ends at 2^31 or past it (Owner Q-LS-OUT=A, 2026-11-30: the query row
+// keeps NCBI's values; `AlignRow`), a subject row's their values. NCBI 2.17.0+'s rows of the
+// probes N5 and N6 (ls/probe_rvD/out/ncbi.N5.f6.out, ncbi.N6.f6.out) and Q1
+// (ls/probe_fixC/Q1.ncbi.out): a Dense-seg of 600 letters from query `q` and subject 50.
+#[test]
+fn a_query_row_that_ends_past_int4_prints_ncbis_int() {
+    let spec = spec("qstart qend sstart send");
+    let ctx = blastn_context(&spec);
+    let empty = RowLetters {
+        query: RowSequence::NONE,
+        subject: RowSequence::NONE,
+        codes: &BLASTN_CODES,
+    };
+    for (q, expected) in [
+        (2_147_483_600, (2_147_483_601, -2_147_483_096, 51, 650)),
+        (2_147_483_048, (2_147_483_049, -2_147_483_648, 51, 650)),
+        (2_147_483_640, (2_147_483_641, -2_147_483_056, 51, 650)),
+    ] {
+        let align = value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 585 }}, \
+             {{ id str \"e_value\", value real {{ 0, 10, 0 }} }}, \
+             {{ id str \"bit_score\", value real {{ 1081, 10, 0 }} }} }}, segs denseg {{ dim 2, \
+             numseg 1, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ {q}, 50 }}, \
+             lens {{ 600 }} }} }}"
+        ));
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        let mut buffers = RowBuffers::default();
+        let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
+        assert_eq!(
+            (row.q_start, row.q_end, row.s_start, row.s_end),
+            expected,
+            "query start {q}"
+        );
+    }
+}

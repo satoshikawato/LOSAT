@@ -138,16 +138,13 @@ fn the_seq_annot_formats_write_the_archive_s_seq_aligns() {
 }
 
 #[test]
-fn the_other_formats_are_refused_after_ncbi_s_checks() {
-    let (status, out, err) = run_archive(&["-outfmt", "5"]);
-    assert_eq!(
-        (status, out.as_slice(), err),
-        (
-            1,
-            &b""[..],
-            format!("Error: {}\n", Refusal::OutputFormat(5).reason())
-        )
-    );
+fn every_format_is_written_after_ncbi_s_checks() {
+    // The structured formats (5, 15, 16) and the organism report (18) are written.
+    for outfmt in ["5", "15", "16", "18"] {
+        let (status, out, err) = run_archive(&["-outfmt", outfmt]);
+        assert_eq!((status, err.as_str()), (0, ""), "outfmt {outfmt}");
+        assert!(!out.is_empty(), "outfmt {outfmt}");
+    }
     // The tabular formats are written.
     let (status, out, err) = run_archive(&["-outfmt", "6"]);
     assert_eq!((status, err.as_str()), (0, ""));

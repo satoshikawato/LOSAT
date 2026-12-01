@@ -8,11 +8,14 @@
 //! decide or aborts; on a stored message of severity Fatal it stops with a stack trace of its own
 //! binary.
 
+use crate::blastinput::app::output_format;
 use crate::ncbi_app::Diag;
 
 /// The output formats that blast_formatter writes; it refuses the others by name
 /// (`Refusal::OutputFormat`).
-pub(crate) const WRITTEN_FORMATS: [i32; 15] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 17, 18, 20];
+pub(crate) const WRITTEN_FORMATS: [i32; 20] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20,
+];
 
 /// The name of the output formats of a `Refusal::NotCovered`: its words, the formats' numbers in
 /// parentheses, and whether they name several formats (`are`) or one (`is`).
@@ -33,6 +36,31 @@ pub(crate) const PAIRWISE_FORMATS: FormatsName = FormatsName {
     words: "pairwise and query-anchored output formats (0 to 4)",
     several: true,
 };
+
+/// The structured XML / JSON formats' name in `Refusal::NotCovered`.
+pub(crate) const STRUCTURED_FORMATS: FormatsName = FormatsName {
+    words: "structured XML and JSON output formats (5, 13, 14, 15 and 16)",
+    several: true,
+};
+
+/// The name in `Refusal::NotCovered` of the formats that write the output format `number`: of the
+/// refusals of the readers that the tabular, pairwise, structured, SAM and organism reports share
+/// (`tabular::ObjectInputs::formats`).
+pub(crate) fn formats_of(number: i32) -> FormatsName {
+    if super::structured::is_structured(number) {
+        STRUCTURED_FORMATS
+    } else if (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
+        .contains(&number)
+    {
+        PAIRWISE_FORMATS
+    } else if number == output_format::SAM {
+        SAM_FORMAT
+    } else if number == output_format::TAX_FORMAT {
+        ORGANISM_FORMAT
+    } else {
+        TABULAR_FORMATS
+    }
+}
 
 /// The archive formats' name in `Refusal::NotCovered`: `-outfmt 11` in each encoding of
 /// `ARCHIVE_FORMAT`.
@@ -81,11 +109,12 @@ pub(crate) enum Refusal {
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
     FatalMessage,
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 4, 8, 9, 12):
-    /// NCBI's blast_formatter then loads each subject of the results through its data loaders
-    /// (its BLAST database loader, or NCBI's servers where the database or the subjects lack
-    /// one), which may post their own texts (decision C3-1 of line RG).
-    Prefetch,
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 5, 8, 9, 12
+    /// and 13 to 16; the run's number): NCBI's blast_formatter then loads each subject of the
+    /// results through its data loaders (its BLAST database loader, or NCBI's servers where the
+    /// database or the subjects lack one), which may post their own texts (decision C3-1 of line
+    /// RG).
+    Prefetch(i32),
     /// An archive of the mapper (its task, `mapr2g`), whose name NCBI's formatter maps back to
     /// the mapper; NCBI's programs write no such archive (PHI-BLAST's archives end with NCBI's
     /// engine error instead, `search_program::blast_type`).
@@ -153,9 +182,9 @@ impl Refusal {
                  by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::Prefetch => format!(
+            Refusal::Prefetch(format) => format!(
                 "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ loads the subject \
-                 sequences of output formats 0 to 4, 8, 9 and 12 ahead (from NCBI's servers where the \
+                 sequences of output format {format} ahead (from NCBI's servers where the \
                  database lacks one), is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
@@ -211,7 +240,7 @@ impl Refusal {
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
-            Refusal::Prefetch => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
+            Refusal::Prefetch(_) => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
             Refusal::Program(_) => "mapper".to_string(),
             Refusal::Unwritable(_, 11) => "`-outfmt` `11` (request or results)".to_string(),
             Refusal::Unwritable(..) => "`12` (results)".to_string(),
@@ -264,7 +293,7 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::Undecided(""),
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,
-        Refusal::Prefetch,
+        Refusal::Prefetch(0),
         Refusal::Program("mapr2g"),
         Refusal::Unwritable("", 11),
         Refusal::Unwritable("", 12),
@@ -275,6 +304,10 @@ pub(crate) fn documented() -> Vec<Refusal> {
         },
         Refusal::NotCovered {
             format: PAIRWISE_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: STRUCTURED_FORMATS,
             what: String::new(),
         },
         Refusal::NotCovered {

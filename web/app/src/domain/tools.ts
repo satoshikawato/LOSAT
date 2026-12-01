@@ -173,7 +173,7 @@ export const BLAST_FORMATTER_USAGE_ORDER: readonly string[] = Object.freeze([
  * choice on the engine (`tests/e2e/blast-formatter-tool.spec.ts`).
  */
 export const BLAST_FORMATTER_OUTFMT_CHOICES: readonly { readonly value: string; readonly label: string }[] = Object.freeze(
-  ([0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 17, 18, 20] as const).map((num) => ({
+  ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 20] as const).map((num) => ({
     value: String(num),
     label: `${num} — ${FORMAT_NAMES[num]}`,
   })),

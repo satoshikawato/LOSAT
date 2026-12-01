@@ -324,6 +324,12 @@ impl WriteDb {
         std::mem::take(&mut self.stdout)
     }
 
+    /// Whether the serializer has posted diagnostics or standard-output text that no
+    /// [`WriteDb::take_diagnostics`] or [`WriteDb::take_stdout`] has taken yet.
+    pub(crate) fn has_posts(&self) -> bool {
+        !self.diagnostics.is_empty() || !self.stdout.is_empty()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:473-475
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1574-1596
     // The call serializes the definition line once (writedb_impl.cpp:887-893,

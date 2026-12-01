@@ -997,6 +997,8 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
         } else {
             run.stderr
         };
+        // An instrumented build's profile is a file too, which the limit stops (`llvm_profile`).
+        let got_err = crate::llvm_profile::without_profile_errors(&got_err);
         assert_eq!(run.status.code(), Some(status), "{row}: {:?}", run.status);
         assert_eq!(
             String::from_utf8_lossy(&got_out),

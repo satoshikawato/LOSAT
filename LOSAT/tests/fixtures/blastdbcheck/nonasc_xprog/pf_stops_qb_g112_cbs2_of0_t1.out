@@ -1,0 +1,76 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 9,498 total letters
+
+
+
+Query= qb probe
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              134     5e-42
+
+
+>s1 probe
+Length=9498
+
+ Score = 134 bits (306),  Expect = 5e-42, Method: Compositional matrix adjust.
+ Identities = 59/60 (98%), Positives = 59/60 (98%), Gaps = 0/60 (0%)
+ Frame = +1
+
+Query  1     CVRACGETVQGVTGDTWQTDPPAVHEEWRGMVDWEHARVHRAEDTSGHEMSWHSSSVCVG  60
+             CVRACGETVQGVTGDTWQTDPPAVHEEWRG VDWEHARVHRAEDTSGHEMSWHSSSVCVG
+Sbjct  5302  CVRACGETVQGVTGDTWQTDPPAVHEEWRGXVDWEHARVHRAEDTSGHEMSWHSSSVCVG  5481
+
+
+ Score = 15.2 bits (27),  Expect = 3.4, Method: Compositional matrix adjust.
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  51   SWHSSSVC  58
+            +WH+  VC
+Sbjct  674  TWHTCMVC  651
+
+
+ Score = 14.7 bits (26),  Expect = 4.7, Method: Compositional matrix adjust.
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  1     CVRACGET  8
+             C RAC ++
+Sbjct  5420  CTRACSQS  5397
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.129    0.461    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.297   0.0820    0.270     1.10     12.7     12.8 
+
+Effective search space used: 116291
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:05 AM
+  Number of letters in database: 9,498
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 2
+Neighboring words threshold: 13
+Window for multiple hits: 40

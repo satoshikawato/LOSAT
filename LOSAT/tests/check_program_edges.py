@@ -606,23 +606,20 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
     return scan(root).edges
 
 
-def scan(root: Path) -> Graph:
-    """The edges between programs and the paths that name the `algorithm` module itself."""
-    src_root = root.joinpath(*SRC_DIR)
-    algorithm_dir = src_root / ALGORITHM
-    if not (src_root / "lib.rs").is_file() or not algorithm_dir.is_dir():
-        raise ValueError(f"{src_root}: no lib.rs or {ALGORITHM}/ (is --root the repository root?)")
-    programs = frozenset(
-        entry.name for entry in algorithm_dir.iterdir()
-        if entry.is_dir() and any(entry.rglob("*.rs"))
-    )
-    existing = set()
+def walk_modules(
+    src_root: Path, only_under: tuple[str, ...] | None = None
+) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
+    """Walk the module tree from lib.rs: every file reached (with its module path and whether it
+    is test code), the files read, and every `.rs` file under `src_root`. With `only_under`, only
+    the modules whose path starts with it are followed. A file reached twice keeps its first
+    module path; it is test code only if every way to it is. A `mod x;` that cannot be followed
+    raises ValueError."""
+    existing: set[str] = set()
     for directory, subdirs, files in os.walk(src_root):
         subdirs.sort()
         for name in files:
             if name.endswith(".rs"):
                 existing.add(Path(directory, name).relative_to(src_root).as_posix())
-
     sources: dict[str, SourceFile] = {}
     contexts: dict[str, Context] = {}
 
@@ -632,8 +629,6 @@ def scan(root: Path) -> Graph:
             sources[rel] = SourceFile(rel, text)
         return sources[rel]
 
-    # Walk the module tree from lib.rs into `algorithm` (only modules under it can be a source). A
-    # file reached twice keeps its first module path; it is test code only if every way to it is.
     stack = ["lib.rs"]
     contexts["lib.rs"] = Context((), "", None, False)
     while stack:
@@ -643,7 +638,7 @@ def scan(root: Path) -> Graph:
         for decl in source.mods:
             chain = source.inline_chain(decl.at)
             modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
-            if modpath[:1] != (ALGORITHM,):
+            if only_under is not None and modpath[: len(only_under)] != only_under:
                 continue
             where = f"{'/'.join(SRC_DIR)}/{rel}:{source.line(decl.at)}"
             if decl.cfg_attr_path:
@@ -663,6 +658,20 @@ def scan(root: Path) -> Graph:
             elif seen.test and not child_ctx.test:
                 seen.test = False
                 stack.append(child_rel)
+    return sources, contexts, existing
+
+
+def scan(root: Path) -> Graph:
+    """The edges between programs and the paths that name the `algorithm` module itself."""
+    src_root = root.joinpath(*SRC_DIR)
+    algorithm_dir = src_root / ALGORITHM
+    if not (src_root / "lib.rs").is_file() or not algorithm_dir.is_dir():
+        raise ValueError(f"{src_root}: no lib.rs or {ALGORITHM}/ (is --root the repository root?)")
+    programs = frozenset(
+        entry.name for entry in algorithm_dir.iterdir()
+        if entry.is_dir() and any(entry.rglob("*.rs"))
+    )
+    sources, contexts, _ = walk_modules(src_root, (ALGORITHM,))
 
     # The modules right under `algorithm`; any other name after `algorithm::` is an item of
     # algorithm/mod.rs (a re-export would hide the program it comes from).

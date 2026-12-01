@@ -294,7 +294,9 @@ const Q8_OUTFMT_0: &str = concat!(
 
 /// A subject whose header the re-evaluation's fetch cannot read under a negative seqid list ends
 /// the search where NCBI's does, with an engine error (exit 3; LOSAT's refusal), after the reports
-/// of the query batches before (the Owner's decision of 2026-11-16 on line RG's Q-X2c). Database
+/// of the query batches before (drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check
+/// before the search, extended to TBLASTX, Owner-delegated, by line RG series D's D-SO-5; the form
+/// the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16). Database
 /// `dbD` of `w12`, `nn30` (30 N) and `z14` with parsed Seq-ids, 8 bytes 0xFF written over the start
 /// of `nn30`'s header (right after `w12`'s, whose length is the header file of a database of `w12`
 /// alone), and a negative seqid list of `z14`: at `-threshold 1` the query `nq` leaves preliminary

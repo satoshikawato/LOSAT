@@ -170,6 +170,11 @@ class TestCode(Sites):
         self.check({CODE: "pub mod inner;\n", "a/inner.rs": "#![cfg(test)]\n" + self.SITE},
                    {}, "ncbi-env")
 
+    def test_a_comment_inside_a_mod_declaration(self) -> None:
+        # `mod /* c */ x;` declares `x` all the same: its file is test code under `cfg(test)`
+        self.check({CODE: "#[cfg(test)]\nmod /* c */ helper;\n", "a/helper.rs": self.SITE},
+                   {}, "ncbi-env")
+
     def test_code_outside_the_lib_tree(self) -> None:
         want = {("ncbi-env", f"LOSAT/src/{rel}", "A"): 1
                 for rel in ("main.rs", "bin/tool.rs", "bin/x.rs", "bin/other/main.rs",
@@ -188,6 +193,28 @@ class TestCode(Sites):
             CODE: "#[cfg(test)]\n#[path = \"shared.rs\"]\nmod t;\n#[path = \"shared.rs\"]\nmod c;\n",
             "shared.rs": self.SITE,
         }, {("ncbi-env", "LOSAT/src/shared.rs", "A"): 1}, "ncbi-env")
+
+
+    def test_symlinked_bin_directories_are_not_crate_roots(self) -> None:
+        # The walk's file list does not follow directory links, so no root may sit under one.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "real").mkdir()
+            (src / "real" / "main.rs").write_text("mod helper;\n")
+            (src / "lib.rs").write_text("")
+            (src / "bin").mkdir()
+            (src / "bin" / "t.rs").write_text("")
+            try:
+                (src / "bin" / "dirlink").symlink_to(src / "real", target_is_directory=True)
+                (src / "binlink").symlink_to(src / "bin", target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"no symlinks here: {error}")
+            self.assertEqual(ratchet.crate_roots(src), ["bin/t.rs", "lib.rs"])
+            sub = src / "nested"
+            sub.mkdir()
+            (sub / "lib.rs").write_text("")
+            (sub / "bin").symlink_to(src / "bin", target_is_directory=True)
+            self.assertEqual(ratchet.crate_roots(sub), ["lib.rs"])
 
 
 class OsText(Sites):

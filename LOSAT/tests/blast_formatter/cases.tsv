@@ -1084,3 +1084,10 @@ qa4_bx_w0_nd0_html	-archive in/bx_w0.asn -outfmt 4 -num_descriptions 0 -html
 pw0_cat_tx_bx_sorthits1	-archive in/cat_tx_bx.asn -sorthits 1
 # Row pw0_cat_tx_bx_sorthsps3 (line RG item F3 PR 4c, agent 4C21 of ad-RG-F3-28, 2026-12-01; review R-4C-1's H3): in/cat_tx_bx.asn under -sorthsps 3 alone: NCBI's HSP sort reads the second object's BLASTX Std-segs' alignment lengths without the TBLASTX translation (kTranslation is set only by -sorthits 3), which converts them, and the description table then stops at "Row is empty". NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, under unshare -rn, twice with identical bytes.
 pw0_cat_tx_bx_sorthsps3	-archive in/cat_tx_bx.asn -sorthsps 3
+# Rows pw0_cat_tn_bn to qa4_cat_bn_bx_html (line RG item F3 PR 4c, agent 4C26 of ad-RG-F3-29, 2026-12-01; review R-4C-1's H1, files of two archives of different programs): in/cat_tn_bn.asn = in/tn_subj.asn then in/minus_subj.asn (TBLASTN's archive, then BLASTN's with minus-strand HSPs: NCBI shows each Seq-align by its own rows' widths under the first archive's program, so the second archive's rows keep their strands in the query-anchored output); in/cat_bn_bx.asn = in/minus.asn then in/bx.asn (BLASTN's archive, then BLASTX's: BLASTN's display flags, BLASTX's rows, BLASTN's epilog). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/4c21/fix4c21.py, every NCBI run under unshare -rn, twice with identical bytes.
+pw0_cat_tn_bn	-archive in/cat_tn_bn.asn
+qa1_cat_tn_bn	-archive in/cat_tn_bn.asn -outfmt 1
+qa4_cat_tn_bn_html	-archive in/cat_tn_bn.asn -outfmt 4 -html
+pw0_cat_bn_bx	-archive in/cat_bn_bx.asn
+qa1_cat_bn_bx	-archive in/cat_bn_bx.asn -outfmt 1
+qa4_cat_bn_bx_html	-archive in/cat_bn_bx.asn -outfmt 4 -html

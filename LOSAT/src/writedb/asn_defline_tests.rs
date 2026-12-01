@@ -2145,11 +2145,23 @@ fn a_null_part_keeps_the_seq_id_before_it() {
         is_whole: false,
         strand: 1,
     };
+    let mut index = TseFeatureIndex::default();
+    let a = loc_of(
+        r#"int { from 1, to 3, strand plus, id local str "A" }"#,
+        &mut index.interner,
+    );
+    let b = loc_of(
+        r#"int { from 1, to 3, strand plus, id local str "B" }"#,
+        &mut index.interner,
+    );
+    let (Some(ra), Some(rb)) = (a.pieces[0].id, b.pieces[0].id) else {
+        panic!("interned Seq-ids");
+    };
     let loc = CompactLoc {
-        pieces: vec![piece(Some(0)), piece(None), piece(Some(1))],
+        pieces: vec![piece(Some(ra)), piece(None), piece(Some(rb))],
         ..CompactLoc::default()
     };
-    let map = TseFeatureIndex::default().handle_range_map(&loc, false);
+    let map = index.handle_range_map(&loc, false);
     assert_eq!(map.len(), 2);
     assert!(map[0].1.more_after && !map[0].1.more_before);
     assert!(map[1].1.more_before && !map[1].1.more_after);
@@ -2392,7 +2404,7 @@ fn cfeat_tree_splits_locations_over_the_origin_of_circular_bioseqs() {
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2025-2033
 #[test]
 fn the_gene_of_a_cds_follows_the_cfeattree_scan() {
-    let probes: [(&str, bool, &str, &str); 29] = [
+    let probes: [(&str, bool, &str, &str); 28] = [
         (
             "c_split_circular",
             true,
@@ -2624,18 +2636,19 @@ fn the_gene_of_a_cds_follows_the_cfeattree_scan() {
             { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
             "unnamed protein product",
         ),
-        (
-            "t6d_eqc_linear",
-            false,
-            r#"{ { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
-            { data cdregion { frame one }, product whole local str "P", location equiv { int { from 10, to 19, strand plus, id local str "N" } } } }"#,
-            "unnamed protein product",
-        ),
     ];
     for (name, circular, ftable, want) in probes {
         let titles =
             titles_of(&npd_probe(circular, ftable)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(titles, ["n", want, "after prot"], "{name}");
+    }
+    // `t6d_eqc_linear`: NCBI names no gene for a CDS whose location is an equiv at its top level;
+    // LOSAT refuses that crafted shape (`QUERY_TOP_LEVEL`).
+    let eqc = r#"{ { data gene { locus "G" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location equiv { int { from 10, to 19, strand plus, id local str "N" } } } }"#;
+    match titles_of(&npd_probe(false, eqc)) {
+        Err(WriteDbError::Unsupported(m)) => assert!(m.contains(QUERY_TOP_LEVEL), "{m}"),
+        other => panic!("t6d_eqc_linear: {other:?}"),
     }
 }
 

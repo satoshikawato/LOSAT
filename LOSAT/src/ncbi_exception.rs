@@ -544,6 +544,13 @@ pub(crate) enum Severity {
     Error,
 }
 
+/// The prefix of a post (`[<program>] `, `post_line`'s `prefix`) of the program `program`: none
+/// when the name is empty (`blast_formatter`'s report writers and readers, whose application sets
+/// no prefix with `SetDiagPostPrefix`). The one owner of that rule.
+pub(crate) fn program_prefix(program: &str) -> Option<&str> {
+    (!program.is_empty()).then_some(program)
+}
+
 /// A post of severity `severity` from NCBI's main thread (`error_post_line`'s line, of any
 /// severity): after the main thread's diagnostic stream failed (`main_diag_failbit`), the header
 /// alone.

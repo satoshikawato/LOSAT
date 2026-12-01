@@ -68,6 +68,21 @@ pub(crate) struct AlnScores {
     pub(crate) use_this_gi: bool,
 }
 
+impl AlnScores {
+    /// The raw score as the `int` that NCBI reads it into: a value past the `int` range is
+    /// refused (NCBI's ASN.1 read of `Score.value.int` fails on it before any format).
+    pub(crate) fn int_score(&self) -> Result<i32, ReadStop> {
+        i32::try_from(self.score).map_err(|_| ReadStop::Unsupported("a score past the int range"))
+    }
+
+    /// The identities count as the `int` that NCBI reads it into (-1 where the list has none),
+    /// refused past the `int` range as `int_score`.
+    pub(crate) fn int_num_ident(&self) -> Result<i32, ReadStop> {
+        i32::try_from(self.num_ident)
+            .map_err(|_| ReadStop::Unsupported("a num_ident past the int range"))
+    }
+}
+
 /// The Dense-seg of two rows that the tabular formats build of a Seq-align
 /// (tabular.cpp:925-941): its segments' starts (two per segment, -1 for a gap) and lengths (in
 /// the rows' residues where it has widths), the strands of its first segment (`GetSeqStrand`:

@@ -8,6 +8,7 @@
 
 use anyhow::Result;
 
+use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
@@ -68,6 +69,10 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run)
     }
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:544-546
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
     }
     if params.cbs != 0 {
         int_member(enc, "cbs", 10, params.cbs);
@@ -192,6 +197,7 @@ fn write_report<E, F>(
     params: &Xml2Run,
     query: &XmlQuery<'_>,
     masks: &[crate::report::blast_xml::QueryMask],
+    iter_num: i32,
     scratch: &mut Scratch,
     start: usize,
     search: &mut std::ops::Range<usize>,
@@ -244,15 +250,15 @@ where
         Xml2Target::Database if params.iterative() => {
             enc.variant("Results", "iterations", 0);
             enc.begin_list(false);
+            search.start = enc.written();
             enc.element();
             enc.begin_sequence("Iteration");
-            int_member(enc, "iter-num", 0, 1);
+            int_member(enc, "iter-num", 0, iter_num);
             enc.member("search", 1);
-            search.start = enc.written();
             write_search(enc, run, params, query, masks, scratch, start, hits)?;
-            search.end = enc.written();
             enc.end_member();
             enc.end_sequence();
+            search.end = enc.written();
             enc.end_list();
             enc.end_variant();
         }
@@ -425,7 +431,7 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
             return Ok(());
         }
         let program = self.run.program;
-        let blastn = program == "blastn";
+        let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
         // A frame is written for a nucleotide sequence of a Std-seg (translated) Seq-align: the
@@ -470,11 +476,13 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         int_member(enc, "hit-from", 13, hsp.hit_from);
         int_member(enc, "hit-to", 14, hsp.hit_to);
         if blastn {
-            let strand: &[u8] = if hsp.hit_from > hsp.hit_to {
-                b"Minus"
-            } else {
-                b"Plus"
-            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:237-246
+            let strand: &[u8] =
+                if hsp.hit_frame < 0 || (hsp.hit_frame == 0 && hsp.hit_from > hsp.hit_to) {
+                    b"Minus"
+                } else {
+                    b"Plus"
+                };
             string_member(enc, "hit-strand", 15, strand);
         }
         if subject_translated {
@@ -504,6 +512,7 @@ pub(crate) fn is_string_element(tag: &[u8]) -> bool {
             | b"subjects"
             | b"matrix"
             | b"filter"
+            | b"pattern"
             | b"query-id"
             | b"query-title"
             | b"id"
@@ -538,13 +547,14 @@ fn xml_report_made(
     posts: Vec<crate::report::serial::xml::XmlPost>,
     thrown: Option<Box<crate::report::serial::xml::XmlThrow>>,
 ) -> Result<MadeReport> {
+    let thrown = thrown.map(StreamThrow::Xml);
     match (result, thrown) {
-        (result, thrown) if hands_on_error(&result, thrown.is_some()) => {
+        (result, thrown) if hands_on_error(&result, thrown.as_ref()) => {
             Err(result.expect_err("an error that the report hands on"))
         }
         (_, thrown) => {
             if let Some(thrown) = &thrown {
-                report.truncate(thrown.at);
+                report.truncate(thrown.at());
             }
             let written: Vec<u64> = if kind == Xml2Kind::Single16 && !posts.is_empty() {
                 let at: Vec<usize> = posts.iter().map(|post| post.at).collect();
@@ -565,38 +575,100 @@ fn xml_report_made(
     }
 }
 
-/// The exception `thrown` of the stream of an XML report of outfmt 16 or 14 cut after `at` bytes
-/// (`xml_report_made`): 16 posts it after them, 14 ends the run with it.
+/// The throw of NCBI's object stream in a report: the XML stream's at a byte that US-ASCII cannot
+/// write (`XmlThrow`, outfmt 16 and 14), the JSON stream's at a NaN or an infinity (`JsonThrow`,
+/// outfmt 15 and 13: an `-evalue` of NaN or infinite, the report's `params.expect`).
+enum StreamThrow {
+    Xml(Box<crate::report::serial::xml::XmlThrow>),
+    Json(Box<crate::report::serial::json::JsonThrow>),
+}
+
+impl StreamThrow {
+    /// The bytes of the report that NCBI's stream wrote before it threw.
+    fn at(&self) -> usize {
+        match self {
+            StreamThrow::Xml(thrown) => thrown.at,
+            StreamThrow::Json(thrown) => thrown.at,
+        }
+    }
+
+    /// Whether `error`, the error of the report's writer, is the stream's throw.
+    fn is_error(&self, error: &anyhow::Error) -> bool {
+        matches!(
+            (self, error.downcast_ref::<SerialError>()),
+            (StreamThrow::Xml(_), Some(SerialError::Utf8(_)))
+                | (StreamThrow::Json(_), Some(SerialError::JsonDouble(_)))
+        )
+    }
+}
+
+/// What a JSON report of outfmt 15 or 13 hands the framing (`MadeReport`) after its writer's
+/// `result`: when NCBI's stream threw (`JsonThrow`), the report cut at the value and the posts and
+/// the exception of the throw (`stream_threw`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:859-890
+/// (15's report function catches the exception, 13's does not.)
+fn json_report_made(
+    report: &mut Vec<u8>,
+    kind: Xml2Kind,
+    program: &str,
+    result: Result<()>,
+    thrown: Option<Box<crate::report::serial::json::JsonThrow>>,
+) -> Result<MadeReport> {
+    let thrown = thrown.map(StreamThrow::Json);
+    if hands_on_error(&result, thrown.as_ref()) {
+        return Err(result.expect_err("an error that the report hands on"));
+    }
+    let mut made = MadeReport::default();
+    if let Some(thrown) = thrown {
+        report.truncate(thrown.at());
+        stream_threw(&mut made, kind, program, thrown, report.len());
+    }
+    Ok(made)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:749-766
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:879-890
+/// The exception `thrown` of the stream of a report of outfmt 16, 15, 14 or 13 cut after `at`
+/// bytes: the JSON stream's own post first (`JsonThrow::post`, at the throw; the bytes written
+/// before it come before it on a shared pipe, the error stream being tied to the output); then 16
+/// and 15 post the exception after the bytes (`GetMsg()` and `what()`), 14 and 13 end the run with
+/// it.
 fn stream_threw(
     made: &mut MadeReport,
     kind: Xml2Kind,
     program: &str,
-    thrown: Box<crate::report::serial::xml::XmlThrow>,
+    thrown: StreamThrow,
     at: usize,
 ) {
-    if kind == Xml2Kind::Single16 {
-        let exception = thrown.exception();
+    let exception = match &thrown {
+        StreamThrow::Xml(thrown) => thrown.exception(),
+        StreamThrow::Json(thrown) => {
+            made.posts.push(DocumentPost {
+                at,
+                text: thrown.post(program_prefix(program)),
+            });
+            thrown.exception()
+        }
+    };
+    if matches!(kind, Xml2Kind::Single16 | Xml2Kind::Single15) {
         let message = exception.what_after(exception.get_msg());
         made.posts.push(DocumentPost {
             at,
-            text: crate::ncbi_exception::error_post_line(None, Some(program), &message),
+            text: crate::ncbi_exception::error_post_line(None, program_prefix(program), &message),
         });
     } else {
-        made.ends_run = Some(thrown);
+        made.ends_run = Some(Box::new(exception));
     }
 }
 
 /// Whether the `result` of a report's writer is an error that the report hands on (`Err`): any
-/// but the UTF-8 error of an XML stream that threw (`thrown`), which cuts the report
-/// (`xml_report_made`).
-fn hands_on_error(result: &Result<()>, thrown: bool) -> bool {
-    result.as_ref().is_err_and(|error| {
-        !thrown
-            || !matches!(
-                error.downcast_ref::<SerialError>(),
-                Some(SerialError::Utf8(_))
-            )
-    })
+/// but the error of a stream that threw (`thrown`: an XML stream's UTF-8 error, the JSON stream's
+/// NaN or infinity), which cuts the report (`xml_report_made`, `json_report_made`).
+fn hands_on_error(result: &Result<()>, thrown: Option<&StreamThrow>) -> bool {
+    result
+        .as_ref()
+        .is_err_and(|error| !thrown.is_some_and(|thrown| thrown.is_error(error)))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2378
@@ -634,6 +706,8 @@ where
         return Ok(());
     }
     let mut searches = std::mem::take(&mut *held.searches);
+    searches.count += 1;
+    let iter_num = searches.count;
     let shown = XmlQuery {
         id: &searches.id,
         title: &searches.title,
@@ -647,7 +721,7 @@ where
     report.clear();
     let mut search = 0..0;
     let masks = &searches.masks;
-    let (result, posts, thrown) = match kind {
+    let (result, posts, mut thrown) = match kind {
         Xml2Kind::Single16 | Xml2Kind::Files14 => {
             let mut enc = if kind == Xml2Kind::Single16 {
                 XmlEncoder::xml2_report(report)
@@ -660,12 +734,17 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
                 hits,
             );
-            (result, enc.take_posts(), enc.take_thrown())
+            (
+                result,
+                enc.take_posts(),
+                enc.take_thrown().map(StreamThrow::Xml),
+            )
         }
         Xml2Kind::Single15 | Xml2Kind::Files13 => {
             let mut enc = if kind == Xml2Kind::Single15 {
@@ -679,15 +758,16 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
                 hits,
             );
-            (result, Vec::new(), None)
+            (result, Vec::new(), enc.take_thrown().map(StreamThrow::Json))
         }
     };
-    if hands_on_error(&result, thrown.is_some()) {
+    if hands_on_error(&result, thrown.as_ref()) {
         *held.searches = searches;
         report.clear();
         let error = result.expect_err("an error that the report hands on");
@@ -704,12 +784,16 @@ where
         let end = search.end.max(search.start);
         let end = thrown
             .as_ref()
-            .map_or(end, |thrown| thrown.at.clamp(search.start, end));
+            .map_or(end, |thrown| thrown.at().clamp(search.start, end));
         let lines = |bytes: &[u8]| bytes.iter().filter(|&&byte| byte == b'\n').count() as i64;
-        let line_shift = match posts.is_empty() {
+        // The lines of the posts and of the JSON stream's throw count in the joined report.
+        let line_shift = match posts.is_empty() && !matches!(thrown, Some(StreamThrow::Json(_))) {
             true => 0,
             false => lines(&held.report[..searches.end]) - lines(&report[..search.start]),
         };
+        if let Some(StreamThrow::Json(thrown)) = &mut thrown {
+            thrown.line = (thrown.line as i64 + line_shift) as u64;
+        }
         let tail = held.report.split_off(searches.end);
         if matches!(kind, Xml2Kind::Single15 | Xml2Kind::Files13) {
             held.report.push(b',');
@@ -740,13 +824,11 @@ where
             vec![0; posts.len()]
         };
         let mut written = written.into_iter();
-        held.made
-            .posts
-            .extend(replaced_posts(posts, run.program, |_| {
-                written.next().unwrap_or(0) as usize
-            }));
+        held.made.posts.extend(replaced_posts(posts, run.app, |_| {
+            written.next().unwrap_or(0) as usize
+        }));
         if let Some(thrown) = thrown {
-            stream_threw(held.made, kind, run.program, thrown, held.report.len());
+            stream_threw(held.made, kind, run.app, thrown, held.report.len());
             searches.cut = true;
         }
     }
@@ -860,6 +942,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
@@ -870,41 +953,34 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                     threw = thrown.is_some();
                     xml_report_made(report, kind, run.app, result, posts, thrown)
                 }
-                Xml2Kind::Single15 => {
-                    let mut enc = JsonEncoder::array_element(report);
-                    write_report(
+                Xml2Kind::Single15 | Xml2Kind::Files13 => {
+                    let mut enc = if kind == Xml2Kind::Single15 {
+                        JsonEncoder::array_element(report)
+                    } else {
+                        JsonEncoder::new(report)
+                    };
+                    let result = write_report(
                         &mut enc,
                         run,
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
                         hits,
-                    )
-                    .map(|()| MadeReport::default())
-                }
-                Xml2Kind::Files13 => {
-                    let mut enc = JsonEncoder::new(report);
-                    write_report(
-                        &mut enc,
-                        run,
-                        params,
-                        query,
-                        masks,
-                        scratch,
-                        start,
-                        &mut search,
-                        hits,
-                    )
-                    .map(|()| MadeReport::default())
+                    );
+                    let thrown = enc.take_thrown();
+                    threw = thrown.is_some();
+                    json_report_made(report, kind, run.app, result, thrown)
                 }
             });
         // The report just made is held: what the results that join it show (`join_search`).
         if self.document.holds_back() {
             let held = self.document.held_searches_mut();
             held.end = search.end;
+            held.count = 1;
             held.cut = threw;
             held.id.clear();
             held.id.extend_from_slice(query.id);

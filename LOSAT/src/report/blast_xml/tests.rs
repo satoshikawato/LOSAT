@@ -20,11 +20,11 @@ fn run<'a>(matrix: &'a FormattingMatrix) -> XmlRun<'a> {
         gap_extend: 1,
         reward_penalty: None,
         filter: b"F",
+        pattern: None,
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
         positives: Some(matrix),
-        mask_char: b'X',
     }
 }
 
@@ -209,6 +209,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         ops: None,
                         query_first: 32,
                         query_step: 1,
+                        blastn: false,
                         alignment_identities: 0,
                     })?;
                     hsps.hsp(&XmlHsp {
@@ -226,6 +227,7 @@ fn write_hits(writer: &mut BlastXmlWriter, matrix: &FormattingMatrix, out: &mut 
                         ops: None,
                         query_first: 23,
                         query_step: 1,
+                        blastn: false,
                         alignment_identities: 0,
                     })
                 },
@@ -344,11 +346,11 @@ fn run_blastn() -> XmlRun<'static> {
         gap_extend: 0,
         reward_penalty: Some((1, -2)),
         filter: b"L;m;",
+        pattern: None,
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
         positives: None,
-        mask_char: b'N',
     }
 }
 

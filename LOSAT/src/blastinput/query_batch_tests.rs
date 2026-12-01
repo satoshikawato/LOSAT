@@ -139,6 +139,31 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     assert!(!scope.has_key(&local_keys("Query_1")));
 }
 
+// seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
+// database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
+// `sp||KCPIR7` (a release); a batch's scope keeps those keys as the scope of shown records does.
+#[test]
+fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
+    use super::{QueryScope, QueryScopeSpan, QueryScopes};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let pir = ParsedSeqId::Pir(TextseqId {
+        name: None,
+        accession: Some(b"KCPIR7".to_vec()),
+        release: None,
+        version: None,
+    });
+    let mut weak = Vec::new();
+    crate::seqid::id_scope::weak_keys(&pir, &mut weak);
+    let records = parsed_records(b">pir||KCPIR7 x\nAC\n>gb||KCPIR7 x\nAC\n>sp||KCPIR7 x\nAC\n");
+    for (at, finds) in [(0, true), (1, true), (2, false)] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        scopes.add_batch(&records[at..=at], &[false], 0).unwrap();
+        assert_eq!(scopes.of_query(0).has_key(&weak), finds, "batch {at}");
+        let shown = QueryScope::of_shown_records(&records[at..=at]);
+        assert_eq!(shown.has_key(&weak), finds, "shown {at}");
+    }
+}
+
 // blast_format.cpp:2295-2313 (series Q of line RG, Q1c): a batch's scope holds its own queries;
 // a call that searches from a later query numbers them from there.
 #[test]

@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "zQg4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "zQg.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-29T15:26:00",
+  "number-of-volumes": 1,
+  "bytes-total": 491,
+  "bytes-to-cache": 232,
+  "files": [
+    "zQg4.phr",
+    "zQg4.pin",
+    "zQg4.pog",
+    "zQg4.psd",
+    "zQg4.psi",
+    "zQg4.psq"
+  ]
+}

@@ -36,9 +36,10 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   - `nonasc_hdr_dbcmd_fasta`, `nonasc_hdr_dbcmd_fmt`, `nonasc_hdr_blastp_q2_t1` (hits OID 2,
     silent `CEofException` end), `nonasc_hdr_blastp_q4_t1` (hits OID 4): LOSAT matches NCBI
     byte-for-byte at `-num_threads 1` and `-num_threads 4`.
-  - `nonasc_hdr_blastp_q3_t1`: frozen NCBI output is kept for provenance (OID 3's header decodes
-    OID 0's `gi|101` / `NP_000101.1`, so NCBI formats OID 3 with OID 0's letters at 0.000%
-    identity). LOSAT refuses OID 3 under the existing parsed-id lookup-mismatch refusal.
+  - `nonasc_hdr_blastp_q3_t1`: OID 3's header decodes OID 0's `gi|101` / `NP_000101.1`, whose
+    lookup gives OID 0 first, a sequence whose Bioseq holds the id, so NCBI formats OID 3 with
+    OID 0's names and letters at 0.000% identity: LOSAT matches NCBI byte-for-byte at
+    `-num_threads 1` and `-num_threads 4` (line DBID hr-2a; LOSAT refused OID 3 before).
 - `n4_amb_eq_start`: `n4` with `n4.nin` offset 100 poked to `00000020`, setting
   `amb[1] = seq[1] = 32` (NCBI reads file byte 31 inside its mapping, yielding signed length
   `-4`). `n4_ambeq_dbcmd`, `n4_ambeq_dbcmd_fmt`, `n4_ambeq_blastn_t1`, `n4_ambeq_blastn_t4`
@@ -136,6 +137,57 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `repa` with its ambiguity offset 4 bytes past the next start: the search of the repeats cannot
   read its ambiguity data, and NCBI stops with `BLAST engine error: Warning: File error: could not
   get ambiguity data. ` (exit status 3) at both thread counts.
+- `mv3t_rows.tsv` (RG-D2 item 1, review finding 5, 2026-11-28; test
+  `nonasc_translated_scan_stop_parity`, probe `D/d2/tt/probe/freeze_mv3t.py`): NCBI `tblastn`
+  (`-seg no`, query `RQLHNNPGLNPGLNPGLNPGLNPGLIHVSTK`) and `tblastx` (the query of `mv3e`) on
+  `mv3db` with the aliases `n`, `r_head`, `r_tail` and `r_pre`, at 1, 2 and 4 threads, `tblastn`
+  also with `-mt_mode 1`. Columns: label, shape, program, database, mode (`plain` or `mt1`),
+  threads, NCBI's exit status, standard output and error files (`mv3t_o*.out`; `-` for none).
+  Shapes: `stop` (OID 2 of `v0` with signed length `-4`), `stopcrash` (also OID 1 of `v1` with
+  `amb = 2^28`), `first` (OID 0), `v1neg` (OID 1 of `v1`), `v2last` (OID 3 of `v2`, the last),
+  `negs` (OID 2 of `v0` and OID 3 of `v1`), `lt` (OID 2 of `v0` with `amb = start - 4`),
+  `negemptyv1` (OID 2 of `v0`, and `v1.nsq` of 0 bytes) and `v1negemptyv2` (OID 1 of `v1`, and
+  `v2.nsq` of 0 bytes). NCBI's scan stops at the first negative length where the threads split
+  the database, and skips it at one thread and with `-mt_mode 1`; the 28 rows where NCBI crashes
+  (`SIGSEGV`) are refused by LOSAT, and LOSAT matches the other 260 byte for byte.
+- `mv3z_rows.tsv` (RG-D2 item 1, 2026-11-28; test `nonasc_translated_empty_volume_parity`,
+  probe `D/d2/tt/probe/tt_zero.py`): NCBI `tblastn` and `tblastx` (the queries of `mv3t`) on
+  `mv3db` (alias `n`) with `v1.nsq` of 0 bytes (`empty`), and also the first sequence offset of
+  `v1` set to 0 (`zero`), without a list (`none`), with `-gilist` of GI 606 (`posv1first`, OID 5)
+  or GIs 606 and 607 (`posv1first2`), and with `-negative_gilist` of GI 601 (`negv0`), at 1, 2
+  and 4 threads. Columns: label, kind, list, program, threads, NCBI's exit status, standard
+  output and error files (`mv3z_o*.out`; `-` for none). NCBI maps the empty file as a null
+  pointer: a sequence at offset 0 has the length -1 (the multithreaded scan stops there, one
+  thread skips it), any other offset crashes (30 rows, refused by LOSAT). LOSAT matches the 18
+  other rows byte for byte (round 2, 2026-11-29: `mv3z_zero_posv1first_{tblastn,tblastx}_t1`,
+  where one thread skips OID 5 and completes, were refused before).
+- `mv3a_rows.tsv` (RG-D2 item 1 round 2, 2026-11-30; test `nonasc_translated_ambiguity_parity`,
+  probe `D/d2/tt/probe2/freeze_tt2.py`): the columns, queries and aliases of `mv3t`, modes
+  `plain`, `mt1` and `ungapped` (`tblastn -comp_based_stats 0 -ungapped`). Shapes: `amb1` (OID 2
+  of `v0` with `amb = start + 1`: the count in the header passes the data, NCBI reads the runs it
+  has and completes), `next` (OID 2 of `v0` with `amb` 4 bytes past the next start), `nextv2`
+  (the same on OID 3 of `v2`) and `seqdesc` (OID 3's sequence offset 2 below OID 2's start).
+  NCBI reads the ambiguity data only where it aligns the subject: `File error: could not get
+  ambiguity data.` is `BLAST engine error: Database memory map file error` (exit status 3) in
+  `tblastx` and `tblastn -ungapped` at every thread count, and `BLAST Database error: File
+  error: could not get ambiguity data.` (exit status 2) in gapped `tblastn` at one thread. Gapped
+  `tblastn` at 2 and 4 threads crashes (`SIGSEGV`, `SIGABRT` with `-mt_mode 1`) or changes its
+  exit status with the threads' timing (`racy`: three runs differed or gave the error; 8 runs per
+  row in `D/d2/tt/logs2/racy_ncbi.log`): 32 rows refused by LOSAT, the other 144 byte for byte.
+- `nhdb/` and `nh_rows.tsv` (RG-D2 item 1 round 2, 2026-11-30; test
+  `nonasc_translated_unaligned_damage_parity`, probe `D/d2/tt/probe2/freeze_tt2.py`): `nh` and
+  `nhc`, made with NCBI `makeblastdb -parse_seqids -blastdb_version 4` (GIs 801..804; `n0`, `n2`
+  and `n3` hold the motif of the queries, `n1` is 120 `A`s in `nh` and `A`x60 `NNNN` `A`x56 in
+  `nhc`, with no word hit). The test copies one of them to `nh.*` under the alias `n`. Columns of
+  `mv3t` (database always `n`); modes `plain`, `mt1`, `cbs0`, `cbs1`, `cbs3`
+  (`-comp_based_stats`), `ungapped` and `of0` (`-outfmt 0`, one thread). Shapes: `nhok`
+  (intact), `nhnext` (`n1`'s `amb` 4 bytes past the next start), `nhnext0` (the same on `n0`,
+  which has hits) and `nhcnt` (`nhc`, `n1`'s count of ambiguity entries raised by 2). NCBI
+  completes `nhnext` and `nhcnt` as `nhok` (it never reads `n1`'s ambiguity data); `nhnext0`
+  gives the errors of `mv3a`, and its gapped `tblastn` rows at 2 and 4 threads crash or are
+  `racy` (`D/d2/tt/logs2/racy_cbs_ncbi.log`: with `-comp_based_stats 1` at 2 threads, 4 of 32
+  runs pinned to two CPUs end in `SIGSEGV`). 10 rows refused by LOSAT, the other 78 byte for
+  byte.
 - blastdbcmd on a sequence file of no bytes (RG-D2 tail R6, review R5 findings 1 and 5, frozen
   2026-11-28; test `nonasc_blastdbcmd_empty_sequence_file_parity`). `mv3z_dbcmd_<row>`: `mv3db` of
   kind `zero` (`v1.nsq` of no bytes, the first sequence offset of `v1` 0) under the alias `n`,
@@ -162,7 +214,52 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   start plus 2^29 + 6 (`pos29`), 2^30 + 6 (`pos30`), 2^31 + 2^30 (`neg30`), 2^31 + 6 (`neg31`) or
   0 (`eq`): the totals are those of NCBI's 32-bit `int` approximate lengths (454, 430, or near
   2^64 for `pos29`, printed with NCBI's lost digit); `-exact_length` crashes (`SIGSEGV`) except
-  for `eq`. The run directory is `<RUN>`.
+  for `eq`. The run directory is `<RUN>`. Since approved exception 40 (Owner 2026-11-28 21:46 JST,
+  「Q-D2T-APPROX:B」) LOSAT counts each length without the overflow of NCBI's 32-bit product
+  `4 x whole bytes + remainder` and prints NCBI's lines with the totals and the longest length of
+  those lengths (the test's table); `-exact_length` and `eq` stay NCBI's bytes.
+- `aps_<row>_{info,info_t,l,f}`, `aps_pos29_{meta,bn_neg_f0}`, `xs_pos29_{neg,none}_t<T>`, `ev_info`, `ev_t<T>`, `ev_dbsize_t<T>`,
+  `hm_info`, `hm2_info` (line RG-D2 item i64, Q-D2T-APPROX=B, frozen 2026-11-29; test
+  `nonasc_long_nucleotide_lengths_in_64_bits`): NCBI BLAST+ 2.17.0 over `mv3db/v0` (GIs 601-605)
+  under the aliases `g` (as for `ap_*`) and `n` (`DBLIST v0`), with the GI list `x.gil` (602) and
+  the query `qn` (60 bases, in the test). The repeats at 2 and 4 threads gave the same bytes.
+  - `aps_<row>_*`: OID 2's ambiguity offset at its start plus the `delta` of `ap_<row>`, with
+    `v0.nsq` sparse up to it (so every byte NCBI reads lies in the file). `-db g -info` (`info`)
+    and `-info -exact_length` (`info_t`) print the totals of NCBI's 32-bit lengths (`pos29`: near
+    2^64 with NCBI's lost digit; `pos30` and `neg31`: 454 and 455; `neg30`: 430 and 431);
+    `-entry 603 -outfmt %l` (`l`) prints -2147483628, 20, -4 and 20; the FASTA of `-entry 603`
+    (`f`) is empty with exit status 0 (`pos29`), `could not get ambiguity data` with exit status 1
+    (`pos30`), or a crash (`SIGSEGV`; `neg30`, `neg31`).
+  - `aps_pos29_meta`, `aps_pos29_bn_neg_f0` (review 1 finding 4, 2026-11-30): on the `aps_pos29` layout,
+    `blastdbcmd -db g -metadata` (`number-of-letters` 18446744071562068422) and `blastn -db g -outfmt 0`
+    at 1 thread with `-negative_gilist` of GI 603 (`z.gil`; header `5 sequences; -2,147,483,194 total
+    letters`, footer `Number of letters in database: -2,147,483,194`). LOSAT prints NCBI's bytes with the
+    list's total in 64 bits, 2147484102 (2,147,484,102 in the report).
+  - `xs_pos29_*`: OID 1 (GI 602) at its start plus 2^29 + 6 (2^31 + 20 bases or more), sparse;
+    `blastn -db n -outfmt 6` with `-negative_gilist x.gil` (`neg`) or without (`none`) at 1, 2 and
+    4 threads. At 1 thread NCBI skips OID 1 (its wrapped length is negative) and writes 20 lines;
+    at 2 and 4 threads its scan stops at OID 1 and writes OID 0's 5 lines, with the list or
+    without.
+  - `ev_*`: OID 1's ambiguity offset at its start (length -3) and OID 2's at its start plus
+    2^30 + 6 (not sparse). `-db g -info` prints 342 total bases (the true total is 2^32 + 342 =
+    4294967638); `blastn -db g` crashes at 1 thread (`SIGSEGV`: OID 2's last byte lies past the
+    file) and at 2 and 4 threads stops at OID 1 with E-values of the database length 342;
+    `ev_dbsize_t<T>` is the same search with `-dbsize 4294967638`.
+  - `ev_tbn_t<T>`, `ev_tbn_dbsize_t<T>`, `ev_tbx_t<T>`, `ev_tbx_dbsize_t<T>` (RG-D2 tt review
+    finding F2, frozen 2026-11-30, probe `D/d2/tt/probe_f2/freeze_f2.py`): the same searches on
+    the `ev` layout with `tblastn -seg no` (the query `qp` of `write_translated_queries`) and
+    `tblastx` (`qn`), `-outfmt 6`: at 1 thread NCBI crashes (`SIGSEGV`; with `-dbsize` too, not
+    frozen); at 2 and 4 threads its scan stops at OID 1 and writes OID 0's hits with E-values of
+    the length 342 (3 lines of `tblastn`, 13 of `tblastx`), or of 4294967638 with `-dbsize` (2
+    and 1). Every row ran twice and gave the same bytes.
+  - `hm_info`, `hm2_info`: `-db n -info` with the index's longest length set to 2^31 + 5 or
+    0xF0000000: `Longest sequence: 0 bases` (NCBI's `int` of the stored `Uint4`, negative, and the
+    volume set's maximum from 0).
+  LOSAT gives the 64-bit lengths' totals, longest lengths and `%l`, the E-values of
+  `ev_dbsize_t<T>`, `ev_tbn_dbsize_t<T>` and `ev_tbx_dbsize_t<T>` at 2 and 4 threads, the
+  `xs_pos29_neg_t1` rows at every thread count, NCBI's `hm*_info` bytes, and refuses where NCBI
+  crashes; where the letters of a sequence of 2^31 bases or more are read (`aps_pos29_f`,
+  `aps_pos30_f`, `xs_pos29_none_t<T>`) see the test.
 - `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` (RG-D2 tail R6, test
   `nonasc_masker_entry_without_bioseq_parity`): NCBI BLAST+ 2.17.0 windowmasker `-mk_counts`
   (also with `-checkdup true`) and dustmasker `-outfmt interval` of `-infmt blastdb` over an OID
@@ -189,3 +286,31 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   at OID 0, reported as `sequence failed; oid=0: sequence data is empty` (the volume's test stops
   there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
   run directory is `<RUN>`.
+- `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
+  `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of
+  three sequences each (GIs 9001-9009), made with NCBI `makeblastdb -dbtype nucl -parse_seqids
+  -blastdb_version 4`; each sequence holds the codons of the query of the PSSM
+  `tests/fixtures/db_search/db.ps.asn.rnd.6.asn` (`MWWHPKQCYRWNMHFWQCPYRGWTMHKWYQ`) with 0, 1 or 2
+  letters changed, between random flanks. `psi_rows.tsv` (exit status, standard output, standard
+  error: `psi_o<N>.out`, `psi_e<N>.err`, `-` for none, `<RUN>` for the test's folder) holds NCBI's
+  rows of `psiblast` (`psi_p2_`), `psiblast -phi_pattern psi_ykn.pat` (`phi_p2_`, the pattern
+  `Y-K-N-T`) and `deltablast -rpsdb tests/db_search/delta/deltatest` (`delta_p2_`) on `p2db` under
+  the alias `p`, of `tblastn -in_pssm` (`ptn_pt3_`) on `pt3db` under the alias `n` (`DBLIST v0 v1
+  v2`), and of these programs on a database without sequences (`*_empty_whole`: a copy of
+  `tests/seqdb/db/empty`; `ptn_nempty_whole`: of `tests/db_search/aliaskeys/en`), with `-outfmt 6`
+  at 1, 2 and 4 threads; each row ran twice with the same bytes. The test names the setup of each
+  case. One thread opens only the volumes that hold an included OID: a missing sequence file of
+  another volume is never opened, also one before the included OIDs (`*_p2_lead_missingv0`: the
+  list of GI 7004 of `pv1`, `pv0.psq` missing, rows added 2026-11-30) and where the list includes
+  no OID (the list of no OID warns that the filtering left an empty database), one of such a volume is
+  `BLAST Database error: Error: File (<path>) not found.` (exit status 2). Two and four threads
+  read every OID of the iteration range from its start (OID 0 under a list, not the list's first OID)
+  up to the first negative length: a missing
+  file before it is `BLAST Database error: Database memory map file error - Database memory map
+  file error` (exit status 2), also where the list includes no OID, and a negative length before
+  it completes the search. deltablast's search is multithreaded at 2 and 4 threads also with a
+  query file of more than 200,000 bytes (`bigq`). A database without sequences is `BLAST Database
+  error: OID not found` at one thread and the memory map error at two. PHI-BLAST's round reads the
+  same volumes, and `CLocalBlast`'s catch makes each of these errors `BLAST engine error: Database
+  memory map file error` (exit status 3). `tblastn -in_pssm` at 2 and 4 threads reads as psiblast
+  does (tblastn's search is NCBI's multithreaded one there). LOSAT matches every row.

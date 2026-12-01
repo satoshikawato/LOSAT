@@ -1569,7 +1569,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             Some(spec),
             program,
             ident,
-            (taxid, taxdb, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(taxid, true),
+                taxdb,
+                false,
+            ),
             &crate::report::query_bioseq::FoundMatch::default,
         )
     };
@@ -1659,7 +1663,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             spec,
             program,
             5,
-            (true, true, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(true, true),
+                true,
+                false,
+            ),
             &both,
         )
     };
@@ -1697,7 +1705,11 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
             Some(&csv(fields)),
             Program::Blastp,
             5,
-            (false, false, true, false),
+            (
+                crate::report::query_bioseq::FoundShows::query(false, true),
+                false,
+                false,
+            ),
             &aligned,
         )
     };

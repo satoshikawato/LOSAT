@@ -110,8 +110,9 @@ impl<'s> Written<'s> {
     }
 
     /// Whether a query's scope finds the written sequence's Seq-align id, of `seen` (whether it
-    /// finds the subject's): never for a holder, whose record `ShownHolders::shown` refuses where
-    /// a query's scope finds the subject's or the holder's id.
+    /// finds the subject's): never for a holder, which `ShownHolders::shown` does not give where
+    /// a query's scope finds the subject's id (the query's record is written) and refuses where
+    /// one finds the holder's.
     pub(crate) fn seen_by_scope(&self, seen: bool) -> bool {
         seen && !self.held
     }

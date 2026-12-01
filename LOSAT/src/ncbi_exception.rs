@@ -147,12 +147,13 @@ impl NcbiException {
     /// error code and extra text; `site.kind` is not used) with the place of `site` and `message`,
     /// its predecessor its copy before the call, which keeps the main text of the chain. The one
     /// owner of the macro: the object frames of NCBI's object streams (`seqid::ber`'s reads,
-    /// `report::serial::xml`'s `END_OBJECT_FRAME`).
+    /// `report::serial::xml`'s `END_OBJECT_FRAME`). `function` is `None` where NCBI's report names
+    /// none (`ThrowSite::function`).
     pub fn rethrow_same(
         self,
         file: &'static str,
         line: u32,
-        function: &'static str,
+        function: impl Into<Option<&'static str>>,
         message: impl Into<Vec<u8>>,
     ) -> Self {
         NcbiException {
@@ -160,7 +161,7 @@ impl NcbiException {
                 file,
                 line,
                 kind: self.site.kind,
-                function: Some(function),
+                function: function.into(),
             },
             message: message.into(),
             extra: self.extra.clone(),
@@ -541,6 +542,13 @@ pub(crate) fn error_post_line(id: Option<&str>, prefix: Option<&str>, message: &
 pub(crate) enum Severity {
     Warning,
     Error,
+}
+
+/// The prefix of a post (`[<program>] `, `post_line`'s `prefix`) of the program `program`: none
+/// when the name is empty (`blast_formatter`'s report writers and readers, whose application sets
+/// no prefix with `SetDiagPostPrefix`). The one owner of that rule.
+pub(crate) fn program_prefix(program: &str) -> Option<&str> {
+    (!program.is_empty()).then_some(program)
 }
 
 /// A post of severity `severity` from NCBI's main thread (`error_post_line`'s line, of any

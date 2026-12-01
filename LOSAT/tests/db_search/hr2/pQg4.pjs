@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pQg4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pQg.fa",
+  "number-of-letters": 280,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-29T15:26:00",
+  "number-of-volumes": 1,
+  "bytes-total": 642,
+  "bytes-to-cache": 371,
+  "files": [
+    "pQg4.phr",
+    "pQg4.pin",
+    "pQg4.pog",
+    "pQg4.psd",
+    "pQg4.psi",
+    "pQg4.psq"
+  ]
+}

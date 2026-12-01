@@ -42,10 +42,13 @@ function fillLow(exports: AbiExports): number {
 }
 
 async function runMode(
+  mode: 'normal' | 'high',
   module: WebAssembly.Module,
   limits: MemoryLimits,
   request: HighMemoryRequest,
 ): Promise<HighMemoryMode> {
+  const step = (id: string, search = false) => scope.postMessage({ type: 'step', id, search });
+  step(`${mode}: the threaded reactor to start on its shared memory, with ${request.threads - 1} thread workers`);
   const { memory, maximumPages } = createSharedMemory(limits);
   const host = new ThreadHost({
     module,
@@ -80,7 +83,8 @@ async function runMode(
     const initialBytes = abi.memoryBytes();
     const firstHighPointer = initialBytes > TWO_GIB ? fillLow(exports) : 0;
     const outputs: HighMemoryCase[] = [];
-    for (const search of request.cases) {
+    for (const [index, search] of request.cases.entries()) {
+      step(`${mode} ${search.program} (case ${index + 1} of ${request.cases.length})`, true);
       // As runtime.run: every thread worker ready before a run, also those whose thread of the
       // previous run is still returning (the ThreadHost has one set; a spawn does not wait for those).
       await host.prepare(request.threads - 1);
@@ -114,10 +118,11 @@ async function runMode(
 
 async function run(request: HighMemoryRequest): Promise<HighMemoryResult> {
   if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
+  scope.postMessage({ type: 'step', id: 'the threaded reactor to load', search: false });
   const { module, artifact } = await loadReactor(ENGINE_ASSETS.threads);
   const declaredPages = artifact.memory.maximum!;
-  const normal = await runMode(module, artifact.memory, request);
-  const high = await runMode(module, { ...artifact.memory, initial: HIGH_INITIAL_PAGES }, request);
+  const normal = await runMode('normal', module, artifact.memory, request);
+  const high = await runMode('high', module, { ...artifact.memory, initial: HIGH_INITIAL_PAGES }, request);
   return { declaredPages, normal, high };
 }
 

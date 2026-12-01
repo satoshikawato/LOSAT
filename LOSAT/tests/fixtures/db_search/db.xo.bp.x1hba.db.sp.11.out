@@ -1,0 +1,272 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">x1"
+                  }
+                }
+              },
+              title "x1"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 58,
+              seq-data ncbieaa "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXXXXXX"
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">P69905.2 RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Homo sapiens] >P69906.2 RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ paniscus] >P69907.2 RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Pan troglodytes]"
+                  }
+                }
+              },
+              title "P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName:
+ Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName:
+ Full=Hemopressin [Homo sapiens] >P69906.2 RecName: Full=Hemoglobin subunit
+ alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain;
+ Contains: RecName: Full=Hemopressin [Pan paniscus] >P69907.2 RecName:
+ Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName:
+ Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan
+ troglodytes]"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 142,
+              seq-data ncbieaa "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPH
+FDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHA
+SLDKFLASVSTVLTSKYR"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/taxfilter/tfp",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 1000000
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 2
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 733
+          },
+          {
+            id str "blast_score",
+            value int 733
+          },
+          {
+            id str "e_value",
+            value real { 438472157177603, 10, -95 }
+          },
+          {
+            id str "bit_score",
+            value real { 286959521427464, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 142
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 142
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            swissprot {
+              accession "P69905",
+              release "reviewed",
+              version 2
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            142
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 721
+          },
+          {
+            id str "blast_score",
+            value int 721
+          },
+          {
+            id str "e_value",
+            value real { 929385598637844, 10, -94 }
+          },
+          {
+            id str "bit_score",
+            value real { 282337126516456, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 140
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 141
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 992957746478873, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            swissprot {
+              accession "P01923",
+              release "reviewed",
+              version 1
+            }
+          },
+          starts {
+            1,
+            0
+          },
+          lens {
+            141
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 0",
+      "Effective search space used: 0",
+      "Length adjustment: 0"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastp] Examining 5 or more matches is recommended"
+    }
+  }
+}

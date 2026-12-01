@@ -106,6 +106,86 @@ fn object_id_strings_are_typed_as_ncbis_get_id_type() {
     assert_eq!(object_id_number(&ObjectId::Id(-3)), Some(-3));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+// Line DBID ord-hold: `CSortableSeq_id` orders `general` ids by the parts of their database and
+// tag (numbers first and by value, texts by bytes, a shorter list first), other ids as
+// `CompareOrdered`.
+#[test]
+fn compare_sortable_orders_general_ids_by_parts() {
+    use std::cmp::Ordering;
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let text = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    let cmp = |a: &ParsedSeqId, b: &ParsedSeqId| compare_sortable(a, b);
+    // Numbers by value (`CompareOrdered` compares the texts "a.10" and "a.9" by bytes).
+    let a9 = general("db", text("a.9"));
+    let a10 = general("db", text("a.10"));
+    assert_eq!(cmp(&a9, &a10), Some(Ordering::Less));
+    assert_eq!(compare_ordered(&a9, &a10), Some(Ordering::Greater));
+    // A number before a text; a shorter list first; empty parts dropped.
+    assert_eq!(
+        cmp(&general("db", ObjectId::Id(7)), &general("db", text("x"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("db", text("a")), &general("db", text("a.1"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("db", text("a..1")), &general("db", text("a.1."))),
+        Some(Ordering::Equal)
+    );
+    // "01" and 1 are one part: different ids, one place (a tie of the sort).
+    assert_eq!(
+        cmp(&general("db", text("01")), &general("db", ObjectId::Id(1))),
+        Some(Ordering::Equal)
+    );
+    // Texts by bytes (case counts); a database of digits is a number.
+    assert_eq!(
+        cmp(&general("DB", text("x")), &general("db", text("a"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("10", text("x")), &general("9", text("x"))),
+        Some(Ordering::Greater)
+    );
+    // A negative `int` tag is a large unsigned number.
+    assert_eq!(
+        cmp(
+            &general("db", ObjectId::Id(-1)),
+            &general("db", text("x.1"))
+        ),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(
+            &general("db", ObjectId::Id(-1)),
+            &general("db", ObjectId::Id(5))
+        ),
+        Some(Ordering::Greater)
+    );
+    // Other ids as `CompareOrdered`.
+    let gb = |acc: &str| {
+        ParsedSeqId::Genbank(TextseqId {
+            accession: Some(acc.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        })
+    };
+    assert_eq!(
+        cmp(&gb("ZZ000001"), &gb("AA000900")),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        cmp(&gb("AA000001"), &general("db", text("x"))),
+        compare_ordered(&gb("AA000001"), &general("db", text("x")))
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161
@@ -262,4 +342,162 @@ fn compare_ordered_matches_ncbi_seq_id_order() {
         compare_ordered(&patent(1, "US", "100"), &patent(1, "EP", "100")),
         None
     );
+}
+
+// No NCBI counterpart: `scope_keys`, `match_keys` and `id_scope`'s weak keys hash the upper-case
+// bytes of an id from the stack (`upper_part`, `tag_part`; line DBID ord-hold D-13); the hashes
+// stay those of the copies they replaced, for parts that fit and parts that do not.
+#[test]
+fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
+    use crate::seqid::model::IdPat;
+    use std::hash::{Hash, Hasher};
+    let hash = |parts: &[&[u8]]| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        parts.hash(&mut hasher);
+        hasher.finish()
+    };
+    let tag = |tag: &ObjectId| match object_id_number(tag) {
+        Some(number) => format!("n{number}").into_bytes(),
+        None => match tag {
+            ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
+            ObjectId::Id(_) => unreachable!(),
+        },
+    };
+    let up = |bytes: &[u8]| bytes.to_ascii_uppercase();
+    let long = "aBc".repeat(60);
+    let text = |acc: Option<&str>, version: Option<i32>, name: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: acc.map(|acc| acc.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let str_tag = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    let ids = [
+        ParsedSeqId::Local(str_tag("seq_1a")),
+        ParsedSeqId::Local(str_tag(&long)),
+        ParsedSeqId::Local(str_tag("-42")),
+        ParsedSeqId::Local(ObjectId::Id(7)),
+        ParsedSeqId::General(Dbtag {
+            db: b"dbX".to_vec(),
+            tag: str_tag("t9"),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: long.as_bytes().to_vec(),
+            tag: str_tag(&long),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"db".to_vec(),
+            tag: ObjectId::Id(12),
+        }),
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 3,
+            cit: IdPat {
+                country: b"us".to_vec(),
+                id: PatentNumber::AppNumber(long.as_bytes().to_vec()),
+                doc_type: None,
+            },
+        }),
+        ParsedSeqId::Genbank(text(Some("ab000001"), Some(1), None)),
+        ParsedSeqId::Genbank(text(Some("ab000001"), None, Some("locusA"))),
+        ParsedSeqId::Embl(text(None, None, Some("nAmE"))),
+        ParsedSeqId::Other(text(Some(&long), Some(2), Some(&long))),
+        ParsedSeqId::Pir(text(Some("pirA"), None, None)),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1abc".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: Some(b"B".to_vec()),
+        }),
+    ];
+    for id in &ids {
+        let mut want_scope = Vec::new();
+        let mut want_match = Vec::new();
+        match id {
+            ParsedSeqId::Local(t) => want_match.push(hash(&[b"local", &tag(t)])),
+            ParsedSeqId::General(dbtag) => {
+                want_match.push(hash(&[b"general", &up(&dbtag.db), &tag(&dbtag.tag)]));
+            }
+            ParsedSeqId::Patent(patent) => {
+                let (PatentNumber::Number(number) | PatentNumber::AppNumber(number)) =
+                    &patent.cit.id;
+                want_match.push(hash(&[
+                    b"patent",
+                    &patent.seqid.to_le_bytes(),
+                    &up(&patent.cit.country),
+                    &up(number),
+                ]));
+            }
+            ParsedSeqId::Pdb(pdb) => {
+                let handle = crate::seqid::mask_handle::mask_handle_key(id)
+                    .unwrap()
+                    .unwrap();
+                want_scope.push(hash(&[b"pdb", &handle]));
+                want_match.push(hash(&[b"pdb", &pdb.mol]));
+            }
+            _ => {
+                let t = id.textseq().unwrap();
+                let version = t.version.map_or(Vec::new(), |v| v.to_le_bytes().to_vec());
+                if let Some(accession) = &t.accession {
+                    want_match.push(hash(&[b"accession", &up(accession)]));
+                }
+                if let Some(name) = &t.name {
+                    want_match.push(hash(&[b"name", &up(name)]));
+                }
+                match (&t.accession, &t.name) {
+                    (Some(accession), _) => {
+                        want_scope.push(hash(&[b"accession", &up(accession), &version]));
+                    }
+                    (None, Some(name)) => want_scope.push(hash(&[b"name", &up(name)])),
+                    (None, None) => {}
+                }
+            }
+        }
+        if !matches!(id, ParsedSeqId::Pdb(_)) && id.textseq().is_none() {
+            want_scope = want_match.clone();
+        }
+        let (mut scope, mut matched) = (Vec::new(), Vec::new());
+        scope_keys(id, &mut scope);
+        match_keys(id, &mut matched);
+        assert_eq!(scope, want_scope, "scope_keys of {id:?}");
+        assert_eq!(matched, want_match, "match_keys of {id:?}");
+        // `id_scope`'s weak keys: the accession's and the name's kind keys.
+        let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (label, up(bytes).as_slice(), flag).hash(&mut hasher);
+            hasher.finish()
+        };
+        let label = |l: &'static [u8]| l;
+        let t = id.textseq();
+        let want_version = t.and_then(|t| {
+            let accession = t.accession.as_deref()?;
+            let versioned = t.version.is_some();
+            Some((
+                kind(label(b"version kind"), versioned, accession),
+                kind(label(b"version kind"), !versioned, accession),
+            ))
+        });
+        let want_name = t.and_then(|t| {
+            let name = t.name.as_deref()?;
+            let accession = t.accession.is_some();
+            Some((
+                kind(label(b"name kind"), accession, name),
+                kind(label(b"name kind"), !accession, name),
+            ))
+        });
+        assert_eq!(
+            crate::seqid::id_scope::version_keys(id),
+            want_version,
+            "{id:?}"
+        );
+        assert_eq!(crate::seqid::id_scope::name_keys(id), want_name, "{id:?}");
+        let mut weak = Vec::new();
+        crate::seqid::id_scope::weak_keys(id, &mut weak);
+        if let ParsedSeqId::Pir(t) = id {
+            // A `pir` accession alone finds the name of an id with nothing else (`eOnlyName`).
+            let accession = t.accession.as_deref().unwrap();
+            let mut hasher = std::hash::DefaultHasher::new();
+            (label(b"only name"), up(accession).as_slice()).hash(&mut hasher);
+            assert_eq!(weak.last(), Some(&hasher.finish()));
+        }
+    }
 }

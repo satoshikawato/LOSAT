@@ -103,7 +103,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
       workers.push(worker);
       return worker as unknown as Worker;
     },
-    loadModules: async () => ({ serial: { asset: ASSETS.serial }, threads: { asset: ASSETS.threads } }),
+    loadModule: async (module) => ({ asset: ASSETS[module] }),
   });
   return { engine, workers };
 }

@@ -173,6 +173,8 @@ mod protein_db_32bit_lengths;
 mod protein_db_hard_long;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
+#[path = "../redo_sw_inc.rs"]
+mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]
@@ -199,6 +201,8 @@ mod tax_report_streams;
 mod taxdb_tool_texts;
 #[path = "../taxonomy_read_order.rs"]
 mod taxonomy_read_order;
+#[path = "../tool_logfile_closed_pipe.rs"]
+mod tool_logfile_closed_pipe;
 #[path = "../web_v1_search_space.rs"]
 mod web_v1_search_space;
 #[path = "../windows_local_time.rs"]

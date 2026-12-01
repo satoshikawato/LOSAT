@@ -55,6 +55,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 /// Runs `blastdbcmd` with `words` (the command line after `losat blastdbcmd`), after its
@@ -100,7 +101,7 @@ fn run_body(
             .any(|mode| args.given(mode));
     let arg_error = |diag: &mut Diag, error: crate::ncbi_app::args::ArgException| {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-        diag.post_bytes(&[b"Command line argument error: ".as_slice(), error.message()].concat());
+        diag.post_arg_error(error.message());
         1
     };
     if metadata_mode {
@@ -283,7 +284,7 @@ fn open_database(
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u32)>) {
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u64)>) {
     let (total, longest) = exact.unwrap_or((db.printed_total_length(), db.max_length()));
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
@@ -303,8 +304,10 @@ fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u32)>) {
     out.insertion(b"Date: ");
     out.insertion(db.date().as_bytes());
     out.insertion(b"\tLongest sequence: ");
-    // `GetMaxLength` is NCBI's `int` of the index files' longest length (of the scan's).
-    out.insertion(int_with_commas(longest as i32).as_bytes());
+    // `GetMaxLength` is NCBI's `int` of the index files' longest length (0 for one of 2^31 or
+    // more, `SeqDb::max_length`), or of the scan's, which a nucleotide of 2^31 bases or more
+    // passes (approved exception 40): its digits as NCBI's `IntToString` prints them.
+    out.insertion(with_commas(longest).as_bytes());
     out.insertion(b" ");
     out.insertion(letters);
     out.endl();

@@ -222,6 +222,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
             0,
             usize::MAX,
             4,
+            None,
             QueryReader::Records(&mut reader),
             1,
             Box::new(|_| 1),

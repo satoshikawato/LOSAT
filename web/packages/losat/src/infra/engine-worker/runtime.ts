@@ -322,8 +322,9 @@ export class EngineRuntime {
       }
     };
     try {
-      // The files that the argv names, opened by the engine from here on (validate checks some of them, as the CLI does).
-      loaded.directory.open(request.files ?? []);
+      // The files that the argv names, opened by the engine from here on (validate checks some of them, as the CLI does),
+      // and the BLASTDB of the run's command, which the engine reads at the start of the run (ABI v2 §3).
+      loaded.directory.open(request.files ?? [], request.blastdb === undefined ? { threads } : { blastdb: request.blastdb, threads });
       const validation = abi.validate(argv);
       if (!validation.ok) throw new EngineCallError(validation.message);
       // The inputs are read with the data loaders of the argv's registry, as the CLI reads them (line WQA's D16, 2026-11-20).

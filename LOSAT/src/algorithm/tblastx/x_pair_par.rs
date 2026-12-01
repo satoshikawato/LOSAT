@@ -230,6 +230,7 @@ use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
+use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::sync::OnceLock;
 
 // Diagnostic (LOSAT_TIMING, LOSAT_X_STATS): what the scan of a unit records besides its init
@@ -1665,9 +1666,8 @@ impl XScratch {
 // `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
 // ---------------------------------------------------------------------------------------------
 
-/// No NCBI counterpart: glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on
-/// 64-bit) and one page more; a block of at least this capacity is mapped.
-const X_MAPPED_BYTES: usize = (32 << 20) + 4096;
+// `X_MAPPED_BYTES` (glibc's largest dynamic mmap threshold and one page more; a block of at least
+// this capacity is mapped) is owned by `utils::x_mapped`.
 
 /// No NCBI counterpart: glibc's default mmap threshold; a smaller copy is left to the arenas.
 const X_MAPPED_MIN: usize = 128 << 10;

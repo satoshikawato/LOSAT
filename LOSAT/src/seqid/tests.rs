@@ -1161,7 +1161,7 @@ fn taxid_map_keys_drop_the_general_database_and_the_version() {
 /// DBID N2c, `blastdb-ids-20261021/R/weak/p1.out`, cases q1 to q6).
 #[test]
 fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
-    use super::id_scope::{kind_keys, weak_keys};
+    use super::relation::{kind_keys, weak_keys};
     let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
         name: name.map(|name| name.as_bytes().to_vec()),
         accession: accession.map(|accession| accession.as_bytes().to_vec()),
@@ -1177,6 +1177,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     let sp = |accession, name, version| ParsedSeqId::Swissprot(text(accession, name, version));
     let gb = |accession, version| ParsedSeqId::Genbank(text(Some(accession), None, version));
     let pir = |accession, name| ParsedSeqId::Pir(text(accession, name, None));
+    let gb_name = |name| ParsedSeqId::Genbank(text(None, Some(name), None));
     // q1, q2: a name with an accession and the name alone, both ways, in any case.
     let named = sp(Some("P00001"), Some("NAME_B"), Some(1));
     assert!(finds(&named, &sp(None, Some("NAME_B"), None)));
@@ -1193,6 +1194,18 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     assert!(finds(&pir(Some("ABCD"), None), &pir(None, Some("ABCD"))));
     assert!(!finds(&pir(None, Some("ABCD")), &pir(Some("ABCD"), None)));
     assert!(!finds(&gb("ABCD", None), &pir(None, Some("ABCD"))));
+    // Only a name with nothing else: not `sp||ABCD`, whose release NCBI's reader sets (line RG-XT
+    // probe x72l, case a_spq), nor a name with an accession.
+    let reviewed = ParsedSeqId::Swissprot(TextseqId {
+        release: Some(b"reviewed".to_vec()),
+        ..text(None, Some("ABCD"), None)
+    });
+    assert!(finds(&pir(Some("abcd"), None), &gb_name("ABCD")));
+    assert!(!finds(&pir(Some("ABCD"), None), &reviewed));
+    assert!(!finds(
+        &pir(Some("ABCD"), None),
+        &pir(Some("WXYZ"), Some("ABCD"))
+    ));
     // Other alternatives have no weak keys (their keys fold case and number forms already).
     let mut weak = Vec::new();
     weak_keys(&ParsedSeqId::Gi(777), &mut weak);
@@ -1206,7 +1219,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
 /// R1 of PR 1683, finding 1).
 #[test]
 fn scope_index_finds_the_id_itself_before_its_weak_matches() {
-    use super::id_scope::{scope_finds, ScopeIndex};
+    use super::relation::{scope_finds, ScopeIndex};
     let text = |accession: &str, version: Option<i32>| TextseqId {
         name: None,
         accession: Some(accession.as_bytes().to_vec()),

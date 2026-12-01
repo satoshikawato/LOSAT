@@ -4,18 +4,21 @@
 // with NCBI's frozen bytes (TD-5) at 1 to 32 threads; the retained subject (R1); cancel
 // and recovery; renewal of the runtime; and the serial fallback. Every project (Chromium,
 // Firefox, WebKit) runs them, on a harness server (support/harness-server.ts). The
-// storage-full cases need the Chrome DevTools Protocol and run in contracts.spec.ts.
+// storage-full cases need the Chrome DevTools Protocol to set the quota and run in
+// contracts.spec.ts; here they are skipped with that reason.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type BrowserContext } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
 import { test } from './support/test';
+import { expectedOutcomes, outcomes } from '../contract/contract';
 import { RUN_OUTPUT_CASES } from '../contract/run-output.contract';
-import type { RetentionResult, SearchCase, SearchResult } from './harness/engine';
+import type { SearchCase } from './harness/engine';
 import { buildHarness, type HarnessFiles } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, REPOSITORY, startHarnessServer, type HarnessServer } from './support/harness-server';
+import { harnessSearches, watched } from './support/harness-watch';
 import { manifestCase, NATIVE, nativeExpectation, NO_NATIVE_REASON, searchOf, vbrCases, type VbrCase } from './support/native';
 
 test.skip(ENGINE === undefined, NO_ENGINE_REASON);
@@ -135,9 +138,9 @@ for (const program of ['blastn', 'blastp', 'blastx', 'tblastn', 'tblastx'] as co
     const file = `${program}.sub.ss`;
     const bytes = Array.from(readFileSync(join(REPOSITORY, STRATEGY_FIXTURES, file)));
     const page = await openHarness(context, isolated);
-    const result = await page.evaluate(
-      ({ program, file, bytes }) =>
-        window.losatHarness!.engine.strategySearch({ program, name: file, strategy: new Uint8Array(bytes), options: [] }),
+    const result = await watched(
+      page,
+      ({ program, file, bytes }) => window.losatHarness!.engine.strategySearch({ program, name: file, strategy: new Uint8Array(bytes), options: [] }),
       { program, file, bytes },
     );
     expect(result.error).toBeUndefined();
@@ -156,9 +159,9 @@ for (const program of ['blastn', 'blastp', 'blastx', 'tblastn', 'tblastx'] as co
 test('search strategy file (kind 3): a file that is not a strategy is the CLI\'s error', async ({ context }) => {
   const page = await openHarness(context, isolated);
   const bytes = Array.from(new TextEncoder().encode('not a strategy'));
-  const result = await page.evaluate(
-    ({ bytes }) =>
-      window.losatHarness!.engine.strategySearch({ program: 'blastp', name: 'x.ss', strategy: new Uint8Array(bytes), options: [] }),
+  const result = await watched(
+    page,
+    ({ bytes }) => window.losatHarness!.engine.strategySearch({ program: 'blastp', name: 'x.ss', strategy: new Uint8Array(bytes), options: [] }),
     { bytes },
   );
   expect(result.kind).toBe('search_strategy');
@@ -195,20 +198,17 @@ for (const threads of [1, 4]) {
 
 test('run output contract: the writer in the Engine worker, the real Data worker (without storage full)', async ({ context }) => {
   const page = await openHarness(context, isolated);
-  await page.exposeFunction('setStorageQuota', async () => undefined);
   const { results } = await page.evaluate(() => window.losatHarness!.engine.runOutputEngine());
-  const withoutQuota = results.filter((result) => !result.name.startsWith('storage full'));
-  expect(failures(withoutQuota)).toEqual([]);
-  expect(withoutQuota.map((result) => result.name)).toEqual(
-    RUN_OUTPUT_CASES.filter((c) => !c.name.startsWith('storage full')).map((c) => c.name),
-  );
+  // The storage-full case is skipped: this page cannot set the quota. The Data worker refuses the run's commit
+  // there, not the Engine worker, which only passes the bytes on (contracts.spec.ts runs it).
+  expect(outcomes(results)).toEqual(expectedOutcomes(RUN_OUTPUT_CASES, ['quota']));
 });
 
 /** Runs V-BR searches (each case at each of its thread counts), checks them, and returns the record's rows. */
 async function vbrSearches(context: BrowserContext, runs: readonly (readonly [VbrCase, number])[]): Promise<unknown[]> {
   const page = await openHarness(context, isolated);
   const list: SearchCase[] = runs.map(([vbr, threads]) => searchOf(vbr, threads));
-  const results: SearchResult[] = await page.evaluate((searches) => window.losatHarness!.engine.searches(searches), list);
+  const results = await harnessSearches(page, list);
   const rows = [];
   for (const [i, result] of results.entries()) {
     const [vbr, threads] = runs[i]!;
@@ -280,7 +280,7 @@ test('R1: searches of one subject with other queries and options reuse it and gi
     [manifestCase('tblastx.thrwin', ['tblastx.thrwin.0']), 4, true],
   ];
   const list = steps.map(([vbr, threads]) => searchOf(vbr, threads));
-  const results: RetentionResult[] = await page.evaluate((searches) => window.losatHarness!.engine.retention(searches), list);
+  const results = await watched(page, (searches) => window.losatHarness!.engine.retention(searches), list, { total: list.length });
   const rows = [];
   for (const [i, result] of results.entries()) {
     const [vbr, threads, retained] = steps[i]!;
@@ -323,7 +323,7 @@ test('a run of several searches or query batches runs threaded from a new runtim
     for (const threads of [2, 4]) {
       const search: SearchCase = { ...searchOf(vbr, threads), query: file(vbr.query), subject: file(vbr.subject) };
       // A new application (a session with its own options), so that this is the first search of its runtime.
-      const [result] = await page.evaluate((s) => window.losatHarness!.engine.searches([s], { renewal: {} }), search);
+      const [result] = await harnessSearches(page, [search], { renewal: {} });
       expect(result!.status, result!.record.error).toBe('completed');
       expect(result!.record.runtimePath).toBe('threaded');
       expect(result!.record.threads).toBe(threads);
@@ -340,7 +340,7 @@ test('a search after the engine prepared for it runs in the prepared runtime wit
   const page = await openHarness(context, isolated);
   const vbr = vbrCases()[0]!;
   for (const [threads, afterMs] of [[1, 0], [4, 0], [4, 1500]] as const) {
-    const result = await page.evaluate(([s, ms]) => window.losatHarness!.engine.preparedSearch(s, ms), [searchOf(vbr, threads), afterMs] as const);
+    const result = await watched(page, ([s, ms]) => window.losatHarness!.engine.preparedSearch(s, ms), [searchOf(vbr, threads), afterMs] as const);
     expect(result.status, result.record.error).toBe('completed');
     expect(result.sha256[0]).toBe(vbr.frozen[0]!.sha256);
     expect(result.record.runtimeGeneration).toBe(1);
@@ -363,10 +363,7 @@ test('a cancelled search ends its runtime; the next search runs in a new one wit
   };
   const rows = [];
   for (const threads of [1, 4]) {
-    const result = await page.evaluate(
-      ([a, b]) => window.losatHarness!.engine.cancelThenSearch(a, b),
-      [{ ...long, threads }, searchOf(next, threads)] as const,
-    );
+    const result = await watched(page, ([a, b]) => window.losatHarness!.engine.cancelThenSearch(a, b), [{ ...long, threads }, searchOf(next, threads)] as const);
     expect(result.cancelled.status).toBe('cancelled');
     expect(result.next.status, result.next.record.error).toBe('completed');
     expect(result.next.sha256[0]).toBe(next.frozen[0]!.sha256);
@@ -385,7 +382,7 @@ test('an instance that stops during a search ends its runtime', async ({ context
   const page = await openHarness(context, isolated);
   const vbr = vbrCases()[0]!;
   for (const threads of [1, 4]) {
-    const result = await page.evaluate((s) => window.losatHarness!.engine.stopDuringSearch(s), searchOf(vbr, threads));
+    const result = await watched(page, (s) => window.losatHarness!.engine.stopDuringSearch(s), searchOf(vbr, threads));
     expect(result.stopped.status).toBe('failed');
     expect(result.stopped.record.error).toContain('a test stopped the engine at its first output');
     // A serial instance is never in use as a threaded one. On 4 threads the engine writes its
@@ -401,7 +398,7 @@ test('an instance that stops during a search ends its runtime', async ({ context
 test('a cancel while the threaded instance warms up ends its runtime once the keeper grew the memory', async ({ context }) => {
   const page = await openHarness(context, isolated);
   const vbr = vbrCases()[0]!;
-  const result = await page.evaluate((s) => window.losatHarness!.engine.cancelDuringWarmUp(s), searchOf(vbr, 4));
+  const result = await watched(page, (s) => window.losatHarness!.engine.cancelDuringWarmUp(s), searchOf(vbr, 4));
   expect(result.cancelled).toBe('cancelled');
   // A warm-up sends no message, but its calls into the threaded instance are a use of it
   // (instance-use.ts): the Gateway ends the runtime after the keeper's grow, not at once.
@@ -418,13 +415,10 @@ test('a runtime renewed after every search gives the same bytes and registers th
   // The same subject revision, so that a warm runtime would reuse it (R1); 1, 1, 4, 4
   // threads, so that without renewal the second search of each module reuses it.
   const list: SearchCase[] = [1, 1, 4, 4].map((threads, i) => ({ ...searchOf(vbr, threads), id: `renewed ${i} n=${threads}` }));
-  const warm: RetentionResult[] = await page.evaluate((cases) => window.losatHarness!.engine.retention(cases), list);
+  const warm = await watched(page, (cases) => window.losatHarness!.engine.retention(cases), list, { total: list.length });
   expect(warm.map((result) => result.runtime?.subjectRetained)).toEqual([false, true, false, true]);
   expect(warm.map((result) => result.runtime?.runtimeGeneration)).toEqual([1, 1, 1, 1]);
-  const renewed: RetentionResult[] = await page.evaluate(
-    (cases) => window.losatHarness!.engine.retention(cases, { renewal: { maxRuns: 1 } }),
-    list,
-  );
+  const renewed = await watched(page, (cases) => window.losatHarness!.engine.retention(cases, { renewal: { maxRuns: 1 } }), list, { total: list.length });
   expect(renewed.map((result) => result.error)).toEqual([undefined, undefined, undefined, undefined]);
   expect(renewed.map((result) => result.runtime?.runtimeGeneration)).toEqual([1, 2, 3, 4]);
   expect(renewed.map((result) => result.runtime?.memory?.instanceRuns)).toEqual([1, 1, 1, 1]);
@@ -442,10 +436,7 @@ test('threaded runtimes started one after another in one page all run threaded: 
   // threaded module at once (15 of 4 GiB): a memory that an ended runtime leaves alive until a
   // thread collects it takes the place of a later one.
   const list: SearchCase[] = Array.from({ length: 32 }, (_, i) => ({ ...searchOf(vbr, 2), id: `runtime ${i + 1} n=2` }));
-  const renewed: RetentionResult[] = await page.evaluate(
-    (cases) => window.losatHarness!.engine.retention(cases, { renewal: { maxRuns: 1 } }),
-    list,
-  );
+  const renewed = await watched(page, (cases) => window.losatHarness!.engine.retention(cases, { renewal: { maxRuns: 1 } }), list, { total: list.length });
   expect(renewed.map((result) => `${result.id}: ${result.error ?? result.runtime?.fallbackReason ?? result.runtime?.path}`)).toEqual(
     list.map((search) => `${search.id}: threaded`),
   );
@@ -453,11 +444,29 @@ test('threaded runtimes started one after another in one page all run threaded: 
   for (const result of renewed) expect(result.sha256[0], result.id).toBe(vbr.frozen[0]!.sha256);
 });
 
+test('a search of a list that does not end fails the test at once, with the step of its run and the browser threads', async ({ context }) => {
+  // The watch of support/harness-watch.ts (line WQA's D38): the query's request is held, so the search never reaches
+  // the queue; the second search never starts.
+  const page = await openHarness(context, isolated);
+  const vbr = vbrCases().find((candidate) => candidate.id === 'width.blastp')!;
+  const search = searchOf(vbr, 1);
+  await page.route(`**${search.query.url}`, () => undefined);
+  const started = Date.now();
+  const error = await harnessSearches(page, [search, searchOf(vbr, 2)], { stallMs: 3_000 }).then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/^Search 1 of 2, width\.blastp n=1, did not end in \d+\.\d s\nIts run: not queued yet: the harness was fetching its input files\.\nThe page's workers:\n  losat-data #1: started /);
+  if (process.platform === 'linux') expect((error as Error).message).toMatch(/\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Busy: /);
+  expect(Date.now() - started).toBeLessThan(30_000);
+});
+
 test('without cross-origin isolation, a threaded search runs on the serial module with the reason', async ({ context }) => {
   const page = await openHarness(context, notIsolated);
   expect(await page.evaluate(() => globalThis.crossOriginIsolated)).toBe(false);
   const vbr = vbrCases()[0]!;
-  const [result] = await page.evaluate((search) => window.losatHarness!.engine.searches([search]), searchOf(vbr, 4));
+  const [result] = await harnessSearches(page, [searchOf(vbr, 4)]);
   expect(result!.status, result!.record.error).toBe('completed');
   expect(result!.sha256[0]).toBe(vbr.frozen[0]!.sha256);
   expect(result!.record.runtimePath).toBe('serial');

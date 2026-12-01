@@ -70,6 +70,19 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
     Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
 }
 
+/// `f` of the bytes of [`mask_handle_key`] in a buffer of the thread, so that a key that is only
+/// read (hashed) costs no allocation of its own; `None` where `mask_handle_key` gives `Ok(None)` or
+/// an error. `f` must not call it again.
+pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    thread_local! {
+        static KEY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    KEY.with_borrow_mut(|key| {
+        key.clear();
+        mask_handle_key_into(id, key).ok()?.then(|| f(key))
+    })
+}
+
 /// [`mask_handle_key`] written to the end of `key` (a buffer that its caller keeps, so that a key
 /// costs no allocation of its own): `Ok(false)` where `mask_handle_key` gives `Ok(None)`.
 pub(crate) fn mask_handle_key_into(

@@ -191,7 +191,10 @@ impl FastaRecord {
             self.believed().is_none(),
             "a record with parsed ids has its tabular ids in RecordsParsed"
         );
-        self.names().subject_tabular_id(true).ok().flatten()
+        self.names()
+            .subject_tabular_id(super::PROTEIN_SUBJECTS)
+            .ok()
+            .flatten()
     }
 
     /// Where the letters lie in the record: the start of the `-query_loc` / `-subject_loc`

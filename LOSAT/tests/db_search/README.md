@@ -209,7 +209,7 @@ FASTA files:
   near 1025 banks; BLASTP's one table of a call's batches and TBLASTN's table per batch are built by the builders that
   `S` runs past 1024 banks, which take no count per batch. Each row takes up to about 7 GB (`mem: 7 GiB` in its covers
   cell: the runners run these rows after the others, one at a time, `../db_search_fixtures.py`).
-  The cells of these rows are not frozen yet (NCBI 2.17.0 runs of about 5.4 GB each, on the remote machine).
+  The cells of these rows are frozen from NCBI BLAST+ 2.17.0 (about 5.4 GB maximum RSS each).
 
 - `x2f_c0384_q.fna` / `x2f_c0384_s.faa`, `x2f_c0326_q.fna` / `x2f_c0326_s.faa`: two random pairs of the line RG
   X2f survey (cases c0384 and c0326), rows `db.x2f.*`: with `-window_size 0` and a low `-threshold`, BLASTX's

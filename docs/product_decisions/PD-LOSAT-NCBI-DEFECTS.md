@@ -5951,7 +5951,7 @@ the result NCBI would have written with enough banks"). Not taken: (A) keeping d
 refused the narrow range where NCBI survives; (C) refusing from the 1026th bank, a limit that follows glibc's
 allocator.
 
-40. **The compressed lookup table of a query batch whose neighbouring words need more than 1024 overflow banks
+41. **The compressed lookup table of a query batch whose neighbouring words need more than 1024 overflow banks
     (Owner 2026-11-28 21:46 JST, Q-BANK:B, version 1.143).** With `-task blastp-fast` and in BLASTX and TBLASTN, a
     low `-threshold` with a large word size (the probes use `-word_size 6 -threshold 0.1`) makes NCBI BLAST+ 2.17.0
     keep a query batch's words in its compressed lookup table, whose overflow cells come from banks of 209,710

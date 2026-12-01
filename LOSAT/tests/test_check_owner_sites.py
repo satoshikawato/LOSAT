@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -255,10 +256,22 @@ class OsText(Sites):
 
     def test_long_spaced_chain_before_debug_name_is_linear(self) -> None:
         # `!a .a .a ... || verbose`: the chain never reaches the name, so `verbose` is a debug
-        # guard. An ambiguous NEGATED_RE (two `\s*` around the optional call) backtracks 2^n here.
-        chain = "!a" + " .a" * 60
-        self.assertTrue(ratchet.names_debug(f"{chain} || verbose "))
-        self.assertFalse(ratchet.names_debug(f"{chain} .verbose "))
+        # guard. An ambiguous NEGATED_RE (two `\s*` around the optional call) backtracks 2^n here,
+        # so the call runs in a child with a timeout: a regression fails instead of hanging CI.
+        code = (
+            "import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('owner_site_ratchet', sys.argv[1])\n"
+            "r = importlib.util.module_from_spec(spec)\n"
+            "sys.modules[spec.name] = r\n"
+            "spec.loader.exec_module(r)\n"
+            "chain = '!a' + ' .a' * 60\n"
+            "print(r.names_debug(chain + ' || verbose '), r.names_debug(chain + ' .verbose '))\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", code, str(CHECKER_PATH)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(done.stdout.split(), ["True", "False"], done.stderr)
 
     def test_tagged_debug_macros(self) -> None:
         self.code(

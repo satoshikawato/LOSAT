@@ -4404,8 +4404,10 @@ impl<'a> HeaderReader<'a> {
             }
         }
         let same_letters = if protein {
-            let (Ok(block_a), Ok(block_b)) = (self.db.read_sequence(a), self.db.read_sequence(b))
-            else {
+            let (Ok(block_a), Ok(block_b)) = (
+                self.db.x_read_sequence_pooled(a),
+                self.db.x_read_sequence_pooled(b),
+            ) else {
                 return RecordCopy::Differs;
             };
             block_a.protein(0) == block_b.protein(0)
@@ -5731,7 +5733,7 @@ impl<'d> ShownHolders<'d> {
         if self.protein() {
             let letters = |ordinal: u32| {
                 self.db
-                    .read_sequence(ordinal)
+                    .x_read_sequence_pooled(ordinal)
                     .map(|block| block.protein(0).to_vec())
                     .map_err(|error| database_error(error, self.program))
             };

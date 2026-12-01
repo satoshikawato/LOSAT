@@ -1084,26 +1084,55 @@ impl<E: Encoder, P> Traced<E, P> {
             return;
         }
         let held = self.inner.held();
-        let (before, last) = (held.len(), held.last().copied());
+        let (before, last) = (held.len(), Self::byte_before(held, piece));
         write(&mut self.inner);
         if !self.follow_in_room(piece, before, last) {
             self.follow(piece, before, last, &[], &mut Vec::new());
         }
     }
 
-    /// `follow` of a call without posts in the common case, inline: the call changed no byte
-    /// before `before` and its bytes end inside the room of NCBI's buffer
-    /// (`out_buffer::OutBuffer::add_in_room`, `put`'s first test). Whether it followed the call;
-    /// else `follow` does. Without a model of the buffer there is nothing to follow.
+    /// The byte before a call of `piece` (the last of `held`), which `start` compares after the
+    /// call: for a call that may change it (`Stream::changes_byte_before`), and under
+    /// debug_assertions for every call (`start`'s guard).
+    #[inline(always)]
+    fn byte_before(held: &[u8], piece: Piece) -> Option<u8> {
+        if cfg!(debug_assertions)
+            || E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece))
+        {
+            held.last().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Where the bytes of a call of `piece` start in `held` after it: at `before`, the bytes held
+    /// before the call, or at the byte before them, whose value `last` the call changed (XML's
+    /// `value` attribute replaces the `>` that ended the bytes before the call,
+    /// `OpenTagEndBack`; a string's wrap may insert its end of line before its opening `"`).
+    #[inline(always)]
+    fn start(held: &[u8], piece: Piece, before: usize, last: Option<u8>) -> usize {
+        let changed = before > 0 && held.get(before - 1).copied() != last;
+        if E::STREAM.is_some_and(|stream| stream.changes_byte_before(piece)) {
+            if changed {
+                return before - 1;
+            }
+        } else {
+            debug_assert!(!changed, "{piece:?} changed the byte before it");
+        }
+        before
+    }
+
+    /// `follow` of a call without posts in the common case, inline: the call's bytes start at
+    /// `before` and end inside the room of NCBI's buffer (`out_buffer::OutBuffer::add_in_room`,
+    /// `put`'s first test). Whether it followed the call; else `follow` does. Without a model of
+    /// the buffer there is nothing to follow.
     #[inline(always)]
     fn follow_in_room(&mut self, piece: Piece, before: usize, last: Option<u8>) -> bool {
         let Some(buffer) = self.buffer.as_mut() else {
             return true;
         };
         let held = self.inner.held();
-        // `follow`'s `start` is `before` (with no byte before the call, `last` is `None` and so is
-        // the byte at `usize::MAX`); then `held` holds at least `before` bytes.
-        held.get(before.wrapping_sub(1)).copied() == last
+        Self::start(held, piece, before, last) == before
             && buffer.add_in_room(piece, &held[before..])
     }
 
@@ -1124,13 +1153,7 @@ impl<E: Encoder, P> Traced<E, P> {
             return;
         };
         let held = self.inner.held();
-        // XML's `value` attribute replaces the `>` that ended the bytes before the call
-        // (`OpenTagEndBack`); a string's wrap inserts its end of line after them.
-        let start = if before > 0 && held.get(before - 1).copied() != last {
-            before - 1
-        } else {
-            before
-        };
+        let start = Self::start(held, piece, before, last);
         if posts.is_empty() {
             buffer.put(piece, &held[start..], &[], written);
         } else {
@@ -1162,7 +1185,7 @@ impl<E: Encoder, P> Traced<E, P> {
             return;
         }
         let held = self.inner.held();
-        let (before, last) = (held.len(), held.last().copied());
+        let (before, last) = (held.len(), Self::byte_before(held, Piece::Str));
         write(&mut self.inner);
         let replaced = self.inner.take_replaced();
         if replaced.is_empty() {
@@ -1171,6 +1194,18 @@ impl<E: Encoder, P> Traced<E, P> {
             }
             return;
         }
+        self.follow_replaced(string, before, last, replaced);
+    }
+
+    /// `string`'s call that replaced bytes (`replaced`), followed with its posts.
+    #[inline(never)]
+    fn follow_replaced(
+        &mut self,
+        string: &[u8],
+        before: usize,
+        last: Option<u8>,
+        replaced: Vec<Replaced>,
+    ) {
         let posts: Vec<usize> = replaced.iter().map(|byte| byte.at).collect();
         let mut written = Vec::new();
         self.follow(Piece::Str, before, last, &posts, &mut written);

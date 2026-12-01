@@ -51,6 +51,19 @@ impl Stream {
         }
     }
 
+    /// Whether a call of `piece` on the stream may change the byte before its own bytes: XML's
+    /// value attribute takes back the `>` before it (`OpenTagEndBack`), and ASN.1 text's string
+    /// wrap (`asn_text`'s `put_eol_at_word_end`) moves its end of line back over the `"`s before
+    /// its place, which can be the byte before the string's opening `"`. No other call of an
+    /// encoder changes a byte that it did not write (`encoder::Traced`'s `start`).
+    #[inline(always)]
+    pub(super) const fn changes_byte_before(self, piece: Piece) -> bool {
+        matches!(
+            (self, piece),
+            (Stream::AsnText, Piece::Str) | (Stream::Xml, Piece::Bool | Piece::Enum)
+        )
+    }
+
     /// Whether the stream writes `#` for the byte `byte` of a VisibleString and posts it
     /// (`ReplaceVisibleChar` with `eFNP_ReplaceAndWarn`, `encoder::ReplacedChar`): the one rule
     /// that the encoders (`write_string` of `asn_text` and `asn_ber`; `xml`'s match arms, which

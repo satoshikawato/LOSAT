@@ -52,6 +52,11 @@ fn as_list(val: &Value) -> Option<&[Value]> {
     }
 }
 
+#[inline]
+fn idx_u32(n: usize) -> u32 {
+    u32::try_from(n).expect("TSE index fits in u32")
+}
+
 /// `CObject_id` key (`id` or `str`) for `CTSE_Info` local Feat-id lookup.
 ///
 /// NCBI reference (598d8ae6): c++/include/objmgr/impl/tse_info.hpp:335-346
@@ -606,7 +611,7 @@ impl CompactLoc {
         let mut marks = self.marks.iter().peekable();
         let mut pieces = self.pieces.iter().enumerate().peekable();
         std::iter::from_fn(move || {
-            let next = pieces.peek().map_or(u32::MAX, |&(i, _)| i as u32);
+            let next = pieces.peek().map_or(u32::MAX, |&(i, _)| idx_u32(i));
             if let Some(m) = marks.next_if(|m| m.at <= next) {
                 return Some(m.empty.map_or(LocAdd::Member, LocAdd::Empty));
             }
@@ -1828,7 +1833,7 @@ impl TseFeatureIndex {
             let mut seg_loc = CompactLoc::default();
             for loc in items.iter().filter_map(|(loc, _, _)| *loc) {
                 let one = extract_loc(loc, &mut self.interner);
-                let at = seg_loc.pieces.len() as u32;
+                let at = idx_u32(seg_loc.pieces.len());
                 seg_loc.pieces.extend(one.pieces);
                 seg_loc.marks.extend(
                     one.marks
@@ -1893,7 +1898,7 @@ impl TseFeatureIndex {
         let pieces = self.map_pieces.get(&master).map_or(&[][..], |m| &**m);
         for (i, r, found) in whole_pieces_at_start(&scope, pieces) {
             match found {
-                Some(true) => kept.push((master as u32, i as u32)),
+                Some(true) => kept.push((idx_u32(master), idx_u32(i))),
                 Some(false) => {
                     unknown = Some(r);
                     break;
@@ -1938,7 +1943,7 @@ impl TseFeatureIndex {
         // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-246
         if self.bioseq_lengths.get(master).copied().flatten().is_none() {
             let resolved = unknown.is_none().then_some(Made::Yes);
-            progress.maps.insert(master as u32, (Made::Yes, resolved));
+            progress.maps.insert(idx_u32(master), (Made::Yes, resolved));
         }
         Ok(posts)
     }
@@ -2016,7 +2021,7 @@ impl TseFeatureIndex {
             .interner
             .key(q)
             .and_then(|k| self.id_to_bioseq.get(k))
-            .map(|&b| b as u32);
+            .map(|&b| idx_u32(b));
         own.and_then(|own| segs.iter().rposition(|s| s.bio == Some(own)))
             .or_else(|| segs.iter().rposition(|s| self.same_handle(s.id, q)))
     }
@@ -2442,21 +2447,21 @@ impl TseFeatureIndex {
             Ok(Some(key)) => self
                 .id_to_bioseq
                 .get(&HandleKey::Bytes(key))
-                .map(|&b| b as u32),
+                .map(|&b| idx_u32(b)),
             _ => None,
         };
         for (r, id) in self.interner.ids.iter().enumerate() {
-            let r32 = r as u32;
+            let r32 = idx_u32(r);
             let key = self.interner.keys[r].as_ref();
             let own = key
                 .and_then(|k| self.id_to_bioseq.get(k))
-                .map(|&b| b as u32);
+                .map(|&b| idx_u32(b));
             unresolved_key.push(match key {
                 Some(k) => *first_with_key.entry(k).or_insert(r32),
                 None => r32,
             });
             let start = attach_bios.len();
-            attach_start.push(start as u32);
+            attach_start.push(idx_u32(start));
             attach_bios.extend(own);
             cands.clear();
             let found = match id {
@@ -2638,7 +2643,7 @@ impl TseFeatureIndex {
                 }
             }
         }
-        attach_start.push(attach_bios.len() as u32);
+        attach_start.push(idx_u32(attach_bios.len()));
         self.attach_start = attach_start;
         self.attach_bios = attach_bios;
         self.unresolved_key = unresolved_key;
@@ -3139,7 +3144,7 @@ impl TseFeatureIndex {
                     .to_string(),
             )
         };
-        let bio = bio_idx as u32;
+        let bio = idx_u32(bio_idx);
         let Some(&(built, resolved)) = self.progress.borrow().maps.get(&bio) else {
             return Ok(None);
         };
@@ -3155,7 +3160,7 @@ impl TseFeatureIndex {
                 continue;
             }
             if scope.tie(p.id).is_some()
-                || self.progress.borrow().kept.get(&(bio, i as u32)) == Some(&Made::Maybe)
+                || self.progress.borrow().kept.get(&(bio, idx_u32(i))) == Some(&Made::Maybe)
             {
                 return Err(refusal());
             }
@@ -3192,7 +3197,7 @@ impl TseFeatureIndex {
     /// Whether the length of `whole` piece `i` of Bioseq `bio` is kept: by every pass of the
     /// titles before (or at the entry's start), or by the pass being made.
     fn length_kept(&self, bio: u32, i: usize) -> bool {
-        let k = (bio, i as u32);
+        let k = (bio, idx_u32(i));
         self.progress.borrow().kept.get(&k) == Some(&Made::Yes)
             || self.tie_state.borrow().kept.iter().any(|&(x, _)| x == k)
     }
@@ -3212,7 +3217,7 @@ impl TseFeatureIndex {
     /// reaches.
     fn title_reach(&self, k: usize) -> Vec<IdRef> {
         let mut out = Vec::new();
-        let mut seen = vec![k as u32];
+        let mut seen = vec![idx_u32(k)];
         if let Some(&r) = self.ref_ids.get(&k) {
             self.reach_from(r, &mut out, &mut seen);
         }
@@ -3501,7 +3506,7 @@ impl TseFeatureIndex {
     /// (`CFeat_CI`): its pieces under that Bioseq's Seq-ids.
     fn loc_total_range_on(&self, loc: &CompactLoc, bio_idx: usize) -> Option<(u64, u64)> {
         self.loc_total_range_by(loc, bio_idx, |r| {
-            self.attached(r).contains(&(bio_idx as u32))
+            self.attached(r).contains(&idx_u32(bio_idx))
         })
     }
 
@@ -3516,7 +3521,7 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1728-1739,1810-1821
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:446-451
     fn handle_range_on(&self, loc: &CompactLoc, bio_idx: usize, collector: bool) -> HandleRangeOn {
-        let on = |r: IdRef| self.attached(r).contains(&(bio_idx as u32));
+        let on = |r: IdRef| self.attached(r).contains(&idx_u32(bio_idx));
         if loc.pieces.len() < 2 && loc.marks.is_empty() {
             // One Seq-id, one range: no flag and no turn back.
             let range = self.pieces_union_on(loc, bio_idx);
@@ -3569,7 +3574,7 @@ impl TseFeatureIndex {
         loc.pieces
             .iter()
             .filter(|p| {
-                p.id.is_some_and(|r| self.attached(r).contains(&(bio_idx as u32)))
+                p.id.is_some_and(|r| self.attached(r).contains(&idx_u32(bio_idx)))
             })
             .map(LocPiece::range)
             .filter(|&(from, to_open)| to_open > from)
@@ -3921,7 +3926,7 @@ impl TseFeatureIndex {
             feat_map
                 .iter()
                 .filter(|(f, _)| match bio {
-                    Some(bi) => self.attached(*f).contains(&(bi as u32)),
+                    Some(bi) => self.attached(*f).contains(&idx_u32(bi)),
                     None => {
                         self.bio_of(*f).is_none()
                             && self.unresolved_key[*f as usize] == self.unresolved_key[*q as usize]
@@ -4052,7 +4057,7 @@ impl TseFeatureIndex {
         let on: Vec<&HandleRange> = query
             .handles
             .iter()
-            .filter(|(q, _)| self.attached(*q).contains(&(bi as u32)))
+            .filter(|(q, _)| self.attached(*q).contains(&idx_u32(bi)))
             .map(|(_, h)| h)
             .collect();
         HandleRangeOn {
@@ -4621,7 +4626,7 @@ impl TseFeatureIndex {
             };
             for (_, hr) in query
                 .iter()
-                .filter(|(q, _)| self.attached(*q).contains(&(bi as u32)))
+                .filter(|(q, _)| self.attached(*q).contains(&idx_u32(bi)))
             {
                 for &(range, _) in hr.ranges.iter().filter(|(r, _)| r.0 < r.1) {
                     index.for_each_overlapping(range.0, range.1, |gi| out.push(gi));
@@ -5011,7 +5016,7 @@ fn reverse_loc(loc: &CompactLoc) -> CompactLoc {
     } else {
         reverse_strand(loc.strand)
     };
-    let n = loc.pieces.len() as u32;
+    let n = idx_u32(loc.pieces.len());
     let marks = loc
         .marks
         .iter()
@@ -5608,11 +5613,11 @@ impl PdbIndex {
                         .stored
                         .entry(pdb_str_key(&stored))
                         .or_default()
-                        .push((bio as u32, stored.rel));
+                        .push((idx_u32(bio), stored.rel));
                     if pdb.rel.is_some() {
                         let list = index.dated.entry(pdb_str_key(pdb)).or_default();
-                        if !list.contains(&(bio as u32)) {
-                            list.push(bio as u32);
+                        if !list.contains(&idx_u32(bio)) {
+                            list.push(idx_u32(bio));
                         }
                     }
                 }
@@ -6516,7 +6521,7 @@ fn extract_nested(
             }
             Frame::Member => {
                 out.marks.push(LocMark {
-                    at: out.pieces.len() as u32,
+                    at: idx_u32(out.pieces.len()),
                     empty: None,
                 });
                 continue;
@@ -6597,7 +6602,7 @@ fn visit_flat(
             let r = interner.intern(sid);
             ci.push(r);
             out.marks.push(LocMark {
-                at: out.pieces.len() as u32,
+                at: idx_u32(out.pieces.len()),
                 empty: Some(r),
             });
         }
@@ -7406,7 +7411,7 @@ impl BioseqFeatureView<'_> {
     /// The walk of a feature iterator on the title's Bioseq.
     fn whole_self(&self) -> [WalkStart; 1] {
         [WalkStart {
-            bio: self.bio_idx as u32,
+            bio: idx_u32(self.bio_idx),
             range: None,
             parts: None,
         }]
@@ -7421,7 +7426,7 @@ impl BioseqFeatureView<'_> {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1745-1750,2598,2629
     fn product_walk(&self, product: usize) {
         let start = [WalkStart {
-            bio: product as u32,
+            bio: idx_u32(product),
             range: None,
             parts: None,
         }];
@@ -7902,7 +7907,7 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
-        let k = (bio, i as u32);
+        let k = (bio, idx_u32(i));
         let kept = index.length_kept(bio, i);
         let dynamic = scope.is_dynamic(p.id);
         if kept && dynamic {
@@ -8057,7 +8062,7 @@ impl BioseqFeatureView<'_> {
         if self.thrown.borrow().is_some() {
             return None;
         }
-        let bio = self.bio_idx as u32;
+        let bio = idx_u32(self.bio_idx);
         let counted = self.seq_map(bio).and_then(|pieces| {
             let Some(pieces) = pieces else {
                 return Ok(None);

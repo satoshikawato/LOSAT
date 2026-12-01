@@ -277,7 +277,8 @@ fn subject_positions_past_ncbi(results: V<'_>) -> u64 {
             ("denseg", seg) => {
                 // The starts of segment `s` are `starts[s * dim + row]` (`dim` DEFAULT 2).
                 let dim = seg.get(dense_seg::DIM).map_or(2, V::int);
-                let (Ok(dim @ 1..), Some(starts)) = (usize::try_from(dim), seg.get(dense_seg::STARTS))
+                let (Ok(dim @ 1..), Some(starts)) =
+                    (usize::try_from(dim), seg.get(dense_seg::STARTS))
                 else {
                     continue;
                 };

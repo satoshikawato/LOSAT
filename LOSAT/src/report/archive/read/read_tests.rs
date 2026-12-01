@@ -1558,24 +1558,31 @@ fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
 }
 
 /// The archive text `edited` read (the archives of the text, without an error), written back as
-/// read in text, and its first archive written in binary and read back to the same value (the
-/// binary reader's `read_unsigned_position` and `Storage::Position`).
+/// read in text, and its first archive written in binary, read back (the binary reader's
+/// `read_unsigned_position` and `Storage::Position`) and written in text as the first was. (The
+/// values read from text and from binary differ where nothing written differs, such as the kept
+/// bytes of a delayed member: the text written is what is compared.)
 fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
     let (read, error) = archives(edited.as_bytes());
     assert_eq!(error, None, "{label}");
+    let text = |value: &Value| {
+        let mut out = Vec::new();
+        let mut enc = AsnTextEncoder::new(&mut out);
+        write_document(&mut enc, named::BLAST4_ARCHIVE, value);
+        assert_eq!(enc.error(), None);
+        String::from_utf8(out).expect("text")
+    };
     let mut stream = text_stream(edited.as_bytes(), b"", Names::BLAST_ARCHIVE);
-    let mut out = Vec::new();
+    let mut out = String::new();
     let mut first = None;
     while !stream.end_of_data() {
         let (value, posts) = stream.read_object(named::BLAST4_ARCHIVE);
         assert!(posts.is_empty(), "{posts:?}");
         let value = value.expect("an archive");
-        let mut enc = AsnTextEncoder::new(&mut out);
-        write_document(&mut enc, named::BLAST4_ARCHIVE, &value);
-        assert_eq!(enc.error(), None);
+        out.push_str(&text(&value));
         first.get_or_insert(value);
     }
-    assert!(out == edited.as_bytes(), "{label}: written back as read");
+    assert!(out == edited, "{label}: written back as read");
     let first = first.expect("an archive");
     let mut binary = Vec::new();
     let mut enc = crate::report::serial::asn_ber::AsnBinaryEncoder::new(&mut binary);
@@ -1585,22 +1592,13 @@ fn round_trips(edited: &str, label: &str) -> Vec<Archive> {
         named::BLAST4_ARCHIVE,
         Names::BLAST_ARCHIVE,
     );
-    let again = again.0.unwrap_or_else(|error| panic!("{label}: binary read back: {error:?}"));
-    if again != first {
-        // The first line where the value read back differs, written as text.
-        let text = |value: &Value| {
-            let mut out = Vec::new();
-            let mut enc = AsnTextEncoder::new(&mut out);
-            write_document(&mut enc, named::BLAST4_ARCHIVE, value);
-            String::from_utf8(out).expect("text")
-        };
-        let (first, again) = (text(&first), text(&again));
-        let at = first.lines().zip(again.lines()).position(|(a, b)| a != b);
-        panic!(
-            "{label}: binary read back differs at line {at:?}: {:?}",
-            at.map(|at| (first.lines().nth(at), again.lines().nth(at)))
-        );
-    }
+    let again = again
+        .0
+        .unwrap_or_else(|error| panic!("{label}: binary read back: {error:?}"));
+    assert!(
+        text(&again) == text(&first),
+        "{label}: binary read back as written"
+    );
     read
 }
 
@@ -1737,7 +1735,11 @@ fn a_position_past_ncbi_outside_a_subject_row_is_refused() {
     };
     let taken = |edited: &str, label: &str| {
         let archive = read(edited, label);
-        assert!(archive.search.is_ok(), "{label}: {:?}", archive.search.err());
+        assert!(
+            archive.search.is_ok(),
+            "{label}: {:?}",
+            archive.search.err()
+        );
     };
     // A Dense-seg's starts (`Storage::Position`): the query row (each first of `dim` 2).
     let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
@@ -1745,10 +1747,14 @@ fn a_position_past_ncbi_outside_a_subject_row_is_refused() {
         format!("starts {{\n            {query},\n            {subject}\n          }}")
     };
     assert!(text.contains(&starts(0, 50)));
-    let denseg = |query: i64, subject: i64| text.replacen(&starts(0, 50), &starts(query, subject), 1);
+    let denseg =
+        |query: i64, subject: i64| text.replacen(&starts(0, 50), &starts(query, subject), 1);
     taken(&denseg(i64::from(i32::MAX), 50), "query 2^31 - 1");
     taken(&denseg(0, 1 << 31), "subject 2^31");
-    taken(&denseg(i64::from(i32::MAX), (1 << 33) + 5), "query 2^31 - 1, subject 2^33 + 5");
+    taken(
+        &denseg(i64::from(i32::MAX), (1 << 33) + 5),
+        "query 2^31 - 1, subject 2^33 + 5",
+    );
     refused(&denseg(1 << 31, 50), "query 2^31");
     refused(&denseg((1 << 33) + 5, 50), "query 2^33 + 5");
     refused(&denseg(1 << 31, 1 << 31), "query and subject 2^31");

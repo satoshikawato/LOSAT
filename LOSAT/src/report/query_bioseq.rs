@@ -1238,7 +1238,7 @@ pub(crate) fn check(
 /// (`blast_xml2::Xml2Run::query_dropped`), with the queries of the batch whose result makes the
 /// report in it (`scope`; `None` where the epilog makes it). A lookup of the query's Seq-id
 /// (`query_id`, the Seq-id of its Seq-loc: the generated `lcl|Query_N` or the best of the ids that
-/// `-parse_deflines` read) finds a query of that scope by it (`QueryScope::has_key` of its
+/// `-parse_deflines` read) finds a query of that scope by it (`QueryFinds::found` of its
 /// `defline_set::scope_keys`), else reaches the BLAST database data loaders (`databases`, in the
 /// scope's order), each of which serves the database sequence that its database's lookup gives
 /// (`ScopeDatabase::lookup`, `SeqidLookup::seqid_to_oid`): deltablast's `-show_domain_hits` puts
@@ -1267,16 +1267,18 @@ pub(crate) fn check(
 /// (`blast_xml2::queries_dropped`) before its search.
 pub(crate) fn refuse_found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
-    scope: Option<&crate::blastinput::query_batch::QueryScope>,
+    scope: Option<crate::seqid::relation::QueryFinds<'_>>,
     databases: &[ScopeDatabase<'_, '_>],
     program: &str,
 ) -> anyhow::Result<()> {
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
-    let mut keys = Vec::new();
-    crate::seqid::defline_set::scope_keys(query_id, &mut keys);
-    if scope.is_some_and(|scope| scope.has_key(&keys)) {
+    // By the id itself (its own keys), as LOSAT asked the scope before its keys-alone form
+    // (`QueryFinds`, line XT item X7-2a-1).
+    let mut keys = crate::seqid::relation::ReportedKeys::default();
+    crate::seqid::defline_set::scope_keys(query_id, &mut keys.own);
+    if scope.is_some_and(|scope| scope.found(&keys).is_some()) {
         anyhow::bail!(
             "the query {id} has a Seq-id that NCBI BLAST+'s scope matches with a query read in a \
              later batch: NCBI BLAST+ makes the XML2 and JSON reports (outfmt 13 to 16) of \

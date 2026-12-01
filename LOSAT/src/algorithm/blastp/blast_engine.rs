@@ -6800,7 +6800,7 @@ fn held_report_scope<'s>(
     searched: &[FastaRecord],
     id: &crate::seqid::ParsedSeqId,
     after: usize,
-) -> Option<&'s crate::blastinput::query_batch::QueryScope> {
+) -> Option<crate::seqid::relation::QueryFinds<'s>> {
     let scopes = batches.query_scopes.as_ref()?;
     let maker = searched
         .get(after..)?

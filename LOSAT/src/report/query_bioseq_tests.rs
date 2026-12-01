@@ -537,8 +537,7 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     // A query of the batch whose result makes the report (the scope then) holds the id: that
     // query is found before the database (review of line PS item PS15b-6, `C.dup.it1.15`); a
     // version tells two text ids apart there.
-    let scope =
-        crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[id("ref|NP_999999.1|")]);
+    let scope = crate::blastinput::query_batch::index_of_bioseq_ids(&[id("ref|NP_999999.1|")]);
     let later = |text: &str| {
         let lookup = indexed.seqid_lookup().ok();
         let databases = [ScopeDatabase {
@@ -546,7 +545,12 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
             lookup: lookup.as_ref(),
             indexed: None,
         }];
-        refuse_found_dropped_query(&id(text), Some(&scope), &databases, "DELTABLAST")
+        refuse_found_dropped_query(
+            &id(text),
+            Some(crate::seqid::relation::QueryFinds::Index(&scope)),
+            &databases,
+            "DELTABLAST",
+        )
             .err()
             .map(|error| error.to_string())
     };

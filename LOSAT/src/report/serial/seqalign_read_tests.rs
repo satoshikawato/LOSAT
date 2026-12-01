@@ -200,3 +200,112 @@ fn a_std_segs_strand_comes_from_its_first_segment() {
         Err(ReadStop::Unsupported(_))
     ));
 }
+
+/// The refusal that `stop` is (a form that LOSAT does not read as NCBI).
+fn refusal(stop: ReadStop) -> &'static str {
+    match stop {
+        ReadStop::Unsupported(what) => what,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The query's row (0) keeps NCBI's `TSeqPos` and its guards where its INTEGERs are NCBI's
+/// `Uint4` (a Std-seg's interval, a Dense-diag's start): a start past 2^31 - 1 is refused as
+/// before, and an interval's `to` of 2^32 - 1 wraps NCBI's open end to 0, an empty piece. A
+/// subject row's same positions are their true values (Owner 2026-11-30 Q-LS-OUT=A).
+#[test]
+fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
+    const PAST_INT4: i64 = 1 << 31;
+    const LAST_UINT4: i64 = (1 << 32) - 1;
+    let interval = |from: i64, to: i64, id: &str| {
+        format!("int {{ from {from}, to {to}, id local str \"{id}\" }}")
+    };
+    let seg = |query: String, subject: String| format!("{{ dim 2, loc {{ {query}, {subject} }} }}");
+    // A Std-seg's query interval from 2^31 (an NCBI `Uint4`): refused; the subject's is taken.
+    let query = std_align(&seg(
+        interval(PAST_INT4, PAST_INT4 + 8, "q1"),
+        interval(0, 8, "s1"),
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &query)], false);
+    assert_eq!(
+        refusal(read[0].dense_seg(false).unwrap_err()),
+        "a Std-seg interval that starts past 2^31 - 1"
+    );
+    let subject = std_align(&seg(
+        interval(0, 8, "q1"),
+        interval(PAST_INT4, PAST_INT4 + 8, "s1"),
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &subject)], false);
+    assert_eq!(read[0].dense_seg(false).unwrap().starts, [0, PAST_INT4]);
+    assert_eq!(
+        read[0].std_range(1).unwrap(),
+        (PAST_INT4 as u64, PAST_INT4 as u64 + 8)
+    );
+    // A `to` of 2^32 - 1: the query's piece is empty (dropped beside another, else "Row is
+    // empty"); the subject's ends at 2^32 - 1.
+    let both = std_align(&format!(
+        "{}, {}",
+        seg(interval(0, 8, "q1"), interval(5, 13, "s1")),
+        seg(
+            interval(9, LAST_UINT4, "q1"),
+            interval(LAST_UINT4 - 8, LAST_UINT4, "s1")
+        )
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &both)], false);
+    assert_eq!(read[0].std_range(0).unwrap(), (0, 8));
+    assert_eq!(read[0].std_range(1).unwrap(), (5, LAST_UINT4 as u64));
+    let alone = std_align(&seg(interval(5, LAST_UINT4, "q1"), interval(0, 8, "s1")));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &alone)], false);
+    assert_eq!(
+        thrown(read[0].std_range(0).unwrap_err()).1,
+        "CSeq_align::GetSeqRange(): Row is empty"
+    );
+    // A Dense-diag's query start of 2^31 (an NCBI `Uint4`): refused; the subject's is taken.
+    let diag = |query: i64, subject: i64| {
+        value(&format!(
+            "Seq-align ::= {{ type diags, dim 2, segs dendiag {{ {{ dim 2, ids {{ local str \
+             \"q1\", local str \"s1\" }}, starts {{ {query}, {subject} }}, len 4 }} }} }}"
+        ))
+    };
+    let query = diag(PAST_INT4, 0);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &query)], false);
+    assert_eq!(
+        refusal(read[0].pair_dense_seg().unwrap_err()),
+        "a segment start outside -1 to 2^31 - 1"
+    );
+    let subject = diag(i64::from(i32::MAX), PAST_INT4);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &subject)], false);
+    let ds = read[0].pair_dense_seg().unwrap();
+    assert_eq!(ds.starts, [i64::from(i32::MAX), PAST_INT4]);
+    assert_eq!(
+        read[0].seq_range(&ds, 1),
+        (PAST_INT4 as u64, PAST_INT4 as u64 + 3)
+    );
+    // A Dense-seg's starts below -1: the first start out of its row's range names the refusal.
+    let denseg = |starts: &str| {
+        value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 2, ids {{ local \
+             str \"q1\", local str \"s1\" }}, starts {{ {starts} }}, lens {{ 4, 4 }} }} }}"
+        ))
+    };
+    for (starts, refused) in [
+        ("-2, -2, 4, 4", "a segment start outside -1 to 2^31 - 1"),
+        (
+            "0, -2, 4, 4",
+            "a segment start below -1 or whose letters end past 2^63 - 1",
+        ),
+        (
+            "0, 0, 4, -2",
+            "a segment start below -1 or whose letters end past 2^63 - 1",
+        ),
+        ("0, 0, -2, -2", "a segment start outside -1 to 2^31 - 1"),
+    ] {
+        let align = denseg(starts);
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(
+            refusal(read[0].pair_dense_seg().unwrap_err()),
+            refused,
+            "{starts}"
+        );
+    }
+}

@@ -1648,13 +1648,9 @@ fn a_std_seg_interval_past_uint4_is_read_from_an_archive() {
     assert!(overflow.contains("overflow"), "{overflow}");
 }
 
-/// A Dense-diag's subject start at 2^32 - 1 and past it (BLASTN's `-ungapped` against a long
-/// subject; a diagonal across 2^32, `(1 << 32) - 300`, ends at its true position, never wrapped):
-/// read from an archive (`Storage::UnsignedPosition`), taken by the alignment reader
-/// (`seq_range`) and written back as read; outside an archive NCBI's `TSeqPos` overflow.
-#[test]
-fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
-    use crate::report::serial::seqalign_read::read_set;
+/// `blastn_multi.asn` with its first Seq-align's Dense-seg made a Dense-diag (its starts
+/// `{ 0, 50 }`), as the writer writes it.
+fn dense_diag_archive() -> String {
     let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
     // The first Seq-align's Dense-seg made a Dense-diag, in the writer's layout.
     let denseg = "segs denseg {\n          dim 2,\n          numseg 1,\n";
@@ -1682,7 +1678,17 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
         named::BLAST4_ARCHIVE,
         &value.expect("a Dense-diag archive"),
     );
-    let base = String::from_utf8(base).expect("text");
+    String::from_utf8(base).expect("text")
+}
+
+/// A Dense-diag's subject start at 2^32 - 1 and past it (BLASTN's `-ungapped` against a long
+/// subject; a diagonal across 2^32, `(1 << 32) - 300`, ends at its true position, never wrapped):
+/// read from an archive (`Storage::UnsignedPosition`), taken by the alignment reader
+/// (`seq_range`) and written back as read; outside an archive NCBI's `TSeqPos` overflow.
+#[test]
+fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
+    use crate::report::serial::seqalign_read::read_set;
+    let base = dense_diag_archive();
     let diag_at = base.find("segs dendiag").expect("the Dense-diag");
     let start_at = diag_at + base[diag_at..].find("50\n").expect("its subject start");
     for start in PAST_UINT4 {
@@ -1773,4 +1779,335 @@ fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
     let masked = |to: i64| text.replacen(&mask(596), &mask(to), 1);
     taken(&masked((1 << 32) - 1), "mask to 2^32 - 1");
     refused(&masked(1 << 32), "mask to 2^32");
+}
+
+/// A value that no fixture holds, put where a test writes its own INTEGER into an archive's
+/// binary (`02 03 5a 5a 5a` there).
+const MARK: i64 = 0x5a_5a5a;
+
+/// What reading one INTEGER of an archive's binary gives.
+#[derive(Debug, PartialEq)]
+enum Ber {
+    /// The value read.
+    Read(i64),
+    /// NCBI's overflow exception of `ReadStdSigned` or `ReadStdUnsigned` at a line of
+    /// objistrasnb.cpp, thrown after the content byte at an index (the stream's position).
+    Thrown(u32, usize),
+}
+
+/// The archive text `marked` (one archive, `MARK` once in it) written in ASN.1 binary, with the
+/// INTEGER of `MARK` replaced by one of the content bytes `content`, read back from memory and
+/// through a source that reads one byte per fill (the reader's path of its kept bytes and its
+/// byte-by-byte path give the same): what was read in place of `MARK`, everything else as written.
+fn ber_integer(marked: &str, content: &[u8]) -> Ber {
+    use crate::report::serial::asn_text_reader::{tests::one_byte_per_fill, SliceSource};
+    use crate::report::serial::asn_types::read::ObjectStream;
+    let text_of = |value: &Value| {
+        let mut out = Vec::new();
+        let mut enc = AsnTextEncoder::new(&mut out);
+        write_document(&mut enc, named::BLAST4_ARCHIVE, value);
+        assert_eq!(enc.error(), None);
+        String::from_utf8(out).expect("text")
+    };
+    let (value, posts) = read_document(
+        marked.as_bytes(),
+        named::BLAST4_ARCHIVE,
+        Names::BLAST_ARCHIVE,
+    );
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a marked archive");
+    let written = text_of(&value);
+    let mark_at = written.find(&MARK.to_string()).expect("the mark written");
+    let mut binary = Vec::new();
+    let mut enc = crate::report::serial::asn_ber::AsnBinaryEncoder::new(&mut binary);
+    write_document(&mut enc, named::BLAST4_ARCHIVE, &value);
+    let mark = [0x02, 0x03, 0x5a, 0x5a, 0x5a];
+    let at: Vec<usize> = binary
+        .windows(mark.len())
+        .enumerate()
+        .filter_map(|(at, bytes)| (bytes == mark).then_some(at))
+        .collect();
+    assert_eq!(at.len(), 1, "one INTEGER of the mark");
+    let at = at[0];
+    let patched = [
+        &binary[..at],
+        &[0x02, content.len() as u8][..],
+        content,
+        &binary[at + mark.len()..],
+    ]
+    .concat();
+    let outcome = |read: Result<Value, ReadError>| match read {
+        Ok(read) => {
+            let text = text_of(&read);
+            let end = text[mark_at..]
+                .find(|c: char| !(c == '-' || c.is_ascii_digit()))
+                .map_or(text.len(), |len| mark_at + len);
+            let n: i64 = text[mark_at..end].parse().expect("a number");
+            let expected = written.replacen(&MARK.to_string(), &n.to_string(), 1);
+            assert!(text == expected, "only the INTEGER differs");
+            Ber::Read(n)
+        }
+        Err(ReadError::Serial(e)) => {
+            let site = e.first_site();
+            assert_eq!(
+                (site.file, site.kind),
+                ("src/serial/objistrasnb.cpp", "CSerialException::eOverflow")
+            );
+            // (NCBI's report names the line of its first place and the stream's position.)
+            let what = String::from_utf8_lossy(&e.ncbi_what()).into_owned();
+            let place = format!("src/serial/objistrasnb.cpp\", line {}: ", site.line);
+            assert!(what.contains(&place), "{what}");
+            let end = what
+                .find(": overflow error")
+                .unwrap_or_else(|| panic!("{what}"));
+            let byte = what[..end]
+                .rsplit_once("byte ")
+                .and_then(|(_, n)| n.parse::<usize>().ok())
+                .unwrap_or_else(|| panic!("{what}"));
+            Ber::Thrown(site.line, byte - (at + 3))
+        }
+        Err(other) => panic!("{other:?}"),
+    };
+    let from_memory = ObjectStream::binary(SliceSource::new(&patched), Names::BLAST_ARCHIVE)
+        .read_object(named::BLAST4_ARCHIVE);
+    let from_stream = ObjectStream::binary(one_byte_per_fill(&patched), Names::BLAST_ARCHIVE)
+        .read_object(named::BLAST4_ARCHIVE);
+    let read = outcome(from_memory.0);
+    assert_eq!(read, outcome(from_stream.0), "kept bytes and byte by byte");
+    read
+}
+
+/// The INTEGERs of positions in an archive's binary: NCBI's `Int4` of a query row's Dense-seg
+/// start and `Uint4` of a query mask's and a query row's Std-seg interval read each encoding as
+/// NCBI's reader does, the value or its exception at its byte (objistrasnb.cpp:488, 493, 499 of
+/// `ReadStdSigned`, :527 and 537 of `ReadStdUnsigned`). A subject row's of the Seq-aligns of the
+/// results (a long subject's, Owner 2026-11-30 Q-LS-OUT=A) is the same type widened to eight
+/// bytes: a value past NCBI's only where the encoding is that of a larger value (five to eight
+/// content bytes, or more whose extra bytes are zero, the first of the last eight below 0x80);
+/// every other encoding is NCBI's value or NCBI's exception at the same byte.
+#[test]
+fn a_binary_position_is_ncbis_integer_or_a_subject_rows_wider_one() {
+    use Ber::{Read, Thrown};
+    let mark = MARK.to_string();
+    let multi = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    let starts = |query: &str, subject: &str| {
+        format!("starts {{\n            {query},\n            {subject}\n          }}")
+    };
+    let lcase = String::from_utf8(fixture("blastn_lcase.asn")).expect("a text fixture");
+    let mask = |to: &str| format!("from 588,\n              to {to},");
+    let rps = String::from_utf8(fixture("rpstblastn_mixnh.asn")).expect("a text fixture");
+    let query =
+        |to: &str| format!("from 79,\n                to {to},\n                strand minus");
+    let subject =
+        |to: &str| format!("from 135,\n                to {to},\n                strand unknown");
+    let diag = dense_diag_archive();
+    let diag_at = diag.find("segs dendiag").expect("the Dense-diag");
+    let start_at = diag_at + diag[diag_at..].find("50\n").expect("its subject start");
+    let sites = [
+        (
+            "query Dense-seg start (Int4)",
+            multi.replacen(&starts("0", "50"), &starts(&mark, "50"), 1),
+        ),
+        (
+            "subject Dense-seg start",
+            multi.replacen(&starts("0", "50"), &starts("0", &mark), 1),
+        ),
+        (
+            "query mask (Uint4)",
+            lcase.replacen(&mask("596"), &mask(&mark), 1),
+        ),
+        (
+            "subject Dense-diag start",
+            format!("{}{mark}{}", &diag[..start_at], &diag[start_at + 2..]),
+        ),
+        (
+            "query Std-seg interval (Uint4)",
+            rps.replacen(&query("126"), &query(&mark), 1),
+        ),
+        (
+            "subject Std-seg interval",
+            rps.replacen(&subject("150"), &subject(&mark), 1),
+        ),
+    ];
+    for (site, text) in &sites {
+        assert_eq!(text.matches(&mark).count(), 1, "{site}");
+    }
+    const P31: i64 = 1 << 31;
+    const P39: i64 = 1 << 39;
+    const P33_5: i64 = (1 << 33) + 5;
+    // Per encoding, what each site reads: (query Int4, subject signed, query mask Uint4,
+    // subject Dense-diag, query Std-seg Uint4, subject Std-seg).
+    let cases: [(&[u8], [Ber; 6]); 10] = [
+        (
+            &[0xff],
+            [
+                Read(-1),
+                Read(-1),
+                Read(255),
+                Read(255),
+                Read(255),
+                Read(255),
+            ],
+        ),
+        // Four bytes with the high bit: `Int4`'s negative, `Uint4`'s :537.
+        (
+            &[0x80, 0, 0, 0],
+            [
+                Read(-P31),
+                Read(-P31),
+                Thrown(537, 0),
+                Thrown(537, 0),
+                Thrown(537, 0),
+                Thrown(537, 0),
+            ],
+        ),
+        // 2^31 in five bytes: `Int4`'s sign check fails at its second byte (:499); `Uint4`
+        // skips the zero byte and reads it.
+        (
+            &[0, 0x80, 0, 0, 0],
+            [
+                Thrown(499, 1),
+                Read(P31),
+                Read(P31),
+                Read(P31),
+                Read(P31),
+                Read(P31),
+            ],
+        ),
+        // 2^39 in six bytes: the second byte is no sign byte of `Int4` (:493) and no zero byte
+        // of `Uint4` (:527).
+        (
+            &[0, 0x80, 0, 0, 0, 0],
+            [
+                Thrown(493, 1),
+                Read(P39),
+                Thrown(527, 1),
+                Read(P39),
+                Thrown(527, 1),
+                Read(P39),
+            ],
+        ),
+        // 2^33 + 5 in five bytes: the first byte is no sign byte (:488) and no zero byte (:527).
+        (
+            &[2, 0, 0, 0, 5],
+            [
+                Thrown(488, 0),
+                Read(P33_5),
+                Thrown(527, 0),
+                Read(P33_5),
+                Thrown(527, 0),
+                Read(P33_5),
+            ],
+        ),
+        (
+            &[0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+            [
+                Thrown(488, 0),
+                Read(i64::MAX),
+                Thrown(527, 0),
+                Read(i64::MAX),
+                Thrown(527, 0),
+                Read(i64::MAX),
+            ],
+        ),
+        // Eight bytes with the high bit: no value of a position.
+        (
+            &[0x80, 0, 0, 0, 0, 0, 0, 0],
+            [
+                Thrown(488, 0),
+                Thrown(488, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+            ],
+        ),
+        // Nine bytes, the second with the high bit: `Int8`'s sign check (:499) at the byte where
+        // `Int4` throws :493.
+        (
+            &[0, 0x80, 0, 0, 0, 0, 0, 0, 0],
+            [
+                Thrown(493, 1),
+                Thrown(493, 1),
+                Thrown(527, 1),
+                Thrown(527, 1),
+                Thrown(527, 1),
+                Thrown(527, 1),
+            ],
+        ),
+        // 2^33 + 5 in nine bytes.
+        (
+            &[0, 0, 0, 0, 2, 0, 0, 0, 5],
+            [
+                Thrown(493, 4),
+                Read(P33_5),
+                Thrown(527, 4),
+                Read(P33_5),
+                Thrown(527, 4),
+                Read(P33_5),
+            ],
+        ),
+        // Nine bytes whose first is not zero.
+        (
+            &[1, 0, 0, 0, 0, 0, 0, 0, 5],
+            [
+                Thrown(488, 0),
+                Thrown(488, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+                Thrown(527, 0),
+            ],
+        ),
+    ];
+    for (content, expected) in cases {
+        for ((site, text), expected) in sites.iter().zip(expected) {
+            assert_eq!(
+                ber_integer(text, content),
+                expected,
+                "{site}: {content:02x?}"
+            );
+        }
+    }
+}
+
+/// A Dense-seg start in an archive's XML: the subject row's of 2^31 is read (a long subject's,
+/// Owner 2026-11-30 Q-LS-OUT=A); the query row's of 2^31 and the subject row's below -2^31 end
+/// the read in NCBI's "number overflow" on their line.
+#[test]
+fn an_xml_dense_seg_start_is_read_as_its_text_is() {
+    use crate::report::serial::seqalign_read::read_set;
+    let xml = String::from_utf8(fixture("blastn_multi.xml")).expect("an XML fixture");
+    let starts = |query: i64, subject: i64| {
+        format!(
+            "<Dense-seg_starts_E>{query}</Dense-seg_starts_E>\n                    \
+             <Dense-seg_starts_E>{subject}</Dense-seg_starts_E>"
+        )
+    };
+    let at = xml.find(&starts(0, 50)).expect("a Dense-seg's starts");
+    let line = 1 + xml[..at].matches('\n').count();
+    let read = |query: i64, subject: i64| {
+        let edited = xml.replacen(&starts(0, 50), &starts(query, subject), 1);
+        let guessed = guess_encoding(edited.as_bytes());
+        assert_eq!(guessed.encoding.as_ref().ok(), Some(&Encoding::Xml));
+        let mut reader = ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE));
+        let (archive, posts) = reader.next_archive().expect("an object");
+        assert!(posts.is_empty(), "{posts:?}");
+        archive
+    };
+    let archive = read(0, 1 << 31).expect("a subject start of 2^31");
+    let aligns = search_of(&archive).results.alignments();
+    let ds = read_set(&aligns[..1], false)[0]
+        .pair_dense_seg()
+        .unwrap_or_else(|stop| panic!("{stop:?}"));
+    assert_eq!(ds.starts, [0, 1 << 31]);
+    for (query, subject, line) in [(1 << 31, 50, line), (0, -(1 << 31) - 1, line + 1)] {
+        let what = match read(query, subject) {
+            Err(ReadError::Exception(e) | ReadError::Serial(e)) => e.what(),
+            other => panic!("{query}, {subject}: {other:?}"),
+        };
+        let what = String::from_utf8_lossy(&what);
+        let overflow = format!("number overflow in line {line}");
+        assert!(what.contains(&overflow), "{query}, {subject}: {what}");
+    }
 }

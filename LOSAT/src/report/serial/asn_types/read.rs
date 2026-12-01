@@ -703,7 +703,7 @@ impl PositionRows {
     fn subject(self, index: usize) -> bool {
         match self {
             PositionRows::Other => false,
-            PositionRows::DenseSeg(dim) => index % dim != 0,
+            PositionRows::DenseSeg(dim) => !index.is_multiple_of(dim),
             PositionRows::DenseDiag => index != 0,
             PositionRows::SubjectInterval => true,
         }

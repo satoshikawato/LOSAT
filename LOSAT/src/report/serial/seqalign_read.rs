@@ -661,14 +661,14 @@ fn pair_of(
             "a segment length outside 0 to 2^31 - 2",
         ))?;
     let start_in_row = |index: usize, start: SubjectPos| {
-        if index % 2 == 0 {
+        if index.is_multiple_of(2) {
             return (-1..=i64::from(i32::MAX)).contains(&start);
         }
         let letters = i64::from(lens[index / 2]) * i64::from(widths[1].max(1));
         start >= -1 && start.checked_add(letters).is_some()
     };
     if let Some(index) = (0..starts.len()).find(|&index| !start_in_row(index, starts[index])) {
-        return Err(ReadStop::Unsupported(if index % 2 == 0 {
+        return Err(ReadStop::Unsupported(if index.is_multiple_of(2) {
             "a segment start outside -1 to 2^31 - 1"
         } else {
             "a segment start below -1 or whose letters end past 2^63 - 1"

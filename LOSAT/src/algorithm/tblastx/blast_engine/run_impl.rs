@@ -3837,6 +3837,117 @@ fn batch_error_before_setup(
         .and_then(crate::blastinput::query_batch::ScopeRefusal::setup_queries_error)
 }
 
+/// `-db`: the definition lines of the batch's reported sequences (`batch`, of the queries from
+/// `start`), read where NCBI makes the batch's Seq-aligns (`database::read_titles`, in report
+/// order), and NCBI's posts of those reads, added to the posts before the batch's first report
+/// (`warnings[start]`) and to the batch's own (`batch_warnings`). A header file that NCBI cannot
+/// read fails this batch, after the reports of the batches before (`done`, taken there); LOSAT's
+/// refusals come after them too (`BatchReports::write_before_refusal`), as the batch loop's
+/// `refused!` writes them. A part of `run_batch_loop`, whose length the function size limit caps.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+fn read_batch_titles(
+    args: &TblastxArgs,
+    database: &super::super::database::TblastxDatabase,
+    (batch, start): (&mut TblastxBatch, usize),
+    reports: &BatchReports<'_>,
+    outputs: &mut ReportOutputs<'_>,
+    done: &mut SearchedBatches,
+    warnings: &mut [Posts],
+    batch_warnings: &mut Posts,
+) -> Result<()> {
+    let refused = |outputs: &mut ReportOutputs<'_>,
+                   done: &mut SearchedBatches,
+                   warnings: &[Posts],
+                   error: anyhow::Error|
+     -> Result<()> {
+        reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
+        Err(error)
+    };
+    let aligned = super::super::database::drop_unaligned(database, &mut batch.hits);
+    let earlier = crate::algorithm::common::database::EarlierUtf8::of_batch(
+        start,
+        batch.fetched_utf8,
+        aligned,
+    );
+    let ordered = batch.hits.as_slice();
+    let read = super::super::database::read_titles(
+        database,
+        ordered,
+        start,
+        earlier,
+        &mut reports.titles.borrow_mut(),
+    );
+    // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
+    // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
+    let aligned = || {
+        let mut previous = None;
+        ordered.iter().filter_map(move |hsp| {
+            let key = (hsp.hit.q_idx, hsp.hit.s_idx);
+            (previous.replace(key) != Some(key)).then_some(hsp.hit.s_idx)
+        })
+    };
+    match read {
+        // NCBI's warning of its first read of a UTF8String header follows the batch's
+        // reader messages and request posts (`warnings[start]`), before its prefetch.
+        Ok(read) => {
+            let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
+                read.as_ref(),
+                &database.db,
+                args.app().ncbi_name(),
+            );
+            if let Some(posts) = &utf8 {
+                warnings[start].append(posts);
+                batch_warnings.append(posts);
+            }
+            // NCBI's posts of the titles that the batch's Seq-aligns read.
+            let titled = match crate::algorithm::common::database::batch_title_posts(
+                &database.db,
+                aligned(),
+                utf8.is_some(),
+                args.app().name(),
+            ) {
+                Ok(titled) => titled,
+                Err(error) => return refused(outputs, done, warnings, error),
+            };
+            warnings[start].append(&titled);
+            batch_warnings.append(&titled);
+            Ok(())
+        }
+        Err(error) => {
+            use crate::blastinput::app::ErrorAfterBatchReports;
+            match ErrorAfterBatchReports::after_seq_aligns(error, aligned())
+                .downcast::<ErrorAfterBatchReports>()
+            {
+                Ok(failure) => {
+                    // NCBI's warning of its first read of a UTF8String header, then the
+                    // posts of the titles that the Seq-aligns read before the failure.
+                    let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
+                        failure.utf8.as_ref(),
+                        &database.db,
+                        args.app().ncbi_name(),
+                    );
+                    let titled = match failure.title_posts(
+                        &database.db,
+                        utf8.is_some(),
+                        args.app().name(),
+                    ) {
+                        Ok(titled) => titled,
+                        Err(error) => return refused(outputs, done, warnings, error),
+                    };
+                    reports.write_before_failed_batch(outputs, std::mem::take(done), warnings)?;
+                    batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    for posts in utf8.iter().chain([&titled]) {
+                        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    }
+                    Err(failure.error)
+                }
+                Err(error) => refused(outputs, done, warnings, error),
+            }
+        }
+    }
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take`, and writes the reports: each batch's when the loop takes it with `stream`
 /// (`report_stream`), else all of them after the loop.
@@ -4294,93 +4405,21 @@ fn run_batch_loop(
                 }
             }};
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-        // `-db`: the definition lines of the batch's reported sequences are read where NCBI
-        // makes the batch's Seq-aligns (`database::read_titles`, in report order); a header file
-        // that NCBI cannot read fails this batch, after the reports of the batches before.
-        // The taxonomy database's messages of each query's own fetches, where the batch's
-        // prefetch is off (below), by query of the batch.
+        // `-db`: the definition lines of the batch's reported sequences and NCBI's posts of their
+        // reads (`read_batch_titles`). The taxonomy database's messages of each query's own
+        // fetches, where the batch's prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
-            let aligned = super::super::database::drop_unaligned(database, &mut batch.hits);
-            let earlier = crate::algorithm::common::database::EarlierUtf8::of_batch(
-                start,
-                batch.fetched_utf8,
-                aligned,
-            );
-            let ordered = batch.hits.as_slice();
-            let read = super::super::database::read_titles(
+            read_batch_titles(
+                args,
                 database,
-                ordered,
-                start,
-                earlier,
-                &mut reports.titles.borrow_mut(),
-            );
-            // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
-            // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
-            let aligned = || {
-                let mut previous = None;
-                ordered.iter().filter_map(move |hsp| {
-                    let key = (hsp.hit.q_idx, hsp.hit.s_idx);
-                    (previous.replace(key) != Some(key)).then_some(hsp.hit.s_idx)
-                })
-            };
-            match read {
-                // NCBI's warning of its first read of a UTF8String header follows the batch's
-                // reader messages and request posts (`warnings[start]`), before its prefetch.
-                Ok(read) => {
-                    let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
-                        read.as_ref(),
-                        &database.db,
-                        args.app().ncbi_name(),
-                    );
-                    if let Some(posts) = &utf8 {
-                        warnings[start].append(posts);
-                        batch_warnings.append(posts);
-                    }
-                    // NCBI's posts of the titles that the batch's Seq-aligns read.
-                    let titled = refused!(crate::algorithm::common::database::batch_title_posts(
-                        &database.db,
-                        aligned(),
-                        utf8.is_some(),
-                        args.app().name(),
-                    ));
-                    warnings[start].append(&titled);
-                    batch_warnings.append(&titled);
-                }
-                Err(error) => {
-                    use crate::blastinput::app::ErrorAfterBatchReports;
-                    match ErrorAfterBatchReports::after_seq_aligns(error, aligned())
-                        .downcast::<ErrorAfterBatchReports>()
-                    {
-                        Ok(failure) => {
-                            // NCBI's warning of its first read of a UTF8String header, then the
-                            // posts of the titles that the Seq-aligns read before the failure.
-                            let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
-                                failure.utf8.as_ref(),
-                                &database.db,
-                                args.app().ncbi_name(),
-                            );
-                            let titled = refused!(failure.title_posts(
-                                &database.db,
-                                utf8.is_some(),
-                                args.app().name(),
-                            ));
-                            reports.write_before_failed_batch(outputs, done, &warnings)?;
-                            batch_warnings
-                                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                            for posts in utf8.iter().chain([&titled]) {
-                                posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                            }
-                            return Err(failure.error);
-                        }
-                        Err(error) => {
-                            reports.write_before_refusal(outputs, done, &warnings)?;
-                            return Err(error);
-                        }
-                    }
-                }
-            }
+                (&mut batch, start),
+                reports,
+                outputs,
+                &mut done,
+                &mut warnings,
+                &mut batch_warnings,
+            )?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:197-202
         // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT` before it reads any

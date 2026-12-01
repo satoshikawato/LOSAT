@@ -112,8 +112,9 @@ jobs:
     name: check the head of dev, light
     # The last job of the run: the end of the run is about the time of its list below. `ci` is
     # skipped on a workflow_run and on the ten-minute tick, and may fail: `!cancelled()` runs
-    # this job in those cases. Not for a run of ci.yml that Dependabot started: a workflow_run
-    # of such a run has a read-only token, which cannot start dev-quick.yml.
+    # this job in those cases. Not for a run of ci.yml that Dependabot started: GitHub may give
+    # such a workflow_run Dependabot's read-only token (not tested). A run whose jobs are all
+    # skipped ends `skipped` and is not a look, so the next look covers its window.
     needs: ci
     if: >-
       ${{ !cancelled() &&
@@ -149,7 +150,12 @@ jobs:
             done
             return 1
           }
-          head=$(try gh api "repos/$GH_REPO/commits/dev" --jq .sha)
+          # Where to see the runs of dev-quick.yml on dev when this look could not list them.
+          runs_url="$GITHUB_SERVER_URL/$GH_REPO/actions/workflows/dev-quick.yml?query=branch%3Adev"
+          head=$(try gh api "repos/$GH_REPO/commits/dev" --jq .sha) || {
+            echo "::error::The head of dev could not be read, so nothing was looked at; runs of dev-quick.yml on dev: $runs_url"
+            exit 1
+          }
           # Runs of dev-quick.yml that were started here or by hand on dev, newest first (not the
           # runs of a pull request that changes it). A run cancelled by hand or by a timeout counts
           # as failed; a run that is still queued or running counts as running.
@@ -161,7 +167,10 @@ jobs:
             | if any(.status != \"completed\") then \"running\"
               elif any(.conclusion == \"success\") then \"passed\"
               elif length > 0 then \"failed\"
-              else \"none\" end")
+              else \"none\" end") || {
+            echo "::error::The runs of dev-quick.yml on dev could not be listed, so nothing was looked at: $runs_url"
+            exit 1
+          }
           # A dispatch that fails is an error of this run, and the report below still runs. By
           # hand only, a 404 from GitHub means that main has no dev-quick.yml yet (a workflow is
           # started by hand only from the file on main): that is a notice, not an error.
@@ -192,7 +201,7 @@ jobs:
             # By hand: only the runs of dev's current head, so that a head that was fixed is green.
             bad=$(list "[.[] | select($ended and .headSha == \"$head\")][]
               | [.conclusion, .headSha, .url] | @tsv") || {
-              echo "::error::The runs of dev-quick.yml on dev could not be listed."
+              echo "::error::The runs of dev-quick.yml on dev (${head:0:9}) could not be listed: $runs_url"
               bad=''
               rc=1
             }
@@ -209,7 +218,7 @@ jobs:
               --jq '[.[] | select((.event == "schedule" or .event == "workflow_run")
                     and (.conclusion == "success" or .conclusion == "failure"))]
                     | max_by(.updatedAt).updatedAt // empty') || {
-              echo "::error::The runs of dev-head.yml could not be listed."
+              echo "::error::The runs of dev-head.yml could not be listed, so this look covers the last half hour only; older runs of dev-quick.yml on dev: $runs_url"
               prev=''
               rc=1
             }
@@ -221,7 +230,7 @@ jobs:
             echo "Looking for runs of dev-quick.yml on dev that ended after $since."
             bad=$(list "[.[] | select($ended and .updatedAt > \"$since\")][]
               | [.conclusion, .headSha, .url] | @tsv") || {
-              echo "::error::The runs of dev-quick.yml on dev could not be listed."
+              echo "::error::The runs of dev-quick.yml on dev that ended after $since were not listed: $runs_url"
               bad=''
               rc=1
             }

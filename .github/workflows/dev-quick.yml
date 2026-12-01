@@ -6,9 +6,9 @@ name: Dev quick check
 # limit after two pull requests that were each green merged, stayed red for hours (#1543, #1746,
 # #1796). This workflow runs what shows such a red sooner: the source checks that need no build,
 # the format check, clippy as ci.yml's job rust-lint runs it (every target, every feature, warnings
-# denied), a check build without the default features, and the function-size test. It runs no search and no test
-# other than the function-size one, so a test that fails at run time (#1459) is not seen here; it
-# does not replace ci.yml, which runs on every pull request and on dev.
+# denied), a check build without the default features, and the function-size test. It runs no
+# search and no test other than the function-size one, so a test that fails at run time (#1459) is
+# not seen here; it does not replace ci.yml, which runs on every pull request and on dev.
 #
 # It has no concurrency group: a run belongs to the commit it started on (the commit that dev
 # pointed to when it was dispatched), so a later run never cancels it. A pull request that changes

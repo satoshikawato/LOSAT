@@ -1191,8 +1191,8 @@ fn an_index_whose_last_offset_alone_lies_past_its_page_reads_what_ncbi_reads() {
                 let last = oid + 1 == count;
                 match seqtype {
                     SeqType::Nucleotide => assert_eq!(
-                        got.nucleotide_iupac(oid, oid).unwrap(),
-                        want.nucleotide_iupac(oid, oid).unwrap(),
+                        got.nucleotide_iupac(oid, oid, RebuildDna::Na4).unwrap(),
+                        want.nucleotide_iupac(oid, oid, RebuildDna::Na4).unwrap(),
                         "{case} {oid}"
                     ),
                     SeqType::Protein if last => assert_eq!(

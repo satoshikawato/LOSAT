@@ -33,6 +33,11 @@ impl Sequences for Held {
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
 
     fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    // No masks (`masks`), so `fill_loc_list` asks no relation.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 /// Query 0..=8 against subject 0..=7 on the strand `plus` of the subject: 4 aligned columns, one

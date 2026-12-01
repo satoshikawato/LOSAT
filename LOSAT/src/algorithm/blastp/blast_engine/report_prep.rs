@@ -941,7 +941,10 @@ pub(super) fn prefetch_reported_subjects(
                                 )?
                             }
                             None => {
-                                if !prefetch_taxids && prefetch_only {
+                                // With or without `taxdb.bti`: `batch_prefetch` writes the texts
+                                // of the subject's own lookup, never those of a holder that NCBI's
+                                // places give (`ListedTitles::check_prefetched`).
+                                if prefetch_only {
                                     titles.check_prefetched(
                                         database,
                                         batch.searched.start,
@@ -1167,9 +1170,7 @@ fn make_pssms(
     Ok(refusal)
 }
 
-/// Refuse, before any format of the call is written, what LOSAT does not report as NCBI does
-/// (with outfmt 0 and `-parse_deflines`, a query that is also a subject and has masks: outfmt 0's
-/// refusal alone, which `run_call` makes after this one and puts first, `refuse_shared_masks_in`):
+/// Refuse, before any format of the call is written, what LOSAT does not report as NCBI does:
 /// with outfmt 1 to 4 of a `-subject` search, a query whose own record is one of the subjects and
 /// whose query-anchored section NCBI aborts on (the error is that abort's); and with outfmt 1 to
 /// 4 of a database search, or outfmt 0 to 4 with the queries' ids, a reported sequence that shows
@@ -1204,8 +1205,7 @@ pub(super) fn refuse_unreportable(
     // (`-parse_deflines`) and whose query-anchored section NCBI BLAST+ aborts on is refused
     // before any format of the call is written (`pairwise::blastp_section_aborts`; line RG T3a,
     // PD-LOSAT-NCBI-DEFECTS rule 3): in a block search (`x_query_block_plan`), the call of the
-    // query's block, after the bytes of the blocks before, as outfmt 0's refusal of the masks of
-    // such a record (`run_call`, `believed::refuse_shared_masks_in`; NCBI's own bytes before its
+    // query's block, after the bytes of the blocks before (`run_call`; NCBI's own bytes before its
     // abort depend on its buffers, so no prefix is NCBI's). The formats 1 to 4 merge one section (their views differ in the letters they
     // show).
     let anchored_view = format_plans.iter().find_map(|outfmt| match outfmt {
@@ -2137,7 +2137,7 @@ pub(super) fn report_values<'a>(
     // Whether that prefetch reads the subjects though the first format reads nothing of them
     // (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields that read nothing
     // of the subject): a subject with parsed Seq-ids that it cannot read as NCBI does is refused
-    // also without `taxdb.bti` (`ListedTitles::check_prefetched`).
+    // with or without `taxdb.bti` (`ListedTitles::check_prefetched`).
     let prefetch_only = batches_prefetch
         && requested_formats
             .first()

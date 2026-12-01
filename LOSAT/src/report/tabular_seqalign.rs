@@ -20,7 +20,9 @@ use crate::algorithm::tblastx::report::DisplayCode;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::Stop;
-use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
+use crate::report::query_anchored::aln_vec::{
+    AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode,
+};
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
@@ -130,8 +132,7 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     };
     if spec.has_any(&SCORE_FIELDS) {
         let scores = align.scores()?;
-        out.score = i32::try_from(scores.score)
-            .map_err(|_| ReadStop::Unsupported("a score past the int range"))?;
+        out.score = scores.int_score()?;
         out.bit_score = scores.bit_score;
         out.evalue = scores.evalue;
         out.num_ident = scores.num_ident;
@@ -311,22 +312,34 @@ fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
     range
 }
 
-/// NCBI's exception of a translation of `row` that fails with `error` (`AlnMap::seq_string`):
-/// `TranslateNAToAA`'s (a segment without whole codons), else `GetTransTable`'s for a code
-/// that NCBI's table does not have.
+/// NCBI's exception of a translation of the tabular row `row` that fails with `error`
+/// (`translation_failure`).
 fn translation_exception(
     error: &std::io::Error,
     row: usize,
     ctx: &RowContext<'_>,
 ) -> Result<NcbiException, ReadStop> {
+    translation_failure(error, row, ctx.codes).ok_or(ReadStop::Unsupported(
+        "an alignment row whose letters do not read",
+    ))
+}
+
+/// NCBI's exception of a translation of `row` with the codes `codes` that fails with `error`
+/// (`AlnMap::seq_string`): `TranslateNAToAA`'s (a segment without whole codons), else
+/// `GetTransTable`'s for a code that NCBI's table does not have; `None` where `error` is not a
+/// translation's. The one owner of the mapping for the tabular rows (`translation_exception`)
+/// and blast_formatter's structured reports.
+pub(crate) fn translation_failure(
+    error: &std::io::Error,
+    row: usize,
+    codes: &GeneticCodes,
+) -> Option<NcbiException> {
     if TranslateNaToAa::is(error) {
-        Ok(translate_na_to_aa_exception())
-    } else if ctx.codes.tables[row].is_none() {
-        Ok(unknown_genetic_code_exception(ctx.codes.numbers[row]))
+        Some(translate_na_to_aa_exception())
+    } else if UnknownGeneticCode::is(error) {
+        Some(unknown_genetic_code_exception(codes.numbers[row]))
     } else {
-        Err(ReadStop::Unsupported(
-            "an alignment row whose letters do not read",
-        ))
+        None
     }
 }
 
@@ -354,6 +367,11 @@ impl Sequences for LengthsOnly<'_> {
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
 
     fn masks(&self, _seq: SeqKey, _out: &mut Vec<crate::report::query_anchored::Mask>) {}
+
+    // No masks (`masks`), so `fill_loc_list` asks no relation.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
@@ -815,6 +833,8 @@ pub(crate) struct RowSequence<'a> {
     /// The vector's size: the sequence's length (`GetBioseqLength`), of which a row on the minus
     /// strand reads as `GetSeqString` does (`Sequences::size`, `AlnMap::seq_string`).
     pub(crate) size: u32,
+    /// Whether the underlying Bioseq or database sequence is a protein.
+    pub(crate) protein: bool,
 }
 
 /// Where a row's letters come from (`RowSequence`).
@@ -833,10 +853,17 @@ impl RowSequence<'_> {
     pub(crate) const NONE: RowSequence<'static> = RowSequence {
         letters: RowSource::Held(&[], 0),
         size: 0,
+        protein: false,
     };
 }
 
 impl Sequences for RowLetters<'_> {
+    fn is_protein(&self, seq: SeqKey) -> bool {
+        match seq {
+            SeqKey::Query => self.query.protein,
+            SeqKey::Subject(_) => self.subject.protein,
+        }
+    }
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// `GetSeqString`'s letters (of the range that `seq_string_range` gives of the vector's
     /// `size`, `AlnMap::seq_string`).
@@ -868,6 +895,11 @@ impl Sequences for RowLetters<'_> {
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
 
     fn masks(&self, _seq: SeqKey, _out: &mut Vec<crate::report::query_anchored::Mask>) {}
+
+    // A row of a Seq-align file shows no masks (`masks`), so `fill_loc_list` asks no relation.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 impl RowLetters<'_> {

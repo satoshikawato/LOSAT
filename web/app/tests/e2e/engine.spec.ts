@@ -458,7 +458,7 @@ test('a search of a list that does not end fails the test at once, with the step
   );
   expect(error).toBeInstanceOf(Error);
   expect((error as Error).message).toMatch(/^Search 1 of 2, width\.blastp n=1, did not end in \d+\.\d s\nIts run: not queued yet: the harness was fetching its input files\.\nThe page's workers:\n  losat-data #1: started /);
-  if (process.platform === 'linux') expect((error as Error).message).toMatch(/\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Busy: /);
+  if (process.platform === 'linux') expect((error as Error).message).toMatch(/\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Main thread of each process: [^\n]*\. Other busy threads: /);
   expect(Date.now() - started).toBeLessThan(30_000);
 });
 

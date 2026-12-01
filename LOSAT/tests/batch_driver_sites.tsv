@@ -1,59 +1,101 @@
 # The loops over query batches, the wraps of a batch's error and the callers of the batch reader
 # and of the programs' prolog writers that exist at origin/dev 82190b2a97 (2026-12-01), read by
 # LOSAT/tests/check_batch_driver.py (CI `rust lint`). file: under LOSAT/src; kind: wrap
-# (constructions of ErrorAfterBatchReports), reader (read_query_batches, QueryBatches::,
-# BatchCount::next_batch), prolog (a program's prolog writer), loop (next_ranged_batch,
-# batches.starts, a `for .. in` over query_batches or ranged_batches); count: sites outside test
-# code. Rows only fall: lower a row (remove it at 0) in the change that removes the site; a count
-# above its row fails the check. Rows: python3 LOSAT/tests/check_batch_driver.py --root . --list
-file	kind	count
-algorithm/blastn/blast_engine/context_statistics.rs	prolog	4
-algorithm/blastn/blast_engine/database.rs	wrap	1
-algorithm/blastn/blast_engine/run.rs	wrap	3
-algorithm/blastn/blast_engine/run.rs	reader	1
-algorithm/blastn/blast_engine/run.rs	prolog	7
-algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	2
-algorithm/blastp/blast_engine.rs	wrap	3
-algorithm/blastp/blast_engine.rs	reader	1
-algorithm/blastp/blast_engine.rs	prolog	7
-algorithm/blastp/blast_engine.rs	loop	11
-algorithm/blastp/blast_engine/call_setup.rs	loop	1
-algorithm/blastp/blast_engine/database.rs	wrap	2
-algorithm/blastp/blast_engine/psi_round.rs	prolog	5
-algorithm/blastp/blast_engine/psi_round.rs	loop	2
-algorithm/blastp/blast_engine/redo_run.rs	wrap	4
-algorithm/blastp/blast_engine/redo_run.rs	loop	1
-algorithm/blastp/blast_engine/report_prep.rs	wrap	2
-algorithm/blastp/blast_engine/report_prep.rs	prolog	2
-algorithm/blastp/blast_engine/report_prep.rs	loop	3
-algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1
-algorithm/blastp/blast_engine/split_steps.rs	wrap	1
-algorithm/blastp/kappa.rs	wrap	1
-algorithm/blastx/kappa.rs	wrap	3
-algorithm/blastx/native.rs	wrap	2
-algorithm/blastx/runtime/kappa_batch.rs	wrap	1
-algorithm/blastx/seed.rs	wrap	1
-algorithm/common/database.rs	wrap	3
-algorithm/pssm_search/gapalign.rs	wrap	1
-algorithm/tblastn/database.rs	wrap	1
-algorithm/tblastn/match_redo.rs	wrap	4
-algorithm/tblastn/search_gapped.rs	wrap	4
-algorithm/tblastn/search_seed.rs	wrap	1
-algorithm/tblastn/stage_d_pipeline.rs	wrap	6
-algorithm/tblastn/stage_e_report.rs	prolog	1
-algorithm/tblastn/tabular.rs	prolog	1
-algorithm/tblastn/tblastn_app.rs	reader	1
-algorithm/tblastn/tblastn_app.rs	prolog	5
-algorithm/tblastn/tblastn_app.rs	loop	2
-algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2
-algorithm/tblastx/blast_engine/run_impl.rs	wrap	4
-algorithm/tblastx/blast_engine/run_impl.rs	reader	2
-algorithm/tblastx/blast_engine/run_impl.rs	prolog	2
-algorithm/tblastx/blast_engine/subject_loop.rs	wrap	2
-algorithm/tblastx/extension/query_batch.rs	wrap	1
-algorithm/tblastx/report_stream.rs	loop	2
-algorithm/tblastx/tabular.rs	prolog	1
-api/batches.rs	reader	1
-blastinput/query_batch.rs	reader	1
-blastinput/query_batch.rs	loop	1
-blastinput/seq_range.rs	loop	1
+# (constructions of ErrorAfterBatchReports, and calls of the helpers that make it), reader
+# (read_query_batches, QueryBatches::, BatchCount::next_batch, read_batches, read_source_batches,
+# QueryBatchReader, `.batches(n)` of the planner), prolog (a program's prolog writer, blastx's
+# report::write_prolog), loop (next_ranged_batch, run_query_batches, a `for .. in` or `.for_each`
+# over an expression naming `batches`, except the reviewed ones in batch_driver_exempt.tsv); count:
+# sites outside test code and outside the driver's own files (blastinput/batch_run.rs; the reader's
+# module blastinput/query_batch.rs and seq_range.rs for reader and loop). Rows fall with the code:
+# lower a row (remove it at 0) in the change that removes a site (a lower count is printed as STALE
+# and fails only under --strict, which line RG-F runs). A count above its row fails the check: raise
+# the row and fill `case` (the PR and/or the F1 case the added site belongs to; ESR DECISIONS 9:
+# until the v0.2.0 cut other lines may add a site this way), or move the code onto the driver.
+# `case` is empty for the rows frozen on 2026-12-01. Regenerate the rows (cases are kept):
+# python3 LOSAT/tests/check_batch_driver.py --root . --list
+file	kind	count	case
+algorithm/blastn/blast_engine/context_statistics.rs	wrap	2	
+algorithm/blastn/blast_engine/context_statistics.rs	prolog	2	
+algorithm/blastn/blast_engine/database.rs	wrap	2	
+algorithm/blastn/blast_engine/run.rs	wrap	7	
+algorithm/blastn/blast_engine/run.rs	reader	1	
+algorithm/blastn/blast_engine/run.rs	prolog	7	
+algorithm/blastn/blast_engine/x_rpt_stream.rs	loop	1	
+algorithm/blastp/blast_engine.rs	wrap	8	
+algorithm/blastp/blast_engine.rs	reader	7	
+algorithm/blastp/blast_engine.rs	prolog	7	
+algorithm/blastp/blast_engine.rs	loop	3	
+algorithm/blastp/blast_engine/call_setup.rs	wrap	1	
+algorithm/blastp/blast_engine/call_setup.rs	reader	2	
+algorithm/blastp/blast_engine/call_setup.rs	loop	1	
+algorithm/blastp/blast_engine/database.rs	wrap	2	
+algorithm/blastp/blast_engine/database.rs	loop	1	
+algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	
+algorithm/blastp/blast_engine/psi_round.rs	prolog	4	
+algorithm/blastp/blast_engine/psi_round.rs	loop	1	
+algorithm/blastp/blast_engine/redo_run.rs	wrap	4	
+algorithm/blastp/blast_engine/redo_run.rs	loop	2	
+algorithm/blastp/blast_engine/report_prep.rs	wrap	2	
+algorithm/blastp/blast_engine/report_prep.rs	prolog	1	
+algorithm/blastp/blast_engine/report_prep.rs	loop	3	
+algorithm/blastp/blast_engine/report_write.rs	loop	2	
+algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	
+algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	
+algorithm/blastp/blast_engine/split_steps.rs	wrap	5	
+algorithm/blastp/blast_engine/sw_c0.rs	loop	4	
+algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	
+algorithm/blastp/kappa.rs	wrap	1	
+algorithm/blastp/x_query_blocks.rs	loop	1	
+algorithm/blastx/anchored.rs	loop	1	
+algorithm/blastx/archive.rs	loop	2	
+algorithm/blastx/args.rs	reader	1	
+algorithm/blastx/args.rs	loop	1	
+algorithm/blastx/blast_xml.rs	reader	1	
+algorithm/blastx/blast_xml.rs	loop	3	
+algorithm/blastx/database.rs	loop	8	
+algorithm/blastx/empty_rows.rs	loop	1	
+algorithm/blastx/input_source.rs	reader	2	
+algorithm/blastx/kappa.rs	wrap	3	
+algorithm/blastx/local.rs	wrap	1	
+algorithm/blastx/local.rs	prolog	1	
+algorithm/blastx/local.rs	loop	1	
+algorithm/blastx/native.rs	wrap	3	
+algorithm/blastx/native.rs	reader	4	
+algorithm/blastx/native.rs	prolog	1	
+algorithm/blastx/native.rs	loop	3	
+algorithm/blastx/report.rs	loop	3	
+algorithm/blastx/runtime.rs	loop	2	
+algorithm/blastx/runtime/kappa_batch.rs	wrap	1	
+algorithm/blastx/seed.rs	wrap	1	
+algorithm/blastx/seqalign.rs	loop	1	
+algorithm/blastx/tabular.rs	loop	2	
+algorithm/blastx/web.rs	prolog	1	
+algorithm/common/database.rs	wrap	3	
+algorithm/common/database.rs	loop	3	
+algorithm/pssm_search/gapalign.rs	wrap	1	
+algorithm/rps_search/engine.rs	loop	1	
+algorithm/rpstblastn/search.rs	reader	1	
+algorithm/rpstblastn/search.rs	loop	3	
+algorithm/tblastn/database.rs	wrap	1	
+algorithm/tblastn/database.rs	loop	1	
+algorithm/tblastn/match_redo.rs	wrap	4	
+algorithm/tblastn/search_gapped.rs	wrap	4	
+algorithm/tblastn/search_seed.rs	wrap	1	
+algorithm/tblastn/stage_d_pipeline.rs	wrap	6	
+algorithm/tblastn/stage_e_report.rs	prolog	1	
+algorithm/tblastn/tabular.rs	prolog	1	
+algorithm/tblastn/tblastn_app.rs	wrap	3	
+algorithm/tblastn/tblastn_app.rs	reader	6	
+algorithm/tblastn/tblastn_app.rs	prolog	5	
+algorithm/tblastn/tblastn_app.rs	loop	2	
+algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2	
+algorithm/tblastx/blast_engine/run_impl.rs	wrap	4	
+algorithm/tblastx/blast_engine/run_impl.rs	reader	2	
+algorithm/tblastx/blast_engine/run_impl.rs	prolog	2	
+algorithm/tblastx/blast_engine/run_impl.rs	loop	1	
+algorithm/tblastx/blast_engine/subject_loop.rs	wrap	2	
+algorithm/tblastx/extension/query_batch.rs	wrap	1	
+algorithm/tblastx/report_stream.rs	loop	1	
+algorithm/tblastx/tabular.rs	prolog	1	
+api/batches.rs	reader	1	

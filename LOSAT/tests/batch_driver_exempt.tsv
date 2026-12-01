@@ -1,0 +1,11 @@
+# Loops that `for .. in` / `.for_each` over an expression naming `batches` (check_batch_driver.py kind `loop`)
+# and were reviewed as iterating something that is not a batch of queries. file: under LOSAT/src; iterated:
+# the iterated expression with its spaces collapsed; count: loops of that expression in the file; reason: what
+# is iterated. A loop that is not listed here counts as `loop` in batch_driver_sites.tsv; a row whose loops are
+# gone is STALE. Review of 2026-12-01 (line RG-F step 0 fix round 1): every other loop under a `batches` name
+# iterates a query batch, its range or its results and stays counted until its program is on the driver.
+file	iterated	count	reason
+algorithm/blastp/x_seed_fused.rs	&mut batches	4	`hits.chunks_exact(X_DIAG_LANES)`: register-wide chunks of one query's seed hits in the SIMD kernels, not query batches
+report/archive/mod.rs	&search.before_batches	1	the archive's parameters set before the first batch (`Vec<options::Param>`), not batches
+writedb/lmdb.rs	txn_batches(self.list.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches
+writedb/lmdb.rs	txn_batches(self.taxid2offsets.len(), self.max_entry_per_txn)?	1	LMDB write transactions of makeblastdb's db writer, not query batches

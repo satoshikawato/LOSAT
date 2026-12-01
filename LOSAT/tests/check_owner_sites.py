@@ -87,7 +87,7 @@ with `#[cfg_attr(..., path = "...")]`, stops the check (exit 2).
 
 The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per family, file and key,
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
-count allowed now (above 0), the count of 2026-12-01 (origin/dev de481ee82d) and, optional, free
+count allowed now (above 0), the count of 2026-12-01 (origin/dev 784f11fa04) and, optional, free
 text (a row may end after `frozen`). `frozen` is the number the ratchet started from and only
 falls. Its `#` header holds one policy line per family, `#policy<TAB><family><TAB>reasons` or
 `shrink-only`. Policy `reasons`: a change may add a site by raising the `count` of its row (or

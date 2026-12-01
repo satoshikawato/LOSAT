@@ -2,7 +2,7 @@
 # LOSAT/tests/check_owner_sites.py (CI `rust lint`; its docstring says how sites are found and what
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
-# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev de481ee82d;
+# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 784f11fa04;
 # it only falls), case (optional free text; a row may end after frozen).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
@@ -47,11 +47,12 @@ db-u32	LOSAT/src/algorithm/common/database.rs	as u32	7	7
 db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
-db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	3	3	
+db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
 db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
 db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	9	9	
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
 db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
 db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	

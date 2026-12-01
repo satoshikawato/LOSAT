@@ -9502,7 +9502,11 @@ fn run_in_pool(
                     };
                 let prefetch = prefetch.and_then(|posts| {
                     if !read.one_by_one {
-                        fetches.rows_open(&batch_hit_lists, None)?;
+                        // Not a subject that the batch's scope finds as a query, which the
+                        // prefetch left out and whose row looks nothing up.
+                        fetches.rows_open(&batch_hit_lists, |hsp_list| {
+                            !prefetch_queries.finds(hsp_list.oid)
+                        })?;
                     } else if taxdb_found || database.db.scope_utf8_seen() {
                         // Else the reports' fetches look nothing up nor post a warning.
                         query_fetches = fetches.batch(

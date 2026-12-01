@@ -3436,9 +3436,10 @@ impl ListedTitles<'_> {
     /// rows in `hit_lists`), by rank: from the definition lines of a subject with parsed Seq-ids,
     /// else from its stored ones (`SeqDb::defline_set`, which keeps whether a line has a
     /// `taxid`); the other ranks are left empty, and so are those of the subjects that no report
-    /// loads (`loads`: one whose load throws, whose rows keep the taxonomy of the rows before, and
-    /// one that no report reaches; NCBI reads none of their definition lines and looks none of
-    /// their taxids up, `report::db_subject::HitLoads`). A header that does not decode is refused
+    /// loads (`loads`: one whose load throws, whose rows keep the taxonomy of the rows before, one
+    /// that no report reaches, and one that the scope of each report finds as a query, whose rows
+    /// are the query's; NCBI reads none of their definition lines and looks none of their taxids
+    /// up, `report::db_subject::HitLoads::loaded`). A header that does not decode is refused
     /// before the report, as BLASTN's (`common::tabular::tabular_taxonomy`).
     pub(super) fn tabular_taxonomy(
         &self,

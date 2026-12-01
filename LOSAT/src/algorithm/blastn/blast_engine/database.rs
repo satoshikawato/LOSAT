@@ -371,7 +371,8 @@ impl BlastnDatabase {
     /// the ranks that `hit_lists` name and that a report loads (`loads`); the others are left
     /// empty: NCBI reads no definition line of a subject whose load throws (its rows keep the
     /// taxonomy of the rows before) nor of one that no report reaches, and looks none of their
-    /// taxids up (review 1 of line DBID pfoff-2, H1 and M1). A header that does not decode is
+    /// taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of each
+    /// report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode is
     /// refused before the report.
     pub(super) fn tabular_taxonomy(
         &self,
@@ -2281,24 +2282,22 @@ pub(super) struct QueryFetches<'a> {
 impl QueryFetches<'_> {
     /// The open of the taxonomy database by the rows of `hit_lists` that look a taxid up
     /// (`rows`, `shared::RowLookups::open_after_prefetch`): rows of a subject that the reports load
-    /// (`loads`; all of them where the batch's prefetch loads them, `None`). A row whose load
-    /// throws keeps the names of the rows before and looks nothing up (review 1 of line DBID
-    /// pfoff-2, H1).
+    /// (`loaded`: `HitLoads::loaded` of a query's report that loads one by one; where the batch's
+    /// prefetch loads them, every subject but those that the batch's scope finds as a query,
+    /// `shared::PrefetchQueries::finds`). A row whose load throws keeps the names of the rows
+    /// before and looks nothing up (review 1 of line DBID pfoff-2, H1); the row of a subject that
+    /// the scope finds as a query is the query's, which has no taxid and looks nothing up (step 0
+    /// of line RG item X7-2a-2).
     pub(super) fn rows_open(
         &self,
         hit_lists: &[Option<BlastnHitList>],
-        loads: Option<&HitLoads>,
+        loaded: impl Fn(&BlastnHspList) -> bool,
     ) -> Result<()> {
-        let looks_up = |hsp_list: &&BlastnHspList| {
-            loads.is_none_or(|loads| {
-                !hsp_list.hsps.is_empty() && loads.loaded(hsp_list.oid as usize)
-            })
-        };
         let subjects = hit_lists
             .iter()
             .flatten()
             .flat_map(|hit_list| &hit_list.hsplist_array)
-            .filter(looks_up)
+            .filter(|hsp_list| loaded(hsp_list))
             .map(|hsp_list| {
                 let parsed = match self.titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -2364,7 +2363,9 @@ impl QueryFetches<'_> {
                             .prefetch_messages(self.titles, shown, &loads)?;
                     }
                 }
-                self.rows_open(shown, Some(&loads))?;
+                self.rows_open(shown, |hsp_list| {
+                    !hsp_list.hsps.is_empty() && loads.loaded(hsp_list.oid as usize)
+                })?;
                 Ok(messages)
             })
             .collect()

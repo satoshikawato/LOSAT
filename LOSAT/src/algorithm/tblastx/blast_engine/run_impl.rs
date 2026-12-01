@@ -4560,6 +4560,12 @@ fn run_batch_loop(
                         // (`report::query_bioseq::FoundShown`, by the run's searched query) is
                         // neither looked up nor loaded by its prefetch.
                         let seen = reports.seen.borrow();
+                        let queries = PrefetchQueries::new(start, &scope)
+                            .after_xml_reports(xml_before.as_ref())
+                            .where_reports_unchanged_by_load_throws(
+                                reports_unchanged_by_load_throws,
+                            )
+                            .finding(seen.numbered_from(0), start..end);
                         let prefetch = super::super::database::batch_prefetch(
                             (database, &run_loads),
                             super::super::database::LoadedBefore {
@@ -4571,25 +4577,22 @@ fn run_batch_loop(
                             },
                             ordered,
                             &reports.titles.borrow(),
-                            &PrefetchQueries::new(start, &scope)
-                                .after_xml_reports(xml_before.as_ref())
-                                .where_reports_unchanged_by_load_throws(
-                                    reports_unchanged_by_load_throws,
-                                )
-                                .finding(seen.numbered_from(0), start..end),
+                            &queries,
                         );
-                        drop((reads, seen));
                         let messages = prefetch?;
                         // The rows of a batch whose reports load one by one open it with each
-                        // query's reads (below).
+                        // query's reads (below); the row of a subject that the batch's scope
+                        // finds as a query, which the prefetch left out, is the query's and
+                        // looks nothing up.
                         if !batch_read.one_by_one {
                             super::super::database::open_for_rows(
                                 database,
                                 row_lookups,
-                                ordered.iter(),
+                                ordered.iter().filter(|hsp| !queries.finds(hsp.hit.s_idx)),
                                 &reports.titles.borrow(),
                             )?;
                         }
+                        drop((reads, seen));
                         warnings[start].append(&messages);
                     }
                     if batch_read.one_by_one {

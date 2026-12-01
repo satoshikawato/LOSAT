@@ -9122,7 +9122,8 @@ fn prefetch_places(
 /// such row opens the taxonomy database after its subject's read, where no read before did.
 /// `found(key)`: whether the scope of the report's batch finds the subject `key` as a query
 /// (`report::db_subject::HitLoads::found`; [`nothing_found`] in a program whose found subjects are
-/// refused): its read writes no text, its row still looks a taxid up ([`SubjectLoad::Found`]).
+/// refused): its read writes no text, and its row, the found query's, looks no taxid up, so it
+/// opens nothing ([`SubjectLoad::Found`]).
 pub(crate) fn subject_read_texts<'s>(
     db: &SeqDb,
     run: &TaxdbRun,
@@ -9141,7 +9142,7 @@ pub(crate) fn subject_read_texts<'s>(
         run,
         subjects.into_iter().map(|(key, ordinal, parsed)| {
             let load = if found(key) {
-                SubjectLoad::Found(parsed)
+                SubjectLoad::Found
             } else {
                 SubjectLoad::Read(parsed)
             };
@@ -9324,8 +9325,10 @@ enum SubjectLoad<'s> {
     /// A report's read of a subject whose Seq-align id the scope of the report's batch finds as a
     /// query (`report::db_subject::HitLoads::found`): NCBI's scope gives the query's Bioseq before
     /// its BLAST database data loader is asked, so nothing is looked up or loaded and no text is
-    /// written; the subject's row still looks a taxid up (the found query's).
-    Found(Option<&'s crate::report::db_subject::ParsedSubject>),
+    /// written; the subject's row is the found query's, whose Bioseq has no taxid, so it looks
+    /// nothing up and opens no taxonomy database (`x_SetTaxInfo`, tabular.cpp:605-606, and
+    /// `x_SetTaxInfoAll`, 671-672, return at no taxid).
+    Found,
     /// The load of a sequence that NCBI's BLAST database data loader gives for the Seq-align id
     /// of the stopping subject `stop` (`by`) without its lookup, as an earlier load registered
     /// that id (`RegisterIds`; [`StopUnsure::instead`]): the sequence's own blob, whose taxids
@@ -9390,12 +9393,9 @@ fn load_read_texts<'s>(
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
         // `ParsedSubject::hidden_by_query`)
-        // A subject that the scope finds as a query loads nothing: no lookup, no blob, no text.
-        if let SubjectLoad::Found(parsed) = load {
-            if !row_opened && rows.asks(db, ordinal, parsed, program)? {
-                row_opened = true;
-                run.open_for_rows(db, program)?;
-            }
+        // A subject that the scope finds as a query loads nothing: no lookup, no blob, no text;
+        // its row, the query's, looks nothing up.
+        if let SubjectLoad::Found = load {
             continue;
         }
         // A subject whose lookup throws (`ParsedSubject::lookup_throws`, a report that reads one by
@@ -9418,14 +9418,15 @@ fn load_read_texts<'s>(
             instead_slot_check(db, ordinal, stop, by, last, program)?;
         }
         let by = match load {
-            SubjectLoad::Read(_) | SubjectLoad::Found(_) => ordinal,
+            SubjectLoad::Read(_) | SubjectLoad::Found => ordinal,
             SubjectLoad::Instead { stop, .. } => stop,
         };
         if !fetched.insert((ordinal, by)) {
             continue;
         }
         let (parsed, lookups_of) = match load {
-            SubjectLoad::Read(parsed) | SubjectLoad::Found(parsed) => (parsed, None),
+            SubjectLoad::Read(parsed) => (parsed, None),
+            SubjectLoad::Found => (None, None),
             SubjectLoad::Instead { stop, by } => (None, Some((stop, by))),
         };
         // The lookup of the Seq-align id comes before the blob's load (`x_GetOid`).
@@ -9725,7 +9726,7 @@ fn scope_utf8_reads<'s>(
     let mut reads = Vec::new();
     for (key, ordinal, load) in loads {
         // A subject found as a query is not looked up (`SubjectLoad::Found`).
-        if matches!(load, SubjectLoad::Found(_)) || !fetched.insert(ordinal) {
+        if matches!(load, SubjectLoad::Found) || !fetched.insert(ordinal) {
             continue;
         }
         let SubjectLoad::Read(Some(parsed)) = load else {
@@ -9908,9 +9909,23 @@ impl<'a> PrefetchQueries<'a> {
     /// The same batch after the outfmt 5 reports `xml_before` of the queries before it
     /// ([`XmlReportsBefore`]; `None` for other first formats, and for BLASTX, whose model of a
     /// batch follows the reports of the batches before), asked only where the batch stops
-    /// ([`prefetch_stop`], line RG K4h's E2).
-    pub(crate) fn after_xml_reports(self, xml_before: Option<&'a XmlReportsBefore<'a>>) -> Self {
-        Self { xml_before, ..self }
+    /// ([`prefetch_stop`], line RG K4h's E2). The batch's other answers keep their lifetime
+    /// (`'a`), so a caller asks them after the reports `xml_before` too (BLASTN's row opens,
+    /// [`PrefetchQueries::finds`]).
+    pub(crate) fn after_xml_reports<'b>(
+        self,
+        xml_before: Option<&'b XmlReportsBefore<'b>>,
+    ) -> PrefetchQueries<'b>
+    where
+        'a: 'b,
+    {
+        PrefetchQueries {
+            error_query: self.error_query,
+            scope: self.scope,
+            xml_before,
+            reports_unchanged_by_load_throws: self.reports_unchanged_by_load_throws,
+            found: self.found,
+        }
     }
 
     /// Builds NCBI's query scope at this batch's prefetch.

@@ -758,7 +758,8 @@ impl<'a> TabularSubjects<'a> {
 /// the ranks `ranks` (the subjects of the report's rows) that a report loads (`loads`, by rank);
 /// the others are left empty: NCBI reads no definition line of a subject whose load throws (its
 /// rows keep the taxonomy of the rows before) nor of one that no report reaches, and looks none
-/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1). A header that does not decode
+/// of their taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of
+/// each report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode
 /// is refused before the report (`program` names the program).
 pub(crate) fn tabular_taxonomy(
     db: &SeqDb,

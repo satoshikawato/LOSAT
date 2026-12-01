@@ -805,12 +805,10 @@ pub(super) fn prefetch_reported_subjects(
                 }
                 crate::algorithm::common::database::BatchLoads::Read(rows) => {
                     // Not a subject whose load throws, nor one that no report reaches after
-                    // such a subject (`HitLoads::loaded`).
+                    // such a subject, nor one that the batch's scope finds as a query
+                    // (`HitLoads::loaded_in`).
                     let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(hits, rows)
-                        .filter(|&rank| {
-                            hit_loads_ref.loaded(rank)
-                                && !hit_loads_ref.found_in(span.clone(), rank)
-                        })
+                        .filter(|&rank| hit_loads_ref.loaded_in(span.clone(), rank))
                         .collect();
                     // A PSSM read that another sequence answers loads none of the subject's own
                     // (`HitLoads::read_after`).
@@ -890,13 +888,15 @@ pub(super) fn prefetch_reported_subjects(
                     Some(BlastpReport::CustomTabular(spec)) if spec.looks_up_every_taxid()
                 ),
             );
-            // A row whose subject's load throws looks nothing up (`HitLoads::loaded`).
-            let open_for_rows = |lists: &[Option<BlastpHitList>]| -> Result<()> {
+            // A row whose subject's load throws looks nothing up, nor one of a subject that the
+            // batch's scope finds as a query, the query's (`HitLoads::loaded_in`, by the batch's
+            // queries `span`).
+            let open_for_rows = |span: std::ops::Range<usize>| -> Result<()> {
                 titles.open_for_rows(
                     database,
                     row_lookups,
-                    database::ListedTitles::reported_ranks(lists)
-                        .filter(|&rank| hit_loads.loaded(rank)),
+                    database::ListedTitles::reported_ranks(&hit_lists[span.clone()])
+                        .filter(|&rank| hit_loads.loaded_in(span.clone(), rank)),
                 )
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257
@@ -998,7 +998,7 @@ pub(super) fn prefetch_reported_subjects(
                         // The rows of a batch whose reports load one by one open it with each query's
                         // reads (below).
                         if prefetch_taxids && !one_by_one {
-                            open_for_rows(lists)?;
+                            open_for_rows(batch.searched.clone())?;
                         }
                         // After the reader's messages of the batch, in its first query
                         // (`query_warnings::query_posts`).
@@ -1087,9 +1087,9 @@ pub(super) fn prefetch_reported_subjects(
                                     titles.open_for_rows(
                                         database,
                                         row_lookups,
-                                        query_ranks
-                                            .into_iter()
-                                            .filter(|&rank| hit_loads.loaded(rank)),
+                                        query_ranks.into_iter().filter(|&rank| {
+                                            hit_loads.loaded_in(query..query + 1, rank)
+                                        }),
                                     )?;
                                 }
                             }

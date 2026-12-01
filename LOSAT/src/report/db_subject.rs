@@ -7312,6 +7312,10 @@ pub struct HitLoads {
     /// The subjects that the walk leaves out of its loads, by report and key
     /// ([`CallReads::found`], [`HitLoads::found`]): empty where no reported subject is found.
     found: std::collections::HashSet<(usize, usize)>,
+    /// The subjects that the scope of every report that reaches them finds as a query and that
+    /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
+    /// subject is found.
+    found_only: std::collections::HashSet<usize>,
 }
 
 /// What a call's walk ([`HitLoads::of_call`]) loads besides its reports' own subjects, by report
@@ -7327,8 +7331,10 @@ pub struct HitLoads {
 /// (`report::query_bioseq::FoundShown`, `FoundFrom::hides_ordinal`: a `-parse_deflines` id or a
 /// generated one): NCBI's scope gives the query's Bioseq for them before its BLAST database data
 /// loader is asked (step 0 of line RG item X7-2a-2), so the walk loads nothing of them: no blob, no
-/// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`. Empty
-/// where no reported subject is found (one test per report on an ordinary run).
+/// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`, and a
+/// subject that no other report loads is not loaded ([`HitLoads::loaded`]: its rows are the found
+/// query's, which look nothing up). Empty where no reported subject is found (one test per report
+/// on an ordinary run).
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
@@ -7519,6 +7525,10 @@ impl HitLoads {
         let mut loaded = std::collections::HashSet::new();
         let mut counted = std::collections::HashSet::new();
         let mut passed = std::collections::HashSet::new();
+        // The subjects that the scope of a report's batch finds as a query (`CallReads::found`):
+        // counted for that report, loaded by none; `found_only` keeps those that no other report
+        // loads or counts.
+        let mut found_keys = std::collections::HashSet::new();
         // The subjects of the reports of each batch whose prefetch fails, which that prefetch may
         // have loaded before its failure (`ReportRead::prefetch_fails`), and those of them noted
         // (`failed_prefetched`): loaded for the holders and the run's record, but read only where
@@ -7654,7 +7664,7 @@ impl HitLoads {
                         .partition(|&key| call.found(report, key));
                     loads.note_batch_answers(&read, &loaded);
                     loaded.extend(read);
-                    counted.extend(found);
+                    found_keys.extend(found);
                 }
                 continue;
             }
@@ -7707,7 +7717,7 @@ impl HitLoads {
                 // The scope of the report's batch gives a query for the id: no load, nothing
                 // held, nothing thrown (`CallReads::found`).
                 if call.found(report, first) {
-                    counted.extend(keys);
+                    found_keys.extend(keys);
                     continue;
                 }
                 let bioseq_only = subject.bioseq_load_throws();
@@ -7786,17 +7796,20 @@ impl HitLoads {
         // The stopping prefetch's loads: NCBI writes no report of its batch, and the run's record
         // keeps the loads before the stop alone.
         walk.take_held();
+        let read = |key: &usize| {
+            loaded.contains(key)
+                || counted.contains(key)
+                || loads.throws.contains_key(key)
+                || loads.shown.contains_key(key)
+        };
         let (prefetched_only, unread) = passed
             .into_iter()
-            .filter(|key| {
-                !loaded.contains(key)
-                    && !counted.contains(key)
-                    && !loads.throws.contains_key(key)
-                    && !loads.shown.contains_key(key)
-            })
+            .filter(|key| !read(key) && !found_keys.contains(key))
             .partition(|key| failed_prefetched.contains(key));
+        let found_only = found_keys.into_iter().filter(|key| !read(key)).collect();
         loads.prefetched_only = prefetched_only;
         loads.unread = unread;
+        loads.found_only = found_only;
         loads.note_read_alone(&reports);
         loads.loader_holds = loads
             .written
@@ -7959,6 +7972,25 @@ impl HitLoads {
         let mut subjects: Vec<(usize, &ParsedSubject)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut prefetched = None;
+        // Every other subject is loaded: those that the scope finds as a query in each report
+        // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
+        if !call.found.is_empty() {
+            let mut found = std::collections::HashSet::new();
+            let mut read = std::collections::HashSet::new();
+            for (report, (_, keys)) in reports.iter().enumerate() {
+                for key in keys.keys() {
+                    if call.found(report, key) {
+                        found.insert(key);
+                    } else {
+                        read.insert(key);
+                    }
+                }
+                read.extend(call.prefetched(report));
+                read.extend(call.after(report));
+            }
+            found.retain(|key| !read.contains(key));
+            self.found_only = found;
+        }
         for (report, (read, keys)) in reports.iter().enumerate() {
             walk.enter(read.batch);
             if read.one_by_one {
@@ -8327,6 +8359,7 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(report, old)| Some((report, key(old)?)))
                 .collect(),
+            found_only: self.found_only.into_iter().filter_map(&key).collect(),
         }
     }
 
@@ -8430,14 +8463,29 @@ impl HitLoads {
     /// sequence (the reads of the taxonomy texts, which BLASTN and TBLASTX make before they ask
     /// `fetched`, would refuse it with the words of its lookup); nor a subject that only a batch's
     /// failed prefetch may have loaded, which no report reaches ([`HitLoads::reached`]): no row,
-    /// `Hit` or name of it is written, so none looks it up.
+    /// `Hit` or name of it is written, so none looks it up; nor a subject that the scope of every
+    /// report that reaches it finds as a query and that nothing else loads ([`HitLoads::found`]):
+    /// its rows are the found query's, whose Bioseq has no taxid, so none looks a taxid up
+    /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
+    /// 671-672). A report's own question is [`HitLoads::loaded_in`].
     pub fn loaded(&self, key: usize) -> bool {
         let loaded = match self.load(key) {
             HitLoad::Loaded | HitLoad::Refused(_) => true,
             HitLoad::Shown(_) => self.writes_shown_records(key),
             HitLoad::Throws | HitLoad::Unread => false,
         };
-        loaded && !self.prefetched_only.contains(&key)
+        loaded && !self.prefetched_only.contains(&key) && !self.found_only.contains(&key)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:605-606
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:671-672
+    /// Whether the reports `reports` (of those given: one report, or the reports of one batch,
+    /// whose scope gives one answer) load the subject `key` for their rows ([`HitLoads::loaded`])
+    /// and their batch's scope does not find it as a query ([`HitLoads::found_in`]): a row of a
+    /// found subject is the found query's, which looks nothing up, though a report of another
+    /// batch loads the subject.
+    pub fn loaded_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        self.loaded(key) && !self.found_in(reports, key)
     }
 
     /// Whether NCBI's run reaches the report `report` of those given (counted from 0): false for
@@ -8472,8 +8520,8 @@ impl HitLoads {
     /// Whether the scope of the batch of report `report` (of those given) finds the subject `key`
     /// as a query ([`CallReads::found`]): its answer is `HitLoad::Loaded`, but NCBI's data loader
     /// is not asked for it, so its lookup and load write no text (no warning of a UTF8String
-    /// header, no taxonomy text of a blob: `common::database::subject_read_texts`). Its rows still
-    /// look the found query's taxid up.
+    /// header, no taxonomy text of a blob: `common::database::subject_read_texts`), and its rows,
+    /// the found query's, look no taxid up ([`HitLoads::loaded_in`]).
     pub fn found(&self, report: usize, key: usize) -> bool {
         !self.found.is_empty() && self.found.contains(&(report, key))
     }

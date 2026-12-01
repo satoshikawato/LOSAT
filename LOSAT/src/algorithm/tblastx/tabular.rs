@@ -214,9 +214,10 @@ pub(super) fn write_tblastx_tabular(
     };
     // The rows' record of the GenBank, EMBL and DDBJ families (item 6g; the organism report
     // prints no Seq-id of a handle).
-    let family = (spec.kind != crate::report::tabular::TabularKind::TaxReport)
-        .then(|| family_plan(tab, &records_parsed))
-        .flatten();
+    let family = (spec.kind != crate::report::tabular::TabularKind::TaxReport
+        && spec.prints_handle_ids())
+    .then(|| family_plan(tab, &records_parsed))
+    .flatten();
     let subjects = match &run.database {
         None => TabularSubjects::Records {
             ids: tab.subject_ids,

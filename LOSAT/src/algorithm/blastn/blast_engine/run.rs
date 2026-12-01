@@ -10398,7 +10398,9 @@ fn write_reports_untimed(
     let mut call_family = crate::seqid::family::FamilyState::default();
     let family = output_formats
         .iter()
-        .any(|format| matches!(format, BlastnOutputFormat::CustomTabular(_)))
+        .any(|format| {
+            matches!(format, BlastnOutputFormat::CustomTabular(spec) if spec.prints_handle_ids())
+        })
         .then(|| {
             blastn_family_plan(
                 written.family.take().unwrap_or(&mut call_family),

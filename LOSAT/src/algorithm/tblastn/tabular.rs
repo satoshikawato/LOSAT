@@ -205,11 +205,12 @@ fn family_plan(
             .iter()
             .enumerate()
             .map(|(at, &start)| {
-                start..tab
-                    .batch_starts
-                    .get(at + 1)
-                    .copied()
-                    .unwrap_or(hitlists.len())
+                start
+                    ..tab
+                        .batch_starts
+                        .get(at + 1)
+                        .copied()
+                        .unwrap_or(hitlists.len())
             })
             .collect()
     };
@@ -222,11 +223,8 @@ fn family_plan(
     let mut state = crate::seqid::family::FamilyState::default();
     match tab.shown {
         ShownSubjects::Fasta { parsed, .. } => {
-            let records: Vec<&crate::report::db_subject::ParsedSubject> = parsed
-                .iter()
-                .flatten()
-                .map(|subject| &**subject)
-                .collect();
+            let records: Vec<&crate::report::db_subject::ParsedSubject> =
+                parsed.iter().flatten().map(|subject| &**subject).collect();
             state.plan_records(&query_ids, &records, &spans)
         }
         ShownSubjects::Database {
@@ -284,7 +282,7 @@ pub(super) fn write_tblastn_tabular(
     };
     // The rows' record of the GenBank, EMBL and DDBJ families (item 6g; the organism report
     // prints no Seq-id of a handle).
-    let family = (spec.kind != TabularKind::TaxReport)
+    let family = (spec.kind != TabularKind::TaxReport && spec.prints_handle_ids())
         .then(|| family_plan(tab, hitlists))
         .flatten();
     let subjects = match tab.shown {

@@ -478,8 +478,12 @@ pub(super) fn write_blastx_tabular(
         return write_blastx_tax_report(writer, stderr, options, queries, subjects, shown, batches);
     }
     // The rows' record of the GenBank, EMBL and DDBJ families (item 6g): the run's record, filled
-    // with this call's batch (the organism report prints no Seq-id of a handle).
-    let family = family_plan(family, options, queries, shown, batches);
+    // with this call's batch (the organism report prints no Seq-id of a handle; a report of
+    // other fields reads no record and builds none).
+    let family = spec
+        .prints_handle_ids()
+        .then(|| family_plan(family, options, queries, shown, batches))
+        .flatten();
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
     // The search's matrix (`-matrix`, item SC6 of line NP). RPSTBLASTN's options carry no matrix

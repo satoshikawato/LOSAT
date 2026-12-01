@@ -12245,7 +12245,7 @@ fn report_call(
     // with a field list read (`report_write::family_plan`).
     let family = format_plans
         .iter()
-        .any(|outfmt| matches!(outfmt, BlastpReport::CustomTabular(_)))
+        .any(|outfmt| matches!(outfmt, BlastpReport::CustomTabular(spec) if spec.prints_handle_ids()))
         .then(|| {
             let gapped = !args.ungapped;
             let seq_aligns = |span: std::ops::Range<usize>| -> usize {

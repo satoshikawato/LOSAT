@@ -574,6 +574,18 @@ impl TabularSpec {
         self.fields.iter().any(|field| set & field.bit() != 0)
     }
 
+    /// Whether a row prints the Seq-id of a handle (`qseqid`, `sseqid`, `sallseqid`): the only
+    /// fields that read the run's record of GenBank, EMBL and DDBJ families (`seqid::family`,
+    /// item 6g), so a report of other fields builds no record.
+    #[inline]
+    pub(crate) fn prints_handle_ids(&self) -> bool {
+        self.has_any(&[
+            TabularField::QuerySeqId,
+            TabularField::SubjectSeqId,
+            TabularField::SubjectAllSeqIds,
+        ])
+    }
+
     /// Whether NCBI's formatter reads the query's Bioseq for a row, and with it the HSP's query
     /// coverage (`x_SetQueryCovSeqalign`, which reads the Seq-align's query range where the
     /// Seq-align has no `hsp_percent_coverage`): one of the query's id fields or `qcovhsp`.

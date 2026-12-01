@@ -94,6 +94,7 @@ class CheckTests(unittest.TestCase):
             code, text = tree.run()
         self.assertEqual(code, 0, text)
         self.assertIn("the 7 .rs files that only tests read are left out", text)
+        self.assertIn("the 1 test targets reach the other 1 .rs files left out", text)
 
     def test_a_file_the_build_reads_that_a_pattern_catches_fails(self) -> None:
         files = {"src/lib.rs": "mod tests_util;\n", "src/tests_util.rs": ""}
@@ -183,6 +184,51 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("LOSAT/src/orphan.rs\tpackaged, but no `mod`", text)
 
+    def test_a_test_file_nothing_declares_fails(self) -> None:
+        # D50 (2026-12-01): a merge kept `mod tests;` and dropped the `#[path] mod` of a second test file.
+        files = {"src/lib.rs": "mod input;\n",
+                 "src/input.rs": "#[cfg(test)]\n#[path = \"input_tests.rs\"]\nmod tests;\n",
+                 "src/input_tests.rs": "", "src/reader_end_tests.rs": "#[test]\nfn t() {}\n"}
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/src/reader_end_tests.rs\tno `mod` or `include!` that the check reads reaches it",
+                      text)
+        files["src/input.rs"] += "#[cfg(test)]\n#[path = \"reader_end_tests.rs\"]\nmod reader_end_tests;\n"
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+
+    def test_the_test_targets_reach_their_modules(self) -> None:
+        manifest = cargo_toml(PATTERNS + ["benches/"]).replace("edition", "autotests = false\nedition") + (
+            '[[test]]\nname = "suite"\npath = "tests/suites/suite.rs"\n'
+            '[[test]]\nname = "named"\n')
+        files = {"Cargo.toml": manifest, "src/lib.rs": "",
+                 "tests/suites/suite.rs": "#[path = \"../refusals.rs\"]\nmod refusals;\nmod common;\n",
+                 "tests/refusals.rs": "", "tests/suites/common.rs": "", "tests/named/main.rs": "",
+                 "benches/speed/main.rs": "mod data;\n", "benches/speed/data.rs": ""}
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("the 3 test targets reach the other 6 .rs files left out", text)
+
+    def test_a_test_file_no_target_reaches_fails(self) -> None:
+        # `autotests = false`: a `tests/*.rs` runs only as a `[[test]]` path or a module of one (PS13a,
+        # 2026-11-24: `deltablast_refusals.rs` had not run since it was written).
+        manifest = cargo_toml(PATTERNS).replace("edition", "autotests = false\nedition") + (
+            '[[test]]\nname = "suite"\npath = "tests/suites/suite.rs"\n')
+        files = {"Cargo.toml": manifest, "src/lib.rs": "",
+                 "tests/suites/suite.rs": "// #[path = \"../refusals.rs\"]\n", "tests/refusals.rs": ""}
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/tests/refusals.rs\tno `mod`", text)
+        # `autotests` holds: tests/refusals.rs is a target of its own
+        files["Cargo.toml"] = cargo_toml(PATTERNS) + '[[test]]\nname = "suite"\npath = "tests/suites/suite.rs"\n'
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+
     def test_a_declaration_without_a_file_fails(self) -> None:
         with CrateTree({"src/lib.rs": "mod missing;\n"}) as tree:
             code, text = tree.run()
@@ -242,26 +288,6 @@ class ExcludeTests(unittest.TestCase):
         self.assertTrue(self.excluded(["data[0-9].bin"], "data7.bin"))
         self.assertFalse(self.excluded(["data[!0-9].bin"], "data7.bin"))
 
-
-
-class IntegrationTestFilesRun(unittest.TestCase):
-    """Every `LOSAT/tests/*.rs` is compiled: Cargo.toml sets `autotests = false`, so a file runs only as a
-    `[[test]]` target's path or as a module that a suite of `tests/suites/` includes by `#[path = "../NAME"]`.
-    A file that neither names is never built and its tests never run (PS13a fix round 1, 2026-11-24:
-    `deltablast_refusals.rs` had not run since it was written)."""
-
-    def test_every_integration_test_file_is_a_target_or_a_suite_module(self) -> None:
-        import re
-        import tomllib
-
-        crate = Path(__file__).resolve().parent.parent
-        manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
-        targets = {Path(target["path"]).as_posix() for target in manifest.get("test", [])}
-        suites = "".join(path.read_text(encoding="utf-8") for path in (crate / "tests" / "suites").glob("*.rs"))
-        included = set(re.findall(r'#\[path = "\.\./([^"]+)"\]', suites))
-        orphans = [path.name for path in sorted((crate / "tests").glob("*.rs"))
-                   if f"tests/{path.name}" not in targets and path.name not in included]
-        self.assertEqual(orphans, [], "tests/*.rs files that no [[test]] target or suite includes")
 
 
 if __name__ == "__main__":

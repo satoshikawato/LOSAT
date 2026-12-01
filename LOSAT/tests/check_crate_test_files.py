@@ -21,7 +21,14 @@ is a test file. It fails, naming the file and the `exclude` pattern to change,
 - when a `.rs` file that only tests reach is packaged: name it as above, or add its path to
   `exclude`;
 - when a packaged `.rs` file is reached by nothing that the check reads: delete a dead file, or
-  teach the check the form that declares it.
+  teach the check the form that declares it;
+- when a `.rs` file that `exclude` leaves out is reached by nothing, neither from the crate roots nor
+  from the test targets (the `[[test]]` and `[[bench]]` paths, and `tests/*.rs`, `tests/*/main.rs`,
+  `benches/*.rs`, `benches/*/main.rs` unless `autotests` / `autobenches` is false): rustc never
+  compiles it, so its tests never run. A test file left out of the package was not checked before
+  2026-12-01: `src/api/reader_end_tests.rs` (line WQA's D10) lost its `#[path] mod` in a merge of dev
+  on 2026-11-21 and its tests did not run for ten days (D50); `tests/deltablast_refusals.rs` had not
+  run since it was written (PS13a, 2026-11-24). Declare the file again, or delete it.
 
 The packaged files are computed as Cargo lists them, without cargo: `git ls-files` of LOSAT/
 (tracked files, and untracked ones that .gitignore does not ignore), less a nested package and
@@ -392,6 +399,21 @@ def crate_roots(manifest: dict, files: set[str]) -> list[str]:
     return sorted({posixpath.normpath(r) for r in roots if posixpath.normpath(r) in files})
 
 
+def test_roots(manifest: dict, files: set[str]) -> list[str]:
+    """The crate roots of the integration tests and benchmarks (Cargo's "Target auto-discovery")."""
+    package = manifest.get("package", {})
+    roots = []
+    for kind, directory in (("test", "tests"), ("bench", "benches")):
+        for target in manifest.get(kind, []):
+            if "path" in target:
+                roots.append(target["path"])
+            elif "name" in target:
+                roots += [f"{directory}/{target['name']}.rs", f"{directory}/{target['name']}/main.rs"]
+        if package.get(f"auto{directory}", True):
+            roots += [f for f in files if re.fullmatch(rf"{directory}/(?:[^/]+\.rs|[^/]+/main\.rs)", f)]
+    return sorted({posixpath.normpath(r) for r in roots if posixpath.normpath(r) in files})
+
+
 def module_candidates(path: str, mod_rs: bool, edge: Edge) -> list[str]:
     """Where rustc looks for the file of `mod name;` declared in `path` (the Rust reference, "Modules")."""
     directory = posixpath.dirname(path)
@@ -467,8 +489,10 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
     if not roots:
         raise ValueError("LOSAT/Cargo.toml: no crate root found")
     reach, unresolved, unread = walk(crate, set(files), roots)
+    targets = test_roots(manifest, set(files))
+    test_reach, test_unresolved, _ = walk(crate, set(files), targets)
     findings = [f"LOSAT/{u}: the check finds no such file; fix the declaration or teach the check its form"
-                for u in sorted(set(unresolved))]
+                for u in sorted(set(unresolved) | set(test_unresolved))]
     for path, r in sorted(reach.items()):
         if not r.build or path in in_package:
             continue
@@ -488,13 +512,21 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
                             f"reaches it: delete a dead file, or teach the check the form that declares it")
         elif not r.build:
             findings.append(f"LOSAT/{path}\tonly tests read it ({r.via}) but it is packaged: {FIX_TEST}")
+    for path in excluded:
+        if path.endswith(".rs") and path not in reach and path not in test_reach:
+            findings.append(f"LOSAT/{path}\tno `mod` or `include!` that the check reads reaches it from a crate "
+                            f"root or a test target: rustc never compiles it and its tests never run; declare "
+                            f"it again (`#[cfg(test)] #[path = \"..\"] mod ..;`), delete it, or teach the check "
+                            f"the form that declares it")
     test_files = sorted(p for p, r in reach.items() if not r.build and p.endswith(".rs") and p in excluded)
     by_pattern = Counter(excluded[p].text for p in test_files)
     summary = (f"crate test-file check: {len(packaged)} files packaged; the build reads "
                f"{sum(1 for r in reach.values() if r.build)}, all packaged; the {len(test_files)} .rs files "
                f"that only tests read are left out ("
                + ", ".join(f"{pattern} {count}" for pattern, count in by_pattern.most_common())
-               + f"); includes of a computed path, not followed: {unread}")
+               + f"); the {len(targets)} test targets reach the other "
+               f"{sum(1 for p in excluded if p.endswith('.rs') and p in test_reach and p not in reach)} .rs files "
+               f"left out; includes of a computed path, not followed: {unread}")
     return findings, summary, packaged
 
 

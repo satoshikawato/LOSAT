@@ -580,8 +580,8 @@ impl Volume {
             self.index.sequence_start(first)?,
             self.index.sequence_start(end)?,
         );
-        // Ascending when the arrays are held (checked at open); read from the file, the two
-        // entries can disagree only if the file changed after the open.
+        // The open does not check that the offsets ascend: a pair that does not is refused here,
+        // where the block is read (`checked_sub`), as the offsets are read from the file.
         let bytes = stop.checked_sub(start).ok_or_else(|| {
             self.index
                 .sequence_changed(first, (end - first) as usize + 1)
@@ -1305,7 +1305,8 @@ impl Volume {
         self.check_range(first, end)?;
         let offsets = self.index.sequence_offsets(first, end)?;
         // The residues end before the sentinel byte at the start of the next sequence's offset;
-        // read from the file, the entries can break that only if the file changed after the open.
+        // the open does not check the order of the offsets, so a pair that breaks it (or leaves
+        // no room for the sentinel) is refused here, where the lengths are read.
         offsets
             .windows(2)
             .map(|pair| {

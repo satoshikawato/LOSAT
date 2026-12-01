@@ -1888,21 +1888,22 @@ Rebuilding less:
   offsets for BLASTP's diagonal offset of the next block. Without it the whole index file is read into a buffer when the
   volume is opened and the arrays are held until the end of the run: 4 bytes per sequence for the header offsets and 4
   for the sequence offsets (and 4 for the ambiguity offsets of a nucleotide volume), 296 MiB for UniRef50 (38.8 M
-  sequences, five volumes) with a 133 MB buffer of the largest volume while it is checked. The arrays are checked as
-  before when the volume is opened (ascending offsets, the protein sentinel bytes, the nucleotide ambiguity offsets
-  inside their sequence's data, the arrays inside the file), in one pass that reads 1 MiB at a time, with the same
-  errors in the same order. Since line RG item T8k (2026-12-01) neither form checks at the open that the arrays lie
-  inside the file, as NCBI's constructor reads none of them: an entry past NCBI's mapping of the file is refused where
-  it is read (`IndexFile::entries_at`), alike in both forms. The checks of every title that the block search of
-  `LOSAT_X_BPQBLOCK` runs before it
-  starts (and, until 2026-11-03, the report streaming of `LOSAT_X_RPTSTREAM` of blastn) read the headers in ranges of
-  1,024 sequences (one read of the index file and one read of the header file per MiB, `SeqDb::visit_deflines`) instead
-  of two reads per sequence (blastn's check also read the ambiguity data of every sequence in such ranges until
-  2026-11-03, when the check and its readers `SeqDb::check_ambiguity` and `visit_ambiguity` were removed). Every value read is the one of the held arrays, so blocks, reports and
-  errors do not change; a read of the index file that fails after the volume was opened is a LOSAT error of the read of
-  the block (or title) that needs it. After the open, every range of the arrays read again must keep the order the open
+  sequences, five volumes) with a 133 MB buffer of the largest volume while it was checked. The open checked the arrays
+  in both forms (ascending offsets, the protein sentinel bytes, the nucleotide ambiguity offsets inside their sequence's
+  data), this one in one pass that read 1 MiB at a time, with the same errors in the same order, until line D2b
+  (2026-11-26) dropped those checks from the open, as NCBI's constructor makes none of them (an offset out of order is
+  handled where it is read); since line RG item T8k (2026-12-01) neither form checks at the open that the arrays lie
+  inside the file either, as NCBI's constructor reads none of them: an entry past NCBI's mapping of the file is refused
+  where it is read (`IndexFile::entries_at`), alike in both forms. The checks of every title that the block search of
+  `LOSAT_X_BPQBLOCK` runs before it starts (and, until 2026-11-03, the report streaming of `LOSAT_X_RPTSTREAM` of
+  blastn) read the headers in ranges of 1,024 sequences (one read of the index file and one read of the header file per
+  MiB, `SeqDb::visit_deflines`) instead of two reads per sequence (blastn's check also read the ambiguity data of every
+  sequence in such ranges until 2026-11-03, when the check and its readers `SeqDb::check_ambiguity` and
+  `visit_ambiguity` were removed). Every value read is the one of the held arrays, so blocks, reports and errors do not
+  change; a read of the index file that fails after the volume was opened is a LOSAT error of the read of the block (or
+  title) that needs it. Until D2b, every range of the arrays read again after the open had to keep the order the open
   checked (the header and sequence offsets ascending, each ambiguity offset inside its sequence's data): an index file
-  changed in place during a run is a database format error ("... differ from those checked at open (the file changed)")
+  changed in place during a run was a database format error ("... differ from those checked at open (the file changed)")
   instead of a subtraction that underflows. Like NCBI (which keeps the index file mapped, `seqdbfile.hpp` `m_Lease`), a
   volume now holds three open files (index, header, sequence) instead of two. Evidence 2026-10-19 (perf/db-index-pread,
   ws node 0, untimed memory with `RssAnon` sampled every 0.2 s; `blastp -db` UniRef50 outfmt 6, every output equal to

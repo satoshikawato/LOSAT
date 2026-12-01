@@ -428,11 +428,11 @@ impl IndexFile {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:175-235
     // NCBI computes where the three arrays start (four bytes for each sequence and four more in
-    // each) and reads none of them: an entry is read where an OID needs it
-    // (`IndexFile::entries_at`). NCBI BLAST+ 2.17.0 with the arrays past the page of a file of
-    // one page: 0 sequences, every program completes; 2 sequences, `blastdbcmd -info` and
-    // `-list` and `blastdb_aliastool` complete and the readers of a sequence fault or not from
-    // run to run (line RG item T8k).
+    // each, in `Uint4`, which wraps for a count of 2^30 - 1 or more) and reads none of them: an
+    // entry is read where an OID needs it (`IndexFile::entries_at`). NCBI BLAST+ 2.17.0 with the
+    // arrays past the page of a file of one page: 0 sequences, every program completes; 2
+    // sequences, `blastdbcmd -info` and `-list` and `blastdb_aliastool` complete and the readers
+    // of a sequence fault or not from run to run (line RG item T8k).
     /// The values before the arrays and where the arrays start, which are not read here.
     fn parse_fixed<S: Source + ?Sized>(
         source: &S,

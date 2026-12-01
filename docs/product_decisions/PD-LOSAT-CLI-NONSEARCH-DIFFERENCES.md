@@ -112,9 +112,11 @@
   verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
   line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
   item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38);
-  1.43 2026-12-01 (exception 2: with `-outfmt 11`, NCBI also puts the `-subject` thread warning in
-  the archive's `messages`, and LOSAT does not; the Owner's answer of 2026-12-01 21:54 JST,
-  verbatim 「Q-PS-SUBTHR-ARCH=A」; line PS; numbered after line RG-F3 item TAG-A's 1.42)
+  1.43 2026-12-01 (exception 2: with `-outfmt 11`, NCBI also puts the `-subject` thread warning and
+  the reduced-threads warning in the archive's `messages`, and LOSAT does not; the Owner's answers of
+  2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, and 2026-12-01 23:11 JST, verbatim
+  「すべて推奨通り」 (question `Q-PS-REDUCED-ARCH`, option A, for the second warning); line PS;
+  numbered after line RG-F3 item TAG-A's 1.42)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -158,8 +160,10 @@ BLAST+.
    `'num_threads' is currently ignored when 'subject' is specified.`, and above the CPU
    count `Number of threads was reduced to N to match the number of available CPUs`
    (`blast_args.cpp:3203-3236`). LOSAT prints neither warning. Since version 1.43: with
-   `-outfmt 11`, NCBI also puts the first warning in the archive's `messages`, and LOSAT does
-   not (the Owner, 2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」). Every other byte of
+   `-outfmt 11`, NCBI also puts each of the two warnings in the archive's `messages`, and LOSAT
+   does not (the Owner, 2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, for the first, and
+   2026-12-01 23:11 JST, verbatim 「すべて推奨通り」 to question `Q-PS-REDUCED-ARCH`, for the
+   second). Every other byte of
    stdout and stderr must equal NCBI's (BLASTN's progress bar on a terminal: exception 11).
    Since version 1.27: with more than 64 threads, LOSAT can use more memory than NCBI in the
    searches where NCBI's memory does not grow with `-num_threads`, such as those with

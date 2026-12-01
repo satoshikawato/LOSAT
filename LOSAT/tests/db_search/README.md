@@ -3233,3 +3233,38 @@ subjects (`f_r4nrel`, `f_r3rel`, `f_r2rev` protein; `f_n_r2rev`, `f_tn_r4nrel`, 
   `f_s_<program>_e2pdb.fa`: `pdb|1ABC|A` beside `pdb|1ABC|`, rc 0), `n2spver.sub.f6` (`sp|P01001|` beside
   `sp|P01001.1|`, rc 0) and `c8embver.sub.f6` (`emb|AB000005|` beside `gb|AB000005.1|`, rc 255); files of review
   2's `fxtr` (`e2pdb`) and fix round 3's probe `fxn3` (the letters of review 2's `fxtr` C0rev under new ids).
+
+## `x7db1/`: a `-subject` record meets the queries by its best-ranked id (line RG-X item X7-db1)
+
+Rows `db.x7.db1.*` (the `x7` files of blastp 19, blastn 2, blastx 2, tblastn 4, tblastx 2, psiblast 1: 19 `ncbi` rows
+frozen from NCBI BLAST+ 2.17.0, 11 `losat-rejection` rows). The folder holds 28 KB of inputs, all run as `-query` (or
+`-in_pssm`, `pssm-gz:`) and `-subject` with `-parse_deflines`: `q_<program>_<case>.fa` and `s_<program>_<case>.fa` (one
+query and one subject, two of each in `m1multirun` and `m2multifound`), `pssm_s1gisub.asn.gz` and
+`pssm_s2pssmmulti.asn.gz` (PSSMs of the query `embl AB000005.1`, the second with `gi 5` beside it; `gzip -9 -n`), and
+`q_b1.fa`, `q_b2.fa`, `s_b.fa` (two queries, one subject). NCBI looks a `-subject` record up only by its best-ranked id
+(`FindBestChoice` with `CSeq_id::BestRank`, `blast_fasta_input.cpp:463`: a `gi` ranks before a text id, `gb`, `emb` or
+`dbj` before `ref`, of two ids of one rank the first), and among the queries first, every id of which its scope holds.
+
+- `g1gibest` (D-B1 of review 4 of X7-1w, in the five programs): `gi|123|gb|AB000017|` beside the query
+  `gb|AB000017.1|`. Outfmt 6 (`ncbi`): the subject's own record. Outfmt 0 (`losat-rejection`): its description line
+  looks the title up again by its display id `gb|AB000017|`, which finds the query, and NCBI shows the query's title
+  there; LOSAT writes NCBI's prolog (`ncbi-first: N bytes` of NCBI's own run) and refuses.
+- `ncbi` rows of the subject's own record: `f2refbehind` (D-B1's F2foundrev, outfmt 0 and 6:
+  `gb|AB000003.1|ref|NP_000001.1|` beside the query `ref|NP_000001.1|`), `g2gibestrev`, `g3giexact` (the `gi` after the
+  text id, or with the query's version), `f3refbefore` (`ref|NP_000001.1|gb|AB000003.1|`, outfmt 6), `f4tiefirst`
+  (`gb|AB000003.1|emb|AB000004.1|` beside the query `emb|AB000004.1|`, outfmt 0), `f6refweak`
+  (`gb|AB000003.1|ref|NP_000001|`, outfmt 0), `p1spgi`, `p2pdbgi`, `p3trgi` (`gi|5|` before an `sp`, `pdb` or `tr` id of
+  the query), `m1multirun` (two subjects), `s1gisub` (TBLASTN and PSIBLAST, `gi|9|gb|AB000005.1|` beside the PSSM
+  query).
+- `losat-rejection` rows of outfmt 6, where the subject's best-ranked id finds a query and NCBI shows the query in its
+  place: `f5tiefound` (`emb|AB000004.1|gb|AB000003.1|`, the first of one rank), `q1qmulti` and `q2qmultiweak` (the
+  query `gi|7|gb|AB000017.1|`, the subject `gb|AB000017.1|` or `gb|AB000017|`), `m2multifound` (the second subject
+  `ref|NP_000002|` beside the query `ref|NP_000002.1|`), `s2pssmmulti` (TBLASTN: `gb|AB000005.1|` beside the PSSM
+  query, whose every id is in the scope; NCBI stops with rc 255).
+- `b2later` and `b1first` (BLASTP, `BATCH_SIZE=100`: one query per batch, subject `s_b.fa` = `gi|123|gb|AB000017|`):
+  NCBI's scope resolves the display id once, at the first batch whose report shows the description line. The query
+  `gb|AB000017.1|` in the second batch (`q_b2.fa`) leaves the subject's own title in both batches (`ncbi`); in the
+  first batch (`q_b1.fa`) it shows the query's title in both, and LOSAT refuses there (`losat-rejection`, the prolog).
+- How they were made: the probe of X7-db1 (`remaining-gaps-20261112/X/x2/x7db1/probe`, `scripts/mkfx.py`; NCBI outputs
+  `c_ncbi`, `c_ncbi_batch`) and `x2/x7db1/rows/add_rows.py`, which copies the files under lower-case names and adds
+  the rows; `freeze` on ws.

@@ -35,6 +35,7 @@ Two queries or two subjects with one id (`-parse_deflines`):
 - The refusal comes also where the second query's ids meet two earlier queries or only some of an earlier query's ids, and in `blastn` where the second query is longer than the first.
 - With `-export_search_strategy`, LOSAT writes no search strategy for the refused batch. With one query batch, the file stays empty.
 - A query and a subject with one id are refused unless they are one record: the same definition line and the same letters.
+- The subject's id there is its best-ranked id, by which NCBI looks the subject up; its other ids do not meet the queries. So `gi|123|gb|AB000017|` beside the query `gb|AB000017.1|` is searched as its own record (its `gi` ranks first), as in NCBI. With `-outfmt 0` to `4` it is refused all the same, because its description line's id `gb|AB000017|` finds the query and NCBI shows the query's title there. This holds where the query is in the first query batch whose report shows that line, or in an earlier one: a query read in a later batch leaves the subject's own title.
 - `blastx` and `tblastn` refuse even one record that is both query and subject.
 - With `-outfmt 0`, `blastn`, `blastp` and `tblastx` refuse such a record when it has masks.
 - With `-outfmt 1` to `4`, `tblastx` writes NCBI's report (apart from the version line, which names LOSAT), whose sections show the record's alignments with itself on the query's rows.

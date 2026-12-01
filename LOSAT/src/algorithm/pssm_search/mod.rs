@@ -228,8 +228,8 @@ impl PssmQueryStop {
 /// query of a PSSM search joins in the records' entries, as the command line's query joins the
 /// scope it read its subjects in (`PsiSearch::query_record_in`); `None` without
 /// `-parse_deflines`. The subjects' marks are not kept: the PSSM's query has none, so a subject
-/// with one of its ids is refused whatever its mark (`IdScope::add_record`), as on the command
-/// line.
+/// whose best-ranked id is one of its ids (or matches one weakly) is refused whatever its mark
+/// (`IdScope::add_record`), as on the command line.
 pub(crate) fn scope_of_subjects(
     parse_deflines: bool,
     subjects: &[FastaRecord],

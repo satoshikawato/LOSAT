@@ -5586,8 +5586,8 @@ pub fn run_local(
 ///
 /// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`); with
 /// `-parse_deflines` its ids join `scope`, the scope of the `-subject` records (`IdScope::
-/// add_record`: NCBI shows a subject with one of them as the query, which LOSAT refuses as for a
-/// FASTA query). Its messages are those of NCBI's object manager about the query's annotations
+/// add_record`: NCBI shows a subject whose best-ranked id is one of them, or matches one weakly,
+/// as the query, which LOSAT refuses as for a FASTA query). Its messages are those of NCBI's object manager about the query's annotations
 /// (`PsiSearch::annot`), written after the prolog as a FASTA query's batch writes its reader's.
 /// The library's observer receives it (`FormatObserver::pssm_query`). One search, no query
 /// batches.
@@ -5642,10 +5642,11 @@ fn search_pssm_query(
     // With `-parse_deflines` the reports believe the PSSM query's local Seq-id as they believe
     // a FASTA query's (NCBI BLAST+ 2.17.0: `Query= Query_1 <title>`, `qseqid` `Query_1`); its
     // other ids they show without it (`PsiSearch::query_record`). The ids the reports show
-    // join the search's scope as a FASTA query's do: NCBI shows a subject or a database
-    // sequence with one of them as the PSSM's query (its title and letters), refused as for a
-    // FASTA query (`IdScope::add_record` of the `-subject` records that `-parse_deflines`
-    // reads; the database's, `query_batch::QueryScopes`).
+    // join the search's scope as a FASTA query's do: NCBI shows a subject whose best-ranked id
+    // is one of them (or matches one weakly), or a database sequence with one of them, as the
+    // PSSM's query (its title and letters), refused as for a FASTA query (`IdScope::add_record`
+    // of the `-subject` records that `-parse_deflines` reads; the database's,
+    // `query_batch::QueryScopes`).
     let mut record = psi.query_record_in(resolved.parse_deflines, scope, program, searches)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537 (cited at
     // `PsiSearch::write_annot_posts`)

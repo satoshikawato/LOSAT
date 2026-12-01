@@ -181,9 +181,13 @@ export class DataService implements DataGateway {
   async indexSource(sourceId: string, reader: FastaReader): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
+    const T0 = performance.now(); // TEMP-WUX
     const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes));
+    const T1 = performance.now(); // TEMP-WUX
     checkRecordTable(records, file.size, stop?.offset);
     const hashes = await this.hashRecords(file, records);
+    const TEMPT = `scan ${Math.round(T1 - T0)} ms, hash ${Math.round(performance.now() - T1)} ms`; // TEMP-WUX
+    console.warn(`TEMP-WUX ${TEMPT}`); // TEMP-WUX
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -192,7 +196,7 @@ export class DataService implements DataGateway {
       excluded: Object.freeze([]),
       ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
-    return revision;
+    return { ...revision, tempTimings: TEMPT } as DatasetRevision; // TEMP-WUX
   }
 
   async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision> {
@@ -269,8 +273,11 @@ export class DataService implements DataGateway {
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
+    const C0 = performance.now(); // TEMP-WUX
     const { bytes } = await this.assembleRunInput(revisionIds);
-    return this.deps.checker.check(reader, bytes);
+    const C1 = performance.now(); // TEMP-WUX
+    const r = await this.deps.checker.check(reader, bytes);
+    return { ...r, tempTimings: `assemble ${Math.round(C1 - C0)} ms, check ${Math.round(performance.now() - C1)} ms, ${bytes.length} B` } as InputCheck; // TEMP-WUX
   }
 
   async dropSource(sourceId: string): Promise<void> {

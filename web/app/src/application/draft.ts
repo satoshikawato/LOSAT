@@ -2191,7 +2191,10 @@ export class SearchDraft {
         ref === undefined ? undefined : await this.deps.data.previewSource(id, HEAD_BYTES).catch(() => undefined);
       head = preview === undefined ? undefined : headText(preview);
       lead = preview === undefined ? undefined : inputLead(preview, preview.length >= ref!.size);
+      const TI = this.deps.now(); // TEMP-WUX
+      console.warn(`TEMP-WUX add+preview ${Math.round(TI - started)} ms`); // TEMP-WUX
       const base = await this.deps.data.indexSource(id, reader);
+      console.warn(`TEMP-WUX indexSource rpc ${Math.round(this.deps.now() - TI)} ms (${(base as unknown as { tempTimings?: string }).tempTimings})`); // TEMP-WUX
       if (!current()) return;
       if (this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       const added = ref;
@@ -2208,6 +2211,7 @@ export class SearchDraft {
         ...(head === undefined ? {} : { head }),
         ...(lead === undefined ? {} : { lead }),
       }));
+      console.warn(`TEMP-WUX ready total ${Math.round(this.deps.now() - started)} ms`); // TEMP-WUX
       this.noteRevision(id, base.revisionId);
       this.scheduleCheck(role, key, 0);
       this.recheckReaderErrors(role, key);
@@ -2305,7 +2309,8 @@ export class SearchDraft {
         // A check that could not run is tried again next time.
         verdict.catch(() => this.verdicts.delete(key));
       }
-      check = toSourceCheck(await verdict, source);
+      const TEMPV = await verdict; console.warn(`TEMP-WUX check rpc ${Math.round(this.deps.now() - started)} ms (${(TEMPV as unknown as { tempTimings?: string }).tempTimings})`); // TEMP-WUX
+      check = toSourceCheck(TEMPV, source);
       // A Combined input reads the sources before this one first: the run's error names its own
       // line, which the check of the sources together gives (review L2, 2026-11-20).
       const before = this.sourcesBefore(role, source);

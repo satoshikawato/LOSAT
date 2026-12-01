@@ -75,10 +75,10 @@ template literals (not their `${...}` parts) and regular expression literals are
 masker here; a `/` starts a regular expression after an operator, an opening bracket, `}`, `,`,
 `;` or a keyword such as `return`, and divides anywhere else.
 
-Known limits: the matching is textual, a `settle-helper` that is an object property
-(`settle: async () => {}`) or a class method (`async until() {}`) is not counted, so a name the code builds (in a macro), a `use` inside one
+Known limits: the matching is textual, so a name the code builds (in a macro), a `use` inside one
 item (read as the whole file's), `use std::io::ErrorKind::BrokenPipe;` then a bare `BrokenPipe`, or
-another type's `File::create` can be missed or counted. `.display()` and `.to_string_lossy()` are
+another type's `File::create` can be missed or counted. A `settle-helper` that is an object
+property (`settle: async () => {}`) or a class method (`async until() {}`) is not counted. `.display()` and `.to_string_lossy()` are
 counted on any type, LOSAT's own included. A file brought in by `include!` is read as the file it
 is (code unless named `*_tests.rs` or `tests.rs`). The TypeScript masker does not know JSX, and a
 `/` right after a closing parenthesis is read as division, so a regular expression that starts

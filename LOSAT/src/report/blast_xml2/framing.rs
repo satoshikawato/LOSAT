@@ -348,8 +348,8 @@ impl Xml2Carries {
     /// Appends to `out` the start of the document of kind `kind` of the format at `format`
     /// (`Xml2Document::start`) unless a call wrote it, and hands the started document on: the
     /// calls after it write no start of their own. psiblast's round driver starts the documents
-    /// before what it writes into the report's stream ahead of the run's first call (a PSSM
-    /// query's search strategy request, `blastp::blast_engine::psi_round`).
+    /// before its query loop, ahead of everything that a query's rounds write
+    /// (`blastp::blast_engine::psi_round`).
     pub fn start(&self, format: usize, kind: Xml2Kind, out: &mut Vec<u8>) {
         let mut document = Xml2Document::with_files(kind, false, NoSideFiles);
         document.resume(self.take(format));

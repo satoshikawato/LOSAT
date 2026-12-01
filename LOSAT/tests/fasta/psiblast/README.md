@@ -137,6 +137,9 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
 - `ps8b_w1.faa` and `ps8b_w2.faa` (line PS, PS8b fix round 2): the first lines of `tk.faa` with a hyphen on line 3 (`w1`), and
   two records, a hyphen on line 3 and a digit on line 7 (`w2`), so that the FASTA reader warns once for each query: the rows
   `db.phi.b.w1.{5,0,it2.5}` and `db.phi.b.w2.{5,6}` pin the warnings' number and order in BLAST XML (outfmt 5) of one PHI round.
+- `ps8b_b1.faa` (line PS, PS8b fix round 4): `tk.faa` with a digit inserted on line 3 (the FASTA reader's warning of an
+  invalid residue), the query of rows `db.phi.b.x2.b1.it2.{15,16}` and `db.phi.b.x2.ws5.it2.15`: PHI-BLAST with rounds writes
+  the start of the JSON and XML2 documents before the warning, as NCBI does.
 - `tests/fixtures/phi/cpp.pat` (`C-P-P-G-G-G-E-P`) and `wlnaw.pat` (`W-L-N-A-W-S-K`) (line PS, PS8b fix round 3e): one place each
   in `tests/db_search/ids/pdup_q.faa` and `tests/db_search/pdbchain/q_dualx.faa`, the PHI queries of rows `db.phi.b.pdb.*`
   against `tests/db_search/pdbchain/pdbdual` and `pdbdualx`, whose subject's load throws (a duplicated pdb Seq-id).

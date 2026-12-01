@@ -4030,7 +4030,10 @@ impl TseFeatureIndex {
         }
         // The parent has no gene that does not hold it (`t7_mm_n`): the CDS has none then,
         // whatever gene holds the CDS.
-        if own.is_some_and(|o| self.test_for_overlap_subset(&o.loc, &m.loc, false).is_none()) {
+        if own.is_some_and(|o| {
+            self.test_for_overlap_subset(&o.loc, &m.loc, false)
+                .is_none()
+        }) {
             return Ok(None);
         }
         Ok(own)

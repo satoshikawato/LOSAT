@@ -89,6 +89,9 @@ PATH_ATTR_RE = re.compile(r'\s*path\s*=\s*"([^"]*)"\s*')
 CFG_ATTR_RE = re.compile(r"cfg\((.*)\)")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MOD_RE = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
+# The word `mod` in the raw text: a file without it declares no module (masking only blanks text, so
+# every MOD_RE match in the masked text is one of these). A leading `\b` would be 30 times slower.
+MOD_WORD_RE = re.compile(r"mod(?![A-Za-z0-9_])(?<![A-Za-z0-9_]mod)")
 VISIBILITY_BEFORE_RE = re.compile(r"\bpub\s*(?:\([^()]*\))?\s*$")
 CFG_ATTR_PATH_RE = re.compile(r"cfg_attr\(.*\bpath=")
 
@@ -607,13 +610,17 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
 
 
 def walk_modules(
-    src_root: Path, only_under: tuple[str, ...] | None = None
+    src_root: Path,
+    only_under: tuple[str, ...] | None = None,
+    roots: Sequence[str] = ("lib.rs",),
 ) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
-    """Walk the module tree from lib.rs: every file reached (with its module path and whether it
-    is test code), the files read, and every `.rs` file under `src_root`. With `only_under`, only
-    the modules whose path starts with it are followed. A file reached twice keeps its first
-    module path; it is test code only if every way to it is. A `mod x;` that cannot be followed
-    raises ValueError."""
+    """Walk the module trees from the crate roots `roots` (files under `src_root`): every file
+    reached (with its module path and whether it is test code), the files parsed on the way, and
+    every `.rs` file under `src_root`. Only a file whose text has the word `mod` can declare a
+    child, so only those are parsed; `parsed` parses any other file when it is needed. With
+    `only_under`, only the modules whose path starts with it are followed. A file reached twice
+    keeps its first module path; it is test code only if every way to it is. A `mod x;` that
+    cannot be followed raises ValueError."""
     existing: set[str] = set()
     for directory, subdirs, files in os.walk(src_root):
         subdirs.sort()
@@ -622,19 +629,18 @@ def walk_modules(
                 existing.add(Path(directory, name).relative_to(src_root).as_posix())
     sources: dict[str, SourceFile] = {}
     contexts: dict[str, Context] = {}
-
-    def load(rel: str) -> SourceFile:
-        if rel not in sources:
-            text = src_root.joinpath(rel).read_text(encoding="utf-8")
-            sources[rel] = SourceFile(rel, text)
-        return sources[rel]
-
-    stack = ["lib.rs"]
-    contexts["lib.rs"] = Context((), "", None, False)
+    for rel in roots:
+        contexts[rel] = Context((), posixpath.dirname(rel), None, False)
+    stack = list(reversed(roots))
     while stack:
         rel = stack.pop()
         ctx = contexts[rel]
-        source = load(rel)
+        source = sources.get(rel)
+        if source is None:
+            text = src_root.joinpath(rel).read_text(encoding="utf-8")
+            if not MOD_WORD_RE.search(text):
+                continue
+            source = sources[rel] = SourceFile(rel, text)
         for decl in source.mods:
             chain = source.inline_chain(decl.at)
             modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
@@ -661,6 +667,14 @@ def walk_modules(
     return sources, contexts, existing
 
 
+def parsed(src_root: Path, sources: dict[str, SourceFile], rel: str) -> SourceFile:
+    """`sources[rel]`, parsed from `src_root/rel` and kept there the first time it is asked for."""
+    source = sources.get(rel)
+    if source is None:
+        source = sources[rel] = SourceFile(rel, src_root.joinpath(rel).read_text(encoding="utf-8"))
+    return source
+
+
 def scan(root: Path) -> Graph:
     """The edges between programs and the paths that name the `algorithm` module itself."""
     src_root = root.joinpath(*SRC_DIR)
@@ -678,14 +692,14 @@ def scan(root: Path) -> Graph:
     children = {ctx.modpath[1] for ctx in contexts.values() if len(ctx.modpath) >= 2}
     for rel, ctx in contexts.items():
         if ctx.modpath == (ALGORITHM,):
-            source = sources[rel]
+            source = parsed(src_root, sources, rel)
             children.update(d.name for d in source.inline_mods if not source.inline_chain(d.at))
     edges: dict[tuple[str, str], Edge] = {}
     opaque: dict[str, Edge] = {}
     prefix = "/".join(SRC_DIR) + "/"
     for rel in sorted(contexts):
         ctx = contexts[rel]
-        source = sources[rel]
+        source = parsed(src_root, sources, rel)
         if len(ctx.modpath) >= 2 and program_of(ctx.modpath, programs) is None:
             continue
         masked = source.masked

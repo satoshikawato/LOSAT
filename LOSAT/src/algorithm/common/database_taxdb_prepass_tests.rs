@@ -5040,7 +5040,9 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
 // `ParsedSubject::hidden_by_query`)
 /// Line RG item X7-2a-2, step 0: a subject that the scope of its report's batch finds as a query
 /// (`found`) is not read: no lookup, no blob, so no entry and no text, and the texts of opening a
-/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob.
+/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob. Its row is
+/// the found query's, which looks no taxid up, so rows that look up every taxid or each taxid
+/// open nothing either (review 1 of line RG item X7-2a-2, B1 and reviewer B's N4).
 #[test]
 fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
     let cwd = TempDir::unique("x72a2-found");
@@ -5058,21 +5060,16 @@ fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
         })
         .collect();
     let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
-    let run = TaxdbRun::default();
-    let read = |found: &dyn Fn(u32) -> bool| {
-        subject_read_texts(
-            &db,
-            &run,
-            [(1, 1, None)],
-            (RowLookups::None, found),
-            "BLASTP",
-        )
-        .unwrap()
-    };
-    assert!(read(&|_| true).is_empty());
-    let reads = read(&nothing_found);
-    let text = String::from_utf8_lossy(&reads[0].text).into_owned();
-    assert!(text.contains("wrong magic number"), "{text}");
+    for rows in [RowLookups::None, RowLookups::Every, RowLookups::Taxids] {
+        let run = TaxdbRun::default();
+        let read = |found: &dyn Fn(u32) -> bool| {
+            subject_read_texts(&db, &run, [(1, 1, None)], (rows, found), "BLASTP").unwrap()
+        };
+        assert!(read(&|_| true).is_empty(), "{rows:?}");
+        let reads = read(&nothing_found);
+        let text = String::from_utf8_lossy(&reads[0].text).into_owned();
+        assert!(text.contains("wrong magic number"), "{rows:?}: {text}");
+    }
 }
 
 #[test]

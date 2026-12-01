@@ -891,6 +891,104 @@ fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
     assert!(seen.finds_in(0..1, 1) && seen.finds_in(0..1, 2));
 }
 
+// Review 1 of line RG item X7-2a-2, B1 (checklist item 4): a reported subject that the scope of
+// its report's batch finds as a query, by the query's own id (`note`) or by a generated one
+// (`note_generated_find`), is a found pair (what the walks of BLASTN and TBLASTX take for
+// `CallReads::found`: `FoundFrom::hides_ordinal`), so the walk loads nothing of it and its rows,
+// the found query's, look no taxid up (`HitLoads::loaded`, `HitLoads::loaded_in`). One that the
+// scope finds only weakly (an accession without the version that the query has, NCBI's weak
+// match too; a name with the release of `sp|` for one without, LOSAT's weak keys alone), that
+// several queries hold, or that a later batch's query holds (outfmt 5) is not noted: the walk
+// loads it, and its rows look its taxid up.
+#[test]
+fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    use crate::report::db_subject::{
+        AfterThrow, CallReads, FormatThrow, HitLoads, LoadsBefore, ReportRead, RunThrow,
+    };
+    let queries = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb||NAMEA_HUMAN"), &b"two"[..], 12),
+    ];
+    let twice = [
+        (believed("gb|AAQ00001.1|"), &b"one"[..], 10),
+        (believed("gb|AAQ00001.1|"), &b"again"[..], 12),
+    ];
+    // The run's records of outfmt 5 (every record read before the search): the batch is the
+    // second record, `Query_2`; `Query_3` is a later batch's.
+    let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
+    let generated = GeneratedQueries::new(&whole, None, 2);
+    // The subject (ordinal id 1) whose Seq-align id is `reported`, as the query of report 0 (the
+    // call's query 0) sees it: noted or not.
+    let note = |reported: &str, holders: &[(BelievedIds, &'static [u8], usize)]| {
+        let mut seen = FoundShown::default();
+        let subject = subject(reported);
+        let noted = if reported.starts_with("lcl|Query_") {
+            // Every generated find counts for the refusal; a later batch's is not noted.
+            assert!(note_generated_find(&mut seen, &subject, (0, 1), &generated));
+            !seen.is_empty()
+        } else {
+            let keys = crate::seqid::relation::ReportedKeys::of(&believed(reported).ids[0], None);
+            seen.note(
+                0,
+                1,
+                &keys,
+                0..usize::MAX,
+                0..usize::MAX,
+                records(holders),
+                true,
+            )
+            .is_ok()
+        };
+        (seen, subject, noted)
+    };
+    let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    for (case, reported, holders, found) in [
+        ("own", "gb|AAQ00001.1|", &queries[..], true),
+        ("generated", "lcl|Query_2", &queries[..], true),
+        ("weak", "gb|AAQ00001|", &queries[..], false),
+        (
+            "weak keys only",
+            "sp|P0C000|NAMEA_HUMAN",
+            &queries[..],
+            false,
+        ),
+        ("several", "gb|AAQ00001.1|", &twice[..], false),
+        ("later", "lcl|Query_3", &queries[..], false),
+    ] {
+        let (seen, subject, noted) = note(reported, holders);
+        assert_eq!(noted, found, "{case}");
+        let seen = seen.numbered_from(0);
+        let call = CallReads {
+            found: [(0, 1)]
+                .into_iter()
+                .filter(|&(report, key)| seen.hides_ordinal([report], key as u32))
+                .collect(),
+            ..CallReads::default()
+        };
+        let subject = subject.in_database(crate::seqdb::DbSequence::of_unrestricted(1));
+        for one_by_one in [true, false] {
+            let read = ReportRead {
+                one_by_one,
+                batch: Some(0),
+                prefetch_fails: false,
+            };
+            let loads = HitLoads::of_call(
+                LoadsBefore::none(),
+                run(),
+                [(read, vec![Some(1)])],
+                |key: usize| (key == 1).then_some(&subject),
+                |_, _| 0,
+                &call,
+            );
+            let case = format!("{case}, one by one {one_by_one}");
+            assert_eq!(loads.found(0, 1), found, "{case}");
+            assert_eq!(loads.loaded(1), !found, "{case}");
+            assert_eq!(loads.loaded_in(0..1, 1), !found, "{case}");
+        }
+    }
+}
+
 /// A sequence that a batch's scope finds by a generated id (`note_generated_find`): the scope
 /// answers its id with the query in that batch (`hides_ordinal` with the other kind's notes, one
 /// predicate), no Bioseq is kept for it (`of`), and the holders see it (`finds`,

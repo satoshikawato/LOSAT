@@ -5783,6 +5783,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             assert!(!loads.found_in(1..2, 2), "{case}");
             assert!(!loads.found_in(0..0, 2), "{case}");
             assert!(!loads.found_in(0..2, 3), "{case}");
+            // The rows of the found key are the found query's, which look no taxid up (review 1
+            // of line RG item X7-2a-2, B1); S3 is loaded for its own.
+            assert_eq!(loads.loaded(2), !found, "{case}");
+            assert_eq!(loads.loaded_in(0..1, 2), !found, "{case}");
+            assert_eq!(loads.loaded_in(0..2, 2), !found, "{case}");
+            assert!(loads.loaded(3) && loads.loaded_in(1..2, 3), "{case}");
             let walk = walk.expect("an ordered walk");
             // The ids that S2's blob registers (by their registrant's ordinal id).
             let s2_registers = walk.ids.seq_counts.contains_key(&2);
@@ -5854,7 +5860,83 @@ fn a_subject_found_in_one_batch_gets_the_holder_that_a_later_batch_loads() {
                 Some(DbSequence::of_unrestricted(2)),
                 "{case}"
             );
+            // Batch 2 loads S3 (S2's record), so S3 is loaded; the rows of the batch that finds
+            // it are the found query's, which look no taxid up (review 1 of line RG item
+            // X7-2a-2, B1).
+            assert!(loads.loaded(3), "{case}");
+            assert_eq!(loads.loaded_in(1..2, 3), !found, "{case}");
+            assert!(loads.loaded_in(2..3, 3), "{case}");
+            assert_eq!(loads.loaded_in(0..3, 3), !found, "{case}");
         }
+    }
+}
+
+// Review 1 of line RG item X7-2a-2, B1: a subject that the scope of every report that shows it
+// finds as a query, and that nothing else loads, is not loaded (`HitLoads::loaded`): its rows are
+// the found query's, whose Bioseq has no taxid, so none looks a taxid up (NCBI's tabular.cpp:605-606,
+// 671-672). Also where a report that the run does not reach (after a `Hit` that threw) shows it,
+// and in a run whose formats refuse a throw (`HitLoads::unordered`); a report of another batch
+// that loads it makes it loaded, for the rows of that batch alone (`HitLoads::loaded_in`).
+#[test]
+fn a_subject_found_in_every_report_that_loads_it_is_not_loaded_for_its_rows() {
+    let throws = Some(FoundInstead::Failed(LookupFailure::ncbi(
+        crate::seqdb::tax_files::NO_ACCESSION_INFO,
+    )));
+    let s1 = sequence(vec![gb("AB000001", 1)], 1).found_instead(throws);
+    let s2 = sequence(vec![gb("AB000002", 1)], 2);
+    let s3 = sequence(vec![gb("AB000003", 1)], 3);
+    let parsed = |key: usize| match key {
+        1 => Some(&s1),
+        2 => Some(&s2),
+        3 => Some(&s3),
+        _ => None,
+    };
+    let one_by_one = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let found = |pairs: &[(usize, usize)]| CallReads {
+        found: pairs.iter().copied().collect(),
+        ..CallReads::default()
+    };
+    // Report 0 ends at S1's throw, so S2 after it is not reached there; report 1's scope finds
+    // S2: nothing loads it, and its answer is the found query's.
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsReport)),
+        [
+            (one_by_one(0), vec![Some(1), Some(2)]),
+            (one_by_one(1), vec![Some(2), Some(3)]),
+        ],
+        parsed,
+        |_, _| 0,
+        &found(&[(1, 2)]),
+    );
+    assert_eq!(loads.load(1), HitLoad::Throws);
+    assert_eq!(loads.load(2), HitLoad::Loaded);
+    assert!(!loads.loaded(2) && !loads.loaded_in(1..2, 2));
+    assert!(loads.loaded(3) && loads.loaded_in(1..2, 3));
+    // A run whose formats refuse a throw: every subject is loaded but one found in each report
+    // that shows it; one that another report shows unfound is loaded, but not for the rows of
+    // the report that finds it.
+    for (pairs, loaded_2) in [(&[(0, 2), (1, 2)][..], false), (&[(1, 2)][..], true)] {
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            FormatThrow::Refused(ThrowRefusal::Format),
+            [
+                (one_by_one(0), vec![Some(2)]),
+                (one_by_one(1), vec![Some(2), Some(3)]),
+            ],
+            parsed,
+            |_, _| 0,
+            &found(pairs),
+        );
+        let case = format!("{pairs:?}");
+        assert_eq!(loads.loaded(2), loaded_2, "{case}");
+        assert_eq!(loads.loaded_in(0..1, 2), loaded_2, "{case}");
+        assert!(!loads.loaded_in(1..2, 2), "{case}");
+        assert!(loads.loaded(3) && loads.loaded_in(1..2, 3), "{case}");
     }
 }
 

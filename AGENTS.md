@@ -75,8 +75,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      text and stops at its first line; exception 8); exception 9 is withdrawn (PD 1.38:
      `losat rpsbproc`'s failed writes are NCBI's); a closed pipe in
      `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, makeblastdb's
-     log, `makembindex`, `makeprofiledb`, `rpsbproc`'s report and standard error, and
-     version/help/argument errors stops with exit 0 or
+     log, `makembindex`, `makeprofiledb`, `rpsbproc`'s report and standard error,
+     `blastdb_aliastool`, `blastdbcheck`, those tools' messages to a closed standard error or
+     `-logfile`, and version/help/argument errors stops with exit 0 or
      ignores the closed pipe (exception 10); on a terminal, the command line's
      `blastn` draws a progress bar on the standard error while it searches with `-num_threads` 2
      or more against two subjects or more and clears it when each batch's search ends; a standard
@@ -118,7 +119,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      titles made only of punctuation stop at the end of the string (NCBI
      reads past it and crashes), and so does the tabular first word of such a
      title for an `lcl|Subject_N` id of a database (version 1.10). BLASTP,
-     TBLASTN and BLASTX (version 1.48 for the last two): a one-hit gapped
+     PSIBLAST round 1 (BLASTP's search of a FASTA query; the Owner's
+     decision of 2026-11-30, `Q-PSP1-R1=A`, version 1.142), TBLASTN and
+     BLASTX (version 1.48 for the last two): a one-hit gapped
      start whose window of 11 letters passes the end of a sequence reads the
      letters past it as the sentinel (NCBI reads past its buffer and can
      crash; in the searches LOSAT runs that NCBI finishes under valgrind,

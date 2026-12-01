@@ -30,6 +30,7 @@ macro_rules! tool {
             help_full: None,
             short_description: None,
             dry_run: None,
+            closed_pipe_ends_run: false,
         }
     };
 }
@@ -85,8 +86,16 @@ static RPSTBLASTN: Tool = tool!(
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:300-302
 // `-randomize` is described `fHidden`: NCBI's `-help-full` lists it, `-help` does not (NCBI BLAST+
 // 2.17.0, frozen).
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// makeblastdb's: a post of its start or of its reader that meets a closed pipe ends the command
+/// line's run, as SIGPIPE ends NCBI's process there (`Tool::closed_pipe_ends_run`;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, line RG item T8c round 4), and its build's
+/// posts end it so (`writedb::makeblastdb::Posts`). The other callers of the reader are no such
+/// process (`Diag::ignore_sigpipe`).
 static MAKEBLASTDB: Tool = Tool {
     help_full: Some(include_str!("../writedb/makeblastdb_help_full.txt")),
+    closed_pipe_ends_run: true,
     ..tool!(
         "makeblastdb",
         "makeblastdb",
@@ -285,6 +294,8 @@ pub(crate) fn read_argv(
     let mut out = Vec::new();
     let mut stderr = Vec::new();
     let mut diag = Diag::new(target, &mut stderr, tool);
+    // No caller of this reader is the command line's process, which SIGPIPE ends.
+    diag.ignore_sigpipe();
     let xml_help = match caller {
         Caller::PrintingStart => Some(super::xml_help_text as fn(&str) -> Option<String>),
         Caller::NoStart | Caller::OwnStart => None,

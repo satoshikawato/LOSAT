@@ -38,7 +38,7 @@ pub(crate) const X_MAPPED_FROM: usize = 1 << 20;
 
 /// No NCBI counterpart: glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on
 /// 64-bit), and one page more.
-const X_MAPPED_BYTES: usize = (32 << 20) + 4096;
+pub(crate) const X_MAPPED_BYTES: usize = (32 << 20) + 4096;
 
 /// No NCBI counterpart: whether the allocator is 64-bit glibc's (the only one that keeps large
 /// freed blocks this way; on 32 bits its ceiling is 512 KiB and a padded capacity would only

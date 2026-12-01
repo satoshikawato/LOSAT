@@ -3464,11 +3464,24 @@ impl<'a> ShownQueries<'a> {
         args: &'a ResolvedBlastpArgs,
         phi: Option<&'a phi_hooks::PhiCall>,
     ) -> Self {
+        Self::of_shown(
+            records,
+            args,
+            phi.map_or(&[][..], |phi| &phi.shown_gaps[..]),
+        )
+    }
+
+    /// The queries `records` of the run `args` whose PHI-BLAST call shows the letters `phi_shown`
+    /// (`phi_hooks::PhiCall::shown_gaps`; empty without a pattern).
+    fn of_shown(
+        records: &'a [FastaRecord],
+        args: &'a ResolvedBlastpArgs,
+        phi_shown: &'a [Option<Box<[u8]>>],
+    ) -> Self {
         let bioseq = args
             .psi_search
             .as_deref()
             .and_then(|psi| psi.bioseq_letters.as_deref());
-        let phi_shown = phi.map_or(&[][..], |phi| &phi.shown_gaps[..]);
         Self {
             records,
             bioseq,
@@ -6560,8 +6573,8 @@ fn blastp_xml_matrix_failure(
         outputs.formats.iter().map(|format| format.outfmt),
         args.shown_matrix_name(),
         !database,
-        args.formatter_app()
-            .program_type()
+        // PHI-BLAST's search is not iterative (`ResolvedBlastpArgs::xml2_program_type`).
+        args.xml2_program_type()
             .is_some_and(crate::report::record::ProgramType::is_iterative),
     )
 }
@@ -6578,6 +6591,79 @@ fn blastp_xml_failing_query(
     blastp_xml_matrix_failure(args, outputs, database).map(|failure| {
         crate::blastinput::query_batch::QueryScopes::xml_failing_query(scopes, failure)
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// psiblast's XML2 and JSON documents (outfmt 13 to 16) against a database, whose reports NCBI
+/// holds (`blast_xml2::reports_held`) and makes at the next query's first result, after that
+/// query's search and prefetch, or at the epilog: LOSAT's refusals before the search.
+///
+/// - A database whose loads write texts or throw (a damaged taxonomy database on the search path,
+///   `BlastpDatabase::loads_write_texts`): NCBI writes the texts of the held report's loads there,
+///   after the next query's (or none, where that query's prefetch stops the run first), while
+///   LOSAT's loads write them where it makes the report (probe corpus `ht` of line PS item
+///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
+/// - Of FASTA queries, made after NCBI drops each query from its scope
+///   (`blast_xml2::queries_dropped`): a searched query `queries` whose Seq-id the database holds
+///   (`report::query_bioseq::refuse_found_dropped_query`).
+#[cold]
+#[inline(never)]
+fn refuse_held_xml2_reports(
+    args: &ResolvedBlastpArgs,
+    outputs: &ReportOutputs<'_>,
+    database: Option<&database::BlastpDatabase>,
+    queries: &[FastaRecord],
+) -> Result<()> {
+    let Some(database) = database else {
+        return Ok(());
+    };
+    let iterative = args
+        .xml2_program_type()
+        .is_some_and(crate::report::record::ProgramType::is_iterative);
+    let xml2 = outputs.formats.iter().any(|format| {
+        format
+            .report_format()
+            .and_then(crate::report::blast_xml2::Xml2Kind::of)
+            .is_some()
+    });
+    if !xml2 || !crate::report::blast_xml2::reports_held(false, iterative) {
+        return Ok(());
+    }
+    if database.loads_write_texts() {
+        anyhow::bail!(
+            "-outfmt 13 to 16 against a database with a damaged taxonomy database on the search \
+             path (its lookups write messages or fail): NCBI BLAST+ makes the XML2 and JSON \
+             report of a query when the next query's first result arrives or at the end of the \
+             run, and writes those messages as it loads the report's sequences there; this is \
+             not supported by LOSAT's {}",
+            args.app.name()
+        );
+    }
+    if !crate::report::blast_xml2::queries_dropped(false, iterative, args.psi_search.is_none()) {
+        return Ok(());
+    }
+    let program = args.app.name();
+    let lookup = database.seqdb().seqid_lookup().ok();
+    let indexed = database
+        .seqdb()
+        .seqid_lookup()
+        .ok()
+        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
+    for record in queries {
+        let id = match record.believed() {
+            Some(ids) => ids.best.clone(),
+            None => crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
+                record.local_id.as_bytes().to_vec(),
+            )),
+        };
+        crate::report::query_bioseq::refuse_found_dropped_query(
+            &id,
+            lookup.as_ref(),
+            indexed.as_ref(),
+            program,
+        )?;
+    }
+    Ok(())
 }
 
 /// The search of `run_local` and of the CLI, after NCBI's processing of the options and
@@ -6850,6 +6936,16 @@ fn search(
     if !batches.starts.is_empty() && args.delta.is_none() {
         validate_requested_blastp_support(&args)?;
         check_identity_compressed_lookup_of(&args)?;
+        // psiblast's XML2 and JSON reports against a database are held, and those of FASTA
+        // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
+        if args.app == BlastpApp::Psiblast {
+            refuse_held_xml2_reports(
+                &args,
+                outputs,
+                database,
+                &searched_queries[..batches.searched_done],
+            )?;
+        }
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
     // psiblast's rounds of FASTA queries (`-num_iterations` other than 1): the round driver,
@@ -6929,7 +7025,7 @@ fn search(
             epilog,
             x_prolog: true,
             x_queries_before: 0,
-            x_xml2_carry: None,
+            xml2_carries: None,
             last_call: true,
             psi_round: None,
             stopped_pssms: Some(&stopped),
@@ -7111,7 +7207,7 @@ fn search(
         let mut x_records: Option<Vec<PairwiseHit>> = x_want_records.then(Vec::new);
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state that the blocks of an outfmt 13 to 16
         // run hand on (such a run has one output, `x_query_block_plan`).
-        let x_xml2_carry = std::sync::Mutex::new(crate::report::blast_xml2::Xml2Carry::default());
+        let x_xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
         let searched_in_blocks =
             crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
                 // The last checks of the block search, on the pool; when one fails, nothing has
@@ -7346,9 +7442,9 @@ fn search(
                                 epilog: epilog && index + 1 == blocks.len(),
                                 x_prolog: index == 0,
                                 x_queries_before: block.start,
-                                x_xml2_carry: x_kinds
+                                xml2_carries: x_kinds
                                     .contains(&XBlockReport::Xml2)
-                                    .then_some(&x_xml2_carry),
+                                    .then_some(&x_xml2_carries),
                                 last_call: index + 1 == blocks.len(),
                                 psi_round: None,
                                 stopped_pssms: None,
@@ -9187,7 +9283,7 @@ fn reports_then_batch_error(
         epilog: false,
         x_prolog: reports.x_prolog,
         x_queries_before: reports.x_queries_before,
-        x_xml2_carry: reports.x_xml2_carry,
+        xml2_carries: reports.xml2_carries,
         // The engine error follows this report and ends the run: it is the run's last report
         // call (`BlastpXml::stops`: an XML2 or JSON report that NCBI holds back is not written).
         last_call: true,
@@ -9268,10 +9364,12 @@ struct BlastpReports<'a> {
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the queries of the blocks before this one, which outfmt
     /// 7's last line counts with this call's (0 outside the block search).
     x_queries_before: usize,
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state of an outfmt 13 to 16 run that the
-    /// blocks hand on (the count of reports, the start of the document, a `-subject` run's held
-    /// report; `None` outside the block search).
-    x_xml2_carry: Option<&'a std::sync::Mutex<crate::report::blast_xml2::Xml2Carry>>,
+    /// The framing states of the run's outfmt 13 to 16 formats that its report calls hand on (the
+    /// count of reports, the start of the document, the held report of a `-subject` or psiblast
+    /// run; `blast_xml2::Xml2Carries`, by the format's place in the outputs): psiblast's rounds
+    /// (`psi_round`) and, EXPERIMENT (LOSAT_X_BPQBLOCK), the blocks of the block search; `None`
+    /// for a call that writes the run's whole document.
+    xml2_carries: Option<&'a crate::report::blast_xml2::Xml2Carries>,
     /// Whether this call is the run's last report call, so that without the epilog the run stops
     /// after it (`blast_xml::BlastpXml::stops`). Not a block of the block search before the last
     /// (LOSAT_X_BPQBLOCK), a chunk's search (which reports nothing) or a psiblast round (whose
@@ -9331,7 +9429,7 @@ impl<'a> BlastpReports<'a> {
             epilog: false,
             x_prolog,
             x_queries_before: 0,
-            x_xml2_carry: None,
+            xml2_carries: None,
             last_call: false,
             psi_round: None,
             stopped_pssms: None,
@@ -10499,6 +10597,7 @@ struct CallPrefetch<'a> {
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
     kept: Option<Vec<Vec<u8>>>,
+    phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
     prefetched: report_prep::ReportedPrefetch,
     subject_start_exception: Option<empty_alignments::SubjectStartException>,
@@ -11583,17 +11682,13 @@ fn prefetch_call<'a>(
     // (`psi_round::report_contexts`).
     let report_contexts = psi_round::report_contexts(&args, &contexts, query_records);
     let no_holders = report_prep::HeldLetters::default();
-    let row_inputs = RowBuildInputs {
-        held: &no_holders,
-        ranges,
-        report_contexts: &report_contexts,
-        subjects,
-        matrix: args.shown_matrix(),
-        is_phi: phi_call.is_some(),
-        shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
+    let row_inputs = RowBuildInputs::of(
+        &no_holders,
+        (ranges, &report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
-    };
+    );
     let rows_of =
         |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1585
@@ -11691,9 +11786,12 @@ fn prefetch_call<'a>(
     };
     let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
-    let phi_result_warnings = phi_call
+    let phi_messages = phi_call
         .as_ref()
-        .map(|call| report_prep::phi_result_warnings(&prep, call.no_statistics.as_deref()));
+        .map(|call| report_prep::phi_query_messages(&prep, call.no_statistics.as_deref()));
+    let phi_result_warnings = phi_messages
+        .as_deref()
+        .map(|messages| report_prep::phi_result_warnings(&prep, messages));
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,
         &mut query_warning_lines,
@@ -11757,20 +11855,24 @@ fn prefetch_call<'a>(
         database::ListedTitles::show_holders(parsed, &prefetched.shown_records);
     }
     // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
-    // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount);
-    // the rows made before (`pairwise_hits`) again where they show such a subject.
+    // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount),
+    // in the call's lists and PHI-BLAST's occurrence lists; the rows made before
+    // (`pairwise_hits`) again where they show such a subject.
     let held = report_prep::HeldLetters::recounted(
         &prefetched.shown_records,
         &ranges.query_input.placements,
         database,
         (&mut hit_lists, &mut engine_counts),
-        (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),
-        (args.app.name(), row_inputs.is_phi),
+        phi_call.as_mut(),
+        (query_records, &args, shown_subjects),
     )?;
-    let row_inputs = RowBuildInputs {
-        held: &held,
-        ..row_inputs
-    };
+    let row_inputs = RowBuildInputs::of(
+        &held,
+        (ranges, &report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
+        shown_subjects,
+        x_rows_pool,
+    );
     let pairwise_hits = match pairwise_hits {
         Some(_) if !held.is_empty() => Some(std::sync::Arc::new(row_inputs.rows(
             &hit_lists,
@@ -11896,6 +11998,7 @@ fn prefetch_call<'a>(
         output_format_start,
         query_warning_lines,
         kept,
+        phi_messages,
         phi_result_warnings,
         prefetched,
         subject_start_exception,
@@ -11968,6 +12071,7 @@ fn report_call(
         output_format_start,
         mut query_warning_lines,
         kept,
+        phi_messages,
         phi_result_warnings,
         prefetched,
         subject_start_exception,
@@ -11997,17 +12101,14 @@ fn report_call(
     let filtered_empty = database.is_some_and(|database| database.filtered_empty());
     let no_alignment_set = no_alignment_sets(&query_batch_skipped, rps_multi_volume);
     let format_plans: &[BlastpReport] = &requested_formats;
-    let row_inputs = RowBuildInputs {
-        held: &held,
-        ranges,
-        report_contexts,
-        subjects,
-        matrix: args.shown_matrix(),
-        is_phi: phi_call.is_some(),
-        shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
+    let row_inputs = RowBuildInputs::of(
+        &held,
+        (ranges, report_contexts, subjects),
+        (query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
-    };
+    );
+    // PHI-BLAST's occurrence lists, with the call's engine counts (`EngineCounts::of_call`).
     let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
         row_inputs.build(lists, first, &engine_counts)
     };
@@ -12016,7 +12117,7 @@ fn report_call(
     let phi_reports = report_write::PhiPairwise::of(
         phi_call.as_ref(),
         &rows_of_lists,
-        phi_result_warnings.as_deref(),
+        (phi_messages.as_deref(), phi_result_warnings.as_deref()),
     );
     // The `stitle` text of the custom tabular reports by subject: the stored titles of a
     // database (the first definition line's of a sequence with parsed Seq-ids); none for the
@@ -12335,6 +12436,7 @@ fn report_call(
             format,
             (&mut warnings, &mut probe, &pairwise_shown, &side_sink),
             (&first_context, &batch_spans, &query_stats, &rows_of),
+            format_index,
         );
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):
         // the formats after it are written then.
@@ -12437,6 +12539,7 @@ fn write_format_report(
         &impl Fn() -> Vec<crate::report::blast_xml::XmlStats>,
         &impl Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
     ),
+    format_index: usize,
 ) -> Result<()> {
     match outfmt {
         _ if report_view.prolog_only => empty_alignments::write_exception_prolog(
@@ -12451,12 +12554,11 @@ fn write_format_report(
         // psiblast `-phi_pattern` (item PS8a): PHI-BLAST's reports.
         _ if phi_reports.is_some() => report_write::write_phi_report(
             report_view,
-            outfmt,
+            (outfmt, format_index),
             phi_reports.expect("a PHI-BLAST call"),
             format,
-            warnings,
-            probe,
-            pairwise_shown,
+            (warnings, probe, pairwise_shown, side_sink),
+            query_stats,
             rows_of,
         ),
         BlastpReport::Seqalign(serial) => {
@@ -12467,12 +12569,13 @@ fn write_format_report(
         }
         BlastpReport::Xml | BlastpReport::Xml2(_) => report_write::write_xml(
             report_view,
-            outfmt,
+            (outfmt, format_index),
             format,
             warnings,
             side_sink,
             query_stats,
             rows_of,
+            None,
         ),
         BlastpReport::Pairwise(view) => report_write::write_pairwise(
             report_view,
@@ -12576,7 +12679,7 @@ fn shift_and_split_hit_lists(
         if is_subject_input {
             phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
-        for occ_lists in phi.occurrence_lists_mut() {
+        for occ_lists in phi.occurrences_mut().0 {
             shift(occ_lists);
         }
     }
@@ -12601,7 +12704,40 @@ struct RowBuildInputs<'a> {
     x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
 }
 
-impl RowBuildInputs<'_> {
+impl<'a> RowBuildInputs<'a> {
+    /// The inputs of the rows with the holders' letters `held` (none before the reports' checks),
+    /// the call's ranges, report contexts and subjects' letters, the queries `query_records` of the
+    /// run `args` and of its PHI-BLAST call `phi` (`ShownQueries::of`), and the rows' matrix
+    /// (`ResolvedBlastpArgs::shown_matrix`): each phase's (`prefetch_call` before and after the
+    /// holders' recount, `report_call`).
+    fn of(
+        held: &'a report_prep::HeldLetters,
+        (ranges, report_contexts, subjects): (
+            &'a BlastpRanges<'a>,
+            &'a [QueryContext],
+            &'a [EncodedProtein],
+        ),
+        (query_records, args, phi): (
+            &'a [FastaRecord],
+            &'a ResolvedBlastpArgs,
+            Option<&'a phi_hooks::PhiCall>,
+        ),
+        shown_subjects: ShownSubjects<'a>,
+        x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
+    ) -> Self {
+        Self {
+            held,
+            ranges,
+            report_contexts,
+            subjects,
+            matrix: args.shown_matrix(),
+            is_phi: phi.is_some(),
+            shown_queries: ShownQueries::of(query_records, args, phi),
+            shown_subjects,
+            x_rows_pool,
+        }
+    }
+
     /// The rows of the queries `window` of `hit_lists` (`build`), the window cut to the lists.
     fn rows(
         &self,

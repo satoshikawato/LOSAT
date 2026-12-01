@@ -38,7 +38,10 @@ pub struct XmlRun<'a> {
     pub reward_penalty: Option<(i32, i32)>,
     /// `Parameters_filter` (`filter::filter_string`).
     pub filter: &'a [u8],
-    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST); `None` for other programs.
+    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST): psiblast's `-phi_pattern` as read from
+    /// its file (NCBI's options keep the text before the compiler upper-cases it,
+    /// `PhiPattern::as_read`), or `blast_formatter`'s from a PHI-BLAST archive's options; `None`
+    /// for other programs.
     pub pattern: Option<&'a [u8]>,
     /// `Statistics_db-num` and `Statistics_db-len`: the database's sequences and letters (the
     /// sums over the names of the `-db` list, `PairwiseDatabase`); 0 and 0 for `-subject`. The

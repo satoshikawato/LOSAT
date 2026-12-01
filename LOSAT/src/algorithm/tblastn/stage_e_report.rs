@@ -710,7 +710,7 @@ pub(super) fn render(
                 |q_idx| Ok(described(view, q_idx)),
                 parsed,
                 oid_of,
-                |q_idx| batches.of_query(q_idx),
+                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
                 batches.generated(),
                 program,
             )?;

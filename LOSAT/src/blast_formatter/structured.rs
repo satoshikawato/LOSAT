@@ -537,6 +537,12 @@ impl Document {
                     query_gencode: None,
                     db_gencode: None,
                     program_type: xml2_program_type,
+                    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:398-415
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1425-1427
+                    // blast_formatter's queries stay in its scope: its loop resets no scope, and
+                    // `PrintOneResultSet` resets it only for a remote search (`-rid`, or a
+                    // database read from NCBI's servers).
+                    query_dropped: false,
                 };
                 let out_opt = (!args.out_path.as_os_str().is_empty()
                     && args.out_path.as_os_str() != "-")

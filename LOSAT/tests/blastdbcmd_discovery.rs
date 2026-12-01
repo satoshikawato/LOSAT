@@ -66,6 +66,20 @@ fn blastdbcmd_input(
     config: &Path,
     stdin: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
+    let output = blastdbcmd_command(words, cwd, blastdb, config, stdin)
+        .output()
+        .unwrap();
+    (output.stdout, output.stderr, output.status.code().unwrap())
+}
+
+/// The command of `blastdbcmd_input`, for a caller that sets its outputs.
+fn blastdbcmd_command(
+    words: &[&str],
+    cwd: &Path,
+    blastdb: Option<&str>,
+    config: &Path,
+    stdin: Option<&str>,
+) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -80,15 +94,13 @@ fn blastdbcmd_input(
         Some(name) => std::process::Stdio::from(fs::File::open(run_dir().join(name)).unwrap()),
         None => std::process::Stdio::null(),
     };
-    let output = command
+    command
         .env("NCBI_CONFIG_PATH", config)
         .stdin(input)
         .current_dir(cwd)
         .arg("blastdbcmd")
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+        .args(words);
+    command
 }
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed.
@@ -354,6 +366,33 @@ fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
         );
         assert_eq!(code, status, "{id} {words:?}: exit status");
     }
+}
+
+/// `AF01` with its standard output and error in one file (`2>&1`): NCBI writes each alias file's
+/// `WARNING:` line where the database's open builds its OID list, after the lines of `-list`
+/// before it and before the database's own line (`cout` is flushed before `cerr` writes), none
+/// for `a4n`. Frozen `AF01.merged`: NCBI BLAST+ 2.17.0 (the official Linux x64 release) twice
+/// identical, under `unshare -rn` (line RG-F3 item O-4, agent O4-25, 2026-12-01).
+#[test]
+fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
+    if cfg!(windows) {
+        return;
+    }
+    let (config, out) = (TestDir::new("merged_config"), TestDir::new("merged_out"));
+    let path = out.0.join("merged.txt");
+    let file = fs::File::create(&path).unwrap();
+    let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
+    let status = blastdbcmd_command(&words, &run_dir(), None, &config.0, None)
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "AF01 merged: exit status");
+    assert_eq!(
+        String::from_utf8_lossy(&fs::read(&path).unwrap()),
+        String::from_utf8_lossy(&expected("AF01.merged")),
+        "AF01 merged"
+    );
 }
 
 #[test]

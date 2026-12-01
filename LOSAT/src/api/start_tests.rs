@@ -621,6 +621,68 @@ fn the_batches_write_the_run_s_messages_once() {
     );
 }
 
+/// NCBI BLAST+ 2.17.0 (`tests/ncbi_toolkit_file_options.rs`,
+/// `alias_list_lines_stay_on_the_terminal_with_a_logfile`): the lines of an alias file's id list
+/// (`WARNING:  <token> is not a valid seqid string.`) are texts that NCBI inserts into `cerr`
+/// itself. With tblastx's `-logfile`, which takes its run's messages, they stay on the terminal's
+/// standard error in NCBI's count (2 where the alias files' open builds the list, 1 where the
+/// search's first request does) and the file gets none of them: every call writes them to its
+/// diagnostics, as the command line does (review R-O4-1d H?1 of line RG-F3, item O-4).
+#[test]
+fn alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile() {
+    let dir = scratch("aliaslog");
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/idlist");
+    let fasta = std::fs::read(format!("{tests}/lnq.fna")).unwrap();
+    let query = crate::api::read_fasta(Program::Tblastx, crate::api::Role::Query, &fasta).unwrap();
+    let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
+    let log = dir.join("log.txt");
+    let search = validate(
+        Program::Tblastx,
+        &["-evalue", "1e-5", "-logfile", path_text(&log)],
+    )
+    .unwrap();
+    for (name, lines) in [("n4_sqff", 2), ("n4_sqffn", 1)] {
+        let db = format!("{tests}/{name}");
+        let inputs = Inputs::database(&query, &db);
+        let expected = line.repeat(lines);
+        let checked = |call: &str, diagnostics: &[u8]| {
+            assert_eq!(
+                String::from_utf8_lossy(diagnostics),
+                expected,
+                "{name} {call}"
+            );
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!(!text.contains("valid seqid"), "{name} {call}: {text}");
+            std::fs::remove_file(&log).unwrap();
+        };
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        run(
+            &search,
+            inputs,
+            &mut [("6", &mut report as &mut (dyn Write + Send))],
+            &mut diagnostics,
+        )
+        .unwrap();
+        checked("run", &diagnostics);
+        let mut diagnostics = Vec::new();
+        run_to_file(&search, inputs, "6", &dir.join("out"), &mut diagnostics).unwrap();
+        checked("run_to_file", &diagnostics);
+        checked(
+            "run_collect",
+            &run_collect(&search, inputs, &["6"]).unwrap().diagnostics,
+        );
+        let batches: Vec<_> = run_batches(&search, inputs)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let gathered: Vec<u8> = batches
+            .iter()
+            .flat_map(|batch| batch.diagnostics.iter().copied())
+            .collect();
+        checked("run_batches", &gathered);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:93-95 (cited at
 // `ncbi_environment::run_messages_follow_log`): tblastx reads `-outfmt` in its run, after the
 // standard error went to the `-logfile` target, so the command line's error of a value goes to

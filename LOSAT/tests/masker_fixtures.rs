@@ -1604,7 +1604,7 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
 
 /// blast_formatter over an alias whose `SEQIDLIST` holds a token NCBI drops (`aff_*`): NCBI's
 /// `WARNING:` line comes where its report first reads a subject (at the open for the tabular
-/// formats, after the report's heading, or with `PRE_FETCH_SEQS_LIMIT=0` among the report's
+/// formats, outfmt 0 after its heading, or with `PRE_FETCH_SEQS_LIMIT=0` among the report's
 /// lines), a plain `cerr` tied to `cout`: in one file it falls among the report's bytes.
 #[test]
 fn blast_formatter_posts_where_ncbi_does_in_one_file() {

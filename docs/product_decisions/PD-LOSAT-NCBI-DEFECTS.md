@@ -2919,8 +2919,10 @@ file would differ, and NCBI's programs still could not open the database).
   that opens such a database: the search programs at every output format (BLAST XML with `-db`
   writes the database's lines again before each query's report), rpsblast, rpstblastn and
   deltablast, blastdbcmd (also `-list`, `-tax_info`, `-metadata` of a version 5 database and
-  `-ipg`), blast_formatter (where its report first reads a subject: after the report's heading,
-  or, with `PRE_FETCH_SEQS_LIMIT=0`, before the first description line or the first alignment),
+  `-ipg`), blast_formatter (where its report first reads a subject: at the report's start in the
+  tabular formats, outfmt 20 after its first line, outfmt 0 after its heading; with
+  `PRE_FETCH_SEQS_LIMIT=0` before the first description line or the first alignment, outfmt 7
+  before its first row),
   blastdbcheck, blastdb_aliastool, makeblastdb `-input_type blastdb`, dustmasker, segmasker and
   windowmasker `-infmt blastdb`, and makembindex. Like NCBI's plain `cerr`, the lines go to the
   standard error also with `-logfile`. The count is NCBI's with `-num_threads 1`: where NCBI

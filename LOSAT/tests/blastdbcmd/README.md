@@ -79,7 +79,8 @@ beside the list, stops the same way; `pzlgs` names `pz4` itself, so NCBI reads n
 release build on the developer machine, under `unshare -rn`, twice identical, equal to the conda build) on alias files
 whose `SEQIDLIST` (`../db_search/idlist/sq_ff.txt`) holds a token NCBI's text reader drops: `-list` of `j/aff/` (`a4`,
 `a4n` with `NSEQ` and `LENGTH`, `a5`: hand-written alias files over `idlist/g4` and `idlist/g`), `-tax_info`,
-`-metadata` and `-ipg` over `idlist/g_sqffn` and `idlist/g4_sqffn`.
+`-metadata` and `-ipg` over `idlist/g_sqffn` and `idlist/g4_sqffn`. `AF01.merged` is `AF01` with its standard
+output and error in one file (`2>&1`, agent O4-25 of item O-4, 2026-12-01; the same build, twice identical).
 
 - `db/`: databases of that probe. `p5` (version 5, `-parse_seqids`) and `p4` (version 4)
   are proteins with every Seq-id type, `n5` / `n4` the nucleotides, `p5n` / `p4n` / `n5n` /

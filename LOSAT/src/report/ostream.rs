@@ -3446,6 +3446,36 @@ pub fn terminal_cerr(text: &[u8]) -> Option<std::io::Result<()>> {
     Some(tie_standard_output().map(|()| TERMINAL_CERR.write(&mut terminal, text)))
 }
 
+thread_local! {
+    /// Whether this thread is writing a `cerr` text to a run's diagnostics stream
+    /// (`write_as_cerr`).
+    static WRITING_CERR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// No NCBI counterpart: `write`, the write of a text that NCBI inserts into `cerr` itself
+/// (`terminal_cerr`'s) to a run's diagnostics stream where the process's standard error was not
+/// replaced: the stream's writes say so (`writing_cerr`) while it runs. A library call's run, whose
+/// messages follow `-logfile` in a sink of its own (`api::start::RunSink`: the file, or nowhere), sends
+/// them to its caller's diagnostics, which stand for the terminal's standard error there, as
+/// `terminal_cerr` does on the command line: the run is the same on both surfaces (review R-O4-1d
+/// H?1 of line RG-F3, item O-4).
+pub fn write_as_cerr<R>(write: impl FnOnce() -> R) -> R {
+    /// Gives the thread back its mark when the write ends, by a panic too.
+    struct Mark(bool);
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            WRITING_CERR.with(|cell| cell.set(self.0));
+        }
+    }
+    let _mark = Mark(WRITING_CERR.with(|cell| cell.replace(true)));
+    write()
+}
+
+/// Whether the write being made on this thread is a `cerr` text (`write_as_cerr`).
+pub fn writing_cerr() -> bool {
+    WRITING_CERR.with(std::cell::Cell::get)
+}
+
 /// The command line's standard error (`cerr_post`), tied to the report's standard output
 /// (`tie_standard_output`): what standard output writes before a text is written before it where
 /// the text is made. A whole message is written with one `write_all` of the stream, which

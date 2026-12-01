@@ -1380,6 +1380,11 @@ aff_g4n_0pfh	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -html
 aff_g4n_0pfnd	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0
 aff_g4n_3pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 3
 aff_g4n_7pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+# Rows from aff_g4n_15 on, and ncbi/aff_g4n_5.merged (line RG-F3 item O-4, agent O4-27 of ad-RG-F3-32, 2026-12-01, review R-O4-1f H3 and M1): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical. The structured formats write the WARNING line where NCBI's prefetch builds the OID list: outfmt 5 at line 1 (before the XML), 15 after the document's head line `"BlastOutput2": [`, 16 after the head's `>`; with PRE_FETCH_SEQS_LIMIT=0 at the first Hit's load (outfmt 5: after `<Iteration_hits>`). With PRE_FETCH_SEQS_LIMIT=0 and neither descriptions nor alignments, NCBI's report reads no subject and writes no WARNING line.
+aff_g4n_15	-archive in/aff_g4n.asn -outfmt 15
+aff_g4n_16	-archive in/aff_g4n.asn -outfmt 16
+aff_g4n_5pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 5
+aff_g4n_0pfnd0	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

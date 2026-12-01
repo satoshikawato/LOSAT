@@ -863,6 +863,28 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
             check_library(&dir, &words, &[], &run);
         }
     }
+    // blast_formatter's BLAST XML of an archive over such an alias file (review R-O4-1f H2, row
+    // `lf_bf5`): NCBI's standard error is that of the run without `-logfile`, its log file empty.
+    let formatter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter");
+    let log = dir.join("log.txt");
+    let _ = fs::remove_file(&log);
+    let words = [
+        "blast_formatter",
+        "-archive",
+        "in/aff_g4.asn",
+        "-outfmt",
+        "5",
+        "-logfile",
+        log.to_str().unwrap(),
+    ];
+    let run = run_in(&formatter, &words, &[]);
+    assert_eq!(run.status.code(), Some(0), "{words:?}: {run:?}");
+    assert_eq!(
+        text(&run.stderr),
+        fs::read_to_string(formatter.join("ncbi/aff_g4_5.err")).unwrap(),
+        "{words:?}"
+    );
+    assert_eq!(fs::read_to_string(&log).unwrap(), "", "{words:?}");
     let _ = fs::remove_dir_all(&dir);
 }
 

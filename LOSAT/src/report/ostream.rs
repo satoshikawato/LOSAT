@@ -3484,7 +3484,7 @@ pub fn writing_cerr() -> bool {
 /// else `write` of it marked as a `cerr` text (`write_as_cerr`), after `stream` is flushed, so that
 /// the stream's own pending posts (`api::local_blast::PostsFirst`) keep their target (review
 /// R-O4-1f H2 and L1 of line RG-F3, item O-4).
-pub fn write_cerr_text<W: Write + ?Sized>(
+pub fn write_cerr_text<W: std::io::Write + ?Sized>(
     stream: &mut W,
     text: &[u8],
     write: impl FnOnce(&mut W, &[u8]) -> std::io::Result<()>,

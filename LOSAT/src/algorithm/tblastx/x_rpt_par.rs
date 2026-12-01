@@ -172,10 +172,9 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // The same last line as `report::write_tabular`.
     if let (true, Some(queries_before)) = (comments, epilog) {
-        writeln!(
-            writer,
-            "# BLAST processed {} queries",
-            queries_before + query_titles.len()
+        crate::report::tabular::write_outfmt7_epilog(
+            &mut *writer,
+            queries_before + query_titles.len(),
         )?;
         writer.ncbi_flush()?;
     }

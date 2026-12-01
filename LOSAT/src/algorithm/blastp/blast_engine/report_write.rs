@@ -1731,7 +1731,7 @@ pub(super) fn write_phi_text(
         }
     }
     if reports.epilog && outfmt == OutputFormat::TabularWithComments {
-        writeln!(writer, "# BLAST processed 0 queries")?;
+        crate::report::tabular::write_outfmt7_epilog(&mut writer, 0)?;
     }
     writer.flush()?;
     Ok(())

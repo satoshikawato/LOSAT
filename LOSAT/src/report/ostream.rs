@@ -2488,15 +2488,29 @@ impl CutBuffer {
         self.cuts.push(self.bytes.len(), Cut::Flush);
     }
 
+    /// `end_insertion` where bytes were added since the last cut: an insertion of nothing (NCBI's
+    /// empty string, as an empty field's) writes nothing, as it follows another insertion.
+    #[inline]
+    pub fn end_open_insertion(&mut self) {
+        if self.cuts.0.last().map_or(0, |&(at, _)| at) < self.bytes.len() {
+            self.end_insertion();
+        }
+    }
+
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
         let result = self
             .cuts
             .cursor()
             .write(writer, &self.bytes, 0, self.bytes.len());
+        self.clear();
+        result
+    }
+
+    /// Empties the buffer (its bytes and cuts).
+    pub fn clear(&mut self) {
         self.bytes.clear();
         self.cuts.0.clear();
-        result
     }
 }
 
@@ -2717,6 +2731,41 @@ pub fn ncbi_endl<W: ReportWrite + ?Sized>(out: &mut W) -> std::io::Result<()> {
 /// other writers just take the bytes. A string that LOSAT streams is `insert_streamed`.
 pub fn insert(out: &mut (impl std::io::Write + ?Sized), bytes: &[u8]) -> std::io::Result<()> {
     out.write_all(bytes)
+}
+
+/// One insertion (`insert`) of the text of `args`, as NCBI inserts a number (`operator<<`) or a
+/// string that it formatted (`sprintf` into a buffer, `NStr::DoubleToString`): `write!` into the
+/// stream writes a padding, a sign and a fraction's pieces each as its own write, each one
+/// insertion there. The text is made on the stack (a longer one, such as `%.0lf` of a large
+/// E-value, in a `String`).
+pub fn insert_fmt(
+    out: &mut (impl std::io::Write + ?Sized),
+    args: std::fmt::Arguments<'_>,
+) -> std::io::Result<()> {
+    struct Text {
+        bytes: [u8; 64],
+        len: usize,
+    }
+    impl std::fmt::Write for Text {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            let end = self.len + text.len();
+            self.bytes
+                .get_mut(self.len..end)
+                .ok_or(std::fmt::Error)?
+                .copy_from_slice(text.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut text = Text {
+        bytes: [0; 64],
+        len: 0,
+    };
+    if std::fmt::Write::write_fmt(&mut text, args).is_ok() {
+        out.write_all(&text.bytes[..text.len])
+    } else {
+        out.write_all(std::fmt::format(args).as_bytes())
+    }
 }
 
 /// One insertion of NCBI's of `len` bytes that LOSAT streams instead of holding (the organism

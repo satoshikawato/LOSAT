@@ -1193,33 +1193,24 @@ pub(crate) fn shift_to_records(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1275-1283
-/// The block header of one query in outfmt 7: the program, the query, the subjects, and,
-/// for a searched query (`num_hits` is `Some`), the fields when there are hits and the
-/// count of HSPs.
-pub(crate) fn write_outfmt7_query_header<W: Write>(
+/// The block header of one query in outfmt 7 (`report::tabular::write_outfmt7_header`): the
+/// program, the query, the subjects, and, for a searched query (`num_hits` is `Some`), the fields
+/// when there are hits and the count of HSPs.
+pub(crate) fn write_outfmt7_query_header<W: Write + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
     database: &[u8],
     num_hits: Option<usize>,
 ) -> io::Result<()> {
-    writeln!(writer, "# TBLASTX {}", crate::wording::REPORT_VERSION)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-    // The title's bytes (`write_outfmt7_query_line`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
-    writer.write_all(b"# Database: ")?;
-    writer.write_all(database)?;
-    writer.write_all(b"\n")?;
-    let Some(num_hits) = num_hits else {
-        return Ok(());
-    };
-    if num_hits > 0 {
-        writeln!(
-            writer,
-            "# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score"
-        )?;
-    }
-    writeln!(writer, "# {num_hits} hits found")
+    crate::report::tabular::write_outfmt7_header(
+        writer,
+        format_args!("TBLASTX {}", crate::wording::REPORT_VERSION),
+        None,
+        query_title,
+        crate::report::tabular::HeaderTarget::Database(database),
+        &crate::report::tabular::STD_FIELDS,
+        num_hits,
+    )
 }
 
 /// Writes the outfmt 6 or 7 rows of the final hit list (in its order); outfmt 7 adds the
@@ -1326,10 +1317,9 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
     if let (true, Some(queries_before)) = (comments, epilog) {
-        writeln!(
-            writer,
-            "# BLAST processed {} queries",
-            queries_before + query_titles.len()
+        crate::report::tabular::write_outfmt7_epilog(
+            &mut *writer,
+            queries_before + query_titles.len(),
         )?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;

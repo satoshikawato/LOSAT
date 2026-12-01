@@ -1497,7 +1497,7 @@ pub(crate) fn write_epilog(
                 diagnostics,
             )?;
         }
-        writeln!(writer, "# BLAST processed {queries} queries")?;
+        crate::report::tabular::write_outfmt7_epilog(&mut *writer, queries)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2236
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
         writer.ncbi_flush()?;

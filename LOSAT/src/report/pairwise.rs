@@ -2842,18 +2842,12 @@ fn add_space<W: Write + ?Sized>(writer: &mut W, count: usize) -> io::Result<()> 
 }
 
 /// One insertion of `value`'s text (NCBI's insertion of a number into its stream): the whole text, where
-/// `write!` writes a sign, a padding or a fraction's pieces each on its own.
+/// `write!` writes a sign, a padding or a fraction's pieces each on its own (`ostream::insert_fmt`).
 fn insert_display<W: Write + ?Sized>(
     writer: &mut W,
     value: impl std::fmt::Display,
 ) -> io::Result<()> {
-    use std::fmt::Write as _;
-    let mut text = Bytes32::default();
-    if write!(text, "{value}").is_ok() {
-        crate::cli::insert(writer, text.bytes())
-    } else {
-        crate::cli::insert(writer, value.to_string().as_bytes())
-    }
+    crate::report::ostream::insert_fmt(writer, format_args!("{value}"))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3592-3606

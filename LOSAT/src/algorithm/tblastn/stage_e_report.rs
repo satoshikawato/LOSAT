@@ -1181,24 +1181,18 @@ fn write_tabular(
             .map(|list| list.hsps.hsps.len())
             .sum();
         if comments {
-            writeln!(writer, "# {program} {}", crate::wording::REPORT_VERSION)?;
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
-            // The title's bytes (`write_outfmt7_query_line`).
-            crate::report::outfmt6::write_outfmt7_query_line(writer, &query.query_line())?;
-            writer.write_all(b"# Database: ")?;
-            writer.write_all(&shown.name())?;
-            writer.write_all(b"\n")?;
-            if hit_count > 0 {
-                writeln!(writer, "# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score")?;
-            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,204-208:
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1266-1338:
-            // Writes the hit-count comment line to `m_Ostream` only when an alignment set exists.
-            // A skipped search has a null alignment set, so the count line
-            // is omitted. An ordinary searched no-hit query retains it.
-            if !search_skipped {
-                writeln!(writer, "# {hit_count} hits found")?;
-            }
+            // A skipped search has a null alignment set, so the count line is omitted
+            // (`write_outfmt7_header`'s `None`). An ordinary searched no-hit query retains it.
+            crate::report::tabular::write_outfmt7_header(
+                &mut *writer,
+                format_args!("{program} {}", crate::wording::REPORT_VERSION),
+                None,
+                &query.query_line(),
+                crate::report::tabular::HeaderTarget::Database(&shown.name()),
+                &crate::report::tabular::STD_FIELDS,
+                (!search_skipped).then_some(hit_count),
+            )?;
         }
         // The query's formatter is new: its rows keep no subject before the first one that
         // loads it (`TabularRows`).
@@ -1363,7 +1357,7 @@ fn write_tabular(
     // A search that stops at a query batch (`Empty CBlastQueryVector` with `-query_loc`)
     // writes no epilog.
     if comments && ranges.epilog {
-        writeln!(writer, "# BLAST processed {} queries", query_records.len())?;
+        crate::report::tabular::write_outfmt7_epilog(&mut *writer, query_records.len())?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }

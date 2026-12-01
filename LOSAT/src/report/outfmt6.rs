@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use crate::ncbi_str::truncate_spaces;
+use crate::report::ostream::insert_fmt;
 
 // =============================================================================
 // NCBI Output Format Types
@@ -224,13 +225,13 @@ pub(crate) fn write_evalue_ncbi_base_raw<W: Write + ?Sized>(
         // `%.0le` text (`de-XX`, at least 5 characters) is wider than either width.
         write_scientific_ncbi(writer, e_value, 0)
     } else if e_value < 0.1 {
-        write!(writer, "{:.3}", e_value)
+        insert_fmt(writer, format_args!("{:.3}", e_value))
     } else if e_value < 1.0 {
-        write!(writer, "{:.2}", e_value)
+        insert_fmt(writer, format_args!("{:.2}", e_value))
     } else if e_value < 10.0 {
-        write!(writer, "{:.1}", e_value)
+        insert_fmt(writer, format_args!("{:.1}", e_value))
     } else if e_value >= 10.0 {
-        write!(writer, "{:.0}", e_value)
+        insert_fmt(writer, format_args!("{:.0}", e_value))
     } else {
         write_nan(writer, e_value, 2)
     }
@@ -294,11 +295,11 @@ pub(crate) fn write_bitscore_ncbi<W: Write + ?Sized>(
     bit_score: f64,
 ) -> io::Result<()> {
     if bit_score <= 99.9 {
-        write!(writer, "{:4.1}", bit_score)
+        insert_fmt(writer, format_args!("{:4.1}", bit_score))
     } else if bit_score <= 99999.0 {
         // NCBI: "%3.0ld" with `bit_score` cast to `long` truncates toward zero before formatting,
         // in a field of 3 (a score in (99.9, 100) is " 99").
-        write!(writer, "{:3}", bit_score as i64)
+        insert_fmt(writer, format_args!("{:3}", bit_score as i64))
     } else if bit_score < f64::INFINITY {
         write_scientific_ncbi(writer, bit_score, 3)
     } else if bit_score > 99999.0 {
@@ -317,7 +318,7 @@ fn write_nan<W: Write + ?Sized>(writer: &mut W, value: f64, width: usize) -> io:
     } else {
         "nan"
     };
-    write!(writer, "{text:>width$}")
+    insert_fmt(writer, format_args!("{text:>width$}"))
 }
 
 /// The twelve fields of a default tabular row (`qaccver saccver pident length mismatch gapopen
@@ -344,9 +345,11 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     bit_score: f64,
     config: &OutputConfig,
 ) -> io::Result<()> {
-    let delim = config.delimiter;
+    // Each delimiter, field and the line feed is one insertion of NCBI's (`Print`, tabular.cpp:1100-1108).
+    let mut delim_bytes = [0u8; 4];
+    let delim = config.delimiter.encode_utf8(&mut delim_bytes).as_bytes();
     writer.write_all(query_id)?;
-    write!(writer, "{}", delim)?;
+    writer.write_all(delim)?;
     writer.write_all(subject_id)?;
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:437-441
     let identity_fmt = if config.ncbi_evalue_format {
@@ -354,52 +357,59 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     } else {
         format!("{:.prec$}", identity, prec = config.identity_decimals)
     };
-    write!(writer, "{}{}", delim, identity_fmt)?;
-    write!(writer, "{}{}", delim, length)?;
-    write!(writer, "{}{}", delim, mismatch)?;
-    write!(writer, "{}{}", delim, gapopen)?;
-    write!(writer, "{}{}", delim, q_start)?;
-    write!(writer, "{}{}", delim, q_end)?;
-    write!(writer, "{}{}", delim, s_start)?;
-    write!(writer, "{}{}", delim, s_end)?;
-    write!(writer, "{}", delim)?;
+    writer.write_all(delim)?;
+    writer.write_all(identity_fmt.as_bytes())?;
+    // A number is one insertion with its sign (`insert_fmt`; `write!` writes a sign on its own).
+    for number in [
+        length as i64,
+        mismatch,
+        gapopen as i64,
+        q_start as i64,
+        q_end as i64,
+        s_start as i64,
+        s_end as i64,
+    ] {
+        writer.write_all(delim)?;
+        insert_fmt(writer, format_args!("{number}"))?;
+    }
+    writer.write_all(delim)?;
     if config.ncbi_evalue_format {
         write_evalue_ncbi_tabular(writer, e_value)?;
     } else if e_value == 0.0 {
-        write!(writer, "0.0")?;
+        writer.write_all(b"0.0")?;
     } else if e_value < 0.001 {
-        write!(writer, "{:.2e}", e_value)?;
+        insert_fmt(writer, format_args!("{:.2e}", e_value))?;
     } else {
-        write!(writer, "{:.6}", e_value)?;
+        insert_fmt(writer, format_args!("{:.6}", e_value))?;
     }
-    write!(writer, "{}", delim)?;
+    writer.write_all(delim)?;
     if config.ncbi_evalue_format {
         write_bitscore_ncbi(writer, bit_score)?;
     } else {
-        write!(
+        insert_fmt(
             writer,
-            "{:.prec$}",
-            bit_score,
-            prec = config.bit_score_decimals
+            format_args!("{:.prec$}", bit_score, prec = config.bit_score_decimals),
         )?;
     }
-    writeln!(writer)
+    writer.write_all(b"\n")
 }
 
 /// The `# Query: ` line of the outfmt 7 header of a query with the title `query_title`
-/// (the bytes as they are; the ID of a local query is not shown).
+/// (the bytes as they are; the ID of a local query is not shown), as NCBI inserts it: `# `,
+/// `Query`, `: ` and the title, each one insertion.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:725-743
-/// The line ends with the `\n` that `x_PrintQueryAndDbNames` writes before `# Database:`
-/// (tabular.cpp:1310-1311).
+/// The line's `\n` is the first byte of the insertion that `x_PrintQueryAndDbNames` writes next
+/// (`\n# Database: `, tabular.cpp:1310-1311), which `report::tabular::write_outfmt7_header` writes.
 pub fn write_outfmt7_query_line<W: Write + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
 ) -> io::Result<()> {
-    writer.write_all(b"# Query: ")?;
-    writer.write_all(truncate_spaces(query_title))?;
-    writer.write_all(b"\n")
+    writer.write_all(b"# ")?;
+    writer.write_all(b"Query")?;
+    writer.write_all(b": ")?;
+    writer.write_all(truncate_spaces(query_title))
 }
 
 // =============================================================================

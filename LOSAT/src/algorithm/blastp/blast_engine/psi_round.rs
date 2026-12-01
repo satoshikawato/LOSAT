@@ -2259,7 +2259,7 @@ fn write_round_epilogs(
             7 => {
                 // The default outfmt 7 (`write_blastp_tabular_hit_lists`' epilog).
                 let mut writer = format.sink.open()?;
-                writeln!(writer, "# BLAST processed {rounds} queries")?;
+                crate::report::tabular::write_outfmt7_epilog(&mut writer, rounds)?;
                 writer.flush()?;
                 continue;
             }

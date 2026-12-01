@@ -2144,6 +2144,115 @@ pub fn write_field_names(
     writer.flush()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1320
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1111-1120
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:725-743
+/// outfmt 7's lines before a query's rows (`PrintHeader`), the one producer of every program's:
+/// `# ` and `program_version` (`BLASTN 2.17.0+`), psiblast's round (`iteration`), the query's
+/// title (its spaces cut, `AcknowledgeBlastQuery`), the line of `target`
+/// (`TabularWriter::header_of`), and where the query has an alignment set (`num_hits` is `Some`;
+/// a query of a batch that NCBI did not search has none) the names of `fields` when there are hits
+/// (`PrintFieldNames`) and the count. Each piece is one insertion of NCBI's, as its stream takes
+/// them: `# `, the version, `\n`; `# Iteration: `, the round, `\n`; `# `, `Query`, `: `, the title;
+/// `\n# Database: `, the name, `\n` (or `\n`, `# `, `Subject`, `: `, the text, `\n`);
+/// `# Fields: ` and each name with `, ` before all but the first, `\n`; `# `, the count,
+/// ` hits found`, `\n`.
+pub fn write_outfmt7_header<W: Write + ?Sized>(
+    out: &mut W,
+    program_version: std::fmt::Arguments<'_>,
+    iteration: Option<u32>,
+    query_title: &[u8],
+    target: HeaderTarget<'_>,
+    fields: &[TabularField],
+    num_hits: Option<usize>,
+) -> io::Result<()> {
+    use crate::report::ostream::insert_fmt;
+    out.write_all(b"# ")?;
+    insert_fmt(out, program_version)?;
+    out.write_all(b"\n")?;
+    if let Some(iteration) = iteration {
+        out.write_all(b"# Iteration: ")?;
+        insert_fmt(out, format_args!("{iteration}"))?;
+        out.write_all(b"\n")?;
+    }
+    write_outfmt7_query_line(out, query_title)?;
+    match target {
+        HeaderTarget::Database(database) => {
+            out.write_all(b"\n# Database: ")?;
+            out.write_all(database)?;
+        }
+        HeaderTarget::Subject(text) => {
+            out.write_all(b"\n")?;
+            out.write_all(b"# ")?;
+            out.write_all(b"Subject")?;
+            out.write_all(b": ")?;
+            out.write_all(crate::ncbi_str::truncate_spaces(text))?;
+        }
+    }
+    out.write_all(b"\n")?;
+    let Some(num_hits) = num_hits else {
+        return Ok(());
+    };
+    if num_hits > 0 {
+        out.write_all(b"# Fields: ")?;
+        for (i, field) in fields.iter().enumerate() {
+            if i > 0 {
+                out.write_all(b", ")?;
+            }
+            out.write_all(field.header_name().as_bytes())?;
+        }
+        out.write_all(b"\n")?;
+    }
+    out.write_all(b"# ")?;
+    insert_fmt(out, format_args!("{num_hits}"))?;
+    out.write_all(b" hits found")?;
+    out.write_all(b"\n")
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
+/// outfmt 7's last line (`PrintNumProcessed`), the one producer of every program's: `# BLAST
+/// processed `, the count of queries and ` queries\n`, each one insertion of NCBI's.
+pub fn write_outfmt7_epilog<W: Write + ?Sized>(out: &mut W, num_queries: usize) -> io::Result<()> {
+    out.write_all(b"# BLAST processed ")?;
+    crate::report::ostream::insert_fmt(out, format_args!("{num_queries}"))?;
+    out.write_all(b" queries\n")
+}
+
+/// Where a row's bytes go (`TabularWriter::row`): a `Vec` (the bytes alone), or the report's
+/// `CutBuffer` (`CutBuffer::of_writes`), which also keeps where NCBI's insertions end (`Print`:
+/// each delimiter, each field and the line feed, tabular.cpp:1100-1108; `x_PrintFrames`' three
+/// pieces), so that the caller inserts the row into the stream as NCBI does
+/// (`CutBuffer::write_to`).
+pub trait RowOut {
+    /// The bytes so far.
+    fn bytes(&mut self) -> &mut Vec<u8>;
+    /// The end of one insertion of NCBI's, of the bytes added since the last end (nothing where
+    /// none were added, `CutBuffer::end_open_insertion`).
+    fn end_insertion(&mut self);
+}
+
+impl RowOut for Vec<u8> {
+    #[inline]
+    fn bytes(&mut self) -> &mut Vec<u8> {
+        self
+    }
+
+    #[inline]
+    fn end_insertion(&mut self) {}
+}
+
+impl RowOut for crate::report::ostream::CutBuffer {
+    #[inline]
+    fn bytes(&mut self) -> &mut Vec<u8> {
+        &mut self.bytes
+    }
+
+    #[inline]
+    fn end_insertion(&mut self) {
+        self.end_open_insertion();
+    }
+}
+
 /// The writer of a tabular report (`TabularWriter::new`).
 pub struct TabularWriter<'a> {
     spec: &'a TabularSpec,
@@ -2251,45 +2360,23 @@ impl<'a> TabularWriter<'a> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
-        writeln!(out, "# {}", self.program_version)?;
-        if let Some(iteration) = iteration {
-            writeln!(out, "# Iteration: {iteration}")?;
-        }
-        write_outfmt7_query_line(out, query_title)?;
-        match target {
-            HeaderTarget::Database(database) => {
-                out.write_all(b"# Database: ")?;
-                out.write_all(database)?;
-            }
-            HeaderTarget::Subject(text) => {
-                out.write_all(b"# Subject: ")?;
-                out.write_all(crate::ncbi_str::truncate_spaces(text))?;
-            }
-        }
-        out.write_all(b"\n")?;
-        let Some(num_hits) = num_hits else {
-            return Ok(());
-        };
-        if num_hits > 0 {
-            let mut line = b"# Fields: ".to_vec();
-            for (i, field) in self.spec.fields.iter().enumerate() {
-                if i > 0 {
-                    line.extend_from_slice(b", ");
-                }
-                line.extend_from_slice(field.header_name().as_bytes());
-            }
-            line.push(b'\n');
-            out.write_all(&line)?;
-        }
-        writeln!(out, "# {num_hits} hits found")
+        write_outfmt7_header(
+            out,
+            format_args!("{}", self.program_version),
+            iteration,
+            query_title,
+            target,
+            &self.spec.fields,
+            num_hits,
+        )
     }
 
-    /// outfmt 7's last line (`PrintNumProcessed`).
+    /// outfmt 7's last line (`PrintNumProcessed`, `write_outfmt7_epilog`).
     pub fn epilog(&self, out: &mut dyn Write, num_queries: usize) -> io::Result<()> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
-        writeln!(out, "# BLAST processed {num_queries} queries")
+        write_outfmt7_epilog(out, num_queries)
     }
 
     /// Whether the row of `subject` sets the subject's values, as a row whose lookup does not fail
@@ -2335,9 +2422,9 @@ impl<'a> TabularWriter<'a> {
     /// taxonomy and `sall*` it shows as NCBI's members keep them; other rows ignore it. `Some`: the
     /// row stops where NCBI has no result (`row_stop_field`), after the fields before it, and the
     /// caller ends the run with the bytes so far (`row_stop_end`).
-    pub fn row(
+    pub fn row<O: RowOut + ?Sized>(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut O,
         rows: &mut TabularRows,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
@@ -2396,9 +2483,9 @@ impl<'a> TabularWriter<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
-    fn failed_row(
+    fn failed_row<O: RowOut + ?Sized>(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut O,
         rows: &mut TabularRows,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
@@ -2488,9 +2575,13 @@ impl<'a> TabularWriter<'a> {
         // `SetSubjectId` set `m_SubjectId` before the throw (`SubjectIds`, `Length`).
         let own_id = subject_set || stage == FailedStage::Length;
         for (i, field) in spec.fields.iter().enumerate() {
+            // The field before, the delimiter: one insertion each (`RowOut`).
             if i > 0 {
-                out.extend_from_slice(&spec.delimiter);
+                out.end_insertion();
+                out.bytes().extend_from_slice(&spec.delimiter);
+                out.end_insertion();
             }
+            let out = out.bytes();
             if let Some((_, reason)) = stop.filter(|&(at, _)| at == i) {
                 return Some(RowStop {
                     subject: subject.index,
@@ -2596,7 +2687,10 @@ impl<'a> TabularWriter<'a> {
                 _ => push_num(out, 0),
             }
         }
-        out.push(b'\n');
+        // The last field, the line feed: one insertion each.
+        out.end_insertion();
+        out.bytes().push(b'\n');
+        out.end_insertion();
         None
     }
 
@@ -2604,9 +2698,9 @@ impl<'a> TabularWriter<'a> {
     /// such a row costs no call more than before the rows whose lookups fail (no NCBI
     /// counterpart: code placement only).
     #[inline(always)]
-    fn found_row(
+    fn found_row<O: RowOut + ?Sized>(
         &self,
-        out: &mut Vec<u8>,
+        out: &mut O,
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
         hsp: &TabularHsp<'_>,
@@ -2651,9 +2745,24 @@ impl<'a> TabularWriter<'a> {
         };
         let names = RowNames::of(spec, subject);
         for (i, field) in spec.fields.iter().enumerate() {
+            // The field before, the delimiter: one insertion each (`RowOut`).
             if i > 0 {
-                out.extend_from_slice(&spec.delimiter);
+                out.end_insertion();
+                out.bytes().extend_from_slice(&spec.delimiter);
+                out.end_insertion();
             }
+            // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:445-448
+            // `x_PrintFrames`: the query's frame, `/` and the subject's, each one insertion.
+            if *field == Frames {
+                let (q_frame, s_frame) = frames(hsp);
+                push_num(out.bytes(), q_frame);
+                out.end_insertion();
+                out.bytes().push(b'/');
+                out.end_insertion();
+                push_num(out.bytes(), s_frame);
+                continue;
+            }
+            let out = out.bytes();
             match field {
                 QuerySeqId => out.extend_from_slice(query.id),
                 QueryAccession => out.extend_from_slice(query.accession),
@@ -2725,12 +2834,8 @@ impl<'a> TabularWriter<'a> {
                 PercentPositives => out.extend_from_slice(
                     format_percent_identity_ncbi(positives, hsp.length, 2).as_bytes(),
                 ),
-                Frames => {
-                    let (q_frame, s_frame) = frames(hsp);
-                    push_num(out, q_frame);
-                    out.push(b'/');
-                    push_num(out, s_frame);
-                }
+                // Written above, in its three insertions.
+                Frames => {}
                 QueryFrame => push_num(out, hsp.q_frame),
                 SubjectFrame => push_num(out, frames(hsp).1),
                 Btop => {
@@ -2756,7 +2861,10 @@ impl<'a> TabularWriter<'a> {
                 QueryCovHsp => push_coverage(out, hsp.qcovhsp),
             }
         }
-        out.push(b'\n');
+        // The last field, the line feed: one insertion each.
+        out.end_insertion();
+        out.bytes().push(b'\n');
+        out.end_insertion();
         None
     }
 

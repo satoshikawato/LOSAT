@@ -158,6 +158,8 @@ fn outfmt7_query_lines_follow_the_ncbi_oracle() {
             .clone();
         let mut out = Vec::new();
         write_outfmt7_query_line(&mut out, &title).unwrap();
+        // The line's `\n` starts the database line's insertion (`write_outfmt7_header`).
+        out.push(b'\n');
         assert_eq!(out, line, "{defline:?}");
     }
 }

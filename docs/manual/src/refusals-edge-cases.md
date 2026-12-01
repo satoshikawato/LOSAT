@@ -236,6 +236,8 @@ A PSSM given with `-in_pssm` is refused when its input or content is one of thes
 - With `-out_ascii_pssm`, a PSSM query with a residue that its coding does not have. NCBI prints its letter from memory it never set.
 - A real number in a PSSM whose exponent overflows NCBI's 32-bit `int` (`1.55e-2147483647`) is read with the exact exponent, the smallest normal double; see [Differences](differences.md). The PSSM's ASN.1 text, ASN.1 binary and XML are read as NCBI reads them.
 
+With `-window_size 0` (the one-hit word finder) and a low `-threshold`, a search of a PSSM (rounds 2 and later of a FASTA query, and every round of `-in_pssm` and `-in_msa`, with `-subject` or `-db`) refuses a one-hit alignment of negative length whose window of 11 letters passes the PSSM's last position. NCBI reads past its matrix there and crashes. LOSAT writes the reports before it (the queries and rounds before) and then stops with the error (exit status 1). Round 1 of a FASTA query searches the query's letters, not a PSSM: there such an alignment makes NCBI read past its buffers, and it can crash; LOSAT reads the letters past the end as the end marker, as `blastp` does.
+
 ## deltablast
 
 These inputs are refused where NCBI BLAST+ 2.17.0 crashes, writes outside its alignment, reads past a profile file, converts NaN to an integer with undefined behaviour, or reads a domain database that is not built as it expects.
@@ -248,6 +250,7 @@ These inputs are refused where NCBI BLAST+ 2.17.0 crashes, writes outside its al
 - An empty (0-byte) `.wcounts` or `.obsr` file (at open; NCBI dereferences a null mapping and crashes). A 1-to-3-byte file is zero-padded to 4 bytes (as POSIX memory mapping zero-fills the rest of the last page) and checked like a 4-byte or longer file: a wrong magic number gets NCBI's corrupt-profile error, and a valid magic number opens cleanly when no domain hit reads it.
 - When a domain hit reads `.wcounts` or `.obsr`: a file shorter than its profile-count header, offset table, or requested profile data; an offset table that does not hold the hit profile's OID or has out-of-order offsets; or a profile holding fewer columns than the hit covers (NCBI reads past the mapping).
 - A `.wcounts` column whose residue counts sum to 0 aligned to a query residue other than `X` (NCBI divides 0 by 0 to get NaN and converts `log(NaN)` to an integer with undefined behaviour). When aligned to `X`, NCBI sets the frequency ratios to 0 without using the column, and LOSAT matches NCBI.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the PSSM's last position, in any round. NCBI reads past its matrix and crashes. LOSAT writes the reports before it and then stops with the error, as `psiblast` does.
 
 ## tblastn with `-in_pssm`
 

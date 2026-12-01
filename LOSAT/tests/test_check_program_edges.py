@@ -354,6 +354,22 @@ class WalkTests(unittest.TestCase):
             self.assertIs(contexts["c.rs"].test, False)
             self.assertNotIn("c.rs", sources)
 
+    def test_a_file_that_is_not_utf8_is_named(self) -> None:
+        # A bare UnicodeDecodeError names no file: the walk, `parsed` and the list name it.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "mod a;\n")
+            (src / "a.rs").write_bytes(b"fn f() {} // \xff\n")
+            (src / "b.rs").write_bytes(b"\xfe\n")
+            (src / "list.tsv").write_bytes(b"src\tdst\tscope\n\xff\n")
+            for read, name, at in ((lambda: ratchet.walk_modules(src), "a.rs", 13),
+                                   (lambda: ratchet.parsed(src, {}, "b.rs"), "b.rs", 0),
+                                   (lambda: ratchet.load_listed(src / "list.tsv"), "list.tsv", 14)):
+                with self.subTest(name), self.assertRaises(ValueError) as caught:
+                    read()
+                self.assertEqual(str(caught.exception),
+                                 f"{src / name}: not UTF-8 (invalid start byte at byte {at})")
+
     def test_every_masked_mod_declaration_has_the_word_in_the_raw_text(self) -> None:
         # The walk skips a file whose raw text has no MOD_WORD_RE match, which is sound only while
         # masking never makes `mod` + space + name out of text that has no word `mod`: a blanked
@@ -500,6 +516,15 @@ class OutcomeTests(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertIn("LOSAT/src/algorithm/blastn/mod.rs:", out)
                 self.assertIn(message, out)
+
+    def test_a_source_that_is_not_utf8_exits_2_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            (root / "LOSAT/src/algorithm/blastn/mod.rs").write_bytes(b"pub fn f() {} // \xff\n")
+            code, out = run(root, [])
+            self.assertEqual(code, 2, out)
+            self.assertIn("LOSAT/src/algorithm/blastn/mod.rs: not UTF-8 (invalid start byte", out)
 
     def test_an_unresolved_module_outside_algorithm_is_not_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

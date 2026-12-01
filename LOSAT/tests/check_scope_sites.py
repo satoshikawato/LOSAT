@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Keep the sites that decide which holder a Seq-id resolves to from growing in number.
+"""The sites that decide which holder a Seq-id resolves to: the finder of family `scope`.
 
-No NCBI counterpart: this checks LOSAT's own code structure, not ported behavior.
+No NCBI counterpart: this reads LOSAT's own code structure, not ported behavior.
 
 NCBI answers "which holder does this Seq-id resolve to" and "does a query of the batch take this
 subject" with one object, the scope (a priority-ordered list of data sources with one cache of
@@ -11,13 +11,16 @@ compose: `seqid::relation::ScopeIndex` (queries and subjects of an archive), `re
 (`blastinput::query_batch::QueryScope`, whose lookups line RG item XT moves to
 `seqid::relation::QueryIndex`). From 2026-11-24 to 2026-12-01 about 29 pull requests fixed that one
 question at about 11 separate sites, with 3 key indexes. These sites move into one module,
-`LOSAT/src/scope/` (one `Scope` with one `resolve()`, line DBID, 2026-12-01); until they have
-moved, this ratchet makes every new site visible, and it does not let a site come back once it
-has gone.
+`LOSAT/src/scope/` (one `Scope` with one `resolve()`, line DBID, 2026-12-01). Until they have
+moved, `check_owner_sites.py` counts them as its family `scope`, per file and kind, in
+`LOSAT/tests/owner_sites.tsv` like every other family (its docstring has the list's rules: the
+policy lines, `frozen`, the cases and the comparison with a pull request's base); this file finds
+them, and `LOSAT/tests/scope_owners.tsv`, the family's own data, names the owners.
 
-It counts, per file under `LOSAT/src/` outside the module `scope` (`scope.rs` and `scope/`) and
-outside test code, the sites of these kinds in the code (comments, string and char literals
-blanked, as `check_program_edges.py` masks them). A kind is what the site does:
+The family counts, per file under `LOSAT/src/` outside the module `scope` (`scope.rs` and
+`scope/`, the family's owners) and outside test code, the sites of these kinds (the family's
+keys) in the code (comments, string and char literals blanked, as `check_program_edges.py` masks
+them). A kind is what the site does:
 - `lookup`: a call of a method by which an owner of the scope's facts answers a question. The
   owners are the types and traits that `LOSAT/tests/scope_owners.tsv` lists (`owner` rows: the
   batch's queries, the key indexes, the database-load walks, the found and shown queries, ...).
@@ -39,12 +42,13 @@ blanked, as `check_program_edges.py` masks them). A kind is what the site does:
   Owner::f(..)`, `let x = Owner { .. }`) in its own file (`--names` prints them). Not counted: the
   code inside the owners' blocks (an owner's own code moves with it), the names that other kinds
   count (`loads`, `prefetched`, the keys and the refusals below), and what a `not-a-site` row of
-  `scope_owners.tsv` takes out, each with its reason: a name (a getter such as `is_empty`, a
-  builder such as `add`, a constructor), a receiver and a name (`taxdb.found`, a value of another
-  type) and a file and a type (`algorithm/tblastn/database.rs:CallReads`, another type of an owner's
-  name: its blocks define no counted name). Every use of the free lookup functions `scope_finds`
-  and `note_generated_find` (a call, a path, an import) counts too, not their definitions. Not
-  counted in `seqid/relation.rs`, whose index types answer these lookups.
+  `scope_owners.tsv` takes out, each with its reason: one owner's method (`QueryIndex::finish`, a
+  getter, a builder, a constructor; the same name in another owner still counts), a receiver and
+  a name (`taxdb.found`, a value of another type) and a file and a type
+  (`algorithm/tblastn/database.rs:CallReads`, another type of an owner's name: its blocks define no
+  counted name). Every use of the free lookup functions `scope_finds` and `note_generated_find` (a
+  call, a path, an import) counts too, not their definitions. Not counted in `seqid/relation.rs`,
+  whose index types answer these lookups (an owner of the key `lookup`).
 - `subject_keys`: the keys a lookup asks with. Every use of `query_scope_keys` and `reported_keys`
   in the same way (a read of `ParsedSubject`'s cache field of that name counts: it bypasses the
   method), and a `QueryScopeKeys` or `ReportedKeys` built by a path (`ReportedKeys::of(..)`) or a
@@ -66,10 +70,10 @@ blanked, as `check_program_edges.py` masks them). A kind is what the site does:
   `struct <Name>ScopeIndex`): its imports, types, paths and definitions. Text cannot tell
   `relation::ScopeIndex` (re-exported as `id_scope::ScopeIndex`) from `db_subject`'s own private
   `ScopeIndex`, so both count.
-- `query_index_new`: outside `blastinput/query_batch.rs` and `seqid/relation.rs`, which own them,
-  the forms that build a `QueryScope` or a `QueryIndex` by its name: a path into it
-  (`QueryScope::of_shown(..)`, `QueryIndex::default()`, `<QueryScope>::default()`; a path to a
-  method such as `QueryScope::has_key` counts here too), a struct literal (`QueryScope { .. }`; a
+- `query_index_new`: outside `blastinput/query_batch.rs` and `seqid/relation.rs`, which own them
+  (owners of this key), the forms that build a `QueryScope` or a `QueryIndex` by its name: a path
+  into it (`QueryScope::of_shown(..)`, `QueryIndex::default()`, `<QueryScope>::default()`; a path to
+  a method such as `QueryScope::has_key` counts here too), a struct literal (`QueryScope { .. }`; a
   return type `-> QueryScope {` is not one), a turbofish (`collect::<QueryScope>()`), an `impl`
   header that names it, and `Self::name` or `Self { .. }` in such an `impl`; and every use of a
   function that builds a `QueryIndex` from a batch's records or ids, a name `index_of_*`
@@ -94,65 +98,40 @@ that; a `not-a-site` row takes a reviewed one out. These it does not see (known 
   not written where it is declared (`let seen = report.seen();`, a closure's parameter without a
   type, a pattern's binding) or is declared in another file (a parameter or a `let` there); a
   `site receiver.name` row of `scope_owners.tsv` counts such a call;
+- a call of a `typed` name through an accessor of a wrapper (`x.borrow_mut().load(s)`,
+  `x.lock().unwrap().held(..)`, `x.as_ref().unwrap().of(a, b)`, `x.clone().any()`) or on a
+  parenthesized receiver (`(x).any()`): the receiver is the accessor's result, which no
+  declaration names (none in the tree of 2026-12-01; a `site` row counts one);
+- a method call whose `.` is followed by a comment that holds another comment
+  (`x. /* a /* b */ c */ decide()`): a file that names no owner is chosen by its raw text, which
+  does not pair nested comments;
 - a call on a receiver that a `not-a-site` row names, whatever the receiver's type: the rows name
-  variables, not types (and the receivers that hold an owner are names too: a variable of another
-  type named as an owner's field counts, a stable over-count).
+  variables, not types.
+And it counts (known over-count): a `typed` name called on a variable of another type that has the
+name of a receiver that holds an owner (`let mut seen = v.into_iter(); seen.any(|x| ..)` counts
+because an owner's field is named `seen`): rename the variable, or take the call out with a
+`not-a-site seen.any` row while the family's policy allows an added row (not once it is
+shrink-only).
 
-Test code is not counted:
-- a file under `LOSAT/src/` that only tests read: `check_crate_test_files.py` follows the `mod x;`
-  and `include!` declarations from the crate roots, and a file reached only from items under
-  `#[cfg(test)]` or `#[cfg(all(test, ..))]` is a test file (these are the `*_tests.rs`, `tests.rs`,
-  `tests_*.rs` and `*_tests/` files that `exclude` in LOSAT/Cargo.toml leaves out of the package);
-  a file named so that the build reads counts;
-- in the other files, an item, statement, field or match arm under a `cfg` that requires `test`,
-  a `#[test]` fn, and a file under an inner `#![cfg(test)]` (the test spans of
-  `check_program_edges.py`). An owner block in test code defines no counted name.
-`LOSAT/tests/` and the other crates of the repository are not read: these items live in
-crate-private modules, which they cannot reach. A file under `LOSAT/src/` that no declaration
-reaches is counted.
+Test code is not counted, as `check_owner_sites.py` reads it for every family (its docstring): a
+file reached only through `#[cfg(test)] mod x;`, a `*_tests.rs` or `tests.rs` that no crate root
+reaches, and in the other files an item, statement, field or match arm under a `cfg` that requires
+`test`, a `#[test]` fn and a file under an inner `#![cfg(test)]`. An owner block in test code
+defines no counted name. `LOSAT/tests/` and the other crates of the repository are not read: these
+items live in crate-private modules, which they cannot reach.
 
-`LOSAT/tests/scope_sites.tsv` lists the reviewed counts, `file<TAB>kind<TAB>count<TAB>case`: `count`
-is the number of sites the file may have of that kind (1 or more; remove a row at 0); `case` is `-`,
-or what the sites added to the row are for: the frozen fixture row and the pull request or branch,
-`<row> #<number>` or `<row> <branch>` (a branch is a name with a `/`; several joined by `; `).
-Without `--base` the check compares the tree with the list. With `--base <commit>` (CI: the base
-of a pull request into `dev`, `github.event.pull_request.base.sha`; a promotion into `main` is
-checked against the list only, each of its changes was compared with its base when it merged into
-`dev`) it also compares the list and `scope_owners.tsv` with their copies at that commit (`git
-show <commit>:<path>`, read by the names of their header's columns, so that a pull request that
-changes a table's format still reads its base), so that a pull request cannot raise its own
-reference:
-- a row above its count at the base matters only when its kind's total (the sum of the kind's
-  rows) is above the base's: a site that moves to another file keeps the total;
-- an added `not-a-site` row, or an added `typed` row that is not the base's `not-a-site` row of
-  the name, takes sites out of the count: it names its case in its `case` cell (`#<number>` or
-  `<branch>`); a removed `owner` or `site` row is refused (a row that matches nothing may stay).
-One comment line of the list sets what such a row needs, as data:
-- `# growth: open-until-C5`: until v0.2.0's cut C5 the other lines fix v0.2.0's defects
-  themselves, so a pull request may add a row or raise one when the row names its case (a case
-  other than the base's), and add an owners' row that names its case;
-- `# growth: closed`: no row may stand above its count at the base in a kind whose total rose, and
-  no owners' row may be added that takes sites out. Who sets it: line DBID, after v0.2.0's C5
-  (2026-12-04 18:00 JST); nothing else changes then. While the list at the base says `closed`,
-  growth stays closed for the pull request whatever its own list says.
-The ratchet reports, one tab-separated line each with the lines of the file's sites of that kind:
-- UNEXPECTED: a file and kind that are not listed, or a count above its row (a new site: decide
-  it at a listed site or in `LOSAT/src/scope/`; while growth is open, a row raised for it with its
-  case passes; a call of another type's method of an owner's name: a `not-a-site receiver.name`
-  row takes it out); a row above its count at the base, or an owners' row added or removed, as
-  above (growth closed: remove the new site, or ask line DBID).
-- STALE: a count below its row (a site has gone): lower the row, or remove it at 0. Fewer sites
-  are welcome; when the site only moved behind a name that no owner defines, list that owner.
+`scope_owners.tsv` is the family's data, so `check_owner_sites.py --base <commit>` compares it with
+its copy at that commit as it compares the list (`compare`): an added `not-a-site` or `owner` row,
+or an added `typed` row that is not the base's `not-a-site` row of that name, takes sites out of
+the count, so it names its pull request or branch in its `case` cell while the family's policy is
+`reasons` and is refused once it is `shrink-only`; a removed `owner` or `site` row is refused (a
+row that matches nothing may stay).
 
-Usage: python3 LOSAT/tests/check_scope_sites.py --root . [--base <commit>]
-       python3 LOSAT/tests/check_scope_sites.py --root . --list
-       python3 LOSAT/tests/check_scope_sites.py --root . --names
-       (`--list` prints every counted file and kind with its count and lines, `--list | cut -f1-3`
-       the `file`, `kind` and `count` of each row; `--names` prints each counted name of the
-       owners with where it is defined and can be called, then each receiver that holds an owner
-       with where it is declared)
-Exit status: 0 clean, 1 findings, 2 a source file, LOSAT/Cargo.toml, a list or the base could not
-be read, or a list is malformed.
+Usage: python3 LOSAT/tests/check_scope_sites.py --root . [--names]
+       (prints each counted name of the owners with where it is defined and can be called, then
+       each receiver that holds an owner with where it is declared; the counts are
+       `check_owner_sites.py --root . --list`'s `scope` rows)
+Exit status: 0, or 2 when a source file or `scope_owners.tsv` could not be read or is malformed.
 """
 
 from __future__ import annotations
@@ -160,40 +139,27 @@ from __future__ import annotations
 import argparse
 import bisect
 import functools
-import os
 import re
-import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_crate_test_files as crate_files  # noqa: E402  (which files only tests read)
 import check_program_edges as program_edges  # noqa: E402  (masking and the test spans of a file)
 
 CRATE = "LOSAT"
 SRC = "src"
-SCOPE_MODULE = ("scope.rs", "scope/")  # under LOSAT/src
-QUERY_SCOPE_OWNER = "blastinput/query_batch.rs"  # under LOSAT/src
-INDEX_OWNER = "seqid/relation.rs"  # under LOSAT/src
-LIST_PATH = "LOSAT/tests/scope_sites.tsv"
+SRC_PREFIX = f"{CRATE}/{SRC}/"
 OWNERS_PATH = "LOSAT/tests/scope_owners.tsv"
-LIST_HEADER = ("file", "kind", "count", "case")
 OWNERS_HEADER = ("entry", "name", "reason", "case")
 OWNER, TYPED, NOT_A_SITE, SITE = "owner", "typed", "not-a-site", "site"
 NO_CASE = "-"
-CASE_SEPARATOR = "; "
-# The pull request (`#1830`) or the branch (`feature/rg-x7`: a name with a `/`) of a case.
+# The pull request (`#1830`) or the branch (`feature/rg-x7`: a name with a `/`) of a case: of a row
+# of the owners' table here, and of a row of `owner_sites.tsv` (`check_owner_sites.py` reads it).
 PULL_RE = r"(?:#[0-9]+|[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]*[A-Za-z0-9_])"
-# One case of a row of the list: the frozen fixture row and the pull request or branch.
-CASE_RE = re.compile(rf"[A-Za-z0-9_][^\s;#]* {PULL_RE}")
-# The case of a row of the owners' table: the pull request or branch that adds it.
 OWNER_CASE_RE = re.compile(PULL_RE)
-GROWTH_RE = re.compile(r"#\s*growth:\s*(\S+)\s*$")
-GROWTH_OPEN = "open-until-C5"
-GROWTH_CLOSED = "closed"
+SHRINK_ONLY = "shrink-only"  # `check_owner_sites.py`'s policy that takes no added row
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 NOT_IDENT_BEFORE = r"(?<![A-Za-z0-9_])"
@@ -241,7 +207,6 @@ SELF_PATH_RE = re.compile(rf"{NOT_IDENT_BEFORE}Self\s*::\s*({IDENT})")
 SELF_LITERAL_RE = re.compile(rf"{NOT_IDENT_BEFORE}Self\s*\{{")
 IMPL_RE = re.compile(rf"{NOT_IDENT_BEFORE}impl{NOT_IDENT_AFTER}")
 UNSAFE_AT_END_RE = re.compile(rf"{NOT_IDENT_BEFORE}unsafe\s*$")
-SKIPPED_DIRS = frozenset({".git", ".worktrees", "target", "node_modules"})
 
 
 @functools.lru_cache(maxsize=8)
@@ -435,7 +400,7 @@ RECEIVER_BEFORE_RE = re.compile(rf"({IDENT})\s*\??\s*$")
 class OwnerData:
     """The rows of `scope_owners.tsv`."""
     owners: frozenset[str]  # owner types and traits
-    not_names: frozenset[str] = frozenset()  # `not-a-site` names: never counted
+    not_methods: frozenset[tuple[str, str]] = frozenset()  # `not-a-site` (Owner, name): not counted
     not_calls: frozenset[tuple[str, str]] = frozenset()  # `not-a-site` (receiver, name)
     not_blocks: frozenset[tuple[str, str]] = frozenset()  # `not-a-site` (file, Type): no owner
     sites: frozenset[tuple[str, str]] = frozenset()  # `site` (receiver, name) of a typed name
@@ -786,7 +751,7 @@ def derive(sources: dict[str, "program_edges.SourceFile"], data: OwnerData) -> D
         for owner, of_trait, open_, close in blocks:
             derived.blocks.setdefault(rel, []).append((open_, close + 1))
             for name, at, visibility in block_fns(source.masked, open_, close):
-                if claimed_elsewhere(name) or name in data.not_names:
+                if claimed_elsewhere(name) or (owner, name) in data.not_methods:
                     continue
                 region = None if of_trait else region_of(rel, visibility)
                 table = derived.typed if name in data.typed else derived.methods
@@ -939,6 +904,7 @@ def lookup_sites(masked: str, ctx: Context = Context()) -> list[int]:
 
 
 CALL_ENTRY_RE = re.compile(rf"({IDENT}(?:\(\))?)\.({IDENT})")
+METHOD_ENTRY_RE = re.compile(rf"({IDENT})::({IDENT})")
 BLOCK_ENTRY_RE = re.compile(rf"([A-Za-z0-9_/]+\.rs):({IDENT})")
 
 
@@ -951,9 +917,14 @@ class OwnerRow:
 
 def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
     """The rows of `scope_owners.tsv` (`entry<TAB>name<TAB>reason<TAB>case`): `owner Type`,
-    `typed name`, `not-a-site name`, `not-a-site receiver.name`, `not-a-site file.rs:Type` and
-    `site receiver.name`; `case` is `-` or the pull request or branch that adds the row."""
-    owners, typed, not_names, not_calls, not_blocks, sites = set(), set(), set(), set(), set(), set()
+    `typed name`, `not-a-site Owner::name`, `not-a-site receiver.name`, `not-a-site file.rs:Type`
+    and `site receiver.name`; `case` is `-` or the pull request or branch that adds the row."""
+    owners: set[str] = set()
+    typed: set[str] = set()
+    not_methods: set[tuple[str, str]] = set()
+    not_calls: set[tuple[str, str]] = set()
+    not_blocks: set[tuple[str, str]] = set()
+    sites: set[tuple[str, str]] = set()
     rows = [(n, line.split("\t")) for n, line in enumerate(text.splitlines(), start=1)
             if line.strip() and not line.startswith("#")]
     if not rows or tuple(rows[0][1]) != OWNERS_HEADER:
@@ -965,10 +936,11 @@ def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
         ok = (len(cells) == 4 and cells[2].strip()
               and (cells[3] == NO_CASE or OWNER_CASE_RE.fullmatch(cells[3])))
         call, block = CALL_ENTRY_RE.fullmatch(name), BLOCK_ENTRY_RE.fullmatch(name)
+        method = METHOD_ENTRY_RE.fullmatch(name)
         if ok and entry in (OWNER, TYPED) and re.fullmatch(IDENT, name):
             (owners if entry == OWNER else typed).add(name)
-        elif ok and entry == NOT_A_SITE and re.fullmatch(IDENT, name):
-            not_names.add(name)
+        elif ok and entry == NOT_A_SITE and method:
+            not_methods.add((method.group(1), method.group(2)))
         elif ok and entry in (NOT_A_SITE, SITE) and call:
             (not_calls if entry == NOT_A_SITE else sites).add((call.group(1), call.group(2)))
         elif ok and entry == NOT_A_SITE and block:
@@ -976,7 +948,7 @@ def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
         else:
             raise ValueError(
                 f"{where}:{number}: want `{OWNER}<TAB>Type`, `{TYPED}<TAB>name`, "
-                f"`{NOT_A_SITE}<TAB>name`, `{NOT_A_SITE}<TAB>receiver.name`, "
+                f"`{NOT_A_SITE}<TAB>Owner::name`, `{NOT_A_SITE}<TAB>receiver.name`, "
                 f"`{NOT_A_SITE}<TAB>file.rs:Type` or `{SITE}<TAB>receiver.name`, each with a "
                 f"reason and a case (`{NO_CASE}`, or the pull request or branch that adds the "
                 f"row: `#<number>` or `<branch>`)")
@@ -984,19 +956,20 @@ def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
             raise ValueError(f"{where}:{number}: {entry} {name} is listed twice")
         seen.add((entry, name))
         parsed.append(OwnerRow(entry, name, cells[3]))
+    unowned = sorted(f"{o}::{n}" for o, n in not_methods if o not in owners)
+    if unowned:
+        raise ValueError(f"{where}: `{NOT_A_SITE}` rows of a type that no `{OWNER}` row names: "
+                         f"{', '.join(unowned)}")
     stray = sorted(f"{r}.{n}" for r, n in sites if n not in typed)
     if stray:
         raise ValueError(f"{where}: `{SITE}` rows of a name that no `{TYPED}` row names: "
                          f"{', '.join(stray)} (a name not listed counts on every receiver)")
-    both = sorted(typed & not_names)
-    if both:
-        raise ValueError(f"{where}: both `{TYPED}` and `{NOT_A_SITE}`: {', '.join(both)}")
-    return OwnerData(frozenset(owners), frozenset(not_names), frozenset(not_calls),
+    return OwnerData(frozenset(owners), frozenset(not_methods), frozenset(not_calls),
                      frozenset(not_blocks), frozenset(sites), frozenset(typed)), parsed
 
 
 def load_owners(path: Path) -> OwnerData:
-    return parse_owners(path.read_text(encoding="utf-8"), str(path))[0]
+    return parse_owners(program_edges.read_utf8(path), str(path))[0]
 
 
 def literals(masked: str, types: Sequence[str], definitions: bool) -> list[int]:
@@ -1078,262 +1051,123 @@ def query_index_new_sites(masked: str, ctx: Context | None = None) -> list[int]:
 class Kind:
     name: str
     sites: Callable[[str, Context], list[int]]  # offsets in the masked text of a file
-    skips: tuple[str, ...] = ()  # files (under LOSAT/src) where the kind is not counted
 
 
 KINDS = (
-    Kind("lookup", lookup_sites, skips=(INDEX_OWNER,)),
+    Kind("lookup", lookup_sites),
     Kind("subject_keys", subject_keys_sites),
     Kind("query_refusal", refusal_sites),
     Kind("scope_walk", scope_walk_sites),
     Kind("scope_index", scope_index_sites),
-    Kind("query_index_new", query_index_new_sites, skips=(QUERY_SCOPE_OWNER, INDEX_OWNER)),
+    Kind("query_index_new", query_index_new_sites),
 )
 KIND_NAMES = tuple(kind.name for kind in KINDS)
 
 
-def in_scope_module(rel: str) -> bool:
-    """Whether `rel` (under LOSAT/src) is a file of the module `scope`."""
-    return rel == SCOPE_MODULE[0] or rel.startswith(SCOPE_MODULE[1])
+# ---- The family's hooks in check_owner_sites.py --------------------------------------------------
+# `check_owner_sites.py` walks the tree, leaves out test code and the owners (the module `scope`;
+# `seqid/relation.rs` for `lookup` and `query_index_new`, `blastinput/query_batch.rs` for
+# `query_index_new`) and counts; `bind` reads the owners' blocks once before its per-file loop,
+# and `compare` compares `scope_owners.tsv` with its copy at a pull request's base.
+
+# A source file as check_owner_sites.py gives it: `rel` from the repository root, `masked`,
+# `pairs`, `in_test(offset)` and `line(offset)` (its `Text`).
+Source = object
+# A pull request's base as check_owner_sites.py gives it (its `BaseCommit`): `sha`, and
+# `table(path, names)`, the rows of a table at the base by its columns' names (None: not there).
+Base = object
+Code = tuple[str, str, Callable[[], Source]]  # (file from the repository root, text, loader)
 
 
-def source_files(crate: Path) -> set[str]:
-    """Every file under LOSAT/src, relative to LOSAT/ (with `/`)."""
-    files = set()
-    for directory, subdirs, names in os.walk(crate / SRC):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIPPED_DIRS)
-        for name in names:
-            files.add(Path(directory, name).relative_to(crate).as_posix())
-    return files
+def under_src(rel: str) -> str:
+    return rel[len(SRC_PREFIX):] if rel.startswith(SRC_PREFIX) else rel
 
 
-def test_files(crate: Path, files: set[str]) -> set[str]:
-    """The files that only tests read, by the module walk of `check_crate_test_files.py`."""
-    manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
-    roots = crate_files.crate_roots(manifest, files)
-    if not roots:
-        raise ValueError(f"{crate}/Cargo.toml: no crate root under {SRC}/")
-    reach, _unresolved, _unread = crate_files.walk(crate, files, roots)
-    return {path for path, r in reach.items() if not r.build}
-
-
-def read_sources(root: Path, data: OwnerData
-                 ) -> tuple[dict[str, "program_edges.SourceFile"], Derived]:
-    """The counted files (under LOSAT/src; not test files, not the module `scope`) whose text
-    holds a name of a kind, an owner or a call of an owner's counted name, or may call a `typed`
-    name on a receiver that holds an owner (`raw_typed_call`), masked; and the owners' counted
-    names."""
-    crate = root / CRATE
-    if not (crate / SRC / "lib.rs").is_file():
-        raise ValueError(f"{crate / SRC}: no lib.rs (is --root the repository root?)")
-    files = source_files(crate)
-    tests = test_files(crate, files)
-    texts = {}
-    for path in sorted(files):
-        rel = path[len(SRC) + 1:]
-        if not path.endswith(".rs") or path in tests or in_scope_module(rel):
-            continue
-        try:
-            texts[rel] = (crate / path).read_text(encoding="utf-8")
-        except UnicodeDecodeError as error:
-            raise ValueError(f"{crate / path}: not UTF-8 ({error.reason} at byte {error.start})")
+def bind(root: Path, code: Sequence[Code]
+         ) -> tuple[Callable[[Source], Iterator[tuple[int, str, str]]], Callable[[str, str], bool]]:
+    """The family's finder and file filter for this tree: `code` is every file the family reads
+    (code, not an owner of every kind). The owners' blocks and the receivers that hold an owner
+    are read once, from the files that name an owner; a file is then read when its text holds a
+    name of a kind, an owner or a call of an owner's counted name, or may call a `typed` name on a
+    receiver that holds an owner (`raw_typed_call`)."""
+    data = load_owners(root / OWNERS_PATH)
     owners = tuple(sorted(data.owners))
-    owner_files = {rel: program_edges.SourceFile(rel, text) for rel, text in texts.items()
+    owner_files = {under_src(rel): load() for rel, text, load in code
                    if owners and name_starts(text, owners, first=True)}
     derived = derive(owner_files, data)
     words = STATIC_NAMES + owners
-    calls_of = [rf"\.\s*{name_re(sorted(derived.methods)).pattern}"] if derived.methods else []
+    # The gap after the `.` may hold a comment (`x. /* c */ decide()`), as in `raw_call_re`.
+    calls_of = ([rf"\.{RAW_GAP}{name_re(sorted(derived.methods)).pattern}"]
+                if derived.methods else [])
     candidate = re.compile("|".join([*map(re.escape, words), *calls_of]))
     # A `typed` name called on a field or a function's result that holds an owner (a parameter
     # or a `let` that holds one is declared in a file that names the owner, one of `owner_files`).
     typed = tuple(sorted(derived.typed))
     held = frozenset(derived.receivers) | frozenset(r for r, _ in data.sites)
-    sources = {rel: owner_files.get(rel) or program_edges.SourceFile(rel, text)
-               for rel, text in texts.items() if rel in owner_files or candidate.search(text)
-               or typed and held and raw_typed_call(text, typed, held)}
-    return sources, derived
 
+    def reads(rel: str, text: str) -> bool:
+        return (under_src(rel) in owner_files or candidate.search(text) is not None
+                or bool(typed and held and raw_typed_call(text, typed, held)))
 
-def find_sites(root: Path, data: OwnerData
-               ) -> tuple[dict[tuple[str, str], list[int]], Derived]:
-    """(repository-relative file, kind) -> the lines of its sites, for each file and kind with
-    one; and the owners' counted names."""
-    sources, derived = read_sources(root, data)
-    found: dict[tuple[str, str], list[int]] = {}
-    for rel, source in sorted(sources.items()):
-        ctx = Context(rel, data, derived)
+    def find(source: Source) -> Iterator[tuple[int, str, str]]:
+        ctx = Context(under_src(source.rel), data, derived)  # type: ignore[attr-defined]
         for kind in KINDS:
-            if rel in kind.skips:
-                continue
-            at = sorted(set(kind.sites(source.masked, ctx)))
-            lines = [source.line(a) for a in at if not source.in_test(a)]
-            if lines:
-                found[(f"{CRATE}/{SRC}/{rel}", kind.name)] = lines
-    return found, derived
+            for at in sorted(set(kind.sites(source.masked, ctx))):  # type: ignore[attr-defined]
+                yield at, kind.name, ""
+
+    return find, reads
 
 
-@dataclass(frozen=True)
-class Row:
-    count: int
-    case: str
-
-
-def growth_of(text: str, where: str) -> str:
-    """The growth line of a list: `open-until-C5` or `closed`."""
-    growth = [m.group(1) for line in text.splitlines() if (m := GROWTH_RE.match(line))]
-    if len(growth) != 1 or growth[0] not in (GROWTH_OPEN, GROWTH_CLOSED):
-        raise ValueError(f"{where}: want one line `# growth: {GROWTH_OPEN}` or "
-                         f"`# growth: {GROWTH_CLOSED}`")
-    return growth[0]
-
-
-def table_rows(text: str) -> list[tuple[int, list[str]]]:
-    """The rows of a tab-separated table (line number, cells), header first; `#` lines left out."""
-    return [(number, line.split("\t")) for number, line in enumerate(text.splitlines(), start=1)
-            if line.strip() and not line.startswith("#")]
-
-
-def parse_listed(text: str, where: str) -> tuple[str, dict[tuple[str, str], Row]]:
-    """The growth line (`open-until-C5` or `closed`) and the rows of a list: (file, kind) ->
-    row."""
-    growth = growth_of(text, where)
-    rows = table_rows(text)
-    if not rows or tuple(rows[0][1]) != LIST_HEADER:
-        raise ValueError(f"{where}: the first row must be the header `{'<TAB>'.join(LIST_HEADER)}`")
-    listed: dict[tuple[str, str], Row] = {}
-    for number, cells in rows[1:]:
-        if (len(cells) != 4 or not cells[0] or cells[1] not in KIND_NAMES
-                or not cells[2].isdigit() or int(cells[2]) < 1 or not case_ok(cells[3])):
-            raise ValueError(
-                f"{where}:{number}: want `file<TAB>kind<TAB>count<TAB>case` with kind one of "
-                f"{', '.join(KIND_NAMES)}, a count of 1 or more and a case: `{NO_CASE}`, or the "
-                f"frozen fixture row and the pull request or branch, `<row> #<number>` or "
-                f"`<row> <branch>` (a branch has a `/`; several joined by `{CASE_SEPARATOR}`)"
-            )
-        key = (cells[0], cells[1])
-        if key in listed:
-            raise ValueError(f"{where}:{number}: {cells[0]} {cells[1]} is listed twice")
-        listed[key] = Row(int(cells[2]), cells[3])
-    return growth, listed
-
-
-def case_ok(case: str) -> bool:
-    return case == NO_CASE or all(CASE_RE.fullmatch(c) for c in case.split(CASE_SEPARATOR))
-
-
-def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]:
-    """The rows of a table at the base, read by the names of its header's columns (`names` must
-    be among them), so that a pull request that changes a table's format still reads its base."""
-    rows = table_rows(text)
-    header = rows[0][1] if rows else []
-    if not set(names) <= set(header):
-        raise ValueError(f"{where}: no header with the columns {', '.join(names)}")
-    return [dict(zip(header, cells)) for _, cells in rows[1:]]
-
-
-def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                          encoding="utf-8", check=False)
-
-
-def shown_at(root: Path, base: str, path: str) -> str | None:
-    """The text of `path` at the commit `base` (None: not in that commit)."""
-    shown = git(root, "show", f"{base}:{path}")
-    if shown.returncode != 0:
-        if git(root, "cat-file", "-e", f"{base}:{path}").returncode != 0:
-            return None
-        raise ValueError(f"base {base}: {path} could not be read: {shown.stderr.strip()}")
-    return shown.stdout
-
-
-@dataclass(frozen=True)
-class Base:
-    """The list and the owners' table at the pull request's base."""
-    growth: str
-    listed: dict[tuple[str, str], Row]
-    owner_rows: frozenset[tuple[str, str]] | None  # (entry, name); None: no table there
-
-
-def read_base(root: Path, base: str) -> Base | None:
-    """The list and the owners' table at the commit `base` (None: the list is not in that
-    commit, as in the pull request that adds it). Read by their columns' names; a row of the
-    list whose count is not a number is left out (0 there)."""
-    if git(root, "cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
-        raise ValueError(f"base {base}: no such commit in {root} (fetch it first)")
-    text = shown_at(root, base, LIST_PATH)
-    if text is None:
-        return None
-    where = f"{base}:{LIST_PATH}"
-    listed = {(row["file"], row["kind"]): Row(int(row["count"]), row.get("case") or NO_CASE)
-              for row in columns(text, where, ("file", "kind", "count"))
-              if row["count"].isdigit()}
-    owners = shown_at(root, base, OWNERS_PATH)
-    owner_rows = None if owners is None else frozenset(
-        (row["entry"], row["name"])
-        for row in columns(owners, f"{base}:{OWNERS_PATH}", ("entry", "name")))
-    return Base(growth_of(text, where), listed, owner_rows)
-
-
-def totals(listed: dict[tuple[str, str], Row]) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for (_, kind), row in listed.items():
-        out[kind] = out.get(kind, 0) + row.count
-    return out
-
-
-def evaluate(
-    found: dict[tuple[str, str], list[int]], listed: dict[tuple[str, str], Row], growth: str,
-    base: dict[tuple[str, str], Row] | None,
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
-    """(unexpected, raised, stale): the (file, kind) counted above its row (or not listed); the
-    rows above their count at the base, in a kind whose total rose above the base's (a site
-    that only moved to another file keeps the total), that the growth line does not allow
-    (without a case of their own while open, any when closed); the rows counted below."""
-    unexpected = sorted(key for key, lines in found.items()
-                        if len(lines) > (listed[key].count if key in listed else 0))
-    raised = []
-    if base is not None:
-        now, before_all = totals(listed), totals(base)
-        for key, row in sorted(listed.items()):
-            before = base.get(key)
-            if row.count <= (before.count if before else 0) or now[key[1]] <= before_all.get(
-                    key[1], 0):
-                continue
-            if growth == GROWTH_CLOSED or row.case == NO_CASE or (before and row.case == before.case):
-                raised.append(key)
-    stale = sorted(key for key, row in listed.items() if len(found.get(key, ())) < row.count)
-    return unexpected, raised, stale
-
-
-def narrowed(rows: Sequence[OwnerRow], at_base: frozenset[tuple[str, str]], growth: str
+def narrowed(rows: Sequence[OwnerRow], at_base: frozenset[tuple[str, str]], policy: str
              ) -> list[tuple[str, str, str]]:
     """The rows of the owners' table that take sites out of the count against its rows at the
-    base, as (`added` or `removed`, entry, name): an added `not-a-site` row, an added `typed` row
-    (not when it replaces the base's `not-a-site` row of the name), each without a case of its
-    own while open, any when closed; and a removed `owner` or `site` row (a row that matches
-    nothing may stay)."""
+    base, as (`added` or `removed`, entry, name): an added `not-a-site` or `owner` row (an owner's
+    blocks are not counted), an added `typed` row (not when it replaces a `not-a-site` row of the
+    base for the name), each without a case of its own under `reasons`, any under `shrink-only`;
+    and a removed `owner` or `site` row (a row that matches nothing may stay)."""
     now = {(row.entry, row.name) for row in rows}
+    base_names = {name.rsplit("::", 1)[-1] for entry, name in at_base if entry == NOT_A_SITE}
     found = []
     for row in rows:
         if (row.entry, row.name) in at_base or not (
-                row.entry == NOT_A_SITE
-                or row.entry == TYPED and (NOT_A_SITE, row.name) not in at_base):
+                row.entry in (NOT_A_SITE, OWNER)
+                or row.entry == TYPED and row.name not in base_names):
             continue
-        if growth == GROWTH_CLOSED or row.case == NO_CASE:
+        if policy == SHRINK_ONLY or row.case == NO_CASE:
             found.append(("added", row.entry, row.name))
     found += [("removed", entry, name) for entry, name in sorted(at_base)
               if entry in (OWNER, SITE) and (entry, name) not in now]
     return found
 
 
-def sites(n: int) -> str:
-    return f"{n} site" if n == 1 else f"{n} sites"
-
-
-def print_list(found: dict[tuple[str, str], list[int]]) -> None:
-    print("\t".join(("file", "kind", "count", "lines")))
-    for (file, kind), lines in sorted(found.items()):
-        print(f"{file}\t{kind}\t{len(lines)}\t{','.join(map(str, lines))}")
+def compare(root: Path, base: Base, policy: str) -> tuple[list[str], list[str]]:
+    """`scope_owners.tsv` against its copy at a pull request's base (read by its columns'
+    names), as (findings that fail the check, notes): `narrowed`'s rows under the family's
+    `policy`."""
+    owners_path = root / OWNERS_PATH
+    _, rows = parse_owners(program_edges.read_utf8(owners_path), str(owners_path))
+    sha = base.sha  # type: ignore[attr-defined]
+    table = base.table(OWNERS_PATH, ("entry", "name"))  # type: ignore[attr-defined]
+    if table is None:
+        return [], [f"{OWNERS_PATH} is not at the base {sha} (this pull request adds it): its "
+                    "rows are not compared with the base"]
+    at_base = frozenset((row.get("entry", ""), row.get("name", "")) for row in table)
+    findings = []
+    for change, entry, name in narrowed(rows, at_base, policy):
+        if change == "removed":
+            what = (f"removed, a row at the base {sha} (the sites it counts would go "
+                    "uncounted): keep the row (a row that matches nothing may stay), or ask "
+                    "line DBID")
+        elif policy == SHRINK_ONLY:
+            what = (f"added, not at the base {sha} (it takes sites out of the count), and scope "
+                    "is shrink-only: remove the row (and the site it would take out), or ask line "
+                    "DBID")
+        else:
+            what = (f"added, not at the base {sha} (it takes sites out of the count): name the "
+                    "pull request or branch that adds it in its `case` cell (`#<number>` or "
+                    "`<branch>`)")
+        findings.append(f"{OWNERS_PATH}\t{entry} {name}\t{what}")
+    return findings, []
 
 
 def print_names(derived: Derived) -> None:
@@ -1354,102 +1188,34 @@ def print_names(derived: Derived) -> None:
             print(f"{name}\t{owner}\t{declared}\t{where}")
 
 
-CLOSED_FIX = ("growth is closed: remove the new site (decide it at a listed site or in "
-              "LOSAT/src/scope/), or ask line DBID")
-
-
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root")
-    parser.add_argument("--sites", type=Path, help=f"default: <root>/{LIST_PATH}")
     parser.add_argument("--owners", type=Path, help=f"default: <root>/{OWNERS_PATH}")
-    parser.add_argument("--base", default="",
-                        help="the commit whose list and owners' table the pull request's are "
-                             "compared with (a pull request's base); empty: compare the tree "
-                             "with the list only")
-    parser.add_argument("--list", action="store_true",
-                        help="print every counted file and kind with its count and lines")
     parser.add_argument("--names", action="store_true",
                         help="print the counted names of the owners and where they are defined, "
-                             "and the receivers that hold an owner")
+                             "and the receivers that hold an owner (the default)")
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Prints the owners' counted names and the receivers that hold an owner, as `bind` derives
+    them from the code files that `check_owner_sites.py` reads for the family."""
     args = parse_args(argv)
     root = args.root.resolve()
-    list_path = args.sites or root / LIST_PATH
     owners_path = args.owners or root / OWNERS_PATH
     try:
-        data, owner_rows = parse_owners(owners_path.read_text(encoding="utf-8"), str(owners_path))
-        found, derived = find_sites(root, data)
-        if args.list or args.names:
-            (print_list(found) if args.list else print_names(derived))
-            return 0
-        growth, listed = parse_listed(list_path.read_text(encoding="utf-8"), str(list_path))
-        at_base = read_base(root, args.base) if args.base else None
-        if at_base and at_base.growth == GROWTH_CLOSED:
-            growth = GROWTH_CLOSED  # a pull request cannot reopen growth for itself
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
-        print(f"scope-site ratchet error: {error}", file=sys.stderr)
+        import check_owner_sites as owner_sites  # the walk: which files are code
+        data = load_owners(owners_path)
+        family = owner_sites.FAMILY_BY_NAME["scope"]
+        owners = tuple(sorted(data.owners))
+        files = {under_src(rel): load() for rel, text, load in owner_sites.rust_code(root)
+                 if family.owned(rel) != () and owners and name_starts(text, owners, first=True)}
+        print_names(derive(files, data))
+    except (OSError, ValueError) as error:
+        print(f"scope-site finder error: {error}", file=sys.stderr)
         return 2
-    base = at_base.listed if at_base else None
-    unexpected, raised, stale = evaluate(found, listed, growth, base)
-    changed = (narrowed(owner_rows, at_base.owner_rows, growth)
-               if at_base and at_base.owner_rows is not None else [])
-    name, owners_name = list_path.name, owners_path.name
-    for key in unexpected:
-        lines = found[key]
-        row = listed.get(key)
-        if growth == GROWTH_OPEN:
-            how = (f"decide it at a listed site or in LOSAT/src/scope/, or, while growth is open, "
-                   f"raise its row in {name} to `{key[0]} {key[1]} {len(lines)} <row> #<number>` "
-                   f"(tab-separated) naming the frozen fixture row and the pull request; if a "
-                   f"call is another type's method of an owner's name, a `{NOT_A_SITE} "
-                   f"receiver.name <reason> #<number>` row in {owners_name} takes it out")
-        else:
-            how = (f"{CLOSED_FIX} (also when a call is another type's method of an owner's name: "
-                   f"a `{NOT_A_SITE}` row in {owners_name})")
-        print(f"UNEXPECTED\t{key[0]}\t{key[1]}\t{sites(len(lines))}, "
-              f"{row.count if row else 0} listed\tlines {','.join(map(str, lines))}\tnew site "
-              f"that decides which holder a Seq-id resolves to or whether a query takes a "
-              f"subject: {how}")
-    now, before_all = totals(listed), totals(base or {})
-    for key in raised:
-        row = listed[key]
-        before = base.get(key) if base else None
-        why = (f"name its case in the row's `case` cell (`<row> #<number>`, the frozen fixture "
-               f"row and the pull request; not the base's case)" if growth == GROWTH_OPEN
-               else CLOSED_FIX)
-        print(f"UNEXPECTED\t{key[0]}\t{key[1]}\trow {row.count} above its "
-              f"{before.count if before else 0} at the base {args.base} ({key[1]}: "
-              f"{now[key[1]]} listed, {before_all.get(key[1], 0)} at the base)\t-\t{why}")
-    for change, entry, entry_name in changed:
-        if change == "removed":
-            what, why = f"removed, a row at the base {args.base} (the sites it counts would go " \
-                "uncounted)", "keep the row (a row that matches nothing may stay), or ask line DBID"
-        else:
-            what = f"added, not at the base {args.base} (it takes sites out of the count)"
-            why = ("name the pull request or branch that adds it in its `case` cell (`#<number>` "
-                   "or `<branch>`)" if growth == GROWTH_OPEN else
-                   "growth is closed: remove the row (and the site it would take out), or ask "
-                   "line DBID")
-        print(f"UNEXPECTED\t{OWNERS_PATH}\t{entry}\t{entry_name}: {what}\t-\t{why}")
-    for key in stale:
-        lines = found.get(key, [])
-        row = listed[key]
-        where = f"lines {','.join(map(str, lines))}" if lines else "-"
-        fix = "remove the row" if not lines else f"lower the row's count to {len(lines)}"
-        print(f"STALE\t{key[0]}\t{key[1]}\t{sites(len(lines))}, {row.count} listed\t{where}\t"
-              f"{fix} in {name} (fewer sites are welcome; if the site only moved behind a name "
-              f"that no owner defines, list that type in {owners_name} instead)")
-    print(f"scope-site ratchet\tgrowth={growth}\tbase={args.base or '-'}"
-          f"{'' if not args.base or base is not None else ' (no list there)'}\t"
-          f"sites={sum(map(len, found.values()))}\t"
-          f"listed={sum(row.count for row in listed.values())}\trows={len(listed)}\t"
-          f"names={len(derived.methods) + len(derived.typed)}\t"
-          f"unexpected={len(unexpected) + len(raised) + len(changed)}\tstale={len(stale)}")
-    return 0 if not unexpected and not raised and not changed and not stale else 1
+    return 0
 
 
 if __name__ == "__main__":

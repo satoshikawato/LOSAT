@@ -79,27 +79,6 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
-      # No new site outside LOSAT/src/scope/ that decides which holder a Seq-id resolves to or
-      # whether a query of the batch takes a subject: LOSAT/tests/scope_sites.tsv counts them per
-      # file and kind until they move into one `Scope` (line DBID, 2026-12-01), with the methods of
-      # the owners that LOSAT/tests/scope_owners.tsv lists. The list and the owners' table of a pull
-      # request into dev are compared with those at its base commit: until v0.2.0's C5 a raised row
-      # names its case, after it (`# growth: closed`) none is raised. A promotion into main is
-      # checked against its own list only (each change was compared when it merged into dev).
-      # Lower a row when a site goes.
-      - name: Scope-site ratchet
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [[ -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            python3 -I LOSAT/tests/check_scope_sites.py --root . --base "$BASE_SHA"
-          else
-            python3 -I LOSAT/tests/check_scope_sites.py --root .
-          fi
-      - name: Scope-site ratchet tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
       # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
       # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
       # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
@@ -109,17 +88,35 @@ jobs:
       # query-batch reader and planner, the programs' prolog writers, and the loops over the query
       # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
       # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
-      # something else is an `#exempt` line with its reason. LOSAT/tests/owner_sites.tsv freezes
-      # the sites per family, file and key: a count above its row fails, a row rises above its
-      # frozen count only with the pull request named in its case (and not at all once its family
-      # is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is reasons, and
-      # after it the batch-driver code moves onto the driver instead), and a count below its row,
+      # something else is an `#exempt` line with its reason. The scope: NCBI answers which holder a
+      # Seq-id resolves to, and whether a query of the batch takes a subject, with one scope
+      # (CScope), so the sites that decide it are counted outside LOSAT/src/scope/ (one `Scope`,
+      # line DBID), with the methods of the owners that LOSAT/tests/scope_owners.tsv lists
+      # (LOSAT/tests/check_scope_sites.py finds them). LOSAT/tests/owner_sites.tsv freezes the
+      # sites per family, file and key: a count above its row fails, a row rises above its frozen
+      # count only with the pull request named at the start of its case (and not at all once its
+      # family is shrink-only; until the v0.2.0 cut, 2026-12-04 18:00 JST, every family is
+      # reasons, and after it the code moves onto its owner instead), and a count below its row,
       # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
-      # row when you can). `--strict` fails on that too.
+      # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
+      # request into dev are compared with those at its base commit (a frozen count, an exemption
+      # or an owners' row cannot rise with no case of its own); a promotion into main is checked
+      # against its own list only (each change was compared when it merged into dev).
       - name: Owner-site ratchet
-        run: python3 LOSAT/tests/check_owner_sites.py --root .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
+          else
+            python3 LOSAT/tests/check_owner_sites.py --root .
+          fi
       - name: Owner-site ratchet tests
-        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
+        run: |
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
+          python3 -m unittest discover -s LOSAT/tests -p 'test_check_scope_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check

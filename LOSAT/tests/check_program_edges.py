@@ -637,6 +637,15 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
     return scan(root).edges
 
 
+def read_utf8(path: Path) -> str:
+    """The text of `path`; a file that is not UTF-8 raises ValueError naming it (a bare
+    UnicodeDecodeError names no file). The checkers that walk with this module read through it."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not UTF-8 ({error.reason} at byte {error.start})") from error
+
+
 def walk_modules(
     src_root: Path,
     only_under: tuple[str, ...] | None = None,
@@ -665,7 +674,7 @@ def walk_modules(
         ctx = contexts[rel]
         source = sources.get(rel)
         if source is None:
-            text = src_root.joinpath(rel).read_text(encoding="utf-8")
+            text = read_utf8(src_root.joinpath(rel))
             if not MOD_WORD_RE.search(text):
                 continue
             source = sources[rel] = SourceFile(rel, text)
@@ -699,7 +708,7 @@ def parsed(src_root: Path, sources: dict[str, SourceFile], rel: str) -> SourceFi
     """`sources[rel]`, parsed from `src_root/rel` and kept there the first time it is asked for."""
     source = sources.get(rel)
     if source is None:
-        source = sources[rel] = SourceFile(rel, src_root.joinpath(rel).read_text(encoding="utf-8"))
+        source = sources[rel] = SourceFile(rel, read_utf8(src_root.joinpath(rel)))
     return source
 
 
@@ -762,7 +771,7 @@ def scan(root: Path) -> Graph:
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
     """The rows of the edge list: (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

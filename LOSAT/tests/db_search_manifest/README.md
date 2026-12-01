@@ -16,14 +16,42 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
 
 - `kind ncbi`: stdout, stderr and exit status (rc) equal the frozen bytes of NCBI BLAST+ 2.17.0
   `PROGRAM -db ... -num_threads 1` (`LOSAT/tests/fixtures/db_search/<row_id>.out`, `.err` when stderr is not empty).
+  Where NCBI's bytes or exit status at `-num_threads N` (N > 1) are not its 1-thread ones, the row also has an
+  N-thread freeze, `LOSAT/tests/fixtures/db_search/n<N>/<row_id>.out`, `.err` (when stderr is not empty) and `.rc`
+  (the exit status), with no manifest column: `check` at N threads compares stdout, stderr and the exit status with
+  it, at the run's thread count min(N, online CPUs), which NCBI 2.17.0 and LOSAT both run (so a 4-CPU CI runner and a
+  larger host compare with the same freeze); a check at another count than 1 or a frozen N is `threads-skip`.
+  `db_search_fixtures.py freeze --threads N` writes them (three NCBI runs that must agree; the master, side and PSSM
+  files must be the 1-thread ones) and removes them where NCBI's N-thread run is its 1-thread run; a plain `freeze`
+  refreezes them. The rows of rpsblast and rpstblastn (NCBI's `-num_threads 1` output at every count), copy, device,
+  valgrind and near rows and `-subject` searches (NCBI runs them on one thread) have none.
+  Both freezes read NCBI's stdout and stderr with the source path of the Bioconda build of NCBI 2.17.0
+  (`/opt/conda/conda-bld/blast_<n>/work/c++/`, as on ws) rewritten to the release tree's (`db_search_fixtures.release_tree`), so
+  that a freeze with either build compares and writes the same bytes.
+  Four rules of the N-thread freezes (`db_search_fixtures.py`, module docstring):
+  - A covers part ` | ncbi-threads: 1` records a row where NCBI's run at `-num_threads N` ends by a signal or its
+    three runs differ (an NCBI-defect exception that PD-LOSAT-NCBI-DEFECTS must list): the row keeps the 1-thread
+    expectation at every count, `freeze --threads N` does not run it, and `check` refuses an `n<N>` file of it.
+    Without the record, such a run (or a signal) makes `freeze --threads N` exit non-zero after the other rows, naming each such row and the exception (it leaves that row's `n<N>` files as they are).
+  - A plain `freeze` (no `--threads`) refreezes the N-thread freezes of the rows it selects, each at its own N,
+    which NCBI runs only with N online CPUs. If a selected `ncbi` row has an `n<N>` with N above the host's online
+    CPUs, `freeze` stops before any run and writes nothing, and lists the rows: freeze them on a host with N CPUs,
+    or leave them out with `--program` or `--only`.
+  - `check` refuses to start (before any row) when `fixtures/db_search/n<N>/` holds a stray file: a file of no
+    manifest row, of a row of the contract above (copy, near, device, valgrind, rps, `-subject`, `ncbi-threads: 1`,
+    rejection), a file that is not `<row_id>.out`, `.err` or `.rc`, or a freeze without its `.out` or `.rc`.
+  - `check`'s last line ends `threads_skipped=K`: the number of rows with no expectation at the run's thread count
+    (`threads-skip`; a row with an `n4` freeze, checked with `--threads 4` on a host with 2 CPUs, is skipped, not run). A run that
+    skips rows says so, and `ci_fast_regressions.py` prints them as `threads-skip` lines and in its summary.
 - `kind ncbi` with `ncbi-near: ROW_ID` in covers (after a ` | `): the expectation is the frozen bytes and columns of the
   `ncbi` row ROW_ID, NCBI's run of a near input (the mask one letter shorter, in TBLASTN and TBLASTX the fewest bases
   after which every reading frame keeps a letter after its part, for exception 21 with the freed letters stored as `X`
   or `N`; for exception 3 the same volume with zero bytes after its last memory page; for exception 19 the hit list
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
   exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
-  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter), where NCBI's own
-  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31 and 35);
+  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter; for exception 39
+  `-max_hsps 1` in outfmt 18 for a sequence with a definition line without a Seq-id), where NCBI's own
+  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
@@ -159,7 +187,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
 ## Who runs which rows
 
 - `db_search_fixtures.py check` (and `freeze`): every row, the `cwd=` and `NAME=VALUE` rows included;
-  `ci_fast_regressions.py` runs it for every program at 1 and 4 threads, and the `losat-gates` skill uses the same
+  `ci_fast_regressions.py` runs it for every program at 1 and 4 threads (at 4 with the 4-thread freezes where rows have
+  them), and the `losat-gates` skill uses the same
   checkers.
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
   rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or

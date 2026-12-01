@@ -1976,7 +1976,12 @@ fn run_local_search_with_redo<R: MatchRedo>(
             )
         };
         reap_by_evalue(&mut postredo, profile.expect_value);
-        if postredo.hsps.is_empty() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687
+        // The match is kept when its best e-value is at most `-evalue`; an `-evalue` of NaN keeps
+        // none, though the reaping above keeps every HSP. (An empty list is not kept either: its
+        // best e-value is DBL_MAX, above every `-evalue` that LOSAT runs with the redo.)
+        let significant = postredo.best_evalue <= profile.expect_value;
+        if postredo.hsps.is_empty() || !significant {
             return Ok(None);
         }
         let candidate = CompoHeapRecord {
@@ -2602,7 +2607,7 @@ fn x_all_chunks(subjects: SubjectLetters<'_>, bases: u64) -> Vec<std::ops::Range
     let ends: std::sync::Arc<[u32]> = match subjects {
         SubjectLetters::Stream(stream) => stream.x_kept_cut(bases, || {
             let mut cut = XChunkCut::new(bases);
-            stream.x_approx_lengths(|length| cut.push(u64::from(length)));
+            stream.x_approx_lengths(|length| cut.push(length));
             cut.ends()
         }),
         _ => {
@@ -3693,14 +3698,18 @@ impl PreliminarySink for PreliminaryCollector {
                 .filter(|h| h.context == context)
                 .collect();
             if !hsps.is_empty() {
-                let best_evalue = hsps.iter().map(|h| h.evalue).reduce(f64::min).unwrap();
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:129-161:
                 // Each context owns an independently capped preliminary list.
                 let collector = self.hitlists[context]
                     .get_or_insert(KappaResultHitList::new(self.prelim_size)?);
                 collector.update(KappaResultList {
                     oid: i32::try_from(oid)?,
-                    hsps: LinkedHspList { hsps, best_evalue },
+                    // `update` sets the list's best e-value (`s_BlastGetBestEvalue` in
+                    // `Blast_HitListUpdate`, `stage_d_results::refresh_best_evalue`).
+                    hsps: LinkedHspList {
+                        hsps,
+                        best_evalue: 0.0,
+                    },
                     payloads: Vec::new(),
                 })?;
             }
@@ -4215,11 +4224,8 @@ fn direct_local_evalues(
             source_index,
         })
         .collect();
-    let best_evalue = hsps
-        .iter()
-        .map(|h| h.evalue)
-        .reduce(f64::min)
-        .unwrap_or(0.0);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
+    let best_evalue = crate::common::best_evalue(hsps.iter().map(|h| h.evalue));
     LinkedHspList { hsps, best_evalue }
 }
 
@@ -4408,6 +4414,10 @@ fn ungapped_subject_steps(
         XPrelimSubject::Nt(subject) => subject,
         XPrelimSubject::Stream(stream, oid, _) => {
             x_store = stream.read_stage(oid)?;
+            stream.fetched(
+                oid,
+                crate::algorithm::common::database::AmbiguityFetch::Preliminary,
+            )?;
             crate::sequence::packed_subject::SubjectNt::Packed(&x_store)
         }
     };

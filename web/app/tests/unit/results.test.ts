@@ -904,6 +904,56 @@ describe('ResultsBrowser', () => {
     expect(warningsPlaceText('logfile', '', strategyOnly.results.state.get().loaded!.run)).toBe(
       "The run's warnings are in the file of the run's -logfile under Outputs.",
     );
+    // A -logfile on the file of another option (line WQA D37, DECISIONS 66): the run's one file `L` is shown under
+    // Outputs as the option whose bytes it holds, and the words say so, named as Outputs shows it, without saying which
+    // messages it still holds (TBLASTX -max_target_seqs 1: the strategy's first write is over the warning; -evalue 0:
+    // the error follows the strategy file's emptying). Any spelling of the name that opens `L` is that file.
+    const sharedStrategy = { name: 'L', bytes: new TextEncoder().encode('Blast4-request ::= {\n'), option: 'export_search_strategy' } as const;
+    const tblastx = ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '1'];
+    for (const spelled of ['L', './L', 'sub/../L', ' L']) {
+      const shared = setup({ argv: [...tblastx, '-logfile', spelled, '-export_search_strategy', 'L'], record: { messages: 'logfile', runFiles: [sharedStrategy] } });
+      await shared.results.open('r1');
+      const sharedRun = shared.results.state.get().loaded!.run;
+      expect(warningsPlaceText('logfile', '', sharedRun), spelled).toBe(
+        "The run's warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+      );
+      expect(warningsPlaceText('logfile', 'Warning: x\n', sharedRun), spelled).toBe(
+        "The run's other warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+      );
+      expect(placeText('logfile', sharedRun), spelled).toBe(
+        "sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L",
+      );
+      expect(placeParts('logfile', sharedRun).filter((part) => part.option === true).map((part) => part.text)).toEqual([
+        '-logfile',
+        '-export_search_strategy',
+        '-export_search_strategy',
+      ]);
+    }
+    // An empty file of the other option is that option's bytes, not an empty log: it does not say that no warning was written.
+    const emptied = setup({
+      argv: [...tblastx, '-logfile=L', '-export_search_strategy', 'L'],
+      record: { messages: 'logfile', runFiles: [{ ...sharedStrategy, bytes: new Uint8Array(0) }] },
+    });
+    await emptied.results.open('r1');
+    expect(warningsPlaceText('logfile', '', emptied.results.state.get().loaded!.run)).toBe(
+      "The run's warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+    );
+    // The PSSM file of psiblast -logfile P -out_pssm P is shown as -out_pssm.
+    const pssm = setup({
+      argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-logfile', 'P', '-out_pssm', 'P'],
+      record: { messages: 'logfile', runFiles: [{ name: 'P', bytes: new Uint8Array(3), option: 'out_pssm' }] },
+    });
+    await pssm.results.open('r1');
+    expect(placeText('logfile', pssm.results.state.get().loaded!.run)).toBe(
+      "sent to the file of the run's -logfile, the same file as its -out_pssm, shown under Outputs as -out_pssm P",
+    );
+    // A -logfile whose name has its own file, or no file under Outputs, keeps its words.
+    const own = setup({ argv: [...tblastx, '-logfile', 'run.log', '-export_search_strategy', 's.asn'], record: { messages: 'logfile', runFiles: [strategy, { name: 'run.log', bytes: warning }] } });
+    await own.results.open('r1');
+    expect(warningsPlaceText('logfile', '', own.results.state.get().loaded!.run)).toBe("The run's warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    const other = setup({ argv: [...tblastx, '-logfile', 'run.log', '-export_search_strategy', 's.asn'], record: { messages: 'logfile', runFiles: [strategy] } });
+    await other.results.open('r1');
+    expect(warningsPlaceText('logfile', '', other.results.state.get().loaded!.run)).toBe("The run's warnings are in the file of the run's -logfile under Outputs.");
     // Files that are not kept say nothing of what they held.
     const unkept = setup({ record: { messages: 'logfile' } });
     await unkept.results.open('r1');

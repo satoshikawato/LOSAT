@@ -30,6 +30,7 @@ use anyhow::Result;
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use super::subjects::Subjects;
+use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
@@ -619,10 +620,13 @@ fn shown_records(
     if !loads.writes_any_shown() {
         return Ok(records);
     }
+    // The holders' loads come after the batches before, whose lookups the run recorded
+    // (`shared::PrefetchLookups`).
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Blastx, None),
         database.program,
+        shared::PrefetchLookups::now(&database.taxdb),
     );
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
@@ -1062,11 +1066,12 @@ impl ReportedSubjects {
                             )
                         })?;
                 } else if reports && prefetched {
+                    // Before the batch's prefetch, after the lookups of the batches before.
                     shared::check_prefetched_parsed(
                         &database.db,
                         subject,
                         load,
-                        ordinal,
+                        (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                         seen_by_scope,
                         database.program,
                     )?;
@@ -1075,16 +1080,18 @@ impl ReportedSubjects {
                     shared::check_pairwise_parsed(
                         subject,
                         loads.load(oid),
-                        true,
+                        PROTEIN_SUBJECTS,
                         taxdb_found,
                         || database.db.oid(ordinal),
                         database.program,
                     )?;
                 }
                 if tabular {
-                    let ids = subject
-                        .tabular_ids(true)
-                        .and_then(|ids| subject.check_printed_word(true, words).map(|()| ids));
+                    let ids = subject.tabular_ids(PROTEIN_SUBJECTS).and_then(|ids| {
+                        subject
+                            .check_printed_word(PROTEIN_SUBJECTS, words)
+                            .map(|()| ids)
+                    });
                     // A table of fields that read nothing of the subject prints none of its ids.
                     // No ids where the lookup throws (`ParsedSubject::tabular_ids`).
                     let found = match ids {
@@ -1465,13 +1472,16 @@ impl ReportedSubjects {
             let ordinal = self.ordinals[rank];
             let parsed = self.parsed.get(rank).and_then(Option::as_deref);
             if let (true, Some(subject)) = (needs.all_deflines, parsed) {
-                self.tabular.all_ids[rank] = subject.all_tabular_ids(true).map_err(|problem| {
-                    shared::parsed_refusal(
-                        self.oids[rank],
-                        &format!("has {problem}"),
-                        database.program,
-                    )
-                })?;
+                self.tabular.all_ids[rank] =
+                    subject
+                        .all_tabular_ids(PROTEIN_SUBJECTS)
+                        .map_err(|problem| {
+                            shared::parsed_refusal(
+                                self.oids[rank],
+                                &format!("has {problem}"),
+                                database.program,
+                            )
+                        })?;
             }
             if needs.taxonomy {
                 self.tabular.taxonomy[rank] = match parsed {
@@ -1778,7 +1788,7 @@ impl ReportedSubjects {
                     title,
                     crate::report::pairwise::stored_source(&self.sources, rank as u32),
                     self.parsed_subject(rank),
-                    true,
+                    PROTEIN_SUBJECTS,
                     self.loads.describes_thrown(rank),
                 )
             })

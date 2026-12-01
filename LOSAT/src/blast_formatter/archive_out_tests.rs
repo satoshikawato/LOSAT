@@ -111,18 +111,38 @@ fn taxid_and_negative_taxid_program_options_match_ncbi() {
     let mut built = empty_built(EProgram::Blastn, vec![]);
     built.taxid_list = Some(vec![9606, 562, 9606]);
     assert_eq!(
-        build_program_options(&built, true),
+        build_program_options(&built, true, None),
         vec![Param::new(
             fields::TAXID_LIST,
             ParamValue::IntegerList(vec![562, 9606])
         )]
     );
-    assert!(build_program_options(&built, false).is_empty());
+    assert!(build_program_options(&built, false, None).is_empty());
+    // The query range of `x_Process_Query` comes first, for a database or the subjects.
+    let range = |start, end| {
+        vec![
+            Param::new(fields::REQUIRED_START, ParamValue::Integer(start)),
+            Param::new(fields::REQUIRED_END, ParamValue::Integer(end)),
+        ]
+    };
+    assert_eq!(
+        build_program_options(&built, false, Some((10, 199))),
+        range(10, 199)
+    );
+    let mut with_taxids = range(-1, 5);
+    with_taxids.push(Param::new(
+        fields::TAXID_LIST,
+        ParamValue::IntegerList(vec![562, 9606]),
+    ));
+    assert_eq!(
+        build_program_options(&built, true, Some((-1, 5))),
+        with_taxids
+    );
 
     let mut neg = empty_built(EProgram::Blastn, vec![]);
     neg.negative_taxid_list = Some(vec![9606]);
     assert_eq!(
-        build_program_options(&neg, true),
+        build_program_options(&neg, true, None),
         vec![Param::new(
             fields::NEGATIVE_TAXID_LIST,
             ParamValue::IntegerList(Vec::new())
@@ -130,45 +150,56 @@ fn taxid_and_negative_taxid_program_options_match_ncbi() {
     );
 }
 
-#[test]
-fn seq_loc_query_is_refused_in_outfmt_11() {
-    let archive = br#"Blast4-archive ::= {
-  request {
+/// A `-subject` archive whose query is the location `location` (ASN.1 text of a Seq-loc).
+fn located_subject_archive(location: &str) -> Vec<u8> {
+    format!(
+        r#"Blast4-archive ::= {{
+  request {{
     ident "test",
-    body queue-search {
+    body queue-search {{
       program "blastn",
       service "megablast",
-      queries seq-loc-list {
-        whole local str "Query_1"
-      },
-      subject sequences {
-        {
-          id {
+      queries seq-loc-list {{
+        {location}
+      }},
+      subject sequences {{
+        {{
+          id {{
             local str "Subject_1"
-          },
-          inst {
+          }},
+          inst {{
             repr raw,
             mol dna,
             length 4,
             seq-data ncbi2na '00'H
-          }
-        }
-      },
-      algorithm-options {
-        {
+          }}
+        }}
+      }},
+      algorithm-options {{
+        {{
           name "EvalueThreshold",
-          value cutoff e-value { 1, 10, 1 }
-        }
-      }
-    }
-  },
-  results {
-    alignments {
-    }
-  }
+          value cutoff e-value {{ 1, 10, 1 }}
+        }}
+      }}
+    }}
+  }},
+  results {{
+    alignments {{
+    }}
+  }}
+}}
+"#
+    )
+    .into_bytes()
 }
-"#;
-    let (status, out, err) = run_bytes(archive, &["-outfmt", "11"]);
+
+#[test]
+fn seq_loc_query_that_no_place_holds_is_refused_in_outfmt_11() {
+    // NCBI's scope asks its servers for an accession that the subjects do not hold.
+    let (status, out, err) = run_bytes(
+        &located_subject_archive("whole genbank { accession \"AB000011\", version 1 }"),
+        &["-outfmt", "11"],
+    );
     assert_eq!(
         (status, out.as_slice(), err),
         (
@@ -177,4 +208,38 @@ fn seq_loc_query_is_refused_in_outfmt_11() {
             format!("Error: {}\n", Refusal::SeqLocQuery.reason())
         )
     );
+    // A local id that nothing holds: NCBI follows the null Bioseq handle.
+    let (status, out, err) = run_bytes(
+        &located_subject_archive("whole local str \"Query_1\""),
+        &["-outfmt", "11"],
+    );
+    assert_eq!((status, out.as_slice()), (1, &b""[..]));
+    assert!(err.contains("a query location of a local id"), "{err}");
+}
+
+#[test]
+fn seq_loc_query_of_a_subject_is_written_in_outfmt_11() {
+    // An interval of the subject's local id: the subject Bioseq as the query (`IsLocalId`), and the
+    // range of the first location, 2 of its 4 letters.
+    let (status, out, err) = run_bytes(
+        &located_subject_archive("int { from 1, to 2, id local str \"Subject_1\" }"),
+        &["-outfmt", "11"],
+    );
+    assert_eq!((status, err.as_str()), (0, ""));
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("queries bioseq-set {\n        seq-set {\n          seq {\n            id {\n              local str \"Subject_1\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("name \"RequiredStart\",\n          value integer 1\n        },\n        {\n          name \"RequiredEnd\",\n          value integer 2"),
+        "{text}"
+    );
+    // Its whole length: no range.
+    let (status, out, _) = run_bytes(
+        &located_subject_archive("int { from 0, to 3, id local str \"Subject_1\" }"),
+        &["-outfmt", "11"],
+    );
+    assert_eq!(status, 0);
+    assert!(!String::from_utf8(out).unwrap().contains("RequiredStart"));
 }

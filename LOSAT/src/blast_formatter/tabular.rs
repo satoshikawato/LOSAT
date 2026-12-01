@@ -8,11 +8,13 @@
 //! database that the archive names (its BLAST database data loader: the first OID that the lookup
 //! of the Seq-align's subject id gives, `SeqidLookup::seqid_to_oid`, decision F3-14, whose Bioseq
 //! is the definition line that holds that id) or among the request's `-subject` Bioseqs; queries
-//! given as locations are the database's sequences of their ids, loaded at their blocks in the
-//! same scope. What LOSAT does not find as NCBI's scope would is refused by name before the
-//! object's first byte: a subject or a located query that the database does not hold (NCBI asks
-//! its servers), and the forms that this driver does not cover (`Refusal::NotCovered`), such as ids
-//! that NCBI's scope could find elsewhere. The translated programs' Std-seg Seq-aligns are read as the others
+//! given as locations are the database's or the subjects' sequences of their ids, loaded at their
+//! blocks in the same scope (`located_queries`). What LOSAT does not find as NCBI's scope would
+//! is refused by name before the object's first byte: a subject or a located query that neither
+//! the database nor the subjects hold (NCBI asks its servers; for a local id it writes rows
+//! without the query's sequence, or follows the null Bioseq handle), and the forms that this
+//! driver does not cover (`Refusal::NotCovered`), such as ids that NCBI's scope could find
+//! elsewhere. The translated programs' Std-seg Seq-aligns are read as the others
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
@@ -57,7 +59,7 @@ use crate::report::tabular_seqalign::{
     SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
-use crate::seqdb::{NucleotideAmbiguity, SeqDb, SeqType};
+use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, ScopeIndex};
 use crate::seqid::model::ObjectId;
@@ -510,7 +512,14 @@ impl<'db> Subjects<'db> {
                 },
                 Some((name, db)) => {
                     let (lookup, headers, walk) = self.readers(db)?;
-                    let source = database_sequence(name, db, lookup, headers, id)?;
+                    let source = database_sequence(
+                        name,
+                        db,
+                        lookup,
+                        headers,
+                        id,
+                        super::refusals::TABULAR_FORMATS,
+                    )?;
                     if let SubjectSource::Database {
                         header: ReportedHeader::Parsed(subject),
                         ..
@@ -565,17 +574,32 @@ impl<'db> Subjects<'db> {
     /// places as a subject's ([`ScopeWalk::load`]); one that they do not answer with the
     /// sequence that its own definition line makes is refused.
     fn load_query(&mut self, inputs: &ObjectInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
-        let (Some(subject), Some((_, db))) = (&query.loaded, inputs.database) else {
+        let (Some(_), Some((_, db))) = (&query.loaded, inputs.database) else {
             return Ok(());
         };
         let (_, _, walk) = self.readers(db)?;
-        if !matches!(walk.load(subject), HitLoad::Loaded) {
-            return Err(refused(
-                "a query location whose database sequence NCBI BLAST+'s scope finds otherwise",
-            ));
-        }
-        Ok(())
+        load_located(walk, query, super::refusals::TABULAR_FORMATS)
     }
+}
+
+/// The load of the query location `query` at the scope's places `walk` ([`ScopeWalk::load`],
+/// nothing for a query of a Bioseq): one that they do not answer with the sequence that its own
+/// definition line makes is refused in the formats `format`.
+pub(super) fn load_located(
+    walk: &mut ScopeWalk,
+    query: &QueryEntry<'_>,
+    format: &'static str,
+) -> Result<()> {
+    let Some(subject) = &query.loaded else {
+        return Ok(());
+    };
+    if !matches!(walk.load(subject), HitLoad::Loaded) {
+        return Err(refused_in(
+            format,
+            "a query location whose database sequence NCBI BLAST+'s scope finds otherwise",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the subject `source` is a nucleotide sequence and its length (`GetSequenceType`,
@@ -631,6 +655,7 @@ fn database_sequence(
     lookup: &SeqidLookup<'_>,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
+    format: &'static str,
 ) -> Result<SubjectSource> {
     let oid = match lookup.seqid_to_oid(id) {
         Ok(Some(oid)) => oid,
@@ -638,7 +663,8 @@ fn database_sequence(
             return Err(Refusal::Database(String::from_utf8_lossy(name).into_owned()).into())
         }
         Err(_) => {
-            return Err(refused(
+            return Err(refused_in(
+                format,
                 "a subject id whose lookup in the database throws, where NCBI BLAST+'s data \
                  loader may give a sequence loaded before",
             ))
@@ -646,7 +672,8 @@ fn database_sequence(
     };
     let ordinal = db.ordinal_of(oid);
     if db.utf8_string_path(ordinal).is_some() {
-        return Err(refused(
+        return Err(refused_in(
+            format,
             "a database sequence whose header holds a UTF8String",
         ));
     }
@@ -662,7 +689,7 @@ fn database_sequence(
                 .iter()
                 .any(|held| scope_finds(held, id))
         {
-            return Err(refused(SCOPE_ELSEWHERE));
+            return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
     Ok(SubjectSource::Database {
@@ -1071,7 +1098,28 @@ pub(super) fn print_object(
     };
 
     let queries: Vec<QueryEntry<'_>> = match &request.queries {
-        Queries::SeqLocList(_) => located_queries(inputs, &request.queries)?,
+        Queries::SeqLocList(_) => {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
+            // A location that no place holds: NCBI's load asks its servers (refused). For a local
+            // id they give nothing: outfmt 7's header follows the null Bioseq handle, the other
+            // formats write the query's rows without its sequence (refused; probe 6B2
+            // probe_lcl6, tests/blast_formatter rows refused_tabular_locations_lcl*).
+            match located_queries(
+                inputs.database,
+                &request.subject.bioseqs(),
+                inputs.taxdb,
+                inputs.believe,
+                &request.queries,
+                super::refusals::TABULAR_FORMATS,
+            )? {
+                Located::Found(queries) => queries,
+                Located::Elsewhere { local: false } => return Err(refused(LOCATED_ELSEWHERE)),
+                Located::Elsewhere { local: true } if commented => {
+                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
+                }
+                Located::Elsewhere { local: true } => return Err(refused(LOCAL_ELSEWHERE_ROWS)),
+            }
+        }
         _ => request
             .queries
             .bioseqs()
@@ -1267,7 +1315,7 @@ pub(super) fn print_object(
         ));
     }
 
-    let query_texts = query_load_texts(inputs, &queries, plans.len())?;
+    let query_texts = query_load_texts(inputs.database, inputs.taxdb, &queries, plans.len())?;
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
     let subject_headers =
@@ -1465,27 +1513,87 @@ pub(super) fn print_object(
 
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =
-    "queries given as locations that the database does not hold, whose sequences NCBI BLAST+ \
-     asks its servers for";
+    "queries given as locations that neither the database nor the subjects hold, whose \
+     sequences NCBI BLAST+ asks its servers for";
+
+/// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where a query location's
+/// local id is in neither the database nor the subjects and NCBI reads the query's Bioseq: the
+/// null Bioseq handle that its scope gives (outfmt 7's header, `-outfmt 11`'s archive).
+pub(super) const LOCAL_ELSEWHERE: &str =
+    "the Bioseq of a query location of a local id that neither the database nor the subjects \
+     hold";
+
+/// The refusal of the rows of such a query in outfmt 6, 10 and 20, which NCBI BLAST+ writes
+/// without the query's sequence.
+const LOCAL_ELSEWHERE_ROWS: &str =
+    "a query location of a local id that neither the database nor the subjects hold, whose \
+     rows NCBI BLAST+ writes without the query's sequence";
+
+/// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).
+pub(super) enum Located<'r> {
+    /// The sequence of each location, in order.
+    Found(Vec<QueryEntry<'r>>),
+    /// A location whose Seq-id neither the database nor the `-subject` Bioseqs hold: NCBI's
+    /// scope asks its last loader, NCBI's servers (GenBank's loader), for it; for a local id
+    /// (`local`) that loader gives nothing, and NCBI follows the null Bioseq handle.
+    Elsewhere { local: bool },
+}
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:258-323
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1310-1470
-/// The queries of a `seq-loc-list` (each a whole sequence or an interval, `check_queries`): the
-/// queries' scope has no loader, so the scope's loader of the database gives each Seq-id's
-/// sequence (`database_sequence`, the subjects' read), whose Bioseq is the query: the ids and
-/// title of its definition line that holds the Seq-id (`GetBioseq` with the Seq-id as its
-/// target), the whole sequence's length and letters, the database's residue type. Its load at
-/// its block takes the scope's places as a subject's (`Subjects::load_query`) and the volume's
-/// lookups of its taxids as a subject's load (`query_load_texts`). A Seq-id that the database
-/// does not hold, or a `-subject` object, is NCBI's ask of its servers (refused). A sequence
-/// with taxids where the taxonomy database's lookups throw (`TaxdbRun::load_throws`), or with a
-/// title that the reader repairs, is refused.
-fn located_queries<'r>(
-    inputs: &ObjectInputs<'_>,
+/// The queries of a `seq-loc-list` (each a whole sequence or an interval, `check_queries`) as
+/// NCBI's scope gives them, the one lookup of a query location of every output format: the
+/// queries' scope has no loader, so `s_InitializeSubject` adds the places of the object's
+/// subjects to it (the loader of the database `database`, or the scope of the `-subject`
+/// Bioseqs `subjects`), then GenBank's loader (NCBI's servers). A database's loader gives each
+/// Seq-id's sequence (`database_sequence`, the subjects' read), whose Bioseq is the query: the ids
+/// and title of its definition line that holds the Seq-id (`GetBioseq` with the Seq-id as its
+/// target), the whole sequence's length and letters, the database's residue type. Its load takes
+/// the scope's places as a subject's (`Subjects::load_query`) and the volume's lookups of its
+/// taxids as a subject's load (`query_load_texts`). The `-subject` Bioseq that the scope finds for
+/// the Seq-id (`id_scope::ScopeIndex::finds`) is the query itself. A Seq-id that neither holds is
+/// `Located::Elsewhere`. Refused in the formats `format`: a sequence with taxids where the
+/// taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
+/// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
+/// `-subject` Bioseqs.
+pub(super) fn located_queries<'r>(
+    database: Option<(&[u8], &SeqDb)>,
+    subjects: &[Bioseq<'r>],
+    taxdb: &TaxdbRun,
+    believe: bool,
     queries: &'r Queries,
-) -> Result<Vec<QueryEntry<'r>>> {
-    let Some((name, db)) = inputs.database else {
-        return Err(refused(LOCATED_ELSEWHERE));
+    format: &'static str,
+) -> Result<Located<'r>> {
+    let ids = queries.seq_locs().map(|loc| match loc.choice() {
+        ("whole", id) => Ok(id.seq_id()),
+        ("int", int) => Ok(int.field(member::seq_interval::ID).seq_id()),
+        _ => Err(refused_in(
+            format,
+            "a query location other than a whole sequence or an interval",
+        )),
+    });
+    let Some((name, db)) = database else {
+        let index = scope_index(subjects.iter().copied());
+        let mut out = Vec::new();
+        for id in ids {
+            let id = id?;
+            match index.finds(id).as_slice() {
+                [at] => out.push(QueryEntry::new(subjects[*at], believe)),
+                [] => {
+                    return Ok(Located::Elsewhere {
+                        local: matches!(id, ParsedSeqId::Local(_)),
+                    })
+                }
+                _ => {
+                    return Err(refused_in(
+                        format,
+                        "a query location whose id names several -subject Bioseqs",
+                    ))
+                }
+            }
+        }
+        return Ok(Located::Found(out));
     };
     let lookup = db
         .seqid_lookup()
@@ -1493,39 +1601,36 @@ fn located_queries<'r>(
     let headers = HeaderReader::new(db, false);
     let protein = db.seqtype() == SeqType::Protein;
     let mut out = Vec::new();
-    for loc in queries.seq_locs() {
-        let id = match loc.choice() {
-            ("whole", id) => id.seq_id(),
-            ("int", int) => int.field(member::seq_interval::ID).seq_id(),
-            _ => {
-                return Err(refused(
-                    "a query location other than a whole sequence or an interval",
-                ))
-            }
-        };
+    for id in ids {
+        let id = id?;
         if !matches!(lookup.seqid_to_oid(id), Ok(Some(_))) {
-            return Err(refused(LOCATED_ELSEWHERE));
+            return Ok(Located::Elsewhere {
+                local: matches!(id, ParsedSeqId::Local(_)),
+            });
         }
         let SubjectSource::Database {
             ordinal, header, ..
-        } = database_sequence(name, db, &lookup, &headers, id)?
+        } = database_sequence(name, db, &lookup, &headers, id, format)?
         else {
             unreachable!("a database sequence");
         };
         let ReportedHeader::Parsed(subject) = header else {
-            return Err(refused(
+            return Err(refused_in(
+                format,
                 "a query location whose database sequence has no parsed definition line",
             ));
         };
         let defline = subject.bioseq_defline();
         if defline.replaced_title_bytes > 0 {
-            return Err(refused(
+            return Err(refused_in(
+                format,
                 "a query location whose database sequence has a definition line that NCBI \
                  BLAST+ repairs",
             ));
         }
-        if !subject.volume_lookups().is_empty() && inputs.taxdb.load_throws(db) {
-            return Err(refused(
+        if !subject.volume_lookups().is_empty() && taxdb.load_throws(db) {
+            return Err(refused_in(
+                format,
                 "a query location whose database sequence has taxids, where the taxonomy \
                  database's lookups throw",
             ));
@@ -1537,41 +1642,41 @@ fn located_queries<'r>(
             db.nucleotide_length(ordinal).map(|length| length as i64)
         }
         .map_err(|error| database_error(error, PROGRAM))?;
-        let shown = replaced_ids(&defline.ids, title, inputs.believe);
+        let shown = replaced_ids(&defline.ids, title, believe);
         out.push(QueryEntry {
             sequence: QuerySequence::Database(ordinal),
             located_ids: defline.ids.clone(),
             ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
             length,
             nucleotide: !protein,
-            title: acknowledged_text(&defline.ids, [title], inputs.believe),
+            title: acknowledged_text(&defline.ids, [title], believe),
             loaded: Some(subject),
         });
     }
-    Ok(out)
+    Ok(Located::Found(out))
 }
 
-/// The texts of the taxonomy database at the load of each query of `queries` whose block the
-/// object writes (`count`), after the prefetch's (`prefetch_messages` of its database sequence
-/// at that point of the run's lookups): the volume looks a positive taxid up once in the run,
-/// so a sequence loaded before (a subject of the same id) writes none again. Empty for a query
-/// Bioseq of the request.
-fn query_load_texts(
-    inputs: &ObjectInputs<'_>,
+/// The texts of the taxonomy database at the load of each of the first `count` queries of
+/// `queries` (the queries whose block the object writes, or every query of an archive that
+/// `-outfmt 11` writes), after the prefetch's (`prefetch_messages` of its database sequence at
+/// that point of the run's lookups): the volume looks a positive taxid up once in the run, so a
+/// sequence loaded before (a subject of the same id) writes none again. Empty for a query
+/// Bioseq of the request or a `-subject` Bioseq.
+pub(super) fn query_load_texts(
+    database: Option<(&[u8], &SeqDb)>,
+    taxdb: &TaxdbRun,
     queries: &[QueryEntry<'_>],
     count: usize,
 ) -> Result<Vec<Vec<u8>>> {
     queries
         .iter()
         .take(count)
-        .map(
-            |query| match (&query.loaded, query.sequence, inputs.database) {
-                (Some(subject), QuerySequence::Database(ordinal), Some((_, db))) => {
-                    prefetch_messages(db, inputs.taxdb, [(ordinal, Some(&**subject))], PROGRAM)
-                }
-                _ => Ok(Vec::new()),
-            },
-        )
+        .map(|query| match (&query.loaded, query.sequence, database) {
+            (Some(subject), QuerySequence::Database(ordinal), Some((_, db))) => {
+                prefetch_messages(db, taxdb, [(ordinal, Some(&**subject))], PROGRAM)
+            }
+            _ => Ok(Vec::new()),
+        })
         .collect()
 }
 
@@ -1587,7 +1692,7 @@ fn database_letters(
             block.protein(0),
         ));
     }
-    let ambiguity = db.nucleotide_ambiguity(ordinal)?;
+    let ambiguity = db.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
     let length = ambiguity.length();
     db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity)
 }
@@ -2547,7 +2652,9 @@ impl<'r> LetterCache<'r> {
                     Some((&letters[..], 0, letters.len()))
                 } else {
                     if self.ambiguity.as_ref().is_none_or(|(at, _)| *at != ordinal) {
-                        let ambiguity = db.nucleotide_ambiguity(ordinal).map_err(db_failed)?;
+                        let ambiguity = db
+                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+                            .map_err(db_failed)?;
                         self.ambiguity = Some((ordinal, ambiguity));
                     }
                     let (_, ambiguity) = self.ambiguity.as_ref().expect("read above");

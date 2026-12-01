@@ -1,5 +1,16 @@
 // Messages between the harness page and its workers.
-import type { CaseResult } from '../../contract/contract';
+import type { CaseResult, Need } from '../../contract/contract';
+
+/**
+ * What the harness page cannot give the contract cases, with the reason: the origin's quota when the spec did not
+ * expose `setStorageQuota` (it can set the quota in Chromium only, through the DevTools Protocol: support/browser.ts
+ * setQuota, used by contracts.spec.ts). The cases that need it do not run there and say so (`skip`).
+ */
+export function pageUnavailable(): Partial<Record<Need, string>> {
+  return window.setStorageQuota === undefined
+    ? { quota: 'this spec gives the page no way to set its origin\'s storage quota (contracts.spec.ts sets it in Chromium through the DevTools Protocol and runs this case there)' }
+    : {};
+}
 
 export type BlockStoreWorkerMessage =
   | { readonly type: 'exhaust' | 'restore'; readonly id: number }
@@ -7,7 +18,7 @@ export type BlockStoreWorkerMessage =
   | { readonly type: 'results'; readonly results: CaseResult[] };
 
 export type BlockStorePageMessage =
-  | { readonly type: 'start'; readonly backend: 'opfs' | 'memory' }
+  | { readonly type: 'start'; readonly backend: 'opfs' | 'memory'; readonly unavailable: Partial<Record<Need, string>> }
   | { readonly type: 'done'; readonly id: number };
 
 export type EngineDoubleCommand =
@@ -35,10 +46,12 @@ export interface HighMemoryRequest {
 
 /**
  * From the high-memory worker to the page: the result, an error, the page's end of a link of a thread worker or the
- * keeper (link.ts), or a fault of its thread host, as the Engine worker posts them.
+ * keeper (link.ts), or a fault of its thread host, as the Engine worker posts them; and each step it begins, a search or
+ * a wait (`id`), for the watch of the tests (watch.ts).
  */
 export type HighMemoryEvent =
   | { readonly type: 'result'; readonly result: HighMemoryResult }
+  | { readonly type: 'step'; readonly id: string; readonly search: boolean }
   | { readonly type: 'error'; readonly message: string }
   | { readonly type: 'link'; readonly port: MessagePort }
   | { readonly type: 'fault'; readonly message: string };

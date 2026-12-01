@@ -6,9 +6,9 @@ fn id(text: &[u8]) -> ParsedSeqId {
         .unwrap()
 }
 
-fn not_covered(error: &anyhow::Error) -> Option<(&'static str, &str)> {
+fn not_covered(error: &anyhow::Error) -> Option<(super::super::refusals::FormatsName, &str)> {
     match error.downcast_ref::<Refusal>() {
-        Some(Refusal::NotCovered { format, what }) => Some((format, what.as_str())),
+        Some(Refusal::NotCovered { format, what }) => Some((*format, what.as_str())),
         _ => None,
     }
 }

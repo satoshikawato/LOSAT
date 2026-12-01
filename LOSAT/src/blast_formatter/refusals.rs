@@ -14,21 +14,44 @@ use crate::ncbi_app::Diag;
 /// (`Refusal::OutputFormat`).
 pub(crate) const WRITTEN_FORMATS: [i32; 15] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 17, 18, 20];
 
+/// The name of the output formats of a `Refusal::NotCovered`: its words, the formats' numbers in
+/// parentheses, and whether they name several formats (`are`) or one (`is`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FormatsName {
+    pub(crate) words: &'static str,
+    pub(crate) several: bool,
+}
+
 /// The tabular formats' name in `Refusal::NotCovered`.
-pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 20)";
+pub(crate) const TABULAR_FORMATS: FormatsName = FormatsName {
+    words: "tabular output formats (6, 7, 10 and 20)",
+    several: true,
+};
 
 /// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
-pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
+pub(crate) const PAIRWISE_FORMATS: FormatsName = FormatsName {
+    words: "pairwise and query-anchored output formats (0 to 4)",
+    several: true,
+};
 
 /// The archive formats' name in `Refusal::NotCovered`: `-outfmt 11` in each encoding of
 /// `ARCHIVE_FORMAT`.
-pub(crate) const ARCHIVE_FORMATS: &str = "archive output formats (11 in ASN.1 text, binary or XML)";
+pub(crate) const ARCHIVE_FORMATS: FormatsName = FormatsName {
+    words: "archive output formats (11 in ASN.1 text, binary or XML)",
+    several: true,
+};
 
 /// The SAM output format's name in `Refusal::NotCovered`.
-pub(crate) const SAM_FORMAT: &str = "SAM output format (17)";
+pub(crate) const SAM_FORMAT: FormatsName = FormatsName {
+    words: "SAM output format (17)",
+    several: false,
+};
 
 /// The organism report's name in `Refusal::NotCovered`.
-pub(crate) const ORGANISM_FORMAT: &str = "organism report (18)";
+pub(crate) const ORGANISM_FORMAT: FormatsName = FormatsName {
+    words: "organism report (18)",
+    several: false,
+};
 
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
@@ -87,7 +110,7 @@ pub(crate) enum Refusal {
     /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
     /// ids NCBI's scope may find otherwise than LOSAT. What it is.
-    NotCovered { format: &'static str, what: String },
+    NotCovered { format: FormatsName, what: String },
     /// A subject sequence of an archive of `-subject` sequences (`BL2SEQ_LEGACY` unset) whose
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce
     /// (`archive::setup_subjects`): what it holds.
@@ -158,13 +181,9 @@ impl Refusal {
                 super::PROGRAM
             ),
             Refusal::NotCovered { format, what } => format!(
-                "the {format} of a BLAST archive with {what} {} not supported by LOSAT's {}",
-                // One format (`SAM output format (17)`) is, several formats are.
-                if format.split(" (").next().unwrap_or(format).ends_with('s') {
-                    "are"
-                } else {
-                    "is"
-                },
+                "the {} of a BLAST archive with {what} {} not supported by LOSAT's {}",
+                format.words,
+                if format.several { "are" } else { "is" },
                 super::PROGRAM
             ),
             Refusal::SubjectSetup(what) => format!(
@@ -198,9 +217,12 @@ impl Refusal {
             Refusal::Unwritable(..) => "`12` (results)".to_string(),
             Refusal::SeqLocQuery => "seq-loc-list".to_string(),
             // The formats' name without their numbers (`tabular output formats`).
-            Refusal::NotCovered { format, .. } => {
-                format.split(" (").next().unwrap_or(format).to_string()
-            }
+            Refusal::NotCovered { format, .. } => format
+                .words
+                .split(" (")
+                .next()
+                .unwrap_or(format.words)
+                .to_string(),
             Refusal::SubjectSetup(_) => "sets up the subject sequences".to_string(),
         }
     }

@@ -34,8 +34,10 @@ fn refused(what: &str) -> anyhow::Error {
 }
 
 /// A stop of a Seq-align's read as the run's error: where NCBI's code reads undecided memory, the
-/// archive's refusal (`archive::stop_error`); where NCBI's SAM formatter throws, LOSAT's refusal
-/// (the records that NCBI's formatter flushes before such an exception are not written yet).
+/// archive's refusal (`archive::stop_error`); else LOSAT's refusal: a Seq-align whose ids or
+/// segments NCBI's SAM formatter does not read (a Dense-seg without its subject id: NCBI BLAST+
+/// 2.17.0 writes the records before it, then a null-pointer report from its CIGAR formatter with
+/// a stack trace of memory addresses, exit status 255; probes zz_ids_a2/a4 of agent 5B-F4).
 fn read_stop(stop: ReadStop) -> anyhow::Error {
     match stop {
         ReadStop::Stop(
@@ -207,8 +209,9 @@ pub(super) fn print_object(
             record: SamId::Query(QueryRecord {
                 id: SeqId::Db(forced_accession(query_id, bioseq.ids())),
                 // The search's range, which only the search's Dense-segs read (the archive's
-                // are made).
-                searched_length: length as i32,
+                // are made; the records take `SamSequence::length`): a length past the `i32`
+                // range keeps `i32::MAX`, never a negative value.
+                searched_length: i32::try_from(length).unwrap_or(i32::MAX),
                 offset: 0,
             }),
             key: q as u64,
@@ -228,7 +231,8 @@ pub(super) fn print_object(
             .map(|&slot| SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id: SeqId::Db(&slots.names[slot]),
-                    searched_length: slots.lengths[slot] as i32,
+                    // Unread, as the query's above.
+                    searched_length: i32::try_from(slots.lengths[slot]).unwrap_or(i32::MAX),
                     offset: 0,
                     use_this_seqid: &[],
                 }),

@@ -24,7 +24,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::formatter_options::FormatterOptions;
-use super::refusals::Refusal;
+use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, parsed_refusal, prefetch_messages, prefetch_warning_of, read_header_of_id,
@@ -124,7 +124,7 @@ fn refused(what: &str) -> anyhow::Error {
 
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,
 /// `refusals::PAIRWISE_FORMATS`) do not write yet.
-pub(super) fn refused_in(format: &'static str, what: &str) -> anyhow::Error {
+pub(super) fn refused_in(format: FormatsName, what: &str) -> anyhow::Error {
     Refusal::NotCovered {
         format,
         what: what.to_string(),
@@ -677,7 +677,7 @@ impl<'db> Subjects<'db> {
 pub(super) fn load_located(
     walk: &mut ScopeWalk,
     query: &QueryEntry<'_>,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<()> {
     let Some(subject) = &query.loaded else {
         return Ok(());
@@ -744,7 +744,7 @@ fn database_sequence(
     lookup: &SeqidLookup<'_>,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<SubjectSource> {
     let oid = match lookup.seqid_to_oid(id) {
         Ok(Some(oid)) => oid,
@@ -1654,7 +1654,7 @@ pub(super) fn located_queries<'r>(
     taxdb: &TaxdbRun,
     believe: bool,
     queries: &'r Queries,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<Located<'r>> {
     let ids = queries.seq_locs().map(|loc| match loc.choice() {
         ("whole", id) => Ok(id.seq_id()),
@@ -1875,7 +1875,7 @@ fn post_row_texts(
 pub(super) fn prefetch_reads(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<bool> {
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {

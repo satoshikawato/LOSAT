@@ -20,7 +20,7 @@ pub(crate) enum RpsVolumeError {
     /// each query of the batch ("Unknown error code -1").
     NoMatrix,
 }
-use crate::seqdb::{SeqDb, Volume};
+use crate::seqdb::{DbStatistics, SeqDb, Volume};
 
 /// The volumes of a profile database in the order of their search.
 pub(crate) struct RpsVolumeSet<'a> {
@@ -113,11 +113,11 @@ impl RpsUnit {
         self.engine_size as i32
     }
 
-    /// The unit of the `-db` name with all its alias keys, the only unit of one volume
-    /// (`SeqDb::statistics`).
-    fn of_name(db: &SeqDb) -> std::result::Result<Self, crate::seqdb::SeqDbError> {
-        let statistics = db.statistics()?;
-        Ok(Self {
+    /// The unit of the `-db` name with all its alias keys, the only unit of one volume: the
+    /// statistics `statistics` that the search took where it opened `db` (`SeqDb::statistics`,
+    /// the one read of OID 0's length).
+    fn of_name(db: &SeqDb, statistics: DbStatistics) -> Self {
+        Self {
             total: statistics.gumbel_db_length,
             setup_total: statistics.setup_total,
             setup_count: statistics.setup_count,
@@ -125,7 +125,7 @@ impl RpsUnit {
             min_length: statistics.min_length,
             engine_size: i128::from(statistics.engine_db_length) + i128::from(db.ncbi_num_seqs()),
             sorts_results: statistics.sorts_results(),
-        })
+        }
     }
 
     /// The unit of a bare volume of several (`s_ModifyVolumePaths`): its own totals, no STATS
@@ -187,14 +187,19 @@ pub(crate) struct RpsUnits {
 }
 
 impl RpsUnits {
-    /// The units of the database `db` with the options `-searchsp` (`searchsp`) and `-dbsize`
-    /// (`dbsize`); `program` names a database error.
-    pub(crate) fn of(db: &SeqDb, searchsp: i64, dbsize: i64, program: &str) -> Result<Self> {
+    /// The units of the database `db`, whose statistics the search took where it opened it
+    /// (`statistics`), with the options `-searchsp` (`searchsp`) and `-dbsize` (`dbsize`);
+    /// `program` names a database error.
+    pub(crate) fn of(
+        db: &SeqDb,
+        statistics: DbStatistics,
+        searchsp: i64,
+        dbsize: i64,
+        program: &str,
+    ) -> Result<Self> {
         let volumes = RpsVolumeSet::of(db);
         let units = if volumes.order.len() <= 1 {
-            vec![RpsUnit::of_name(db).map_err(|error| {
-                crate::algorithm::common::database::database_error(error, program)
-            })?]
+            vec![RpsUnit::of_name(db, statistics)]
         } else {
             volumes
                 .order

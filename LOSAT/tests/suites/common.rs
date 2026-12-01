@@ -47,6 +47,8 @@ mod database_sequence_without_letters;
 mod db_empty_title;
 #[path = "../db_seqidlist.rs"]
 mod db_seqidlist;
+#[path = "../db_statistics_first_oid.rs"]
+mod db_statistics_first_oid;
 #[path = "../db_stop_held_batches.rs"]
 mod db_stop_held_batches;
 #[path = "../db_taxdb_unreadable.rs"]

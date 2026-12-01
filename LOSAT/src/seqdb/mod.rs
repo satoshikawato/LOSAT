@@ -2370,7 +2370,9 @@ impl SeqDb {
     // nor a program that does not search reads it (line RG T8n).
     /// The length of OID 0 that the statistics read when their total is not positive, read now:
     /// `None` when the total is positive or the volumes have no OID; the error of a read that
-    /// NCBI's does not complete (`index::IndexFile`'s offset arrays past the mapped page).
+    /// NCBI's does not complete (`index::IndexFile`'s offset arrays past the mapped page). The
+    /// read meets no failure of the search's OID list (`fail_search_reads_with_oid_list`), as
+    /// NCBI's `GetSeqLength` builds no list.
     fn first_oid_length(&self) -> Result<Option<i64>, SeqDbError> {
         if self.statistics_total_length() > 0 {
             return Ok(None);

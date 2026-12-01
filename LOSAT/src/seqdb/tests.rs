@@ -1164,6 +1164,41 @@ fn alias_oid_lists_select_ncbis_oids() {
     ));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+/// A nucleotide alias file whose `OIDLIST` is missing, with `NSEQ` and a `LENGTH` of 0 (line RG
+/// T8n, review B1): a search's statistics read the length of OID 0 as NCBI's setup does
+/// (`GetSeqLength`, which builds no OID list), also after the open gave the search's reads the
+/// list's failure; the search's first read of a sequence meets that failure (NCBI BLAST+ 2.17.0:
+/// `BLAST engine error: Database memory map file error`, exit status 3, after the outfmt 0
+/// prolog; `tests/db_statistics_first_oid.rs` runs the programs).
+#[test]
+fn a_failing_oid_list_does_not_fail_the_statistics_read_of_oid_0() {
+    let dir = temp_dir("ol0");
+    copy_database("nucl_v4", &["nin", "nhr", "nsq"], &dir);
+    std::fs::write(
+        dir.join("ol0.nal"),
+        b"DBLIST nucl_v4\nOIDLIST missing.msk\nNSEQ 3\nLENGTH 0\n",
+    )
+    .unwrap();
+    let first = SeqDb::open(dir.join("nucl_v4").to_str().unwrap(), SeqType::Nucleotide)
+        .unwrap()
+        .nucleotide_length_i64(0)
+        .unwrap();
+    assert!(first > 0);
+    let path = SearchPath::new(&dir, None, None);
+    let mut db = SeqDb::open_search_in(b"ol0", SeqType::Nucleotide, &path).unwrap();
+    assert_eq!((db.ncbi_num_seqs(), db.total_length()), (3, 0));
+    db.fail_search_reads_with_oid_list();
+    assert_eq!(db.statistics_numbers().unwrap(), (first, 1));
+    let error = db.volumes()[0].open_sequence_file().unwrap_err();
+    assert_eq!(
+        error.ncbi_preliminary_message().as_deref(),
+        Some(b"Database memory map file error".as_slice()),
+        "{error}"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:191-294
 // (cited at `alias::OidSet::intersect_with`): an OID list over sub-nodes whose union is a bit
 // array that starts at another OID or has other bytes than the list's keeps the union's OIDs up

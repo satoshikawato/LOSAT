@@ -1841,6 +1841,237 @@ fn equal_score_features_follow_the_handle_range_keys() {
     }
 }
 
+/// `GetCDSForProduct` takes the first CDS of a feature iterator by product: of two CDSs that
+/// name one protein with the same product range, strand and form, the one of the lower frame (a
+/// frame not set is the first), then the one with no label (qualifiers and comment) before one
+/// with a label, then the one first in the entry; the source of that CDS names the protein
+/// (`review6C3` s21, s21b, s21c, s21d; NCBI BLAST+ 2.17.0, P's title of each probe).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2585
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1031-1183
+#[test]
+fn the_cds_of_a_product_follows_the_by_product_order() {
+    let probe = |cds_b: &str, cds_c: &str| {
+        format!(
+            r#"{{ {{ data biosrc {{ org {{ taxname "Ob" }} }}, location int {{ from 0, to 9, strand plus, id local str "N" }} }},
+            {{ data biosrc {{ org {{ taxname "Oc" }} }}, location int {{ from 15, to 24, strand plus, id local str "N" }} }},
+            {cds_b}, {cds_c} }}"#
+        )
+    };
+    let cds = |extra: &str, comment: &str, from: u32, to: u32| {
+        format!(
+            "{{ data cdregion {{ {extra} }}{comment}, product whole local str \"P\", location int {{ from {from}, to {to}, strand plus, id local str \"N\" }} }}"
+        )
+    };
+    let cm = r#", comment "c""#;
+    let probes = [
+        // file order when nothing separates them (s21c)
+        (
+            "plain_bc",
+            cds("frame one", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Ob",
+        ),
+        (
+            "plain_cb",
+            cds("frame one", "", 17, 22),
+            cds("frame one", "", 2, 7),
+            "Oc",
+        ),
+        // a frame not set is frame one
+        (
+            "notset_vs_one",
+            cds("", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Ob",
+        ),
+        // the lower frame first (s21b)
+        (
+            "frame_two_first",
+            cds("frame two", "", 2, 7),
+            cds("frame one", "", 17, 22),
+            "Oc",
+        ),
+        (
+            "frame_two_second",
+            cds("frame one", "", 2, 7),
+            cds("frame two", "", 17, 22),
+            "Ob",
+        ),
+        // a label after no label (s21)
+        (
+            "label_first",
+            cds("frame one", cm, 2, 7),
+            cds("frame one", "", 17, 22),
+            "Oc",
+        ),
+        (
+            "label_second",
+            cds("frame one", "", 2, 7),
+            cds("frame one", cm, 17, 22),
+            "Ob",
+        ),
+        // the frame before the label
+        (
+            "frame_over_label",
+            cds("frame two", "", 2, 7),
+            cds("frame one", cm, 17, 22),
+            "Oc",
+        ),
+    ];
+    for (name, b, c, want) in probes {
+        let titles =
+            titles_of(&tie_probe(&probe(&b, &c))).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles.len(), 4, "{name}: {titles:?}");
+        assert_eq!(
+            titles[2],
+            format!("unnamed protein product [{want}]"),
+            "{name}"
+        );
+    }
+}
+
+/// The source of a CDS is the one of the least coverage difference that holds it (NCBI BLAST+
+/// 2.17.0, P's title of each probe of `review6A2` and the controls): a CDS over the origin of a
+/// circular `N` with two sources over it takes the least diff, ties included (`s3_nt_*`,
+/// `s2_*`: S1); a source whose location has an `equiv` is no candidate (`eq_src*`: S2); the
+/// coverage counts each Seq-id apart, and a negative difference is no candidate (`syn_neg`:
+/// S3); a `whole` source on a Seq-id with no Bioseq holds every range (`uw_src`: S4).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:117-247,1535-1589,1874-1909
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1179-1196
+#[test]
+fn the_source_of_a_cds_follows_the_subset_coverage() {
+    let pi = |a: u32, b: u32, strand: &str, id: &str| {
+        format!("int {{ from {a}, to {b}, strand {strand}, id {id} }}")
+    };
+    let n = r#"local str "N""#;
+    let src = |tax: &str, loc: &str| {
+        format!(r#"{{ data biosrc {{ org {{ taxname "{tax}" }} }}, location {loc} }}"#)
+    };
+    let cds = |loc: &str| {
+        format!(
+            r#"{{ data cdregion {{ frame one }}, product whole local str "P", location {loc} }}"#
+        )
+    };
+    let probe = |ids: &str, len: u32, circular: &str, ftable: &[String]| {
+        format!(
+            "Bioseq-set ::= {{ class genbank, seq-set {{\n\
+             seq {{ id {{ {ids} }}, descr {{ title \"n\", molinfo {{ biomol genomic }} }}, \
+             inst {{ repr raw, mol dna, length {len}{circular}, seq-data iupacna \"{}\" }}, \
+             annot {{ {{ data ftable {{ {} }} }} }} }},\n\
+             seq {{ id {{ local str \"P\" }}, descr {{ molinfo {{ biomol peptide }} }}, \
+             inst {{ repr raw, mol aa, length 3, seq-data ncbieaa \"MKL\" }} }} }} }}\n",
+            "A".repeat(len as usize),
+            ftable.join(", ")
+        )
+    };
+    let mix = |parts: &[String]| format!("mix {{ {} }}", parts.join(", "));
+    let circ = ", topology circular";
+    let (homo, none) = (
+        "unnamed protein product [Homo sapiens]",
+        "unnamed protein product",
+    );
+    let mut probes: Vec<(String, String, String)> = Vec::new();
+    // S1: s3_nt_ab / s3_nt_ba / s3_nt_m (A the whole, B over the origin), then s2_p_ab (ties).
+    let a = src("Alpha", &pi(0, 159, "plus", n));
+    let b = src(
+        "Beta",
+        &mix(&[pi(130, 159, "plus", n), pi(0, 10, "plus", n)]),
+    );
+    let c = cds(&mix(&[pi(140, 145, "plus", n), pi(0, 5, "plus", n)]));
+    let cm = cds(&mix(&[pi(0, 5, "minus", n), pi(140, 145, "minus", n)]));
+    for (name, ftable) in [
+        ("s3_nt_ab", vec![a.clone(), b.clone(), c.clone()]),
+        ("s3_nt_ba", vec![b.clone(), a.clone(), c.clone()]),
+        ("s3_nt_m", vec![a, b, cm]),
+    ] {
+        probes.push((
+            name.into(),
+            probe(n, 160, circ, &ftable),
+            "unnamed protein product [Beta]".into(),
+        ));
+    }
+    let wide = src(
+        "Alpha",
+        &mix(&[pi(100, 159, "plus", n), pi(0, 90, "plus", n)]),
+    );
+    let wider = src(
+        "Beta",
+        &mix(&[pi(120, 159, "plus", n), pi(0, 110, "plus", n)]),
+    );
+    for (name, ftable) in [
+        ("s2_p_ab", vec![wide.clone(), wider.clone(), c.clone()]),
+        ("s2_p_ba", vec![wider, wide, c]),
+    ] {
+        probes.push((
+            name.into(),
+            probe(n, 160, circ, &ftable),
+            "unnamed protein product [Alpha]".into(),
+        ));
+    }
+    // S2: a source location that is or holds an `equiv`.
+    let c515 = cds(&pi(5, 15, "plus", n));
+    let int29 = pi(0, 29, "plus", n);
+    for (name, loc, want) in [
+        ("eq_ctl", int29.clone(), homo),
+        ("eq_src1", format!("equiv {{ {int29} }}"), none),
+        ("eq_src3", format!("equiv {{ {int29}, {int29} }}"), none),
+        (
+            "eq_src4",
+            format!("mix {{ {int29}, equiv {{ {int29} }} }}"),
+            none,
+        ),
+    ] {
+        probes.push((
+            name.into(),
+            probe(n, 30, "", &[src("Homo sapiens", &loc), c515.clone()]),
+            want.into(),
+        ));
+    }
+    // S3: the CDS has pieces under two Seq-ids of `N`.
+    let ids = r#"local str "N", general { db "TEST", tag str "N" }"#;
+    let g = r#"general { db "TEST", tag str "N" }"#;
+    for (name, second, want) in [
+        ("syn_ctl", pi(5, 15, "plus", n), homo),
+        ("syn_neg", pi(5, 15, "plus", g), none),
+    ] {
+        let loc = mix(&[pi(0, 20, "plus", n), second]);
+        probes.push((
+            name.into(),
+            probe(
+                ids,
+                30,
+                "",
+                &[src("Homo sapiens", &pi(0, 20, "plus", n)), cds(&loc)],
+            ),
+            want.into(),
+        ));
+    }
+    // S4: the Seq-id `U` has no Bioseq.
+    let u = r#"local str "U""#;
+    for (name, loc) in [
+        ("uw_src", format!("whole {u}")),
+        ("uw_ctl", pi(0, 29, "plus", u)),
+    ] {
+        probes.push((
+            name.into(),
+            probe(
+                n,
+                30,
+                "",
+                &[src("Homo sapiens", &loc), cds(&pi(0, 9, "plus", u))],
+            ),
+            homo.into(),
+        ));
+    }
+    for (name, input, want) in probes {
+        let titles = titles_of(&input).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles.len(), 2, "{name}: {titles:?}");
+        assert_eq!(titles[1], want, "{name}");
+    }
+}
+
 /// Features NCBI orders by a range LOSAT does not model make an order tie: a source with pieces
 /// under two Seq-ids of `N` among two (NCBI BLAST+ 2.17.0 names `Csrc` and `Nsrc`); a circular
 /// source is modelled, and gets its title alone. The title is made with each first; the texts differ alone, so the
@@ -3198,16 +3429,15 @@ fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
         assert!(p.alternatives.is_empty(), "{p:?}");
     }
 
+    // A gene with a piece that is a reference to a feature is no candidate: its coverage throws,
+    // and `CFeatTree` skips the pair (`fix10probe` fa_*: NCBI names the other gene, in either
+    // order, and none when it is the only one).
     let with_feat = format!("mix {{ {}, feat local id 7 }}", int(0, 9));
     for (first, second, ncbi) in [(&with_feat, &plain, "Gb"), (&plain, &with_feat, "Ga")] {
         let genes = format!("{}, {}", gene("Ga", 1, first), gene("Gb", 3, second));
         let p = p_title(format!("{{ {genes}, {} }}", cds("")));
-        assert_eq!(p.pick_order, Some(FEAT_LOC_REF), "{p:?}");
-        assert!(p.gives(&format!("{ncbi} gene product")), "{p:?}");
-        assert!(
-            p.gives("Ga gene product") && p.gives("Gb gene product"),
-            "{p:?}"
-        );
+        assert_eq!(p.text, format!("{ncbi} gene product"), "{p:?}");
+        assert!(p.pick_order.is_none() && p.alternatives.is_empty(), "{p:?}");
     }
     let with_feat_all = format!("mix {{ {}, feat local id 7, {} }}", int(0, 9), int(20, 29));
     let genes = format!(
@@ -3216,7 +3446,14 @@ fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
         gene("Gb", 3, &plain)
     );
     let p = p_title(format!("{{ {genes}, {} }}", cds("")));
-    assert_eq!(p.pick_order, Some(FEAT_LOC_REF), "{p:?}");
+    assert_eq!(p.text, "Gb gene product", "{p:?}");
+    assert!(p.pick_order.is_none() && p.alternatives.is_empty(), "{p:?}");
+    let p = p_title(format!(
+        "{{ {}, {} }}",
+        gene("Ga", 1, &with_feat_all),
+        cds("")
+    ));
+    assert_eq!(p.text, "unnamed protein product", "{p:?}");
 }
 
 /// The gene of a CDS that names an mRNA is the gene of the mRNA's own pick (NCBI BLAST+ 2.17.0,

@@ -527,9 +527,9 @@ const WHOLE_TO_OPEN: u64 = u32::MAX as u64;
 struct HandleRangeOn {
     range: Option<(u64, u64)>,
     /// The range by which `CFeat_CI` orders the feature (`AnnotView::range`): `range`, or for
-    /// one circular handle `HandleMore::circular_ref_range`.
+    /// one circular handle `HandleRange::circular_ref_range`.
     view: Option<(u64, u64)>,
-    /// A handle on the Bioseq is circular (`HandleMore::circular`).
+    /// A handle on the Bioseq is circular (`HandleRange::circular`).
     circular: bool,
     /// A circular handle whose `view` LOSAT does not model.
     circular_odd: bool,
@@ -901,6 +901,9 @@ struct AnnotView<'a> {
     data: AnnotData<'a>,
     annot: &'a AnnotKey,
     seq_order: usize,
+    /// The feature is found by its product (`SetByProduct`): `loc` is the product, and the
+    /// order has no step by the product's Seq-id.
+    by_product: bool,
 }
 
 impl AnnotView<'_> {
@@ -946,6 +949,7 @@ impl AnnotView<'_> {
                 _ => std::cmp::Ordering::Equal,
             })
             .then_with(|| match (&x.annot.product, &y.annot.product) {
+                _ if x.by_product => std::cmp::Ordering::Equal,
                 (Some(a), Some(b)) => (!a.is_empty())
                     .cmp(&!b.is_empty())
                     .then_with(|| cmp_nocase(a, b)),
@@ -970,6 +974,7 @@ impl GeneFeature {
             data: AnnotData::Gene(&self.gene),
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -983,7 +988,25 @@ impl CdsFeature {
             data: AnnotData::Cdregion { frame: self.frame },
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
+    }
+}
+
+impl CdsFeature {
+    /// The CDS as a feature iterator by product finds it on a Bioseq, with the range `range`
+    /// of its product's index key there; `None` for a CDS with no product.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:745-747,1031-1183
+    fn product_view(&self, range: (u64, u64)) -> Option<AnnotView<'_>> {
+        Some(AnnotView {
+            range,
+            loc: self.product.as_ref()?,
+            data: AnnotData::Cdregion { frame: self.frame },
+            annot: &self.annot,
+            seq_order: self.seq_order,
+            by_product: true,
+        })
     }
 }
 
@@ -998,6 +1021,7 @@ impl ProtFeature {
             },
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -1011,6 +1035,7 @@ impl BiosrcFeature {
             data: AnnotData::Biosrc,
             annot: &self.annot,
             seq_order: self.seq_order,
+            by_product: false,
         }
     }
 }
@@ -3493,19 +3518,67 @@ impl TseFeatureIndex {
         let mut out = Vec::with_capacity(loc.pieces.len());
         for p in &loc.pieces {
             let Some(r) = p.id else { continue };
-            let (from, to_open) = if p.is_whole {
-                let len = self
-                    .bio_of(r)
-                    .and_then(|bi| self.bioseq_lengths.get(bi).copied().flatten())
-                    .unwrap_or(0);
-                (0, len)
-            } else {
-                (p.from, p.to_open)
-            };
+            let (from, to_open) = self.piece_range(p, r);
             let key = if single { 0 } else { self.seq_key(r) };
             out.push((key, is_reverse_strand(p.strand), from, to_open));
         }
         out
+    }
+
+    /// The range of the piece `p` on its Seq-id `r` for `TestForOverlap64`: a `whole` piece
+    /// covers the length of its Seq-id (`whole_len`; 0 for a Bioseq whose inst has no length).
+    fn piece_range(&self, p: &LocPiece, r: IdRef) -> (u64, u64) {
+        if p.is_whole {
+            (0, self.whole_len(r).unwrap_or(0))
+        } else {
+            (p.from, p.to_open)
+        }
+    }
+
+    /// `sequence::GetLength` of the Seq-id `r` with the scope (`GetSequenceLength`): the length
+    /// of its Bioseq, or the invalid position when the scope finds no Bioseq, which makes a
+    /// `whole` range that holds every range (`WHOLE_TO_OPEN`). `None` for a Bioseq whose inst
+    /// has no length (NCBI computes one from its ext, or throws).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-84,1325-1330
+    /// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2968
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:704-712
+    fn whole_len(&self, r: IdRef) -> Option<u64> {
+        match self.bio_of(r) {
+            None => Some(WHOLE_TO_OPEN),
+            Some(bi) => self.bioseq_lengths.get(bi).copied().flatten(),
+        }
+    }
+
+    /// Whether `loc` has a `whole` piece on a Bioseq whose inst has no length (`whole_len`).
+    fn whole_len_unset(&self, loc: &CompactLoc) -> bool {
+        loc.pieces
+            .iter()
+            .any(|p| p.is_whole && p.id.is_some_and(|r| self.whole_len(r).is_none()))
+    }
+
+    /// `sequence::GetCoverage` of `loc`: `None` where it throws, which is where `GetLength`
+    /// throws (`CompactLoc::length_unknown`: an `equiv`, `feat` or unset location, also inside
+    /// a `mix`); else the length of the union of the ranges under each Seq-id handle apart (two
+    /// Seq-ids of one Bioseq are not merged), on both strands, summed as a `TSeqPos`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:117-247
+    fn coverage(&self, loc: &CompactLoc) -> Option<u32> {
+        if loc.length_unknown {
+            return None;
+        }
+        let ranges: Vec<(usize, bool, u64, u64)> = loc
+            .pieces
+            .iter()
+            .filter_map(|p| {
+                let r = p.id?;
+                let (from, to_open) = self.piece_range(p, r);
+                let handle = self.unresolved_key[r as usize] as usize;
+                Some((handle, false, from, to_open))
+            })
+            .collect();
+        // The sum of `TSeqPos` lengths wraps at 2^32.
+        Some(coverage_len(&ranges) as u32)
     }
 
     /// The feature that `pick` finds for a location with each Bioseq the scope finds for its
@@ -3621,9 +3694,14 @@ impl TseFeatureIndex {
     }
 
     /// `TestForOverlap64` under `eOverlap_Subset` (also used by `eOverlap_SubsetRev` after
-    /// swapping arguments).
+    /// swapping arguments): the coverage of `outer` less that of `inner` (`coverage`) when
+    /// `outer` holds `inner`. A difference below 0 is no overlap, and so is a coverage that
+    /// throws: `GetOverlappingFeatures` and `CFeatTree` both catch that throw and skip the
+    /// candidate.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1535-1589,1874-1909
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1179-1181,1193-1196
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2627-2645
     fn test_for_overlap_subset(
         &self,
         outer: &CompactLoc,
@@ -3636,7 +3714,8 @@ impl TseFeatureIndex {
         if !ranges_contain_all(&o_ranges, &i_ranges) {
             return None;
         }
-        Some(coverage_len(&o_ranges).saturating_sub(coverage_len(&i_ranges)))
+        let diff = i64::from(self.coverage(outer)?) - i64::from(self.coverage(inner)?);
+        u64::try_from(diff).ok()
     }
 
     /// `TestForOverlap64` under `eOverlap_Contained` plus the `Compare` (`fCompareOverlapping`)
@@ -3825,6 +3904,36 @@ impl TseFeatureIndex {
             handles: vec![(r, hr)],
             unresolved,
         })
+    }
+
+    /// What LOSAT does not model of the search of the feature iterator `query` on Bioseq `bi`
+    /// (`HandleRangeOn::query_odd`), from the handles of its map of ranges there: the map of
+    /// `loc`, the location searched, when it is under more than one Seq-id or on a Seq-id with
+    /// no Bioseq; else one range, or the two that a location over the origin of a circular
+    /// Bioseq splits into, which on one strand do not go back (`overlap_query`). The ranges of
+    /// the candidates order them as such.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1034-1097
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3343-3384
+    fn query_odd_on(
+        &self,
+        query: &OverlapQuery,
+        loc: &CompactLoc,
+        bi: usize,
+    ) -> Option<&'static str> {
+        let on: Vec<&HandleRange> = query
+            .handles
+            .iter()
+            .filter(|(q, _)| self.attached(*q).contains(&(bi as u32)))
+            .map(|(_, h)| h)
+            .collect();
+        HandleRangeOn {
+            circular: on.iter().any(|h| h.circular),
+            multi: on.len() > 1,
+            feat_ref: loc.feat_ref,
+            ..HandleRangeOn::default()
+        }
+        .query_odd()
     }
 
     /// Whether `CFeat_CI` with `SetOverlapTotalRange` collects `cand_loc` for the feature
@@ -4492,12 +4601,19 @@ impl TseFeatureIndex {
             );
             // `CFeat_CI` orders the candidates by their index keys; the first of the least diff
             // wins.
-            let cds_odd = bio.and_then(|bi| self.handle_range_on(&cds.loc, bi, true).query_odd());
+            let cds_odd = bio.and_then(|bi| self.query_odd_on(query, target, bi));
             let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
             for si in found {
                 let src = &self.biosrcs[si];
                 if !self.feat_ci_collects(&query.handles, &src.loc, true, query.unresolved) {
                     continue;
+                }
+                // `GetLength` of a Bioseq whose inst has no length throws an exception that ends
+                // the iterator's loop, or gives a length LOSAT does not compute.
+                if (self.whole_len_unset(&src.loc) || self.whole_len_unset(target))
+                    && self.overlap_start(&src.loc, target, circ).is_some()
+                {
+                    return Err(Thrown::Unmodeled(SUBSET_WHOLE_UNSET));
                 }
                 let Some(diff) = self.test_for_overlap_subset(&src.loc, target, circ) else {
                     continue;
@@ -4553,7 +4669,7 @@ impl TseFeatureIndex {
                 self.genes.iter().map(|g| &g.loc),
             );
             // `CFeat_CI` orders the candidates by their index keys.
-            let cds_odd = bio.and_then(|bi| self.handle_range_on(&cds.loc, bi, true).query_odd());
+            let cds_odd = bio.and_then(|bi| self.query_odd_on(query, &cds.loc, bi));
             let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
             for gi in found {
                 let g = &self.genes[gi];
@@ -4671,6 +4787,7 @@ enum OrderLookup {
     NrGene,
     LongestProt,
     SegCds,
+    ProductCds,
 }
 
 impl OrderLookup {
@@ -4810,9 +4927,10 @@ fn force_loc_strand(loc: &CompactLoc, strand: i32) -> CompactLoc {
     }
 }
 
-/// `sequence::GetCoverage`: total union length of intervals per Bioseq (ignoring strand).
+/// The total length of the union of the ranges under each key (strands ignored), for
+/// `TseFeatureIndex::coverage`.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1908-1909
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:203-212
 fn coverage_len(ranges: &[(usize, bool, u64, u64)]) -> u64 {
     let mut sorted: Vec<(usize, u64, u64)> = ranges
         .iter()
@@ -7044,6 +7162,37 @@ impl BioseqFeatureView<'_> {
             })
     }
 
+    /// The CDS that `GetCDSForProduct` finds for the title's Bioseq: the first CDS of a feature
+    /// iterator by product (`CFeat_CI` order of the products' index keys: the range, the minus
+    /// strand last, a `mix` or `packed-int` product, the frame, the label, then the order in the
+    /// TSE; `AnnotView::cfeat_ci_cmp`). One CDS, the usual case, needs no order. An order tie
+    /// (`TseFeatureIndex::odd_order_pick`) when LOSAT does not model the place of some.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2585
+    fn first_cds_by_product(&self) -> Option<usize> {
+        let ids = self.index.cds_by_product.get(&self.bio_idx)?;
+        if let [only] = ids[..] {
+            return Some(only);
+        }
+        let mut candidates: Vec<((u64, u64), usize, Option<&'static str>)> = Vec::new();
+        for &ci in ids {
+            let Some(prod) = &self.index.cds[ci].product else {
+                continue;
+            };
+            let key = self.index.handle_range_on(prod, self.bio_idx, true);
+            // The annotation index has no key by product for an empty range.
+            let Some(range) = key.view else { continue };
+            candidates.push((range, ci, key.odd()));
+        }
+        let all_cds = &self.index.cds;
+        let view = |c: &((u64, u64), usize, Option<&'static str>)| all_cds[c.1].product_view(c.0);
+        candidates.sort_by(|a, b| match (view(a), view(b)) {
+            (Some(x), Some(y)) => x.cfeat_ci_cmp(&y),
+            _ => std::cmp::Ordering::Equal,
+        });
+        self.first_in_order(OrderLookup::ProductCds, &candidates)
+    }
+
     /// The walk of a feature iterator on the title's Bioseq.
     fn whole_self(&self) -> [WalkStart; 1] {
         [WalkStart {
@@ -7947,7 +8096,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         if !self.by_product() {
             return None;
         }
-        let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         Some(CdsForProductInfo {
             has_low_quality_exception: self.index.cds[ci].low_quality_except,
         })
@@ -7957,7 +8106,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         if !self.by_product() {
             return None;
         }
-        let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         let cds = &self.index.cds[ci];
         // `CFeatTree` finds the gene with an adaptive depth, which stops at level 0: the CDS is
         // a trigger there.
@@ -7991,7 +8140,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             return None;
         }
         let index = self.index;
-        let &ci = index.cds_by_product.get(&self.bio_idx)?.first()?;
+        let ci = self.first_cds_by_product()?;
         let cds = &index.cds[ci];
         let mut src = self.biosrc_via(cds, &cds.loc)?;
         if src.is_none() {
@@ -8149,13 +8298,16 @@ const QUERY_EMPTY_WALK: &str =
     "goes over the empty range of a location whose stop comes before its start";
 const QUERY_TOP_LEVEL: &str = "starts from a location that is an equiv at its top level";
 const QUERY_CIRCULAR_LEN: &str = "crosses the origin of a circular Bioseq whose length is unset";
+const SUBSET_WHOLE_UNSET: &str = "tests whether a source holds a CDS location where one of them \
+     has a whole piece on a Bioseq whose length is unset";
 const QUERY_THROWS: &str = "starts from a location whose start, stop or strand LOSAT does not \
      read (one with a feat part, a mix of null locations only, or packed points without points)";
 
-const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (a CDS \
-     location with a piece that goes back on the strand of its Seq-id, a location that goes \
-     back with no piece after it, or a location NCBI splits at the origin of a circular \
-     Bioseq whose inst has no length)";
+const FEAT_CIRCULAR: &str = "orders features by a circular range LOSAT does not model (the \
+     search by a CDS location whose ranges go back on the strand of a Seq-id: one under more than \
+     one Seq-id or on a Seq-id with no Bioseq, or one on the strand both-rev over the origin of a \
+     circular Bioseq; a location that goes back with no piece after it; or a location NCBI \
+     splits at the origin of a circular Bioseq whose inst has no length)";
 const FEAT_MAPPED: &str = "orders features that NCBI maps from the parts of a sequence map onto \
      the Bioseq, by the converted range, which LOSAT does not map";
 const FEAT_LOC_REF: &str = "orders a feature whose location has a piece that is a reference to \

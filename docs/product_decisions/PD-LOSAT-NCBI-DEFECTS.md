@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.142
+- Version: 1.143
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1192,7 +1192,11 @@
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
-  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
+  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
+  1.143 2026-12-01 (exception 15 widened to every ASN.1 input that LOSAT reads with the same reader:
+  `blast_formatter -archive`, each search program's `-import_search_strategy`, the archive of `losat rpsbproc`
+  and makeblastdb's `-input_type asn1_txt` and `asn1_bin`, read to any depth, rule 1; approved by the Owner's
+  answer 「Q-D42=A」 of 2026-12-01 to question Q-D42; line WQA item D42)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1957,7 +1961,7 @@ masked). Line NP item M4a-2c.
     and `hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list`
     (`LOSAT/src/algorithm/blastn/blast_engine/run.rs`).
 
-## Approved exception (psiblast and tblastn `-in_pssm`, values nested deeper than NCBI's stack holds, version 1.45; its writer 1.49)
+## Approved exception (psiblast and tblastn `-in_pssm`, values nested deeper than NCBI's stack holds, version 1.45; its writer 1.49; every ASN.1 input of the same reader 1.143)
 
 Version 1.45, line RG item D3-1. The Owner decided on 2026-11-17 (line RG `DECISIONS.md` OQ-1117,
 words 「B 深さに関係なく読む (推奨)」) question Q-DEPTH of D3-1 (PR #1262): option B, reading every depth and
@@ -1965,6 +1969,19 @@ writing NCBI's output with a stack large enough. Not taken: option A, refusing t
 NCBI may crash, from NCBI's stack bytes per nested value computed for the run (D3-1 fix round 6):
 those bytes differ with the path of each recursion and with the types open together, so such a rule
 refuses depths that NCBI reads at every start and reads depths at which NCBI crashes at every start.
+
+Version 1.143, line WQA item D42. The Owner answered on 2026-12-01 (11:44 JST, through the session
+board, record f12e4b5d-c3bb-48f4-9fa6-73cd07d700cb) 「Q-D42=A」. The question Q-D42 was
+「入れ子が NCBI のスタックより深い BLAST アーカイブなどの ASN.1 入力を、どこまで「深さに関係なく読む」扱いにするか」
+(how far should LOSAT read at any depth the ASN.1 inputs, such as BLAST archives, that nest deeper
+than NCBI's stack holds?), and its option A read 「例外 15 の形を、同じ共通リーダーで読む ASN.1 入力すべてに広げる」
+(widen the form of exception 15 to every ASN.1 input read by the same shared reader), naming
+`blast_formatter -archive`, each search program's `-import_search_strategy`, rpsbproc's archive and
+makeblastdb's ASN.1 input (`-in_pssm` and makeblastdb `-mask_data`, exception 28, approved before).
+Not taken: option B, the archive only, which leaves the other inputs of the same code without a
+record; option C, refusing archives deeper than a limit, for the reason of Q-DEPTH and Q-MDEPTH:
+NCBI's crash depth moves with the stack limit, the environment and the kind of file, so any limit
+refuses inputs that NCBI reads or reads inputs on which NCBI crashes.
 
 15. **A PSSM whose values nest deeper than NCBI's stack holds.** NCBI's reader of the `-in_pssm`
     ASN.1 text (`CObjectIStreamAsn`) reads a value whose type holds values of its own type by

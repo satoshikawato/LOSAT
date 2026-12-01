@@ -773,7 +773,8 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         )
         .unwrap();
         let title = title_at + 4;
-        let date_at = title + whole.title.len() + whole.lmdb_file.as_ref().map_or(0, |n| 4 + n.len());
+        let date_at =
+            title + whole.title.len() + whole.lmdb_file.as_ref().map_or(0, |n| 4 + n.len());
         let using = |dir: &Path, uses: Option<HeaderField>| {
             SeqDb::open_in_using(
                 stem.as_bytes(),
@@ -799,7 +800,11 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
             }
         }
         let header = parsed(&index);
-        assert_eq!(header.title, [whole.title.as_slice(), b"\0"].concat(), "{stem}");
+        assert_eq!(
+            header.title,
+            [whole.title.as_slice(), b"\0"].concat(),
+            "{stem}"
+        );
         for field in fields {
             let case = format!("{stem} title {field:?}");
             match header.require(field) {
@@ -818,7 +823,11 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
             assert_eq!(titled.unwrap().title(), plain.title(), "{stem}");
             assert!(!named.unwrap().is_version5(), "{stem}");
         }
-        unsupported(&using(&dir, Some(HeaderField::Date)).err().unwrap(), &want, stem);
+        unsupported(
+            &using(&dir, Some(HeaderField::Date)).err().unwrap(),
+            &want,
+            stem,
+        );
 
         // A title of 5,000 bytes whose bytes in the page hold no NUL: the title is not known.
         let mut bytes_a = bytes[..title].to_vec();
@@ -828,8 +837,16 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
         let want_a = header_past_text(&index, 5000, title, 4096);
         let header = parsed(&index);
         assert!(header.title.is_empty(), "{stem}");
-        unsupported(&header.require(HeaderField::Title).unwrap_err(), &want_a, stem);
-        unsupported(&using(&dir, Some(HeaderField::Title)).err().unwrap(), &want_a, stem);
+        unsupported(
+            &header.require(HeaderField::Title).unwrap_err(),
+            &want_a,
+            stem,
+        );
+        unsupported(
+            &using(&dir, Some(HeaderField::Title)).err().unwrap(),
+            &want_a,
+            stem,
+        );
         match using(&dir, None) {
             Ok(db) => assert!(!v5 && !db.is_version5(), "{stem}"),
             Err(error) => {
@@ -853,12 +870,28 @@ fn an_index_header_past_its_page_is_refused_at_the_first_field_past_it_a_reader_
             }
         }
         let header = parsed(&index);
-        assert_eq!(header.date, [whole.date.as_slice(), b"\0"].concat(), "{stem}");
+        assert_eq!(
+            header.date,
+            [whole.date.as_slice(), b"\0"].concat(),
+            "{stem}"
+        );
         header.require(HeaderField::Date).unwrap();
-        unsupported(&header.require(HeaderField::NumOids).unwrap_err(), &want, stem);
+        unsupported(
+            &header.require(HeaderField::NumOids).unwrap_err(),
+            &want,
+            stem,
+        );
         let dated = using(&dir, Some(HeaderField::Date)).unwrap();
-        assert_eq!((dated.title(), dated.date()), (plain.title(), plain.date()), "{stem}");
-        unsupported(&using(&dir, Some(HeaderField::NumOids)).err().unwrap(), &want, stem);
+        assert_eq!(
+            (dated.title(), dated.date()),
+            (plain.title(), plain.date()),
+            "{stem}"
+        );
+        unsupported(
+            &using(&dir, Some(HeaderField::NumOids)).err().unwrap(),
+            &want,
+            stem,
+        );
         drop(dir);
 
         // Only the last byte of the longest length passes the page: the strings after the title
@@ -901,7 +934,8 @@ fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader(
             for value in [1 << 31, u32::MAX, (1 << 31) - 1] {
                 let (dir, index) = index_with_u32(stem, ext, length_at, value);
                 for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
-                    if value == (1 << 31) - 1 && !matches!(reader, "read_mapped_header" | "database")
+                    if value == (1 << 31) - 1
+                        && !matches!(reader, "read_mapped_header" | "database")
                     {
                         result.unwrap_or_else(|e| panic!("{stem} {length_at} {reader}: {e:?}"));
                         continue;

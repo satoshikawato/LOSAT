@@ -1610,7 +1610,8 @@ where
     // traceback) re-evaluates its HSPs on the whole sequence. NCBI reads whether it does for
     // each batch of the traceback, gapped or not, so only where a sequence is traced (its error:
     // a longest length past NCBI's mapping of an index file).
-    let partial = !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
+    let partial =
+        !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),

@@ -823,6 +823,10 @@ fn write_run(
     // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
+    // Each format's record of the GenBank, EMBL and DDBJ families that its tabular rows read,
+    // across the query batches (`seqid::family`, item 6g; as each command line's run keeps one).
+    let mut families: Vec<crate::seqid::family::FamilyState> =
+        documents.iter().map(|_| Default::default()).collect();
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1041,6 +1045,7 @@ fn write_run(
                     report: index,
                     html_posts: report_posts,
                 }),
+                &mut families[index],
             )
             .map_err(report_error)
             .and_then(|()| writer.flush().map_err(Into::into));

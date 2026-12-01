@@ -155,6 +155,9 @@ pub(crate) fn run_pair(
         &shown,
     )?;
     let mut processed = 0;
+    // The run's record of the GenBank, EMBL and DDBJ families that the tabular rows read, across
+    // the query batches (`seqid::family`, item 6g).
+    let mut family = crate::seqid::family::FamilyState::default();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-262
     // One pool for the whole run at 2+ threads: see native.rs.
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-291
@@ -236,6 +239,7 @@ pub(crate) fn run_pair(
                                 None,
                                 // The queued batches are searched: the pool is free.
                                 Some(pool),
+                                &mut family,
                             )?;
                             processed += queries.len();
                         }
@@ -313,6 +317,7 @@ pub(crate) fn run_pair(
                     // ABI v1 reads no `-parse_deflines` (`parse_args`).
                     None,
                     x_pool,
+                    &mut family,
                 )?;
                 processed += queries.len();
                 Ok(())

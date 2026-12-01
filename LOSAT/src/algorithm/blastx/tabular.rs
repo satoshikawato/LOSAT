@@ -207,13 +207,15 @@ impl SubjectValues<'_> {
 /// (`all_deflines`, `TabularNeeds::all_deflines`). A database sequence that NCBI's scope finds as
 /// a query of its batch shows that query's Bioseq (`ReportedSubjects::seen_of`,
 /// `report::query_bioseq`): the query's ids, no title (`N/A`), the query record's length, no
-/// taxonomy.
+/// taxonomy. `family`: the record of the GenBank, EMBL and DDBJ families that the handles of the
+/// query's batch hold (`seqid::family`, item 6g), where it retypes an id.
 fn subject_values<'a>(
     shown: &'a ShownSubjects<'_>,
     subject: &'a FastaRecord,
     (oid, query): (usize, usize),
     no_taxonomy: &'a TabularTaxonomy,
     all_deflines: bool,
+    family: Option<&crate::seqid::family::FamilyRun>,
 ) -> SubjectValues<'a> {
     if let ShownSubjects::Database { reported, .. } = shown {
         if let Some(bioseq) = reported.seen_of(query, oid) {
@@ -252,14 +254,28 @@ fn subject_values<'a>(
                 Some([id, accession, version]) => [id.as_str(), accession, version],
                 None => [""; 3],
             };
+            // The ids as the handles of the run print them (item 6g): the record's own where no
+            // handle retypes one, without a lookup where the run met no family under two types.
+            let record = parsed.subjects[oid].as_deref();
+            let retypes = family.filter(|family| family.retypes());
+            let id = match (record, retypes) {
+                (Some(record), Some(_)) => record.handle_tabular_id(true, id.as_bytes(), retypes),
+                _ => std::borrow::Cow::Borrowed(id.as_bytes()),
+            };
+            let all_ids = match (record, retypes) {
+                (Some(record), Some(_)) if all_deflines => record
+                    .all_tabular_ids_in(true, retypes)
+                    .map_or(std::borrow::Cow::Borrowed(&ids.all_ids[..]), |all| {
+                        std::borrow::Cow::Owned(all.ids)
+                    }),
+                _ => std::borrow::Cow::Borrowed(&ids.all_ids[..]),
+            };
             SubjectValues {
-                id: std::borrow::Cow::Borrowed(id.as_bytes()),
+                id,
                 accession: accession.as_bytes(),
                 accession_version: accession_version.as_bytes(),
-                gi: parsed.subjects[oid]
-                    .as_deref()
-                    .map_or(0, |subject| subject.tabular_gi()),
-                all_ids: std::borrow::Cow::Borrowed(&ids.all_ids),
+                gi: record.map_or(0, |subject| subject.tabular_gi()),
+                all_ids,
                 titles: None,
                 length: subject.placement().length,
                 taxonomy: no_taxonomy,
@@ -325,8 +341,14 @@ fn subject_values<'a>(
             let [id, accession, accession_version] = found.unwrap_or([""; 3]);
             let parsed = reported.parsed_subject(oid);
             let (all_ids, all_failed) = reported.tabular_all_ids(oid);
+            // `sseqid` as the handles of the run print it (item 6g); the `sall*` of a database
+            // sequence are its definition lines' own ids.
+            let id = match parsed {
+                Some(parsed) => parsed.handle_tabular_id(true, id.as_bytes(), family),
+                None => std::borrow::Cow::Borrowed(id.as_bytes()),
+            };
             SubjectValues {
-                id: std::borrow::Cow::Borrowed(id.as_bytes()),
+                id,
                 accession: accession.as_bytes(),
                 accession_version: accession_version.as_bytes(),
                 gi: parsed.map_or(0, |subject| subject.tabular_gi()),
@@ -374,6 +396,62 @@ fn subject_values<'a>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:289-290
+/// The record of the GenBank, EMBL and DDBJ families that the handles of the run hold for the rows
+/// of one call (`seqid::family`, item 6g): the call writes one query batch of the run (its queries
+/// `queries`, its lists `batches`), so `state` is the run's record across the calls. Under
+/// `-subject` the subject records (the run's first call) and the queries; against a database
+/// after the reset of the batch's scope (what the loader's `m_Ids` holds at it,
+/// `ReportedSubjects::loads_before`) the queries, then the subjects of the batch's rows, in row
+/// order, with the batch's prefetch (`ReportedSubjects::prefetched`). `None` where no id prints
+/// another type than its own.
+fn family_plan(
+    state: &mut crate::seqid::family::FamilyState,
+    options: &ResolvedOptions,
+    queries: &[FastaRecord],
+    shown: &ShownSubjects<'_>,
+    batches: &[BatchResults],
+) -> Option<crate::seqid::family::FamilyPlan> {
+    let query_ids = |q_idx: usize| {
+        queries
+            .get(q_idx)
+            .and_then(FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let span = 0..queries.len();
+    match shown {
+        ShownSubjects::Fasta { parsed, .. } => {
+            let records: Vec<&crate::report::db_subject::ParsedSubject> = parsed
+                .subjects
+                .iter()
+                .flatten()
+                .map(|subject| &**subject)
+                .collect();
+            state.plan_records(&query_ids, &records, std::slice::from_ref(&span))
+        }
+        ShownSubjects::Database { reported, .. } => {
+            let hits = batches
+                .iter()
+                .flat_map(|batch| {
+                    (0..batch.queries.len()).flat_map(move |qidx| batch.shown_lists(qidx, options))
+                })
+                .filter(|list| {
+                    list.hsps
+                        .iter()
+                        .any(|hsp| has_seqalign(hsp, options.gapped))
+                })
+                .filter_map(|list| reported.parsed_subject(list.oid))
+                .collect();
+            let fills = [crate::seqid::family::BatchFill {
+                queries: span,
+                hits,
+                prefetch: reported.prefetched(),
+            }];
+            state.plan_loads(&query_ids, &fills, |_| reported.loads_before().clone())
+        }
+    }
+}
+
 /// Writes the custom tabular report `spec` of the query batches `batches` (their final hit
 /// lists sorted by e-value, `report::render_queries`) to `writer`: for each query its warning
 /// (`report::query_warning`) and the warning of its formatter on `stderr`, outfmt 7's lines and
@@ -394,10 +472,14 @@ pub(super) fn write_blastx_tabular(
     batches: &[BatchResults],
     mut probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
+    family: &mut crate::seqid::family::FamilyState,
 ) -> Result<()> {
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         return write_blastx_tax_report(writer, stderr, options, queries, subjects, shown, batches);
     }
+    // The rows' record of the GenBank, EMBL and DDBJ families (item 6g): the run's record, filled
+    // with this call's batch (the organism report prints no Seq-id of a handle).
+    let family = family_plan(family, options, queries, shown, batches);
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
     // The search's matrix (`-matrix`, item SC6 of line NP). RPSTBLASTN's options carry no matrix
@@ -502,7 +584,15 @@ pub(super) fn write_blastx_tabular(
                     searched_length as i32
                 };
                 let tabular_query =
-                    TabularQuery::of_ids(query.believed(), query.shown_id(), query_length);
+                    TabularQuery::of_ids(query.believed(), query.shown_id(), query_length).with_id(
+                        family
+                            .as_ref()
+                            .and_then(|family| family.query_id(batch.query_ordinal + qidx)),
+                    );
+                // The record that the query's rows read (item 6g).
+                let family_run = family
+                    .as_ref()
+                    .and_then(|family| family.run_for(batch.query_ordinal + qidx));
                 // Several volumes: the merged lists cut once per query (`BatchResults::shown_lists`).
                 let listed = batch.shown_lists(qidx, options);
                 // The query's formatter (`TabularRows`).
@@ -566,6 +656,7 @@ pub(super) fn write_blastx_tabular(
                         (list.oid, batch.query_ordinal + qidx),
                         &no_taxonomy,
                         needs.all_deflines,
+                        family_run,
                     );
                     // The subject's Seq-loc as its Seq-align shows it (`SubjectLoc::of_list`).
                     let loc = loc.of_list(list, options.gapped);
@@ -633,6 +724,7 @@ pub(super) fn write_blastx_tabular(
                             (kept, batch.query_ordinal + qidx),
                             &no_taxonomy,
                             needs.all_deflines,
+                            family_run,
                         )),
                         _ => None,
                     };

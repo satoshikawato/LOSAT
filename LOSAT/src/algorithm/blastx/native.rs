@@ -763,6 +763,9 @@ fn run_inner(
         };
         super::blast_xml::xml2_writer(kind, &options, &subjects, &shown_run, files)
     }));
+    // The run's record of the GenBank, EMBL and DDBJ families that the tabular rows read, across
+    // the query batches (`seqid::family`, item 6g).
+    let family = std::cell::RefCell::new(crate::seqid::family::FamilyState::default());
     report::write_prolog(
         &mut *writer,
         &mut *stderr,
@@ -957,6 +960,7 @@ fn run_inner(
                         .as_ref()
                         .map(|scopes| scopes.numbered_from(queries_before)),
                     pool,
+                    &mut family.borrow_mut(),
                 )
                 .map_err(refused)
             }
@@ -977,6 +981,7 @@ fn run_inner(
                     .as_ref()
                     .map(|scopes| scopes.numbered_from(queries_before)),
                 pool,
+                &mut family.borrow_mut(),
             )
             .map_err(refused),
         }

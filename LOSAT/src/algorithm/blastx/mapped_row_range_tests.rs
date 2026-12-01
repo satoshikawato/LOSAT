@@ -214,6 +214,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
                     &[batch],
                     None,
                     0,
+                    &mut Default::default(),
                 )
             }
         }

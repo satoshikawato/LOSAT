@@ -1771,6 +1771,17 @@ impl ReportedSubjects {
         self.parsed.get(rank).and_then(Option::as_deref)
     }
 
+    /// Whether the batch's prefetch reads the subjects (item 6g, `tabular::family_plan`).
+    pub(crate) fn prefetched(&self) -> bool {
+        self.prefetched
+    }
+
+    /// The loads before the batch's reports: what the loader's `m_Ids` holds at the reset of the
+    /// batch's scope (item 6g, `tabular::family_plan`).
+    pub(crate) fn loads_before(&self) -> &crate::report::db_subject::LoadsBefore {
+        &self.loads_before
+    }
+
     /// The stored titles by rank (the outfmt 0 alignment headings).
     pub(crate) fn stored_titles(&self) -> &[Arc<[u8]>] {
         &self.titles

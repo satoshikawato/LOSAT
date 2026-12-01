@@ -434,6 +434,8 @@ impl ShownSubjects<'_> {
 /// (`QueryScopesFrom::xml_show`).
 /// `pool`: the run's pool where no search runs on it while the batch is written
 /// (`native::BatchRender`), whose threads format the pairwise reports (`x_pairwise_par::write`).
+/// `family`: the run's record of the GenBank, EMBL and DDBJ families that the tabular rows read
+/// (`seqid::family`, item 6g), one for the run's calls of its format.
 pub(crate) fn render_queries(
     writer: &mut crate::cli::NcbiOstream<'_>,
     stderr: &mut dyn Write,
@@ -448,6 +450,7 @@ pub(crate) fn render_queries(
     xml_matrix: Option<crate::blastinput::query_batch::XmlFailingQuery>,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
+    family: &mut crate::seqid::family::FamilyState,
 ) -> Result<()> {
     sort_lists(batches, SubjectLoc::of(shown));
     render_queries_with(
@@ -465,6 +468,7 @@ pub(crate) fn render_queries(
         query_scopes,
         pool,
         None,
+        family,
     )
 }
 
@@ -583,6 +587,7 @@ pub(super) fn render_queries_with(
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     pool: Option<&crate::utils::threading::SearchPool<'_>>,
     local: Option<LocalReport<'_, '_>>,
+    family: &mut crate::seqid::family::FamilyState,
 ) -> Result<()> {
     let (probe, first_hsp, made_hits, mut refusal, html_posts) = match local {
         Some(local) => (
@@ -705,7 +710,7 @@ pub(super) fn render_queries_with(
         )
     })?;
     super::tabular::write_blastx_tabular(
-        writer, stderr, options, spec, queries, subjects, shown, batches, probe, first_hsp,
+        writer, stderr, options, spec, queries, subjects, shown, batches, probe, first_hsp, family,
     )
 }
 

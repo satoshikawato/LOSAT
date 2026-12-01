@@ -281,6 +281,11 @@ fn replaced_ids<'i>(
 }
 
 impl<'r> QueryEntry<'r> {
+    /// Whether the query is a nucleotide sequence.
+    pub(super) fn nucleotide(&self) -> bool {
+        self.nucleotide
+    }
+
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {

@@ -52,12 +52,13 @@ use crate::report::pairwise::psiblast_round::{
 use crate::report::pairwise::{
     blastn_section_hsps, blastp_section_aborts, blastp_section_frees, scan_mode_definition_bytes,
     section_aborts, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
-    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
-    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
-    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
-    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
-    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
-    PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
+    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
+    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
+    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
+    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
+    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView,
+    TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
@@ -624,6 +625,15 @@ pub(super) fn print_object(
     let mut letters = LetterCache::default();
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
+    // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the Std-seg
+    // conversion stay the program's (`translated`).
+    let rows = object_rows(
+        &planned,
+        &queries,
+        translated,
+        nucleotide || psi_task,
+        &codes,
+    );
     validate_object_hits(
         &planned,
         &queries,
@@ -640,7 +650,7 @@ pub(super) fn print_object(
         formatting.formatting.report_sort(),
         formatting.counts.num_alignments,
         nucleotide,
-        translated,
+        rows,
         ungapped,
         matrix,
     )?;
@@ -800,7 +810,7 @@ pub(super) fn print_object(
             .iter()
             .map(|query| BlastpPairwiseQuery {
                 // BLASTX's writer reads its `Query=` text here, the others by query index.
-                query_name: if translated == Some(Translated::Blastx) {
+                query_name: if rows == Some(Translated::Blastx) {
                     query.title.to_vec()
                 } else {
                     Vec::new()
@@ -846,8 +856,10 @@ pub(super) fn print_object(
         Vec::new()
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1548-1565
-    // BLASTX's and RPSTBLASTN's report (`write_blastx_pairwise_report`).
-    let blastx_options = (translated == Some(Translated::Blastx)).then(|| BlastxPairwiseOptions {
+    // BLASTX's and RPSTBLASTN's report (`write_blastx_pairwise_report`), and their epilog.
+    let blastx_options = (rows == Some(Translated::Blastx)
+        || translated == Some(Translated::Blastx))
+    .then(|| BlastxPairwiseOptions {
         word_threshold: f64::from(values.word_threshold),
         gapped: values.gapped,
         sum_stats: values.sum_statistics,
@@ -902,7 +914,7 @@ pub(super) fn print_object(
             &loads,
             blastn_report.as_mut(),
             &blastn_queries,
-            translated,
+            (translated, rows),
             tblastx_report
                 .as_mut()
                 .map(|report| (report, &tblastx_queries[..])),
@@ -1000,7 +1012,7 @@ pub(super) fn print_object(
             &mut letters,
             &mut scratch,
             nucleotide,
-            translated,
+            rows,
             matrix,
             view == PairwiseView::Pairwise,
             &mut q_hits,
@@ -1009,7 +1021,7 @@ pub(super) fn print_object(
             if let Some(masks) = q_html_masks.as_mut() {
                 masks.clear();
             }
-            match translated {
+            match rows {
                 Some(Translated::Blastx) => {
                     blastx_row_masks(&mut q_hits, &query_masks[q], q_html_masks.as_mut())
                 }
@@ -1027,7 +1039,7 @@ pub(super) fn print_object(
             }
         }
         // The writers without a query range (TBLASTN's, BLASTX's) write the query as their first.
-        if matches!(translated, Some(Translated::Tblastn | Translated::Blastx)) {
+        if matches!(rows, Some(Translated::Tblastn | Translated::Blastx)) {
             for hit in &mut q_hits {
                 hit.hit.q_idx = 0;
             }
@@ -1044,7 +1056,7 @@ pub(super) fn print_object(
                 &shown,
                 db,
                 &query_masks,
-                translated,
+                rows,
                 &codes,
                 formatting.show_gis,
             )?)
@@ -1064,7 +1076,7 @@ pub(super) fn print_object(
             &loads,
             blastn_report.as_mut(),
             &blastn_queries,
-            translated,
+            (translated, rows),
             tblastx_report
                 .as_mut()
                 .map(|report| (report, &tblastx_queries[..])),
@@ -1179,7 +1191,8 @@ fn write_prolog(
 }
 
 /// Writes `range` of queries (typically one query `q..q + 1`, or `0..0` for an empty object's
-/// epilog) through the program's own writer, appending the epilog when `epilog` is set.
+/// epilog) through the writer of the object's rows (`rows`, `object_rows`), appending the
+/// program's (`program`) epilog when `epilog` is set.
 #[allow(clippy::too_many_arguments)]
 fn write_query_range(
     hits: &[PairwiseHit],
@@ -1191,7 +1204,7 @@ fn write_query_range(
     loads: &HitLoads,
     blastn_report: Option<&mut BlastnPairwiseReport>,
     blastn_queries: &[BlastnPairwiseQuery],
-    translated: Option<Translated>,
+    (program, rows): (Option<Translated>, Option<Translated>),
     tblastx: Option<(&mut TblastxPairwiseReport, &[TblastxPairwiseQuery])>,
     blastx: Option<&BlastxPairwiseOptions>,
     blastp_report: &BlastpPairwiseReport,
@@ -1246,7 +1259,11 @@ fn write_query_range(
             loads,
         );
     }
-    if let Some(options) = blastx {
+    // The writer's own epilog where the rows are the program's; else the program's follows it.
+    let own_epilog = epilog && rows == program;
+    let other_epilog = (epilog && rows != program).then_some(program);
+    let html = config.html.is_some();
+    if let (Some(Translated::Blastx), Some(options)) = (rows, blastx) {
         // The writer has no query range: the range's queries are its queries (their hits'
         // `q_idx` from 0, `query_name` their `Query=` texts), its subjects the query's runs with
         // their description lines (`database_description_label`, as the search's), a `-db`
@@ -1288,16 +1305,16 @@ fn write_query_range(
             row_masks,
             loads,
         )?;
-        if epilog {
+        if own_epilog {
             write_blastx_epilog(out, blastp_report, options, database, config.html.is_some())?;
         }
-        return Ok(());
+        return write_program_epilog(out, other_epilog, blastx, blastp_report, database, html);
     }
-    if translated == Some(Translated::Tblastn) {
+    if rows == Some(Translated::Tblastn) {
         // The writer has no query range: the range's queries are its queries (their hits'
         // `q_idx` from 0).
         let shown = range.len();
-        return write_tblastn_pairwise_report(
+        write_tblastn_pairwise_report(
             hits,
             out,
             config,
@@ -1312,12 +1329,13 @@ fn write_query_range(
             database,
             None,
             Some(warnings),
-            epilog,
+            own_epilog,
             anchored,
             row_masks,
             loads,
             subject_oids,
-        );
+        )?;
+        return write_program_epilog(out, other_epilog, blastx, blastp_report, database, html);
     }
     if psi_task {
         write_psiblast_round_report(
@@ -1361,12 +1379,73 @@ fn write_query_range(
         database,
         None,
         Some(warnings),
-        epilog,
+        own_epilog,
         None,
         anchored,
         row_masks,
         loads,
-    )
+    )?;
+    write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1850-1862
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2015
+/// The writer of an archive object's HSPs (`Translated` of its rows' widths, `None` for rows of
+/// width 1): NCBI's `blast_formatter` formats every object with the first object's program
+/// (`program`: the prolog, the epilog, the genetic codes `codes` and the Std-seg conversion) and
+/// shows each Seq-align by its own rows' widths (NCBI BLAST+ 2.17.0, two archives in one file,
+/// review R-4C-1 of line RG-F3). An object is one search, whose Seq-aligns share their widths:
+/// the first that converts decides (a Std-seg of rows without widths decides nothing; rows of
+/// width 1 decide for a protein query). The program's writer stays for TBLASTX, the nucleotide
+/// programs and psiblast (`keep`), and where the rows need a genetic code of 0.
+fn object_rows(
+    planned: &[PlannedQuery<'_>],
+    queries: &[QueryEntry<'_>],
+    program: Option<Translated>,
+    keep: bool,
+    codes: &GeneticCodes,
+) -> Option<Translated> {
+    if keep || program == Some(Translated::Tblastx) {
+        return program;
+    }
+    let rows = planned.iter().enumerate().find_map(|(q, pq)| {
+        pq.aligns.iter().find_map(|(align, _)| {
+            let ds = align.dense_seg(false).ok()?;
+            match ds.widths {
+                [1, 1] if !ds.translated && !queries[q].nucleotide() => Some(None),
+                [3, 1] => Some(Some(Translated::Blastx)),
+                [1, 3] => Some(Some(Translated::Tblastn)),
+                _ => None,
+            }
+        })
+    });
+    match rows {
+        Some(Some(Translated::Blastx)) if codes.numbers[0] == 0 => program,
+        Some(Some(Translated::Tblastn)) if codes.numbers[1] == 0 => program,
+        Some(rows) => rows,
+        None => program,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2288
+/// The epilog of the program `program` (`Some` where the writer of the object's rows was another
+/// program's and wrote none, `object_rows`): BLASTX's and RPSTBLASTN's (`blastx`), or BLASTP's
+/// and TBLASTN's.
+fn write_program_epilog(
+    out: &mut StreamOut<'_, '_>,
+    program: Option<Option<Translated>>,
+    blastx: Option<&BlastxPairwiseOptions>,
+    blastp_report: &BlastpPairwiseReport,
+    database: Option<&PairwiseDatabase>,
+    html: bool,
+) -> io::Result<()> {
+    match (program, blastx) {
+        (None, _) => Ok(()),
+        (Some(Some(Translated::Blastx)), Some(options)) => {
+            write_blastx_epilog(out, blastp_report, options, database, html)
+        }
+        (Some(_), _) => write_blastp_epilog(out, blastp_report, database, html),
+    }
 }
 
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
@@ -2332,7 +2411,7 @@ fn hsp_core<'s>(
     let (scores, raw_score, sum_n) = hsp_scores(align)?;
     let minus = ds.strands.contains(&Strand::Minus);
     // A translated program's rows have the widths of its search.
-    if translated.is_some_and(|program| ds.widths != program.widths()) {
+    if ds.widths != translated.map_or([1, 1], Translated::widths) {
         return Err(ReadStop::Unsupported(
             "a Seq-align whose rows are not of the widths of the search's program, which BLAST \
              does not write",

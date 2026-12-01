@@ -3697,12 +3697,22 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
         return writer.flush();
     }
 
-    // The blank lines before the epilog (blast_format.cpp:2249): two insertions of `NcbiEndl`,
-    // each a flush.
-    crate::report::ostream::ncbi_endl(writer)?;
-    crate::report::ostream::ncbi_endl(writer)?;
-    write_blastp_final_footer(writer, report, database, config.html.is_some())?;
+    write_blastp_epilog(writer, report, database, config.html.is_some())?;
     writer.flush()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2285
+/// The epilog of BLASTP's and TBLASTN's reports: the blank lines before it (two insertions of
+/// `NcbiEndl`, each a flush), then the footer.
+pub(crate) fn write_blastp_epilog<W: ReportWrite>(
+    writer: &mut W,
+    report: &BlastpPairwiseReport,
+    database: Option<&PairwiseDatabase>,
+    html: bool,
+) -> io::Result<()> {
+    crate::report::ostream::ncbi_endl(writer)?;
+    crate::report::ostream::ncbi_endl(writer)?;
+    write_blastp_final_footer(writer, report, database, html)
 }
 
 /// The parts of one query's BLASTP pairwise report (`x_pairwise_par::QuerySections`).
@@ -6558,10 +6568,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     if !epilog {
         return writer.flush();
     }
-    // The blank lines before the epilog (blast_format.cpp:2249), each a flush.
-    crate::report::ostream::ncbi_endl(&mut writer)?;
-    crate::report::ostream::ncbi_endl(&mut writer)?;
-    write_blastp_final_footer(&mut writer, report, database, config.html.is_some())?;
+    write_blastp_epilog(&mut writer, report, database, config.html.is_some())?;
     writer.flush()
 }
 

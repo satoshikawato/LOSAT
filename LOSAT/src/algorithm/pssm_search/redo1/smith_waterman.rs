@@ -206,6 +206,8 @@ impl RedoMatch<'_> {
         subject: &[u8],
     ) -> Result<Vec<Align>, SwMatchFailure> {
         let query_length = run.query.len();
+        // Both callers skip a match without HSPs; one gives no alignment here and no list in
+        // `evaluate`.
         let Some(first) = hsps.first() else {
             return Ok(Vec::new());
         };
@@ -554,7 +556,8 @@ impl RedoMatch<'_> {
             reap_contained::<SwRedo>(&mut redone);
         }
         let subject_length = subject.len() as i32;
-        let template = &hsps[0];
+        // A match without HSPs keeps nothing (`redo_one_match_smith_waterman`).
+        let template = hsps.first()?;
         let best_evalue = match &self.link {
             Some(link) => match link_redone(&mut redone, link, run, subject_length) {
                 Some(best_evalue) => best_evalue,

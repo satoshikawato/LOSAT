@@ -1,0 +1,46 @@
+# The reviewed sites outside LOSAT/src/scope/ that decide which holder a Seq-id resolves to or whether
+# a query of the batch takes a subject (LOSAT/tests/check_scope_sites.py, which says what each kind
+# counts): `has_key` on a query scope, `query_scope_keys`, the query refusals (`refuse_id_of_a_query`,
+# `refuse_display_id_of_a_query`, `hidden_by_query`, `taken_by_query`, `stop_lookup_unsure`),
+# `ScopeWalk::new` and `HitLoads::of*`, the `ScopeIndex` key indexes, and a `QueryScope` built outside
+# blastinput/query_batch.rs. Until these move into one `Scope` with one `resolve()` (LOSAT/src/scope/,
+# line DBID), a new site is decided at a listed site or in LOSAT/src/scope/. To change a row: add a
+# row or raise a count only with the reason in the pull request; lower a row (remove it at 0) when a
+# site goes: fewer sites are welcome. `check_scope_sites.py --root . --list | cut -f1-3` prints the
+# rows as the code counts them now. Fixed at dev 82190b2a97 (2026-12-01).
+file	kind	count
+LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	1
+LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_scope_new	1
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	has_key	1
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_refusal	2
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	query_scope_keys	1
+LOSAT/src/algorithm/blastp/blast_engine/database.rs	scope_walk	1
+LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	query_scope_new	2
+LOSAT/src/algorithm/blastx/database.rs	query_refusal	1
+LOSAT/src/algorithm/blastx/database.rs	scope_walk	1
+LOSAT/src/algorithm/blastx/native.rs	query_scope_new	2
+LOSAT/src/algorithm/blastx/native/run_parts.rs	query_scope_new	1
+LOSAT/src/algorithm/common/database.rs	has_key	7
+LOSAT/src/algorithm/common/database.rs	query_refusal	8
+LOSAT/src/algorithm/common/database.rs	query_scope_keys	5
+LOSAT/src/algorithm/pssm_search/mod.rs	query_scope_new	1
+LOSAT/src/algorithm/tblastn/database.rs	scope_walk	1
+LOSAT/src/algorithm/tblastn/tblastn_app.rs	query_scope_new	1
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_refusal	1
+LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	query_scope_new	1
+LOSAT/src/algorithm/tblastx/database.rs	scope_walk	1
+LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1
+LOSAT/src/blast_formatter/tabular.rs	scope_index	7
+LOSAT/src/blast_formatter/tabular.rs	scope_walk	1
+LOSAT/src/blastinput/query_batch.rs	has_key	1
+LOSAT/src/blastinput/query_batch.rs	query_scope_keys	1
+LOSAT/src/report/db_subject.rs	has_key	1
+LOSAT/src/report/db_subject.rs	query_refusal	1
+LOSAT/src/report/db_subject.rs	query_scope_keys	2
+LOSAT/src/report/db_subject.rs	scope_index	5
+LOSAT/src/report/db_subject.rs	scope_walk	3
+LOSAT/src/report/query_bioseq.rs	has_key	1
+LOSAT/src/report/query_bioseq.rs	query_refusal	1
+LOSAT/src/report/query_bioseq.rs	query_scope_keys	1
+LOSAT/src/seqid/id_scope.rs	scope_index	1
+LOSAT/src/seqid/relation.rs	scope_index	2

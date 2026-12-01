@@ -412,7 +412,12 @@ fn run_fifo(
 
 /// `blastx -query /dev/stdin` with a pipe on standard input.
 #[cfg(unix)]
-fn run_dev_stdin(text: &[u8], subject: &Path, format: &str) -> Finished<Output, TempFile> {
+fn run_dev_stdin(
+    text: &[u8],
+    subject: &Path,
+    format: &str,
+    env: &[(&str, &str)],
+) -> Finished<Output, TempFile> {
     use std::io::Write;
     use std::process::Stdio;
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
@@ -423,6 +428,7 @@ fn run_dev_stdin(text: &[u8], subject: &Path, format: &str) -> Finished<Output, 
     }
     let log = TempFile::keep_on_failure("losat_outfmt5_worker", "worker.log");
     command.env("LOSAT_BLASTX_WORKER_LOG", &log);
+    command.envs(env.iter().copied());
     let mut child = command
         .args([
             "blastx",
@@ -500,14 +506,38 @@ fn dev_stdin_from_a_pipe_gives_the_regular_files_document_for_outfmt_5() {
     let dir = temp_dir("dev_stdin_query");
     let (text, subject) = one_query_files(&dir);
     let reference = regular_file_document(&dir, &text, &subject);
-    let document = run_dev_stdin(&text, &subject, "5");
+    let document = run_dev_stdin(&text, &subject, "5", &[]);
     assert_eq!(document.status.code(), Some(0));
     assert_eq!(document.stdout, reference, "/dev/stdin");
     assert!(document.stderr.is_empty(), "stderr");
-    let tabular = run_dev_stdin(&text, &subject, "6");
+    let tabular = run_dev_stdin(&text, &subject, "6", &[]);
     assert_eq!(tabular.status.code(), Some(0));
     let rows = String::from_utf8(tabular.stdout.clone()).unwrap();
     assert!(rows.starts_with("q1\ts1\t"), "{rows}");
+    fs::remove_dir_all(dir).ok();
+}
+
+// Where the copy cannot be made (here the temporary directory does not exist; the WASI command has
+// none), the run stops before the search with LOSAT's message, as RPSTBLASTN's does.
+#[cfg(unix)]
+#[test]
+fn a_pipe_query_that_cannot_be_copied_is_refused_for_outfmt_5() {
+    let dir = temp_dir("dev_stdin_no_tmp");
+    let (text, subject) = one_query_files(&dir);
+    let missing = dir.join("missing");
+    let refused = run_dev_stdin(
+        &text,
+        &subject,
+        "5",
+        &[("TMPDIR", missing.to_str().unwrap())],
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty(), "stdout");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("unsupported BLASTX query input for -outfmt 5: use a regular file"),
+        "{stderr}"
+    );
     fs::remove_dir_all(dir).ok();
 }
 

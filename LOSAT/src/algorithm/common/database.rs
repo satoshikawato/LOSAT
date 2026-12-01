@@ -5811,7 +5811,7 @@ impl TitleReads {
                     ReportFormat::CommaSeparatedValues
                     | ReportFormat::CommaSeparatedValuesWithHeader
                     | ReportFormat::TaxFormat,
-                ) => ReportFormat::Tabular as i32,
+                ) => crate::blastinput::app::output_format::TABULAR,
                 _ => first,
             },
             // Only non-iterative apps reach here (Psiblast/Deltablast returned

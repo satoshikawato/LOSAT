@@ -4408,9 +4408,11 @@ fn database_record(
 }
 
 /// With `-parse_deflines`, LOSAT's refusal of a reported database sequence whose Seq-align id is
-/// the id of a query of the scope `queries` (`query_batch::QueryScopes::of_query` of a query that
-/// reports it; a query whose ids the reports show: `-parse_deflines`, and the PSSM query of
-/// `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query instead, so its
+/// the id of a query of a scope: `found`, what that scope finds for it
+/// (`seqid::relation::QueryFinds::found` of `query_batch::QueryScopes::of_query` of a query that
+/// reports it, which the caller asks once; a query whose ids the reports show: `-parse_deflines`,
+/// and the PSSM query of `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query
+/// instead, so its
 /// reports show the query's title and letters for the database sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 8). Every report
 /// of a query batch asks for its own scope, also of a sequence whose header an earlier batch read.
 /// `oid` gives the sequence's OID, which the refusal names. The callers ask only where the
@@ -4423,12 +4425,14 @@ fn database_record(
 pub(crate) fn refuse_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
-    queries: &crate::blastinput::query_batch::QueryScope,
+    found: Option<crate::seqid::relation::Found>,
     program: &str,
 ) -> Result<()> {
-    let keys = subject.query_scope_keys();
+    let Some(found) = found else {
+        return Ok(());
+    };
     let query = query_with_shown_ids(program);
-    if queries.has_key(&keys.own) {
+    if !found.weak() {
         return Err(parsed_refusal(
             oid(),
             &format!(
@@ -4438,21 +4442,18 @@ pub(crate) fn refuse_id_of_a_query(
             program,
         ));
     }
-    if queries.has_key(&keys.weak) {
-        return Err(parsed_refusal(
-            oid(),
-            &format!(
-                "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
-                 of {query} in the \
-                 query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
-                 without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
-                 the query for it",
-                String::from_utf8_lossy(&subject.alignment_fasta())
-            ),
-            program,
-        ));
-    }
-    Ok(())
+    Err(parsed_refusal(
+        oid(),
+        &format!(
+            "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
+             of {query} in the \
+             query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
+             without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
+             the query for it",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ),
+        program,
+    ))
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query
@@ -4472,7 +4473,7 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// LOSAT's refusal of a database sequence that a description table shows (outfmt 0 to 4, the
 /// first `-num_descriptions` subjects) whose display id (`ParsedSubject::display_id`, the id of its
 /// description line) is, or is matched weakly by NCBI's scope to, the id of a query of the scope
-/// `queries` (`QueryScopeKeys::display`): the description line looks its title up again by that
+/// `queries` (`seqid::relation::QueryFinds::display_found`): the description line looks its title up again by that
 /// id, a second lookup after the one by the Seq-align id (`refuse_id_of_a_query`, every format),
 /// and NCBI's scope finds the query, so NCBI BLAST+ shows the query's title there (`gi|779|lcl|abc`
 /// and a query `lcl|abc`; review 3 of line RG item T3a). `queries` holds the ids of queries read
@@ -4482,11 +4483,11 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 pub(crate) fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
-    queries: &crate::blastinput::query_batch::QueryScope,
+    queries: crate::seqid::relation::QueryFinds<'_>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
-    if !queries.has_key(&subject.query_scope_keys().display) {
+    if queries.display_found(subject.reported_keys()).is_none() {
         return Ok(());
     }
     let mut display = Vec::new();
@@ -4518,7 +4519,7 @@ pub(crate) fn refuse_display_id_of_a_query(
 /// sequences by rank (BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b; BLASTP's `ListedTitles` asks
 /// the same refusals): for each query `0..num_queries` that reports a sequence (`reported`, by
 /// rank) with parsed Seq-ids (`parsed`, by rank; `oid_of` a rank's OID) whose display id the
-/// scope of the query's batch has (`scope_of`; `QueryScopeKeys::display`), with queries read
+/// scope of the query's batch finds a query for (`scope_of`; `QueryFinds::display_found`), with queries read
 /// without `-parse_deflines` (`generated`, their `lcl|Query_N`) or with it,
 /// `refuse_display_id_of_a_query` of each sequence whose description line its report shows
 /// (`described`, by rank: the description line looks the title up again by that id and NCBI shows
@@ -4533,7 +4534,7 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
+    scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
     generated: bool,
     program: &str,
 ) -> Result<()> {
@@ -4552,7 +4553,8 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
             parsed_of(rank).is_some_and(|subject| {
                 asked
                     .get_or_insert_with(|| scope_of(query))
-                    .has_key(&subject.query_scope_keys().display)
+                    .display_found(subject.reported_keys())
+                    .is_some()
             })
         }) {
             continue;
@@ -10117,12 +10119,12 @@ pub(crate) struct PrefetchQueries<'a> {
     pub(crate) batch: Option<usize>,
     /// The query records that NCBI's scope holds at the batch's prefetch, asked only where the
     /// batch stops ([`stop_lookup_unsure`]): the one owner of the ids of the queries of a scope is
-    /// `query_batch::QueryScope` (`QueryScope::of_shown_records`). They are the input records that
+    /// `seqid::relation::QueryIndex` (`query_batch::index_of_shown_records`). They are the input records that
     /// NCBI's reader has added for the batch (a record that `-query_loc` drops included, and the
     /// query of a PSSM), and in outfmt 5, whose scope the formatter does not reset
     /// (`CBlastFormat::ResetScopeHistory`, cited at [`stop_lookup_unsure`]), those of the batches
     /// before too; never those of the batches after.
-    scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     /// The outfmt 5 reports of the queries before the batch, where outfmt 5 is the first format
     /// of a program that writes them after the stop ([`PrefetchQueries::after_xml_reports`]).
     xml_before: Option<&'a XmlReportsBefore<'a>>,
@@ -10138,7 +10140,7 @@ impl<'a> PrefetchQueries<'a> {
     pub(crate) fn new(
         error_query: usize,
         batch: Option<usize>,
-        scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Self {
         Self {
             error_query,
@@ -10152,7 +10154,7 @@ impl<'a> PrefetchQueries<'a> {
     /// The maker of the batch's scope of queries (`new`), which the check of line RG item X7 asks
     /// too (`query_batch::GeneratedQueries`): one producer of a batch's scope (review 1 of X7-1,
     /// S1).
-    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope {
+    pub(crate) fn scope(&self) -> &'a dyn Fn() -> crate::seqid::relation::QueryIndex {
         self.scope
     }
 
@@ -10178,7 +10180,7 @@ impl<'a> PrefetchQueries<'a> {
     }
 
     /// Builds NCBI's query scope at this batch's prefetch.
-    pub(crate) fn query_scope(&self) -> crate::blastinput::query_batch::QueryScope {
+    pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
         (self.scope)()
     }
 }
@@ -10488,12 +10490,16 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     let stops = stops_before_failure(db, &subjects, map);
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
-    // The loads that it reads; not a stopping one after the failure, nor one of a subject whose
-    // own key (`seqid::defline_set::scope_keys`) a query of the batch's scope has and whose load
-    // would write a text (`ParsedSubject::load_writes_text`): for a generated id, that query is
-    // the one NCBI's scope finds, which loads nothing of the sequence (such a sequence is refused
-    // at its batch's reports, after this prefetch's texts: line RG item X7-1r). The key of a
-    // name-only text Seq-id holds neither its alternative nor its release (line RG item X7-1w).
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject for which
+    // NCBI's scope surely finds a query of the batch's scope
+    // (`seqid::relation::QueryIndex::surely_finds`: by an id that it takes for the subject's own;
+    // LOSAT's weak keys are a superset of NCBI's weak match, so a weak find loads, as NCBI's
+    // prefetch does where its match misses; where it matches, the load is X7-2a-2's step 0: review
+    // 1 of line XT item X7-2a-1, B1) and whose load would write a text
+    // (`ParsedSubject::load_writes_text`): that query is the one NCBI's scope finds, which loads
+    // nothing of the sequence (for a generated id such a sequence is refused at its batch's
+    // reports, after this prefetch's texts: line RG item X7-1r). The key of a name-only text Seq-id
+    // holds neither its alternative nor its release (line RG item X7-1w).
     // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
     // those of the list, and a stopping one that a query may take is refused
     // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
@@ -10507,7 +10513,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
                 && query_scope
                     .get_or_init(|| (queries.scope)())
-                    .has_key(&parsed.query_scope_keys().own)
+                    .surely_finds(parsed.reported_keys())
         })
     };
     subjects.retain(|subject| {
@@ -11532,7 +11538,7 @@ impl LoadOrder {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2032-2068 and 1449-1468
 // A data source without a loader (the queries' entries) finds a Bioseq of the id itself or, where
 // it holds none, of an id that the id matches weakly (`x_GetSeqMatch`), as the reports' reads
-// find a query (`refuse_id_of_a_query`'s keys, `QueryScopeKeys::own` and `weak`).
+// find a query (`refuse_id_of_a_query`'s keys, `QueryFinds::found`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
 /// Why NCBI's prefetch may never make the lookup of the Seq-align id of the stopping subject
 /// `parsed` of the batch of `queries` that fails with its exception (reviews 1 to 3 of
@@ -11576,9 +11582,7 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
-    let keys = parsed.query_scope_keys();
-    let scope = (queries.scope)();
-    if scope.has_key(&keys.own) || scope.has_key(&keys.weak) {
+    if (queries.scope)().found(parsed.reported_keys()).is_some() {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),
             instead: Some(Vec::new()),

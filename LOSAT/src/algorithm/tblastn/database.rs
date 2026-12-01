@@ -958,7 +958,7 @@ impl ReportedSubjects {
 pub(super) fn prefetch_queries<'a>(
     reported: Option<&ReportedSubjects>,
     start: usize,
-    scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
 ) -> shared::PrefetchQueries<'a> {
     let batch = reported.and_then(|reported| reported.prefetch.report_read(start, 0).batch);
     shared::PrefetchQueries::new(start, batch, scope)
@@ -988,7 +988,7 @@ pub(super) fn prefetch_stop(
     hitlists: &[KappaResultHitList],
     batches: &[std::ops::Range<usize>],
     (format, gapped, has_pssm): (shared::PrefetchFormat, bool, bool),
-    batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
+    batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
 ) -> Option<(
     std::ops::Range<usize>,
     Vec<(u32, Option<Arc<ParsedSubject>>)>,

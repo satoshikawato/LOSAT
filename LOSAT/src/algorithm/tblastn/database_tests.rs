@@ -271,6 +271,10 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
         })
     };
     let mut seen = QueryBioseqs::default();
+    let keys = crate::seqid::relation::ReportedKeys {
+        own: keys,
+        ..Default::default()
+    };
     seen.note(0, 5, &keys, 0..1, 0..1, record, true).unwrap();
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];

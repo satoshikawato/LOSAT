@@ -1130,7 +1130,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     assert_eq!(given.instead, Some(vec![1]), "{}", given.why);
     assert!(given.why.contains("(OID 1)"), "{}", given.why);
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
-    // (`QueryScope`, the owner of the queries' ids), never in the database.
+    // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);
     let parsed = headers_of(&db);
     let stop = parsed
@@ -1143,7 +1143,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         .unwrap() as u32;
     let stopping = PrefetchSubject::unflipped(stop, parsed[stop as usize].as_deref());
     let stop_parsed = parsed[stop as usize].as_ref().unwrap();
-    let scope_refuses = |scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope| {
+    let scope_refuses = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
         unsure(
             &db,
             &TaxdbRun::default(),
@@ -1154,7 +1154,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         .inspect(|why| assert!(why.contains("NCBI's scope holds a query"), "{why}"))
         .is_some()
     };
-    use crate::blastinput::query_batch::QueryScope;
+    use crate::blastinput::query_batch::{index_of_bioseq_ids, index_of_shown_records};
     let records = |fasta: &[u8], parse_deflines: bool| {
         let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
             .with_parse_deflines(parse_deflines);
@@ -1170,9 +1170,9 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     // The batch of query 0 (its generated id `Query_1`, `FastaRecord::local_id`), of both, or
     // of query 1 alone (the scope of a later batch, outside outfmt 5, which keeps the batches
     // before: `ResetScopeHistory`).
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(&two[..1])));
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(&two)));
-    assert!(!scope_refuses(&|| QueryScope::of_shown_records(&two[1..])));
+    assert!(scope_refuses(&|| index_of_shown_records(&two[..1])));
+    assert!(scope_refuses(&|| index_of_shown_records(&two)));
+    assert!(!scope_refuses(&|| index_of_shown_records(&two[1..])));
     // A record that `-query_loc` drops (40 letters, `-query_loc 50-140`) keeps its number and
     // stays in its batch's scope (review 2, H2): the batch's input records, not its searched
     // queries, make the scope.
@@ -1187,7 +1187,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     let batch = cut.input.batches(u32::MAX).remove(0);
     assert_eq!((batch.input.clone(), batch.searched.clone()), (0..2, 0..1));
     assert_eq!(cut.records[0].local_id, "Query_2");
-    assert!(scope_refuses(&|| QueryScope::of_shown_records(
+    assert!(scope_refuses(&|| index_of_shown_records(
         &short[batch.input.clone()]
     )));
     // With `-parse_deflines` the scope holds the ids of the deflines, and no generated id
@@ -1197,23 +1197,17 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         true,
     );
     assert!(believed[0].believed().is_some());
-    assert!(!scope_refuses(&|| QueryScope::of_shown_records(&believed)));
+    assert!(!scope_refuses(&|| index_of_shown_records(&believed)));
     // The PSSM's query of `-in_pssm` (review 2, H4): its Bioseq's ids, `lcl|Query_1` or
     // `lcl|myprot`.
     let local = |id: &str| {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
     };
-    assert!(scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "Query_1"
-    )])));
-    assert!(!scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "myprot"
-    )])));
+    assert!(scope_refuses(&|| index_of_bioseq_ids(&[local("Query_1")])));
+    assert!(!scope_refuses(&|| index_of_bioseq_ids(&[local("myprot")])));
     // Local ids of any case are one handle (`lcl|QUERY_1`); a leading zero is another id.
-    assert!(scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
-        "QUERY_1"
-    )])));
-    assert!(!scope_refuses(&|| QueryScope::of_bioseq_ids(&[local(
+    assert!(scope_refuses(&|| index_of_bioseq_ids(&[local("QUERY_1")])));
+    assert!(!scope_refuses(&|| index_of_bioseq_ids(&[local(
         "Query_01"
     )])));
 }
@@ -1299,7 +1293,7 @@ fn a_batch_with_two_stopping_lookups_ends_at_the_first_that_ncbi_makes() {
     let local = |id: &str| {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
     };
-    let scope = || crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[local("Query_1")]);
+    let scope = || crate::blastinput::query_batch::index_of_bioseq_ids(&[local("Query_1")]);
     let queries = PrefetchQueries::new(0, Some(0), &scope);
     for subjects in [
         [subject(&parsed, q1), subject(&parsed, s2)],
@@ -1521,7 +1515,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         PrefetchQueries::new(
             query,
             Some(query),
-            &crate::blastinput::query_batch::QueryScope::default,
+            &crate::seqid::relation::QueryIndex::default,
         )
         .after_xml_reports(Some(before))
     }
@@ -1562,7 +1556,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         PrefetchQueries::new(
             1,
             Some(1),
-            &crate::blastinput::query_batch::QueryScope::default,
+            &crate::seqid::relation::QueryIndex::default,
         ),
     ] {
         assert_eq!(
@@ -1850,7 +1844,7 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
     let queries = PrefetchQueries::new(
         1,
         Some(1),
-        &crate::blastinput::query_batch::QueryScope::default,
+        &crate::seqid::relation::QueryIndex::default,
     )
     .after_xml_reports(Some(&before));
     assert_eq!(
@@ -1879,7 +1873,7 @@ fn stop_queries(query: usize) -> PrefetchQueries<'static> {
     PrefetchQueries::new(
         query,
         Some(query),
-        &crate::blastinput::query_batch::QueryScope::default,
+        &crate::seqid::relation::QueryIndex::default,
     )
 }
 
@@ -4141,16 +4135,7 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
     assert!(stopping.stops());
     // A query read with -parse_deflines holds the dual record's Seq-align id.
-    let held = || {
-        let mut scope = crate::blastinput::query_batch::QueryScope::default();
-        scope.add_ids_of([
-            &crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                vec![parsed.alignment_id().clone()],
-                crate::report::archive::bioseq::SeqLocStrand::Unknown,
-            ),
-        ]);
-        scope
-    };
+    let held = || crate::seqid::relation::QueryIndex::of_shown([(0, parsed.alignment_id())]);
     let scope = held();
     assert!(parsed.hidden_by_query(|| &scope));
     let hiding = PrefetchQueries::new(0, Some(0), &held);
@@ -5494,7 +5479,7 @@ fn note_prefetch_numbered_by_walk() {
     let prefetch = BatchPrefetch::at(None, PrefetchFormat::of(0, true), 1, 0, &[], (one, never));
     let number = prefetch.report_read(0, 3).batch;
     assert_eq!(number, Some(3));
-    let scope = crate::blastinput::query_batch::QueryScope::default;
+    let scope = crate::seqid::relation::QueryIndex::default;
     let noted = |batch: Option<usize>| -> Vec<usize> {
         let run = TaxdbRun::default();
         batch_prefetch(
@@ -5533,7 +5518,7 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
                 && !subject.load_writes_text(false)
         })
         .expect("lcl|Query_1 with a taxid") as u32;
-    let text = |scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope| {
+    let text = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
         let run = TaxdbRun::default();
         let batch = [PrefetchSubject::unflipped(
             found,
@@ -5550,12 +5535,74 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
         .unwrap();
         String::from_utf8(posts.text()).unwrap()
     };
-    let generated = || crate::blastinput::query_batch::QueryScope::of_generated_ids(["Query_1"]);
+    let generated = || crate::blastinput::query_batch::index_of_generated_ids(["Query_1"]);
     assert_eq!(text(&generated), "");
     assert_eq!(
-        text(&crate::blastinput::query_batch::QueryScope::default),
+        text(&crate::seqid::relation::QueryIndex::default),
         "Error: [blastp] Error: Tax database file has wrong magic number.\n"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+/// Only a query that the scope surely finds takes a subject from the prefetch's loads
+/// (`QueryIndex::surely_finds`; review 1 of line XT item X7-2a-1, B1 and S3): the fixture
+/// `x7r/pweak_tax` (NCBI BLAST+ 2.17.0 makeblastdb v5 `-parse_seqids` of `pweak_tax.faa` with
+/// `-taxid_map pweak_tax.map`: `gb|FFF00090.1|`, and `sp|P0C000|NAMEA_HUMAN` with taxid 9606,
+/// whose load writes the text of a taxonomy database with a wrong magic number). A query with its
+/// own id, or two (several alike), take it; one that it matches weakly does not, whether NCBI
+/// matches them too (`sp|P0C000.1|`, an accession with a version for one without) or LOSAT's weak
+/// keys only (`gb||NAMEA_HUMAN`, a name without the release of `sp|`).
+#[test]
+fn only_a_query_found_by_the_id_itself_takes_a_subject_from_the_prefetch() {
+    use crate::seqid::relation::QueryIndex;
+    let cwd = empty_cwd("pfwweak");
+    let db = db_search("x7r/pweak_tax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let named = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"sp|P0C000|NAMEA_HUMAN"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("sp|P0C000|NAMEA_HUMAN with a taxid") as u32;
+    let text = |queries: &[&str]| {
+        let ids: Vec<_> = queries
+            .iter()
+            .map(|text| {
+                crate::seqid::parse::seq_id_from_text(
+                    text.as_bytes(),
+                    crate::seqid::accguide::parse_flags::ANY_RAW,
+                    &mut |_| {},
+                )
+                .expect("a Seq-id")
+            })
+            .collect();
+        let scope = || QueryIndex::of_shown(ids.iter().enumerate());
+        let batch = [PrefetchSubject::unflipped(
+            named,
+            Some(&parsed[named as usize]),
+        )];
+        let posts = batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, Some(0), &scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let written = "Error: [blastp] Error: Tax database file has wrong magic number.\n";
+    assert_eq!(text(&["sp|P0C000|NAMEA_HUMAN"]), "");
+    assert_eq!(
+        text(&["sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"]),
+        ""
+    );
+    assert_eq!(text(&["sp|P0C000.1|"]), written);
+    assert_eq!(text(&["gb||NAMEA_HUMAN"]), written);
+    assert_eq!(text(&[]), written);
 }
 
 // Review 1 of line RG item X7-1r, D1: the prefetch keeps a stopping subject whose load would
@@ -5603,8 +5650,9 @@ fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
         })
         .expect("ldq's stopping lcl|Query_1 with a taxid") as u32;
     assert!(TaxdbRun::default().loads_write_texts(&db));
-    use crate::blastinput::query_batch::QueryScope;
-    let prefetch = |scope: &dyn Fn() -> QueryScope| {
+    use crate::blastinput::query_batch::{index_of_bioseq_ids, index_of_generated_ids};
+    use crate::seqid::relation::QueryIndex;
+    let prefetch = |scope: &dyn Fn() -> QueryIndex| {
         batch_prefetch(
             &db,
             &TaxdbRun::default(),
@@ -5622,9 +5670,9 @@ fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
     };
     // A query of the scope holds the id (its generated id, or the id of a query read with
     // `-parse_deflines`): LOSAT's refusal, as where the load writes no text.
-    let generated = || QueryScope::of_generated_ids(["Query_1"]);
-    let shown = || QueryScope::of_bioseq_ids(&[local("Query_1")]);
-    for scope in [&generated as &dyn Fn() -> QueryScope, &shown] {
+    let generated = || index_of_generated_ids(["Query_1"]);
+    let shown = || index_of_bioseq_ids(&[local("Query_1")]);
+    for scope in [&generated as &dyn Fn() -> QueryIndex, &shown] {
         let refusal = prefetch(scope).unwrap_err();
         assert!(!refusal.is::<ErrorAfterBatchReports>(), "{refusal}");
         let why = refusal.to_string();
@@ -5635,7 +5683,7 @@ fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
     }
     // The control: no query holds it, so NCBI's prefetch stops at its lookup with NCBI's error
     // alone (nothing loads before it).
-    let failure = prefetch(&QueryScope::default)
+    let failure = prefetch(&QueryIndex::default)
         .unwrap_err()
         .downcast::<ErrorAfterBatchReports>()
         .unwrap();

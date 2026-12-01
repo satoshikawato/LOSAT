@@ -184,6 +184,81 @@ fn database_rows_read_the_masks_by_the_seq_align_id() {
     assert_eq!(rows.subject_masks(&hsps[2..]), [MaskedInterval::new(2, 5)]);
 }
 
+// 12e, probe p3 (K/kb/i12e): two database sequences of one `-db` hold the Seq-id gi|1234; NCBI's
+// scope answers it with the Bioseq of the first, so both rows write that Bioseq (`shown_by`), and
+// the masks are kept under the first Seq-id of each sequence's OWN header (`owned_by`): the
+// sequence whose first Seq-id is gi|1234 gives its masks to both rows, the other's stay under its
+// own first Seq-id (the `x*` and `xm` rows of the kb12e manifest).
+#[test]
+fn a_row_reads_the_masks_by_its_seq_align_id() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let gb = |accession: &[u8]| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let gi = ParsedSeqId::Gi(1234);
+    let sequence = |ids: Vec<ParsedSeqId>| {
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"s".to_vec()),
+                ids,
+                ..Default::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let first = sequence(vec![gi.clone(), gb(b"AB000001")]);
+    let second = sequence(vec![gb(b"AB000002"), gi.clone()]);
+    let held = |own: &ParsedSubject| {
+        Some(std::sync::Arc::new(
+            ParsedSubject::shown_by(&first, 0, &gi)
+                .unwrap()
+                .owned_by(own),
+        ))
+    };
+    let queries = [record(b"ACGTACGT")];
+    let subjects = [record(b"ACGTACGT"), record(b"ACGTACGT")];
+    let query_input = crate::blastinput::seq_range::QueryInput::whole(&queries);
+    let placements = crate::blastinput::seq_range::Placements::default();
+    let parsed = [held(&first), held(&second)];
+    // The masks of the first sequence are (2, 5), those of the second (0, 1): the later row's
+    // masks no longer overwrite those of the first (both keys were gi|1234).
+    let stored = [vec![(2, 5)], vec![(0, 1)]];
+    let hsps: Vec<BlastnHsp> = (0..2)
+        .map(|rank| BlastnHsp {
+            s_idx: rank,
+            ..hsp(1, (0, 8), (0, 8), None)
+        })
+        .collect();
+    let hit_lists = hit_lists(hsps.iter().map(|hsp| vec![hsp.clone()]).collect());
+    let masks = DisplayMasks {
+        query: &[Vec::new()],
+        query_offsets: &placements,
+        subject: None,
+        database: Some(&stored),
+    };
+    let rows = Rows::new(
+        QueryRecords::new(&queries, &query_input, &queries, 0),
+        SubjectLetters::new(&subjects, None),
+        &masks,
+        crate::report::record::SubjectNames::Database {
+            ordinals: &[0, 1],
+            oids: crate::seqdb::OidMap::unrestricted(),
+            title: b"db",
+            parsed: &parsed,
+        },
+        &hit_lists,
+        false,
+    );
+    assert_eq!(rows.subject_masks(&hsps[..1]), [MaskedInterval::new(2, 5)]);
+    assert_eq!(rows.subject_masks(&hsps[1..]), [MaskedInterval::new(2, 5)]);
+}
+
 #[test]
 fn plus_strand_rows_follow_the_edit_script() {
     let query = record(b"ACGTTACG");

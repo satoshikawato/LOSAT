@@ -4565,6 +4565,26 @@ fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
     assert_eq!(bioseq.record.bioseq_ids(), &[gb("AAA00009", 1)]);
 }
 
+// 12e (seqinfosrc_seqdb.cpp:115-117): the masks of a database sequence are kept under the first
+// Seq-id of its OWN header, also where the Bioseq that the reports write for its Seq-align id is
+// another sequence's (the holder's): `shown_by` is the holder's record, `owned_by` gives it the
+// first Seq-id of the sequence it is shown for.
+#[test]
+fn a_held_record_keeps_the_first_seq_id_of_its_own_sequence() {
+    let gi = ParsedSeqId::Gi(1234);
+    let holder = lines(vec![vec![gi.clone(), gb("AAA00001", 1)]]);
+    let own = lines(vec![vec![gb("AAA00002", 1), gi.clone()]]);
+    assert_eq!(holder.first_seq_id(), Some(&gi));
+    assert_eq!(own.first_seq_id(), Some(&gb("AAA00002", 1)));
+    let shown = ParsedSubject::shown_by(&holder, 0, &gi).unwrap();
+    // The holder's header gives the first Seq-id until the record is owned by its sequence.
+    assert_eq!(shown.first_seq_id(), Some(&gi));
+    let owned = shown.owned_by(&own);
+    assert_eq!(owned.first_seq_id(), Some(&gb("AAA00002", 1)));
+    assert_eq!(owned.alignment_id(), &gi);
+    assert_eq!(owned.deflines(), holder.deflines());
+}
+
 // Line DBID hr-2b: a held record's description line writes the title of the line that its
 // second lookup gives (`described_by`); the B-line stays its Bioseq's ids.
 #[test]

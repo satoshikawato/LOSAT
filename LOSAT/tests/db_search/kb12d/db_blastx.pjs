@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "db_blastx",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "kd12d blastx",
+  "number-of-letters": 3360,
+  "number-of-sequences": 12,
+  "last-updated": "2026-11-29T21:50:00",
+  "number-of-volumes": 1,
+  "bytes-total": 54185,
+  "bytes-to-cache": 3565,
+  "files": [
+    "db_blastx.pdb",
+    "db_blastx.phr",
+    "db_blastx.pin",
+    "db_blastx.pog",
+    "db_blastx.pos",
+    "db_blastx.pot",
+    "db_blastx.psq",
+    "db_blastx.ptf",
+    "db_blastx.pto"
+  ]
+}

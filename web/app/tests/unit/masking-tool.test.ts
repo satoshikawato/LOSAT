@@ -37,7 +37,6 @@ import {
   maskingRequiredParameters,
   maskingToolSummary,
   toolLabel,
-  toolPrintsKind,
   toolRunTitle,
   toolStageLabel,
   toToolParameterField,
@@ -46,7 +45,7 @@ import {
 import { countsName } from '../../src/domain/counts';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FAKE_MARKER, FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
@@ -571,7 +570,7 @@ describe('MaskingDraft', () => {
       return { ok: true, runIds: requests.map((_, index) => `run-${queued.length - requests.length + index + 1}`) };
     });
     const data = makeData();
-    const draft = new MaskingDraft({ engine: { describeTool, validateTool }, data, enqueueToolAll, debounceMs: 0 });
+    const draft = new MaskingDraft({ engine: { describeTool, validateTool, start: (argv) => fake.start(argv) }, data, enqueueToolAll, debounceMs: 0 });
     return { draft, queued, enqueueToolAll, describeTool, validateTool, data };
   }
 
@@ -903,7 +902,7 @@ describe('MaskingDraft', () => {
     const validateTool = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const queued: ToolRequest[] = [];
     const draft = new ToolDraft({
-      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool },
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) },
       data: makeData(),
       enqueueToolAll: async (requests) => {
         queued.push(...requests);
@@ -992,7 +991,7 @@ describe('MaskingDraft', () => {
     const fake = new FakeEngine();
     const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const wm = new ToolDraft({
-      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate },
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate, start: (argv: readonly string[]) => fake.start(argv) },
       data: makeData(),
       enqueueToolAll: async () => ({ ok: true, runIds: [] }),
       debounceMs: 0,
@@ -1036,7 +1035,8 @@ describe('MaskingDraft', () => {
     await described(draft, 'convert2blastmask');
     draft.setFastaPaste('>q\nACGTacgt\n');
     draft.setExtra('-help-full');
-    expect(draft.previewArgv()).toEqual(['convert2blastmask', '-help-full']);
+    // The argv shown follows the engine's answer of what the words print (one round trip: line WQA WSR-B2).
+    await vi.waitFor(() => expect(draft.previewArgv()).toEqual(['convert2blastmask', '-help-full']));
     await settled(draft);
     expect((await draft.submit()).ok).toBe(true);
     expect(queued[0]).toMatchObject({ tool: 'convert2blastmask', argv: ['convert2blastmask', '-help-full'], prints: 'help' });

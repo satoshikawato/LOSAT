@@ -7,6 +7,7 @@ import {
   OUTPUT_FORMATS,
   parseToolDescription,
   recordMismatch,
+  type PrintedKind,
   type ProgramId,
   type RecordKey,
   type RunOutput,
@@ -37,7 +38,7 @@ import { seqdbNames } from '../../domain/list-flags';
 import { customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
 import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
-import { toolHelpFlag, toolPrintsKind } from '../../domain/tools';
+import { WINDOWMASKER_HELP_FLAGS, WINDOWMASKER_VERSION_FLAGS } from '../../domain/tools';
 import DESCRIBE from './describe.json';
 import BLAST_FORMATTER_XMLHELP_DOC from './blast_formatter-xmlhelp.json';
 import CONVERT2BLASTMASK_XMLHELP_DOC from './convert2blastmask-xmlhelp.json';
@@ -61,6 +62,26 @@ const TOOL_XMLHELP: Readonly<Record<string, string>> = {
 };
 
 export const FAKE_MARKER = 'FAKE ENGINE OUTPUT - not a LOSAT search result';
+
+/**
+ * The fake's model of what a tool's argv prints in place of its run (the engine's `prints` of its start; a run of the
+ * fake prints it): a version flag anywhere wins (NCBI BLAST+ 2.17.0 and LOSAT print the version for `-help -version`),
+ * else a help flag (`toolHelpFlag`). The engine reads the words as the command line does (`-out -help` names a file); the
+ * fake scans the flags only.
+ */
+export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
+  const flags = argv.slice(1).map((word) => word.split('=', 1)[0]!);
+  if (flags.some((flag) => WINDOWMASKER_VERSION_FLAGS.has(flag))) return 'version';
+  return toolHelpFlag(argv) === undefined ? null : 'help';
+}
+
+/** The first help flag of a tool's argv (`-xmlhelp` prints the XML, the others the usage); undefined when there is none. */
+function toolHelpFlag(argv: readonly string[]): string | undefined {
+  return argv
+    .slice(1)
+    .map((word) => word.split('=', 1)[0]!)
+    .find((flag) => WINDOWMASKER_HELP_FLAGS.has(flag));
+}
 
 export interface FakeEngineOptions {
   /** Milliseconds spent in each phase, so tests can cancel a running job. */
@@ -313,9 +334,16 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    * NCBI's application start is not imitated: no registry file, no file of the run, no dry run (its
    * `validate` refuses `-conffile`, `-logfile` and `-dryrun`, which `describe` does not list), no
    * inputs read together (a run of `-parse_deflines` reads its records as one without it), and no help
-   * or version printed (`validate` refuses their words, which `describe` does not list either).
+   * or version printed (`validate` refuses their words, which `describe` does not list either). The start
+   * of a tool's argv (ABI 18) says what its run prints (`toolPrintsKind`), as a run of the fake prints it.
    */
   async start(argv: readonly string[] = []): Promise<StartResult> {
+    if (argv[0] !== undefined && Object.hasOwn(TOOL_XMLHELP, argv[0])) {
+      return {
+        ok: true,
+        start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: toolPrintsKind(argv), database: false },
+      };
+    }
     const database = argv.some((word) => word === '-db' || word.startsWith('-db='));
     const valueOf = (flag: string): string | null => {
       for (let i = argv.length - 1; i >= 1; i--) {

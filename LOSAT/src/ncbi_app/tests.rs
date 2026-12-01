@@ -296,7 +296,10 @@ fn a_tool_s_prints_are_where_its_run_stops() {
         tool_prints("makeblastdb", &["-dbtype", "nucl", "-help"]),
         Some("help")
     );
-    // Words that run, or that the reader refuses.
+    // Words that run, or that the reader refuses; no words at all print nothing either (LOSAT Web
+    // asks the tool's name alone for a form without Additional options).
+    assert_eq!(tool_prints("windowmasker", &[]), None);
+    assert_eq!(tool_prints("makeblastdb", &[]), None);
     assert_eq!(
         tool_prints("makeblastdb", &["-in", "x.fa", "-dbtype", "nucl"]),
         None

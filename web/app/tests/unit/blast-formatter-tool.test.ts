@@ -74,7 +74,7 @@ describe('BlastFormatterDraft', () => {
   function setup(options: { readonly busy?: boolean } = {}) {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
-    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool };
+    const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
     const queued: ToolRequest[] = [];
     const enqueueToolAll = vi.fn(async (requests: readonly ToolRequest[]): Promise<EnqueueAllResult> => {
       queued.push(...requests);

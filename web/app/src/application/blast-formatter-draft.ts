@@ -7,7 +7,7 @@ import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
 import { buildBlastFormatterArgv, runFileNames } from '../domain/tool-argv';
-import { BLAST_FORMATTER_DEFAULT_OUTFMT, blastFormatterOptionParameters, toolPrintsKind } from '../domain/tools';
+import { BLAST_FORMATTER_DEFAULT_OUTFMT, blastFormatterOptionParameters } from '../domain/tools';
 import type { SessionArchiveEntry, ToolDirectoryFile, ToolRequest } from './coordinator';
 import { ToolDraftCore, type ToolDraftCoreDeps, type ToolFormState } from './tool-draft-core';
 
@@ -187,7 +187,7 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
    */
   protected validationArgv(state: BlastFormatterDraftState, extra: readonly string[]): readonly string[] | undefined {
     const argv = this.argvOf(state, extra);
-    if (this.archiveInput(state) !== undefined || toolPrintsKind(argv) !== null) return argv;
+    if (this.archiveInput(state) !== undefined || this.printsKindOf(state, extra) !== null) return argv;
     return namesArchive(argv) ? argv : undefined;
   }
 
@@ -199,7 +199,7 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
 
   protected async buildRequests(state: BlastFormatterDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {
     const argv = this.argvOf(state, extra);
-    const prints = toolPrintsKind(argv);
+    const prints = this.printsKindOf(state, extra);
     if (prints !== null) {
       return [{ tool: 'blast_formatter', stage: 'format', argv, directory: this.runDirectoryOf(state, []), prints }];
     }
@@ -218,8 +218,7 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
   // --- internals ----------------------------------------------------------------------------
 
   private argvOf(state: BlastFormatterDraftState, extra: readonly string[]): readonly string[] {
-    const prints = toolPrintsKind(['blast_formatter', ...extra]);
-    const archive = prints === null ? this.archiveInput(state) : undefined;
+    const archive = this.printsKindOf(state, extra) === null ? this.archiveInput(state) : undefined;
     return buildBlastFormatterArgv({
       ...(archive === undefined ? {} : { archiveName: archive.name }),
       outfmt: state.outfmt,

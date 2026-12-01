@@ -57,7 +57,7 @@ function stubEngine(base: FakeEngine, overrides: Partial<EngineGateway & ToolEng
   return {
     describe: (p) => base.describe(p),
     describeTool: (t) => base.describeTool(t),
-    start: () => base.start(),
+    start: (a) => base.start(a),
     validate: (a) => base.validate(a),
     validateTool: async () => ({ ok: true }),
     cancel: (id) => base.cancel(id),
@@ -352,7 +352,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     draft.setFastaMode('separate');
     for (const [words, count] of [['-xyz a\0b', 2], ['-version a\0b', 1]] as const) {
       draft.setExtra(words);
-      expect(draft.runCount(), JSON.stringify(words)).toBe(count);
+      // The engine's answer for the words (one round trip: line WQA WSR-B2); no number (one run) until it comes.
+      await vi.waitFor(() => expect(draft.runCount(), JSON.stringify(words)).toBe(count));
       await vi.waitFor(() =>
         expect(draft.state.get().validation, JSON.stringify(words)).toMatchObject({ state: 'invalid', message: expect.stringContaining('NUL') }),
       );

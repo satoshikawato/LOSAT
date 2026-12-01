@@ -6030,7 +6030,11 @@ fn blastn_family_plan(
 ) -> Option<crate::seqid::family::FamilyPlan> {
     use crate::seqid::family::BatchFill;
     let one = [0..hit_lists.len()];
-    let batches = if batches.is_empty() { &one[..] } else { batches };
+    let batches = if batches.is_empty() {
+        &one[..]
+    } else {
+        batches
+    };
     let query_ids = |q_idx: usize| {
         queries
             .get(q_idx)

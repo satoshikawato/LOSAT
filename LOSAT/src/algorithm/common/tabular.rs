@@ -267,7 +267,9 @@ impl<'a> SubjectValues<'a> {
     ) -> Result<Self> {
         let ids = subject.tabular_ids_in(protein, family).map_err(&refused)?;
         let all = if spec.needs().all_deflines {
-            subject.all_tabular_ids_in(protein, family).map_err(&refused)?
+            subject
+                .all_tabular_ids_in(protein, family)
+                .map_err(&refused)?
         } else {
             Default::default()
         };

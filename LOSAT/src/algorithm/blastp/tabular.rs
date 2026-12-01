@@ -351,14 +351,16 @@ impl<'a> TabularSubjects<'a> {
                             None => (id, id),
                         };
                     let all = if needs.all_deflines {
-                        subject.all_tabular_ids_in(true, family).map_err(|problem| {
-                            anyhow::anyhow!(
+                        subject
+                            .all_tabular_ids_in(true, family)
+                            .map_err(|problem| {
+                                anyhow::anyhow!(
                                 "the subject record {} has {problem}, which is not supported by \
                                  LOSAT's {}",
                                 String::from_utf8_lossy(&subject.alignment_fasta()),
                                 app.name()
                             )
-                        })?
+                            })?
                     } else {
                         Default::default()
                     };
@@ -447,13 +449,15 @@ impl<'a> TabularSubjects<'a> {
                     // titles.
                     Some(subject) => {
                         let all = if needs.all_deflines {
-                            subject.all_tabular_ids_in(true, family).map_err(|problem| {
-                                crate::algorithm::common::database::parsed_refusal(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-                                    &format!("has {problem}"),
-                                    app.name(),
-                                )
-                            })?
+                            subject
+                                .all_tabular_ids_in(true, family)
+                                .map_err(|problem| {
+                                    crate::algorithm::common::database::parsed_refusal(
+                                        oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
+                                        &format!("has {problem}"),
+                                        app.name(),
+                                    )
+                                })?
                         } else {
                             Default::default()
                         };

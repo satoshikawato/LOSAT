@@ -155,7 +155,10 @@ pub(super) fn family_plan(
     query_records: &[FastaRecord],
     batches: &[Range<usize>],
     hit_lists: &[Option<BlastpHitList>],
-    (listed_parsed, database): (&[Option<Arc<ParsedSubject>>], Option<&database::BlastpDatabase>),
+    (listed_parsed, database): (
+        &[Option<Arc<ParsedSubject>>],
+        Option<&database::BlastpDatabase>,
+    ),
     (format, seq_aligns): (
         crate::algorithm::common::database::PrefetchFormat,
         &dyn Fn(Range<usize>) -> usize,
@@ -169,7 +172,11 @@ pub(super) fn family_plan(
             .map(|believed| believed.ids.as_slice())
     };
     let Some(database) = database else {
-        let records: Vec<&ParsedSubject> = listed_parsed.iter().flatten().map(|subject| &**subject).collect();
+        let records: Vec<&ParsedSubject> = listed_parsed
+            .iter()
+            .flatten()
+            .map(|subject| &**subject)
+            .collect();
         return state.plan_records(&query_ids, &records, batches);
     };
     let fills: Vec<crate::seqid::family::BatchFill<'_>> = batches

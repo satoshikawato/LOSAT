@@ -163,7 +163,11 @@ impl FamilyRun {
         {
             return None;
         }
-        Some(ids.iter().map(|id| self.handle_id(id).into_owned()).collect())
+        Some(
+            ids.iter()
+                .map(|id| self.handle_id(id).into_owned())
+                .collect(),
+        )
     }
 
     /// The scope's reset (`ResetScopeHistory`): a family stays where `held` says that the loader's
@@ -307,7 +311,10 @@ impl FamilyState {
             plan.runs
                 .push((batch.queries.start, Some(self.record.clone())));
         }
-        plan.runs.iter().any(|(_, run)| run.is_some()).then_some(plan)
+        plan.runs
+            .iter()
+            .any(|(_, run)| run.is_some())
+            .then_some(plan)
     }
 
     /// [`FamilyState::plan`] of a call of a `-subject` run: the subject Bioseqs `records` (file
@@ -425,7 +432,11 @@ mod tests {
         let mut family = FamilyRun::default();
         family.make_handle(&id(b'g', "AB000011", 1));
         // another version, digit count and prefix are other records
-        for other in [id(b'e', "AB000011", 2), id(b'e', "AB0000111", 1), id(b'e', "AC000011", 1)] {
+        for other in [
+            id(b'e', "AB000011", 2),
+            id(b'e', "AB0000111", 1),
+            id(b'e', "AC000011", 1),
+        ] {
             family.make_handle(&other);
             assert!(!family.retypes());
             assert_eq!(&*family.handle_id(&other), &other);
@@ -465,15 +476,27 @@ mod tests {
         let q = [vec![id(b'g', "AB000011", 1)], vec![id(b'e', "AB000012", 1)]];
         let query_ids = |i: usize| q.get(i).map(Vec::as_slice);
         let batches = [
-            BatchFill { queries: 0..1, hits: Vec::new(), prefetch: true },
-            BatchFill { queries: 1..2, hits: Vec::new(), prefetch: true },
+            BatchFill {
+                queries: 0..1,
+                hits: Vec::new(),
+                prefetch: true,
+            },
+            BatchFill {
+                queries: 1..2,
+                hits: Vec::new(),
+                prefetch: true,
+            },
         ];
         // Nothing loaded: the record of batch 1 dies at the reset, q2 prints its own type.
         let mut state = FamilyState::default();
-        assert!(state.plan(&query_ids, None, &batches, &mut |_, _| true).is_none());
+        assert!(state
+            .plan(&query_ids, None, &batches, &mut |_, _| true)
+            .is_none());
         // One call: under `-subject` the scope is never reset, q2 prints gb.
         let mut state = FamilyState::default();
-        let plan = state.plan(&query_ids, Some(&[]), &batches, &mut |_, _| false).unwrap();
+        let plan = state
+            .plan(&query_ids, Some(&[]), &batches, &mut |_, _| false)
+            .unwrap();
         assert_eq!(plan.query_id(1), Some(&b"gb|AB000012.1|"[..]));
         assert_eq!(plan.query_id(0), None);
         assert!(plan.run_for(0).is_none() && plan.run_for(1).is_some());

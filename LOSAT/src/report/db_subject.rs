@@ -5262,7 +5262,10 @@ impl ParsedSubject {
     /// The Seq-ids of every definition line, in list order: the handles that a load of the
     /// sequence makes (`RegisterIds`), and the ids of a `-subject` record (item 6g).
     pub fn load_ids(&self) -> impl Iterator<Item = &ParsedSeqId> {
-        self.set.deflines.iter().flat_map(|defline| defline.ids.iter())
+        self.set
+            .deflines
+            .iter()
+            .flat_map(|defline| defline.ids.iter())
     }
 
     /// The Seq-align id (outfmt 8, 9, 11, 12; `DeflineSet::alignment_id`).

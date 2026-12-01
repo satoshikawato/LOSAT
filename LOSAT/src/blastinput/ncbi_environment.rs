@@ -1471,13 +1471,21 @@ impl DiagTarget {
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
     /// target (`writedb::makeblastdb::run_with`).
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
+        let _ = self.try_write_text(text, stderr);
+    }
+
+    /// `write_text`, with the error of the write: makeblastdb's diagnostic stream reads it, as a
+    /// post that meets a pipe whose reader has closed ends NCBI's process by SIGPIPE
+    /// (`writedb::makeblastdb::Posts`); the standard error is flushed also after a failed write.
+    pub fn try_write_text(&self, text: &[u8], stderr: &mut dyn Write) -> std::io::Result<()> {
         match self.place() {
-            TextPlace::LogFile => self.write_to_file(text),
+            TextPlace::LogFile => self.try_write_to_file(text),
             TextPlace::StandardError => {
-                let _ = stderr.write_all(text);
-                let _ = stderr.flush();
+                let written = stderr.write_all(text);
+                let flushed = stderr.flush();
+                written.and(flushed)
             }
-            TextPlace::Nowhere => {}
+            TextPlace::Nowhere => Ok(()),
         }
     }
 
@@ -2148,26 +2156,36 @@ impl ApplicationStart {
         target: &mut DiagTarget,
         stderr: &mut dyn Write,
     ) -> Result<Option<i32>, String> {
+        self.config_load(&mut |text, to_cerr| {
+            if to_cerr {
+                DiagTarget::Stderr.write_text(text, stderr);
+            } else {
+                target.write_text(text, stderr);
+            }
+        })
+    }
+
+    /// `write_config_load` with each of the messages passed to `write`, with whether it goes to
+    /// `cerr` whatever the target (the replay of the programs of `replays_to_stderr`): the tools'
+    /// command line posts them as its other diagnostics (`ncbi_app::Diag::write_text`), where the
+    /// first that meets a closed pipe ends NCBI's process.
+    pub fn config_load(&self, write: &mut dyn FnMut(&[u8], bool)) -> Result<Option<i32>, String> {
         match &self.config {
             Err(reason) => Err(reason.clone()),
             Ok(ConfigLoad::Loaded(posts)) => {
-                target.write_text(posts.as_bytes(), stderr);
+                write(posts.as_bytes(), false);
                 Ok(None)
             }
             Ok(ConfigLoad::NotFound(post)) => {
-                target.write_text(post, stderr);
+                write(post, false);
                 Ok(Some(255))
             }
             Ok(ConfigLoad::Failed(report)) => {
-                target.write_text(report, stderr);
+                write(report, false);
                 if !replays_collected(&self.program) {
                     return Ok(Some(2));
                 }
-                if replays_to_stderr(&self.program) {
-                    DiagTarget::Stderr.write_text(report, stderr);
-                } else {
-                    target.write_text(report, stderr);
-                }
+                write(report, replays_to_stderr(&self.program));
                 Ok(Some(2))
             }
         }

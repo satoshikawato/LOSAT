@@ -421,6 +421,7 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
             widths: [1, 1],
             translated: false,
             first_minus: false,
+            wrapped: [false; 2],
         };
         assert_eq!(row_extent(&ds, 1), Some((base + 12, base + 15)));
         let letters = RowLetters {

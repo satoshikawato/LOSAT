@@ -160,6 +160,7 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         widths: [1, 1],
         translated: false,
         first_minus: true,
+        wrapped: [false; 2],
     };
     assert_eq!(positions(&ds), [(61, 60), (161, 160)]);
 
@@ -171,6 +172,7 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         widths: [1, 1],
         translated: false,
         first_minus: true,
+        wrapped: [false; 2],
     };
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
@@ -225,6 +227,7 @@ fn hit_positions_past_int4_are_their_values() {
                 widths: [1, 1],
                 translated: false,
                 first_minus,
+                wrapped: [false; 2],
             };
             let denseg = Denseg::pair(
                 [SeqKey::Query, SeqKey::Subject(0)],
@@ -252,7 +255,7 @@ fn hit_positions_past_int4_are_their_values() {
                 codes: &codes,
             };
             let mut ops = Vec::new();
-            let hsp = build_xml_hsp(&ds, &aln, scores, true, &letters, &codes, Some(&mut ops))
+            let hsp = build_xml_hsp(&ds, &aln, None, scores, true, &letters, &codes, Some(&mut ops))
                 .expect("an HSP");
             let (first, last) = ((s0 + 1) as SubjectPos, (s0 + 12) as SubjectPos);
             let expected = if first_minus {

@@ -84,6 +84,13 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
     assert_eq!(query.signed_pos(-1), -1);
     assert_eq!(subject.signed_pos(-1), -1);
     assert_eq!(subject.seq_pos(u64::MAX), u64::MAX);
+    // A stop where an interval runs backwards (from 100 to 98: a length of 2^32 - 1): its `to` in
+    // either row; else the row's own.
+    for row in [query, subject] {
+        assert_eq!(row.seq_stop(100 + (P32 - 1) - 1, true), 98);
+    }
+    assert_eq!(subject.seq_stop(P32 + 98, false), P32 + 98);
+    assert_eq!(query.seq_stop(P32 + 98, false), 98);
     // Printed: 0 for both -1 sentinels.
     assert_eq!(query.one_based(P32 - 1), 0);
     assert_eq!(query.one_based(u64::MAX), 0);

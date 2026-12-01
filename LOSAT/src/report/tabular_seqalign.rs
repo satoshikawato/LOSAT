@@ -480,12 +480,13 @@ pub(crate) fn row_hsp<'r>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     // (translated: each row swapped where its own strand is minus; not translated: the query as
     // it is, the subject swapped where its strand, or the query's, is minus.) The query's in
-    // NCBI's `int`, a subject's at their values (`AlignRow`).
+    // NCBI's `int`, a subject's at their values (`AlignRow`); a row with a Std-seg interval that
+    // runs backwards ends at NCBI's `TSeqPos` stop (`PairDenseg::wrapped`).
     let first_last = |row: usize| {
         let kind = AlignRow::of(row);
         (
             kind.one_based(aln.seq_start(row)),
-            kind.one_based(aln.seq_stop(row)),
+            kind.one_based(kind.seq_stop(aln.seq_stop(row), ds.wrapped[row])),
         )
     };
     let (q_first, q_last) = first_last(0);

@@ -345,14 +345,29 @@ const HAND_ON_BYTES: usize = 4096;
 const STEP_LINES: usize = 8;
 
 /// The document of `value` (of the named type `ty`) written through `enc` by `ValueWriter::write`,
-/// whose hook hands the encoder's final bytes on to `out` once it holds `HAND_ON_BYTES` (as the
+/// whose hook hands the encoder's final bytes on to `out` once it holds `every` bytes (as the
 /// archive's `Spill` does), then the rest: the most bytes that the encoder held at a step.
-fn written_handing_on<E: Encoder>(mut enc: E, ty: u16, value: &Value, out: &mut Vec<u8>) -> usize {
-    let mut most = 0;
+///
+/// Each hook finds the encoder holding at least twice what it kept after the last one, so that
+/// looking back over and moving what it holds costs at most twice the bytes written since.
+fn written_handing_on<E: Encoder>(
+    mut enc: E,
+    ty: u16,
+    value: &Value,
+    every: usize,
+    out: &mut Vec<u8>,
+) -> usize {
+    let (mut most, mut kept) = (0, 0);
     enc.begin_document(type_info(ty).name());
-    ValueWriter::new().write(&mut enc, ty, value, HAND_ON_BYTES, |enc| {
-        most = most.max(enc.buffered());
+    ValueWriter::new().write(&mut enc, ty, value, every, |enc| {
+        let held = enc.buffered();
+        assert!(
+            held >= every && held >= 2 * kept,
+            "held {held}, kept {kept}"
+        );
+        most = most.max(held);
         enc.flush_to(out, false).expect("a Vec takes the bytes");
+        kept = enc.buffered();
     });
     enc.end_document();
     assert_eq!(enc.error(), None);
@@ -365,7 +380,9 @@ fn written_handing_on<E: Encoder>(mut enc: E, ty: u16, value: &Value, out: &mut 
 /// ASN.1 text, whose deepest line has 4,000 bytes of indentation) is written by the ASN.1 text,
 /// binary, XML and JSON encoders with the same bytes as written whole, the encoder holding no more
 /// than `HAND_ON_BYTES` and 2 + `STEP_LINES` of its longest lines at any step (the two lines that
-/// it keeps and one step's): O(depth), not O(depth^2).
+/// it keeps and one step's): O(depth), not O(depth^2). Handed on every 64 bytes too, fewer than
+/// the line the text keeps, each hand-on still comes after at least as many new bytes as were kept
+/// (`written_handing_on`): the work of a hand-on is O(1) a byte written, not O(depth).
 #[test]
 fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
     let depth = 2_000;
@@ -395,10 +412,12 @@ fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
             let mut enc = $new(&mut whole);
             write_document(&mut enc, named::SEQ_LOC, &value);
             drop(enc);
-            let mut buf = Vec::new();
-            let mut handed = Vec::new();
-            let most = written_handing_on($new(&mut buf), named::SEQ_LOC, &value, &mut handed);
-            check(&whole, &handed, most, $format, $lines);
+            for every in [HAND_ON_BYTES, 64] {
+                let mut buf = Vec::new();
+                let mut handed = Vec::new();
+                let most = written_handing_on($new(&mut buf), named::SEQ_LOC, &value, every, &mut handed);
+                check(&whole, &handed, most, $format, $lines);
+            }
         })*};
     }
     each_format!(

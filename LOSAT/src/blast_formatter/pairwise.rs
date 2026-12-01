@@ -1333,7 +1333,7 @@ fn write_query_range(
             write_blastx_epilog(out, blastp_report, options, database, config.html.is_some())?;
         }
         if let Some(report) = blastn_epilog {
-            // BLASTN's epilog: its writer of no query.
+            // BLASTN's epilog: its writer of no query (the epilog follows the last of the queries).
             if !epilog {
                 return Ok(());
             }
@@ -1342,7 +1342,7 @@ fn write_query_range(
                 out,
                 config,
                 blastn_queries,
-                0..0,
+                blastn_queries.len()..blastn_queries.len(),
                 subject_titles,
                 report,
                 None,

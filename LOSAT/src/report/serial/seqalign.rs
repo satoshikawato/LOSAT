@@ -2582,7 +2582,7 @@ pub(crate) fn write_query_to(
             writer.site(Site::Serial { whole: false })?;
             writer.write_all(buf)?;
             writer.ncbi_flush()?;
-            diagnostics.write_all(&thrown.post(Some(app)))?;
+            diagnostics.write_all(&thrown.post(crate::ncbi_exception::program_prefix(app)))?;
             return Err(crate::report::blast_xml::writer::run_ending_exception(
                 &thrown.exception(),
             ));

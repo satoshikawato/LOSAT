@@ -2239,10 +2239,10 @@ fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
                     .map(|(_, hsp, _)| *hsp)
                     .collect::<Vec<_>>();
                 sort_gapped_score_if_needed(&mut gapped);
-                let traceback = |subject| {
+                let traceback = |subject: SubjectNt<'_>| {
                     full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
                         query,
-                        subject,
+                        subject.into(),
                         db_gencode,
                         &gapped,
                         ScoringMatrix::Blosum62,
@@ -2466,11 +2466,11 @@ fn whole_windows_trace_as_the_whole_translation() {
                         .map(|(_, hsp, _)| *hsp)
                         .collect::<Vec<_>>();
                     sort_gapped_score_if_needed(&mut gapped);
-                    let traceback = |subject, margin| {
+                    let traceback = |subject: SubjectNt<'_>, margin| {
                         let mut events = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                         let (rows, stat_length, attempts) = x_traceback_in_windows(
                             query,
-                            subject,
+                            subject.into(),
                             db_gencode,
                             &gapped,
                             ScoringMatrix::Blosum62,

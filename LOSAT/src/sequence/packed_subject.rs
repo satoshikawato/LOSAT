@@ -346,6 +346,83 @@ impl PackedNucleotide {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+    /// The store as NCBI's partial fetch of `ranges` reads the sequence (`GetAmbigPartialSeq`):
+    /// the same packed bytes, and inside each range the runs of the bases whose code differs from
+    /// the stored base's once the stored runs `raw_runs` (in stored order, as
+    /// `decode_ambiguity_runs` gives them) are applied with that slice's own region tests
+    /// (`seqdb::na8_slice_codes`); outside the ranges (which the slices' readers do not read)
+    /// the store's runs. `ranges`: sorted, disjoint, within the sequence. A sequence whose runs'
+    /// offsets do not decrease (`seqdb::na8_runs_descend` false) has the store's letters in every
+    /// slice; only the readers of the others call it.
+    pub fn x_slices(&self, raw_runs: &[AmbiguityRun], ranges: &[(usize, usize)]) -> Self {
+        debug_assert!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0));
+        let mut ambiguity = Vec::with_capacity(self.ambiguity.len());
+        // The store's runs clipped to `[from, to)`.
+        let outside = |ambiguity: &mut Vec<AmbiguityRun>, from: usize, to: usize| {
+            let first = self
+                .ambiguity
+                .partition_point(|run| (run.offset + run.length) as usize <= from);
+            for run in self.ambiguity[first..]
+                .iter()
+                .take_while(|run| (run.offset as usize) < to)
+            {
+                let start = (run.offset as usize).max(from);
+                let end = ((run.offset + run.length) as usize).min(to);
+                ambiguity.push(AmbiguityRun {
+                    offset: start as u32,
+                    length: (end - start) as u32,
+                    ncbi4na: run.ncbi4na,
+                });
+            }
+        };
+        let mut done = 0;
+        for &(from, to) in ranges {
+            let to = to.min(self.length);
+            if from >= to {
+                continue;
+            }
+            outside(&mut ambiguity, done, from);
+            let codes = crate::seqdb::na8_slice_codes(&self.packed, raw_runs, from, to);
+            for (index, &code) in (from..to).zip(&codes) {
+                if code == 1 << self.view().code(index) {
+                    continue;
+                }
+                match ambiguity.last_mut() {
+                    Some(run)
+                        if run.ncbi4na == code && (run.offset + run.length) as usize == index =>
+                    {
+                        run.length += 1
+                    }
+                    _ => ambiguity.push(AmbiguityRun {
+                        offset: index as u32,
+                        length: 1,
+                        ncbi4na: code,
+                    }),
+                }
+            }
+            done = to;
+        }
+        outside(&mut ambiguity, done, self.length);
+        Self {
+            packed: self.packed.clone(),
+            length: self.length,
+            ambiguity: ambiguity.into_boxed_slice(),
+            lowercase: self.lowercase.clone(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// The store as NCBI's formatters read the sequence through its data loader
+    /// (`seqdb::loader_slices` of its length and of `raw_runs`, its runs in stored order as
+    /// `decode_ambiguity_runs` gives them): `x_slices` of the loader's slices, the letters of the
+    /// reports. `None` where the loader's letters are the store's (a sequence of at most one
+    /// slice, or runs whose offsets do not decrease): the reports read the store.
+    pub fn loader(&self, raw_runs: &[AmbiguityRun]) -> Option<Self> {
+        crate::seqdb::loader_slices(self.length, raw_runs)
+            .map(|slices| self.x_slices(raw_runs, &slices))
+    }
+
     /// The packed bases and the ambiguity runs, borrowed (`PackedRef`): the readers of letters
     /// and bases below are the view's.
     #[inline]

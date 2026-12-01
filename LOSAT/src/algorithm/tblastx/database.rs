@@ -453,22 +453,38 @@ pub(crate) type ReportedStores = BTreeMap<u32, ReportedStore>;
 /// (`report::engine_counts`, `report::stored_engine_identities`).
 #[derive(Clone)]
 pub(crate) struct ReportedStore {
-    /// The stored letters (`XDbStream::read_shared`): the rows of the reports.
+    /// The stored letters as NCBI's data loader gives them (`XDbStream::read_shown`): the rows of
+    /// the reports.
     pub(crate) shown: Arc<PackedNucleotide>,
     /// The letters of the re-evaluation (`XDbStream::read_stage`: with `-db_hard_mask`, `B` over
-    /// the masked bases; otherwise the same store as `shown`): the engine's identities and
-    /// positives.
+    /// the masked bases; otherwise the stream's store, which `shown` is too where NCBI's data
+    /// loader gives the same letters): the engine's identities and positives.
     pub(crate) engine: Arc<PackedNucleotide>,
 }
 
 impl ReportedStore {
     /// The letters of sequence `ordinal` of `stream` (a fetch of its ambiguity data, which the
-    /// re-evaluation of its HSPs read before: `XDbStream::fetched`).
-    fn read(stream: &XDbStream<'_>, ordinal: usize) -> Result<Self> {
-        let shown = stream.read_shared(ordinal)?;
-        // Without a hard mask this is `shown` again (the stream shares a store while it is held).
+    /// re-evaluation of its HSPs read before: `XDbStream::fetched`), or, for a holder of another
+    /// subject's record, of the subject's parts that the reports read of it (`holder`,
+    /// `shared::LoadedParts`: NCBI's data loader reads its slices up to the one that holds the
+    /// last base read, `XDbStream::fetched_to`).
+    fn read(
+        stream: &XDbStream<'_>,
+        ordinal: usize,
+        holder: Option<shared::LoadedParts>,
+    ) -> Result<Self> {
+        let shown = stream.read_shown(ordinal)?;
+        // Without a hard mask this is the store of `read_shown` again (the stream shares a store
+        // while it is held).
         let engine = stream.read_stage(ordinal)?;
-        stream.fetched(ordinal, stream.traceback_fetch())?;
+        match holder.map(|parts| parts.to(shown.len())) {
+            None => stream.fetched(ordinal, stream.traceback_fetch())?,
+            Some(0) => {}
+            Some(to) => {
+                let end = crate::seqdb::loader_end(shown.len(), to);
+                stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
+            }
+        }
         Ok(Self { shown, engine })
     }
 
@@ -502,7 +518,7 @@ pub(crate) fn read_reported(
             continue;
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = stores.entry(ordinal) {
-            entry.insert(ReportedStore::read(stream, ordinal as usize)?);
+            entry.insert(ReportedStore::read(stream, ordinal as usize, None)?);
         }
     }
     Ok(())
@@ -1180,6 +1196,34 @@ pub(crate) fn parsed_shown(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+/// The parts of each subject, by rank (`ordered` names the subjects by rank, of `subjects`), that
+/// the reports read of a holder through NCBI's data loader (`shared::LoadedParts`): each HSP's
+/// subject range where its query's batch prefetches it (`BatchPrefetch::prefetches`), flipped for
+/// a query frame on the minus strand with a subject frame on the plus strand, and, where a report
+/// reads the aligned strings (`strings`), the range with, on a subject frame on the minus strand,
+/// its mirrored bases.
+fn x_ranked_parts(
+    ordered: &[TblastxHsp],
+    prefetch: &shared::BatchPrefetch,
+    strings: bool,
+    subjects: usize,
+) -> Vec<shared::LoadedParts> {
+    let mut ranked = vec![shared::LoadedParts::default(); subjects];
+    for hsp in ordered {
+        let hit = &hsp.hit;
+        let subject_minus = hsp.subject_frame < 0;
+        ranked[hit.s_idx as usize].add(
+            (hit.s_start.min(hit.s_end) - 1, hit.s_start.max(hit.s_end)),
+            prefetch
+                .prefetches(hit.q_idx as usize)
+                .then_some(hit.query_frame < 0 && !subject_minus),
+            strings.then_some(subject_minus),
+        );
+    }
+    ranked
+}
+
 /// The length and, where a report reads letters (`stores`), the store of database sequence
 /// `ordinal`, whose letters and length the reports of a subject read (`reported_subjects`: the
 /// subject's own, or the holder whose record NCBI writes for it): the call's reads
@@ -1187,7 +1231,8 @@ pub(crate) fn parsed_shown(
 /// report reads letters and given `stream`, a read of it now, as those read it: a holder that only a
 /// query batch before reported, where each batch's reports are a call of their own whose reads the
 /// loop drops after it (`report_stream`; NCBI reads the holder by its ordinal id in any batch, as
-/// `shared::ShownHolders::shown` does for the other programs).
+/// `shared::ShownHolders::shown` does for the other programs), whose parts that the reports read
+/// are `holder` (`ReportedStore::read`).
 fn written_letters(
     database: &TblastxDatabase,
     (stores, read_lengths, stream): (
@@ -1196,6 +1241,7 @@ fn written_letters(
         Option<&XDbStream<'_>>,
     ),
     ordinal: u32,
+    holder: Option<shared::LoadedParts>,
 ) -> Result<(u32, Option<ReportedStore>)> {
     let unread = || {
         format!(
@@ -1209,7 +1255,9 @@ fn written_letters(
         Some(stores) => {
             let store = match stores.get(&ordinal) {
                 Some(store) => store.clone(),
-                None => ReportedStore::read(stream.with_context(unread)?, ordinal as usize)?,
+                None => {
+                    ReportedStore::read(stream.with_context(unread)?, ordinal as usize, holder)?
+                }
             };
             Ok((fits(store.shown.len()), Some(store)))
         }
@@ -1353,6 +1401,10 @@ pub(crate) fn reported_subjects(
         database.program,
         lookups,
     );
+    // Whether a report reads the aligned strings (`shared::LoadedParts`), and the parts of the
+    // subjects, by rank, that the reports read of their holders.
+    let strings = writers.reads_aligned_rows();
+    let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1428,12 +1480,27 @@ pub(crate) fn reported_subjects(
                 written.record.first_title().to_vec()
             }
         };
+        // The reports read the subject's parts of a holder (another sequence;
+        // `shared::LoadedParts`), whose reads are gathered by rank at the first holder; NCBI's
+        // re-evaluation reads the subject itself whole.
+        let holder = if read_ordinal == ordinal {
+            None
+        } else {
+            let ranked = ranked_parts
+                .get_or_insert_with(|| x_ranked_parts(ordered, &prefetch, strings, ordinals.len()));
+            let parts = ranked[rank];
+            shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
+                shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), database.program)
+            })?;
+            Some(parts)
+        };
         // A holder that the call's batches do not report is read from the stream.
         let holder_stream = stream.filter(|_| read_ordinal != ordinal);
         let (length, store) = written_letters(
             database,
             (stores, read_lengths, holder_stream),
             read_ordinal,
+            holder,
         )?;
         lengths.push(length);
         // The rows read a holder's letters at the subject's places (`ReportedStore::placed`),

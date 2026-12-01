@@ -7259,39 +7259,156 @@ impl From<bool> for ReportRead {
     }
 }
 
-/// What the prefetches of the walk's batches gave for one subject ([`HitLoads::prefetched`]):
-/// each batch's number (`ReportRead::batch`) with its answer, in the walk's order. The usual
-/// subject, in one batch's prefetch, allocates nothing (RG-D pf-batch D1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PrefetchAnswers {
-    One((Option<usize>, HitLoad)),
-    Several(Vec<(Option<usize>, HitLoad)>),
+/// What the prefetch of one query batch gave for a subject ([`HitLoads::prefetched`]): the batch's
+/// number (`ReportRead::batch`) with its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrefetchAnswer {
+    /// The batch's number, `PrefetchAnswer::UNNUMBERED` for `None`: a query's index in the run
+    /// (`common::database::BatchPrefetch::report_read`), which LOSAT holds as a `u32`
+    /// (`common::Hit::q_idx`).
+    batch: u32,
+    load: HitLoad,
 }
 
-impl PrefetchAnswers {
-    /// The answers, in the walk's order.
-    fn answers(&self) -> &[(Option<usize>, HitLoad)] {
-        match self {
-            PrefetchAnswers::One(answer) => std::slice::from_ref(answer),
-            PrefetchAnswers::Several(answers) => answers,
+// The record keeps the answer of a subject in one batch's prefetch set with its key in 24 bytes,
+// as a `HitLoad` by a 64-bit key, its slot before it kept each batch's answer (`ShownInstead`'s
+// note on the answers of a batch's prefetch; review of RG-D pf-batch, M1: 40 bytes with the
+// batch's number as an `Option<usize>`).
+const _: () = assert!(std::mem::size_of::<PrefetchAnswer>() == 20);
+const _: () =
+    assert!(std::mem::size_of::<(u32, PrefetchAnswer)>() <= std::mem::size_of::<(u64, HitLoad)>());
+
+impl PrefetchAnswer {
+    /// The number of a batch that LOSAT does not number (`ReportRead::from`).
+    const UNNUMBERED: u32 = u32::MAX;
+
+    /// The answer `load` of the prefetch of the batch `batch`.
+    fn new(batch: Option<usize>, load: HitLoad) -> Self {
+        PrefetchAnswer {
+            batch: Self::number(batch).expect("a query batch's number is a query's index"),
+            load,
         }
     }
 
-    /// Notes the answer of the prefetch of the batch `batch`: it replaces that batch's earlier
-    /// answer (without numbered batches, `ReportRead::from`, the last answer is kept), else it is
-    /// added after the others.
-    fn note(&mut self, batch: Option<usize>, answer: HitLoad) {
-        match self {
-            PrefetchAnswers::One(one) if one.0 == batch => one.1 = answer,
-            PrefetchAnswers::One(one) => {
-                *self = PrefetchAnswers::Several(vec![*one, (batch, answer)])
+    /// The record's number of the batch `batch`: `None` for a number that no query has.
+    fn number(batch: Option<usize>) -> Option<u32> {
+        match batch {
+            None => Some(Self::UNNUMBERED),
+            Some(batch) => u32::try_from(batch)
+                .ok()
+                .filter(|&batch| batch != Self::UNNUMBERED),
+        }
+    }
+
+    /// The batch's number (`ReportRead::batch`).
+    pub fn batch(self) -> Option<usize> {
+        (self.batch != Self::UNNUMBERED).then_some(self.batch as usize)
+    }
+
+    /// What the batch's prefetch gave for the subject.
+    pub fn load(self) -> HitLoad {
+        self.load
+    }
+}
+
+/// What the prefetches of the walk's query batches gave for each subject of their prefetch sets
+/// ([`HitLoads::prefetched`]), by the subject's key: the one record of the prefetch answers, whose
+/// one writer is `HitLoads::note_prefetched` (RG-D pf-batch D1). A subject in one batch's prefetch
+/// set, the usual one, has its answer in `one`, in a slot of 24 bytes (the keys, ordinal ids or
+/// their ranks among a call's subjects, are `u32`s); a subject in the prefetch sets of K batches
+/// has its K answers in `several` instead, in a vector by batch number (the walk notes its
+/// batches in that order; a note of an earlier batch is put in its place too), read by batch in
+/// O(log K) (review of RG-D pf-batch, M1 and M2: K answers of 20 bytes).
+///
+/// Its size: one answer for each parsed subject of each batch's prefetch set (the subjects of its
+/// reports, its further ones, `CallReads::prefetched`, and those of the stopping batch,
+/// `CallReads::stop`), summed over the call's batches. No answer is dropped after its batch is
+/// reported: the checks of the reported subjects read every batch's answer of a subject
+/// ([`HitLoads::prefetched_batches`]; BLASTP's before the reports of its batches, BLASTN's,
+/// TBLASTN's and TBLASTX's after the walk of the call's reports), the walk notes every batch's
+/// answers before any is read (so dropping a reported batch's would not lower the peak), and the
+/// record goes with the call's `HitLoads` (BLASTX: one for each batch).
+#[derive(Debug, Default)]
+struct PrefetchRecord {
+    one: rustc_hash::FxHashMap<u32, PrefetchAnswer>,
+    several: rustc_hash::FxHashMap<u32, Vec<PrefetchAnswer>>,
+}
+
+impl PrefetchRecord {
+    /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
+    /// (`HitLoads::renamed`).
+    fn key(key: usize) -> u32 {
+        u32::try_from(key).expect("a subject's key is an ordinal id or its rank")
+    }
+
+    /// Notes the answer `load` of the prefetch of the batch `batch` for the subject `key`: it
+    /// replaces that batch's earlier answer (without numbered batches, `ReportRead::from`, the
+    /// last answer is kept), else it is added by its batch's number.
+    fn note(&mut self, batch: Option<usize>, key: usize, load: HitLoad) {
+        let (key, answer) = (Self::key(key), PrefetchAnswer::new(batch, load));
+        // In the answers by batch number, in place of the answer of its batch there.
+        let put = |answers: &mut Vec<PrefetchAnswer>| match answers
+            .binary_search_by_key(&answer.batch, |earlier| earlier.batch)
+        {
+            Ok(at) => answers[at] = answer,
+            Err(at) => answers.insert(at, answer),
+        };
+        if let Some(answers) = self.several.get_mut(&key) {
+            put(answers);
+            return;
+        }
+        match self.one.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(answer);
             }
-            PrefetchAnswers::Several(answers) => {
-                match answers.iter_mut().find(|(answered, _)| *answered == batch) {
-                    Some(earlier) => earlier.1 = answer,
-                    None => answers.push((batch, answer)),
-                }
+            std::collections::hash_map::Entry::Occupied(mut slot)
+                if slot.get().batch == answer.batch =>
+            {
+                slot.insert(answer);
             }
+            std::collections::hash_map::Entry::Occupied(slot) => {
+                let mut answers = vec![slot.remove()];
+                put(&mut answers);
+                self.several.insert(key, answers);
+            }
+        }
+    }
+
+    /// The answers for the subject `key`, by batch number.
+    fn of_key(&self, key: usize) -> &[PrefetchAnswer] {
+        let Ok(key) = u32::try_from(key) else {
+            return &[];
+        };
+        match self.one.get(&key) {
+            Some(answer) => std::slice::from_ref(answer),
+            None => self.several.get(&key).map_or(&[], Vec::as_slice),
+        }
+    }
+
+    /// The answer of the prefetch of the batch `batch` for the subject `key`.
+    fn get(&self, batch: Option<usize>, key: usize) -> Option<HitLoad> {
+        let batch = PrefetchAnswer::number(batch)?;
+        let answers = self.of_key(key);
+        let at = answers
+            .binary_search_by_key(&batch, |answer| answer.batch)
+            .ok()?;
+        Some(answers[at].load)
+    }
+
+    /// This record with each subject's key renamed by `key` (`HitLoads::renamed`).
+    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
+        let rename = |old: u32| key(old as usize).map(Self::key);
+        PrefetchRecord {
+            one: self
+                .one
+                .into_iter()
+                .filter_map(|(old, answer)| Some((rename(old)?, answer)))
+                .collect(),
+            several: self
+                .several
+                .into_iter()
+                .filter_map(|(old, answers)| Some((rename(old)?, answers)))
+                .collect(),
         }
     }
 }
@@ -7323,12 +7440,12 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// What each batch's prefetch gave for each subject of its prefetch set, by key, with the
-    /// batch's number (`ReportRead::batch`), in the walk's order ([`HitLoads::prefetched`],
+    /// batch's number (`ReportRead::batch`; [`HitLoads::prefetched`],
     /// [`HitLoads::prefetched_batches`]; the one record of the prefetch answers, RG-D pf-batch D1).
     /// Looked up for every reported subject of a batch (its checks and writes), by a hasher of the
     /// integer key rather than SipHash (~150 instructions a lookup); nothing reads it in its
     /// iteration order.
-    prefetched: rustc_hash::FxHashMap<usize, PrefetchAnswers>,
+    prefetched: PrefetchRecord,
     /// The subjects with a written holder that a report of a batch without the prefetch reads
     /// ([`HitLoads::read_alone`]).
     read_alone: std::collections::HashSet<usize>,
@@ -8304,11 +8421,7 @@ impl HitLoads {
             refused: self.refused,
             mixed: self.mixed.into_iter().filter_map(&key).collect(),
             reached: self.reached,
-            prefetched: self
-                .prefetched
-                .into_iter()
-                .filter_map(|(old, load)| Some((key(old)?, load)))
-                .collect(),
+            prefetched: self.prefetched.renamed(&key),
             read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
             loader_holds: self.loader_holds.into_iter().filter_map(&key).collect(),
             after_shown: self
@@ -8387,34 +8500,22 @@ impl HitLoads {
     /// `common::database::batch_prefetch`); a subject in the prefetches of several batches has
     /// one answer for each (RG-D pf-batch D2).
     pub fn prefetched(&self, batch: Option<usize>, key: usize) -> Option<HitLoad> {
-        self.prefetched_batches(key)
-            .iter()
-            .find(|&&(answered, _)| answered == batch)
-            .map(|&(_, answer)| answer)
+        self.prefetched.get(batch, key)
     }
 
     /// Each answer of a batch's prefetch for the subject `key` ([`HitLoads::prefetched`]), with
-    /// the batch's number (`ReportRead::batch`), in the walk's order. The checks after the
-    /// prefetches check each batch's another sequence with the lookups before that batch's
-    /// prefetch (`common::database::PrefetchLookups::each_shown`).
-    pub fn prefetched_batches(&self, key: usize) -> &[(Option<usize>, HitLoad)] {
-        self.prefetched
-            .get(&key)
-            .map_or(&[], PrefetchAnswers::answers)
+    /// the batch's number (`ReportRead::batch`), by that number: the walk's order. The checks
+    /// after the prefetches check each batch's another sequence with the lookups before that
+    /// batch's prefetch (`common::database::PrefetchLookups::each_shown`).
+    pub fn prefetched_batches(&self, key: usize) -> &[PrefetchAnswer] {
+        self.prefetched.of_key(key)
     }
 
     /// Notes what the prefetch of the query batch `batch` (`ReportRead::batch`) gave for the
     /// subject `key` ([`HitLoads::prefetched`]), the one writer of the record: an answer of the
-    /// same batch replaces its earlier one, of another batch is added after the others.
+    /// same batch replaces its earlier one, of another batch is added by its batch's number.
     fn note_prefetched(&mut self, batch: Option<usize>, key: usize, answer: HitLoad) {
-        match self.prefetched.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut answers) => {
-                answers.get_mut().note(batch, answer)
-            }
-            std::collections::hash_map::Entry::Vacant(answers) => {
-                answers.insert(PrefetchAnswers::One((batch, answer)));
-            }
-        }
+        self.prefetched.note(batch, key, answer)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969

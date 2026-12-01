@@ -4852,7 +4852,7 @@ fn the_walk_names_the_batch_whose_prefetch_gave_another_sequence() {
         loads
             .prefetched_batches(0)
             .iter()
-            .map(|&(batch, _)| batch)
+            .map(|answer| answer.batch())
             .collect()
     };
     assert_eq!(batches(&one), [Some(2)]);
@@ -4913,7 +4913,7 @@ fn prefetched_answer_per_batch() {
     let answers: Vec<(Option<usize>, Option<DbSequence>)> = loads
         .prefetched_batches(a)
         .iter()
-        .map(|&(batch, answer)| (batch, holder(Some(answer))))
+        .map(|answer| (answer.batch(), holder(Some(answer.load()))))
         .collect();
     assert_eq!(
         answers,
@@ -4929,21 +4929,55 @@ fn prefetched_answer_per_batch() {
 #[test]
 fn each_batch_keeps_one_prefetch_answer() {
     // RG-D pf-batch D1, the rule of `HitLoads::note_prefetched`: an answer of the same batch
-    // replaces its earlier one, one of another batch is added after the others, and without
-    // numbered batches (`ReportRead::from`) the last answer is kept. One batch's answer is held
-    // without a vector.
-    let mut answers = PrefetchAnswers::One((Some(3), HitLoad::Loaded));
-    answers.note(Some(3), HitLoad::Throws);
-    assert_eq!(answers, PrefetchAnswers::One((Some(3), HitLoad::Throws)));
-    answers.note(Some(5), HitLoad::Unread);
-    answers.note(Some(3), HitLoad::Loaded);
+    // replaces its earlier one, one of another batch is added by its batch's number, and without
+    // numbered batches (`ReportRead::from`) the last answer is kept. A subject in one batch's
+    // prefetch set is held without a vector (review of RG-D pf-batch, M1).
+    let answers = |record: &PrefetchRecord, key: usize| -> Vec<(Option<usize>, HitLoad)> {
+        record
+            .of_key(key)
+            .iter()
+            .map(|answer| (answer.batch(), answer.load()))
+            .collect()
+    };
+    let mut record = PrefetchRecord::default();
+    record.note(Some(3), 7, HitLoad::Loaded);
+    record.note(Some(3), 7, HitLoad::Throws);
+    record.note(Some(4), 8, HitLoad::Unread);
+    assert_eq!(answers(&record, 7), [(Some(3), HitLoad::Throws)]);
+    assert_eq!(record.get(Some(3), 7), Some(HitLoad::Throws));
+    assert_eq!(record.get(Some(4), 7), None);
+    assert_eq!(record.get(None, 7), None);
+    assert!(record.several.is_empty());
+    // The prefetches of three batches, two noted again after a later one (the walk notes its
+    // batches in their order; the rule holds in any order): the answers by batch number, each
+    // read by its batch; the other subject keeps its one answer.
+    record.note(Some(9), 7, HitLoad::Unread);
+    record.note(Some(5), 7, HitLoad::Loaded);
+    record.note(Some(9), 7, HitLoad::Loaded);
+    record.note(Some(3), 7, HitLoad::Unread);
     assert_eq!(
-        answers.answers(),
-        [(Some(3), HitLoad::Loaded), (Some(5), HitLoad::Unread)]
+        answers(&record, 7),
+        [
+            (Some(3), HitLoad::Unread),
+            (Some(5), HitLoad::Loaded),
+            (Some(9), HitLoad::Loaded),
+        ]
     );
-    let mut unnumbered = PrefetchAnswers::One((None, HitLoad::Loaded));
-    unnumbered.note(None, HitLoad::Throws);
-    assert_eq!(unnumbered, PrefetchAnswers::One((None, HitLoad::Throws)));
+    assert_eq!(record.get(Some(5), 7), Some(HitLoad::Loaded));
+    assert_eq!(record.get(Some(3), 7), Some(HitLoad::Unread));
+    assert_eq!(record.get(Some(4), 7), None);
+    assert!(!record.one.contains_key(&7));
+    assert_eq!(answers(&record, 8), [(Some(4), HitLoad::Unread)]);
+    // A key that the rename drops reads as no answer; the others keep their answers.
+    let record = record.renamed(|key| (key == 7).then_some(2));
+    assert_eq!(answers(&record, 2).len(), 3);
+    assert_eq!(record.get(Some(4), 8), None);
+    let mut unnumbered = PrefetchRecord::default();
+    unnumbered.note(None, 0, HitLoad::Loaded);
+    unnumbered.note(None, 0, HitLoad::Throws);
+    assert_eq!(answers(&unnumbered, 0), [(None, HitLoad::Throws)]);
+    assert_eq!(unnumbered.get(None, 0), Some(HitLoad::Throws));
+    assert_eq!(unnumbered.get(Some(0), 0), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360

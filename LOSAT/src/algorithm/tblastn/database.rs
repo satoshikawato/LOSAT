@@ -1755,7 +1755,7 @@ fn scope_finds(
 /// subject (`HitLoads::prefetched_batches`).
 type PrefetchAnswerLookups<'r, 'a> = (
     shared::PrefetchLookups<'r>,
-    &'a [(Option<usize>, crate::report::db_subject::HitLoad)],
+    &'a [crate::report::db_subject::PrefetchAnswer],
 );
 
 /// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids in the reports that

@@ -2396,17 +2396,17 @@ impl<'r> PrefetchLookups<'r> {
     /// pf-batch D2: a subject in the prefetches of several batches).
     pub(crate) fn each_shown(
         self,
-        answers: &[(Option<usize>, crate::report::db_subject::HitLoad)],
+        answers: &[crate::report::db_subject::PrefetchAnswer],
         mut check: impl FnMut(Option<crate::report::db_subject::HitLoad>, Self) -> Result<()>,
     ) -> Result<()> {
         let mut shown = answers
             .iter()
-            .filter(|(_, answer)| matches!(answer, crate::report::db_subject::HitLoad::Shown(_)))
+            .filter(|answer| matches!(answer.load(), crate::report::db_subject::HitLoad::Shown(_)))
             .peekable();
         if shown.peek().is_none() {
             return check(None, self.of_batch(None));
         }
-        shown.try_for_each(|&(batch, answer)| check(Some(answer), self.of_batch(batch)))
+        shown.try_for_each(|answer| check(Some(answer.load()), self.of_batch(answer.batch())))
     }
 
     /// Whether the texts of the taxonomy database of `db` (whose texts are `texts`) that LOSAT's
@@ -4936,7 +4936,7 @@ pub(crate) fn check_reported_parsed(
     (ordinal, lookups, answers): (
         u32,
         PrefetchLookups<'_>,
-        &[(Option<usize>, crate::report::db_subject::HitLoad)],
+        &[crate::report::db_subject::PrefetchAnswer],
     ),
     seen_by_scope: bool,
     program: &str,

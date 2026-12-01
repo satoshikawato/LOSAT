@@ -2784,6 +2784,9 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
     let bn = format!("{bf_dir}/in/bn.asn");
     let batch = format!("{bf_dir}/in/batch.asn");
+    // A BLASTX archive: the structured formats (5, 13 to 16) of a translated search stay refused
+    // until PR 5c of line RG-F3, so this row keeps asserting a refusal after PRs 4c and 5b.
+    let bx = format!("{bf_dir}/in/bx.asn");
 
     for (label, words) in [
         (
@@ -2815,8 +2818,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "unsupported outfmt 5",
-            vec!["-archive", &bn, "-outfmt", "5"],
+            "structured outfmt 5 of a translated search",
+            vec!["-archive", &bx, "-outfmt", "5"],
         ),
         (
             "missing archive",

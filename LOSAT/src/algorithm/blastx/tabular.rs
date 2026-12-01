@@ -1011,6 +1011,7 @@ fn write_blastx_tax_report(
         Some(options.app_name()),
         options.is_html,
         Some(&seen),
+        &[],
     )?;
     let mut q_idx = 0;
     for batch in batches {

@@ -468,7 +468,7 @@ pub(super) fn print_object(
                 hsps: Some(before),
             }];
             report_batch(
-                &checked, &parsed, plain, protein, None, None, PROGRAM, None, html, None,
+                &checked, &parsed, plain, protein, None, None, PROGRAM, None, html, None, &[],
             )?;
         }
     }
@@ -483,6 +483,7 @@ pub(super) fn print_object(
         None,
         html,
         None,
+        &[],
     )?;
 
     // The prefetch's warning and the texts of its loads, then each query's report.

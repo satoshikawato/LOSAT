@@ -697,6 +697,7 @@ pub(super) fn write_blastp_tax_report(
         Some(tab.app.ncbi_name()),
         html,
         Some(&seen),
+        &[],
     )?;
     write_report(writer, warnings, &queries, &report)?;
     Ok(())

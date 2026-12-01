@@ -847,6 +847,7 @@ pub(crate) fn write_tax_report(
         Some(app),
         html,
         Some(&seen),
+        &[],
     )?;
     write_report(writer, warnings, queries, &report)?;
     Ok(())

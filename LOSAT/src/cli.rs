@@ -26,9 +26,12 @@ pub use reader::ArgvError;
 mod stdio_buffer;
 pub use stdio_buffer::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
 
-// The process's standard output with no buffer of Rust's, under the command line's writers.
+// The process's standard output and standard error with no buffer of Rust's, under the command
+// line's writers.
 mod standard_output;
-pub(crate) use standard_output::standard_output;
+pub(crate) use standard_output::{
+    closed_at_start, first_directory, standard_error, standard_output,
+};
 
 /// The words that ask for `install_shims`: `-install-shims` is how the top level's `-help` shows
 /// it.
@@ -1001,7 +1004,10 @@ fn posted(text: &[u8]) -> bool {
 }
 
 /// Makes the command line's run write an error's text before its error archive
-/// (`post_native_error`); called by `main_entry` only.
+/// (`post_native_error`), and marks the process as the command line's (`is_command_line_run`);
+/// called by `main_entry` only (for the programs after the options are read, and for
+/// makeprofiledb and blastdb_aliastool, whose files end at a closed pipe as the command line's
+/// process).
 pub fn post_errors_in_run() {
     POST_ERRORS_IN_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
 }

@@ -1879,14 +1879,15 @@ fn x_bucket_starts<'a>(
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
-/// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each its
-/// own allocation: the first grows as a vector up to `BLOCK` entries (a small table reserves no
-/// more than before), the others are allocated whole, `BLOCK` entries each, the last one too (the
-/// pages of its capacity that no entry reaches are never touched, so they are not resident), so
-/// that the record is never copied and no block smaller than the others can move glibc's mmap
-/// threshold when it is freed. The partition reads it from its last entry to its first
-/// (`pop_back`) and frees each block but the first once it is read, so that the record left and
-/// the hits written hold one append each (4 bytes). glibc unmaps a freed block of
+/// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
+/// its own allocation: the first is allocated for the entries its builder gives it (a whole block
+/// where glibc maps one, `x_mapped_record_entries`; elsewhere the caller's count) and grows as a
+/// vector up to `BLOCK` entries past them, the others are allocated whole, `BLOCK` entries each,
+/// the last one too (the pages of a block's capacity that no entry reaches are never touched, so
+/// they are not resident), so that a block is never copied and no block smaller than the others can
+/// move glibc's mmap threshold when it is freed. The partition reads it from its last entry to its
+/// first (`pop_back`) and frees each block but the first once it is read, so that the record left
+/// and the hits written hold one append each (4 bytes). glibc unmaps a freed block of
 /// `X_RECORD_BLOCK` entries (and its free leaves the mmap threshold as it is); other allocators
 /// return large blocks on their own; a wasm memory keeps them. A unit test takes smaller blocks.
 struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
@@ -2158,14 +2159,19 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // table, is needed only during the build. Kept between builds, three builds side by side held three
 // records through the search (ABRicate's call at 8 threads: 48 MiB instead of 40); freed from a
 // thread's arena, it stayed resident there, as the tables did. glibc maps an allocation of at least
-// its mmap threshold, but it raises the threshold to the size of each mapped block that is freed (up
-// to 32 MiB), so its capacity is above that ceiling: it is always mapped and returned when dropped,
-// and the pages beyond its length are never touched and are not resident (as
-// `tblastn/x_subject_translate.rs` `x_frame_capacity`). Other allocators return large blocks on their
-// own, and a wasm memory would keep the capacity. BLASTX's `u16` fill keeps no record; the chunks of
-// its appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
+// its mmap threshold, but it raises the threshold to the size of each mapped block that is freed
+// (up to 32 MiB), so its capacity is above that ceiling: it is always mapped and returned when
+// dropped, and the pages beyond its length are never touched and are not resident (as
+// `tblastn/x_subject_translate.rs` `x_frame_capacity`). A build not pooled starts its record there
+// too: grown from empty by doubling in glibc's heap (TBLASTN's build counts no appends; 256 KiB to
+// 8 MiB in a TBLASTN search measured at its default threshold), each copy left a hole there, and
+// whether a small allocation then kept the heap's top decided about 2 MiB of its maximum RSS. Other
+// allocators return large blocks on their own, and a wasm memory would keep the capacity (there the
+// record starts at the caller's count). BLASTX's `u16` fill keeps no record; the chunks of its
+// appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
 // capacity for the same reason.
-/// EXPERIMENT (LOSAT_X_BXCLUTPOOL): the capacity, in entries, of the record of a pooled bucket fill.
+/// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
+/// not, and of BLASTX's arena of the chunks of its appends.
 const fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
@@ -2342,14 +2348,12 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
 
     // Appends, over the segments in order, recorded as the count-and-fill builder records them;
     // not counted.
-    // With `appends` (the caller's count), the record's first block is no larger than it (the
-    // other blocks are of `BLOCK` entries whatever the count); an offset has at most one entry of
-    // `per_offset`.
-    let mut targets: XRecord<BLOCK> = if pooled {
-        XRecord::new(x_mapped_record_entries())
-    } else {
-        XRecord::new(appends.min(max_appends + 1))
-    };
+    // The record's first block is a whole block where glibc maps one (`x_mapped_record_entries`,
+    // pooled or not: it never grows or moves in the heap), and elsewhere `appends` (the caller's
+    // count) entries, no more than the build makes (the other blocks are of `BLOCK` entries
+    // whatever the count); an offset has at most one entry of `per_offset`.
+    let mut targets: XRecord<BLOCK> =
+        XRecord::new(x_mapped_record_entries().max(appends.min(max_appends + 1)));
     let mut per_offset: Vec<(i32, u32)> =
         Vec::with_capacity(if appends > 0 { query.len() } else { 0 });
     // The kept vectors taken go back to the pool at `TooLarge` (as a table's do,

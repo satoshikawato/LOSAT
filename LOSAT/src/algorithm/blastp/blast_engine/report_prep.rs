@@ -145,7 +145,18 @@ impl<'a> BatchScopes<'a> {
     /// reports, where a later batch's query that NCBI's kept scope searches as the sequence is
     /// found) every record of the run.
     pub(super) fn scope_records(self, span: &Range<usize>, to_end: bool) -> &'a [FastaRecord] {
-        let (records, batch) = match self.reports.scope_records {
+        let (records, batch) = self.batch_records(span);
+        match (self.xml, to_end) {
+            (false, _) => &records[batch],
+            (true, false) => &records[..batch.end],
+            (true, true) => records,
+        }
+    }
+
+    /// The records of the run's numbering (`scope_records`) and those that NCBI's reader added
+    /// for the batch of the searched queries `span`.
+    fn batch_records(self, span: &Range<usize>) -> (&'a [FastaRecord], Range<usize>) {
+        match self.reports.scope_records {
             Some(scope) => (scope.records, scope.start..scope.end),
             None => (
                 self.ranges.input_records,
@@ -154,11 +165,16 @@ impl<'a> BatchScopes<'a> {
                     .find(|batch| batch.searched == *span)
                     .map_or(0..0, |batch| batch.input.clone()),
             ),
-        };
-        match (self.xml, to_end) {
-            (false, _) => &records[batch],
-            (true, false) => &records[..batch.end],
-            (true, true) => records,
+        }
+    }
+
+    /// The number `N` of the last generated id `Query_N` that NCBI's scope holds at the prefetch
+    /// of the batch of the searched queries `span` (`query_batch::GeneratedQueries::new`): that of
+    /// the batch's last input record (`batch_records`), any with the PSSM's query of `-in_pssm`.
+    pub(super) fn prefetch_end(self, span: &Range<usize>) -> usize {
+        match self.in_pssm() {
+            Some(_) => usize::MAX,
+            None => self.batch_records(span).1.end,
         }
     }
 
@@ -208,7 +224,11 @@ pub(super) fn note_generated_ids(
     for batch in scopes.query_batches {
         let scope = || scopes.batch_scope(&batch.searched, true);
         let queries = crate::blastinput::query_batch::BatchQueries::Generated(
-            crate::blastinput::query_batch::GeneratedQueries::new(&scope, None),
+            crate::blastinput::query_batch::GeneratedQueries::new(
+                &scope,
+                None,
+                scopes.prefetch_end(&batch.searched),
+            ),
         );
         titles.note_generated_ids(hit_lists, batch.searched.clone(), &queries);
     }
@@ -1542,7 +1562,11 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
         };
         let scope = || prep.batch_scope(&batch.searched, true);
         let queries = crate::blastinput::query_batch::BatchQueries::Generated(
-            crate::blastinput::query_batch::GeneratedQueries::new(&scope, None),
+            crate::blastinput::query_batch::GeneratedQueries::new(
+                &scope,
+                None,
+                prep.batch_scopes().prefetch_end(&batch.searched),
+            ),
         );
         let fail = |error| {
             anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::of_batch(

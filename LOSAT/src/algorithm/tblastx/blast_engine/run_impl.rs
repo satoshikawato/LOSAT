@@ -3577,8 +3577,9 @@ fn found_writers(
 /// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
 /// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
 /// scopes (`BatchReports::query_scopes`), then `refuse_tblastx_qseq_past_seen_query_len`; else the
-/// generated ids of the batch's input records (`generated`), whose refusal is held (`Ok(Some)`)
-/// for the caller to give after the batch's prefetch (`BatchQueries::held`).
+/// generated ids of the batch's input records (`generated`, with the number of the last that the
+/// scope at the batch's prefetch holds, `GeneratedQueries::new`), whose refusal is held
+/// (`Ok(Some)`) for the caller to give after the batch's prefetch (`BatchQueries::held`).
 fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
     outputs: &[crate::api::local_blast::FormatOutput<'_>],
@@ -3590,7 +3591,7 @@ fn check_found_queries(
         &[FastaRecord],
         bool,
     ),
-    generated: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    (generated, prefetch_end): (&dyn Fn() -> crate::seqid::relation::QueryIndex, usize),
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3664,7 +3665,8 @@ fn check_found_queries(
         load_texts: database.loads_write_texts(),
         found: &found,
     };
-    let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None);
+    let queries =
+        crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, prefetch_end);
     let held = queries.held(
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             &reports.titles.borrow(),
@@ -4409,13 +4411,16 @@ fn run_batch_loop(
                     query_runs.input_records,
                     input.placements.ranged(),
                 ),
-                &|| {
-                    batch_scope(if xml_scope {
-                        0..query_runs.input_records.len()
-                    } else {
-                        input_start..input_end
-                    })
-                },
+                (
+                    &|| {
+                        batch_scope(if xml_scope {
+                            0..query_runs.input_records.len()
+                        } else {
+                            input_start..input_end
+                        })
+                    },
+                    input_end,
+                ),
                 ordered,
                 prefetch_format,
             ));

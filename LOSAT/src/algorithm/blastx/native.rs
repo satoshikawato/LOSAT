@@ -1630,6 +1630,7 @@ pub(super) fn reported_batch(
             query_scopes.map(|scopes| scopes.run()),
             prefetch_queries.scope(),
             (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
+            queries_before + queries.len(),
         );
         queries.held(reported.refuse_ids_of_queries(
             results,

@@ -9262,7 +9262,8 @@ fn run_in_pool(
                 found: &found,
             };
             // Without `-parse_deflines`, the generated ids of the batch's input records, in outfmt
-            // 5 those of the whole run (of a stream of records by their numbers, `Query_N`).
+            // 5 those of the whole run (of a stream of records by their numbers, `Query_N`), of
+            // which the scope at the batch's prefetch holds those up to the batch's last record.
             let generated = || batch_scope(usize::MAX);
             let later = (xml && !matches!(queries, x_query_stream::Queries::Records { .. }))
                 .then(|| 1..query_input.input_lengths.len() + 1);
@@ -9270,6 +9271,7 @@ fn run_in_pool(
                 query_scopes.as_ref(),
                 &generated,
                 later,
+                input_end,
             );
             let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 &titles,

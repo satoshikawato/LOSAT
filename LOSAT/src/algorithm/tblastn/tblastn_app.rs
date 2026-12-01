@@ -1786,8 +1786,13 @@ impl FoundCheck<'_, '_> {
                 xml.then_some(usize::MAX),
             )
         };
-        let batch_queries =
-            crate::blastinput::query_batch::BatchQueries::of(self.scopes, &generated, None);
+        let batch_queries = crate::blastinput::query_batch::BatchQueries::of(
+            self.scopes,
+            &generated,
+            None,
+            // The PSSM's query has no number of the run.
+            self.pssm.map_or(batch_input.end, |_| usize::MAX),
+        );
         let checked = crate::algorithm::common::database::refuse_reported_ids_of_queries(
             self.titles,
             batch_results

@@ -9944,8 +9944,10 @@ impl<'a> PrefetchQueries<'a> {
     }
 
     /// Whether the batch's scope finds the subject `ordinal` as a query
-    /// (`FoundFrom::finds_in` of the batch's searched queries): its prefetch neither looks it up
-    /// nor loads it. False on an ordinary run (no found subject: one test).
+    /// (`FoundFrom::finds_in` of the batch's searched queries; of a generated id, a query that the
+    /// scope holds at the prefetch, not a later batch's of outfmt 5:
+    /// `report::query_bioseq::note_generated_find`): its prefetch neither looks it up nor loads
+    /// it. False on an ordinary run (no found subject: one test).
     pub(crate) fn finds(&self, ordinal: u32) -> bool {
         let (found, start, end) = self.found;
         found.any() && found.finds_in(start..end, ordinal)

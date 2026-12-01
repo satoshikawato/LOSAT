@@ -805,13 +805,13 @@ fn a_generated_number_is_a_local_query_id_in_any_case() {
 fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_1", "Query_2"]);
-    let batch = GeneratedQueries::new(&make, None);
+    let batch = GeneratedQueries::new(&make, None, 2);
     assert!(batch.finds(&subject("lcl|Query_2")));
     assert!(batch.finds(&subject("lcl|query_1")));
     assert!(!batch.finds(&subject("lcl|Query_3")));
     assert!(!batch.finds(&subject("gi|5|ref|NP_1.1|")));
     // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
-    let kept = GeneratedQueries::new(&make, Some(3..5));
+    let kept = GeneratedQueries::new(&make, Some(3..5), 2);
     assert!(kept.finds(&subject("lcl|Query_4")));
     assert!(!kept.finds(&subject("lcl|Query_5")));
     // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
@@ -823,6 +823,74 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     assert!(!kept.spells(&subject("lcl|query_4")));
 }
 
+/// A later batch's query that a scope of outfmt 5 finds by its generated id (`Query_N` past the
+/// batch's last input record, `GeneratedQueries::held_at_prefetch`) is found (its refusal) but not
+/// noted: NCBI's scope at the batch's prefetch does not hold it yet, and the prefetch looks the
+/// sequence up (probe `x72a2/p1` of line RG item X7-2a-2: NCBI stops there, `db.ldo.bn.later.5`).
+/// The batch's own queries and those of the batches before are noted, every find of a PSSM's
+/// query too (no number of the run).
+#[test]
+fn a_later_batchs_query_is_found_but_not_noted_for_the_prefetch() {
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    // The run's records (outfmt 5, every record read before the search): the batch is the second
+    // record, `Query_2`.
+    let whole = || index_of_generated_ids(["Query_1", "Query_2", "Query_3"]);
+    let batch = GeneratedQueries::new(&whole, None, 2);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_3"),
+        (1, 7),
+        &batch
+    ));
+    assert!(!batch.held_at_prefetch(&subject("lcl|query_3")));
+    assert!(seen.is_empty());
+    for (ordinal, id) in [(5, "lcl|Query_1"), (6, "lcl|QUERY_2")] {
+        assert!(batch.held_at_prefetch(&subject(id)));
+        assert!(note_generated_find(
+            &mut seen,
+            &subject(id),
+            (1, ordinal),
+            &batch
+        ));
+    }
+    assert!(seen.finds_in(1..2, 5) && seen.finds_in(1..2, 6) && !seen.finds_in(1..2, 7));
+    // A stream of records (the batch's record and the numbers of the others, `later`).
+    let own = || index_of_generated_ids(["Query_2"]);
+    let stream = GeneratedQueries::new(&own, Some(1..4), 2);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (1, 5),
+        &stream
+    ));
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_3"),
+        (1, 7),
+        &stream
+    ));
+    assert!(seen.finds_in(1..2, 5) && !seen.finds_in(1..2, 7));
+    // A PSSM's query: its local id has no number, a `Query_N` one is the PSSM's own.
+    let pssm = || index_of_generated_ids(["myprot", "Query_9"]);
+    let kept = GeneratedQueries::new(&pssm, None, usize::MAX);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|myprot"),
+        (0, 1),
+        &kept
+    ));
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_9"),
+        (0, 2),
+        &kept
+    ));
+    assert!(seen.finds_in(0..1, 1) && seen.finds_in(0..1, 2));
+}
+
 /// A sequence that a batch's scope finds by a generated id (`note_generated_find`): the scope
 /// answers its id with the query in that batch (`hides_ordinal` with the other kind's notes, one
 /// predicate), no Bioseq is kept for it (`of`), and the holders see it (`finds`,
@@ -832,7 +900,7 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
 fn a_generated_id_find_is_noted_for_the_holders() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_2"]);
-    let batch = GeneratedQueries::new(&make, None);
+    let batch = GeneratedQueries::new(&make, None, 2);
     let mut seen = FoundShown::default();
     assert!(seen.is_empty());
     assert!(!note_generated_find(

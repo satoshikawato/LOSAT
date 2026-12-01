@@ -1161,10 +1161,14 @@ pub(crate) fn check(
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
 /// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::finds`), noted in
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
-/// does ([`FoundShown::note_generated`]: the scope answers the id with that query, never with
-/// another sequence's Bioseq, `common::database::ShownHolders::shown`): the first step of `check`,
-/// which BLASTP also takes before it decides the holders of its reported subjects
-/// (`blast_engine::report_prep::note_generated_ids`).
+/// does and NCBI's scope at the batch's prefetch holds that query
+/// (`GeneratedQueries::held_at_prefetch`: not a later batch's of outfmt 5, which the prefetch
+/// looks up and loads, `common::database::PrefetchQueries::finds`) ([`FoundShown::note_generated`]:
+/// the scope answers the id with that query, never with another sequence's Bioseq,
+/// `common::database::ShownHolders::shown`): the first step of `check`, which BLASTP also takes
+/// before it decides the holders of its reported subjects
+/// (`blast_engine::report_prep::note_generated_ids`). Every find counts for the refusal (outfmt 5
+/// refuses each: `XML_EFFECT`).
 pub(crate) fn note_generated_find(
     seen: &mut FoundShown,
     subject: &ParsedSubject,
@@ -1172,7 +1176,7 @@ pub(crate) fn note_generated_find(
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
     let found = generated.finds(subject);
-    if found {
+    if found && generated.held_at_prefetch(subject) {
         seen.note_generated(query, ordinal);
     }
     found

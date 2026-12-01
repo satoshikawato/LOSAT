@@ -1019,6 +1019,53 @@ fn psiblast_loop_keeps_the_last_matchs_status() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3790
+// The batch's end (`PssmSwStep::batch_done`): a failed status is the batch's error
+// (`on_batch_failed`; NCBI's traceback fails before its clean-up reads a list), even where a heap
+// still holds a list without HSPs; with status 0 that list is the refusal (`on_list_without_hsps`,
+// the clean-up's crash).
+#[test]
+fn a_failed_status_comes_before_the_list_without_hsps() {
+    let on_query_done = |_: Option<usize>, _: &[BlastCompoHeap], _: &mut SwBatchStatus| {};
+    let on_batch_failed = |_: &[BlastCompoHeap]| anyhow::anyhow!("failed");
+    let on_endless = |_: &[BlastCompoHeap], position: usize, oid: u32| {
+        anyhow::anyhow!("endless at {position} of {oid}")
+    };
+    let on_list_without_hsps = |_: &[BlastCompoHeap]| anyhow::anyhow!("list without HSPs");
+    let options = PssmSwOptions {
+        on_query_done: &on_query_done,
+        on_batch_failed: &on_batch_failed,
+        on_endless: &on_endless,
+        on_list_without_hsps: &on_list_without_hsps,
+    };
+    let mut heap = BlastCompoHeap::new(500, 0.002);
+    heap.insert(
+        BlastpHspList {
+            oid: 1,
+            query_index: 0,
+            hsps: Vec::new(),
+            best_evalue: f64::MAX,
+        },
+        f64::MAX,
+        0,
+        1,
+    );
+    let heaps = [heap];
+    assert!(heaps[0].holds_list_without_hsps());
+    let batch_done = |failed: bool| {
+        let mut step = PssmSwStep::new(&options);
+        if failed {
+            let redone = step.status.redone::<()>(Err(SwRedoFailed.into()), || {
+                unreachable!("a failed redo is not endless")
+            });
+            assert!(matches!(redone, Ok(None)));
+        }
+        step.batch_done(&heaps).map_err(|error| error.to_string())
+    };
+    assert_eq!(batch_done(true), Err("failed".to_string()));
+    assert_eq!(batch_done(false), Err("list without HSPs".to_string()));
+}
+
 // A match whose Smith-Waterman redo keeps no alignment (here a full heap that wants none: the
 // first alignment fails `BlastCompo_HeapWouldInsert`) hands NCBI's empty list to the heap where
 // its best e-value DBL_MAX passes `-evalue` (DBL_MAX or an infinite one), with the best score 0;

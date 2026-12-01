@@ -11375,6 +11375,13 @@ fn stop_lookup_unsure(
     queries: &PrefetchQueries<'_>,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
+    // Reached by a find that `PrefetchQueries::hides` leaves in the prefetch: in BLASTX and
+    // TBLASTN, which note no find for it (no `PrefetchQueries::finding`; rows `db.ldo.bx.query.6`,
+    // `db.ldo.tn.query.6`), and in the programs that note them only by a find that
+    // `report::query_bioseq::check` never sees (psiblast's traceback hit list beyond
+    // `-max_target_seqs`, `ListedTitles::prefetched_ranks`): `check` notes every other find, which
+    // `hides` leaves out, or refuses it before the prefetch (`refuse_id_of_a_query`; a later
+    // batch's generated id of outfmt 5 is not in this scope, `GeneratedQueries::held_at_prefetch`).
     if (queries.scope)().found(parsed.reported_keys()).is_some() {
         return Ok(Some(StopUnsure {
             why: "NCBI's scope holds a query (of the batch, or in outfmt 5 of a batch before) with an id that it takes for this one, or that this one matches weakly, at the batch's prefetch, where it finds that query before it asks the database".to_owned(),

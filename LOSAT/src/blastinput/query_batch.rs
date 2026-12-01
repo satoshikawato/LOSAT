@@ -701,9 +701,9 @@ impl<'a> BatchQueries<'a> {
     /// error or refusal comes first, as NCBI's prefetch (`LoadSequencesToScope`) runs before the
     /// formatter that takes the query for the sequence: a lookup that fails on a file there stops
     /// the run with NCBI's error (`db.ldo.*.q1two.6`), and LOSAT's refusal of a stop that NCBI may
-    /// not make keeps its place (`db.ldo.*.query.6`). A `-parse_deflines` refusal comes at once,
-    /// in its place before the prefetch (line RG-KB item 12), whose notes (`FoundShown`) the
-    /// batch's later checks read.
+    /// not make keeps its place (`db.ldo.bx.query.6`, `db.ldo.tn.query.6`). A `-parse_deflines`
+    /// refusal comes at once, in its place before the prefetch (line RG-KB item 12), whose notes
+    /// (`FoundShown`) the batch's later checks read.
     pub(crate) fn held(
         &self,
         checked: anyhow::Result<()>,

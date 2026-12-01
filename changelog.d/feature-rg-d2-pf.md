@@ -21,12 +21,20 @@
 - `blast_formatter` on an archive, and `blastn -outfmt 17`, read a nucleotide database sequence
   whose ambiguity data hold fewer entries than their count as NCBI reads it where the loader's
   slices end before the last stored entry; both were refused.
-- `blastn` and `tblastn` with `-db` and `-parse_seqids`: a sequence that another sequence holds
-  under the same Seq-id (a holder) is checked by one rule in both programs. NCBI's data loader
-  reads the holder in slices up to the last aligned base of the subject; LOSAT refuses where those
-  slices read past the holder's ambiguity data (also for a table that only fetches ahead, such as
-  `blastn -outfmt 6`) and prints elsewhere. A `tblastn` holder is no longer refused whole.
-- `tblastn` with `-db` and `-parse_seqids`: a holder whose whole letters NCBI's loader cannot read
-  no longer stops a table with identities with an ambiguity-data refusal where NCBI's reads stop
-  before those data. It gets the holder-identities refusal that an undamaged database gets, and a
-  pairwise report counts its identities on the holder's own letters.
+- `blastn`, `tblastn` and `tblastx` with `-db` and `-parse_seqids`: a sequence that another
+  sequence holds under the same Seq-id (a holder) is checked by one rule in the three programs.
+  NCBI's data loader reads the holder in slices up to the last aligned base of the subject; LOSAT
+  refuses where those slices read past the holder's ambiguity data (also for a table that only
+  fetches ahead, such as `blastn -outfmt 6`) and prints elsewhere. A `tblastn` or `tblastx` holder
+  is no longer refused whole.
+- `blastn`, `tblastn` and `tblastx` with `-db`: on a nucleotide sequence whose ambiguity data hold
+  fewer entries than their count, an alignment on the minus strand is refused where NCBI's loader
+  reads past the stored entries in the slices at the same distance from the end of the sequence,
+  which NCBI's fetch ahead reads in place of the aligned ones and a report that reads the aligned
+  letters reads as well; LOSAT printed those results. A `tblastn` table whose fields count
+  identities (the default fields) reads the aligned letters, as NCBI's does.
+- `tblastn` with `-db` and `-parse_seqids`: a holder whose letters NCBI's loader cannot read to the
+  end is compared with the subject on the letters that the loader reads before its read past the
+  data. One with the same letters there is printed as NCBI prints it; one with other letters gets
+  the holder-identities refusal that an undamaged database gets, and a pairwise report counts its
+  identities on the holder's own letters.

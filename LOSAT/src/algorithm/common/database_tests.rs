@@ -1514,3 +1514,28 @@ fn translated_partial_spans_are_ncbis() {
     assert_eq!(translated_partial_span(10, 20, -1, 100), (34, 76));
     assert_eq!(translated_partial_span(0, 31, -3, 100), (1, 100));
 }
+
+#[test]
+fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
+    // A plus range [4465, 4705) of 70,000 bases: read as it is, flipped by a prefetch to end at
+    // L - s + 2, mirrored by a minus subject row's strings to end at L - s.
+    let read = |prefetch, strings| {
+        let mut parts = LoadedParts::default();
+        parts.add((4465, 4705), prefetch, strings);
+        parts.to(70_000)
+    };
+    assert_eq!(LoadedParts::default().to(70_000), 0);
+    assert_eq!(read(Some(false), None), 4705);
+    assert_eq!(read(Some(true), None), 65_537);
+    assert_eq!(read(None, Some(false)), 4705);
+    assert_eq!(read(None, Some(true)), 65_535);
+    // A flipped prefetch reads no plus range; the ends stay inside the sequence.
+    let mut right = LoadedParts::default();
+    right.add((65_400, 65_640), Some(true), None);
+    assert_eq!(right.to(70_000), 4602);
+    right.add((0, 240), Some(true), None);
+    assert_eq!(right.to(70_000), 70_000);
+    let mut merged = LoadedParts::default();
+    merged.merge(right);
+    assert_eq!(merged, right);
+}

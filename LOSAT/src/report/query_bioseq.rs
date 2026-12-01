@@ -490,6 +490,32 @@ impl FoundWriters<'_> {
                 _ => false,
             })
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-986
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:791-792
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+    /// Whether a writer in `self` reads the aligned strings of an HSP's rows (NCBI's `CAlnVec`),
+    /// which read the subject's bases through NCBI's data loader
+    /// (`common::database::LoadedParts`): the pairwise report, the query-anchored formats, the XML
+    /// and JSON family, SAM with `SQ` and without `SR`, and a table with `qseq`, `sseq`, `btop`,
+    /// `positive` or `ppos`, or, except BLASTN's tables (which NCBI's BLASTN writes without
+    /// fetching the sequences), `nident`, `mismatch` or `pident` (the default fields have the last
+    /// two). The organism report and the Seq-annots read none.
+    pub(crate) fn reads_aligned_rows(&self) -> bool {
+        use crate::report::tabular::TabularField::*;
+        let counts = self.program != crate::blastinput::app::Program::Blastn;
+        self.writers.iter().any(|writer| match *writer {
+            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => true,
+            FoundWriter::Table(None) => counts,
+            FoundWriter::Table(Some(spec)) => {
+                spec.kind != crate::report::tabular::TabularKind::TaxReport
+                    && (spec.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives])
+                        || (counts && spec.has_any(&[NumIdentical, Mismatches, PercentIdentical])))
+            }
+            FoundWriter::Sam { target_letters } => target_letters,
+            FoundWriter::TaxReport | FoundWriter::Annots => false,
+        })
+    }
 }
 
 /// What NCBI does with a sequence found by a generated id in the pairwise report.

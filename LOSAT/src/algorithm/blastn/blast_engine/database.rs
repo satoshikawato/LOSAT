@@ -2574,7 +2574,10 @@ pub(super) fn reported_subjects(
                     .map(move |hsp_list| (query, hsp_list.oid))
             }),
     );
-    check_overruns_read(database, hit_lists, &prefetch, letters)?;
+    // Whether a report reads the aligned strings, which read the subjects' bases through NCBI's
+    // data loader (`shared::LoadedParts`).
+    let strings = writers.reads_aligned_rows();
+    check_overruns_read(database, hit_lists, &prefetch, strings)?;
     // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below).
     let recorded = database
         .written_batch
@@ -2654,6 +2657,8 @@ pub(super) fn reported_subjects(
         database.program,
         lookups,
     );
+    // The parts of the subjects, by rank, that the reports read of their holders.
+    let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
             .get(&ordinal)
@@ -2710,18 +2715,18 @@ pub(super) fn reported_subjects(
                 )
             }
         };
-        // The reports read the letters of a holder up to the subject's last aligned base.
+        // The reports read the subject's parts of a holder (`shared::LoadedParts`), whose reads
+        // are gathered by rank at the first holder.
         if read != ordinal {
-            let subject = rank(ordinal);
-            let ends = x_shown_ends(hit_lists, &prefetch, letters);
-            if let Some(to) = ends
-                .filter(|&(oid, _)| oid == subject)
-                .map(|(_, to)| to)
-                .max()
-            {
-                shared::check_holder_read(db, read, to)
-                    .map_err(|error| database_error(error, database.program))?;
-            }
+            let parts = holder_parts.get_or_init(|| {
+                let mut parts = vec![shared::LoadedParts::default(); ordinals.len()];
+                for (rank, read) in x_shown_parts(hit_lists, &prefetch, strings) {
+                    parts[rank as usize].merge(read);
+                }
+                parts
+            });
+            shared::check_holder_read(db, read, &parts[rank(ordinal) as usize])
+                .map_err(|error| database_error(error, database.program))?;
         }
         let store = if letters {
             Some(reported_store(db, read, database.program)?)
@@ -2805,15 +2810,15 @@ pub(super) fn reported_subjects(
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The reports' reads of the subjects traced on slices whose ambiguity data NCBI's rebuild of the
 /// whole sequence reads past (`BlastnDatabase::overruns`): a batch that prefetches
-/// (`BatchPrefetch::prefetches`), and the reports that show letters (`letters`), read each
-/// subject's aligned bases through NCBI's data loader, whose slices up to the one that holds the
-/// last aligned base (`seqdb::loader_end`) read the data up to their end; a read past them
-/// (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
+/// (`BatchPrefetch::prefetches`), and the reports that read the aligned strings (`strings`), read
+/// each subject's parts (`x_shown_parts`) through NCBI's data loader, whose slices up to the one
+/// that holds the last base read (`seqdb::loader_end`) read the data up to their end; a read past
+/// them (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
 fn check_overruns_read(
     database: &BlastnDatabase,
     hit_lists: &[Option<BlastnHitList>],
     prefetch: &shared::BatchPrefetch,
-    letters: bool,
+    strings: bool,
 ) -> Result<()> {
     if !database
         .overruns
@@ -2822,10 +2827,11 @@ fn check_overruns_read(
     {
         return Ok(());
     }
-    for (oid, to) in x_shown_ends(hit_lists, prefetch, letters) {
+    for (oid, parts) in x_shown_parts(hit_lists, prefetch, strings) {
         let Some(overrun) = database.overruns.get(oid) else {
             continue;
         };
+        let to = parts.to(overrun.length);
         if overrun
             .reach
             .reads_past(crate::seqdb::loader_end(overrun.length, to))
@@ -2836,25 +2842,43 @@ fn check_overruns_read(
     Ok(())
 }
 
-/// The subjects whose aligned bases the reports read through NCBI's data loader
-/// (`check_overruns_read`, and `shared::check_holder_read` of their holders), as `hit_lists` names
-/// them, with the end of the last aligned base of each of their lists: the lists of the queries
-/// whose batch prefetches (`BatchPrefetch::prefetches`) and, where the reports show letters
-/// (`letters`), of every query.
-fn x_shown_ends<'h>(
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-956
+/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`,
+/// and `shared::check_holder_read` of their holders), as `hit_lists` names them, with the parts
+/// that each of their lists reads (`shared::LoadedParts`): of the queries whose batch prefetches
+/// (`BatchPrefetch::prefetches`), each HSP's subject range, flipped on the query's minus strand
+/// (whose Seq-align has the query row on the minus strand and the subject row on the plus
+/// strand), and, where a report reads the aligned strings (`strings`), of every query, the range
+/// with, on the minus strand, its mirrored bases (the reports reverse a minus-strand Seq-align's
+/// rows, so the subject row is on the minus strand).
+fn x_shown_parts<'h>(
     hit_lists: &'h [Option<BlastnHitList>],
     prefetch: &'h shared::BatchPrefetch,
-    letters: bool,
-) -> impl Iterator<Item = (u32, usize)> + 'h {
+    strings: bool,
+) -> impl Iterator<Item = (u32, shared::LoadedParts)> + 'h {
     hit_lists
         .iter()
         .enumerate()
-        .filter(move |&(query, _)| letters || prefetch.prefetches(query))
-        .filter_map(|(_, hit_list)| hit_list.as_ref())
-        .flat_map(|hit_list| hit_list.hsplist_array.iter())
-        .filter_map(|hsp_list| {
-            let to = hsp_list.hsps.iter().map(|hsp| hsp.internal_s_end_0).max()?;
-            Some((hsp_list.oid, to))
+        .filter(move |&(query, _)| strings || prefetch.prefetches(query))
+        .filter_map(|(query, hit_list)| Some((prefetch.prefetches(query), hit_list.as_ref()?)))
+        .flat_map(move |(prefetches, hit_list)| {
+            hit_list
+                .hsplist_array
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(move |hsp_list| {
+                    let mut parts = shared::LoadedParts::default();
+                    for hsp in &hsp_list.hsps {
+                        let minus = hsp.query_frame < 0;
+                        parts.add(
+                            (hsp.internal_s_offset_0, hsp.internal_s_end_0),
+                            prefetches.then_some(minus),
+                            strings.then_some(minus),
+                        );
+                    }
+                    (hsp_list.oid, parts)
+                })
         })
 }
 

@@ -926,19 +926,96 @@ impl AmbiguityFault {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1128-1131
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:206-215
+/// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of
+/// its alignments (`add`), the one model of those reads for BLASTN, TBLASTN and TBLASTX, of the
+/// subject itself and of a holder (`check_holder_read`). A batch's prefetch reads the subject
+/// range of each Seq-align, flipped where the Seq-align's query row is on the minus strand and its
+/// subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L` bases of the
+/// sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that reads the
+/// aligned strings (`FoundWriters::reads_aligned_rows`) reads the plus range and, for a subject
+/// row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. Only the end of the
+/// reads decides whether they read past ambiguity data shorter than their count
+/// (`AmbiguityReach::reads_past`), so the parts keep the plus ranges' greatest end and the lowest
+/// start of the flipped and the mirrored ones; `L` is the length of the sequence read (`to`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LoadedParts {
+    /// One past the last base of the plus ranges read (0: none).
+    end: usize,
+    /// The lowest start `s` of the ranges that a prefetch reads flipped.
+    flipped: Option<usize>,
+    /// The lowest start `s` of the ranges whose mirrored bases a report's strings read.
+    mirrored: Option<usize>,
+}
+
+impl LoadedParts {
+    /// Adds the reads of an alignment on the plus bases `[from, end)` of the subject: `prefetch`,
+    /// where a batch prefetches it, whether the prefetch flips its range (query row minus,
+    /// subject row plus); `strings`, where a report reads its aligned strings, whether their
+    /// subject row is on the minus strand.
+    pub(crate) fn add(
+        &mut self,
+        (from, end): (usize, usize),
+        prefetch: Option<bool>,
+        strings: Option<bool>,
+    ) {
+        if prefetch == Some(false) || strings.is_some() {
+            self.end = self.end.max(end);
+        }
+        let lowest = |at: &mut Option<usize>| *at = Some(at.map_or(from, |at| at.min(from)));
+        if prefetch == Some(true) {
+            lowest(&mut self.flipped);
+        }
+        if strings == Some(true) {
+            lowest(&mut self.mirrored);
+        }
+    }
+
+    /// Adds the reads of `other`, for the same sequence.
+    pub(crate) fn merge(&mut self, other: LoadedParts) {
+        self.end = self.end.max(other.end);
+        let lowest = |at: Option<usize>, other: Option<usize>| match (at, other) {
+            (Some(at), Some(other)) => Some(at.min(other)),
+            (at, other) => at.or(other),
+        };
+        self.flipped = lowest(self.flipped, other.flipped);
+        self.mirrored = lowest(self.mirrored, other.mirrored);
+    }
+
+    /// One past the last base that the reads reach in the sequence of `length` bases that they
+    /// read (0: none): a flipped range ends at `L - s + 2`, a mirrored one at `L - s`.
+    pub(crate) fn to(&self, length: usize) -> usize {
+        let flipped = self
+            .flipped
+            .map_or(0, |from| (length + 2).saturating_sub(from));
+        let mirrored = self.mirrored.map_or(0, |from| length.saturating_sub(from));
+        self.end.max(flipped).max(mirrored).min(length)
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The reports' read of the letters of database nucleotide `holder`: the sequence whose letters
 /// they show for a subject of another OID (`report::shown_bioseq::Written::ordinal`; each
-/// program checks the reads of a subject's own letters with its traceback's model of them). Where
-/// a batch prefetches or a report shows letters, NCBI's data loader reads the holder's slices up
-/// to the one that holds the subject's last aligned base, `to - 1`, and a read past ambiguity data
-/// shorter than their count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN and
-/// TBLASTN alike. Ambiguity data that no read can read are the error of the reports' read of the
-/// letters, as before.
-pub(crate) fn check_holder_read(db: &SeqDb, holder: u32, to: usize) -> Result<(), SeqDbError> {
+/// program checks the reads of a subject's own letters with its traceback's model of them). NCBI's
+/// data loader reads the holder's `parts` (`LoadedParts::to` of the holder's length) on its slices
+/// up to the one that holds the last base read, and a read past ambiguity data shorter than their
+/// count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN, TBLASTN and TBLASTX
+/// alike. Ambiguity data that no read can read are the error of the reports' read of the letters,
+/// as before.
+pub(crate) fn check_holder_read(
+    db: &SeqDb,
+    holder: u32,
+    parts: &LoadedParts,
+) -> Result<(), SeqDbError> {
     match db.nucleotide_ambiguity(holder, crate::seqdb::RebuildDna::Na8) {
-        Ok(ambiguity) => db.loader_read_check(holder, to, &ambiguity),
+        Ok(ambiguity) => match parts.to(ambiguity.length()) {
+            0 => Ok(()),
+            to => db.loader_read_check(holder, to, &ambiguity),
+        },
         Err(_) => Ok(()),
     }
 }
@@ -5441,40 +5518,43 @@ impl<'d> ShownHolders<'d> {
 
     /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
     /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`). A
-    /// nucleotide whose whole letters NCBI's data loader cannot read (its last slices read past
-    /// ambiguity data shorter than their count, `SeqDb::loader_read_check`) has no letters to
-    /// compare: not the same. Whether the reports read past those data is the error of their
-    /// reads (`check_holder_read`, each program's traceback), not of this comparison.
+    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`): the
+    /// same length and the same letters as NCBI's data loader gives them. Of a nucleotide whose
+    /// last slices read past ambiguity data shorter than their count, the reports read only the
+    /// bases before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of
+    /// the read, `check_holder_read`, each program's traceback), so the letters compared are
+    /// those both sequences give there.
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
-        let letters = |ordinal: u32| -> Result<Option<Vec<u8>>> {
-            if self.protein() {
+        if self.protein() {
+            let letters = |ordinal: u32| {
                 self.db
                     .read_sequence(ordinal)
-                    .map(|block| Some(block.protein(0).to_vec()))
-            } else {
-                let ambiguity = self
-                    .db
-                    .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
-                    .map_err(|error| database_error(error, self.program))?;
-                let length = ambiguity.length();
-                if self
-                    .db
-                    .loader_read_check(ordinal, length, &ambiguity)
-                    .is_err()
-                {
-                    return Ok(None);
-                }
-                self.db
-                    .loader_iupac_range_with(ordinal, 0, length, &ambiguity)
-                    .map(Some)
-            }
-            .map_err(|error| database_error(error, self.program))
+                    .map(|block| block.protein(0).to_vec())
+                    .map_err(|error| database_error(error, self.program))
+            };
+            return Ok(letters(ordinal)? == letters(other)?);
+        }
+        let ambiguity = |ordinal: u32| {
+            self.db
+                .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
+                .map_err(|error| database_error(error, self.program))
         };
-        Ok(match (letters(ordinal)?, letters(other)?) {
-            (Some(letters), Some(other)) => letters == other,
-            _ => false,
-        })
+        let (ambiguity, other_ambiguity) = (ambiguity(ordinal)?, ambiguity(other)?);
+        if ambiguity.length() != other_ambiguity.length() {
+            return Ok(false);
+        }
+        let readable = ambiguity
+            .loader_readable()
+            .min(other_ambiguity.loader_readable());
+        if readable == 0 {
+            return Ok(true);
+        }
+        let letters = |ordinal: u32, ambiguity| {
+            self.db
+                .loader_iupac_range_with(ordinal, 0, readable, ambiguity)
+                .map_err(|error| database_error(error, self.program))
+        };
+        Ok(letters(ordinal, &ambiguity)? == letters(other, &other_ambiguity)?)
     }
 }
 

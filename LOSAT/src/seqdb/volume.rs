@@ -2724,6 +2724,22 @@ impl NucleotideAmbiguity {
         self.length
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// The bases that NCBI's data loader reads without reading past ambiguity data shorter than
+    /// their count: the end of its slices (`loader_end`) before the first that reads past them
+    /// (`AmbiguityReach::reads_past`; `Volume::loader_read_check`), the whole sequence where none
+    /// does.
+    pub fn loader_readable(&self) -> usize {
+        match self.reach {
+            Some(reach) if reach.reads_past(self.length) => (1..)
+                .map(|slices: usize| slices * LOADER_SLICE)
+                .take_while(|&end| end < self.length && !reach.reads_past(end))
+                .last()
+                .unwrap_or(0),
+            _ => self.length,
+        }
+    }
+
     /// Writes the IUPAC letters of the runs that overlap `[from, to)` into `letters`, which
     /// holds the bases of that range.
     fn overlay(&self, from: usize, to: usize, letters: &mut [u8]) {

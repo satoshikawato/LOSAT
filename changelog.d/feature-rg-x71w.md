@@ -17,9 +17,8 @@
   BLAST+; a query `gb||LOCUSY` with the subject `emb||LOCUSY` (or `dbj||LOCUSY`) is still
   refused, because NCBI BLAST+ shows the query in the subject's place, and so is the subject
   `ref|NP_000001|` beside the query `ref|NP_000001.1|`.
-- Pairwise report (`-outfmt 0`) of such a pair: a query mask (`-seg yes`, `-lcase_masking`) is
-  now drawn in lower case where NCBI BLAST+ draws it, also where it lies at the subject's
-  places of the alignment, in `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx`. The
-  query-anchored reports (`-outfmt 1` to `4`) of `blastp` and `blastn` do the same, and those of
-  `blastp` draw a database sequence's mask (`-db_soft_mask`) at the query's row where NCBI
-  BLAST+ does.
+- Reports of such pairs, the pairwise report (`-outfmt 0`) and the query-anchored reports
+  (`-outfmt 1` to `4`) of `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx`, draw a query
+  mask (`-seg yes`, `-lcase_masking`) in lower case where NCBI BLAST+ draws it, also where it
+  lies at the subject's places of the alignment; those of `blastp` also draw a database
+  sequence's mask (`-db_soft_mask`) at the query's row where NCBI BLAST+ does.

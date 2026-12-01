@@ -1447,6 +1447,11 @@ fn validate_object_hits<'r>(
                 }
                 Err(other) => return Err(read_stop(other)),
             };
+            // An HSP of length 0 has no letters to read (`empty_rows_hit`).
+            if empty_rows(&ds, translated) {
+                hsp_scores(align).map_err(read_stop)?;
+                continue;
+            }
             let range = row_extent(&ds, 1);
             check_read((0, q))?;
             match *source {
@@ -1610,6 +1615,10 @@ fn build_query_hits<'r>(
             }
             Err(other) => return Err(read_stop(other)),
         };
+        if empty_rows(&ds, translated) {
+            out.push(empty_rows_hit(align, &ds, q as u32, *s_idx, &context).map_err(read_stop)?);
+            continue;
+        }
         let hit = if with_rows {
             let range = row_extent(&ds, 1);
             let plus = pair_plus(ds.strands, ds.first_minus);
@@ -2282,6 +2291,30 @@ fn read_aln_row(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+/// The scores of a Seq-align that its HSP shows (`hsp_core`, `empty_rows_hit`): its raw score
+/// and its `sum_n` (`None` where it has none) as `int`s; one with a `use_this_gi` score, whose GIs
+/// NCBI BLAST+ chooses the definition lines by, is refused.
+fn hsp_scores(
+    align: &ReadAlign<'_>,
+) -> std::result::Result<(AlnScores, i32, Option<i32>), ReadStop> {
+    let scores = align.scores()?;
+    if scores.use_this_gi {
+        return Err(ReadStop::Unsupported(
+            "a Seq-align with a use_this_gi score, whose GIs NCBI BLAST+ chooses the definition \
+             lines by",
+        ));
+    }
+    let raw_score = i32::try_from(scores.score)
+        .map_err(|_| ReadStop::Unsupported("a score past the int range"))?;
+    let sum_n = match scores.sum_n {
+        n if n > 0 => Some(
+            i32::try_from(n).map_err(|_| ReadStop::Unsupported("a sum_n past the int range"))?,
+        ),
+        _ => None,
+    };
+    Ok((scores, raw_score, sum_n))
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
 /// Validates one Seq-align's scores, strands, Dense-seg `AlnMap`, edit script (`scratch.ops`),
 /// and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`, a translated
@@ -2296,13 +2329,7 @@ fn hsp_core<'s>(
     lengths: [usize; 2],
     scratch: &'s mut HspScratch,
 ) -> std::result::Result<HspCore<'s>, ReadStop> {
-    let scores = align.scores()?;
-    if scores.use_this_gi {
-        return Err(ReadStop::Unsupported(
-            "a Seq-align with a use_this_gi score, whose GIs NCBI BLAST+ chooses the definition \
-             lines by",
-        ));
-    }
+    let (scores, raw_score, sum_n) = hsp_scores(align)?;
     let minus = ds.strands.contains(&Strand::Minus);
     // A translated program's rows have the widths of its search.
     if translated.is_some_and(|program| ds.widths != program.widths()) {
@@ -2321,14 +2348,6 @@ fn hsp_core<'s>(
             "a Seq-align whose strands BLAST does not write",
         ));
     }
-    let raw_score = i32::try_from(scores.score)
-        .map_err(|_| ReadStop::Unsupported("a score past the int range"))?;
-    let sum_n = match scores.sum_n {
-        n if n > 0 => Some(
-            i32::try_from(n).map_err(|_| ReadStop::Unsupported("a sum_n past the int range"))?,
-        ),
-        _ => None,
-    };
     scratch.denseg.set_pair(
         &ds.starts,
         ds.lens.iter().copied(),
@@ -2782,6 +2801,87 @@ fn unconverted_hit(
 /// edit-script construction to `hsp_core`, then adds row strings (`CAlnVec`) and counts
 /// (identities, positives, stored gaps) when `letters` is `Some` (outfmt 0; query-anchored
 /// formats 1–4 read sequences through `QueryArchiveSequences` and pass `None`).
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:909-935
+/// Whether `ds` is the Dense-seg of an ungapped BLASTX HSP of length 0 (`-ungapped -window_size
+/// 0`), whose Std-seg rows end one before they start (`serial::seqalign::ungapped_rows_empty`):
+/// `CreateDensegFromStdseg` makes one segment of length 0 of them, and no width is determined.
+fn empty_rows(ds: &PairDenseg, translated: Option<Translated>) -> bool {
+    translated == Some(Translated::Blastx)
+        && ds.translated
+        && ds.widths == [1, 1]
+        && ds.lens == [0]
+        && ds.starts.iter().all(|&start| start >= 0)
+}
+
+/// The hit of the Seq-align of an ungapped BLASTX HSP of length 0 (`empty_rows`), as BLASTX's
+/// search makes it (`algorithm::blastx::report`): its offsets end where they start, so that
+/// `PairwiseHit::rows_empty` holds and the shared writer shows its HSP without rows or `Frame`
+/// line, and its shown ends are those of `blastx::report::query_endpoints` and the subject's of
+/// such an HSP, whose lower end is each row's `from` (`seqalign::empty_row_segments`).
+fn empty_rows_hit(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    q_idx: u32,
+    s_idx: u32,
+    context: &HitContext<'_>,
+) -> std::result::Result<PairwiseHit, ReadStop> {
+    let (scores, raw_score, sum_n) = hsp_scores(align)?;
+    let (q_from, s_from) = (ds.starts[0] as usize, ds.starts[1] as usize);
+    let (q_start, q_end) = if ds.strands[0] == Strand::Minus {
+        (q_from, q_from + 1)
+    } else {
+        (q_from + 1, q_from)
+    };
+    let frame = crate::report::tabular_seqalign::frame(
+        q_start as i64 - 1,
+        ds.strands[0],
+        context.query_length as i64,
+    ) as i8;
+    let hit = Hit {
+        identity: 0.0,
+        length: 0,
+        mismatch: 0,
+        gapopen: 0,
+        q_start,
+        q_end,
+        s_start: s_from + 1,
+        s_end: s_from,
+        e_value: scores.evalue,
+        bit_score: scores.bit_score,
+        num_ident: 0,
+        query_frame: i32::from(frame),
+        query_length: context.query_length,
+        q_idx,
+        s_idx,
+        raw_score,
+        sort_query_offset: q_from,
+        sort_query_end: q_from,
+        sort_subject_offset: s_from,
+        sort_subject_end: s_from,
+        has_sort_offsets: true,
+        gap_info: Some(vec![GapEditOp::Sub(0)]),
+        num_positives: 0,
+    };
+    Ok(PairwiseHit {
+        hit,
+        query_seq: Some(String::new()),
+        subject_seq: Some(String::new()),
+        query_frame: Some(frame),
+        subject_frame: None,
+        positives: Some(0),
+        gaps: Some(0),
+        subject_length: Some(context.subject_length),
+        subject_title: crate::blastinput::fasta_reader::hit_subject_title(context.title),
+        comp_adjust_method: u8::try_from(scores.comp_adjustment_method).ok(),
+        sum_n,
+        subject_stored_gaps: Vec::new(),
+        query_stored_gaps: Vec::new(),
+        query_case: crate::report::row_letters::QueryCase::Masked,
+        seqalign_num_ident: scores.num_ident,
+        edge: PairwiseEdge::Normal,
+    })
+}
+
 fn pairwise_hit(
     align: &ReadAlign<'_>,
     ds: &PairDenseg,

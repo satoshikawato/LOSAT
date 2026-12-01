@@ -200,6 +200,22 @@ impl<'a> ShownSubjects<'a> {
             (None, None) => crate::report::seqid::SeqId::Local(&records[rank].local_id),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:759-835,1411-1458
+    /// `-db`: the lengths of the records the reports show where a holder of another length gives
+    /// one (`database::ReportedSubjects::placements`), else `fasta`.
+    pub(super) fn placements<'b>(
+        &self,
+        fasta: &'b crate::blastinput::seq_range::Placements,
+    ) -> &'b crate::blastinput::seq_range::Placements
+    where
+        'a: 'b,
+    {
+        match *self {
+            Self::Database { reported, .. } => &reported.placements,
+            Self::Fasta { .. } => fasta,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:759-835,1411-1458:

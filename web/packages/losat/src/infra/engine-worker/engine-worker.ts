@@ -125,15 +125,6 @@ function init(command: EngineInit): void {
     // The Gateway posts the threaded module before any command that needs it; without it the runtime runs serially and says why.
     threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= moduleOf(threadsSource))),
     builds: command.builds,
-    main: {
-      // One end to the main thread, the other to the thread worker or the keeper (link.ts).
-      link: (role) => {
-        const channel = new MessageChannel();
-        scope.postMessage({ type: 'link', generation: command.generation, role, port: channel.port2 }, [channel.port2]);
-        return channel.port1;
-      },
-      fault: (fault) => scope.postMessage({ ...fault, generation: command.generation }),
-    },
     use,
     ...(__LOSAT_TEST_HOOKS__ ? { beforeOutput: stopIfArmed, onUse: () => holdIfArmed(use) } : {}),
   });

@@ -49,7 +49,6 @@ import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
 import type { InstanceUse } from './instance-use.js';
-import type { MainLinks } from './link.js';
 import type {
   RuntimePath,
   WorkerCounts,
@@ -67,8 +66,6 @@ export interface RuntimeOptions {
   readonly serial: () => Promise<WebAssembly.Module>;
   readonly threads: () => Promise<{ readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }>;
   readonly builds: { readonly serial: string; readonly threads: string };
-  /** The links of the thread workers and the keeper of the threaded instance's shared memory to the main thread (link.ts). */
-  readonly main: MainLinks;
   /**
    * Whether the threaded instance is in use, shared with the Gateway (instance-use.ts): the
    * calls into it and the threads of its search pool count, and the Gateway ends this worker
@@ -601,7 +598,7 @@ export class EngineRuntime {
   private async load(path: RuntimePath): Promise<Loaded> {
     const current = this.loaded;
     if (current?.path === path && current.instance.abi.stoppedBy === undefined) return current;
-    // The Gateway asks the keeper whose link came last (gateway.ts): the keeper of the other memory ends first.
+    // The keeper of the latest ThreadHost answers the Gateway (signals.ts, keep): the keeper of the other memory ends first.
     if (!this.dispose()) throw new Error(ENDING);
     if (path === 'serial') {
       const directory = new RunDirectory();
@@ -619,7 +616,7 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, main: this.options.main, use, directory });
+    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };

@@ -262,8 +262,6 @@ export type EngineEvent =
    * starts: the Gateway waits for that lock from then on, also during the worker's first search (line WQA's sweep, D2).
    */
   | { readonly type: 'life'; readonly generation: number; readonly held: boolean }
-  /** A fault of the ThreadHost itself (a thread that did not start in time), which ends the runtime as a thread's does. */
-  | ({ readonly generation: number } & ThreadFault)
   | { readonly type: 'phase'; readonly generation: number; readonly runId: string; readonly phase: EnginePhase }
   | { readonly type: 'done'; readonly generation: number; readonly runId: string; readonly ok: true; readonly result: WorkerRunResult }
   /**
@@ -335,7 +333,10 @@ export interface ThreadStart {
 
 export type ThreadCommand = ThreadPrepare | ThreadStart;
 
-/** What a thread worker tells the main thread when its thread stops (for example, a trap): signals.ts. */
+/**
+ * What a thread worker tells the main thread when its thread stops (for example, a trap), and the ThreadHost when a thread
+ * did not start in time: signals.ts.
+ */
 export interface ThreadFault {
   readonly type: 'fault';
   readonly tid: number;

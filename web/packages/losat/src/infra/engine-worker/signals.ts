@@ -53,19 +53,25 @@ export class EngineSignals {
   }
 
   /**
-   * The keeper of host `host`: calls `grow` once the Gateway asks for it (also if it asked before this keeper started), and
-   * then answers. A keeper of an earlier host, which its ThreadHost has ended, answers nothing: the memory to grow is the
-   * latest host's.
+   * The keeper of host `host`: resolves once the Gateway asks to grow the memory (also if it asked before this keeper
+   * started), with whether `host` is still the latest host. A keeper of an earlier host, which its ThreadHost has ended,
+   * grows nothing and answers nothing: the memory to grow is the latest host's.
    */
-  async keep(host: number, grow: () => void): Promise<void> {
+  async asked(host: number): Promise<boolean> {
     while (Atomics.load(this.words, GROW) === 0) await Atomics.waitAsync(this.words, GROW, 0).value;
-    if (Atomics.load(this.words, HOST) !== host) return;
-    grow();
+    return Atomics.load(this.words, HOST) === host;
+  }
+
+  /** The keeper of host `host`, once it grew the memory (or failed to): the Gateway's grow() resolves. */
+  grown(host: number): void {
     Atomics.store(this.words, GROWN, host);
     Atomics.notify(this.words, GROWN);
   }
 
-  /** A thread worker whose thread stopped: writes its fault unless another thread wrote one first. */
+  /**
+   * A thread worker whose thread stopped, or the ThreadHost for a thread that did not start: writes the fault unless
+   * another was written first.
+   */
   fault(fault: ThreadFault): void {
     if (Atomics.compareExchange(this.words, FAULT, FAULT_NONE, FAULT_WRITING) !== FAULT_NONE) return;
     const bytes = new TextEncoder().encode(fault.message);

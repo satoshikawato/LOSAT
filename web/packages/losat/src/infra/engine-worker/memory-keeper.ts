@@ -18,12 +18,14 @@ import { EngineSignals } from './signals.js';
 
 export class MemoryKeeper {
   /**
-   * Keeps the memory and waits for the Gateway's request to grow it (signals.ts); resolves with the answer that the worker
-   * posts back to the ThreadHost once it waits.
+   * Keeps the memory and waits for the Gateway's request to grow it (signals.ts); returns the answer that the worker posts
+   * back to the ThreadHost, once it waits.
    */
   receive(command: KeeperCommand): KeeperReady {
     const shared = { memory: command.memory, maximumPages: command.maximumPages };
-    void new EngineSignals(command.signals).keep(command.host, () => {
+    const signals = new EngineSignals(command.signals);
+    void signals.asked(command.host).then((latest) => {
+      if (!latest) return;
       try {
         growToMaximum(shared);
       } catch {
@@ -38,6 +40,7 @@ export class MemoryKeeper {
       } catch {
         // As for the grow: the answer comes all the same.
       }
+      signals.grown(command.host);
     });
     return { type: 'ready' };
   }

@@ -50,23 +50,21 @@ import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
 import { InstanceUse } from './instance-use.js';
 import { loadInWorker } from './module-loader.js';
-import { answerLink } from './link.js';
 import { chooseThreads, DEFAULT_RENEWAL, limitsHolding, renewalReason, type RenewalLimits } from './policy.js';
 import type {
   EngineCommand,
   EngineEvent,
   EngineInit,
-  KeeperGrow,
   ModuleSource,
   WorkerError,
   WorkerCounts,
   WorkerInput,
-  WorkerLink,
   WorkerRun,
   WorkerTool,
   WorkerThreads,
   WorkerToolValidate,
 } from './protocol.js';
+import { EngineSignals } from './signals.js';
 import { createToolCredit, ToolCreditPage } from './tool-credit.js';
 import { ToolOutputRouter } from './tool-output.js';
 
@@ -115,16 +113,11 @@ interface Generation {
   /** The threads and argv of the last preparation posted since the last search (prepare). */
   prepared: string | undefined;
   /**
-   * The link of the keeper of the threaded instance's shared memory (memory-keeper.ts, link.ts): the last that the Engine
-   * worker posted, the keeper of the memory in use (runtime.ts, load). The main thread holds no shared memory: a
-   * reference here would keep the memory until this thread collects it.
+   * The words on `use`'s buffer on which the thread workers tell of a thread that stopped, and the Gateway asks the keeper
+   * of the threaded instance's shared memory to grow it (signals.ts); undefined with `use`. The main thread holds no shared
+   * memory: a reference here would keep the memory until this thread collects it (memory-keeper.ts).
    */
-  keeper: MessagePort | undefined;
-  /**
-   * The main thread's ends of the links of the generation's current ThreadHost: its keeper's and its thread workers'
-   * (link.ts). They are closed when another host links its keeper, and when the generation ends.
-   */
-  readonly links: MessagePort[];
+  readonly signals: EngineSignals | undefined;
   /**
    * Whether the threaded instance is in use, read and marked synchronously (instance-use.ts,
    * retire). Undefined where the page cannot share memory: no threaded instance starts then.
@@ -139,7 +132,7 @@ interface Generation {
   readonly lifeLock: string;
   /** Ends the wait for that lock when the Gateway ends the worker itself (end). */
   readonly life: AbortController;
-  /** Whether the generation has ended (end): its worker, its links and the keeper are gone. */
+  /** Whether the generation has ended (end): its worker, its thread workers and the keeper are gone. */
   ended: boolean;
   /**
    * Whether the worker said that it started (`started`, the answer to `init`): an error before it is a worker that could
@@ -553,8 +546,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     const generation: Generation = {
       id,
       worker,
-      keeper: undefined,
-      links: [],
+      signals: use === undefined ? undefined : new EngineSignals(use.buffer),
       renew: undefined,
       prepared: undefined,
       use,
@@ -577,6 +569,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       );
     };
     worker.onmessageerror = () => this.fail(generation, new Error('The engine worker sent a message that could not be read'));
+    // A thread that stopped or did not start fails the search (signals.ts); the wait ends with the generation (end).
+    void generation.signals?.nextFault().then((fault) => {
+      if (fault !== undefined) this.fail(generation, new Error(fault.message));
+    });
     const { assets } = this.options;
     const init: EngineInit = {
       type: 'init',
@@ -610,18 +606,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       }
       return;
     }
-    if (event.type === 'link') {
-      this.link(generation, event);
-      return;
-    }
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
       this.loadAhead();
-      return;
-    }
-    if (event.type === 'fault') {
-      this.fail(generation, new Error(event.message));
       return;
     }
     if (event.type === 'tool-validated' || event.type === 'tool-validate-failed') {
@@ -678,30 +666,6 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(result.runFiles === undefined ? {} : { runFiles: result.runFiles }),
       ...(result.printed === undefined ? {} : { printed: result.printed }),
       ...(result.readRecords === undefined ? {} : { readRecords: result.readRecords }),
-    });
-  }
-
-  /**
-   * Answers the main thread's end of a link of a thread worker or the keeper (link.ts): a thread that stopped fails the
-   * search, and the keeper's answer to the grow ends the generation (retire). Also while the generation is ending, which
-   * may wait for that answer; the links close when it has ended (end).
-   *
-   * A ThreadHost links its keeper first, and the runtime makes a host only once the previous one has ended with its
-   * thread workers and keeper (runtime.ts, load: a search after one on the other module, a failed preparation). The
-   * links before a keeper's lead to workers that are gone: they are closed then. They stayed open until the generation
-   * ended, which with Auto threads alternating small and large searches kept up to 32 more for each switch for the
-   * whole session (the review of line WQA's D8, L1, 2026-11-20).
-   */
-  private link(generation: Generation, event: WorkerLink): void {
-    const { port } = event;
-    if (event.role === 'keeper') {
-      for (const earlier of generation.links.splice(0)) earlier.close();
-      generation.keeper = port;
-    }
-    generation.links.push(port);
-    answerLink(port, (message) => {
-      if (message?.type === 'fault') this.fail(generation, new Error(message.message));
-      else if (message?.type === 'grown') this.end(generation, 'grown');
     });
   }
 
@@ -770,18 +734,19 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation.ended) return;
     generation.worker.onerror = null;
     generation.worker.onmessageerror = null;
-    // A use starts only once the keeper's link has had this thread's answer (thread-host.ts, prepare): a runtime in use
-    // has its keeper here.
-    const { keeper } = generation;
-    if (generation.use?.retire() !== true || keeper === undefined) {
+    const { signals } = generation;
+    if (generation.use?.retire() !== true || signals === undefined) {
       this.end(generation, 'at-once');
       return;
     }
-    const grow: KeeperGrow = { type: 'grow' };
-    keeper.postMessage(grow);
+    // A use starts only once the keeper of the instance's memory waits for this request (thread-host.ts, prepare); the
+    // answer ends the generation, and a generation that ends first (lifeEnded) answers false.
+    void signals.grow().then((grown) => {
+      if (grown) this.end(generation, 'grown');
+    });
   }
 
-  /** Ends a generation once: its worker, with its thread workers and the keeper, and its links. */
+  /** Ends a generation once: its worker, with its thread workers and the keeper, and the waits on its signals. */
   private end(generation: Generation, how: RuntimeEnd): void {
     if (generation.ended) return;
     generation.ended = true;
@@ -791,7 +756,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     generation.worker.onerror = null;
     generation.worker.onmessageerror = null;
     generation.worker.terminate();
-    for (const port of generation.links) port.close();
+    generation.signals?.close();
     try {
       this.options.onRuntimeEnd?.(how);
     } catch {

@@ -32,7 +32,6 @@ import {
   START_TAKEN,
   type KeeperCommand,
   type ThreadCommand,
-  type ThreadFault,
 } from './protocol.js';
 
 export interface ThreadHostOptions {
@@ -40,13 +39,11 @@ export interface ThreadHostOptions {
   readonly memory: WebAssembly.Memory;
   /** The maximum of `memory` in pages (shared-memory.ts). */
   readonly maximumPages: number;
-  /** Tells the main thread of a fault of the ThreadHost itself (a thread that did not start in time). */
-  readonly fault: (fault: ThreadFault) => void;
   /**
    * The use count of the instance (instance-use.ts): each thread counts from its spawn until
    * it returns, so that the Gateway does not end the runtime at once while a thread may grow
-   * the memory. Its buffer is the generation's, on which a thread that stops tells the main thread, and the main thread
-   * asks the keeper to grow the memory (signals.ts).
+   * the memory. Its buffer is the generation's, on which a thread that stops or does not start tells the main thread, and
+   * the main thread asks the keeper to grow the memory (signals.ts).
    */
   readonly use: InstanceUse;
   /**
@@ -100,9 +97,11 @@ export class ThreadHost {
   private keeperReady = false;
   private keeperError: string | undefined;
   private readonly directory: RunDirectory;
+  private readonly signals: EngineSignals;
 
   constructor(private readonly options: ThreadHostOptions) {
     this.directory = options.directory ?? new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
+    this.signals = new EngineSignals(options.use.buffer);
     this.keeper =
       options.createKeeper?.() ??
       new Worker(new URL('./memory-keeper-worker.js', import.meta.url), { type: 'module', name: 'losat-memory' });
@@ -118,7 +117,7 @@ export class ThreadHost {
       memory: options.memory,
       maximumPages: options.maximumPages,
       signals: options.use.buffer,
-      host: new EngineSignals(options.use.buffer).nextHost(),
+      host: this.signals.nextHost(),
     };
     this.keeper.postMessage(keep);
   }
@@ -183,7 +182,7 @@ export class ThreadHost {
     slot.error = `thread ${tid} did not start`;
     this.options.use.endThread(slot.state, SLOT_FAILED);
     // The search cannot go on as the engine planned it; the main thread ends this runtime.
-    this.options.fault({ type: 'fault', tid, message: `The engine stopped: thread ${tid} did not start in time` });
+    this.signals.fault({ type: 'fault', tid, message: `The engine stopped: thread ${tid} did not start in time` });
     return -1;
   };
 

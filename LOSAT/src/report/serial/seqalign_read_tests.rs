@@ -264,3 +264,94 @@ fn discontinuous_segments_combine_their_ranges_and_take_the_first_strand() {
         Err(ReadStop::Stop(Stop::Undefined(_)))
     ));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// `hspNum` of `GetSeqAlignSetCalcParamsFromASN`: the last `seq_hspnum` of the Seq-align's own
+// scores where one of them has a string id, else of its first segment's (the Dense-seg's, a
+// Dense-diag's; none of discontinuous segments); a value of the other kind throws NCBI's
+// `CInvalidChoiceSelection`, as each score that `s_GetBlastScore` reads does.
+#[test]
+fn the_description_table_s_hsp_number_reads_as_ncbis_scores_of_the_first_seq_align() {
+    let hsp_num = |text: &str| {
+        let align = value(text);
+        read_set(&[V::new(named::SEQ_ALIGN, &align)], false)[0].table_hsp_num()
+    };
+    let with = |scores: &str| DENSEG.replacen("score { ", &format!("score {{ {scores}, "), 1);
+    assert_eq!(hsp_num(DENSEG).unwrap(), 0);
+    let two = "{ id str \"seq_hspnum\", value int 2 }, { id str \"seq_hspnum\", value int 3 }";
+    assert_eq!(hsp_num(&with(two)).unwrap(), 3);
+    let kind = |text: &str| match hsp_num(text) {
+        Err(ReadStop::Stop(Stop::InvalidSelection {
+            type_name: "Score.value",
+            required,
+            current,
+            ..
+        })) => (required, current),
+        other => panic!("{other:?}"),
+    };
+    let real = "{ id str \"seq_hspnum\", value real { 1, 10, 0 } }";
+    assert_eq!(kind(&with(real)), ("int", "real"));
+    let evalue = "{ id str \"seq_evalue\", value int 1 }";
+    assert_eq!(kind(&with(evalue)), ("real", "int"));
+    // `seq_percent_identity` of either kind; a score without an id is NCBI's unset member.
+    let identity = "{ id str \"seq_percent_identity\", value int 99 }";
+    assert_eq!(hsp_num(&with(identity)).unwrap(), 0);
+    assert!(matches!(
+        hsp_num(&with("{ value int 1 }")),
+        Err(ReadStop::Stop(Stop::Unassigned {
+            type_name: "Score",
+            member: "id"
+        }))
+    ));
+    // Own scores without a string id: the Dense-seg's are read; with one, they are not.
+    let segment = |own: &str| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {own} }}, segs denseg {{ dim 2, \
+             numseg 1, ids {{ local str \"q1\", local str \"s1\" }}, starts {{ 0, 10 }}, \
+             lens {{ 4 }}, scores {{ {{ id str \"seq_hspnum\", value int 4 }} }} }} }}"
+        )
+    };
+    assert_eq!(hsp_num(&segment("{ id id 5, value int 1 }")).unwrap(), 4);
+    assert_eq!(
+        hsp_num(&segment("{ id str \"score\", value int 1 }")).unwrap(),
+        0
+    );
+    // Discontinuous segments give theirs to no one.
+    let inner = segment("{ id id 5, value int 1 }");
+    let disc = disc_align(&inner["Seq-align ::= ".len()..]);
+    assert_eq!(
+        read_set(&[V::new(named::SEQ_ALIGN, &disc)], false)[0]
+            .table_hsp_num()
+            .unwrap(),
+        0
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:558-566
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+// `s_IsGlobalSeqAlign`: `type global`; the Dense-diag pieces of an ungapped search keep their
+// Seq-align's type, the Std-seg pieces have none.
+#[test]
+fn a_seq_align_of_type_global_is_read_as_ncbis_and_its_pieces_as_ncbi_makes_them() {
+    let global = |text: &str, ungapped: bool| -> Vec<bool> {
+        let align = value(text);
+        read_set(&[V::new(named::SEQ_ALIGN, &align)], ungapped)
+            .iter()
+            .map(ReadAlign::is_global)
+            .collect()
+    };
+    assert_eq!(global(DENSEG, false), [false]);
+    assert_eq!(
+        global(&DENSEG.replacen("type partial", "type global", 1), false),
+        [true]
+    );
+    let diags = DENDIAG.replacen("type diags", "type global", 1);
+    assert_eq!(global(&diags, true), [true, true]);
+    let std = "Seq-align ::= { type global, dim 2, segs std { { dim 2, loc { int { from 0, to 8, \
+               strand plus, id local str \"q1\" }, int { from 0, to 2, id local str \"s1\" } } }, \
+               { dim 2, loc { int { from 12, to 17, strand plus, id local str \"q1\" }, int { \
+               from 3, to 4, id local str \"s1\" } } } } }";
+    assert_eq!(global(std, false), [true]);
+    assert_eq!(global(std, true), [false, false]);
+}

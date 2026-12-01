@@ -202,33 +202,68 @@ impl<'a> ReadAlign<'a> {
                 return Ok(scores);
             }
         }
-        let (variant, segs) = self.segs;
-        let list = match (self.piece, variant) {
-            (Some(piece), "dendiag") => piece.get(member::dense_diag::SCORES),
-            (Some(piece), "std") => piece.get(member::std_seg::SCORES),
-            (None, "dendiag") => match segs.item(0) {
-                Some(first) => first.get(member::dense_diag::SCORES),
-                None => {
-                    return Err(
-                        Stop::Undefined("front() of a Seq-align's empty segment list").into(),
-                    )
-                }
-            },
-            (None, "std") => match segs.item(0) {
-                Some(first) => first.get(member::std_seg::SCORES),
-                None => {
-                    return Err(
-                        Stop::Undefined("front() of a Seq-align's empty segment list").into(),
-                    )
-                }
-            },
-            (None, "denseg") => segs.get(member::dense_seg::SCORES),
-            _ => None,
-        };
-        if let Some(list) = list {
+        if let Some(list) = self.segment_scores()? {
             read_scores(list, &mut scores)?;
         }
         Ok(scores)
+    }
+
+    /// The score list of the first segment that `GetAlnScores` and
+    /// `GetSeqAlignSetCalcParamsFromASN` read where the Seq-align's own list holds none of theirs:
+    /// a Dense-diag's or a Std-seg's (a piece's own), the Dense-seg's; `None` where it has none
+    /// (also of discontinuous segments, which they do not read). `front()` of an empty list of
+    /// Dense-diags or Std-segs reads memory the input does not decide.
+    fn segment_scores(&self) -> Result<Option<V<'a>>, ReadStop> {
+        let (variant, segs) = self.segs;
+        let first = |segs: V<'a>| {
+            segs.item(0).ok_or_else(|| {
+                ReadStop::from(Stop::Undefined(
+                    "front() of a Seq-align's empty segment list",
+                ))
+            })
+        };
+        Ok(match (self.piece, variant) {
+            (Some(piece), "dendiag") => piece.get(member::dense_diag::SCORES),
+            (Some(piece), "std") => piece.get(member::std_seg::SCORES),
+            (None, "dendiag") => first(segs)?.get(member::dense_diag::SCORES),
+            (None, "std") => first(segs)?.get(member::std_seg::SCORES),
+            (None, "denseg") => segs.get(member::dense_seg::SCORES),
+            _ => None,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:558-566
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3160-3212
+    /// Whether the Seq-align is of `type global` (`CanGetType()`, then `eType_global`), as
+    /// `s_IsGlobalSeqAlign` reads the first of a query's Seq-aligns: a Dense-diag piece's type is
+    /// its Seq-align's, a Std-seg piece has none (`PrepareBlastUngappedSeqalign`).
+    pub(crate) fn is_global(&self) -> bool {
+        if self.piece.is_some() && self.variant() == "std" {
+            return false;
+        }
+        self.align
+            .get(member::seq_align::TYPE)
+            .is_some_and(|kind| kind.int() == 1)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+    /// `hspNum` of `GetSeqAlignSetCalcParamsFromASN` of a subject's run of Seq-aligns whose first
+    /// this is, which the description table reads first (`x_GetScoreInfoForTable`): the scores of
+    /// the Seq-align's own list (`table_scores`), and where none of them has a string id those of
+    /// its first segment (`segment_scores`). Not 0: the table takes its values from these scores
+    /// and reads none of the run's segments (`GetSeqAlignSetCalcParams`).
+    pub(crate) fn table_hsp_num(&self) -> Result<i64, ReadStop> {
+        let mut hsp_num = 0;
+        if let Some(list) = self.own_scores() {
+            if table_scores(list, &mut hsp_num)? {
+                return Ok(hsp_num);
+            }
+        }
+        if let Some(list) = self.segment_scores()? {
+            table_scores(list, &mut hsp_num)?;
+        }
+        Ok(hsp_num)
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592
@@ -739,6 +774,56 @@ fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
                          throws",
                     ));
                 }
+            }
+            _ => {}
+        }
+    }
+    Ok(has_score)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410
+/// `s_GetBlastScore` of `GetSeqAlignSetCalcParamsFromASN` over `list`: whether a score has a
+/// string id; `hsp_num` takes the value of each `seq_hspnum`. Each score it reads is read as it
+/// reads it: one without an id is NCBI's unset member (`GetId()`), a value of the other kind
+/// (`GetInt()`, `GetReal()`) its `CInvalidChoiceSelection`; `seq_percent_identity` is read as
+/// either kind and else not at all; a `gi:` name that is no number throws, which is refused (as
+/// `read_scores` refuses it).
+fn table_scores(list: V<'_>, hsp_num: &mut i64) -> Result<bool, ReadStop> {
+    let mut has_score = false;
+    for score in list.items() {
+        let Some(id) = score.get(member::score::ID) else {
+            return Err(Stop::Unassigned {
+                type_name: "Score",
+                member: "id",
+            }
+            .into());
+        };
+        let ("str", name) = id.choice() else {
+            continue;
+        };
+        has_score = true;
+        let value = score.field(member::score::VALUE);
+        let read = |required: &'static str| match value.choice() {
+            (current, value) if current == required => Ok(value),
+            (current, _) => Err(ReadStop::Stop(Stop::InvalidSelection {
+                module: "NCBI-Seqalign",
+                type_name: "Score.value",
+                required,
+                current,
+            })),
+        };
+        match name.str() {
+            b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen" => {
+                read("real")?;
+            }
+            b"seq_percent_coverage" | b"score" | b"use_this_gi" | b"sum_n" => {
+                read("int")?;
+            }
+            b"seq_hspnum" => *hsp_num = read("int")?.int(),
+            text if text.starts_with(b"gi:") && gi_of_name(text).is_none() => {
+                return Err(ReadStop::Unsupported(
+                    "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws",
+                ));
             }
             _ => {}
         }

@@ -764,18 +764,30 @@ fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
     Ok(crate::report::tabular::union_length(&mut ranges) as u64)
 }
 
+/// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part
+/// (`uniq_seq_coverage`).
+const QCOVUS_STD: &str =
+    "qcovus of Std-seg Seq-aligns of a subject whose subject ranges overlap in part";
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1155
+/// The refusal of qcovus where a Seq-align after one of Dense-diags, whose subject range overlaps
+/// in part, is of other segments (`uniq_seq_coverage`): NCBI's `CException` names its source file.
+const QCOVUS_AFTER_DENDIAG: &str = "qcovus of a subject whose first Seq-align is of Dense-diags \
+     and a later one, whose subject range overlaps in part, of other segments, where NCBI \
+     BLAST+ throws an exception that names its source file";
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
 /// `GetUniqSeqCoverage`: the query letters of the Seq-aligns of one subject, where a part of a
 /// Seq-align whose subject letters a Seq-align before it covered does not count (its query
 /// positions mapped through the alignment's columns: the Dense-seg as it is, a Dense-diag
-/// Seq-align's made by `CreateDensegFromDendiag`, which the first Seq-align's form decides).
-/// The ranges are BLASTN's (`algorithm::blastn::tabular`).
+/// Seq-align's made by `CreateDensegFromDendiag`, which the first Seq-align's form decides; the
+/// first's ranges are read in every form, discontinuous segments too). The ranges are BLASTN's
+/// (`algorithm::blastn::tabular`).
 pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop> {
     use crate::algorithm::blastn::tabular::{RangeCollection, SeqRange};
     let Some((first, rest)) = group.split_first() else {
         return Ok(0);
     };
-    let variant = first.variant();
     let range = |align: &ReadAlign<'_>, row: usize| -> Result<SeqRange, ReadStop> {
         let (from, to) = align.row_range(row)?;
         Ok(SeqRange::new(from, to))
@@ -797,20 +809,24 @@ pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop
             subject_ranges.combine_with(align_subject);
             continue;
         }
-        if align.variant() != variant {
-            return Err(ReadStop::Unsupported(
-                "the Seq-aligns of a subject in more than one of the Dense-seg, Dense-diag and \
-                 Std-seg forms",
-            ));
+        // The Dense-seg of a Dense-diag Seq-align where the first is one (`CreateDensegFromDendiag`,
+        // whose `CException` on another form names no input), else the Seq-align's own
+        // (`GetDenseg()`, NCBI's `CInvalidChoiceSelection` on another form).
+        match (first.variant(), align.variant()) {
+            ("std", _) | (_, "std") => return Err(ReadStop::Unsupported(QCOVUS_STD)),
+            ("dendiag", "dendiag") => {}
+            ("dendiag", _) => return Err(ReadStop::Unsupported(QCOVUS_AFTER_DENDIAG)),
+            (_, "denseg") => {}
+            (_, current) => {
+                return Err(ReadStop::Stop(Stop::InvalidSelection {
+                    module: "NCBI-Seqalign",
+                    type_name: "Seq-align.segs",
+                    required: "denseg",
+                    current,
+                }))
+            }
         }
-        if variant == "std" {
-            // `GetDenseg()` of a Std-seg Seq-align: NCBI's `CInvalidChoiceSelection`.
-            return Err(ReadStop::Unsupported(
-                "qcovus of Std-seg Seq-aligns of a subject whose subject ranges overlap in part, \
-                 where NCBI BLAST+ reads a Dense-seg of a Std-seg",
-            ));
-        }
-        let ds = align.dense_seg(false)?;
+        let ds = align.pair_dense_seg()?;
         let denseg = Denseg::pair(
             [SeqKey::Query, SeqKey::Subject(0)],
             &ds.starts,

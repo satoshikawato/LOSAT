@@ -1049,3 +1049,15 @@ pw0_disc_q2_sorthits3	-archive in/disc_q2.asn -sorthits 3
 pw0_disc_q2_sorthsps2	-archive in/disc_q2.asn -sorthsps 2
 refused_pw_disc_display	-archive in/disc.asn -num_descriptions 0
 refused_pw_disc_sort_past_table	-archive in/disc_q2.asn -sorthits 1 -num_descriptions 1
+# Rows from refused_pw_disc_matrix_only on (line WQA item D43, review r1's H1, H2 and L1, ad-WQA-30, 2026-12-01): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/scripts/mk_f.py: in/disc_rp0.asn is in/disc.asn with the algorithm options MatchReward 0 and MismatchPenalty 0 (blastn's matrix-only scoring: NCBI writes no description table); in/disc_global.asn, in/disc.asn with its Seq-align of type global (no description table either); in/disc_hspnum.asn, in/disc.asn with a score seq_hspnum 1 first in its Seq-align's scores (the description table takes the subject's values from the scores and reads no segments), in/disc_hspnum_real.asn the same with the real value 1 (NCBI's GetInt() throws: an invalid archive); in/disc_hspnum_s2.asn, in/db.asn with each Seq-align of its first query in a Disc-seg, the first with seq_hspnum 1 (the table reads the second's segments: an invalid archive); in/disc_ds_qcovus.asn, in/bn.asn with its Seq-align in a Disc-seg, then a Dense-seg of the same subject at subject letters 151-270 (qcovus maps the later Dense-seg as NCBI's GetUniqSeqCoverage does); in/ds_disc_qcovus.asn, the two the other way round, the later in a Disc-seg (GetDenseg() throws). The refused_* rows are LOSAT's refusals of a Disc-seg that only NCBI's alignment display reads (NCBI writes the report, rc 0); NCBI's bytes stay in ncbi/.
+refused_pw_disc_matrix_only	-archive in/disc_rp0.asn
+refused_pw_disc_matrix_only_sorthits1	-archive in/disc_rp0.asn -sorthits 1
+refused_qa1_disc_matrix_only	-archive in/disc_rp0.asn -outfmt 1
+refused_pw_disc_global	-archive in/disc_global.asn
+refused_pw_disc_global_sorthits1	-archive in/disc_global.asn -sorthits 1
+refused_pw_disc_hspnum	-archive in/disc_hspnum.asn
+refused_pw_disc_hspnum_sorthits1	-archive in/disc_hspnum.asn -sorthits 1
+pw0_disc_hspnum_real	-archive in/disc_hspnum_real.asn
+pw0_disc_hspnum_s2	-archive in/disc_hspnum_s2.asn
+of6_disc_ds_qcovus	-archive in/disc_ds_qcovus.asn -outfmt '6 qseqid sseqid qcovus'
+of6_ds_disc_qcovus	-archive in/ds_disc_qcovus.asn -outfmt '6 qseqid sseqid qcovus'

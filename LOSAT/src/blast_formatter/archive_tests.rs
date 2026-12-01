@@ -538,3 +538,117 @@ fn a_pairwise_report_ends_where_its_table_reads_discontinuous_segments() {
         assert!(err.contains("a discontinuous Seq-align"), "{err}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181, 558-566
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
+// Discontinuous segments that NCBI's description table does not read are refused, as only its
+// alignment display reads them: the table does not run under blastn's matrix-only scoring
+// (reward and penalty 0) nor where the query's first Seq-align is of `type global`, and it takes
+// a run's values from the scores of the run's first Seq-align where they give a `seq_hspnum`
+// other than 0. A `seq_hspnum` of a real value throws (NCBI's invalid archive), and a later run
+// that the table reads still ends the report (fixture rows of tests/blast_formatter: NCBI writes
+// the reports of the refused archives, rc 0).
+#[test]
+fn discontinuous_segments_that_the_description_table_does_not_read_are_refused() {
+    let dense = dense_at(0, 100, 120);
+    let disc = disc_of(std::slice::from_ref(&dense), true);
+    let text = |aligns: &[String]| String::from_utf8(bn_with(aligns)).unwrap();
+    let matrix_only = |mut archive: String| {
+        let at = archive.find("name \"EffectiveSearchSpace\",").unwrap();
+        let end = at + archive[at..].find("        }").unwrap() + "        }".len();
+        archive.insert_str(
+            end,
+            ",\n        {\n          name \"MatchReward\",\n          value integer 0\n        },\n\
+             \x20       {\n          name \"MismatchPenalty\",\n          value integer 0\n        }",
+        );
+        archive.into_bytes()
+    };
+    let hsp_num = |value: &str| {
+        disc.replacen(
+            "score {",
+            &format!("score {{ {{ id str \"seq_hspnum\", value {value} }},"),
+            1,
+        )
+    };
+    let refused = |archive: &[u8], words: &[&str]| {
+        let (status, out, err) = run_on(archive, words);
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{words:?}: {err}");
+        err
+    };
+    let display = "a discontinuous Seq-align that NCBI BLAST+'s description table does not read";
+    // The Dense-seg's reports are written.
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&dense))),
+        text(&[dense.replacen("type partial", "type global", 1)]).into_bytes(),
+    ] {
+        assert_eq!(run_on(&archive, &["-outfmt", "0"]).0, 0);
+    }
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&disc))),
+        text(&[disc.replacen("type partial", "type global", 1)]).into_bytes(),
+        text(&[hsp_num("int 1")]).into_bytes(),
+        text(&[hsp_num("int 1"), dense.clone()]).into_bytes(),
+    ] {
+        for words in [&["-outfmt", "0"][..], &["-outfmt", "1"][..]] {
+            assert!(refused(&archive, words).contains(display));
+        }
+    }
+    for archive in [
+        matrix_only(text(std::slice::from_ref(&disc))),
+        text(&[disc.replacen("type partial", "type global", 1)]).into_bytes(),
+    ] {
+        assert!(refused(&archive, &["-sorthits", "1"]).contains(display));
+    }
+    // A sort may put a Seq-align whose scores give the table its values first.
+    let sorted = refused(text(&[hsp_num("int 1")]).as_bytes(), &["-sorthits", "1"]);
+    assert!(
+        sorted.contains("give NCBI BLAST+'s description table its values"),
+        "{sorted}"
+    );
+    // `seq_hspnum` 0 reads the segments; a real value throws.
+    let ends = run_on(
+        text(std::slice::from_ref(&disc)).as_bytes(),
+        &["-outfmt", "0"],
+    );
+    assert_eq!(
+        (ends.0, ends.2.as_str()),
+        (1, invalid_archive_text().as_str())
+    );
+    for value in ["int 0", "real { 1, 10, 0 }"] {
+        assert_eq!(
+            run_on(text(&[hsp_num(value)]).as_bytes(), &["-outfmt", "0"]),
+            ends,
+            "{value}"
+        );
+    }
+    // The table reads the second subject's segments after the first's scores: NCBI's error, after
+    // the database was opened (`PrintFormattedOutput` opens it before any query is formatted; an
+    // archive whose database cannot be opened is refused first). The fixture names its database
+    // relative to tests/blast_formatter, where the fixture rows run; the lib tests run in the
+    // crate's directory, so the name is made absolute (an ASN.1 string doubles a quote).
+    let second = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/disc_hspnum_s2.asn"
+    ))
+    .unwrap();
+    let named = "subject database \"in/db/s3\",";
+    assert_eq!(second.matches(named).count(), 1);
+    let database = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/db/s3"
+    );
+    let second = second.replacen(
+        named,
+        &format!("subject database \"{}\",", database.replace('"', "\"\"")),
+        1,
+    );
+    let (status, out, err) = run_on(second.as_bytes(), &["-outfmt", "0"]);
+    assert_eq!((status, err), (1, invalid_archive_text()));
+    assert!(
+        out.ends_with(b"Length=120\n"),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
+}

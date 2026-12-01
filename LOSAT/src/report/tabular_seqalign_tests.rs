@@ -133,6 +133,62 @@ fn qcovs_is_set_on_the_first_row_of_each_subject() {
     assert_eq!(scores[1].0, 60);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1155
+// `GetUniqSeqCoverage` reads the first Seq-align's ranges in every form; a later one whose
+// subject range overlaps in part maps through `GetDenseg()` (NCBI's `CInvalidChoiceSelection` on
+// another form), or where the first is of Dense-diags through `CreateDensegFromDendiag` (whose
+// exception on another form is refused).
+#[test]
+fn qcovus_maps_a_later_seq_align_by_the_first_seq_align_s_form() {
+    let dense = |q: u32, s: u32| {
+        format!(
+            "{{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ local str \"q1\", \
+             local str \"s1\" }}, starts {{ {q}, {s} }}, lens {{ 10 }} }} }}"
+        )
+    };
+    let diag = |q: u32, s: u32| {
+        format!(
+            "{{ type diags, dim 2, segs dendiag {{ {{ dim 2, ids {{ local str \"q1\", local \
+             str \"s1\" }}, starts {{ {q}, {s} }}, len 10 }} }} }}"
+        )
+    };
+    let disc = |inner: String| format!("{{ type partial, dim 2, segs disc {{ {inner} }} }}");
+    let coverage = |first: String, later: String| {
+        let first = value(&format!("Seq-align ::= {first}"));
+        let later = value(&format!("Seq-align ::= {later}"));
+        let set = [
+            V::new(named::SEQ_ALIGN, &first),
+            V::new(named::SEQ_ALIGN, &later),
+        ];
+        uniq_seq_coverage(&read_set(&set, false))
+    };
+    // Query 0-9 over subject 10-19, then query 20-29 over subject 15-24: subject 20-24 is new,
+    // query 25-29: 15 letters.
+    assert_eq!(coverage(dense(0, 10), dense(20, 15)).unwrap(), 15);
+    assert_eq!(coverage(disc(dense(0, 10)), dense(20, 15)).unwrap(), 15);
+    assert_eq!(coverage(diag(0, 10), diag(20, 15)).unwrap(), 15);
+    let thrown = |first: String, later: String| match coverage(first, later) {
+        Err(ReadStop::Stop(Stop::InvalidSelection {
+            type_name: "Seq-align.segs",
+            required: "denseg",
+            current,
+            ..
+        })) => current,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(thrown(dense(0, 10), disc(dense(20, 15))), "disc");
+    assert_eq!(thrown(disc(dense(0, 10)), disc(dense(20, 15))), "disc");
+    assert_eq!(thrown(dense(0, 10), diag(20, 15)), "dendiag");
+    assert!(matches!(
+        coverage(diag(0, 10), dense(20, 15)),
+        Err(ReadStop::Unsupported(_))
+    ));
+    // A later Seq-align of a form NCBI does not map, whose subject letters are all new, adds its
+    // query range as it is.
+    assert_eq!(coverage(dense(0, 10), disc(dense(20, 30))).unwrap(), 20);
+}
+
 /// A Std-seg Seq-align of one segment whose query row is `query` and subject row `subject`.
 fn std_seg(query: &str, subject: &str) -> Value {
     value(&format!(

@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 29] = [
+const REFUSED_ROWS: [RefusedRow; 36] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -835,7 +835,7 @@ const REFUSED_ROWS: [RefusedRow; 29] = [
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a discontinuous Seq-align past the Seq-aligns of the description table",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
     },
     // A Disc-seg under `-sorthits 1` with more subjects than `-num_descriptions`: the sort's order
     // decides whether NCBI's description table reads it (here it does: NCBI's error).
@@ -846,6 +846,68 @@ const REFUSED_ROWS: [RefusedRow; 29] = [
         ncbi_status: 1,
         ncbi_err: "Invalid input format for BLAST Archive.",
         losat_err: "more subjects than -num_descriptions",
+    },
+    // A Disc-seg under blastn's matrix-only scoring (reward and penalty 0) or a first Seq-align of
+    // `type global`, where NCBI writes no description table, and one whose subject's first
+    // Seq-align has a `seq_hspnum` score other than 0, from which the table takes its values:
+    // only NCBI's alignment display reads it, and shows it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_matrix_only_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_qa1_disc_matrix_only",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_global_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+    },
+    // The same under `-sorthits 1`: a sort may put a Seq-align whose scores give the table its
+    // values first.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_hspnum_sorthits1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose scores give NCBI BLAST+'s description table its values",
     },
 ];
 

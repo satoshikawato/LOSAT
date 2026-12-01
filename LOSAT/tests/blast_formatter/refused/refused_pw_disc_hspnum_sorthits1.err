@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a discontinuous Seq-align with -sorthits or -sorthsps above 0 among Seq-aligns whose segments or scores do not read, or whose scores give NCBI BLAST+'s description table its values are not supported by LOSAT's BLAST_FORMATTER

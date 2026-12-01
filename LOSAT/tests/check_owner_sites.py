@@ -774,7 +774,8 @@ WRAP_TYPE_ALIAS_RE = re.compile(
     r"type\s+\w+\s*=\s*(?:[A-Za-z_]\w*\s*::\s*)*ErrorAfterBatchReports\s*;"
 )
 WRAP_NOT_CONSTRUCTORS = frozenset({"title_posts"})
-HEAD_BEFORE_LITERAL_RE = re.compile(r"\b(?:struct|impl|for)\s+(?:[A-Za-z_][A-Za-z0-9_:]*::)?$")
+# a path before the literal is whole `name::` segments, so a segment never takes the `::` that follows it
+HEAD_BEFORE_LITERAL_RE = re.compile(r"\b(?:struct|impl|for)\s+(?:[A-Za-z_][A-Za-z0-9_]*::)*$")
 PATTERN_AFTER_RE = re.compile(r"[\s)]*(?:=>|=(?!=)|\||if\b)")
 # `..`, then spaces, an optional `,` and spaces: the `,` belongs to the optional group with the
 # spaces after it, so no two neighbouring repeats can take the same space.

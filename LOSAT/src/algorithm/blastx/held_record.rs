@@ -337,10 +337,10 @@ fn pack_block(letters: &[u8; BLOCK], bytes: &mut [u8; BLOCK / 2]) -> u8 {
 fn common_code(letter: u8) -> u8 {
     let upper = letter & 0xdf;
     u8::from(upper == b'A')
-        | u8::from(upper == b'C') << 1
-        | u8::from(upper == b'G') << 2
-        | u8::from(upper == b'T') << 3
-        | u8::from(upper == b'N') * 15
+        | (u8::from(upper == b'C') << 1)
+        | (u8::from(upper == b'G') << 2)
+        | (u8::from(upper == b'T') << 3)
+        | (u8::from(upper == b'N') * 15)
 }
 
 /// `value` as the 32 bits that hold every record LOSAT reads (`MAX_RECORD_LETTERS`), and the

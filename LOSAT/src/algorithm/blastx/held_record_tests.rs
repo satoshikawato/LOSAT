@@ -137,12 +137,21 @@ fn blocks_of_common_letters_and_of_others_pack_alike() {
     }
     // Blocks of common letters only, with a rare code (`R`, `U`) in one, lower case in a common
     // block and in a rare one; each record a whole number of blocks and not.
-    let common: Vec<u8> = b"ACGTN".iter().copied().cycle().take(4 * BLOCK + 7).collect();
+    let common: Vec<u8> = b"ACGTN"
+        .iter()
+        .copied()
+        .cycle()
+        .take(4 * BLOCK + 7)
+        .collect();
     for (at, letter, masks) in [
         (0, b'A', vec![]),
         (BLOCK + 5, b'R', vec![]),
         (2 * BLOCK, b'U', vec![(3, 9)]),
-        (4 * BLOCK + 2, b'U', vec![(BLOCK + 1, BLOCK + 1), (4 * BLOCK, 4 * BLOCK + 6)]),
+        (
+            4 * BLOCK + 2,
+            b'U',
+            vec![(BLOCK + 1, BLOCK + 1), (4 * BLOCK, 4 * BLOCK + 6)],
+        ),
     ] {
         for length in [BLOCK, 3 * BLOCK, 4 * BLOCK + 3, 4 * BLOCK + 7] {
             let mut letters = common[..length].to_vec();

@@ -1,0 +1,276 @@
+
+@OUT@/b.xml 359
+<?xml version="1.0"?>
+<BlastXML2
+xmlns="http://www.ncbi.nlm.nih.gov"
+xmlns:xi="http://www.w3.org/2003/XInclude"
+xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd">
+	<xi:include href="b_1.xml"/>
+	<xi:include href="b_2.xml"/>
+</BlastXML2>
+
+@OUT@/b_1.xml 4847
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastOutput2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+  <report>
+    <Report>
+      <program>blastn</program>
+      <version>BLASTN 2.17.0+</version>
+      <reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</reference>
+      <search-target>
+        <Target>
+          <db>in/db/s3</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <expect>10</expect>
+          <sc-match>1</sc-match>
+          <sc-mismatch>-2</sc-mismatch>
+          <gap-open>0</gap-open>
+          <gap-extend>0</gap-extend>
+          <filter>L;m;</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>q1 query one</query-title>
+              <query-len>120</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|0</id>
+                      <accession>0</accession>
+                      <title>s1 subject one</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>217.178</bit-score>
+                      <score>117</score>
+                      <evalue>4.47693e-61</evalue>
+                      <identity>119</identity>
+                      <query-from>1</query-from>
+                      <query-to>120</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>101</hit-from>
+                      <hit-to>220</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>120</align-len>
+                      <gaps>0</gaps>
+                      <qseq>CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACAATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA</qseq>
+                      <hseq>CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA</hseq>
+                      <midline>|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|1</id>
+                      <accession>1</accession>
+                      <title>s2 subject two</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>204.252</bit-score>
+                      <score>110</score>
+                      <evalue>3.48545e-57</evalue>
+                      <identity>116</identity>
+                      <query-from>2</query-from>
+                      <query-to>120</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>102</hit-from>
+                      <hit-to>220</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>119</align-len>
+                      <gaps>0</gaps>
+                      <qseq>GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCACAATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA</qseq>
+                      <hseq>GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCACCATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||| ||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>3</db-num>
+                  <db-len>1000</db-len>
+                  <hsp-len>10</hsp-len>
+                  <eff-space>106700</eff-space>
+                  <kappa>0.46</kappa>
+                  <lambda>1.28</lambda>
+                  <entropy>0.85</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+@OUT@/b_2.xml 6236
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastOutput2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+  <report>
+    <Report>
+      <program>blastn</program>
+      <version>BLASTN 2.17.0+</version>
+      <reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</reference>
+      <search-target>
+        <Target>
+          <db>in/db/s3</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <expect>10</expect>
+          <sc-match>1</sc-match>
+          <sc-mismatch>-2</sc-mismatch>
+          <gap-open>0</gap-open>
+          <gap-extend>0</gap-extend>
+          <filter>L;m;</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_2</query-id>
+              <query-title>q2 query two</query-title>
+              <query-len>100</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|2</id>
+                      <accession>2</accession>
+                      <title>s3 subject three</title>
+                    </HitDescr>
+                  </description>
+                  <len>200</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>185.785</bit-score>
+                      <score>100</score>
+                      <evalue>1.03295e-51</evalue>
+                      <identity>100</identity>
+                      <query-from>1</query-from>
+                      <query-to>100</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>31</hit-from>
+                      <hit-to>130</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>100</align-len>
+                      <gaps>0</gaps>
+                      <qseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA</qseq>
+                      <hseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|0</id>
+                      <accession>0</accession>
+                      <title>s1 subject one</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>185.785</bit-score>
+                      <score>100</score>
+                      <evalue>1.03295e-51</evalue>
+                      <identity>100</identity>
+                      <query-from>1</query-from>
+                      <query-to>100</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>231</hit-from>
+                      <hit-to>330</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>100</align-len>
+                      <gaps>0</gaps>
+                      <qseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA</qseq>
+                      <hseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>3</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|1</id>
+                      <accession>1</accession>
+                      <title>s2 subject two</title>
+                    </HitDescr>
+                  </description>
+                  <len>400</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>174.705</bit-score>
+                      <score>94</score>
+                      <evalue>2.23594e-48</evalue>
+                      <identity>98</identity>
+                      <query-from>1</query-from>
+                      <query-to>100</query-to>
+                      <query-strand>Plus</query-strand>
+                      <hit-from>231</hit-from>
+                      <hit-to>330</hit-to>
+                      <hit-strand>Plus</hit-strand>
+                      <align-len>100</align-len>
+                      <gaps>0</gaps>
+                      <qseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA</qseq>
+                      <hseq>AGGTGGTGGTCGACGACTGTGGTTAGTCGTAGCGCTGGCACCCAATTGGCGTTGTTCACTCCCTAAACGCAGAAACAGATCTCCTCACACCCCGTACCAA</hseq>
+                      <midline>|||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>3</db-num>
+                  <db-len>1000</db-len>
+                  <hsp-len>10</hsp-len>
+                  <eff-space>87300</eff-space>
+                  <kappa>0.46</kappa>
+                  <lambda>1.28</lambda>
+                  <entropy>0.85</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>

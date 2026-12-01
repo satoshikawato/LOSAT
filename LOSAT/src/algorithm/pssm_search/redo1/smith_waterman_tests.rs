@@ -69,9 +69,10 @@ fn run_of(consensus: &[u8]) -> RedoRun<'_> {
         k.glibc_ln(),
         (11, 1),
         (25.0, 0),
-        QueryPssm {
-            rows: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; consensus.len()],
-        },
+        QueryPssm::new(vec![
+            [0; crate::core::blast_util::BLASTAA_SIZE];
+            consensus.len()
+        ]),
         PssmGapScratch::new(),
     )
     .with_bound_check()

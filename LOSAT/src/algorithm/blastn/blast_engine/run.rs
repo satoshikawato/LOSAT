@@ -4,7 +4,7 @@
 //! search process.
 
 use crate::api::local_blast::{FormatOutput, FormatProbe, OutputSink, ReportOutputs};
-use crate::common::GapEditOp;
+use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
 use anyhow::Result;
@@ -58,9 +58,9 @@ use super::super::filtering::{
     purge_hsps_with_common_endpoints_ex, reevaluate_hsp_with_ambiguities_gapped, subject_best_hit,
 };
 use super::super::hsp::{
-    adjust_blastn_offsets, evalue_comp, get_prelim_hitlist_size, sort_hsplist_by_evalue,
-    sort_hsps_by_score, trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp,
-    BlastnHspList, BlastnOutputFormat, HitList, HitListEntry,
+    adjust_blastn_offsets, get_prelim_hitlist_size, sort_hsplist_by_evalue, sort_hsps_by_score,
+    trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp, BlastnHspList,
+    BlastnOutputFormat, HitList, HitListEntry,
 };
 use super::super::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
 use super::super::lookup::{
@@ -440,7 +440,7 @@ fn calculate_blastn_context_statistics(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:662-664
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1996-1998
 // The HSP survives unless `evalue > cutoff`, the same comparison as C (a NaN
-// e-value survives; LOSAT rejects a NaN `-evalue` before the search).
+// e-value survives, and a NaN `-evalue`, which NCBI's option check lets pass, keeps every HSP).
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn hsp_survives_evalue_reap(evalue: f64, cutoff: f64) -> bool {
     !(evalue > cutoff)
@@ -3541,13 +3541,8 @@ impl HitListEntry for PrelimHspList {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1740-1748
     fn update_best_evalue(&mut self) {
-        let mut best = i32::MAX as f64;
-        for hsp in &self.hsps {
-            if hsp.prelim_evalue < best {
-                best = hsp.prelim_evalue;
-            }
-        }
-        self.best_evalue = best;
+        self.best_evalue =
+            crate::common::best_evalue(self.hsps.iter().map(|hsp| hsp.prelim_evalue));
     }
 
     fn first_score(&self) -> Option<i32> {
@@ -5544,6 +5539,7 @@ fn post_process_hits_and_write(
                 subject: subject_masks.as_deref(),
                 database: database_masks.as_deref(),
             },
+            report_write::subject_names_of(report),
             report.ungapped,
         )
     });
@@ -5777,10 +5773,7 @@ fn post_process_hits_and_write(
                             query_records: report.query_records,
                             subjects: report.subjects,
                             subject_placements: report.ranges.subjects.placements,
-                            parsed: report.database_parsed,
-                            listed_ordinals: report
-                                .database_ordinals
-                                .zip(report.database_reader.map(|reader| reader.oid_map())),
+                            names: report_write::subject_names_of(report),
                             show_gis: report.show_gis,
                             rows: rows
                                 .as_ref()
@@ -6249,10 +6242,14 @@ pub fn run(
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match args.database_name() {
         Some(_) => {
-            match args
-                .db_filter
-                .resolve(&settings, args.app().ncbi_name(), &mut *diagnostics)
-            {
+            match args.db_filter.resolve(
+                &settings,
+                args.app().ncbi_name(),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *diagnostics,
+                    archive.as_ref(),
+                ),
+            ) {
                 Ok(list) => list,
                 Err(error) => {
                     write_run_error_archive(&args, archive.as_ref(), &error);
@@ -7285,9 +7282,14 @@ fn search_database(
     within: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list =
-        args.db_filter
-            .resolve(&settings, args.app().ncbi_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app().ncbi_name(),
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.resolve_dust()?;
@@ -7579,10 +7581,7 @@ fn database_search_error(
     intro: BlastnIntro,
     shown: &ShownSubjects,
 ) -> anyhow::Error {
-    let error = match error.downcast::<database::PreliminaryReadError>() {
-        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
-        Err(error) => error,
-    };
+    let error = crate::algorithm::common::database::batch_read_error(error);
     if !error.is::<crate::cli::NativeError>() {
         return error;
     }
@@ -8850,7 +8849,29 @@ fn run_in_pool(
             )
             .into());
         }
-        warnings[start].append(&batch_title_warnings);
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
+        // The batch's search follows: where what NCBI wrote before the batch's messages is written
+        // (for the first batch the prologs, unless one comes with the first report,
+        // `prolog_with_report`; for a later batch the reports of the batches before, written as
+        // the loop takes each batch, `x_rpt_stream`), what NCBI wrote before the search is made
+        // now, the batch's messages and its search strategy request with them
+        // (`ostream::before_wait`). Else they come before the batch's first report, after what
+        // comes before them.
+        let written_before = match input_start {
+            0 => !output_formats
+                .iter()
+                .any(|&format| prolog_with_report(format)),
+            _ => stream.acting(),
+        };
+        if written_before {
+            crate::report::ostream::before_wait(
+                &batch_title_warnings,
+                &mut *outputs.diagnostics,
+                archive,
+            )?;
+        } else {
+            warnings[start].append(&batch_title_warnings);
+        }
         // NCBI restricts the lower-case runs of each whole record to the chunks of a split
         // batch, and of the letters outside a `-query_loc` interval the one before it reaches
         // them (`query_split::restrict_masks_with_letter_before`); WindowMasker replaces the
@@ -10086,32 +10107,6 @@ fn write_reports_untimed(
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
     let query_records = queries.searched;
-    // Outfmt 0 only, each such output's refusal (`refuse_shared_masks_in`): the query-anchored
-    // sections (outfmt 1 to 4) draw these masks as NCBI does (`query_anchored::fill_loc_list`).
-    if args.parse_deflines {
-        crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-            outputs
-                .formats
-                .iter_mut()
-                .zip(output_formats)
-                .filter(|(_, output_format)| {
-                    **output_format
-                        == BlastnOutputFormat::Pairwise(
-                            crate::report::pairwise::PairwiseView::Pairwise,
-                        )
-                })
-                .map(|(format, _)| &mut format.refusal),
-            query_records,
-            |query| {
-                results
-                    .query_masks
-                    .get(query)
-                    .is_some_and(|m| !m.is_empty())
-            },
-            args.lcase_masking,
-            args.app().name(),
-        )?;
-    }
     let megablast = args.structured_megablast_reference();
     let config = configure_task(args);
     let mut hit_lists = results.hit_lists;

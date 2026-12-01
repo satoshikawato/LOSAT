@@ -351,6 +351,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
   },
   {
     name: 'storage full: the run fails with the reason, and committed runs stay readable',
+    needs: 'quota',
     async run(env) {
       const earlier = await openWriter(env, 'run-l');
       await earlier.write(6, bytes('earlier result\n'));

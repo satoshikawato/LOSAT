@@ -5490,6 +5490,18 @@ impl ParsedSubject {
             && scope().has_key(&self.query_scope_keys().own)
     }
 
+    /// Whether LOSAT's load of this subject writes a text that NCBI's does not make where its
+    /// scope finds a query for the subject (it loads nothing of it then): a taxid where the run's
+    /// loads write the taxonomy database's texts (`load_texts`,
+    /// `common::database::TaxdbRun::loads_write_texts`), or the warning of a UTF8String header
+    /// that its lookup reads (`scope_utf8_read`): the two loads of a sequence found by a generated
+    /// id that `query_bioseq::check` refuses (`LOAD_EFFECT`, where its reports load it), and
+    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch_reading`;
+    /// line RG item X7-1r).
+    pub fn load_writes_text(&self, load_texts: bool) -> bool {
+        (load_texts && self.first_source_taxid().is_some()) || self.scope_utf8_read().is_some()
+    }
+
     /// LOSAT's words for why NCBI's prefetch stops at this subject ([`ParsedSubject::prefetch_stops`]),
     /// for the refusals of a stop whose bytes LOSAT does not know: the Seq-align id, what fails
     /// (the lookup on a file, or the build of the Bioseq of this record or of the sequence that
@@ -7558,8 +7570,17 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// What each batch's prefetch gave for each subject of its prefetch set, by key
-    /// ([`HitLoads::prefetched`]).
-    prefetched: std::collections::HashMap<usize, HitLoad>,
+    /// ([`HitLoads::prefetched`]). Looked up for every reported subject of a batch (its checks and
+    /// writes), by a hasher of the integer key rather than SipHash (~150 instructions a lookup);
+    /// nothing reads it in its iteration order.
+    prefetched: rustc_hash::FxHashMap<usize, HitLoad>,
+    /// The batch whose prefetch gave another sequence for each subject that the walk's last
+    /// answer of `prefetched` gives one for, by its number (`ReportRead::batch`), or that the walk
+    /// prefetched again after such an answer ([`HitLoads::prefetched_batch`]): `None` where LOSAT
+    /// does not name one batch (none named; the subject in the prefetches of several batches,
+    /// whose last answer `prefetched` keeps, RG-D R2-H2). Only these: any other answer names no
+    /// batch.
+    prefetch_batches: std::collections::HashMap<usize, Option<usize>>,
     /// The subjects with a written holder that a report of a batch without the prefetch reads
     /// ([`HitLoads::read_alone`]).
     read_alone: std::collections::HashSet<usize>,
@@ -7842,7 +7863,7 @@ impl HitLoads {
                 .remove(&read.batch)
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
-                failed_prefetched.extend(loads.failed_prefetch(walk, keys, &parsed));
+                failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));
             }
             if !read.one_by_one {
                 // A batch's prefetch loads every subject of its reports before them, and the
@@ -7860,7 +7881,7 @@ impl HitLoads {
                         .collect();
                     let answers = walk.bulk(subjects.iter().copied());
                     for (&key, &answer) in &answers {
-                        loads.prefetched.insert(key, answer);
+                        loads.note_prefetched(read.batch, key, answer);
                         if let HitLoad::Shown(shown) = answer {
                             if shown_keys.contains(&key) {
                                 loads.shown.insert(key, shown);
@@ -8030,7 +8051,9 @@ impl HitLoads {
             // The stopping batch's prefetch, after the reports (`CallReads::stop`).
             walk.enter(*batch);
             let answers = walk.bulk(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
-            loads.prefetched.extend(answers);
+            for (key, answer) in answers {
+                loads.note_prefetched(*batch, key, answer);
+            }
         }
         // The stopping prefetch's loads: NCBI writes no report of its batch, and the run's record
         // keeps the loads before the stop alone.
@@ -8120,17 +8143,18 @@ impl HitLoads {
             .collect();
     }
 
-    /// The prefetch of a batch that fails at a subject whose lookup throws on the id
-    /// (`ReportRead::prefetch_fails`), whose prefetch set is `prefetched` (the subjects of its
-    /// reports and its further ones, `CallReads::prefetched`): each subject whose load does not
-    /// throw may have been loaded before the failure ([`ScopeWalk::failed_prefetch`]); what the
-    /// places give then for each subject's Seq-align id ([`ScopeWalk::peek`]: where an earlier
-    /// blob of the pass registered the id of one that throws, the prefetch gave that blob for it)
-    /// is the prefetch's answer ([`HitLoads::prefetched`]). The keys that may have been loaded.
+    /// The prefetch of the batch `batch` (`ReportRead::batch`) that fails at a subject whose
+    /// lookup throws on the id (`ReportRead::prefetch_fails`), whose prefetch set is `prefetched`
+    /// (the subjects of its reports and its further ones, `CallReads::prefetched`): each subject
+    /// whose load does not throw may have been loaded before the failure
+    /// ([`ScopeWalk::failed_prefetch`]); what the places give then for each subject's Seq-align id
+    /// ([`ScopeWalk::peek`]: where an earlier blob of the pass registered the id of one that
+    /// throws, the prefetch gave that blob for it) is the prefetch's answer
+    /// ([`HitLoads::prefetched`]). The keys that may have been loaded.
     fn failed_prefetch<'p>(
         &mut self,
         walk: &mut ScopeWalk,
-        prefetched: Vec<usize>,
+        (batch, prefetched): (Option<usize>, Vec<usize>),
         parsed: &impl Fn(usize) -> Option<&'p ParsedSubject>,
     ) -> Vec<usize> {
         let keys: Vec<usize> = prefetched
@@ -8141,7 +8165,7 @@ impl HitLoads {
         walk.failed_prefetch(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
         for key in prefetched {
             if let Some(subject) = parsed(key) {
-                self.prefetched.insert(key, walk.peek(subject));
+                self.note_prefetched(batch, key, walk.peek(subject));
             }
         }
         keys
@@ -8228,7 +8252,7 @@ impl HitLoads {
                     .filter_map(|&key| parsed(key).map(|subject| (key, subject)))
                     .collect();
                 for (key, answer) in walk.bulk(batch) {
-                    self.prefetched.insert(key, answer);
+                    self.note_prefetched(read.batch, key, answer);
                     if let HitLoad::Shown(shown) = answer {
                         self.shown.insert(key, shown);
                     }
@@ -8307,7 +8331,9 @@ impl HitLoads {
         if let Some((batch, keys)) = &call.stop {
             walk.enter(*batch);
             let answers = walk.bulk(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
-            self.prefetched.extend(answers);
+            for (key, answer) in answers {
+                self.note_prefetched(*batch, key, answer);
+            }
         }
     }
 
@@ -8536,6 +8562,11 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, load)| Some((key(old)?, load)))
                 .collect(),
+            prefetch_batches: self
+                .prefetch_batches
+                .into_iter()
+                .filter_map(|(old, batch)| Some((key(old)?, batch)))
+                .collect(),
             read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
             loader_holds: self.loader_holds.into_iter().filter_map(&key).collect(),
             after_shown: self
@@ -8612,6 +8643,28 @@ impl HitLoads {
     /// (`common::database::check_prefetched_parsed`, `common::database::batch_prefetch`).
     pub fn prefetched(&self, key: usize) -> Option<HitLoad> {
         self.prefetched.get(&key).copied()
+    }
+
+    /// The query batch, by its number in the run's record (`ReportRead::batch`), whose prefetch
+    /// gave another sequence for the subject `key` ([`HitLoads::prefetched`], `HitLoad::Shown`):
+    /// `None` where LOSAT does not name one batch (several batches' prefetches read the subject,
+    /// or the report named none). The checks after the prefetches ask the lookups before it
+    /// (`common::database::PrefetchLookups::of_batch`).
+    pub fn prefetched_batch(&self, key: usize) -> Option<usize> {
+        self.prefetch_batches.get(&key).copied().flatten()
+    }
+
+    /// Notes what the prefetch of the query batch `batch` (`ReportRead::batch`) gave for the
+    /// subject `key` ([`HitLoads::prefetched`]): another sequence names the batch
+    /// ([`HitLoads::prefetched_batch`]), and an answer after another (the walk's prefetches of one
+    /// batch read each subject once: of another batch) names none.
+    fn note_prefetched(&mut self, batch: Option<usize>, key: usize, answer: HitLoad) {
+        let again = self.prefetched.insert(key, answer).is_some();
+        if matches!(answer, HitLoad::Shown(_))
+            || (again && self.prefetch_batches.contains_key(&key))
+        {
+            self.prefetch_batches.insert(key, batch.filter(|_| !again));
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
@@ -8958,6 +9011,22 @@ impl HitLoads {
         for &(key, row) in copies {
             loads.join_copies(key, row);
         }
+        loads
+    }
+
+    /// Loads of a run whose formats write the holders' records ([`HitLoads::writes_shown`]) where
+    /// the one load of the subject `key` gives the sequence `holder` (`ShownBy::Holder`) by its
+    /// definition line `line` ([`HitLoads::written_holder`]; the holder writer's tests,
+    /// `common::database::ShownHolders::shown`).
+    #[cfg(test)]
+    pub(crate) fn writing_holder(key: usize, holder: DbSequence, line: u32) -> Self {
+        let mut loads = Self {
+            writes_shown: true,
+            ..Self::default()
+        };
+        let shown = ShownInstead::new(Some(holder), ShownBy::Holder, line);
+        loads.shown.insert(key, shown);
+        loads.note_shown(key, shown, &Default::default());
         loads
     }
 

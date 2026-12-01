@@ -83,7 +83,7 @@ A pattern search runs one round (`-num_iterations 1`, the default). With a matri
 | `-phi_pattern FILE` | | Search for a pattern (PROSITE syntax) found in the query (PHI-BLAST) |
 | `-max_target_seqs N` | 500 | Number of subject sequences to keep |
 | `-seg yes\|no\|"W L H"` | no | Filter low-complexity regions of the query |
-| `-num_threads N` | 1 | Number of threads; the output is the same at every value |
+| `-num_threads N` | 1 | Number of threads; the output is the same at every value, except for some database errors (an empty database, an alias range or list that selects no sequence, conflicting membership bits, a volume that cannot be read), where the message can depend on the thread count (see [What LOSAT refuses](../refusals.md#psiblast)) |
 | `-outfmt FORMAT` | 0 | Output format |
 | `-out FILE` | standard output | Output file |
 
@@ -117,6 +117,7 @@ Also refused:
 - With `-in_msa`, where NCBI BLAST+ crashes: a query sequence of X or O alone, and `-matrix IDENTITY`.
 - With `-in_msa`, where NCBI BLAST+ crashes or reads memory that the file does not give: a PHYLIP header with 0 sequences, an empty command (a lone `;`) in a NEXUS file, a FASTA alignment whose rows have different lengths where the shorter row is read past its end, a `secondary-accession` range that runs backwards or has a number of more than 18 digits. See [Refusals](../refusals.md).
 - A `-subject` file whose sequences all have no letters.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches (round 2 and later, `-in_pssm`, `-in_msa`). NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error. See [Rare and pathological inputs](../refusals-edge-cases.md#psiblast).
 - A `-phi_pattern` pattern that NCBI BLAST+ cannot read without going past its memory: more than 330 positions, an unterminated `(`, `{` or `x(`, `x(n,m)` without two numbers, a count outside 32-bit integers, a byte that is not ASCII (outside `[]`), and, in a pattern that needs more than two machine words, two variable wildcards in a row or more than 100 words. Also a sequence with more than 10,000 hits of such a long pattern, an alignment with more hits of it than NCBI's arrays hold, and, on a subject of more than 5,000,000 residues, an alignment whose pattern region runs more than two letters past the end of the query or more than one past the end of the subject. See [Refusals](../refusals.md).
 - `-outfmt` 1 to 4 with a PSSM whose query has the molecule `other`, at a round whose merge reads past the end of a row's starts, crashes, reads memory it has freed or computes a length below zero in NCBI BLAST+. The rounds before it are written.
 

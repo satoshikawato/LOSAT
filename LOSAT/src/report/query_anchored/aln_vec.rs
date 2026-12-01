@@ -10,7 +10,7 @@
 
 use std::io;
 
-use super::{internal, Denseg, SeqKey, Sequences};
+use super::{Denseg, SeqKey, Sequences};
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:321-325
 #[derive(Clone, Copy)]
@@ -828,7 +828,8 @@ impl<'d> AlnMap<'d> {
     /// `GetSeqData` interval is empty (`seq_to + 1` is `seq_from` in the unsigned `TSeqPos`, also
     /// at position 0): no letter, and still a translation, which `GetTransTable` makes of the
     /// row's genetic code (`Sequences::genetic_code`, row 0's or the database's): without one
-    /// (`None`, BLASTX's code 0) it throws (`UnknownGeneticCode`).
+    /// (`None`: BLASTX's database code 0; the XML2 and JSON reports' code 0 of a side that the
+    /// program does not translate) it throws (`UnknownGeneticCode`).
     pub(crate) fn seq_string(
         &self,
         row: usize,
@@ -849,18 +850,24 @@ impl<'d> AlnMap<'d> {
                 return Err(io::Error::other(TranslateNaToAa));
             }
             let Some(code) = sequences.genetic_code(row == 0) else {
-                return Err(if row == 0 {
-                    internal("a translated query row without a genetic code")
-                } else {
-                    io::Error::other(UnknownGeneticCode)
-                });
+                return Err(io::Error::other(UnknownGeneticCode));
             };
             code.translate(&nucleotides, !plus, out);
         } else if !empty {
             let first = out.len();
             sequences.letters(key, seq_from, seq_to, out);
             if !plus {
-                crate::algorithm::blastn::lookup::reverse_complement_in_place(&mut out[first..]);
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:532-556
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector.cpp:1150-1158
+                // A minus segment is read reversed; its table complements only a coding with a
+                // complement (`GetIndexComplement` throws for a protein coding: no complement).
+                if sequences.is_protein(key) {
+                    out[first..].reverse();
+                } else {
+                    crate::algorithm::blastn::lookup::reverse_complement_in_place(
+                        &mut out[first..],
+                    );
+                }
             }
         }
         Ok(())

@@ -191,8 +191,8 @@ pub(crate) fn setup(params: &PhiSetup<'_>) -> Result<PhiSearch, PhiSetupError> {
         params.x_drop_bits,
         params.x_drop_final_bits,
     );
-    let rows = QueryPssm {
-        rows: params
+    let rows = QueryPssm::new(
+        params
             .query
             .iter()
             .map(|&q| {
@@ -203,7 +203,7 @@ pub(crate) fn setup(params: &PhiSetup<'_>) -> Result<PhiSearch, PhiSetupError> {
                 row
             })
             .collect(),
-    };
+    );
     let costs = |x_drop| PhiGapCosts {
         gap_open: params.gap_open,
         gap_extend: params.gap_extend,
@@ -365,7 +365,10 @@ impl PhiSearch {
                 num_patterns_db,
             );
         }
-        kept.retain(|hsp| hsp.evalue <= evalue_threshold);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-2003
+        // NCBI drops an HSP whose e-value is above `-evalue`: a NaN e-value stays, and an
+        // `-evalue` of NaN (NCBI's option check lets it pass) keeps every HSP.
+        kept.retain(|hsp| crate::common::evalue_not_above(hsp.evalue, evalue_threshold));
         for hsp in &mut kept {
             hsp.bit_score = stats::bit_score(hsp.score, &self.karlin);
         }

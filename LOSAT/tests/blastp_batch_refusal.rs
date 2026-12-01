@@ -28,6 +28,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod thread_freeze_support;
+
 fn path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
 }
@@ -343,7 +345,10 @@ fn a_split_batch_without_a_valid_chunk_meets_the_tracebacks_setup() {
         // psiblast: the first query's chunks read nothing and it is reported; the next query
         // reads the missing sequence file (NCBI 2.17.0 probe `p6_gapvalid_nopsq2` of line RG item
         // X-bpgap: the database's error, exit status 2, after the first query's report). The
-        // error names the file's absolute path, which no frozen row can hold.
+        // error names the file's absolute path, which no frozen row can hold. At 4 threads NCBI
+        // posts the multithreaded scan's error instead (same report and status; probe of line
+        // RG-D2 item 5, 2026-11-30), checked on a host of 4 CPUs or more, where NCBI and LOSAT
+        // run 4 threads (`thread_freeze_support`).
         let next = search_in(
             "psiblast",
             "tests/fasta/x4/chunk_gapvalid_first.faa",
@@ -364,13 +369,21 @@ fn a_split_batch_without_a_valid_chunk_meets_the_tracebacks_setup() {
             "n{threads}: {}",
             next.stdout
         );
-        assert!(
-            next.stderr
-                .starts_with("LOSAT database error: Error: File (")
-                && next.stderr.ends_with("arch_sprot_nopsq.psq) not found.\n"),
-            "n{threads}: {}",
-            next.stderr
-        );
+        if threads == 1 {
+            assert!(
+                next.stderr
+                    .starts_with("LOSAT database error: Error: File (")
+                    && next.stderr.ends_with("arch_sprot_nopsq.psq) not found.\n"),
+                "n{threads}: {}",
+                next.stderr
+            );
+        } else if thread_freeze_support::usable_cpus() >= threads {
+            assert_eq!(
+                next.stderr,
+                "LOSAT database error: Database memory map file error - Database memory map file error\n",
+                "n{threads}"
+            );
+        }
     }
 }
 

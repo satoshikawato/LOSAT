@@ -6,9 +6,10 @@
 //! two subjects with one id it shows the first for both, a subject with the id of a query is shown
 //! with the query's title, and an accession with a version and the same accession without one are
 //! one sequence (probe `DI7/ws/pd_sub.py`, 2026-11-01). A record given as both query and subject is
-//! searched, except where NCBI stops (BLASTX, TBLASTN) or draws its masks at the other record's
-//! places (outfmt 0; probe `DI7/ws/pd_self.py`, DECISIONS 15, 19). The reports that NCBI writes as
-//! LOSAT does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
+//! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
+//! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
+//! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
+//! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -364,12 +365,12 @@ fn blastx_and_tblastn_refuse_one_id_after_the_records_messages() {
     }
 }
 
-// DECISIONS 19 (b), (e): outfmt 0 is refused by the record's masks, not by the option: a run of one
-// letter for the default DUST and SEG, lower case in either copy for `-lcase_masking`. A record
-// without masks, and the other formats, are searched.
+// Line RG-KB item 12d (2026-11-29; it was refused, DECISIONS 19 (b), (e)): outfmt 0 of one record
+// as a query and a subject with masks is written, a run of one letter for the default DUST and SEG,
+// lower case in either copy for `-lcase_masking`, as the record without masks and the other
+// formats are (the bytes: the `pd.self.*` rows of `tests/outfmt0_manifest.tsv`).
 #[test]
-fn outfmt_0_refuses_one_record_with_masks_only() {
-    const MASKED: &str = "both a query and a subject";
+fn outfmt_0_of_one_record_with_masks_is_written() {
     let nucleotides = format!("{NUCLEOTIDES}{}{NUCLEOTIDES}", "A".repeat(64));
     let protein = format!("{PROTEIN}{}{PROTEIN}", "Q".repeat(40));
     let lower = NUCLEOTIDES.to_ascii_lowercase();
@@ -379,8 +380,16 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
         ("tblastx", &nucleotides, "-seg", NUCLEOTIDES, &lower),
         ("blastp", &protein, "-seg", PROTEIN, &lower_protein),
     ] {
-        let run_it = |outfmt: &str, extra: &[&str]| {
-            run_with(
+        let written = |(status, stdout, stderr): (i32, Vec<u8>, String), what: &str| {
+            let stdout = String::from_utf8_lossy(&stdout);
+            assert_eq!(status, 0, "{program} {what}: {stderr}");
+            assert!(
+                stdout.contains("Query= same1"),
+                "{program} {what}: {stdout}"
+            );
+        };
+        for (outfmt, filter) in [("0", "yes"), ("0", "no"), ("6", "yes")] {
+            let run = run_with(
                 "selfmask",
                 program,
                 letters,
@@ -388,20 +397,20 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                 &["same1 a"],
                 &["same1 a"],
                 outfmt,
-                extra,
-            )
-        };
-        let (status, _, stderr) = run_it("0", &[off, "yes"]);
-        assert_eq!(status, 1, "{program}: {stderr}");
-        assert!(stderr.contains(MASKED), "{program}: {stderr}");
-        let (status, _, stderr) = run_it("0", &[off, "no"]);
-        assert_eq!(status, 0, "{program}: {stderr}");
-        let (status, _, stderr) = run_it("6", &[off, "yes"]);
-        assert_eq!(status, 0, "{program}: {stderr}");
-        // Lower case in one copy only: one record, whose masks are the lower case of either.
-        for (query, subject, masked) in
-            [(lcase, lower_letters.as_str(), true), (lcase, lcase, false)]
-        {
+                &[off, filter],
+            );
+            if outfmt == "0" {
+                written(run, &format!("{off} {filter}"));
+            } else {
+                assert_eq!(run.0, 0, "{program} outfmt 6: {}", run.2);
+            }
+        }
+        // Lower case in one copy, in both or in neither, with and without the option.
+        for (query, subject) in [
+            (lcase, lower_letters.as_str()),
+            (lower_letters.as_str(), lcase),
+            (lcase, lcase),
+        ] {
             for option in [true, false] {
                 let with_option = [off, "no", "-lcase_masking"];
                 let without_option = [off, "no"];
@@ -410,7 +419,7 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                 } else {
                     &without_option
                 };
-                let (status, _, stderr) = run_with(
+                let run = run_with(
                     "selflc",
                     program,
                     query,
@@ -420,9 +429,7 @@ fn outfmt_0_refuses_one_record_with_masks_only() {
                     "0",
                     extra,
                 );
-                let refused = masked && option;
-                assert_eq!(status, i32::from(refused), "{program}: {stderr}");
-                assert_eq!(stderr.contains(MASKED), refused, "{program}: {stderr}");
+                written(run, &format!("lcase {option}"));
             }
         }
     }

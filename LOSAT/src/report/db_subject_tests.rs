@@ -4973,6 +4973,49 @@ fn a_holder_that_a_batch_loaded_answers_the_loads_of_every_later_batch() {
     assert_eq!(load_in(2), second);
 }
 
+#[test]
+fn the_walk_names_the_batch_whose_prefetch_gave_another_sequence() {
+    // Line DBID pcnc D-13: the checks after a call's prefetches ask the lookups before the
+    // prefetch of the subject's batch (RG-D's pcn walk at BATCH_SIZE=1). The holder 1 of the
+    // subject 0's id, loaded in batch 0, answers the prefetches of batches 1 and 2.
+    let parsed = [
+        sequence(vec![gb("AAA00030", 1)], 0),
+        sequence(vec![gb("AAA00031", 1), gb("AAA00030", 1)], 1),
+    ];
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    record.write().unwrap().note(0, [&parsed[1]]);
+    let walk = |batches: &[usize]| {
+        let read = |batch: usize| ReportRead {
+            one_by_one: false,
+            batch: Some(batch),
+            prefetch_fails: false,
+        };
+        HitLoads::of(
+            LoadsBefore::new(&record, Some(batches[0]), false),
+            Some(RunThrow::every_row(AfterThrow::WritesRow)),
+            batches
+                .iter()
+                .map(|&batch| (read(batch), ReportKeys::Entries(vec![Some(0)])))
+                .collect::<Vec<_>>(),
+            |key| parsed.get(key),
+            |_, _| 0,
+        )
+    };
+    let one = walk(&[2]);
+    assert!(
+        matches!(one.prefetched(0), Some(HitLoad::Shown(shown))
+            if shown.holder() == Some(DbSequence::of_unrestricted(1))),
+        "{:?}",
+        one.prefetched(0)
+    );
+    assert_eq!(one.prefetched_batch(0), Some(2));
+    // The prefetches of two batches: the last answer is kept (RG-D R2-H2), no batch is named.
+    let two = walk(&[1, 2]);
+    assert!(two.prefetched(0).is_some());
+    assert_eq!(two.prefetched_batch(0), None);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360
 // blast_formatter loads each id of an archive as it is (line RG item F3 PR 3b, fix3b6.py's
 // loc_sl2): the Bioseq of a load by the second line's id is that line's.

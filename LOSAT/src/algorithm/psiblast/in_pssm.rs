@@ -35,9 +35,9 @@ pub(crate) fn setup_messages(
 }
 
 /// `setup_messages` of a PSSM whose frequency ratios are `freq_ratios`: every column of the
-/// PSSM, also those that the search does not read (a later round of a `-query_loc` range reads
-/// the record's PSSM only up to the range's length, `PsiSearch::from_engine`; NCBI's check loops
-/// over `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
+/// PSSM, also those past a `-query_loc` range in a later round (whose search scales and reads
+/// only the range's frequency ratios, `PsiSearch::from_engine`; NCBI's check loops over
+/// `freq_ratios->GetCols()`, the record's columns). deltablast (`delta`) never posts the
 /// first message: NCBI's check is skipped for the program `eDeltaBlast`, in every round.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:179-185

@@ -1226,7 +1226,16 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
-        &mut |deliver| stream.read_batches(lowercase, batch_size, range, deliver, &mut |_| Ok(())),
+        &mut |deliver| {
+            stream.read_batches(
+                lowercase,
+                batch_size,
+                range,
+                deliver,
+                &mut |_| Ok(()),
+                &mut super::input_source::no_wait,
+            )
+        },
     )
 }
 
@@ -1547,11 +1556,11 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         gap_extend: options.gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
         positives: Some(&positives),
-        mask_char: b'X',
     };
     // The definition line and message of every query, and the names of the subjects with hits,
     // made (and refused) before the first byte, for the written reports.
@@ -1810,6 +1819,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                     // strand, where the row runs backwards.
                                     query_first: if plus { query_from - 1 } else { query_to - 1 },
                                     query_step: if plus { 3 } else { -3 },
+                                    blastn: false,
                                     alignment_identities: identities,
                                 })?;
                             }

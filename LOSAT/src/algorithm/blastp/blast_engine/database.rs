@@ -915,9 +915,7 @@ impl XRedoKey {
         other
             .has_hsps
             .cmp(&self.has_hsps)
-            .then_with(|| {
-                crate::algorithm::blastp::hsp::evalue_comp(self.best_evalue, other.best_evalue)
-            })
+            .then_with(|| crate::common::evalue_comp(self.best_evalue, other.best_evalue))
             .then_with(|| other.score.cmp(&self.score))
             .then_with(|| other.ordinal.cmp(&self.ordinal))
     }
@@ -1311,8 +1309,9 @@ impl<'a> FetchNotes<'a> {
 /// header cannot be read (`shared::FetchExcluded::refusal_at`), from the list of query `query`:
 /// NCBI's search ends in that query's batch, after the reports of the batches before, so the
 /// refusal fails that batch (`ErrorAfterBatchReports`, whose batches before are searched again and
-/// reported), as `-use_sw_tback`'s failed batch does (the Owner's form of 2026-11-16 for
-/// line RG's Q-X2c).
+/// reported), as `-use_sw_tback`'s failed batch does (drop-in survey DECISIONS 44, the Owner's
+/// 2026-11-03 (b): no check before the search, extended to BLASTP, Owner-delegated; the form the
+/// Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
 #[cold]
 #[inline(never)]
 fn fetch_refused(database: &BlastpDatabase, query: usize, ordinal: u32) -> anyhow::Error {
@@ -2610,11 +2609,11 @@ impl ListedTitles<'_> {
     /// (`taxdb.bti` on the search path), one for which the prefetch reads another sequence that
     /// the lookup gives first is kept (`batch_prefetch` looks that sequence's taxids up), and one
     /// for which it can read either of two (`Prefetched::Another`) is refused where the taxonomy
-    /// database's texts can differ between them (`shared::lookup_texts_differ`), and else kept as
-    /// itself or left out. The subjects that the reports show were refused before for all of
-    /// these (`check_parsed_reports`). What NCBI's places give at the prefetch is the call's one
-    /// walk's (`hit_loads`, `HitLoads::prefetched`, whose batches prefetch the traceback hit
-    /// lists, `ListedTitles::hit_loads`).
+    /// database's texts can differ between them (`shared::check_prefetched_parsed`,
+    /// `LookupTexts::differ`), and else kept as itself or left out. The subjects that the reports
+    /// show were refused before for all of these (`check_parsed_reports`). What NCBI's places
+    /// give at the prefetch is the call's one walk's (`hit_loads`, `HitLoads::prefetched`, whose
+    /// batches prefetch the traceback hit lists, `ListedTitles::hit_loads`).
     pub(super) fn prefetched_ranks(
         &self,
         database: &BlastpDatabase,
@@ -2665,7 +2664,10 @@ impl ListedTitles<'_> {
                     &database.db,
                     subject,
                     load,
-                    self.listed.ordinals[rank],
+                    (
+                        self.listed.ordinals[rank],
+                        shared::PrefetchLookups::now(&database.taxdb),
+                    ),
                     false,
                     self.program,
                 )?;
@@ -3221,10 +3223,13 @@ impl ListedTitles<'_> {
 
     /// LOSAT's refusals of the subjects of ranks `ranks` that a batch's prefetch reads though its
     /// reports read nothing of them (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a
-    /// table of fields that read nothing of the subject), without `taxdb.bti` on the search path
-    /// (`shared::check_prefetched_parsed`; with it, `prefetch_messages` refuses them too), by what
-    /// the call's one walk's prefetch gave for each (`hit_loads`, `HitLoads::prefetched`). A
-    /// lookup that fails is the batch's warning (`batch_prefetch`).
+    /// table of fields that read nothing of the subject), with or without `taxdb.bti` on the
+    /// search path (`shared::check_prefetched_parsed`, as BLASTX's, BLASTN's, TBLASTN's and
+    /// TBLASTX's), by what the call's one walk's prefetch gave for each (`hit_loads`,
+    /// `HitLoads::prefetched`). With it, a holder that NCBI's places give for the Seq-align id is
+    /// refused where its taxonomy texts can differ from the subject's: `batch_prefetch` writes
+    /// the texts of the blob that the subject's own lookup gives (`shared::prefetch_reads`),
+    /// never the holder's. A lookup that fails is the batch's warning (`batch_prefetch`).
     pub(super) fn check_prefetched(
         &self,
         database: &BlastpDatabase,
@@ -3233,7 +3238,13 @@ impl ListedTitles<'_> {
         hit_loads: &HitLoads,
     ) -> Result<()> {
         let seen = self.seen();
+        // The answer depends on the rank alone: the rows of one subject's HSP list, which come
+        // one after another, are checked once.
+        let mut last = None;
         for rank in Self::reported_ranks(lists) {
+            if last.replace(rank) == Some(rank) {
+                continue;
+            }
             if let Some(subject) = self.parsed_subject(rank) {
                 let ordinal = self.listed.ordinals[rank];
                 let seen_by_scope = seen.any()
@@ -3254,7 +3265,7 @@ impl ListedTitles<'_> {
                     hit_loads
                         .prefetched(rank)
                         .unwrap_or(crate::report::db_subject::HitLoad::Loaded),
-                    ordinal,
+                    (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                     seen_by_scope,
                     self.program,
                 )?;
@@ -3519,10 +3530,12 @@ impl ListedTitles<'_> {
         if fetched {
             let seen = self.seen();
             let holders = database.map(|database| {
+                // The holders of the reports of every batch (`shared::PrefetchLookups::unknown`).
                 shared::ShownHolders::new(
                     database.seqdb(),
                     (crate::blastinput::app::Program::Blastp, Some(writers)),
                     self.program,
+                    shared::PrefetchLookups::unknown(&database.taxdb),
                 )
             });
             for rank in Self::reported(hit_lists) {

@@ -79,6 +79,24 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No NCBI counterpart: NCBI reads, searches and reports the query batches in one loop per
+      # application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304: prolog,
+      # each batch, then the epilog; an exception ends the loop). The check freezes, per source
+      # file under LOSAT/src, the constructions of ErrorAfterBatchReports and the callers of the
+      # helpers that make it, the callers of the query-batch reader and planner, the programs'
+      # prolog writers, and the loops over the query batches (LOSAT/tests/batch_driver_sites.tsv,
+      # exemptions with a reason in batch_driver_exempt.tsv). A count above its row fails, and so
+      # does a count above the row's frozen number with an empty `case`: until the v0.2.0 cut
+      # (2026-12-04 18:00 JST) a pull request that adds a site may raise its row and name itself
+      # in `case`; after it, move the code onto LOSAT/src/blastinput/batch_run.rs, once it exists
+      # (the driver and the reader's own module are not counted). A count below the row is printed
+      # (STALE, with a warning annotation naming the count to lower the row to) and does not fail,
+      # so that a change elsewhere that removes a site is not red because of this list: that
+      # change lowers its row. `--strict` fails on STALE too.
+      - name: Batch-driver ratchet
+        run: python3 LOSAT/tests/check_batch_driver.py --root .
+      - name: Batch-driver ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_batch_driver.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check
@@ -142,6 +160,10 @@ jobs:
         run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
       - name: Regression tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
+      # No NCBI counterpart: the runs of db_search_fixtures.py end at their abort without a core dump
+      # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
+      - name: Fixture harness limit tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
       # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
       # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
       - name: Frozen path prefix tests
@@ -236,7 +258,7 @@ jobs:
       # is python.yml's check, which is not required; after clippy, so the `cargo metadata` of this
       # step cannot rewrite a stale LOSAT/Cargo.lock before clippy --locked reads it. The
       # advisories run in nightly.yml (job `audit`).
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.20.2
       - name: cargo deny (bans, licenses, sources)
@@ -301,7 +323,7 @@ jobs:
           workspaces: LOSAT -> target
           cache-on-failure: true
           save-if: ${{ (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && matrix.part == 'rest' }}
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.148
       # The unit tests run no example: their archive is made without .github/nextest.toml, whose
@@ -358,7 +380,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest@0.9.148
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -435,7 +457,7 @@ jobs:
       # No rust-cache: the job runs only on pull requests, and a pull request's cache serves only
       # that pull request (2026-11-12: 35 copies of 65 MiB; 32 of 45 runs found none). Without it
       # the check step took 28.5 s instead of 20.
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-semver-checks@0.51.0
       - name: Semver checks of losat::api against the base

@@ -86,7 +86,7 @@ fn an_empty_pipe_is_no_query_and_no_warning() {
 fn formats_that_read_the_query_twice_take_standard_input() {
     let query = std::fs::read(root().join("tests/db_search/bslice_q.fna")).unwrap();
     for format in ["5", "15", "16"] {
-        let args = |query: &str| {
+        let args = |query: &'static str| {
             vec![
                 "blastx",
                 "-query",

@@ -34,15 +34,17 @@ def cargo_toml(exclude: list[str]) -> str:
 
 
 class CrateTree:
-    """A Git repository with a LOSAT/ crate made of the given files (untracked: Cargo lists them too)."""
+    """A Git repository with a LOSAT/ crate made of the given files (untracked: Cargo lists them too),
+    and `others`, files relative to the repository root."""
 
-    def __init__(self, files: dict[str, str], exclude: list[str] | None = None) -> None:
+    def __init__(self, files: dict[str, str], exclude: list[str] | None = None,
+                 others: dict[str, str] | None = None) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         files = {"Cargo.toml": cargo_toml(PATTERNS if exclude is None else exclude), **files}
-        for path, text in files.items():
-            target = self.root / "LOSAT" / path
+        for path, text in [*((f"LOSAT/{p}", t) for p, t in files.items()), *(others or {}).items()]:
+            target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
 
@@ -119,6 +121,13 @@ class CheckTests(unittest.TestCase):
             code, text = tree.run()
         self.assertEqual(code, 1, text)
         self.assertIn("LOSAT/src/parser_checks.rs\tonly tests read it (src/lib.rs:2)", text)
+        # the file of a test target, and its modules, too (Cargo packages tests/ unless `exclude` names it)
+        files = {"src/lib.rs": "", "tests/a/main.rs": "mod common;\n", "tests/a/common.rs": ""}
+        with CrateTree(files, PATTERNS[1:]) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/tests/a/main.rs\tonly tests read it (a test target) but it is packaged", text)
+        self.assertIn("LOSAT/tests/a/common.rs\tonly tests read it (tests/a/main.rs:1) but it is packaged", text)
 
     def test_a_table_only_a_test_includes_must_be_excluded(self) -> None:
         files = {"src/lib.rs": "#[cfg(test)]\nmod tests {\n    const T: [u8; 1] = include!(\"t.inc.rs\");\n}\n",
@@ -182,7 +191,7 @@ class CheckTests(unittest.TestCase):
         with CrateTree(files) as tree:
             code, text = tree.run()
         self.assertEqual(code, 1, text)
-        self.assertIn("LOSAT/src/orphan.rs\tpackaged, but no `mod`", text)
+        self.assertIn("LOSAT/src/orphan.rs\tno `mod` or `include!` that the check reads reaches it", text)
 
     def test_a_test_file_nothing_declares_fails(self) -> None:
         # D50 (2026-12-01): a merge kept `mod tests;` and dropped the `#[path] mod` of a second test file.
@@ -228,6 +237,59 @@ class CheckTests(unittest.TestCase):
         with CrateTree(files) as tree:
             code, text = tree.run()
         self.assertEqual(code, 0, text)
+
+    def test_every_package_of_the_repository_is_walked(self) -> None:
+        # Review r1 of D50 (2026-12-01): web/adapter/src/run.rs declares its test files as D10's input.rs did.
+        unpublished = '[package]\nname = "{}"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n'
+        others = {
+            "web/adapter/Cargo.toml": unpublished.format("adapter"),
+            "web/adapter/src/lib.rs": "mod run;\n#[cfg(test)]\nmod tool_checks;\n",
+            "web/adapter/src/run.rs": "#[cfg(test)]\n#[path = \"run_import_tests.rs\"]\nmod import_tests;\n",
+            "web/adapter/src/run_import_tests.rs": "#[test]\nfn t() {}\n",
+            "web/adapter/src/tool_checks.rs": "",  # not published: a test file in the package is no finding
+            "web/adapter/tests/inflate.rs": "mod common;\n",
+            "web/adapter/tests/common/mod.rs": "",
+            # a nested package: its files are its own, not web/adapter's
+            "web/adapter/fuzz/Cargo.toml": unpublished.format("fuzz") + '[[bin]]\nname = "f"\npath = "f.rs"\n',
+            "web/adapter/fuzz/f.rs": "fn main() {}\n",
+        }
+        with CrateTree({"src/lib.rs": ""}, others=others) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("web/adapter (not published): the 1 crate roots and 1 test targets reach its 6 .rs files",
+                      text)
+        self.assertIn("web/adapter/fuzz (not published): the 1 crate roots and 0 test targets reach its 1 .rs files",
+                      text)
+        others["web/adapter/src/run.rs"] = ""
+        with CrateTree({"src/lib.rs": ""}, others=others) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("web/adapter/src/run_import_tests.rs\tno `mod` or `include!` that the check reads reaches it",
+                      text)
+
+    def test_a_declared_target_without_a_file_fails(self) -> None:
+        # Review r1 of D50 (2026-12-01): Cargo cannot build these targets, and the check cannot walk them.
+        manifest = cargo_toml(PATTERNS).replace("edition", "autotests = false\nautobins = false\nedition") + (
+            '[lib]\npath = "src/engine.rs"\n'
+            '[[bin]]\nname = "demo"\n'  # named as the package: src/main.rs
+            '[[bin]]\nname = "tool"\n'
+            '[[test]]\nname = "suite"\npath = "tests/suites/missing.rs"\n'
+            '[[test]]\nname = "gone"\n')
+        files = {"Cargo.toml": manifest, "src/main.rs": "fn main() {}\n"}
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/Cargo.toml: [lib] has no file at src/engine.rs: Cargo cannot build the target", text)
+        self.assertIn("LOSAT/Cargo.toml: [[bin]] tool has no file at src/bin/tool.rs or src/bin/tool/main.rs:", text)
+        self.assertIn("LOSAT/Cargo.toml: [[test]] suite has no file at tests/suites/missing.rs:", text)
+        self.assertIn("LOSAT/Cargo.toml: [[test]] gone has no file at tests/gone.rs or tests/gone/main.rs:", text)
+        self.assertIn("crate test-file check: 4 findings", text)
+        files.update({"src/engine.rs": "", "src/bin/tool/main.rs": "mod cli;\nfn main() {}\n",
+                      "src/bin/tool/cli.rs": "", "tests/suites/missing.rs": "", "tests/gone/main.rs": ""})
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("the build reads 4, all packaged", text)
 
     def test_a_declaration_without_a_file_fails(self) -> None:
         with CrateTree({"src/lib.rs": "mod missing;\n"}) as tree:

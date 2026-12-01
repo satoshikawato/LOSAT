@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 
 use super::*;
+use crate::algorithm::common::database::prefetch_warning_of;
 use crate::ncbi_exception::ThrowSite;
 
 /// An exception of NCBI's of the class and code `kind` with the message `msg`.
@@ -706,8 +707,8 @@ fn the_description_table_reads_the_runs_before_a_discontinuous_seq_align_in_the_
 // (fixture rows of tests/blast_formatter; each archive ends in a Seq-align with one Seq-id): a
 // `gi:` score that NCBI cannot convert in the first run is refused by name
 // (in/disc_gi_then_bad.asn, in/gi_then_bad.asn), a real `score` throws NCBI's invalid archive
-// (in/disc_real_then_bad.asn). A sort reads every Seq-align's Seq-ids first, so NCBI's error is
-// the missing Seq-id's.
+// after the prefetch's warning on the last Seq-align (in/disc_real_then_bad.asn). A sort reads
+// every Seq-align's Seq-ids first, so NCBI's error is the missing Seq-id's.
 #[test]
 fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_read() {
     let gi = "a gi: score whose name NCBI BLAST+ cannot convert to a GI";
@@ -722,5 +723,6 @@ fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_rea
     }
     let archive = fixture_archive("disc_real_then_bad");
     let (status, _, err) = run_on(archive.as_bytes(), &[]);
-    assert_eq!((status, err), (1, invalid_archive_text()));
+    let warning = String::from_utf8(prefetch_warning_of(None)).unwrap();
+    assert_eq!((status, err), (1, warning + &invalid_archive_text()));
 }

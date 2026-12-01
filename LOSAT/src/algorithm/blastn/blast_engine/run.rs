@@ -6046,15 +6046,7 @@ fn blastn_family_plan(
         SubjectSource::Prepared(_) => {
             let records: Vec<&crate::report::db_subject::ParsedSubject> =
                 parsed.iter().flatten().map(|subject| &**subject).collect();
-            let fills: Vec<BatchFill<'_>> = batches
-                .iter()
-                .map(|span| BatchFill {
-                    queries: span.clone(),
-                    hits: Vec::new(),
-                    prefetch: false,
-                })
-                .collect();
-            state.plan(&query_ids, Some(&records), &fills, &mut |_, _| true)
+            state.plan_records(&query_ids, &records, batches)
         }
         SubjectSource::Database(database) => {
             let fills: Vec<BatchFill<'_>> = batches
@@ -6080,23 +6072,7 @@ fn blastn_family_plan(
                     }
                 })
                 .collect();
-            // The loader's `m_Ids` before each batch, made once for the batch that asks.
-            let mut before: Option<(usize, crate::report::db_subject::LoadsBefore)> = None;
-            let mut held = |at: usize, ids: &[crate::seqid::model::ParsedSeqId]| {
-                if before.as_ref().is_none_or(|(made, _)| *made != at) {
-                    let loads = database.loads_after(
-                        fills[..at]
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(batch, fill)| fill.hits.iter().map(move |hit| (batch, *hit))),
-                    );
-                    before = Some((at, loads));
-                }
-                before
-                    .as_ref()
-                    .is_some_and(|(_, loads)| loads.holds_any(ids))
-            };
-            state.plan(&query_ids, None, &fills, &mut held)
+            state.plan_loads(&query_ids, &fills, |before| database.loads_after(before))
         }
     }
 }

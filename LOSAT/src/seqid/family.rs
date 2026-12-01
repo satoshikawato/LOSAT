@@ -75,9 +75,9 @@ pub(crate) struct FamilyRun {
 }
 
 impl FamilyRun {
-    /// `CSeq_id_Handle::GetHandle(id)`: the family of `id` gets its record with `id` where it has
-    /// none. An id of another alternative than GenBank, EMBL and DDBJ makes none (its info is its
-    /// own). The family's key where `id` has one.
+    /// What `CSeq_id_Handle::GetHandle` does for `id`: the family of `id` gets its record with
+    /// `id` where it has none. An id of another alternative than GenBank, EMBL and DDBJ makes none
+    /// (its info is its own). The family's key where `id` has one.
     fn handle_key(&mut self, id: &ParsedSeqId) -> Option<Vec<u8>> {
         if Kinds::of(id) == Kinds::default() {
             return None;
@@ -98,7 +98,7 @@ impl FamilyRun {
         Some(key)
     }
 
-    /// `CSeq_id_Handle::GetHandle(id)` ([`FamilyRun::handle_key`]).
+    /// What `CSeq_id_Handle::GetHandle` does for `id` ([`FamilyRun::handle_key`]).
     pub(crate) fn make_handle(&mut self, id: &ParsedSeqId) {
         self.handle_key(id);
     }
@@ -135,7 +135,7 @@ impl FamilyRun {
         self.first.is_empty()
     }
 
-    /// The Seq-id of the handle that `GetHandle(id)` gives (`GetSeqId`): `id` where it is not of
+    /// The Seq-id of the handle that `GetHandle` gives for `id` (`GetSeqId`): `id` where it is not of
     /// GenBank, EMBL or DDBJ, or its family has no record, or the record's type is its own; else
     /// `id` of the type of the record. The family of an id that no handle has met keeps its own.
     pub(crate) fn handle_id<'a>(&self, id: &'a ParsedSeqId) -> Cow<'a, ParsedSeqId> {

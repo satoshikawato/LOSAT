@@ -35,7 +35,7 @@ const totalLength = computed(() => included.value.reduce((sum, record) => sum + 
 const duplicates = computed(() => duplicateIds(records.value));
 const duplicateCount = computed(() => records.value.filter((record) => duplicates.value.has(record.id)).length);
 const otherKind = computed(
-  () => included.value.filter((record) => looksLikeOtherKind(record.residue_counts, kind.value)).length,
+  () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
 const programLabel = computed(() => programById(props.state.program).label);
@@ -311,7 +311,9 @@ watch(verdict, (now) => {
       </button>
     </div>
 
-    <p v-if="source.status === 'indexing'" class="muted"><LosatLoader />Reading the records…</p>
+    <p v-if="source.status === 'indexing'" class="muted" :data-testid="`${testid}-reading`">
+      <LosatLoader />Reading the records…<template v-if="source.readPercent !== undefined"> {{ source.readPercent }} %</template>
+    </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
       <p v-else class="error" :data-testid="`${testid}-error`">This input cannot be read: {{ source.error }}</p>

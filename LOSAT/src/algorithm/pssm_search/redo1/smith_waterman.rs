@@ -16,7 +16,7 @@
 //! machine code (DECISIONS 11 and 63 of line PS); the evaluation is a copy (`evaluate`).
 
 use super::{
-    blast_nint, frame_range, frame_windows, link_redone, old_test_near_identical,
+    frame_range, frame_windows, link_redone, old_test_near_identical,
     preliminary_test_near_identical, reap_contained, score_compare, window_composition, Align,
     FrameSubject, MatchStep, PssmRedo1, PssmSwOptions, RedoMatch, RedoRun, Redone,
 };
@@ -77,8 +77,9 @@ impl SwMatchFailure {
 /// Smith-Waterman redo of the match (`RedoMatch::redo_match_smith_waterman`) and NCBI's status of
 /// the batch (`SwBatchStatus`: set by each redone match, cleared at a subject that the fetch
 /// excludes, `PssmSwOptions::on_query_done`; a failed status at the batch's end is its error,
-/// `PssmSwOptions::on_batch_failed`). A match whose redo NCBI never ends is refused where it comes
-/// (`PssmSwOptions::on_endless`).
+/// `PssmSwOptions::on_batch_failed`; with status 0, a heap that still holds a list without HSPs is
+/// its refusal, `PssmSwOptions::on_list_without_hsps`). A match whose redo NCBI never ends is
+/// refused where it comes (`PssmSwOptions::on_endless`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3646
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
@@ -139,9 +140,17 @@ impl MatchStep for PssmSwStep<'_> {
         (self.options.on_query_done)(self.status_position.take(), heaps, &mut self.status);
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3790
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3266
     fn batch_done(&mut self, heaps: &[BlastCompoHeap]) -> anyhow::Result<()> {
         if self.status.failed() {
             return Err((self.options.on_batch_failed)(heaps));
+        }
+        // With status 0 NCBI's clean-up moves the heaps' lists to the hit lists, and the update
+        // of a hit list reads the first HSP of each list: a list without HSPs that a heap still
+        // holds crashes it (`RedoMatch::list_without_hsps`).
+        if heaps.iter().any(BlastCompoHeap::holds_list_without_hsps) {
+            return Err((self.options.on_list_without_hsps)(heaps));
         }
         Ok(())
     }
@@ -152,7 +161,8 @@ impl RedoMatch<'_> {
     /// `Blast_RedoOneMatchSmithWaterman`, then the X-drop redo's steps (`redo_match`), at the
     /// run's scale (`RedoRun::scale`). `heap` is the query's heap of redone matches, which the
     /// first alignment's significance asks (`BlastCompo_HeapWouldInsert`); `Ok(None)` when no HSP
-    /// is left, `SwMatchFailure` where NCBI's redo of the match fails or does not end.
+    /// is left (or the empty list that NCBI's heap takes, `RedoMatch::list_without_hsps`),
+    /// `SwMatchFailure` where NCBI's redo of the match fails or does not end.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1542-1548
     // One function for the window loop and the steps after it, called by psiblast's redo loop and
@@ -515,7 +525,10 @@ impl RedoMatch<'_> {
     /// `s_HitlistReapContained`, `s_HitlistEvaluateAndPurge` (with psiblast's `-sum_stats true`,
     /// the link of the redone alignments, `link_redone`) and, for a list whose best e-value passes
     /// `-evalue`, `s_HSPListNormalizeScores` and `s_ComputeNumIdentities`, at the run's scale
-    /// (`RedoRun::scale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). These lines
+    /// (`RedoRun::scale`); `RedoMatch::redo_match`'s (its quotes give NCBI's lines). A list left
+    /// without HSPs is NCBI's empty list where its best e-value DBL_MAX passes `-evalue`
+    /// (`RedoMatch::list_without_hsps`), the one place where this redo meets it (psiblast's loop
+    /// and RPS-BLAST's traceback). These lines
     /// are a copy of `redo_match`'s, which keeps them in its body (moved into a function shared by
     /// both redos they changed psiblast's machine code; line PS `DECISIONS.md` 63); the test
     /// `the_evaluation_is_the_x_drop_redos` holds the two together, with and without the link.
@@ -541,24 +554,35 @@ impl RedoMatch<'_> {
             reap_contained::<SwRedo>(&mut redone);
         }
         let subject_length = subject.len() as i32;
+        let template = &hsps[0];
         let best_evalue = match &self.link {
-            Some(link) => link_redone(&mut redone, link, run, subject_length)?,
+            Some(link) => match link_redone(&mut redone, link, run, subject_length) {
+                Some(best_evalue) => best_evalue,
+                None => return self.list_without_hsps(oid, template.q_idx),
+            },
             None => {
                 let (m, n) = if self.rps_roles {
                     (subject_length, self.query_length)
                 } else {
                     (self.query_length, subject_length)
                 };
-                let mut best_evalue = i32::MAX as f64;
+                // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+                let mut best_evalue = crate::common::BEST_EVALUE_START;
                 for hsp in &mut redone {
                     hsp.e_value = self.stats.e_value(hsp.align.score, &run.karlin, m, n);
-                    best_evalue = best_evalue.min(hsp.e_value);
+                    best_evalue = crate::common::ncbi_min_evalue(best_evalue, hsp.e_value);
                 }
                 best_evalue
             }
         };
-        let best_score = self.reap_by_expect(&mut redone, best_evalue)?;
-        let template = &hsps[0];
+        let Some((best_score, kept)) = self.reap_by_expect(&mut redone, best_evalue) else {
+            // A list that `-evalue` emptied goes on as one that the redo left empty.
+            return if redone.is_empty() {
+                self.list_without_hsps(oid, template.q_idx)
+            } else {
+                None
+            };
+        };
         let mut hsp_list = BlastpHspList {
             oid,
             query_index: template.q_idx,
@@ -571,7 +595,7 @@ impl RedoMatch<'_> {
             num,
         } in redone
         {
-            let score = blast_nint(align.score as f64 / scaling_factor);
+            let score = kept.score(align.score, scaling_factor);
             let traced = BlastpPreliminaryHsp {
                 query_start: align.query_start,
                 query_end: align.query_end,
@@ -594,10 +618,10 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
+            kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
-            hsp.bit_score = (score as f64 * run.karlin.lambda * scaling_factor - run.log_k)
-                / std::f64::consts::LN_2;
+            hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k, scaling_factor);
             hsp.comp_adjustment_method = match align.rule {
                 EMatrixAdjustRule::DontAdjustMatrix => 0,
                 EMatrixAdjustRule::CompoScaleOldMatrix => 1,

@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.141
+- Version: 1.143
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1162,29 +1162,54 @@
   instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
   1.139 2026-11-29 / 2026-11-30 (approved exception 40, a nucleotide length of 2^31 bases or more counted in
   64 bits, line RG-D2 item i64: the Owner's answer of 2026-11-28 21:46 JST 「Q-D2T-APPROX:B」; numbered
-  after dev's 1.138 at the merge of dev 0ebd126480; first 1.138)
-  1.140 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
+  after dev's 1.138 at the merge of dev 0ebd126480; first 1.138);
+  1.140 2026-11-28 / 2026-11-30 (`-evalue` NaN and the infinities, line RG item X-evalue-nan: the item of rule
+  4 now holds in every program, BLASTX and RPSTBLASTN search NaN, Spouge's cutoff search, the
+  reaps and the redo's test of the best e-value take NCBI's comparisons, and the explicit
+  rejection of an infinite `-evalue` (decision D12) is limited to the composition-based redo of a
+  search with a sequence source, as DBL_MAX's is (RPSBLAST and RPSTBLASTN run both, and their redo
+  hands lists back raw as NCBI's does), and BLASTX, which ran DBL_MAX with the redo, refuses it:
+  decision D12 applied to BLASTX, because NCBI's blastx ends with rc 139 there on some inputs
+  (LOSAT refuses where NCBI crashes), an extension of D12's scope reported to the Owner; no new
+  exception, rules 3 and 4; Owner-delegated, standing instruction 2026-09-29, restated
+  2026-10-07; first 1.127, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136,
+  then 1.138 at the merge of dev ffbb688c88 that brought line RG item d18once's 1.137,
+  then 1.139 at the merge of dev c31d13f24a that brought line RG item O-2's 1.138,
+  then 1.140 at the merge of dev 9d5b0bacdd that brought line RG-D2 item i64's 1.139);
+  1.141 2026-11-30 (rule 2's refusal of a sequence found by a generated id, line RG item X7-1r: psiblast's one round of
+  `-save_pssm_after_last_round` refuses after the found query's report and the saved PSSMs of the queries before it; BLASTP
+  and TBLASTN write the refused batch's prefetch texts before the refusal, NCBI's, where they wrote none; a batch's prefetch
+  leaves out the load of a sequence only where the load writes a text, a query of the batch's scope has the sequence's
+  own key (`seqid::defline_set::scope_keys`) and its lookup neither stops the batch nor throws on that id; for a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence; a sequence that a query's id matches
+  only weakly keeps its load; no new exception; line RG decisions X-x71r-1 to X-x71r-4 and X-x71r-6 to X-x71r-9,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after dev's 1.140 at the
+  merge of dev 03a1144626; first 1.139, then 1.140);
+  1.142 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
   1.53 and 1.73, a Smith-Waterman redo that NCBI repeats without end and a failed round whose
   query holds a redone match, on which NCBI's clean-up crashes, extended to PSIBLAST's first round
   and PSSM rounds, rule 3, within the class of 1.30, after the reports of the queries and rounds
   before; a failed last match, the status that a subject excluded at the redo's fetch clears, and
   the OID order of the redo at `-comp_based_stats 0` reproduced, rule 2; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered 1.140 on 2026-11-30 at the merge of
-  dev 93af70b658 that brought line RG-D2 item i64's 1.139; 1.139 on 2026-11-29 at the merge of
+  instruction 2026-09-29, restated 2026-10-07; numbered 1.142 on 2026-11-30 at the merge of
+  dev b970293186 that brought line RG item X7-1r's 1.141; 1.141 on 2026-11-30 at the merge of
+  dev 1d39098381 that brought line RG item X-evalue-nan's 1.140; 1.140 on 2026-11-30 at the merge
+  of dev 93af70b658 that brought line RG-D2 item i64's 1.139; 1.139 on 2026-11-29 at the merge of
   dev 029d0d0489 that brought 1.137 and 1.138; first 1.123, then 1.124 at the
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
   T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136);
-  1.141 2026-11-30 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
-  rejections of 1.53 and 1.140, a Smith-Waterman redo that NCBI repeats without end and a failed last
+  1.143 2026-11-30 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
+  rejections of 1.53 and 1.142, a Smith-Waterman redo that NCBI repeats without end and a failed last
   match whose query holds a redone match (each query of a batch is its own PSSM search), on which
   NCBI's clean-up crashes, extended to DELTABLAST's round 1 and later rounds, rule 3,
   within the class of 1.30, after the reports of the query batches and rounds before; `Traceback
   failed`, the lost reports of the failed batch's earlier queries, the round-1 PSSM file not
   written, the status that a subject excluded at the fetch clears, and the redo's order reproduced,
   rule 2; no new exception; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07;
-  numbered 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev 93af70b658 moved past
-  line RG-D2 item i64's 1.139; first 1.140)
+  numbered 1.143 on 2026-12-01 after PS-SW's 1.142, which the merge of dev b970293186 moved past
+  line RG item X7-1r's 1.141; 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev
+  93af70b658 moved past line RG-D2 item i64's 1.139; first 1.140)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1368,12 +1393,26 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
 
 Explicit rejections (rule 3):
 
-- `-evalue` infinite or of DBL_MAX or more (BLASTP, TBLASTN; decision D12): a hit list
-  whose HSPs all drop keeps the best e-value DBL_MAX, which passes `best_evalue <=
-  expect_value` (`blast_kappa.c:409,3687`), and the empty list is read
+- `-evalue` infinite or of DBL_MAX or more with the composition-based redo (`-comp_based_stats`
+  1 to 3; BLASTP, PSIBLAST, TBLASTN and BLASTX; decision D12): a hit list whose HSPs all drop keeps the best e-value DBL_MAX, which passes
+  `best_evalue <= expect_value` (`blast_kappa.c:409,3687`), and the empty list is read
   (`blast_hits.c:3266`): NCBI crashes on some inputs, and LOSAT cannot tell in advance
-  which. `1.7976931348623156e308` and below run and match NCBI. TBLASTX runs these values
-  and matches NCBI.
+  which. `1.7976931348623156e308` and below run and match NCBI. Without the redo NCBI puts an
+  empty list into the hit list only in PSIBLAST's Smith-Waterman redo at `-comp_based_stats 0`, for
+  a match whose redo keeps no alignment, where LOSAT refuses the round at the redo's end if the
+  heap still holds the list (1.142); otherwise LOSAT runs these values: DBL_MAX since line O4c's
+  review D1 (2026-11-21), an infinite value since line RG item X-evalue-nan (version 1.140; it was
+  refused in every mode, BLASTX's and RPSTBLASTN's too, though NCBI's cutoff of it is the cutoff of
+  any e-value that no score reaches: `BLAST_Cutoffs` keeps 1, Spouge's search gives 0). TBLASTX
+  and BLASTN run these values and match NCBI, and so do RPSBLAST and RPSTBLASTN with the redo since
+  version 1.140: RPS-BLAST's traceback gives the redo no sequence source, gets every list back and
+  drops a list without HSPs before the hit list (`blast_traceback.c:1238-1275`), so NCBI does not
+  crash there (they were refused before). Since version 1.140 the decision applies to BLASTX too,
+  which ran DBL_MAX with the redo until then, because NCBI BLAST+ 2.17.0's blastx crashes there
+  (rc 139 with DBL_MAX and `+inf`, `-sum_stats false`,
+  whose redo keeps an alignment of any positive score: the second protein of
+  `tests/fasta/outfmt0/e2e_protein_query.faa` back-translated, against the 300 subjects of
+  `e2e_many_subject.faa`, as `-subject` or a database; `1.7976931348623156e308` runs).
 - Query-split settings that NCBI fails on (BLASTP, TBLASTN; decision D13): a
   `CHUNK_SIZE`/`OVERLAP_CHUNK_SIZE` pair with which a chunk would be split again, and a
   negative `CHUNK_SIZE` that splits a batch. Unlike BLASTN's exception 1, the maintainer
@@ -3790,7 +3829,7 @@ file would differ, and NCBI's programs still could not open the database).
   `-strand minus` inputs on which NCBI ends, `db.rpstbn.sw.tksm.minus.6`,
   `db.rpstbn.sw.tksw.minus.6` and `db.rpstbn.sw.s5e.minus.*`).
 
-- PSIBLAST `-use_sw_tback` (version 1.140, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
+- PSIBLAST `-use_sw_tback` (version 1.142, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and the rules of
   1.53; P2, P3: the same match body and round loop as BLASTP's,
   `core::composition_adjustment::smith_waterman_match`, and one redo loop for PSIBLAST's X-drop and
@@ -3815,9 +3854,10 @@ file would differ, and NCBI's programs still could not open the database).
   query kept a redone match crashes NCBI's clean-up as in 1.53 (SIGSEGV), and LOSAT refuses that
   round (exit 1, "... with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's
   PSIBLAST"; rows `db.sw.rej.crash.*`). Both refusals come after the reports of the queries and
-  rounds before: NCBI's application writes each round's report, and saves the next round's PSSM,
-  before it searches the next round (`psiblast_app.cpp:246-262`), as in the form of 1.40 and in
-  1.53; a later round's PSSM can put a failing match last where round 1 did not (row
+  rounds before (with `-outfmt` 0 to 4 after the prolog, version 1.126; row
+  `db.sw.rej.endless.r1.0`): NCBI's application writes each round's report, and saves the next
+  round's PSSM, before it searches the next round (`psiblast_app.cpp:246-262`), as in the form of
+  1.40 and in 1.53; a later round's PSSM can put a failing match last where round 1 did not (row
   `db.sw.rej.crash.r2.c1`: NCBI crashes in round 2 after round 1's report). A match whose
   subject NCBI's fetch excludes (a subject that a `-negative_seqidlist` keeps without a line) sets
   the status back to 0, in OID order at `-comp_based_stats 0` and in the
@@ -3829,11 +3869,40 @@ file would differ, and NCBI's programs still could not open the database).
   `db.sw.rej.hdr.endless.*`). The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1`
   at every thread count. Unlike TBLASTN's redo of a PSSM (1.73), PSIBLAST's takes the PSSM's rows
   by the query's own positions, so `-in_pssm -use_sw_tback` gives NCBI's results (rows
-  `db.sw.inpssm.*`).
+  `db.sw.inpssm.*`). Without `-sum_stats` an `-evalue` of NaN keeps no match (the redo's test of
+  an alignment, `newSwEvalue < cutoff_e`, `redo_alignment.c:1459-1466`, is false for it); with
+  `-sum_stats true` the test is `aSwScore >= cutoff_s` (`redo_alignment.c:1456-1457`), NaN's
+  cutoff score is 0, and the redo ends, fails or never ends as under an infinite `-evalue`, though
+  the best e-value's test keeps no list (rows `db.sw.evnan.ps.sum.*` and `db.sw.evnan.s.sum.*`). An
+  infinite `-evalue` or DBL_MAX at `-comp_based_stats 0` passes every alignment whose e-value is
+  finite, so NCBI's redo ends, fails or never ends as above (rows `db.sw.evnan.*`, at the merge of
+  dev 1d39098381 that brought 1.140; with `-comp_based_stats` 1 to 3 D12 refuses both values). A
+  match whose redo keeps no alignment (its first alignment's e-value is NaN or infinite, as with an
+  `-in_pssm` PSSM whose Lambda is NaN or -inf, or every alignment is reaped) keeps the best e-value
+  DBL_MAX (`blast_kappa.c:409-410`), which passes both values, and NCBI puts the empty list into
+  the heap as any list (`blast_kappa.c:3687-3717`); when the round's status is 0 and a heap still
+  holds it at the redo's end (a better list can push it out of a full heap), NCBI's clean-up
+  crashes reading its first HSP (`blast_kappa.c:3775-3790`, `blast_hits.c:3266`; SIGSEGV of NCBI
+  BLAST+ 2.17.0's psiblast on rows `db.sw.evnan.r.lambda_*.c0.sw.6`), the crash of decision D12.
+  LOSAT keeps the empty list in its heap as NCBI does and refuses that round at the redo's end
+  (exit 1, "an infinite -evalue (inf) with a match whose Smith-Waterman redo (-use_sw_tback) keeps
+  no alignment, with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's
+  PSIBLAST", after the reports of the queries and rounds before, as the refusals above; with a
+  failed status the rules above apply first), and runs where no list without HSPs is left (the
+  same PSSMs under `-evalue 1000`, or with subjects that no match reaches). A PSSM whose Lambda is
+  +inf passes each first alignment (a positive score's e-value is 0) and NCBI's redo ends (each
+  round forbids its start cell), but the lists' Spouge e-values are NaN, so no list is kept; NCBI
+  tests every forbidden range at each cell where LOSAT marks the cells once per row, so NCBI took
+  576 seconds on the 4,023 letters of subject BDT63579.1 of `paja` where LOSAT takes 7, with the
+  same empty output (rows `db.sw.evnan.p.lpinf.*`).
+  The refusal of a sequence found by a generated id (line RG items X7-1 and X7-1r, 1.141) reads the
+  HSPs that the redo gives, so it also comes where the redo's further alignments of a match reach
+  letters in which the found query is not the sequence (rows `db.sw.x7.*`, at the merge of dev
+  b970293186 that brought 1.141).
 
-- DELTABLAST `-use_sw_tback` (version 1.141, 2026-11-30, item DL-SW of line PS-SW, row PS12c,
+- DELTABLAST `-use_sw_tback` (version 1.143, 2026-11-30, item DL-SW of line PS-SW, row PS12c,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and
-  the rules of 1.53 and 1.140; P3: PSIBLAST's redo path, `pssm_search::redo1`): NCBI's deltablast
+  the rules of 1.53 and 1.142; P3: PSIBLAST's redo path, `pssm_search::redo1`): NCBI's deltablast
   runs the Smith-Waterman redo in its PSSM searches, round 1 (the PSSM built from the domain hits)
   and the later rounds, through the redo core of PSIBLAST (`Blast_RedoAlignmentCore_MT`), and never
   in its domain search, which runs with fresh RPS options and the dynamic-programming traceback
@@ -6022,7 +6091,20 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
   review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
   after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
-  reports, psiblast's one-round `-save_pssm_after_last_round` at its batch).
+  reports, psiblast's after the found query's report and the saved PSSMs of the queries before it,
+  version 1.141, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). BLASTP and TBLASTN write
+  the refused batch's prefetch texts before the refusal, as NCBI's (version 1.141: rows
+  `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
+  leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
+  loads write the taxonomy database's texts, or a header with a UTF8String), a query of the
+  batch's scope has the sequence's own key (`seqid::defline_set::scope_keys`, which keys a text
+  Seq-id by its accession and version in any alternative and case, or by its name alone where it
+  has no accession), and its lookup neither stops the batch nor throws on that id. For a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence (row
+  `db.x7.bp.tax.badmagic.reject`, `tests/taxonomy_read_order.rs`); the key of a name-only text
+  Seq-id holds neither its alternative nor its release (line RG item X7-1w). A sequence that a
+  query's id matches only weakly keeps its load; with `-parse_deflines`, LOSAT refuses such a
+  sequence that a report shows before the batch's prefetch (a generated id matches none weakly).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with
@@ -6206,8 +6288,22 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.t5.sfu.*`, `db.t5.sfux.*`).
 - `-evalue` with a signed infinity or NaN (`+inf`, `-nan`, `+nan(1)`, `1e999`): NCBI's
   `CArg_Double` reads them with `strtod` and its option check (`<= 0`) lets them pass;
-  NCBI searches as with the largest e-value (the cutoff stays 1, no HSP is reaped). LOSAT
-  rejected them before Session S07+++b.
+  NCBI searches as with the largest e-value (`BLAST_Cutoffs` keeps the cutoff 1, Spouge's search
+  of the cutoff (`blast_stat.c:5236-5269`) gives 0, no HSP is reaped: a reap drops an HSP whose
+  e-value is above the limit). NCBI's tests that keep what is at most `-evalue` are false for NaN:
+  the composition-based redo (`blast_kappa.c:3687`) and the Smith-Waterman redo keep no match
+  there in a database search, while RPS-BLAST's traceback, whose redo has no sequence source, gets
+  every list back as the redo made it (`blast_kappa.c:3687-3733`): the scores stay scaled by 32
+  (`0.0 bits (880)`), the bit scores 0 and the identities uncounted (the Seq-align's `num_ident`
+  is 0; the reports count them from the letters). LOSAT rejected them before Session S07+++b. Since line RG item X-evalue-nan (version
+  1.140) every program gives NCBI's output for NaN: until then BLASTX and RPSTBLASTN refused it,
+  the search of Spouge's cutoff raised it to the smallest normal double (BLASTP, PSIBLAST, RPSBLAST,
+  TBLASTN and BLASTX with a Gumbel block, that is without `-searchsp`: no hit), and TBLASTN,
+  RPSBLAST, PHI-BLAST and the redo of PSSM searches reaped with a test of at most `-evalue` (no
+  hit), while TBLASTN's and BLASTX's redo had no test of the best e-value and RPS-BLAST's redo
+  normalized every list. An infinite value runs
+  without the composition-based redo (rows `db.evnan.*`); with it, the explicit rejection of rule 3
+  (decision D12, above). `-inf` and `-1e999` stop at NCBI's option check in every program.
 - TBLASTX and TBLASTN `-db_soft_mask` with masks stored out of order on a subject frame of more than
   5,000,000 residues (version 1.89, 2026-11-23, line NP item M4b-T2; Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07). NCBI moves a chunk's ranges to the chunk's offsets

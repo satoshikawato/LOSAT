@@ -124,3 +124,8 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   subject and letters 101-192 with a `W` after letter 132 (with `-evalue 1e-10`, the two HSPs order their shared
   segments in two ways), `tk195` letters 195-313 (at `-num_iterations 2`, round 2's two HSPs leave a segment's
   start behind its row's end when NCBI orders the segments: NCBI reads past the row's end, `CObject is corrupted`).
+- `sw_lpinf_BDT63560.faa` and `sw_lpinf_BDT63579.faa` (line PS-SW, row PS12c fix round 1; rows `db.sw.evnan.p.lpinf.*`
+  of `psiblast.sw.tsv`): the subjects BDT63560.1 and BDT63579.1 (4,023 letters) of `tests/db_search/paja`, searched with
+  the PSSM `tests/fixtures/pssm/ps7c_lambda_pinf.asn` (Lambda +inf) under `-comp_based_stats 0 -evalue 1000
+  -use_sw_tback`: each first alignment passes, the lists' e-values are NaN and none is kept, so the output is empty;
+  NCBI BLAST+ 2.17.0 took 576 s on BDT63579.1 (it tests every forbidden range at each cell), LOSAT 7 s.

@@ -1127,15 +1127,33 @@ pub(super) fn sw_batch_failed_after_oid(
     batch: std::ops::Range<usize>,
     heaps: &[BlastCompoHeap],
 ) -> anyhow::Error {
+    sw_batch_end_after_oid(fetch_notes, batch.clone(), heaps, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took every list
+/// (`sw_batch_failed_after_oid`'s order), given the fetches before it: LOSAT's refusal instead
+/// where one of them read a header that cannot be read (`FetchNotes::refused_before_failure_oid`).
+/// The one owner of that order for the errors at a batch's end: its failed status
+/// (`sw_batch_failed`) and a list without HSPs left in a heap (`sw_list_without_hsps`).
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after_oid(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
     if let Some(refusal) = fetch_notes.refused_before_failure_oid(heaps, batch.clone(), None) {
         return refusal;
     }
-    sw_batch_failed(
-        fetch_notes.sw_text(),
-        batch.start,
-        &heaps[batch.start],
-        fetch_notes.fetched_before_failure_oid(heaps, batch.clone(), None),
-    )
+    error(fetch_notes.fetched_before_failure_oid(heaps, batch, None))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3795-3805
@@ -1218,17 +1236,36 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed_after(
     heaps: &[BlastCompoHeap],
     q_idx: usize,
 ) -> anyhow::Error {
+    sw_batch_end_after(fetch_notes, batch.clone(), heaps, q_idx, |utf8| {
+        sw_batch_failed(
+            fetch_notes.sw_text(),
+            batch.start,
+            &heaps[batch.start],
+            utf8,
+        )
+    })
+}
+
+/// The error `error` at the end of the batch `batch` whose Smith-Waterman redo took the lists up
+/// to query `q_idx`'s (`sw_batch_failed_after`'s order), given the fetches before it: LOSAT's
+/// refusal instead where one of them read a header that cannot be read
+/// (`FetchNotes::refused_before_failure`). The one owner of that order for the errors at a batch's
+/// end, as `sw_batch_end_after_oid`.
+#[cold]
+#[inline(never)]
+pub(super) fn sw_batch_end_after(
+    fetch_notes: &super::database::FetchNotes<'_>,
+    batch: std::ops::Range<usize>,
+    heaps: &[BlastCompoHeap],
+    q_idx: usize,
+    error: impl FnOnce(Option<super::database::Utf8Read>) -> anyhow::Error,
+) -> anyhow::Error {
     if let Some(refusal) =
         fetch_notes.refused_before_failure(heaps, batch.clone(), q_idx, usize::MAX)
     {
         return refusal;
     }
-    sw_batch_failed(
-        fetch_notes.sw_text(),
-        batch.start,
-        &heaps[batch.start],
-        fetch_notes.fetched_before_failure(heaps, batch.clone(), q_idx, usize::MAX),
-    )
+    error(fetch_notes.fetched_before_failure(heaps, batch, q_idx, usize::MAX))
 }
 
 /// The error of the batch `batch` whose Smith-Waterman redo does not end at the match after the
@@ -1299,7 +1336,7 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
 /// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
 /// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
-/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.140 for PSIBLAST and 1.141 for
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, 1.142 for PSIBLAST and 1.143 for
 /// DELTABLAST, whose refusal names the query, `SwErrorText::unit`), in the place of NCBI's error
 /// and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
 /// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
@@ -1326,13 +1363,43 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
         error,
         utf8,
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
+    }
+    .into()
+}
+
+/// LOSAT's refusal of psiblast's batch (a round of one query) whose Smith-Waterman redo leaves a
+/// list without HSPs in a heap at status 0 under an `-evalue` of DBL_MAX or an infinite one
+/// (`evalue`; `pssm_search::redo1::RedoMatch::list_without_hsps`,
+/// `smith_waterman_match::sw_list_without_hsps_error`): NCBI's clean-up after the redo of every
+/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.142, rule 3). As
+/// [`sw_batch_failed`]'s, the refusal follows the reports of the batches before (without the
+/// epilog). Exit status 1, its message.
+#[cold]
+#[inline(never)]
+pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
+    text: SwErrorText,
+    batch_start: usize,
+    evalue: f64,
+    utf8: Option<super::database::Utf8Read>,
+) -> anyhow::Error {
+    crate::blastinput::app::ErrorAfterBatchReports {
+        query: Some(batch_start),
+        error:
+            crate::core::composition_adjustment::smith_waterman_match::sw_list_without_hsps_error(
+                text.program,
+                evalue,
+            ),
+        utf8,
+        title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
-/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.140 for PSIBLAST and
-/// 1.141 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, 1.142 for PSIBLAST and
+/// 1.143 for DELTABLAST, rule 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search
 /// of the match's batch (in PSIBLAST, the round; in DELTABLAST, a round of the batch's queries)
 /// never ends after NCBI has printed the reports of the batches (queries and rounds) before
 /// (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at [`sw_batch_failed`]): the
@@ -1361,6 +1428,7 @@ pub(in crate::algorithm::blastp) fn sw_endless(
             why,
         ),
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     }
     .into()
 }

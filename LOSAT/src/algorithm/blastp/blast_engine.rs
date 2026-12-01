@@ -1560,6 +1560,7 @@ pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f
         // Blast_HSPInit callocs the HSP: no composition adjustment yet.
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -2146,11 +2147,15 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // LOSAT's limits, checked where NCBI starts the search: the options that NCBI runs and
     // LOSAT's blastp engine does not implement. `-ungapped` is searched (series NP, O4b: the
     // ungapped search, `prelim_kernel::BlastpPrelimKernel::ungapped_subject`).
-    // An infinite -evalue, or DBL_MAX with the composition-based redo (decision D12;
-    // `protein_options_check::check_evalue_limit`). A smaller -evalue such as 1e308 runs.
+    // An infinite -evalue or DBL_MAX with the composition-based redo of BLASTP and PSIBLAST
+    // (decision D12; `protein_options_check::check_evalue_limit`). A smaller -evalue such as
+    // 1e308 runs, and RPSBLAST's redo takes both (line RG item X-evalue-nan).
     crate::blastinput::protein_options_check::check_evalue_limit(
         args.evalue,
-        args.comp_based_stats.is_enabled(),
+        crate::blastinput::protein_options_check::composition_redo_reads_empty_lists(
+            args.comp_based_stats.is_enabled(),
+            args.app == BlastpApp::Rpsblast,
+        ),
         program,
     )?;
     // psiblast `-phi_pattern` (item PS8a): LOSAT's refusals of a pattern whose compilation
@@ -3238,7 +3243,9 @@ fn psiblast_pssm_aligns(
 /// and written after the reports (`PssmFiles`: the ASN.1 bytes staged beside each target, which
 /// is not changed before `commit`). A query whose PSSM fails or whose ASN.1 file cannot be
 /// written stops the run after its report (`PssmStop`, handled by `search`), with the PSSMs of
-/// the queries before it.
+/// the queries before it; so does one whose PSSM LOSAT refuses (`found_refusal`: its reads take
+/// a found query's letters in a reported sequence's place, line RG item X7), after its read
+/// messages, as the next PSSM of a round (`RoundOutcome::next`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-162
 // The query is its record's Bioseq, whole also with `-query_loc`; its Seq-align id is
 // `Query_<n>` (`n` its position in the input, as the reports name it); the ancillary data are
@@ -3255,7 +3262,10 @@ fn psiblast_pssms(
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-    keys: psi_round::SubjectKeys<'_>,
+    (keys, found_refusal): (
+        psi_round::SubjectKeys<'_>,
+        &dyn Fn(usize) -> Option<anyhow::Error>,
+    ),
 ) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
     use crate::algorithm::psiblast::pssm::{
         query_pssm, PssmAncillary, PssmFiles, PssmQueryRecord, PssmScoring, PssmStop,
@@ -3330,14 +3340,21 @@ fn psiblast_pssms(
         // NCBI's posts of the bytes replaced in the file come as it is written, after the
         // PSSM's read messages (`PssmFiles::take_read_warnings`), and before a write fault of the
         // file, which NCBI meets at the first flush of its 4 KiB buffer (`PssmFiles::add`), as the
-        // rounds write them (`psi_round::write_round_pssm`).
-        let made = made.and_then(|pssm| {
-            files.add_file_posts(
-                query,
-                crate::algorithm::psiblast::pssm::file_posts(args.app.ncbi_name(), &pssm.asn_posts),
-            );
-            files.add(pssm.asn.as_deref(), pssm.ascii)
-        });
+        // rounds write them (`psi_round::write_round_pssm`). LOSAT's refusal of the PSSM comes in
+        // place of its file, after its read messages.
+        let made = match found_refusal(query) {
+            Some(refusal) => Err(refusal),
+            None => made.and_then(|pssm| {
+                files.add_file_posts(
+                    query,
+                    crate::algorithm::psiblast::pssm::file_posts(
+                        args.app.ncbi_name(),
+                        &pssm.asn_posts,
+                    ),
+                );
+                files.add(pssm.asn.as_deref(), pssm.ascii)
+            }),
+        };
         if let Err(error) = made {
             return Err(PssmStop {
                 query,
@@ -3654,22 +3671,33 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// `num_positives` of the search's letters (blast_seqalign.cpp:1199-1222), and the outfmt 0
 /// report reads that `num_ident` back for `-sorthits` and `-sorthsps`
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
-/// kept in `engine_counts` first.
+/// kept in `engine_counts` first. An HSP that the engine handed back uncounted
+/// (`BlastpHsp::engine_uncounted`: rpsblast's and rpstblastn's lists that their composition-based
+/// redo hands back raw, `redo1::Kept::hand_back_counts`) is counted from its letters, its engine
+/// counts 0 and 0.
 ///
 /// With `held` (the letters of the holders whose records the reports write for subjects,
 /// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
 /// letters (line DBID hr-2: NCBI counts every program's identities but BLASTN's on the letters
-/// of the Bioseq that the scope gives, tabular.cpp:1006-1020 cited above).
+/// of the Bioseq that the scope gives, tabular.cpp:1006-1020 cited above). Those HSPs are in the
+/// records' coordinates (`shift_hsp_to_records`) while the queries' letters are the searched ones
+/// (a `-query_loc` interval): a query's letters are read back by the start of its interval (the
+/// `Placements` given with `held`), as the rows read them (`RowBuildInputs::build`).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
 fn recount_shown_identities<const PHI: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
     queries: ShownQueries<'_>,
     subjects: ShownSubjects<'_>,
     matrix: ScoringMatrix,
-    (searched_other_letters, held): (bool, Option<&report_prep::HeldLetters>),
+    (searched_other_letters, held): (
+        bool,
+        Option<(&report_prep::HeldLetters, &seq_range::Placements)>,
+    ),
     engine_counts: &mut super::seqalign::EngineCounts,
 ) {
     // EXPERIMENT (LOSAT_X_BPRECOUNTO): the answers of the tests by query and by subject index
@@ -3694,7 +3722,7 @@ fn recount_shown_identities<const PHI: bool>(
             })
         {
             let subject = match held {
-                Some(held) => held.letters(hsp.s_idx as usize),
+                Some((held, _)) => held.letters(hsp.s_idx as usize),
                 None => subjects.letters(hsp.s_idx as usize),
             };
             let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
@@ -3712,14 +3740,18 @@ fn recount_shown_identities<const PHI: bool>(
                 } else {
                     query.recounted() || subject.recounted()
                 };
-            if !recounted {
+            if !recounted && !hsp.engine_uncounted {
                 continue;
             }
             let implicit = [GapEditOp::Sub(hsp.length as u32)];
             let ops = hsp.gap_info.as_deref().unwrap_or(&implicit);
             let mut query_row = String::new();
             let mut subject_row = String::new();
-            let mut q_index = hsp.q_start.saturating_sub(1);
+            // The HSPs of the holders' recount are in the records' coordinates (above).
+            let q_offset = held.map_or(0, |(_, query_offsets)| {
+                query_offsets.offset(hsp.q_idx as usize)
+            });
+            let mut q_index = (hsp.q_start - q_offset).saturating_sub(1);
             let mut s_index = hsp.s_start.saturating_sub(1);
             let mut complete = true;
             let compared = query.case().compared_letters();
@@ -4762,10 +4794,11 @@ pub fn run(
     // theirs (probe F04 of line DI-8), and a list error leaves no `-out`, only the error archive
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match &args.db {
-        Some(_) => match args
-            .db_filter
-            .resolve(&settings, args.app.ncbi_name(), &mut *diagnostics)
-        {
+        Some(_) => match args.db_filter.resolve(
+            &settings,
+            args.app.ncbi_name(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut *diagnostics, archive.as_ref()),
+        ) {
             Ok(list) => list,
             Err(error) => {
                 write_run_error_archive(&args, archive.as_ref(), &error);
@@ -5078,13 +5111,14 @@ fn open_search_database(
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:96-171
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:243,254
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:325
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-152
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+            // psiblast and deltablast (`CPsiBlast` with the run's threads) have no split by
+            // queries: their search is multithreaded at more than one thread.
             let mt_stop = if rps {
                 false
-            } else if matches!(
-                args.app,
-                crate::algorithm::blastp::args::BlastpApp::Psiblast
-            ) {
+            } else if args.app.is_psi() {
                 crate::algorithm::common::database::ncbi_effective_threads(resolved.num_threads) > 1
             } else {
                 let max_db = if resolved.word_size > 4 {
@@ -5796,9 +5830,14 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list =
-        args.db_filter
-            .resolve(&settings, args.app.ncbi_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app.ncbi_name(),
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());
@@ -6330,6 +6369,11 @@ fn psiblast_stop_at_invalid_query(
     let query_length = searched_queries[searched_start].seq().len();
     let error = match protein_query_split_sizes(10000) {
         _ if split_stop.is_some() => split_stop.expect("the chunks' stop"),
+        // PHI-BLAST's first round is `CLocalBlast`'s (psiblast_app.cpp:251-255), the others
+        // `CPsiBlast`'s.
+        _ if read_stop && args.phi.is_some() => read_failure
+            .expect("the first read's failure")
+            .local_blast_error(args.app.name()),
         _ if read_stop => read_failure
             .expect("the first read's failure")
             .error(args.app.name()),
@@ -6940,10 +6984,11 @@ fn search(
         )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
-    // psiblast makes each query's PSSM after its report: a PSSM that fails
-    // (`psiblast::pssm::PssmStop`) stops the run there, after the reports of the queries up to
-    // it (without the epilog) and the PSSMs of those before it. LOSAT searches all queries
-    // together, so those queries are searched again and reported alone.
+    // psiblast makes each query's PSSM after its report: a PSSM that fails, or that LOSAT refuses
+    // (`psiblast::pssm::PssmStop`; line RG item X7: its reads take a found query's letters),
+    // stops the run there, after the reports of the queries up to it (without the epilog) and
+    // the PSSMs of those before it. LOSAT searches all queries together, so those queries are
+    // searched again and reported alone.
     let search_batches = |args: ResolvedBlastpArgs,
                           outputs: &mut ReportOutputs<'_>,
                           pool: &crate::utils::threading::SearchPool<'_>,
@@ -7489,7 +7534,8 @@ fn search(
             write_request_posts(&args, &mut *outputs.diagnostics)?;
             // NCBI's warning of its first read of a UTF8String header, where the failed batch
             // made it (before its failure; a batch before posted its own in its reports), then
-            // the posts of the titles that its Seq-aligns read before the failure.
+            // the posts of the titles that its Seq-aligns read before the failure, then those of
+            // its prefetch where it fails after it (`ErrorAfterBatchReports::prefetch_posts`).
             let utf8 = database.and_then(|database: &database::BlastpDatabase| {
                 database::Utf8Read::post_in(
                     failure.utf8.as_ref(),
@@ -7502,7 +7548,7 @@ fn search(
                 Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
                 None => Default::default(),
             };
-            for posts in utf8.iter().chain([&titled]) {
+            for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
                 posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             }
             Err(failure.error)
@@ -11725,7 +11771,13 @@ fn prefetch_call<'a>(
         ranges.subject_placements,
         database.is_none(),
     );
-    let unreportable = report_prep::refuse_unreportable(&prep, &rows_of);
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+    // A batch that these refusals fail (a sequence found by a generated id, line RG item X7) is
+    // refused at its reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
+    // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
+    let unreportable = report_prep::refuse_unreportable(&prep, &rows_of).map_err(|error| {
+        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut prefetched.posts)
+    });
     // It was the first of `refuse_unreportable`'s refusals and its error still comes first; it is
     // made after them because they read `prep`, which holds the outputs (line WQA's sweep, D7,
     // 2026-11-19).
@@ -11783,6 +11835,7 @@ fn prefetch_call<'a>(
     // the rows made before (`pairwise_hits`) again where they show such a subject.
     let held = report_prep::HeldLetters::recounted(
         &prefetched.shown_records,
+        &ranges.query_input.placements,
         database,
         (&mut hit_lists, &mut engine_counts),
         (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),

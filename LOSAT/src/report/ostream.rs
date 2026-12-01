@@ -429,12 +429,12 @@ impl Site {
 
 /// Writes `data` to `device`, counting the bytes it takes in `landed` (a write that stops at a
 /// file's size limit takes part of the bytes, the next fails).
-fn write_device(
+pub(crate) fn write_device(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
     data: &[u8],
 ) -> std::io::Result<()> {
-    write_device2(device, landed, data, &[])
+    write_device_down_to(device, landed, data, &[], 1)
 }
 
 /// Writes `first` and then `second` to `device` (as one `writev` where the device takes it),
@@ -443,10 +443,28 @@ fn write_device(
 fn write_device2(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
+    first: &[u8],
+    second: &[u8],
+) -> std::io::Result<()> {
+    write_device_down_to(device, landed, first, second, 1)
+}
+
+/// The write loop of LOSAT's report streams and of `cleanup-blastdb-volumes.py`'s standard
+/// output and standard error: writes `first` and then `second` to `device` (as one `writev` where
+/// the device takes it) while `keep` or more of their bytes are left, so that fewer than `keep`
+/// (none for `keep` 1) are left unwritten, counting the bytes the device takes in `landed`. A write that the device takes in part is followed by a write of the rest, which
+/// fails where the first stopped at a file's size limit. `keep` above 1 is Python's
+/// `BufferedWriter`, which keeps a tail shorter than its buffer
+/// (`crate::cleanup_blastdb_volumes::py_stdio`).
+pub(crate) fn write_device_down_to(
+    device: &mut dyn std::io::Write,
+    landed: &mut u64,
     mut first: &[u8],
     mut second: &[u8],
+    keep: usize,
 ) -> std::io::Result<()> {
-    while !first.is_empty() || !second.is_empty() {
+    let keep = keep.max(1);
+    while first.len() + second.len() >= keep {
         let written = if first.is_empty() {
             device.write(second)
         } else if second.is_empty() {
@@ -1490,6 +1508,14 @@ impl ReportStream {
         core.immediate = true;
     }
 
+    // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873
+    /// NCBI's process ignores SIGPIPE from here on (the connection library started: windowmasker's
+    /// GenBank loader, `windowmasker::work::start_genbank_loader`): a write that meets a pipe
+    /// whose reader closed it fails as any write fails (`badbit`), and the run goes on.
+    pub(crate) fn ignore_sigpipe(&self) {
+        lock(&self.0).sigpipe = false;
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:335
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// blast_formatter's `-out` stream (`blast_formatter::archive`): the `-out` file `file`
@@ -1609,6 +1635,18 @@ impl ReportStream {
         }
         core.flush_buffer(Tie::No);
         core.sync()
+    }
+
+    /// The end of a tool's stream where the run ended at a write elsewhere that met a closed pipe
+    /// (a post to the file of `-logfile`, `ncbi_app::Diag::closed`), which ends NCBI's process by
+    /// SIGPIPE: NCBI's writes so far are made, and what NCBI's buffer holds is dropped, as the
+    /// ended process loses it (the stream's drop writes nothing more).
+    pub(crate) fn end_at_closed_pipe(&self) {
+        let mut core = lock(&self.0);
+        let _ = core.sync();
+        core.held.clear();
+        core.out = 0;
+        core.pending.clear();
     }
 
     /// The handle by which a formatter that writes into the stream declares NCBI's regions and

@@ -463,8 +463,32 @@ struct HandleMore {
     /// Every range of the handle has the first one's strand (`m_IsSingleStrand`).
     single: bool,
     first_minus: bool,
+    /// The first range's strand is minus or both-rev (`IsReverse`).
+    first_reverse: bool,
     /// A range on the first strand goes back (`m_IsCircular` without the circular-RNA mode).
     circular: bool,
+    /// Of a circular handle: the union of the ranges before the one that went back, and the
+    /// union of that one and those after it (`None` while all of them are empty).
+    circular_parts: ((u64, u64), Option<(u64, u64)>),
+}
+
+impl HandleMore {
+    /// `GetLeft` and the open end of `GetRight` of a circular handle: the range by which the
+    /// annotation collector orders the feature (`AnnotView::cfeat_ci_cmp`), which starts at or
+    /// past its end when the two parts do not overlap. `None` when LOSAT does not model it
+    /// (no range after the one that went back).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:115-209,299-327
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3343-3384
+    fn circular_ref_range(&self) -> Option<(u64, u64)> {
+        let (before, after) = self.circular_parts;
+        let after = after?;
+        Some(if self.first_reverse {
+            (after.0, before.1)
+        } else {
+            (before.0, after.1)
+        })
+    }
 }
 
 /// `TRange::GetWhole().GetToOpen()` and `TRange::GetEmpty()` of `TSeqPos` ranges.
@@ -476,8 +500,13 @@ const WHOLE_TO_OPEN: u64 = u32::MAX as u64;
 #[derive(Clone, Copy, Debug, Default)]
 struct HandleRangeOn {
     range: Option<(u64, u64)>,
+    /// The range by which `CFeat_CI` orders the feature (`AnnotView::range`): `range`, or for
+    /// one circular handle `HandleMore::circular_ref_range`.
+    view: Option<(u64, u64)>,
     /// A handle on the Bioseq is circular (`HandleMore::circular`).
     circular: bool,
+    /// A circular handle whose `view` LOSAT does not model.
+    circular_odd: bool,
     /// More than one handle of the location is on the Bioseq.
     multi: bool,
 }
@@ -486,6 +515,18 @@ impl HandleRangeOn {
     /// What LOSAT does not model when this feature is one of several that NCBI orders by
     /// their ranges.
     fn odd(&self) -> Option<&'static str> {
+        if self.multi {
+            Some(FEAT_MULTI_HANDLE)
+        } else if self.circular_odd {
+            Some(FEAT_CIRCULAR)
+        } else {
+            None
+        }
+    }
+
+    /// What LOSAT does not model of a search for features by this location: the ranges NCBI
+    /// searches for a circular one, and the key of each handle of several.
+    fn query_odd(&self) -> Option<&'static str> {
         if self.circular {
             Some(FEAT_CIRCULAR)
         } else if self.multi {
@@ -2989,8 +3030,10 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:446-451
     fn handle_range_on(&self, loc: &CompactLoc, bio_idx: usize, collector: bool) -> HandleRangeOn {
         let Some(more) = loc.more.as_deref() else {
+            let range = self.pieces_union_on(loc, bio_idx);
             return HandleRangeOn {
-                range: self.pieces_union_on(loc, bio_idx),
+                range,
+                view: range,
                 ..HandleRangeOn::default()
             };
         };
@@ -3007,6 +3050,7 @@ impl TseFeatureIndex {
         let widen = !collector || more.except == ExceptMode::None;
         let circular_off = collector && more.except == ExceptMode::CircularRna;
         let (mut handles, mut circular) = (0, false);
+        let (mut circular_view, mut circular_odd) = (None, false);
         for h in more.handles.iter().filter(|h| on(h.id)) {
             handles += 1;
             let is_circular = h.circular && !circular_off;
@@ -3014,6 +3058,8 @@ impl TseFeatureIndex {
             let (mut from, mut to_open) = (h.from, h.to_open);
             if is_circular {
                 (from, to_open) = (0, WHOLE_TO_OPEN);
+                circular_view = h.circular_ref_range();
+                circular_odd |= circular_view.is_none();
             } else if widen && h.single {
                 let (start, end) = if h.first_minus {
                     (h.after, h.before)
@@ -3030,7 +3076,12 @@ impl TseFeatureIndex {
             add(from, to_open);
         }
         out.circular = circular;
+        out.circular_odd = circular_odd;
         out.multi = handles > 1;
+        out.view = match circular_view {
+            Some(view) if !out.multi && out.range.is_some() => Some(view),
+            _ => out.range,
+        };
         out
     }
 
@@ -3425,7 +3476,7 @@ impl TseFeatureIndex {
                             .iter()
                             .filter_map(|&pi| {
                                 let key = self.handle_range_on(&self.prots[pi].loc, prod_bio, true);
-                                Some((key.range?, pi, key.odd()))
+                                Some((key.view?, pi, key.odd()))
                             })
                             .collect();
                         sorted.sort_by(|a, b| {
@@ -3497,8 +3548,8 @@ impl TseFeatureIndex {
     /// the CDS's ranges against the gene ranges with the fast check and strict `CheckBest`;
     /// genes whose best pairs are equal go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`).
     /// Such a tie among more than 16 gene ranges of the tree (`FEAT_SORT_ORDER`) or with a gene
-    /// that has a circular handle (`FEAT_CIRCULAR`), and pairs LOSAT does not model, make an
-    /// order tie (`least_pair_gene`, `order_pick`). No gene when `GetStrand` of a location under
+    /// whose place LOSAT does not model (`HandleRangeOn::odd`), and pairs LOSAT does not model,
+    /// make an order tie (`least_pair_gene`, `order_pick`). No gene when `GetStrand` of a location under
     /// one Seq-id in the tree throws (create_defline catches it).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1647-1663,1741-1759,1762-1806,1850-1877
@@ -3645,8 +3696,8 @@ impl TseFeatureIndex {
     /// The gene of the least pair among `passed` (`best_gene_for_cds` on Bioseq `bi`): genes
     /// of equal pairs go in `CFeat_CI` order (`AnnotView::cfeat_ci_cmp`), where each may be
     /// first (an order tie, `odd_order_pick`) when the tree sorts more than 16 gene ranges
-    /// (`FEAT_SORT_ORDER`), and each that has a circular handle may be when one does
-    /// (`FEAT_CIRCULAR`).
+    /// (`FEAT_SORT_ORDER`), and each whose place LOSAT does not model may be when one is
+    /// (`HandleRangeOn::odd`).
     fn least_pair_gene(
         &self,
         cds: &CdsFeature,
@@ -3663,12 +3714,12 @@ impl TseFeatureIndex {
         if let [only] = tied[..] {
             return Some(only);
         }
-        let mut views: Vec<(usize, AnnotView<'_>, bool)> = tied
+        let mut views: Vec<(usize, AnnotView<'_>, Option<&'static str>)> = tied
             .iter()
             .map(|&gi| {
                 let key = self.handle_range_on(&self.genes[gi].loc, bi, true);
-                let view = self.genes[gi].annot_view(key.range.unwrap_or((0, 0)));
-                (gi, view, key.circular)
+                let view = self.genes[gi].annot_view(key.view.unwrap_or((0, 0)));
+                (gi, view, key.odd())
             })
             .collect();
         views.sort_by(|a, b| a.1.cfeat_ci_cmp(&b.1));
@@ -3680,8 +3731,8 @@ impl TseFeatureIndex {
             if self.tree_range_count(&self.cds_tree_genes(cds, bios)) > 16 {
                 (Some(FEAT_SORT_ORDER), vec![true; views.len()])
             } else {
-                let odd: Vec<bool> = views.iter().map(|v| v.2).collect();
-                (odd.contains(&true).then_some(FEAT_CIRCULAR), odd)
+                let odd: Vec<bool> = views.iter().map(|v| v.2.is_some()).collect();
+                (views.iter().find_map(|v| v.2), odd)
             };
         let gis: Vec<usize> = views.iter().map(|v| v.0).collect();
         let key = OrderLookup::GeneTie.of_feature(cds, &[&[bi][..], &gis[..]].concat());
@@ -3828,7 +3879,7 @@ impl TseFeatureIndex {
             };
             // `CFeat_CI` orders the candidates by their index keys; the first of the least diff
             // wins.
-            let cds_odd = self.handle_range_on(&cds.loc, bi, true).odd();
+            let cds_odd = self.handle_range_on(&cds.loc, bi, true).query_odd();
             let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
             src_index.for_each_covering(cds_from, cds_to, |si| {
                 let src = &self.biosrcs[si];
@@ -3839,7 +3890,7 @@ impl TseFeatureIndex {
                     return;
                 };
                 let key = self.handle_range_on(&src.loc, bi, true);
-                cands.push((diff, key.range.unwrap_or((0, 0)), si, cds_odd.or(key.odd())));
+                cands.push((diff, key.view.unwrap_or((0, 0)), si, cds_odd.or(key.odd())));
             });
             cands.sort_by(|a, b| {
                 self.biosrcs[a.2]
@@ -3872,7 +3923,7 @@ impl TseFeatureIndex {
                 return Ok(None);
             };
             // `CFeat_CI` orders the candidates by their index keys.
-            let cds_odd = self.handle_range_on(&cds.loc, bi, true).odd();
+            let cds_odd = self.handle_range_on(&cds.loc, bi, true).query_odd();
             let mut cands: Vec<(u64, (u64, u64), usize, Option<&'static str>)> = Vec::new();
             gene_index.for_each_covering(cds_from, cds_to, |gi| {
                 let g = &self.genes[gi];
@@ -3883,7 +3934,7 @@ impl TseFeatureIndex {
                     return;
                 };
                 let key = self.handle_range_on(&g.loc, bi, true);
-                cands.push((diff, key.range.unwrap_or((0, 0)), gi, cds_odd.or(key.odd())));
+                cands.push((diff, key.view.unwrap_or((0, 0)), gi, cds_odd.or(key.odd())));
             });
             // Order into `CFeat_CI` (`CAnnotObject_Less`) order first; NCBI then takes the first
             // of a stable sort by `COverlapPairLess` (diff ASC, and `CGene_ref::GetLabel` ASC on
@@ -4874,6 +4925,9 @@ fn handle_more(
                         } else {
                             from > last
                         };
+                        if hm.circular {
+                            hm.circular_parts = ((hm.from, hm.to_open), None);
+                        }
                     }
                 }
                 h
@@ -4887,7 +4941,9 @@ fn handle_more(
                     after: false,
                     single: true,
                     first_minus: strand == 2,
+                    first_reverse: strand == 2 || strand == 4,
                     circular: false,
+                    circular_parts: ((WHOLE_TO_OPEN, WHOLE_TO_OPEN), None),
                 });
                 state.push((strand, None));
                 handles.len() - 1
@@ -4906,6 +4962,11 @@ fn handle_more(
             } else {
                 hm.from = hm.from.min(from);
                 hm.to_open = hm.to_open.max(to_open);
+            }
+            if hm.circular {
+                let after = &mut hm.circular_parts.1;
+                *after =
+                    Some(after.map_or((from, to_open), |(f, t)| (f.min(from), t.max(to_open))));
             }
             state[h].1 = Some(from);
         }
@@ -5633,7 +5694,7 @@ impl BioseqFeatureView<'_> {
         }
         let key = self.index.handle_range_on(loc, bi, true);
         *odd = odd.or(key.odd());
-        key.range.unwrap_or((0, 0))
+        key.view.unwrap_or((0, 0))
     }
 
     /// The first of `sorted` (range, feature, what LOSAT does not model of its place, in
@@ -6314,7 +6375,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
                     }
                     let f = &self.index.cds[ci];
                     let key = self.index.handle_range_on(&f.loc, bi, true);
-                    let Some(range) = key.range else {
+                    let Some(range) = key.view else {
                         continue;
                     };
                     seen.push(ci);

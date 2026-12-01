@@ -3216,7 +3216,8 @@ Rows `db.kb12e.blastn.*` (`../db_search_manifest/blastn.kb12e.tsv`, 31 rows; for
 own header (`CSeqDB::GetSeqIDs(oid).front()`, seqinfosrc_seqdb.cpp:115-117) and a pairwise row looks them up by the
 Seq-align's id (showalign.cpp:1047-1052, 1247-1250). Where the two differ (`gb|AB123456.1|gi|1234|`: first `gb`,
 Seq-align id `gi|1234`; several deflines) the row shows no subject mask (no lower case in the `Sbjct` line, outfmt 0
-and `-html`); outfmt 1 to 4 write no masks and must be unchanged (the rows say so).
+and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and change the same way: rows `.f2` and
+`.f4` differ from dev); outfmt 1 and 3 write no masks and are controls that dev already wrote alike (rows `.f1`, `.f3`).
 
 - `dust_gbgi`, `dust_gifirst`, `dust_multi`, `dust_noparse` (each with `<name>.fa` and `<name>.asnb`, DUST masks,
   `dustmasker -outfmt maskinfo_asn1_bin`, algorithm id 11, read with `-db_soft_mask 11`): one sequence each, defline

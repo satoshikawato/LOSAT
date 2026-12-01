@@ -12,8 +12,9 @@
 //!   sequence with masks, from the complement of its masks (`core::subject_split`);
 //! - [`mask_protein_letters`]: the letters of NCBI's later fetches with `-db_hard_mask`;
 //! - [`shown_subject_masks`] (on [`mask_meets_hsps`], which a subject set's rows use too),
-//!   [`read_shown_stored`], [`shown_db_masks`] and [`shown_db_subject_masks`]: the masks that the pairwise report shows in lower case, by
-//!   NCBI's Seq-id ([`subject_id_keys`]); BLASTN's rows read them too (`blastn::pairwise::Rows`).
+//!   [`read_shown_stored`], [`shown_db_masks`] and [`shown_db_subject_masks`]: the masks that the
+//!   pairwise report shows in lower case, by NCBI's Seq-id ([`subject_id_keys`]); BLASTN's rows
+//!   read them too (`blastn::pairwise::Rows`).
 //!
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
 //! per call.
@@ -365,7 +366,9 @@ pub(crate) fn subject_id_keys(
 // each sequence (a sequence with none that meets its HSPs adds nothing; a later sequence's
 // replace an earlier one's of an equal Seq-id), and each row of the pairwise report shows the
 // entry of its Seq-align id. Two database sequences share a Seq-id only across databases with
-// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last.
+// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last
+// sequence whose first Seq-id is that id (a sequence whose first Seq-id is another one, such as
+// `gb|..|gi|N|` under the Seq-align id `gi|N`, does not count: [`subject_id_keys`]).
 /// The subject masks that the pairwise rows `hits` (in the order of the hit lists) show in lower
 /// case, by (query, subject rank), inclusive ([`shown_db_masks`] of the rows' subject ranges).
 pub(crate) fn shown_db_subject_masks<'a>(

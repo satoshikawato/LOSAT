@@ -95,7 +95,7 @@ pub struct ParsedSubject {
     /// NCBI's places give for another sequence's Seq-align id (`shown_by`) is the holder's
     /// Bioseq, but the masks of the sequence are kept under the first Seq-id of its own header
     /// (`first_seq_id`, `owned_by`); `None` for a sequence's own record.
-    own_first: Option<ParsedSeqId>,
+    own_first: Option<Box<ParsedSeqId>>,
 }
 
 /// The keys by which NCBI's scope finds a query for the Seq-align id of a reported database
@@ -5297,7 +5297,7 @@ impl ParsedSubject {
     /// lines, or, for a holder's Bioseq written for another sequence ([`ParsedSubject::shown_by`]),
     /// that sequence's own.
     pub fn first_seq_id(&self) -> Option<&ParsedSeqId> {
-        self.own_first.as_ref().or_else(|| {
+        self.own_first.as_deref().or_else(|| {
             self.set
                 .deflines
                 .iter()
@@ -5309,7 +5309,7 @@ impl ParsedSubject {
     /// This record, a holder's Bioseq, written for the sequence `own`: its masks stay under
     /// `own`'s first Seq-id ([`ParsedSubject::first_seq_id`]).
     pub fn owned_by(mut self, own: &ParsedSubject) -> Self {
-        self.own_first = own.first_seq_id().cloned();
+        self.own_first = own.first_seq_id().cloned().map(Box::new);
         self
     }
 

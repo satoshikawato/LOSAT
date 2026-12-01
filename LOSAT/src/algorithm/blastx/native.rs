@@ -2272,11 +2272,12 @@ pub(super) fn run_query_batches(
                 // are threads, and this thread (worker 0 of the pool) writes the queued warnings
                 // and reports in the reader's order as the results come in. The last batches of
                 // the input (at most one per thread, the waves' tail) are each searched with the
-                // pool inside, as the waves search their tail, but side by side, and so are the
-                // batches held while nothing is written, no search runs and the reader waits on
-                // its input. The reader's thread reads ahead while fewer than `x_wave` batches are
-                // read and not yet written (`ReadAhead`); while searches run, this thread runs
-                // pending tasks itself, and otherwise it waits for its next event.
+                // pool inside, as the waves search their tail, but side by side; the batches held
+                // while nothing is written, no search runs and the reader waits on its input are
+                // spawned as the others are. The reader's thread reads ahead while fewer than
+                // `x_wave` batches are read and not yet written (`ReadAhead`); while it reads on
+                // below that bound this thread waits for its next event (a batch read or a
+                // result), and at the bound and after the input's end it runs pending tasks.
                 // Each batch is searched by a function the waves use, so the reports, the
                 // warnings, their order, and the stop at a batch that fails are those of the
                 // waves; only the time at which a batch is searched changes.
@@ -3090,8 +3091,10 @@ type XSearched = std::thread::Result<Result<Vec<BatchResults>>>;
 // its error), `write_warning` writes the bytes of one reader warning. A batch is spawned once
 // `lookahead` batches follow it and while fewer than `max_live` are spawned and not yet searched
 // (by the writing thread or by a search that ends); the batches still held when the input ends are
-// searched alone, and so are they while nothing is to be written, no search runs and the reader
-// reads on below the bound (it waits on its input: no timer). `split` makes a reader
+// searched alone, and those held while nothing is to be written, no search runs and the reader
+// reads on below the bound (it waits on its input: no timer) are spawned as the others are, so
+// that the batches read after them still find threads. While the reader reads on below the bound
+// the writing thread searches nothing: it queues each batch as it comes. `split` makes a reader
 // batch its units (the flow's batches); a reader batch of several units (in the capped flow with
 // `LOSAT_X_BXCAPFILL`, every reader batch) is prepared by `prepare` (phase 1, one task per unit)
 // before any of its units is searched. Returns the reader's error, if any, once every batch before
@@ -3155,8 +3158,9 @@ fn x_flow(
         places: usize,
         ended: bool,
         // Nothing is to be written, no search runs, and the reader reads on below the bound (it
-        // waits on its input): the held units are searched alone, as at the end of the input,
-        // until the reader's next batch.
+        // waits on its input): the held units are spawned, until the reader's next batch. They
+        // are searched as the others are (one thread each), not alone: the reader's next batches
+        // may come at once (the read did not wait), and they then find the other threads free.
         idle: bool,
         // The writing ended (at the end, at an error, or at a panic it raises again): spawn no more.
         stopped: bool,
@@ -3178,7 +3182,8 @@ fn x_flow(
         }
 
         // Spawns the held units beyond the newest `lookahead` (all of them at the end of the
-        // input, then searched alone) while fewer than `max_live` are spawned and unsearched,
+        // input, then searched alone, and while the flow is idle) while fewer than `max_live` are
+        // spawned and unsearched,
         // and a unit of several places (`XUnit::places`) while its places and those of the
         // spawned units still scanning are at most `max_places`, or none is scanning: a reader
         // batch searched whole takes the places of the units the split would make of it, so
@@ -3210,7 +3215,7 @@ fn x_flow(
                         held.live += 1;
                         let places = held.batches.front().map_or(1, |(_, unit)| unit.places);
                         held.places += places;
-                        let alone = held.ended || held.idle;
+                        let alone = held.ended;
                         held.batches
                             .pop_front()
                             .map(|(index, unit)| (index, unit, alone))
@@ -3461,8 +3466,8 @@ fn x_flow(
             reader.written(written);
             // Nothing is to be written while the first unit to write is held, no search runs, and
             // the reader reads on below the bound (it may wait on its input: no timer): the held
-            // units are searched alone. Then a search runs, or none is held and this thread sleeps
-            // below until its next event.
+            // units are spawned. Then a search runs, or none is held, and this thread sleeps below
+            // until its next event.
             if reader.pending(state.unwritten) {
                 let front = match state.events.front() {
                     Some(XEvent::Batch(index, _)) => Some(*index),
@@ -3482,9 +3487,12 @@ fn x_flow(
             if reader.in_place() && state.unwritten < bound {
                 continue;
             }
-            // No search runs and the reader reads: this thread sleeps until its next event. While a
-            // search runs it helps the pool.
-            if reader.pending(state.unwritten) && launch.held().live == 0 {
+            // While the reader reads on below the bound (it may wait on its input), this thread
+            // sleeps until its next event, the reader's next batch or a search's result, and runs
+            // no search: a search run here would leave the batches read meanwhile unqueued, and
+            // the other threads without them, until it ended. At the bound, and once the reading
+            // has ended, it helps the pool.
+            if reader.pending(state.unwritten) {
                 got = receiver.recv().ok();
                 continue;
             }

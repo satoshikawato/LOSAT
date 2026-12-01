@@ -1363,3 +1363,30 @@ kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
 kb12d_bn_G_ap_flt_1	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 1
 kb12d_bp_G_ap_lc_0	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 0
 kb12d_bp_G_ap_lc_3	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 3
+# Rows from nest_pw_default_db on (line WQA item D51, agent I-D51f of ad-WQA-37, 2026-12-01): archives whose query Bioseq-set holds more Bioseqs than top-level entries. NCBI BLAST+ 2.17.0 blast_formatter, the official release build (md5 64db907ecd46a0b7e2743d4682e84c27) on ws, every NCBI run under unshare -cn, by web-qa-20261119/fix-d51/e/freeze.py. New inputs: in/nest_db.asn (the two queries of in/db.asn in one `set { seq-set { .. } }`, by web-qa-20261119/fix-d51/ev/mkshapes.py, its shape all_d1), in/qmask2.fa (qm1 of in/qmask.fa and qm3, a query whose letters 51-110 are a dinucleotide repeat that dust masks), in/mask_n2.asn (blastn -query in/qmask2.fa -subject in/smask.fa -outfmt 11 of NCBI's search program: a DUST mask on each query) and in/nest_mask_n2.asn (its all_d1). NCBI crashes on every nested archive (SIGSEGV, exit status 139, nothing written) and completes the flat ones. The rows nest_*: PD-LOSAT-NCBI-DEFECTS approved exception 41 (Owner 2026-12-01 21:41 JST, Q-D51=A): LOSAT writes the flat archive's bytes (rows *_db, of13_out_ext, of14_out_ext: -outfmt 0 to 16 and 20; tests/masker_fixtures.rs NESTED_QUERY_ROWS). The rows refused_nest_mask_n2_*: masks that name more queries than the top-level entries, which LOSAT refuses (REFUSED_ROWS, NESTED_MASKED_ROWS); exception 41 does not cover an archive with masks.
+nest_pw_default_db	-archive in/nest_db.asn
+nest_qa1_db	-archive in/nest_db.asn -outfmt 1
+nest_qa2_db	-archive in/nest_db.asn -outfmt 2
+nest_qa3_db	-archive in/nest_db.asn -outfmt 3
+nest_qa4_db	-archive in/nest_db.asn -outfmt 4
+nest_of5_db	-archive in/nest_db.asn -outfmt 5
+nest_of6_db	-archive in/nest_db.asn -outfmt 6
+nest_of7_db	-archive in/nest_db.asn -outfmt 7
+nest_of8_db	-archive in/nest_db.asn -outfmt 8
+nest_of9_db	-archive in/nest_db.asn -outfmt 9
+nest_of10_db	-archive in/nest_db.asn -outfmt 10
+nest_of11_db	-archive in/nest_db.asn -outfmt 11
+nest_of12_db	-archive in/nest_db.asn -outfmt 12
+nest_of13_out_ext	-archive in/nest_db.asn -outfmt 13 -out @OUT@/o.json
+nest_of14_out_ext	-archive in/nest_db.asn -outfmt 14 -out @OUT@/o.xml
+nest_of15_db	-archive in/nest_db.asn -outfmt 15
+nest_of16_db	-archive in/nest_db.asn -outfmt 16
+nest_of20_db	-archive in/nest_db.asn -outfmt 20
+pw0_mask_n2	-archive in/mask_n2.asn
+of5_mask_n2	-archive in/mask_n2.asn -outfmt 5
+of6_mask_n2	-archive in/mask_n2.asn -outfmt 6
+of11_mask_n2	-archive in/mask_n2.asn -outfmt 11
+refused_nest_mask_n2_0	-archive in/nest_mask_n2.asn
+refused_nest_mask_n2_5	-archive in/nest_mask_n2.asn -outfmt 5
+refused_nest_mask_n2_6	-archive in/nest_mask_n2.asn -outfmt 6
+refused_nest_mask_n2_11	-archive in/nest_mask_n2.asn -outfmt 11

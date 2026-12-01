@@ -554,7 +554,9 @@ def reader_error() -> list[dict]:
                                                       "-subject", str(directory / f"{program}.s.fa")],
                          "cwd": str(engine), "cases": [f"reader_error.{program}"], "frozen": {}, "expect": "failure",
                          "sends": [0]})
-    names = ["q1", "q1", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
+    # A record whose ids meet q1's in part ends the run in batch 1 (two records named q1 are searched
+    # as NCBI BLAST+ searches them, line RG-KB item 7d).
+    names = ["q1", "gi|5|lcl|q1", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
     (engine / directory / "blastp_pd.q.fa").write_bytes(fasta(names, residues))
     (engine / directory / "blastp_pd.s.fa").write_bytes(fasta(["s1"], residues[:300]))
     searches.append({"program": "blastp", "argv": ["blastp", "-query", str(directory / "blastp_pd.q.fa"),

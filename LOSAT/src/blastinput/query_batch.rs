@@ -207,7 +207,8 @@ pub(crate) struct BatchCount {
     program: &'static str,
     scope: QueryScope,
     /// Whether a record counted so far met the ids of an earlier record of its scope
-    /// (`met_earlier`).
+    /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     met: bool,
 }
 
@@ -235,6 +236,7 @@ impl BatchCount {
             span,
             program,
             scope: QueryScope::default(),
+            #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
         }
     }
@@ -253,7 +255,10 @@ impl BatchCount {
             return own;
         };
         let meets = self.scope.meets(&believed.ids, self.program);
-        self.met |= meets != Meets::New;
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            self.met |= meets != Meets::New;
+        }
         let counted = match meets {
             Meets::Repeat {
                 first: Some((_, first)),
@@ -271,6 +276,7 @@ impl BatchCount {
     /// a later one, a query that NCBI's set-up reads in its earlier record (`RepeatQuery`),
     /// which a program that plans its batches before its loop (TBLASTX's batch pipe) leaves to
     /// the loop.
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     pub(crate) fn met_earlier(&self) -> bool {
         self.met
     }

@@ -5,8 +5,8 @@ name: Dev quick check
 # four hours, so a dev that does not build, or that fails clippy, a ratchet or the function-size
 # limit after two pull requests that were each green merged, stayed red for hours (#1543, #1746,
 # #1796). This workflow runs what shows such a red sooner: the source checks that need no build,
-# clippy as ci.yml's job rust-lint runs it (every target, every feature, warnings denied), a check
-# build without the default features, and the function-size test. It runs no search and no test
+# the format check, clippy as ci.yml's job rust-lint runs it (every target, every feature, warnings
+# denied), a check build without the default features, and the function-size test. It runs no search and no test
 # other than the function-size one, so a test that fails at run time (#1459) is not seen here; it
 # does not replace ci.yml, which runs on every pull request and on dev.
 #
@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   quick:
-    name: clippy, ratchets and function sizes
+    name: format, clippy, ratchets and function sizes
     runs-on: ubuntu-24.04
     # About three times a cold cache's run, to be set from the first runs on dev.
     timeout-minutes: 30
@@ -34,7 +34,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-          components: clippy
+          components: clippy, rustfmt
       # The cache key holds the job id and the CARGO_* variables of the job: this job's cache is its
       # own (dev's copy, saved on dev only, as in ci.yml).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -58,6 +58,9 @@ jobs:
           python3 -I LOSAT/tests/check_pd_numbers.py --root .
           python3 LOSAT/tests/ncbi_unit_case_ledger.py check --root .
           python3 scripts/changelog_fragments.py check
+      # The same command as ci.yml's job rust-lint; it needs no build, so it runs first.
+      - name: cargo fmt
+        run: cd LOSAT && cargo fmt --check
       # The same command as ci.yml's job rust-lint: every target (library, `losat`, examples,
       # integration tests and the library's own unit tests) with every feature, warnings denied.
       - name: cargo clippy, all targets and all features

@@ -73,7 +73,7 @@ Families (key: what is counted):
   adds the batch-size mixer, c++/src/app/blast/blastn_app.cpp:261-272. LOSAT reads, searches and
   reports its query batches in several loops, and each marks the errors that come after the
   reports of the earlier batches with `ErrorAfterBatchReports` (`LOSAT/src/blastinput/app.rs`).
-  The one driver that takes both over is to live in `LOSAT/src/blastinput/batch_run.rs`: nothing
+  The one driver that takes both over belongs in `LOSAT/src/blastinput/batch_run.rs`: nothing
   else under `LOSAT/src` may then read the batches, write a program's prolog or wrap a batch's
   error. The rows freeze the numbers of 2026-12-01 (origin/dev 82190b2a97), per file and key, so
   that a new loop or a new wrap fails CI and every step that moves a program onto the driver has
@@ -226,7 +226,8 @@ WEB_TESTS = "web/app/tests"
 NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 LINE_RE = re.compile(r"\n")
 ELEMENT_SCAN_RE = re.compile(r"[,(\[{]")
-USE_RE = re.compile(r"use\b")
+# Not `use<'a>`, the precise-capturing bound of `impl Trait + use<'a>`: no use item starts with `<`.
+USE_RE = re.compile(r"use\b(?!\s*<)")
 USE_TOKEN_RE = re.compile(r"::|[{},*]|(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 FN_BEFORE_RE = re.compile(r"\bfn\s+$")
 STD_BEFORE_RE = re.compile(r"(?:::\s*)?std\s*::\s*$")
@@ -1097,11 +1098,11 @@ FAMILIES = (
         keys=BATCH_KINDS,
         needles=("batch", "Batch", "prolog", "search_error_held"),
         find=batch_sites,
-        owner_text="LOSAT/src/blastinput/batch_run.rs, the one batch driver, once it exists; "
+        owner_text="LOSAT/src/blastinput/batch_run.rs, the one batch driver; "
                    "for reader and loop also the reader's own module, "
                    "LOSAT/src/blastinput/query_batch.rs and LOSAT/src/blastinput/seq_range.rs",
-        advice="move the code onto the one batch driver (LOSAT/src/blastinput/batch_run.rs, "
-               "once it exists), which reads the batches, writes the prolog and wraps a batch's "
+        advice="move the code onto the one batch driver (LOSAT/src/blastinput/batch_run.rs), "
+               "which reads the batches, writes the prolog and wraps a batch's "
                "error for every program",
     ),
 )

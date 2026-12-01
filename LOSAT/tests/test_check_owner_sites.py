@@ -734,6 +734,21 @@ class BatchDriver(unittest.TestCase):
             {"wrap": 6},
         )
 
+    def test_a_precise_capturing_bound_is_not_a_use_item(self) -> None:
+        # `use<'a>` in `impl Trait + use<'a>` (common/database.rs has it) is no import: the sites up to
+        # the next `;` are counted; a real `use` item still is not.
+        self.check(
+            "use crate::blastinput::query_batch::read_query_batches;\n"
+            "fn holders<'a>(x: &'a u8) -> impl Iterator<Item = u8> + use<'a> {\n"
+            "    let _w = ErrorAfterBatchReports::new(batch_failure(read_query_batches(x)));\n"
+            "    std::iter::empty()\n"
+            "}\n"
+            "fn h<'a>(x: &'a u8) -> impl Sized + use <'a> {\n"
+            "    run_query_batches(x);\n"
+            "}\n",
+            {"wrap": 2, "reader": 1, "loop": 1},
+        )
+
     def test_types_patterns_methods_and_the_definition_are_not_constructions(self) -> None:
         self.check(
             "pub(crate) struct ErrorAfterBatchReports { pub error: E }\n"
@@ -1119,7 +1134,7 @@ class BatchDriverRatchet(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 (line,) = self.unexpected(out)
                 self.assertIn("move the code onto the one batch driver", line)
-                self.assertIn("batch_run.rs, once it exists", line)
+                self.assertIn("(LOSAT/src/blastinput/batch_run.rs)", line)
         line = self.unexpected(batch_run(self.root, cases["above the row"][0])[1])[0]
         self.assertIn("under policy reasons, raise the row", line)
         self.assertIn("name the pull request in column case", line)

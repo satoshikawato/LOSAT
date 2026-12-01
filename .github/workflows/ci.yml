@@ -107,7 +107,7 @@ jobs:
       # prolog, each batch, then the epilog; an exception ends the loop), so the constructions of
       # ErrorAfterBatchReports and the callers of the helpers that make it, the callers of the
       # query-batch reader and planner, the programs' prolog writers, and the loops over the query
-      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, once it exists (and, for the
+      # batches are counted outside LOSAT/src/blastinput/batch_run.rs, the one driver (and, for the
       # reader and the loops, the reader's own module); a loop under a `batches` name that iterates
       # something else is an `#exempt` line with its reason. LOSAT/tests/owner_sites.tsv freezes
       # the sites per family, file and key: a count above its row fails, a row rises above its

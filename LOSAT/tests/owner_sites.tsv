@@ -24,7 +24,7 @@
 # - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
 #   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
 #   settled(page, ...), settle/until); the case says why no state can be waited for.
-# - batch-driver: owner LOSAT/src/blastinput/batch_run.rs, the one batch driver, once it exists
+# - batch-driver: owner LOSAT/src/blastinput/batch_run.rs, the one batch driver
 #   (for reader and loop also the reader's own module, LOSAT/src/blastinput/query_batch.rs and
 #   seq_range.rs); its rows were frozen at origin/dev 82190b2a97 (#1829). Keys: wrap (a
 #   construction of ErrorAfterBatchReports, a call of a helper that makes it), reader (the
@@ -36,7 +36,9 @@
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
 # Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
-# flips the families that have an owner to shrink-only.
+# flips the families that have an owner to shrink-only. That pull request takes frozen and count
+# again as the sites found on its base: a row raised for a pull request that has not merged by then
+# falls back, and that pull request goes through the owner.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
@@ -86,7 +88,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	2	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	3	2	#1709 (PS15b-4: adds `for batch in &call.batches`)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	

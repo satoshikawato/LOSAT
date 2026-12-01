@@ -37,8 +37,10 @@ pub struct XmlRun<'a> {
     pub reward_penalty: Option<(i32, i32)>,
     /// `Parameters_filter` (`filter::filter_string`).
     pub filter: &'a [u8],
-    /// `Parameters_pattern`: psiblast's `-phi_pattern` as read from its file (NCBI's options keep
-    /// the text before the compiler upper-cases it, `PhiPattern::as_read`); `None` otherwise.
+    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST): psiblast's `-phi_pattern` as read from
+    /// its file (NCBI's options keep the text before the compiler upper-cases it,
+    /// `PhiPattern::as_read`), or `blast_formatter`'s from a PHI-BLAST archive's options; `None`
+    /// for other programs.
     pub pattern: Option<&'a [u8]>,
     /// `Statistics_db-num` and `Statistics_db-len`: the database's sequences and letters (the
     /// sums over the names of the `-db` list, `PairwiseDatabase`); 0 and 0 for `-subject`. The
@@ -50,11 +52,9 @@ pub struct XmlRun<'a> {
     /// Whether the sum of `db_len` passes NCBI's `Int8` (`PairwiseDatabase::total_letters_overflow`),
     /// which LOSAT refuses when it writes a document (`XmlRun::check_sums`).
     pub db_len_overflow: bool,
-    /// The positives table of the recount; `None` for BLASTN (a nucleotide search shows `|`).
+    /// The positives table of the recount; `None` for BLASTN (NCBI passes no matrix for a
+    /// nucleotide search).
     pub positives: Option<&'a FormattingMatrix>,
-    /// The letter of a masked query position: `N` for BLASTN, `X` otherwise
-    /// (blastxml_format.cpp:280-283).
-    pub mask_char: u8,
 }
 
 impl XmlRun<'_> {
@@ -92,6 +92,30 @@ impl XmlStats {
         lambda: -1.0,
         entropy: -1.0,
     };
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:628-649
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:558-577
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:139-174
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:225-272
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-148
+    /// `Statistics` of a BLAST archive object (`Ancillary::of_archive` without Psi-slot reading
+    /// and `Results::search_stats`'s `length_adjustment`): `gapped` when present, else `ungapped`,
+    /// else -1 (by block presence, not validity: an ungapped blastn archive holds a gapped block of
+    /// -1, a psiblast archive leaves both non-Psi slots NULL -> -1, and an Error object holds zero
+    /// blocks -> 0).
+    pub(crate) fn of_archive(
+        ancillary: &crate::report::pairwise::Ancillary,
+        length_adjustment: i64,
+    ) -> Self {
+        let block = ancillary.gapped.or(ancillary.ungapped);
+        XmlStats {
+            hsp_len: length_adjustment as i32,
+            eff_space: ancillary.search_space,
+            kappa: block.map_or(-1.0, |p| p.k),
+            lambda: block.map_or(-1.0, |p| p.lambda),
+            entropy: block.map_or(-1.0, |p| p.h),
+        }
+    }
 }
 
 /// A query of the search (an `Iteration`).
@@ -240,6 +264,14 @@ pub struct XmlHsp<'a> {
     /// nucleotide of the first residue).
     pub query_first: i32,
     pub query_step: i32,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:197-203, 280-283
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:186-192, 236-246
+    /// NCBI's `kIsBlastn` of the HSP: its query and subject are nucleotide sequences (`IsNa` of
+    /// their Bioseqs) and its Seq-align is no Std-seg (no translated search). The midline then
+    /// shows an identity as `|` (`hsp::recount`), outfmt 5 masks the query with `N` (else `X`),
+    /// and XML2 and JSON write the strands and no `positive`. Every HSP of a BLASTN search has
+    /// it, none of another search; `blast_formatter` reads it from each `Hit`'s Bioseqs.
+    pub blastn: bool,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:810-849
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203, 1491-1495
     /// The Seq-align's `num_ident` as `GetAlnScores` reads it: the engine's identities, -1 where
@@ -272,6 +304,7 @@ impl XmlHsp<'_> {
             ops: None,
             query_first: 0,
             query_step: 1,
+            blastn: false,
             alignment_identities,
         }
     }

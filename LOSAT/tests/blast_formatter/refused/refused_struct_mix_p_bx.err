@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a translated (Std-seg) Seq-align whose rows translate are not supported by LOSAT's BLAST_FORMATTER

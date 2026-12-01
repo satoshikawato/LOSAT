@@ -17,8 +17,8 @@ use crate::blastinput::app::Program;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_sam_id, fasta_sam_id, FoundLetters, FoundOf, SamDocument, SamId, SamLetters, SamRow,
-    SamSequence,
+    database_reference, fasta_sam_id, DatabaseHandles, FoundLetters, SamDocument, SamFinds, SamId,
+    SamKey, SamLetters, SamRow, SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -36,7 +36,8 @@ pub(crate) struct SubjectLengths<'a> {
 /// record per subject). A subject whose Bioseq the scope of the query finds as a query (`found`,
 /// line RG item X7-2b) is that query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ`
 /// its letters, and the SAM id that `GetAccVer` gives from the sequence's Seq-align id and the
-/// query's ids (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10).
+/// query's ids (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that
+/// Bioseq and the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam<'s>(
     document: &mut SamDocument,
@@ -46,7 +47,7 @@ pub(crate) fn add_blastn_sam<'s>(
     queries_before: usize,
     subjects: SubjectNames<'s>,
     subject_placements: &Placements,
-    (lengths, found): (&SubjectLengths<'_>, FoundOf<'_, 's>),
+    (lengths, finds): (&SubjectLengths<'_>, SamFinds<'_, 's>),
     letters: &mut dyn SamLetters,
 ) -> Result<()> {
     let run = RunRecord {
@@ -55,6 +56,7 @@ pub(crate) fn add_blastn_sam<'s>(
         gapped: !ungapped,
         program_type: None,
     };
+    let handles = DatabaseHandles::new(finds.database);
     let mut sam_subjects: Vec<SamSequence<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
     let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
@@ -71,12 +73,11 @@ pub(crate) fn add_blastn_sam<'s>(
             }
             let s_idx = hsp_list.hsps[0].s_idx as usize;
             let subject = sam_subjects.len() as u32;
-            let seen = found(q_idx, s_idx);
-            let (id, offset, key) = match subjects {
+            let seen = (finds.of)(q_idx, s_idx);
+            let ((id, key), offset) = match subjects {
                 SubjectNames::Records(records) => (
-                    fasta_sam_id(&records[s_idx]),
+                    (fasta_sam_id(&records[s_idx]), SamKey::Own(s_idx as u64)),
                     subject_placements.offset(s_idx) as i32,
-                    s_idx as u64,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
                 // (`ParsedSubject::sam_id`), or of the query's that the scope finds for it.
@@ -86,14 +87,14 @@ pub(crate) fn add_blastn_sam<'s>(
                     parsed,
                     ..
                 } => (
-                    database_sam_id(
+                    database_reference(
                         parsed.get(s_idx).and_then(Option::as_deref),
-                        seen.map(|bioseq| &*bioseq.record),
+                        seen,
                         oids,
                         ordinals[s_idx],
+                        &handles,
                     ),
                     0,
-                    u64::from(ordinals[s_idx]),
                 ),
             };
             let (searched_length, length) = match seen {
@@ -143,7 +144,7 @@ pub(crate) fn add_blastn_sam<'s>(
         }
         let query = SamSequence {
             record: SamId::Query(query_record),
-            key: (queries_before + q_idx) as u64,
+            key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
             length: queries
                 .placements

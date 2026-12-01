@@ -82,7 +82,7 @@ fn document(
             searched_length: 60,
             offset: 0,
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 60,
     };
@@ -93,7 +93,7 @@ fn document(
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 100,
     };
@@ -260,7 +260,7 @@ fn query_seq(index: usize, id: &'static str) -> SamSequence<'static> {
             searched_length: 60,
             offset: 0,
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 60,
     }
@@ -274,7 +274,7 @@ fn subject_seq(index: usize, id: &'static str) -> SamSequence<'static> {
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 100,
     }
@@ -385,7 +385,7 @@ fn the_sq_lines_list_each_reference_once_across_calls() {
         for (index, id) in [(0, "Query_1"), (1, "Query_2"), (2, "Query_1")] {
             // the third call names the first query's reference key again
             let mut query = query_seq(index, id);
-            query.key = if index == 2 { 0 } else { index as u64 };
+            query.key = SamKey::Own(if index == 2 { 0 } else { index as u64 });
             document
                 .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
                 .unwrap();
@@ -606,7 +606,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
             searched_length: 600,
             offset: 0,
         }),
-        key: 0,
+        key: SamKey::Own(0),
         index: 0,
         length: 600,
     };
@@ -617,7 +617,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
             offset: 0,
             use_this_seqid: &[],
         }),
-        key: index as u64,
+        key: SamKey::Own(index as u64),
         index,
         length: 700,
     };
@@ -789,4 +789,197 @@ fn a_found_subject_reads_the_found_query_letters() {
     assert!(letters
         .letters(SamRow::Subject, 2, 4, 7, &mut Vec::new())
         .is_err());
+}
+
+/// The first Seq-id of the FASTA ids `text`.
+fn db_id(text: &str) -> ParsedSeqId {
+    crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap()
+}
+
+/// An `SR` reference named by `id`, told apart in `@SQ` by its length `length`.
+fn reference<'a>(length: i32, id: SeqId<'a>, key: SamKey<'a>) -> SamSequence<'a> {
+    SamSequence {
+        record: SamId::Subject(SubjectRecord {
+            id,
+            searched_length: length,
+            offset: 0,
+            use_this_seqid: &[],
+        }),
+        key,
+        index: 0,
+        length,
+    }
+}
+
+/// The database of a test: the ordinal ids whose own SAM id is each FASTA id, and how many
+/// questions it was asked.
+struct TestOwners {
+    owners: Vec<(&'static str, u64)>,
+    asked: std::cell::Cell<usize>,
+}
+
+impl TestOwners {
+    fn new(owners: Vec<(&'static str, u64)>) -> Self {
+        Self {
+            owners,
+            asked: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl HandleOwners for TestOwners {
+    fn owners(&self, _: &ParsedSeqId, key: &[u8]) -> Result<Vec<u64>> {
+        self.asked.set(self.asked.get() + 1);
+        Ok(self
+            .owners
+            .iter()
+            .filter(|(text, _)| mask_handle_key(&db_id(text)).unwrap().as_deref() == Some(key))
+            .map(|&(_, number)| number)
+            .collect())
+    }
+}
+
+/// The `@SQ` lines' `LN` values of an `SR` document whose calls (one query each) have one record
+/// per reference of `calls`, and the document after `finish`.
+fn sr_lengths(calls: &[Vec<SamSequence<'_>>]) -> (Vec<i32>, SamDocument) {
+    let ops = [GapEditOp::Sub(10)];
+    let mut document = SamDocument::new(SamSpec::parse("SR"), "2.17.0+", None);
+    for subjects in calls {
+        let hsps: Vec<HspRecord<'_>> = (0..subjects.len())
+            .map(|subject| HspRecord {
+                subject: subject as _,
+                ..hsp((0, 10), (0, 10), 1, 10, &ops)
+            })
+            .collect();
+        document
+            .query(
+                &run_record(),
+                &query_seq(0, "Query_1"),
+                subjects,
+                &hsps,
+                &mut NoLetters,
+            )
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let lengths = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("@SQ\t"))
+        .map(|line| line.rsplit_once("LN:").unwrap().1.parse().unwrap())
+        .collect();
+    (lengths, document)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+// `AddRow` lists a reference whose Bioseq its call has not listed (`m_KnownRefSeqs`) and whose
+// Seq-id's handle the run has not (`AddSequence`); the Bioseq counts as listed either way. Row
+// `sr` of line RG item X7-2b: two database sequences found as one query in one call list one line.
+#[test]
+fn a_found_bioseq_is_listed_once_per_call() {
+    let (d1, d2, d3) = (
+        db_id("gb|KCW91005.1|"),
+        db_id("gb|KCW91006.1|"),
+        db_id("gb|KCW91007.1|"),
+    );
+    let found = |handle| SamKey::Found { bioseq: 7, handle };
+    let (lengths, _) = sr_lengths(&[
+        vec![
+            reference(10, SeqId::Db(&d1), found(FoundHandle::Own(1))),
+            // the same Bioseq in the same call: not listed, whatever its handle
+            reference(20, SeqId::Db(&d2), found(FoundHandle::Own(2))),
+        ],
+        vec![
+            // a new call: the Bioseq is new, so is d2's handle
+            reference(30, SeqId::Db(&d2), found(FoundHandle::Own(2))),
+            reference(40, SeqId::Db(&d1), found(FoundHandle::Own(1))),
+        ],
+        vec![
+            // d1's handle is listed, and the Bioseq counts as listed in the call
+            reference(50, SeqId::Db(&d1), found(FoundHandle::Own(1))),
+            reference(60, SeqId::Db(&d3), SamKey::Own(9)),
+            reference(70, SeqId::Db(&d3), found(FoundHandle::Own(8))),
+        ],
+    ]);
+    assert_eq!(lengths, [10, 30, 60]);
+}
+
+// Rows `ya_b1` (the ordinary sequence first) and `yb_b1`, `yc_b1` (the found one first) of line
+// RG item X7-2b: a found reference written under the handle of another database sequence's own
+// SAM id is one reference with that sequence, in either order.
+#[test]
+fn a_found_reference_under_another_sequences_handle_is_that_sequence() {
+    let k = db_id("gb|KCW91005.1|");
+    let owners = TestOwners::new(vec![("gb|KCW91005.1|", 3)]);
+    let other = |bioseq| SamKey::Found {
+        bioseq,
+        handle: FoundHandle::Other(&owners),
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&k), SamKey::Own(3))],
+        vec![reference(20, SeqId::Db(&k), other(1))],
+        vec![reference(30, SeqId::Db(&k), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10]);
+    assert_eq!(owners.asked.get(), 1);
+
+    let owners = TestOwners::new(vec![("gb|KCW91005.1|", 3)]);
+    let other = |bioseq| SamKey::Found {
+        bioseq,
+        handle: FoundHandle::Other(&owners),
+    };
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&k), other(1))],
+        // the handle again (another found Bioseq): not asked again
+        vec![reference(20, SeqId::Db(&k), other(2))],
+        // the sequence whose own handle it is
+        vec![reference(30, SeqId::Db(&k), SamKey::Own(3))],
+    ]);
+    assert_eq!(lengths, [10]);
+    assert_eq!(owners.asked.get(), 1);
+}
+
+// Row `b0sr` of line RG item X7-2b: NCBI writes `gb|KCW91005.1|` and `gb|KCW91005.1|KCNAMEE` on
+// two lines (the name is part of the handle), and a found reference whose handle no database
+// sequence owns is listed.
+#[test]
+fn a_found_reference_whose_handle_no_sequence_owns_is_listed() {
+    let (own, named) = (db_id("gb|KCW91005.1|"), db_id("gb|KCW91005.1|KCNAMEE"));
+    assert!(!one_handle(&own, &named));
+    assert!(one_handle(&own, &db_id("gb|kcw91005.1|")));
+    let owners = TestOwners::new(vec![("gb|KCW91005.1|", 0)]);
+    let (lengths, _) = sr_lengths(&[
+        vec![reference(10, SeqId::Db(&own), SamKey::Own(0))],
+        vec![
+            reference(
+                20,
+                SeqId::Db(&named),
+                SamKey::Found {
+                    bioseq: 1,
+                    handle: FoundHandle::Other(&owners),
+                },
+            ),
+            reference(30, SeqId::Db(&own), SamKey::Own(0)),
+        ],
+    ]);
+    assert_eq!(lengths, [10, 20]);
+}
+
+// Decision XT-X7-2b-15: an `SR` run without found references keeps its ordinal ids alone.
+#[test]
+fn an_ordinary_sr_run_allocates_no_handles() {
+    let (lengths, document) = sr_lengths(&[
+        vec![subject_seq(0, "Subject_1"), subject_seq(1, "Subject_2")],
+        vec![subject_seq(1, "Subject_2")],
+    ]);
+    assert_eq!(lengths, [100, 100]);
+    assert_eq!(document.listed.handles.capacity(), 0);
+    assert_eq!(document.listed.call_bioseqs.capacity(), 0);
+    assert_eq!(document.listed.key.capacity(), 0);
 }

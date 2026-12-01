@@ -2047,6 +2047,9 @@ pub(crate) struct ReportDatabase<'a> {
     pub reported: &'a super::super::database::ReportedSubjects,
     /// The OID of each ordinal id, which names a sequence without parsed Seq-ids.
     pub oids: crate::seqdb::OidMap<'a>,
+    /// The database, whose lookup SAM reads for a found reference's Seq-id
+    /// (`report::sam::DatabaseHandles`).
+    pub db: &'a crate::seqdb::SeqDb,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`), by the report's query and the ordinal id.
     pub seen: crate::report::query_bioseq::FoundFrom<'a>,
@@ -2902,6 +2905,10 @@ fn write_tblastx_outputs(
                     // RG item X7-2b).
                     let found = found_ids(run);
                     let found_of = |q_idx, s_idx| found.of_pair(q_idx, s_idx);
+                    let finds = crate::report::sam::SamFinds {
+                        of: &found_of,
+                        database: run.database.map(|database| database.db),
+                    };
                     crate::algorithm::tblastx::sam::write_tblastx_sam(
                         spec,
                         run.args.command_line.clone(),
@@ -2910,7 +2917,7 @@ fn write_tblastx_outputs(
                         run.queries,
                         &run.ranges.input.placements,
                         run.queries_before,
-                        (&seqalign_subjects(run), &found_of),
+                        (&seqalign_subjects(run), finds),
                         run.subject_letters,
                         warnings
                             .as_mut()
@@ -5117,6 +5124,7 @@ impl BatchReports<'_> {
                         pairwise,
                         reported: &reported_subjects,
                         oids: database.oid_map(),
+                        db: &database.db,
                         seen: seen.numbered_from(first),
                     }),
                 )

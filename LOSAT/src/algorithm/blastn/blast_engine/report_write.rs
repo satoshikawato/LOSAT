@@ -19,6 +19,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::NO_DATA_MESSAGE;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::{QueryNames, SubjectNames};
+use crate::report::sam::SamFinds;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -286,7 +287,10 @@ pub(super) fn write_sam(
                     },
                     // The query Bioseqs that the scopes find for the reported sequences (line
                     // RG item X7-2b).
-                    &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                    SamFinds {
+                        of: &|q_idx, rank| report.database_seen.of(q_idx, ordinals[rank]),
+                        database: Some(&reader.db),
+                    },
                 ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,
@@ -320,7 +324,10 @@ pub(super) fn write_sam(
                                 .length(s_idx, report.subjects.len(s_idx))
                         },
                     },
-                    &|_, _| None,
+                    SamFinds {
+                        of: &|_, _| None,
+                        database: None,
+                    },
                 ),
                 &mut sam::BlastnSamLetters {
                     queries: report.query_records,

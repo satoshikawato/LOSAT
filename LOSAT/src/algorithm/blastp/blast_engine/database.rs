@@ -3223,10 +3223,13 @@ impl ListedTitles<'_> {
 
     /// LOSAT's refusals of the subjects of ranks `ranks` that a batch's prefetch reads though its
     /// reports read nothing of them (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a
-    /// table of fields that read nothing of the subject), without `taxdb.bti` on the search path
-    /// (`shared::check_prefetched_parsed`; with it, `prefetch_messages` refuses them too), by what
-    /// the call's one walk's prefetch gave for each (`hit_loads`, `HitLoads::prefetched`). A
-    /// lookup that fails is the batch's warning (`batch_prefetch`).
+    /// table of fields that read nothing of the subject), with or without `taxdb.bti` on the
+    /// search path (`shared::check_prefetched_parsed`, as BLASTX's, BLASTN's, TBLASTN's and
+    /// TBLASTX's), by what the call's one walk's prefetch gave for each (`hit_loads`,
+    /// `HitLoads::prefetched`). With it, a holder that NCBI's places give for the Seq-align id is
+    /// refused where its taxonomy texts can differ from the subject's: `batch_prefetch` writes
+    /// the texts of the blob that the subject's own lookup gives (`shared::prefetch_reads`),
+    /// never the holder's. A lookup that fails is the batch's warning (`batch_prefetch`).
     pub(super) fn check_prefetched(
         &self,
         database: &BlastpDatabase,
@@ -3235,7 +3238,13 @@ impl ListedTitles<'_> {
         hit_loads: &HitLoads,
     ) -> Result<()> {
         let seen = self.seen();
+        // The answer depends on the rank alone: the rows of one subject's HSP list, which come
+        // one after another, are checked once.
+        let mut last = None;
         for rank in Self::reported_ranks(lists) {
+            if last.replace(rank) == Some(rank) {
+                continue;
+            }
             if let Some(subject) = self.parsed_subject(rank) {
                 let ordinal = self.listed.ordinals[rank];
                 let seen_by_scope = seen.any()

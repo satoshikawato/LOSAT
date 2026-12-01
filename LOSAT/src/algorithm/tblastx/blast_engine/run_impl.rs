@@ -2898,6 +2898,10 @@ fn write_tblastx_outputs(
                 // The records of the queries with alignments, and the document at the end (BLASTN's
                 // application running a TBLASTX search strategy, `tblastx::sam`).
                 report::TblastxOutputFormat::Sam(spec) => {
+                    // The query Bioseqs that the scopes find for the reported sequences (line
+                    // RG item X7-2b).
+                    let found = found_ids(run);
+                    let found_of = |q_idx, s_idx| found.of_pair(q_idx, s_idx);
                     crate::algorithm::tblastx::sam::write_tblastx_sam(
                         spec,
                         run.args.command_line.clone(),
@@ -2906,7 +2910,7 @@ fn write_tblastx_outputs(
                         run.queries,
                         &run.ranges.input.placements,
                         run.queries_before,
-                        &seqalign_subjects(run),
+                        (&seqalign_subjects(run), &found_of),
                         run.subject_letters,
                         warnings
                             .as_mut()
@@ -3592,6 +3596,7 @@ fn found_writers(
         program: crate::blastinput::app::Program::Tblastx,
         writers: formats.iter().map(|format| format.found_writer()).collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
+        finds: crate::report::query_bioseq::WrittenFinds::All,
     }
 }
 

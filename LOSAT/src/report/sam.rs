@@ -147,6 +147,44 @@ pub trait SamLetters {
     ) -> Result<()>;
 }
 
+/// The query Bioseq that NCBI's scope finds for a reported database sequence, by the call's query
+/// and the subject's index (`report::query_bioseq::FoundFrom::of`, line RG item X7-2b; none for a
+/// subject set): BLASTN's SAM (`blastn::sam::add_blastn_sam`) and TBLASTX's
+/// (`tblastx::sam::write_tblastx_sam`).
+pub(crate) type FoundOf<'a, 's> =
+    &'a dyn Fn(usize, usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>;
+
+/// The letters of a query's SAM records where the scope finds a query for some of its subjects:
+/// those subjects' are the found queries' (`FoundBioseq::letters`), the others' are `letters`'.
+pub(crate) struct FoundLetters<'l, 'f> {
+    pub letters: &'l mut dyn SamLetters,
+    /// By subject index: the Bioseq that the scope finds for it.
+    pub found: &'l [(usize, &'f crate::report::shown_bioseq::FoundBioseq)],
+}
+
+impl SamLetters for FoundLetters<'_, '_> {
+    fn letters(
+        &mut self,
+        row: SamRow,
+        index: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        match self.found.iter().find(|(s_idx, _)| *s_idx == index) {
+            Some((_, bioseq)) if row == SamRow::Subject => {
+                // `from` and `to` lie within the found query's length (`SamDocument::query`).
+                let letters = bioseq.letters().get(from..to).ok_or_else(|| {
+                    anyhow::anyhow!("a SAM record lies outside its found query's letters")
+                })?;
+                out.extend_from_slice(letters);
+                Ok(())
+            }
+            _ => self.letters.letters(row, index, from, to, out),
+        }
+    }
+}
+
 /// No letters (the specification has no `SQ`).
 #[cfg(test)]
 pub struct NoLetters;

@@ -1398,11 +1398,17 @@ impl<'a> FoundIds<'a> {
         &self,
         hsp: &TblastxHsp,
     ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+        self.of_pair(hsp.hit.q_idx as usize, hsp.hit.s_idx as usize)
+    }
+
+    /// The query Bioseq found for the call's query `q_idx` and the subject of rank `s_idx`.
+    pub(crate) fn of_pair(
+        &self,
+        q_idx: usize,
+        s_idx: usize,
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
         let (ordinals, seen) = self.0?;
-        seen.of(
-            hsp.hit.q_idx as usize,
-            *ordinals.get(hsp.hit.s_idx as usize)?,
-        )
+        seen.of(q_idx, *ordinals.get(s_idx)?)
     }
 
     /// The `saccver` of the query Bioseq found for the pair of `hsp`.
@@ -1537,9 +1543,15 @@ impl TblastxOutputFormat {
             Self::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
             Self::Seqalign(_) | Self::Archive => FoundWriter::Annots,
             Self::Xml | Self::Xml2(_) => FoundWriter::Structured,
-            // NCBI takes SAM in BLASTN only (`CFormattingArgs::ExtractAlgorithmOptions`).
-            Self::Sam(_) => FoundWriter::Sam {
-                target_letters: false,
+            // NCBI's BLASTN application writes SAM for a TBLASTX search strategy that it runs
+            // (`tblastx::sam`; the TBLASTX application refuses outfmt 17,
+            // `CFormattingArgs::ExtractAlgorithmOptions`). As in BLASTN's
+            // (`BlastnOutputFormat::found_writer`), the scope's Bioseq of the subject gives `@SQ
+            // LN:` (`SR`) or the target's trailing hard clip and, with `SQ`, SEQ's letters
+            // (without `SR`).
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
+            Self::Sam(spec) => FoundWriter::Sam {
+                target_letters: spec.sequence && !spec.subject_as_reference,
             },
             // Refused before the search (`ReportFormat::writes`).
             Self::Unsupported => FoundWriter::Structured,

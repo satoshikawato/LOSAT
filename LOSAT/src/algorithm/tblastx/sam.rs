@@ -27,8 +27,10 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence, SamSpec,
+    database_sam_id, fasta_sam_id, FoundLetters, FoundOf, SamDocument, SamId, SamLetters, SamRow,
+    SamSequence, SamSpec,
 };
+use crate::report::shown_bioseq::FoundBioseq;
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:815-830
 // NCBI BLAST+ 2.17.0 reports it at line 827 (the oracle's probes of F2 fix round 3, `F/f2/tmp/n1/
@@ -118,7 +120,11 @@ impl SamLetters for TblastxSamLetters<'_> {
 /// that its formatter fails on after them (on the warnings' sink). `spec` is the custom
 /// specification of `-outfmt 17`, `command_line` the `CL` tag of the `@PG` line (`None`: none),
 /// `app` the running application's name (the prefix of the posts), `queries_before` the queries that
-/// earlier calls wrote (the numbering of the references).
+/// earlier calls wrote (the numbering of the references). A subject whose Bioseq the scope of the
+/// query finds as a query (`found`, by the query and the subject's index; line RG item X7-2b,
+/// review 1 B2-B2) is that query's Bioseq, as in BLASTN's (`blastn::sam::add_blastn_sam`): its
+/// length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id that `GetAccVer` gives
+/// from the sequence's Seq-align id and the query's ids (`ParsedSubject::sam_id_found_as`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_tblastx_sam(
     spec: SamSpec,
@@ -128,7 +134,7 @@ pub(crate) fn write_tblastx_sam(
     queries: &[FastaRecord],
     query_placements: &Placements,
     queries_before: usize,
-    subjects: &SeqalignSubjects<'_>,
+    (subjects, found): (&SeqalignSubjects<'_>, FoundOf<'_, '_>),
     subject_letters: SubjectLetters<'_>,
     warnings: &mut QueryWarnings<'_>,
     app: &str,
@@ -152,6 +158,7 @@ pub(crate) fn write_tblastx_sam(
     };
     let mut subject_records: Vec<SubjectRecord<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
+    let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
     // The records do not read the engine's counts (a TBLASTX Seq-align has no score tags).
     let mut counts: Vec<(u32, u32)> = Vec::new();
     let mut next = 0usize;
@@ -187,7 +194,9 @@ pub(crate) fn write_tblastx_sam(
             }
         }
         let mut sam_subjects: Vec<SamSequence<'_>> = Vec::with_capacity(subject_records.len());
+        found_subjects.clear();
         for (record, &s_idx) in subject_records.iter().zip(&subject_indexes) {
+            let seen = found(q_idx, s_idx);
             let (id, key, length) = match subjects {
                 SeqalignSubjects::Records {
                     records,
@@ -205,13 +214,23 @@ pub(crate) fn write_tblastx_sam(
                 } => (
                     database_sam_id(
                         parsed.get(s_idx).and_then(Option::as_deref),
-                        None,
+                        seen.map(|bioseq| &*bioseq.record),
                         *oids,
                         ordinals[s_idx],
                     ),
                     u64::from(ordinals[s_idx]),
                     record.searched_length,
                 ),
+            };
+            // The Std-segs keep the searched sequence's coordinates (`searched_length`, the
+            // database sequence's: a minus frame counts from its end); the found query's Bioseq
+            // gives the length that the formatter reads (the clips, `@SQ LN:`, SEQ's end).
+            let length = match seen {
+                Some(bioseq) => {
+                    found_subjects.push((s_idx, bioseq));
+                    i32::try_from(bioseq.length())?
+                }
+                None => length,
             };
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord { id, ..*record }),
@@ -231,13 +250,26 @@ pub(crate) fn write_tblastx_sam(
             index: q_idx,
             length: query_placements.length(q_idx, query.seq().len()) as i32,
         };
-        let failed = document.query(
-            &run,
-            &query_sequence,
-            &sam_subjects,
-            &hsp_records,
-            &mut letters,
-        )?;
+        let failed = if found_subjects.is_empty() {
+            document.query(
+                &run,
+                &query_sequence,
+                &sam_subjects,
+                &hsp_records,
+                &mut letters,
+            )?
+        } else {
+            document.query(
+                &run,
+                &query_sequence,
+                &sam_subjects,
+                &hsp_records,
+                &mut FoundLetters {
+                    letters: &mut letters,
+                    found: &found_subjects,
+                },
+            )?
+        };
         // NCBI's formatter posts each Seq-align that it cannot convert while it formats the query.
         if failed > 0 {
             writer.flush()?;

@@ -514,6 +514,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
             program,
             writers,
             search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
         }
     }
     let found = subject("lcl|Query_1");
@@ -705,6 +706,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Annots],
         search_reads: SearchReads::Psiblast,
+        finds: WrittenFinds::All,
     };
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &differs),
@@ -714,6 +716,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Annots],
         search_reads: SearchReads::Deltablast,
+        finds: WrittenFinds::All,
     };
     assert_eq!(
         delta_rounds.generated_effect(&found, 1, (false, true, false), &differs),
@@ -735,6 +738,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Structured],
         search_reads: SearchReads::Psiblast,
+        finds: WrittenFinds::All,
     };
     assert_eq!(
         reported.generated_effect(&found, 1, (false, true, false), &differs),
@@ -925,6 +929,7 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             program,
             writers: vec![writer],
             search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
         }
         .held_effect((&own, held), (program == Program::Blastp, false), found)
     };
@@ -1132,6 +1137,7 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         program,
         writers,
         search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
     };
     let slen = spec("6 qseqid sseqid slen");
     let sframe = spec("6 qseqid sseqid sframe");
@@ -1166,12 +1172,14 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         program: Program::Blastp,
         writers: vec![FoundWriter::Table(Some(&slen))],
         search_reads: SearchReads::Psiblast,
+        finds: WrittenFinds::All,
     };
     assert!(rounds.needs_found_letters(1));
     let delta_rounds = FoundWriters {
         program: Program::Blastp,
         writers: vec![FoundWriter::Table(Some(&slen))],
         search_reads: SearchReads::Deltablast,
+        finds: WrittenFinds::All,
     };
     assert!(delta_rounds.needs_found_letters(1));
 }
@@ -1316,6 +1324,7 @@ fn the_writers_of_a_found_bioseq() {
         program,
         writers,
         search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
     };
     assert!(writers(
         Program::Blastp,
@@ -1369,4 +1378,51 @@ fn the_writers_of_a_found_bioseq() {
     assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
     assert!(writers(Program::Blastn, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
     assert!(!writers(Program::Tblastn, vec![FoundWriter::Table(None)]).writes_found());
+}
+
+/// The program's rule of which finds its reports write (`WrittenFinds`, review 1 of X7-2b, A-B1
+/// and A-S1) is read by both predicates: `shows_shown` (own and weak ids under
+/// `-parse_deflines`) and `writes_found` (generated ids). psiblast's `-phi_pattern` writes no find
+/// of either kind (decision XT-X7-2b-12), RPSBLAST and psiblast's `-in_pssm` a generated one only.
+#[test]
+fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
+    use crate::blastinput::app::Program;
+    let writers = |finds, writers| FoundWriters {
+        program: Program::Blastp,
+        writers,
+        search_reads: SearchReads::None,
+        finds,
+    };
+    let tables = || vec![FoundWriter::Table(None), FoundWriter::Annots];
+    // Every find.
+    assert!(writers(WrittenFinds::All, tables()).writes_found());
+    assert!(writers(WrittenFinds::All, tables()).shows_shown());
+    // Generated ids only: a generated find is written, an own or weak one refused.
+    assert!(writers(WrittenFinds::GeneratedOnly, tables()).writes_found());
+    assert!(!writers(WrittenFinds::GeneratedOnly, tables()).shows_shown());
+    // No find: the generated find takes the comparison of `generated_effect`, the own one is
+    // refused, also where the tables would read only ids (`tabular_shows`).
+    assert!(!writers(WrittenFinds::Refused, tables()).writes_found());
+    assert!(!writers(WrittenFinds::Refused, tables()).shows_shown());
+    assert!(!writers(WrittenFinds::Refused, vec![FoundWriter::Annots]).shows_shown());
+    assert!(writers(WrittenFinds::All, vec![FoundWriter::Annots]).shows_shown());
+    // Under no find, a generated find whose found letters differ from the sequence's over an
+    // HSP keeps LOSAT's refusal in the default table (whose counts would be the pattern's
+    // occurrence lists', the sequence's), and is written where they are the same (`check`).
+    let found = subject("lcl|Query_1");
+    let differs = FoundMatch::default;
+    let same = || FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let phi = writers(WrittenFinds::Refused, tables());
+    assert_eq!(
+        phi.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(
+        phi.generated_effect(&found, 1, (false, true, false), &same),
+        None
+    );
 }

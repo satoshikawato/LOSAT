@@ -17,7 +17,8 @@ use crate::blastinput::app::Program;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
+    database_sam_id, fasta_sam_id, FoundLetters, FoundOf, SamDocument, SamId, SamLetters, SamRow,
+    SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -28,10 +29,6 @@ pub(crate) struct SubjectLengths<'a> {
     /// The whole Bioseq (`GetBioseqLength`): also where `-subject_loc` searched an interval.
     pub whole: &'a dyn Fn(usize) -> usize,
 }
-
-/// The query Bioseq that NCBI's scope finds for a reported database sequence, by the call's query
-/// and the subject's rank (`report::query_bioseq::FoundFrom::of`; none for a subject set).
-pub(crate) type FoundOf<'a, 's> = &'a dyn Fn(usize, usize) -> Option<&'s FoundBioseq>;
 
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
 /// `queries_before` is the number of queries earlier calls added (a query's reference key);
@@ -163,39 +160,6 @@ pub(crate) fn add_blastn_sam<'s>(
         }
     }
     Ok(())
-}
-
-/// The letters of a query's SAM records where the scope finds a query for some of its subjects
-/// (`add_blastn_sam`): those subjects' are the found queries' (`FoundBioseq::letters`), the
-/// others' are `letters`'.
-struct FoundLetters<'l, 'f> {
-    letters: &'l mut dyn SamLetters,
-    /// By subject index: the Bioseq that the scope finds for it.
-    found: &'l [(usize, &'f FoundBioseq)],
-}
-
-impl SamLetters for FoundLetters<'_, '_> {
-    fn letters(
-        &mut self,
-        row: SamRow,
-        index: usize,
-        from: usize,
-        to: usize,
-        out: &mut Vec<u8>,
-    ) -> Result<()> {
-        match self.found.iter().find(|(s_idx, _)| *s_idx == index) {
-            Some((_, bioseq)) if row == SamRow::Subject => {
-                // `from` and `to` lie within the found query's length (`SamDocument::query`).
-                let letters = bioseq
-                    .letters()
-                    .get(from..to)
-                    .context("a SAM record lies outside its found query's letters")?;
-                out.extend_from_slice(letters);
-                Ok(())
-            }
-            _ => self.letters.letters(row, index, from, to, out),
-        }
-    }
 }
 
 /// Where the letters of the subjects come from.

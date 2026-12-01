@@ -734,3 +734,59 @@ fn a_translated_sort_ties_by_the_first_hsps_evalue() {
         .collect();
     assert_eq!(subjects, ["Subject_2", "Subject_1"]);
 }
+
+/// A subject whose Bioseq the scope finds as a query reads that query's letters for SEQ; the
+/// other subjects and the query row read the run's own letters (`FoundLetters`, one adapter of
+/// BLASTN's and TBLASTX's SAM, review 1 of X7-2b, B2-B2).
+#[test]
+fn a_found_subject_reads_the_found_query_letters() {
+    struct Own;
+    impl SamLetters for Own {
+        fn letters(
+            &mut self,
+            row: SamRow,
+            index: usize,
+            from: usize,
+            to: usize,
+            out: &mut Vec<u8>,
+        ) -> Result<()> {
+            let fill = match row {
+                SamRow::Query => b'q',
+                SamRow::Subject => b'0' + index as u8,
+            };
+            out.extend(std::iter::repeat_n(fill, to - from));
+            Ok(())
+        }
+    }
+    let found = crate::report::shown_bioseq::FoundBioseq::of_generated(
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"q",
+            length: 6,
+            letters: b"acgTNa",
+        },
+        false,
+    );
+    let mut own = Own;
+    let mut letters = FoundLetters {
+        letters: &mut own,
+        found: &[(2, &found)],
+    };
+    let mut out = Vec::new();
+    letters
+        .letters(SamRow::Subject, 2, 1, 5, &mut out)
+        .expect("within the found query");
+    // The found query's Bioseq letters (upper case, as the scope holds them).
+    assert_eq!(out, b"CGTN");
+    out.clear();
+    letters.letters(SamRow::Subject, 1, 0, 3, &mut out).unwrap();
+    assert_eq!(out, b"111");
+    out.clear();
+    letters.letters(SamRow::Query, 2, 0, 2, &mut out).unwrap();
+    assert_eq!(out, b"qq");
+    // Past the found query's end: an error, never the database sequence's letters.
+    assert!(letters
+        .letters(SamRow::Subject, 2, 4, 7, &mut Vec::new())
+        .is_err());
+}

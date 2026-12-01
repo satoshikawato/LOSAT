@@ -2409,29 +2409,38 @@ impl BlastpReport {
             } else {
                 crate::report::query_bioseq::SearchReads::None
             },
+            finds: Self::written_finds(args),
         }
     }
 
-    /// Whether the call's reports `formats` of `app` show NCBI's bytes for a subject that the
-    /// scope finds as a query of its batch by its `-parse_deflines` id (`report::query_bioseq`,
-    /// `FoundWriters::shows_shown`): blastp's, psiblast's calls that cannot make a PSSM
-    /// (`psi_reads`, which reads the found Bioseq's letters), search none (`-in_pssm`) and no
-    /// pattern (`-phi_pattern`, whose occurrence tables key rows by occurrence index), and
-    /// deltablast's calls that cannot make a PSSM (`!psi_reads`; deltablast always reads FASTA
-    /// queries into its scope, deltablast_app.cpp:293). The other programs keep LOSAT's refusal.
+    /// Which finds of a reported sequence as a query the reports of `args`' calls may write
+    /// (`report::query_bioseq::WrittenFinds`): none with a pattern (`-phi_pattern`, decision
+    /// XT-X7-2b-12), generated ids only in rpsblast and psiblast's `-in_pssm`, else all (blastp,
+    /// psiblast, and deltablast, which always reads FASTA queries into its scope,
+    /// deltablast_app.cpp:293).
+    fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
+        use crate::report::query_bioseq::WrittenFinds;
+        if args.phi.is_some() {
+            return WrittenFinds::Refused;
+        }
+        match args.app {
+            BlastpApp::Rpsblast => WrittenFinds::GeneratedOnly,
+            BlastpApp::Psiblast if args.psi_search.is_some() => WrittenFinds::GeneratedOnly,
+            BlastpApp::Blastp | BlastpApp::Psiblast | BlastpApp::Deltablast => WrittenFinds::All,
+        }
+    }
+
+    /// Whether the call's reports `formats` (of the psiblast or deltablast round `round`) show
+    /// NCBI's bytes for a subject that the scope finds as a query of its batch by its
+    /// `-parse_deflines` id (`report::query_bioseq`, `FoundWriters::shows_shown`, which holds the
+    /// programs' rules: `WrittenFinds` and the PSSM reads of `round`).
     fn shows_query_bioseqs(
         formats: &[BlastpReport],
         args: &ResolvedBlastpArgs,
-        psi_reads: bool,
+        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
     ) -> bool {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-        (args.app == BlastpApp::Blastp
-            || (args.app == BlastpApp::Psiblast
-                && !psi_reads
-                && args.psi_search.is_none()
-                && args.phi.is_none())
-            || (args.app == BlastpApp::Deltablast && !psi_reads))
-            && Self::found_writers(args, formats, None).shows_shown()
+        Self::found_writers(args, formats, round).shows_shown()
     }
 
     /// Whether the report is tabular (outfmt 6, 7, 10 and 20), which reads the tabular subject
@@ -10416,7 +10425,8 @@ fn resolve_seen_queries(
         }
     };
     let run = crate::report::query_bioseq::SeenRun {
-        shows: BlastpReport::shows_query_bioseqs(requested_formats, args, psi_reads) && can_show,
+        shows: BlastpReport::shows_query_bioseqs(requested_formats, args, reports.psi_round)
+            && can_show,
         known,
         record: &record,
         protein: true,

@@ -496,10 +496,33 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     )
 }
 
+/// Which finds of a reported database sequence as a query the call's reports may write as the
+/// found query's Bioseq (`FoundWriters::finds`): the program's rule apart from its writers, the
+/// one owner that both [`FoundWriters::shows_shown`] (own and weak ids under `-parse_deflines`)
+/// and [`FoundWriters::writes_found`] (generated ids) read (line RG item X7-2b, review 1 A-B1,
+/// A-S1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WrittenFinds {
+    /// Finds by the query's own, weak and generated ids.
+    All,
+    /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
+    /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
+    /// none) and psiblast's `-in_pssm` (whose one query is the PSSM's, found by its id through the
+    /// generated path).
+    GeneratedOnly,
+    /// No find is written: psiblast's `-phi_pattern`, whose reports read the counts of the
+    /// pattern's occurrence lists, cloned from the hit lists before `HeldLetters::recounted`
+    /// counts them on the found query's letters (decision XT-X7-2b-12: refused as before X7-2b
+    /// until line DBID's item phirc recounts the occurrence lists). A find by a generated id
+    /// then takes the comparison of [`FoundWriters::generated_effect`] (LOSAT's refusal where a
+    /// report differs).
+    Refused,
+}
+
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
 /// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
 /// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
-/// `FoundShown::note`) or by a generated id (`generated_effect`).
+/// `FoundShown::note`) or by a generated id (`writes_found`, else `generated_effect`).
 #[derive(Clone, Debug)]
 pub(crate) struct FoundWriters<'s> {
     pub program: crate::blastinput::app::Program,
@@ -508,6 +531,8 @@ pub(crate) struct FoundWriters<'s> {
     /// calls that make a PSSM of a round's alignments, whose next round then differs in every
     /// format.
     pub search_reads: SearchReads,
+    /// Which finds the reports may write as the found query (the program's rule).
+    pub finds: WrittenFinds,
 }
 
 impl FoundWriters<'_> {
@@ -581,9 +606,17 @@ impl FoundWriters<'_> {
     /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
     /// Seq-align id under `-parse_deflines` (KB-12, `FoundShown::note`): a table that reads no
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
-    /// the archive. The callers add their programs' conditions.
+    /// the archive, or every report writes the found query ([`Self::writes_found`]), in a program
+    /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
+    /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
+    /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
+    /// (`check`, [`AfterRoundReport`]): psiblast's and deltablast's own-id check compares no
+    /// found letters over the HSPs (`blastp::blast_engine::resolve_seen_queries`, whose
+    /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
+    /// (`-query_loc`, the taxonomy database's texts of a load).
     pub(crate) fn shows_shown(&self) -> bool {
-        !self.search_reads.reads()
+        self.finds == WrittenFinds::All
+            && !self.search_reads.reads()
             && (self.writes_found()
                 || self.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport => true,
@@ -603,9 +636,11 @@ impl FoundWriters<'_> {
     /// (`ParsedSubject::sam_id_found_as`). The pairwise, query-anchored and structured reports
     /// (X7-2c, X7-3) keep LOSAT's refusal. The
     /// rows of TBLASTX's tables, which NCBI ends where an HSP straddles the found query's end,
-    /// are checked apart ([`first_rows_throw`]).
+    /// are checked apart ([`first_rows_throw`]). Never where the program writes no find
+    /// ([`WrittenFinds::Refused`]).
     pub(crate) fn writes_found(&self) -> bool {
-        rows_read_found(self.program)
+        self.finds != WrittenFinds::Refused
+            && rows_read_found(self.program)
             && self.writers.iter().all(|writer| {
                 matches!(
                     writer,

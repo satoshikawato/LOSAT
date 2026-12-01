@@ -646,12 +646,16 @@ def is_sam_outfmt(outfmt: str) -> bool:
 # The @PG line's start before its CL tag: NCBI's version (frozen bytes) or LOSAT's (LOSAT's output and
 # NCBI's bytes in LOSAT's words, `losat_wording`).
 _SAM_PGS = tuple(b"\n@PG\tID:0\tVN:" + version for version in (losat_wording.NCBI_VERSION, losat_wording.LOSAT_VERSION))
+# The @PG line's PN tag, which ends its CL tag: the search's program (blastn, or tblastx where BLASTN's application runs a
+# TBLASTX search strategy, -import_search_strategy).
+_SAM_PN = re.compile(rb"\tPN:[a-z]+\n")
 
 
 def strip_sam_cl(data: bytes) -> bytes:
     """The SAM document without the CL tag of its @PG line: the bytes from the `\tCL:` that follows
     `\n@PG\tID:0\tVN:2.17.0+` (NCBI's) or `\n@PG\tID:0\tVN:LOSAT 0.2.0` (LOSAT's) up to, not including,
-    the first following `\tPN:blastn\n`.
+    the first following `\tPN:<program>\n` (`blastn`, or `tblastx` for a TBLASTX search strategy run by BLASTN's
+    application); the PN tag itself is compared.
 
     The one rule that the SAM (outfmt 17) rows of every fixture compare with, on the frozen NCBI bytes (as
     frozen, or in LOSAT's words) and on LOSAT's (DECISIONS 7 of the outfmt line): LOSAT writes its own command
@@ -665,8 +669,8 @@ def strip_sam_cl(data: bytes) -> bytes:
     else:
         return data
     start = head + len(pg)
-    end = data.find(b"\tPN:blastn\n", start + len(b"\tCL:"))
-    return data if end < 0 else data[:start] + data[end:]
+    end = _SAM_PN.search(data, start + len(b"\tCL:"))
+    return data if end is None else data[:start] + data[end.start():]
 
 
 def frozen_stdout(row: dict[str, str], stdout: bytes) -> bytes:

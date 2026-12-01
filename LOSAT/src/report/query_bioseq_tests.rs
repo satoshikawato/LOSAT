@@ -354,9 +354,15 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     let refusal = |db: &SeqDb, text: &str| {
         let lookup = db.seqid_lookup().ok();
         let indexed = db.seqid_lookup().ok().map(SeqidLookup::in_indexed_files);
-        refuse_found_dropped_query(&id(text), lookup.as_ref(), indexed.as_ref(), "PSIBLAST")
-            .err()
-            .map(|error| error.to_string())
+        refuse_found_dropped_query(
+            &id(text),
+            None,
+            lookup.as_ref(),
+            indexed.as_ref(),
+            "PSIBLAST",
+        )
+        .err()
+        .map(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
     assert!(mixed
@@ -384,6 +390,29 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         ),
         "{found}"
     );
+    // A query of the batch whose result makes the report (the scope then) holds the id: that
+    // query is found before the database (review of line PS item PS15b-6, `C.dup.it1.15`); a
+    // version tells two text ids apart there.
+    let scope =
+        crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[id("ref|NP_999999.1|")]);
+    let later = |text: &str| {
+        let lookup = indexed.seqid_lookup().ok();
+        refuse_found_dropped_query(&id(text), Some(&scope), lookup.as_ref(), None, "DELTABLAST")
+            .err()
+            .map(|error| error.to_string())
+    };
+    let shown = later("ref|NP_999999.1|").unwrap();
+    assert!(
+        shown.starts_with(
+            "the query ref|NP_999999.1| has the Seq-id of a query read in a later batch: NCBI \
+             BLAST+ makes the XML2 and JSON reports"
+        ),
+        "{shown}"
+    );
+    assert_eq!(later("ref|NP_999999.2|"), None);
+    assert!(later("ref|NP_100001.1|")
+        .unwrap()
+        .contains("the database sequence 1"));
 }
 
 /// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).

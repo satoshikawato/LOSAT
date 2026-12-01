@@ -66,6 +66,7 @@ algorithm/blastx/native.rs	wrap	3	3
 algorithm/blastx/native.rs	reader	4	4	
 algorithm/blastx/native.rs	prolog	1	1	
 algorithm/blastx/native.rs	loop	3	3	
+algorithm/blastx/native/batch_views.rs	reader	1	0	RG-KB 7d (feature/rg-kb7d): BLASTX reads the query file again for the earlier records of repeated ids (EarlierRecords::read_again)
 algorithm/blastx/report.rs	loop	3	3	
 algorithm/blastx/runtime.rs	loop	2	2	
 algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1	
@@ -88,7 +89,7 @@ algorithm/tblastn/stage_d_pipeline.rs	wrap	6	6
 algorithm/tblastn/stage_e_report.rs	prolog	1	1	
 algorithm/tblastn/tabular.rs	prolog	1	1	
 algorithm/tblastn/tblastn_app.rs	wrap	3	3	
-algorithm/tblastn/tblastn_app.rs	reader	6	6	
+algorithm/tblastn/tblastn_app.rs	reader	5	5	
 algorithm/tblastn/tblastn_app.rs	prolog	5	5	
 algorithm/tblastn/tblastn_app.rs	loop	2	2	
 algorithm/tblastx/blast_engine/context_cutoffs.rs	wrap	2	2	

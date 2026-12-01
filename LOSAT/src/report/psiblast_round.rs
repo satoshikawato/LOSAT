@@ -16,7 +16,7 @@ use super::{
     alignment_id_local, database_description_label, shown_hsp, table_scores,
     write_blastp_subject_part, write_description_row_start, write_description_table,
     write_description_header, write_no_hits_found, write_query_footer, write_query_preamble,
-    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
+    Ancillary, BlastpPairwiseQuery, BlastpPairwiseReport,
     HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
     RowDecoration,
 };
@@ -355,11 +355,7 @@ impl<'a> RoundSections<'a> {
     /// space of 0.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
     fn invalid_foot<W: crate::report::ostream::ReportWrite>(writer: &mut W) -> io::Result<()> {
-        // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-        crate::report::ostream::ncbi_endl(writer)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
-        writeln!(writer, "Effective search space used: 0")
+        write_query_footer(writer, &Ancillary::INVALID)
     }
 }
 
@@ -412,7 +408,7 @@ impl QuerySections for RoundSections<'_> {
         let Some(group) = group else {
             write_no_hits_found(writer)?;
             if query.batch_skipped {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_query_footer(writer, &Ancillary::UNSEARCHED)?;
             } else if !query.valid {
                 Self::invalid_foot(writer)?;
             } else {
@@ -424,7 +420,6 @@ impl QuerySections for RoundSections<'_> {
                         report.gumbel,
                         report.gapped,
                     ),
-                    false,
                 )?;
             }
             return Ok(());
@@ -533,7 +528,6 @@ impl QuerySections for RoundSections<'_> {
                 self.report.gumbel,
                 self.report.gapped,
             ),
-            false,
         )
     }
 }

@@ -12,7 +12,7 @@
 
 use super::super::{
     cpp_default_double, write_description_header, write_description_table, write_no_hits_found,
-    write_query_preamble, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
+    write_query_footer, write_query_preamble, Ancillary, BlastpPairwiseQuery,
     BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration,
     SectionHeading,
 };
@@ -247,7 +247,7 @@ fn write_phi_footer<W: ReportWrite>(
     match footer {
         PhiFooter::Searched => sections.foot(writer, q_idx),
         PhiFooter::NoLetters => RoundSections::invalid_foot(writer),
-        PhiFooter::NoStatistics => write_tblastn_unsearched_query_footer_spacing(writer, false),
+        PhiFooter::NoStatistics => write_query_footer(writer, &Ancillary::UNSEARCHED),
     }
 }
 

@@ -2323,7 +2323,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
         let mut prev_stop = [0i32; 2];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1465,1551-1553
         // Each line's rows and blank line are one string (`x_DisplayRowDataSet`'s
-        // `CNcbiOstrstream`), inserted once (`out << rowdata`).
+        // `CNcbiOstrstream`), inserted into the report stream once.
         for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
             block.clear();
             let writer = &mut *block;
@@ -2837,7 +2837,7 @@ fn coordinate_width(hit: &Hit) -> usize {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:932-938
-/// `CAlignFormatUtil::AddSpace`: `count` spaces, each its own insertion (`out << " "`).
+/// `CAlignFormatUtil::AddSpace`: `count` spaces, each its own insertion of one space.
 fn add_space<W: Write + ?Sized>(writer: &mut W, count: usize) -> io::Result<()> {
     for _ in 0..count {
         crate::cli::insert(writer, b" ")?;
@@ -2845,7 +2845,7 @@ fn add_space<W: Write + ?Sized>(writer: &mut W, count: usize) -> io::Result<()> 
     Ok(())
 }
 
-/// One insertion of `value`'s text (NCBI's `out << value` of a number): the whole text, where
+/// One insertion of `value`'s text (NCBI's insertion of a number into its stream): the whole text, where
 /// `write!` writes a sign, a padding or a fraction's pieces each on its own.
 fn insert_display<W: Write + ?Sized>(
     writer: &mut W,
@@ -2916,7 +2916,7 @@ fn write_identity_info<W: Write + ?Sized>(
     frames: (i32, i32),
 ) -> io::Result<()> {
     use crate::cli::insert;
-    let mut count = |writer: &mut W, (n, percent): (usize, usize)| -> io::Result<()> {
+    let count = |writer: &mut W, (n, percent): (usize, usize)| -> io::Result<()> {
         insert_display(writer, n)?;
         insert(writer, b"/")?;
         insert_display(writer, length)?;
@@ -2966,15 +2966,16 @@ fn write_identity_info<W: Write + ?Sized>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:577-617
-/// `CAlignFormatUtil::PrintKAParameters` as NCBI inserts it: `Gapped` and a line feed for the
-/// `gapped` block, the header (with the names of the Gumbel columns when `gumbel`) and a line
-/// feed, each of `values` (lambda, K, H, then the Gumbel values) one insertion of `%#8.3g `
-/// (`write_ncbi_ka_field`), and a line feed.
+/// `CAlignFormatUtil::PrintKAParameters` of `block` as NCBI inserts it: `Gapped` and a line feed
+/// for the `gapped` block, the header (with the names of the Gumbel columns of `gumbel`) and a
+/// line feed, each value one insertion of `%#8.3g ` (`write_ncbi_ka_field`: lambda, K, H, then
+/// the Gumbel block's `a`, `alpha` and `sigma` for the gapped block, `a_un` and `alpha_un` for
+/// the ungapped one), and a line feed.
 fn write_ka_parameters<W: Write + ?Sized>(
     writer: &mut W,
+    block: KarlinParams,
     gapped: bool,
-    gumbel: bool,
-    values: &[f64],
+    gumbel: Option<&BlastGumbelBlk>,
 ) -> io::Result<()> {
     use crate::cli::insert;
     if gapped {
@@ -2982,7 +2983,7 @@ fn write_ka_parameters<W: Write + ?Sized>(
         insert(writer, b"\n")?;
     }
     insert(writer, b"Lambda      K        H")?;
-    if gumbel {
+    if gumbel.is_some() {
         insert(
             writer,
             if gapped {
@@ -2993,8 +2994,21 @@ fn write_ka_parameters<W: Write + ?Sized>(
         )?;
     }
     insert(writer, b"\n")?;
-    for &value in values {
+    for value in [block.lambda, block.k, block.h] {
         write_ncbi_ka_field(writer, value)?;
+    }
+    match gumbel {
+        Some(gumbel) if gapped => {
+            for value in [gumbel.a, gumbel.alpha, gumbel.sigma] {
+                write_ncbi_ka_field(writer, value)?;
+            }
+        }
+        Some(gumbel) => {
+            for value in [gumbel.a_un, gumbel.alpha_un] {
+                write_ncbi_ka_field(writer, value)?;
+            }
+        }
+        None => {}
     }
     insert(writer, b"\n")
 }
@@ -3080,7 +3094,8 @@ fn format_ncbi_ka_value(value: f64) -> String {
     }
 }
 
-/// One field of a Karlin block: `sprintf(buffer, "%#8.3g ", value)`, inserted once (`out << buffer`).
+/// One field of a Karlin block: `value` printed with C's `%#8.3g ` into a buffer
+/// (`format_ncbi_ka_value`, right-aligned in 8 columns and a space), the buffer inserted once.
 #[inline]
 fn write_ncbi_ka_field<W: Write + ?Sized>(writer: &mut W, value: f64) -> io::Result<()> {
     insert_display(writer, format_args!("{:>8} ", format_ncbi_ka_value(value)))
@@ -3169,7 +3184,7 @@ const HTML_PREFIX: &[u8] = b"<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:332-335
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292
-const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>\n";
+const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>";
 
 /// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `deltablast`, `rpsblast`,
 /// `phiblastp` (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or
@@ -3450,22 +3465,19 @@ fn write_masked_using<W: ReportWrite>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:541-574
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2250-2267
-/// The database blocks of the epilog, one per database of the list, and the blank lines
-/// before the matrix line (as `write_final_database_report`). Before them, `Conserved Domain`
-/// and the blocks of the domain database of deltablast's `-show_domain_hits`
-/// (`PairwiseDatabase::domain`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2250-2259
+/// The database blocks of the epilog, one per database of the list (as
+/// `write_final_database_report`). Before them, `Conserved Domain` and the blocks of the domain
+/// database of deltablast's `-show_domain_hits` (`PairwiseDatabase::domain`).
 fn write_final_database_block<W: ReportWrite>(
     writer: &mut W,
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
     if let Some(domain) = database.domain.as_deref() {
-        write!(writer, "Conserved Domain")?;
+        crate::cli::insert(writer, b"Conserved Domain")?;
         write_epilog_databases(writer, domain)?;
     }
-    write_epilog_databases(writer, database)?;
-    writeln!(writer)?;
-    writeln!(writer)
+    write_epilog_databases(writer, database)
 }
 
 /// The epilog's block of each database of the list of `database`, each with a blank line after
@@ -3475,23 +3487,40 @@ fn write_epilog_databases<W: ReportWrite>(
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
     for database in &database.databases {
-        write!(writer, "  Database: ")?;
+        crate::cli::insert(writer, b"  Database: ")?;
         write_flatfile_wrapped(writer, &database.definition, 68)?;
         write_masked_using(writer, "  ", database)?;
-        writeln!(writer, "    Posted date:  {}", database.date)?;
-        writeln!(
+        write_epilog_database_counts(
             writer,
-            "  Number of letters in database: {}",
-            crate::ncbi_str::int8_with_commas(database.total_letters)
+            &database.date,
+            database.total_letters,
+            database.num_sequences,
         )?;
-        writeln!(
-            writer,
-            "  Number of sequences in database:  {}",
-            crate::ncbi_str::int_with_commas(database.num_sequences)
-        )?;
-        writeln!(writer)?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:553-573
+/// The lines of a database block of the epilog after its title, each piece one insertion: the
+/// posted date `date`, the number of letters and the number of sequences (with commas), each
+/// after its label and before a line feed, and the blank line's line feed.
+fn write_epilog_database_counts<W: Write + ?Sized>(
+    writer: &mut W,
+    date: &str,
+    total_letters: i64,
+    num_sequences: i32,
+) -> io::Result<()> {
+    use crate::cli::insert;
+    insert(writer, b"    Posted date:  ")?;
+    insert(writer, date.as_bytes())?;
+    insert(writer, b"\n")?;
+    insert(writer, b"  Number of letters in database: ")?;
+    insert(writer, crate::ncbi_str::int8_with_commas(total_letters).as_bytes())?;
+    insert(writer, b"\n")?;
+    insert(writer, b"  Number of sequences in database:  ")?;
+    insert(writer, crate::ncbi_str::int_with_commas(num_sequences).as_bytes())?;
+    insert(writer, b"\n")?;
+    insert(writer, b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-538
@@ -3557,73 +3586,17 @@ pub(crate) fn write_query_preamble<W: Write + ?Sized>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
-fn write_no_hits_found<W: Write>(writer: &mut W) -> io::Result<()> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
-    // Write `kNoHitsFound` between `"***** "` and `" *****"`, after two newlines and followed by three newlines.
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "***** No hits found *****")?;
-    writeln!(writer)?;
-    writeln!(writer)?;
-    Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-477
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,204-208:
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:451-478 and
-// c++/src/objtools/align_format/align_format_util.cpp:581-613:
-// PrintKAParameters emits both -1 Karlin blocks with no Gumbel columns.
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1491
-fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    trailing: bool,
-) -> io::Result<()> {
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    writeln!(writer, "Lambda      K        H")?;
-    for _ in 0..3 {
-        write_ncbi_ka_field(writer, -1.0)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "Gapped")?;
-    writeln!(writer, "Lambda      K        H")?;
-    for _ in 0..3 {
-        write_ncbi_ka_field(writer, -1.0)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer, "Effective search space used: 0")?;
-    if trailing {
-        writeln!(writer)?;
-        writeln!(writer)?;
-    }
-    Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478:
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1491
-fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    ungapped_karlin: KarlinParams,
-    gapped_karlin: KarlinParams,
-    gumbel: Option<BlastGumbelBlk>,
-    gapped: bool,
-    effective_search_space: i64,
-    trailing: bool,
-) -> io::Result<()> {
-    write_query_footer(
-        writer,
-        &Ancillary::of_search(
-            Some((ungapped_karlin, gapped_karlin)),
-            gumbel,
-            gapped,
-            effective_search_space,
-        ),
-        trailing,
-    )
+/// `kNoHitsFound` between `***** ` and ` *****`, after two line feeds and followed by three, as
+/// NCBI inserts it: the two line feeds, the three pieces, a line feed and two line feeds, each one
+/// insertion.
+fn write_no_hits_found<W: Write + ?Sized>(writer: &mut W) -> io::Result<()> {
+    use crate::cli::insert;
+    insert(writer, b"\n\n")?;
+    insert(writer, b"***** ")?;
+    insert(writer, b"No hits found")?;
+    insert(writer, b" *****")?;
+    insert(writer, b"\n")?;
+    insert(writer, b"\n\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2268
@@ -3633,17 +3606,36 @@ fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:73-83 (cited at
 // `rps_search::volumes::search_sets`: `CreateRpsStructures` names the database's matrix in the
 // options of each RPS query batch it sets up)
-/// The epilog's matrix line after its blank lines (`options.GetMatrixName()`). `None`: the
+/// The epilog's matrix line after its two line feeds (`options.GetMatrixName()`), each piece one
+/// insertion: the line feeds with the label, the name and a line feed. `None`: the
 /// options name no matrix, as RPS-BLAST's (`CBlastRPSOptionsHandle` sets none) before a query
 /// batch's set-up names the database's; the null `const char*` sets `badbit` on the formatter's
 /// stream, which throws (`ReportWrite::badbit`): the report ends after `Matrix: ` (NCBI BLAST+
 /// 2.17.0: rpsblast and rpstblastn with an empty pipe, outfmt 0 to 4, exit status 6).
 fn write_matrix_line(writer: &mut impl ReportWrite, matrix_name: Option<&str>) -> io::Result<()> {
-    writer.write_all(b"Matrix: ")?;
+    crate::cli::insert(writer, b"\n\nMatrix: ")?;
     let Some(name) = matrix_name else {
         return writer.badbit();
     };
-    writeln!(writer, "{name}")
+    crate::cli::insert(writer, name.as_bytes())?;
+    crate::cli::insert(writer, b"\n")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
+/// The epilog's gap penalties line, each piece one insertion: `Gap Penalties: Existence: `, the
+/// open cost `open`, `, Extension: `, the extension cost `extension` (a `double` in the stream's
+/// default format, `cpp_default_double`) and a line feed.
+fn write_gap_penalties<W: Write + ?Sized>(
+    writer: &mut W,
+    open: i32,
+    extension: f64,
+) -> io::Result<()> {
+    use crate::cli::insert;
+    insert(writer, b"Gap Penalties: Existence: ")?;
+    insert_display(writer, open)?;
+    insert(writer, b", Extension: ")?;
+    insert(writer, cpp_default_double(extension).as_bytes())?;
+    insert(writer, b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:503-579
@@ -3668,11 +3660,7 @@ fn write_blastp_final_footer<W: ReportWrite>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
     // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, f64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
@@ -3697,48 +3685,42 @@ fn write_epilog_end<W: Write + ?Sized>(
     window_size: i64,
     html: bool,
 ) -> io::Result<()> {
+    use crate::cli::insert;
     if word_threshold != 0.0 {
-        writeln!(
-            writer,
-            "Neighboring words threshold: {}",
-            cpp_default_double(word_threshold)
-        )?;
+        insert(writer, b"Neighboring words threshold: ")?;
+        insert(writer, cpp_default_double(word_threshold).as_bytes())?;
+        insert(writer, b"\n")?;
     }
     if window_size != 0 {
-        writeln!(writer, "Window for multiple hits: {window_size}")?;
+        insert(writer, b"Window for multiple hits: ")?;
+        insert_display(writer, window_size)?;
+        insert(writer, b"\n")?;
     }
     if html {
-        writer.write_all(HTML_SUFFIX)?;
+        insert(writer, HTML_SUFFIX)?;
+        insert(writer, b"\n")?;
     }
     Ok(())
 }
 
-/// The database block of the epilog and the blank lines before the matrix line
-/// (align_format_util.cpp:503-579 and blast_format.cpp:2258-2262, cited at
-/// `write_blastp_final_footer`).
-fn write_final_database_report<W: Write>(
+/// The database block of the epilog of a subject set (align_format_util.cpp:503-579 and
+/// blast_format.cpp:2256-2259, cited at `write_blastp_final_footer`): its name, the date
+/// `Unknown` and its counts (`write_epilog_database_counts`).
+fn write_final_database_report<W: Write + ?Sized>(
     writer: &mut W,
     database_name: &[u8],
     database_num_sequences: i64,
     database_total_letters: i64,
 ) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:543-544
-    write!(writer, "  Database: ")?;
+    crate::cli::insert(writer, b"  Database: ")?;
     write_flatfile_wrapped(writer, &ensure_trailing_period(database_name), 68)?;
-    writeln!(writer, "    Posted date:  Unknown")?;
-    writeln!(
+    write_epilog_database_counts(
         writer,
-        "  Number of letters in database: {}",
-        crate::ncbi_str::int8_with_commas(database_total_letters)
-    )?;
-    writeln!(
-        writer,
-        "  Number of sequences in database:  {}",
-        crate::ncbi_str::int_with_commas(i32::try_from(database_num_sequences).unwrap_or(0))
-    )?;
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(writer)
+        "Unknown",
+        database_total_letters,
+        i32::try_from(database_num_sequences).unwrap_or(0),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:387-441
@@ -4435,13 +4417,9 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             // so only the blank lines and the zero search space are written
             // (blast_format.cpp:445-477), as TBLASTN does.
             if query.batch_skipped {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_query_footer(writer, &Ancillary::UNSEARCHED)?;
             } else if !query.valid {
-                // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-                crate::report::ostream::ncbi_endl(writer)?;
-                writeln!(writer)?;
-                writeln!(writer)?;
-                writeln!(writer, "Effective search space used: 0")?;
+                write_query_footer(writer, &Ancillary::INVALID)?;
             } else {
                 write_query_footer(
                     writer,
@@ -4451,7 +4429,6 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         report.gumbel,
                         report.gapped,
                     ),
-                    false,
                 )?;
             }
             return Ok(());
@@ -4567,7 +4544,6 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 self.report.gumbel,
                 self.report.gapped,
             ),
-            false,
         )
     }
 }
@@ -5377,6 +5353,35 @@ pub struct Ancillary {
 }
 
 impl Ancillary {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:204-208
+    /// A query of a batch that was not searched (its set-up failed: every query invalid): both
+    /// blocks of the sentinel `-1` values, no Gumbel block and a search space of 0.
+    pub(crate) const UNSEARCHED: Ancillary = {
+        let sentinel = KarlinParams {
+            lambda: -1.0,
+            k: -1.0,
+            h: -1.0,
+            alpha: 0.0,
+            beta: 0.0,
+        };
+        Ancillary {
+            ungapped: Some(sentinel),
+            gapped: Some(sentinel),
+            gumbel: None,
+            search_space: 0,
+        }
+    };
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-94
+    /// A query without a valid context in a searched batch: no block and a search space of 0.
+    pub(crate) const INVALID: Ancillary = Ancillary {
+        ungapped: None,
+        gapped: None,
+        gumbel: None,
+        search_space: 0,
+    };
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115
     /// The search's constructor of the query whose Karlin blocks are `karlin` (ungapped,
     /// gapped; `None` for an invalid query, which has neither) in a gapped search (`gapped`):
@@ -5434,62 +5439,28 @@ impl Ancillary {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:444-478
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:585-619
-/// `x_PrintOneQueryFooter` of `ancillary`: the first `NcbiEndl` (a flush), each block present
-/// (`PrintKAParameters`, with the Gumbel block's columns where it has one), the search space,
-/// and the two blank lines that follow it (the next query's preamble or the epilog) when
-/// `trailing`.
-fn write_query_footer<W: crate::report::ostream::ReportWrite>(
+/// `x_PrintOneQueryFooter` of `ancillary` as NCBI inserts it: the first `NcbiEndl` (a `put` and a
+/// flush), each block present (`write_ka_parameters`, with the Gumbel block's columns where it
+/// has one) with a line feed after the ungapped one's place and the gapped one's, and the search
+/// space (`Effective search space used: `, the number and a line feed, each one insertion). The
+/// one writer of every program's query footer.
+fn write_query_footer<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     ancillary: &Ancillary,
-    trailing: bool,
 ) -> io::Result<()> {
+    use crate::cli::insert;
     crate::report::ostream::ncbi_endl(writer)?;
-    if let Some(ungapped) = ancillary.ungapped {
-        match ancillary.gumbel {
-            Some(_) => writeln!(writer, "Lambda      K        H        a         alpha")?,
-            None => writeln!(writer, "Lambda      K        H")?,
-        }
-        write_ncbi_ka_field(writer, ungapped.lambda)?;
-        write_ncbi_ka_field(writer, ungapped.k)?;
-        write_ncbi_ka_field(writer, ungapped.h)?;
-        if let Some(gumbel) = ancillary.gumbel {
-            write_ncbi_ka_field(writer, gumbel.a_un)?;
-            write_ncbi_ka_field(writer, gumbel.alpha_un)?;
-        }
-        writeln!(writer)?;
+    if let Some(block) = ancillary.ungapped {
+        write_ka_parameters(writer, block, false, ancillary.gumbel.as_ref())?;
     }
-    writeln!(writer)?;
-    if let Some(gapped_block) = ancillary.gapped {
-        writeln!(writer, "Gapped")?;
-        match ancillary.gumbel {
-            Some(_) => writeln!(
-                writer,
-                "Lambda      K        H        a         alpha    sigma"
-            )?,
-            None => writeln!(writer, "Lambda      K        H")?,
-        }
-        write_ncbi_ka_field(writer, gapped_block.lambda)?;
-        write_ncbi_ka_field(writer, gapped_block.k)?;
-        write_ncbi_ka_field(writer, gapped_block.h)?;
-        if let Some(gumbel) = ancillary.gumbel {
-            write_ncbi_ka_field(writer, gumbel.a)?;
-            write_ncbi_ka_field(writer, gumbel.alpha)?;
-            write_ncbi_ka_field(writer, gumbel.sigma)?;
-        }
-        writeln!(writer)?;
+    insert(writer, b"\n")?;
+    if let Some(block) = ancillary.gapped {
+        write_ka_parameters(writer, block, true, ancillary.gumbel.as_ref())?;
     }
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        ancillary.search_space
-    )?;
-    if trailing {
-        writeln!(writer)?;
-        writeln!(writer)?;
-    }
-    Ok(())
+    insert(writer, b"\n")?;
+    insert(writer, b"Effective search space used: ")?;
+    insert_display(writer, ancillary.search_space)?;
+    insert(writer, b"\n")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
@@ -5510,11 +5481,14 @@ fn write_blastn_final_footer<W: ReportWrite>(
             report.database_total_letters,
         )?,
     }
-    writeln!(
-        writer,
-        "Matrix: blastn matrix {} {}",
-        report.reward, report.penalty
-    )?;
+    // `blastn matrix `, the match reward and the mismatch penalty after the label, each one
+    // insertion (`insert_display`: a negative penalty's sign is in its insertion).
+    crate::cli::insert(writer, b"\n\nMatrix: ")?;
+    crate::cli::insert(writer, b"blastn matrix ")?;
+    insert_display(writer, report.reward)?;
+    crate::cli::insert(writer, b" ")?;
+    insert_display(writer, report.penalty)?;
+    crate::cli::insert(writer, b"\n")?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288
     let gap_extension = if report.zero_gap_extension_formula && report.gap_extend == 0 {
         f64::from(-2 * report.penalty + report.reward) / 2.0
@@ -5522,11 +5496,7 @@ fn write_blastn_final_footer<W: ReportWrite>(
         f64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, report.gap_open, gap_extension)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -5711,12 +5681,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                 return Ok(());
             }
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_query_footer(writer, &Ancillary::UNSEARCHED)?;
             } else {
                 write_query_footer(
                     writer,
                     &query.footer(report.ancillary.as_deref(), report.gapped),
-                    false,
                 )?;
             }
             return Ok(());
@@ -5899,7 +5868,6 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         write_query_footer(
             writer,
             &query.footer(self.report.ancillary.as_deref(), self.report.gapped),
-            false,
         )
     }
 }
@@ -6123,25 +6091,18 @@ fn write_tblastx_query_footer<W: crate::report::ostream::ReportWrite>(
     writer: &mut W,
     query: &TblastxPairwiseQuery,
 ) -> io::Result<()> {
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    if let Some(karlin) = query.karlin {
-        writeln!(writer, "Lambda      K        H")?;
-        write_ncbi_ka_field(writer, karlin.lambda)?;
-        write_ncbi_ka_field(writer, karlin.k)?;
-        write_ncbi_ka_field(writer, karlin.h)?;
-        writeln!(writer)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(
+    write_query_footer(
         writer,
-        "Effective search space used: {}",
-        if query.karlin.is_some() {
-            query.effective_search_space
-        } else {
-            0
-        }
+        &Ancillary {
+            ungapped: query.karlin,
+            gapped: None,
+            gumbel: None,
+            search_space: if query.karlin.is_some() {
+                query.effective_search_space
+            } else {
+                0
+            },
+        },
     )
 }
 
@@ -6470,7 +6431,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         let Some(group) = group else {
             write_no_hits_found(writer)?;
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_query_footer(writer, &Ancillary::UNSEARCHED)?;
             } else {
                 write_tblastx_query_footer(writer, query)?;
             }
@@ -6816,13 +6777,9 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             // The all-invalid batch uses -1 sentinel blocks. An invalid query
             // within a searched batch has null blocks (blast_results.cpp:82-103).
             if self.query_batch_skipped[q_idx] {
-                write_tblastn_unsearched_query_footer_spacing(writer, false)?;
+                write_query_footer(writer, &Ancillary::UNSEARCHED)?;
             } else if !self.query_validity[q_idx] {
-                // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-                crate::report::ostream::ncbi_endl(writer)?;
-                writeln!(writer)?;
-                writeln!(writer)?;
-                writeln!(writer, "Effective search space used: 0")?;
+                write_query_footer(writer, &Ancillary::INVALID)?;
             } else {
                 write_translated_query_footer(
                     writer,
@@ -7606,33 +7563,18 @@ pub fn write_blastx_epilog(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2249
     crate::report::ostream::ncbi_endl(writer)?;
     crate::report::ostream::ncbi_endl(writer)?;
-    if let Some(database) = database {
-        write_final_database_block(writer, database)?;
-    } else {
-        write!(writer, "  Database: ")?;
-        write_flatfile_wrapped(writer, &ensure_trailing_period(&report.database_name), 68)?;
-        writeln!(writer, "    Posted date:  Unknown")?;
-        writeln!(
+    match database {
+        Some(database) => write_final_database_block(writer, database)?,
+        None => write_final_database_report(
             writer,
-            "  Number of letters in database: {}",
-            crate::ncbi_str::int8_with_commas(report.database_total_letters)
-        )?;
-        writeln!(
-            writer,
-            "  Number of sequences in database:  {}",
-            crate::ncbi_str::int_with_commas(report.database_num_sequences as i32)
-        )?;
-        writeln!(writer)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
+            &report.database_name,
+            report.database_num_sequences,
+            report.database_total_letters,
+        )?,
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, f64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
@@ -7652,46 +7594,26 @@ fn write_translated_query_footer(
     gapped_karlin: KarlinParams,
     gapped: bool,
 ) -> io::Result<()> {
-    let (valid, skipped) = (query.valid, query.batch_skipped);
-    if skipped {
-        return write_tblastn_unsearched_query_footer_spacing(writer, false);
-    }
-    if valid && gapped {
-        return write_blastp_query_footer_spacing(
-            writer,
-            query.ungapped_karlin,
-            gapped_karlin,
+    let ancillary = if query.batch_skipped {
+        Ancillary::UNSEARCHED
+    } else if !query.valid {
+        Ancillary::INVALID
+    } else if gapped {
+        Ancillary::of_search(
+            Some((query.ungapped_karlin, gapped_karlin)),
             report.gumbel,
             true,
             query.effective_search_space,
-            false,
-        );
-    }
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    if valid {
-        writeln!(writer, "Lambda      K        H")?;
-        for v in [
-            query.ungapped_karlin.lambda,
-            query.ungapped_karlin.k,
-            query.ungapped_karlin.h,
-        ] {
-            write_ncbi_ka_field(writer, v)?;
+        )
+    } else {
+        Ancillary {
+            ungapped: Some(query.ungapped_karlin),
+            gapped: None,
+            gumbel: None,
+            search_space: query.effective_search_space,
         }
-        writeln!(writer)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        if valid {
-            query.effective_search_space
-        } else {
-            0
-        }
-    )?;
-    Ok(())
+    };
+    write_query_footer(writer, &ancillary)
 }
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1596-1627
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:120-134

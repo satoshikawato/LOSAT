@@ -1974,18 +1974,19 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
     let (_, empty_new_posts) = run_round(&[true, true, true, true]);
     assert_eq!(empty_new_posts, 3);
 
-    // Epilog ends with HTML_SUFFIX (D9) only when html is true.
+    // Epilog ends with HTML_SUFFIX and a line feed (D9) only when html is true.
+    let suffix = [HTML_SUFFIX, b"\n"].concat();
     let mut html_epilog = Vec::new();
     psiblast_round::write_psiblast_epilog(&mut html_epilog, &report, None, true).unwrap();
     assert!(
-        html_epilog.ends_with(HTML_SUFFIX),
+        html_epilog.ends_with(&suffix),
         "{}",
         String::from_utf8_lossy(&html_epilog)
     );
     let mut plain_epilog = Vec::new();
     psiblast_round::write_psiblast_epilog(&mut plain_epilog, &report, None, false).unwrap();
     assert!(
-        !plain_epilog.ends_with(HTML_SUFFIX),
+        !plain_epilog.ends_with(&suffix),
         "{}",
         String::from_utf8_lossy(&plain_epilog)
     );

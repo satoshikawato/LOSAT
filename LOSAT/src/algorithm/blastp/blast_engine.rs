@@ -9369,6 +9369,12 @@ pub(super) struct ScopeRecords<'a> {
     pub(super) start: usize,
     pub(super) end: usize,
     pub(super) in_pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
+    /// The query whose XML2 and JSON report the calls make after NCBI's loop drops the batch from
+    /// the scope (`ResetScopeHistory`, before the next batch's first result or the epilog makes the
+    /// held report): the query of the batch's last report, for the calls of that report; `None`
+    /// for calls that another query's report follows in the batch, whose reports NCBI makes at that
+    /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
+    pub(super) dropped: Option<usize>,
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call

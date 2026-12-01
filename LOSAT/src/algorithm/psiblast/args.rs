@@ -510,10 +510,7 @@ impl PsiblastArgs {
 /// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
 /// but those four (item PS15b-6 of line PS).
 pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
-    match number {
-        13..=16 => app == BlastpApp::Psiblast,
-        _ => matches!(number, 0..=12 | 18 | 20),
-    }
+    matches!(number, 0..=16 | 18 | 20)
 }
 
 #[cfg(test)]

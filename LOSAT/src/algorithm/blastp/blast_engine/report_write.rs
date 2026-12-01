@@ -785,9 +785,19 @@ pub(super) fn write_xml(
             let fasta_queries = reports
                 .psi_round
                 .map_or(args.psi_search.is_none(), |io| io.fasta_query);
+            // Its report is made after NCBI drops its batch where it is the batch's last report
+            // (`ScopeRecords::dropped`).
+            let last_of_batch = reports
+                .scope_records
+                .is_none_or(|scope| scope.dropped == Some(ranges.searched_base));
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
-                blastp_xml2_run(args, database.is_some(), subject_records, fasta_queries),
+                blastp_xml2_run(
+                    args,
+                    database.is_some(),
+                    subject_records,
+                    (fasta_queries, last_of_batch),
+                ),
                 args.out.as_deref(),
                 side_sink.as_ref(),
             );
@@ -820,12 +830,12 @@ pub(super) fn write_xml(
 /// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
 /// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped its queries
 /// (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm` or
-/// `-in_msa`).
+/// `-in_msa`; `last_of_batch`: the call's query is its batch's last).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,
     subject_records: &[FastaRecord],
-    fasta_queries: bool,
+    (fasta_queries, last_of_batch): (bool, bool),
 ) -> crate::report::blast_xml2::Xml2Run {
     let program_type = args.xml2_program_type();
     crate::report::blast_xml2::Xml2Run {
@@ -855,6 +865,7 @@ pub(super) fn blastp_xml2_run(
             !database,
             program_type.is_some_and(crate::report::record::ProgramType::is_iterative),
             fasta_queries,
+            last_of_batch,
         ),
     }
 }

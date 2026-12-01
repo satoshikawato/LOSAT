@@ -50,6 +50,64 @@ fn ascii_pssm_header_is_inserted_as_ncbi_inserts_it() {
 }
 
 #[test]
+fn ascii_pssm_characters_with_no_width_are_puts() {
+    // blastfmtutil.cpp:249 `"   " << letter` of the long header and :260-261
+    // `" " << residue << "  "` of each row: `<<` of a character with no width is a `put`.
+    let scores = vec![[0i32; crate::utils::matrix::BLASTAA_SIZE]];
+    let freqs = vec![[0.0f64; crate::utils::matrix::BLASTAA_SIZE]];
+    let long = crate::algorithm::psiblast::pssm::AsciiPssmDiagnostics {
+        weighted_residue_freqs: &freqs,
+        information_content: &[0.0],
+        num_matching_seqs: &[1],
+        gapless_column_weights: &[0.0],
+    };
+    let text = crate::algorithm::psiblast::pssm::write_ascii_pssm(&scores, &[1], Some(long), &[]);
+    let parts: Vec<(&[u8], bool)> = text.insertions().collect();
+    let threes: Vec<usize> = (0..parts.len())
+        .filter(|&at| parts[at] == (&b"   "[..], false))
+        .collect();
+    assert_eq!(threes.len(), 20);
+    for at in threes {
+        assert!(parts[at + 1].1, "the header's letter after {at} is a put");
+        assert_eq!(parts[at + 1].0.len(), 1);
+    }
+    let row = parts
+        .iter()
+        .position(|part| *part == (&b"    1"[..], false))
+        .unwrap();
+    assert_eq!(parts[row + 1], (&b" "[..], false));
+    assert_eq!(parts[row + 2], (&b"A"[..], true));
+    assert_eq!(parts[row + 3], (&b"  "[..], false));
+}
+
+#[test]
+fn ascii_file_holds_a_put_that_fills_its_buffer() {
+    // 8190 held: a `put` fills the buffer (8191, nothing written) and the next insertion finds no
+    // room, so the buffer and it are written at once (8193); a `sputn` of the same byte writes
+    // there (8191), and the next two bytes stay held.
+    let dir = scratch("put");
+    let held = |put: bool| {
+        let path = dir.join(if put { "put.txt" } else { "sputn.txt" });
+        let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+        let mut text = InsertedText::default();
+        for _ in 0..90 {
+            text.sputn(&[b'c'; 91]);
+        }
+        if put {
+            text.put(b'V');
+        } else {
+            text.sputn(b"V");
+        }
+        file.insert(&text);
+        let after_letter = len(&path);
+        file.insert(&InsertedText::whole(b"  ".to_vec()));
+        (after_letter, len(&path))
+    };
+    assert_eq!(held(true), (0, 8193));
+    assert_eq!(held(false), (8191, 8191));
+}
+
+#[test]
 fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
     let dir = scratch("overflow");
     let path = dir.join("a.txt");

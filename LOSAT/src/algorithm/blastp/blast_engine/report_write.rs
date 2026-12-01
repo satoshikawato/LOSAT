@@ -510,6 +510,11 @@ pub(super) fn write_xml(
                     for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
                         warnings.before_query(query, &mut std::io::sink())?;
                     }
+                    // No query fails: the warnings after the last one too, as the reports'
+                    // writer writes them (`blast_xml::write_blastp_xml`).
+                    if failing.is_none() {
+                        warnings.after_last_query(query_records.len(), &mut std::io::sink())?;
+                    }
                 }
                 if failing.is_some()
                     || (reports.last_call

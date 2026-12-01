@@ -262,6 +262,53 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     assert!(std::fs::read(&same).unwrap() == asn);
 }
 
+// NCBI 2.17.0 (line WQA, D48 extra matrix, the same run with -outfmt 5, -out_pssm or
+// -out_ascii_pssm /dev/stdout, strace): NCBI saves the PSSM after the query's XML report, before
+// the epilog's `m_SerialXmlEnd << endl` (blast_format.cpp:2242), when the report's first 8,192
+// bytes have reached the stream; the rest of the report with the XML's end follows at the epilog.
+// The ASCII PSSM's buffer holds its 6,005 bytes until the run's end.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_xml_report_gets_the_pssm_before_its_end() {
+    let (_base, dir, home) = scratch("xml");
+    let run = |args: &[&str], stdout: Option<&Path>| {
+        let mut command = losat_psiblast(&home);
+        command
+            .args(["-query", "tests/fasta/psiblast/q1b_gi.faa"])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "5"])
+            .args(args);
+        if let Some(file) = stdout {
+            command.stdout(std::fs::File::create(file).unwrap());
+        }
+        let output = command.output().expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        stdout.map_or(output.stdout, |file| std::fs::read(file).unwrap())
+    };
+    let (asn_file, ascii_file) = (dir.join("p.asn"), dir.join("p.txt"));
+    let report = run(&["-out_pssm", path(&asn_file)], None);
+    assert_eq!(run(&["-out_ascii_pssm", path(&ascii_file)], None), report);
+    let asn = std::fs::read(&asn_file).unwrap();
+    let ascii = std::fs::read(&ascii_file).unwrap();
+    let end = report
+        .windows(26)
+        .position(|window| window == b"\n</BlastOutput_iterations>")
+        .expect("the XML's end");
+    assert!(8192 < end, "{end}");
+    let stdout = dir.join("stdout");
+    let asn_args = ["-out_pssm", "/dev/stdout"];
+    let pipe = [&report[..8192], &asn, &report[8192..]].concat();
+    assert!(run(&asn_args, None) == pipe, "-out_pssm: a pipe");
+    let file = overlay(&asn, &report[8192..], 8192);
+    assert!(run(&asn_args, Some(&stdout)) == file, "-out_pssm: a file");
+    // The file opens (O_TRUNC) after the first 8,192 bytes: they are a hole under the PSSM.
+    let ascii_args = ["-out_ascii_pssm", "/dev/stdout"];
+    let file = overlay(&overlay(&[], &report[8192..], 8192), &ascii, 0);
+    assert!(run(&ascii_args, Some(&stdout)) == file, "-out_ascii_pssm: a file");
+}
+
 // NCBI 2.17.0 (line WQA, D48 probes E1p, E2p and the D48 matrix): deltablast saves the PSSM of its
 // domain search before its search, when the version statement has reached the standard output. A
 // pipe gets the version statement, the PSSM, then the rest of the report; the ASCII PSSM's 8 KiB

@@ -20,8 +20,9 @@ use crate::report::serial::pssm::{FinalKarlin, PssmWithParameters};
 use anyhow::Result;
 
 /// NCBI's insertions of a text into its stream, in order: `operator<<` of a string or a number is
-/// one `sputn` of its bytes (a number's padding inside them); the padding of a character to a
-/// width is a `sputc` of each fill byte before the character's `sputn`.
+/// one `sputn` of its bytes (a number's padding inside them); `operator<<` of a character is a
+/// `put` (one `sputc`) with no width, and with a width a `sputc` of each fill byte before the
+/// character's `sputn`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct InsertedText {
     pub(crate) bytes: Vec<u8>,
@@ -53,6 +54,13 @@ impl InsertedText {
     /// `<<` of the string `text`.
     pub(crate) fn str(&mut self, text: &str) {
         self.sputn(text.as_bytes());
+    }
+
+    /// `<<` of the character `byte` with no width: a `put`, which a full buffer writes with the
+    /// byte (an insertion of the same byte by `sputn` writes where it fills the buffer's room).
+    pub(crate) fn put(&mut self, byte: u8) {
+        self.bytes.push(byte);
+        self.insertions.push(SPUTC);
     }
 
     /// The insertion of the character `byte` in a field of `width`: `__ostream_insert` fills

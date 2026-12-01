@@ -1141,7 +1141,7 @@ pub(crate) fn write_ascii_pssm(
     long: Option<AsciiPssmDiagnostics<'_>>,
     blocks: &[(&str, KarlinBlk)],
 ) -> super::pssm_save::InsertedText {
-    // Each `str` and `sputn` is one `<<` of NCBI's (`InsertedText`).
+    // Each `str`, `put` and `padded_char` is one `<<` of NCBI's (`InsertedText`).
     let mut out = super::pssm_save::InsertedText::default();
     if long.is_some() {
         out.str("\nLast position-specific scoring matrix computed, weighted ");
@@ -1175,7 +1175,7 @@ pub(crate) fn write_ascii_pssm(
     if long.is_some() {
         for &c in &RESIDUE_ORDER {
             out.str("   ");
-            out.sputn(&[NCBISTDAA_TO_AMINOACID[c]]);
+            out.put(NCBISTDAA_TO_AMINOACID[c]);
         }
     }
     for (i, &residue) in query.iter().enumerate() {
@@ -1183,7 +1183,7 @@ pub(crate) fn write_ascii_pssm(
         out.str("\n");
         out.str(&format!("{:>5}", i + 1));
         out.str(" ");
-        out.sputn(&[NCBISTDAA_TO_AMINOACID[residue as usize]]);
+        out.put(NCBISTDAA_TO_AMINOACID[residue as usize]);
         out.str("  ");
         for &c in &RESIDUE_ORDER {
             if row[c] == BLAST_SCORE_MIN {

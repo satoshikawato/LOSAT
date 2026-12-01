@@ -290,6 +290,16 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
         )?;
         buf.clear();
     }
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321 and 562
+    // The warnings after the last query's report (`QueryWarnings::after_last_query`: psiblast's
+    // save of the last query's PSSM), before the epilog. A document that holds the last report
+    // back (`holds_back`) has not written it here; no first format of such a document takes
+    // them (`BlastpReport::writes_after_last_query`).
+    if !holds_back {
+        if let Some(warnings) = warnings.as_deref_mut() {
+            warnings.after_last_query(hit_lists.len(), &mut *writer)?;
+        }
+    }
     if xml.epilog {
         document.finish(&mut buf)?;
         crate::report::query_warnings::write_document_posts(

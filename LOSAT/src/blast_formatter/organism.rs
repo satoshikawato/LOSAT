@@ -37,6 +37,7 @@ use crate::report::tax_report::{
     report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
 use crate::seqid::defline_set::{compare, match_keys, Sic};
+use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 
 /// The refusal of a form that the organism report does not write yet.
@@ -267,7 +268,7 @@ pub(super) fn print_object(
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
         // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope.
         let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
-        if best.is_none_or(|id| scope.queries_holding(id).as_slice() != [q]) {
+        if best.is_none_or(|id| scope.queries_holding(id) != Some(Finds::One(q))) {
             return Err(refused(
                 "a query Bioseq whose best id names another query Bioseq of the request too, \
                  or that has none",

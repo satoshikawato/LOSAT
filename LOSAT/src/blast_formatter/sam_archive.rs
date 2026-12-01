@@ -26,6 +26,7 @@ use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
+use crate::seqid::id_scope::Finds;
 use crate::seqid::ParsedSeqId;
 
 /// The refusal of a form that the SAM format does not write yet.
@@ -127,7 +128,7 @@ pub(super) fn print_object(
     let mut store = LetterStore::default();
     let mut records: Vec<ReadRecord> = Vec::new();
     // By slot, its index among the current query's subjects (`u32::MAX`: none).
-    let mut local_of: Vec<u32> = Vec::new();
+    let mut local_of: Vec<usize> = Vec::new();
     let mut local_slots: Vec<usize> = Vec::new();
     // The error of NCBI's formatter in a query (its exception), after the queries before it.
     let mut ended: Option<anyhow::Error> = None;
@@ -161,7 +162,7 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             match query_id {
                 None => {
-                    if scope.queries_holding(id).as_slice() != [q] {
+                    if scope.queries_holding(id) != Some(Finds::One(q)) {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
@@ -206,11 +207,11 @@ pub(super) fn print_object(
             index: q,
             length,
         };
-        local_of.resize(slots.names.len(), u32::MAX);
+        local_of.resize(slots.names.len(), usize::MAX);
         local_slots.clear();
         for record in &records {
-            if local_of[record.slot] == u32::MAX {
-                local_of[record.slot] = local_slots.len() as u32;
+            if local_of[record.slot] == usize::MAX {
+                local_of[record.slot] = local_slots.len();
                 local_slots.push(record.slot);
             }
         }
@@ -232,7 +233,7 @@ pub(super) fn print_object(
         let aligns: Vec<SamAlign<'_>> = records
             .iter()
             .map(|record| SamAlign {
-                subject: local_of[record.slot] as usize,
+                subject: local_of[record.slot],
                 starts: &record.dense_seg.starts,
                 lens: &record.dense_seg.lens,
                 strands: record.dense_seg.strands,
@@ -248,7 +249,7 @@ pub(super) fn print_object(
         };
         let added = document.query_aligns(&query, &local, &aligns, &mut letters);
         for &slot in &local_slots {
-            local_of[slot] = u32::MAX;
+            local_of[slot] = usize::MAX;
         }
         match added {
             Ok(true) => {}

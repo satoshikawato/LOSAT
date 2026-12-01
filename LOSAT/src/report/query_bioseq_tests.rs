@@ -1453,6 +1453,21 @@ fn a_query_found_weakly_is_noted() {
     );
     assert_eq!(by_name("sp||NAMEY", "sp||NAMEY"), (Ok(()), true));
     assert_eq!(by_name("gb||NAMEY", "gb||NAMEY"), (Ok(()), true));
+    // A release blocks it, not the Seq-id type (review 2 N1, N3; decision XT-X7-2b-21): `tr||NAMEY`
+    // (release `unreviewed`) takes neither `sp||NAMEY` nor `gb||NAMEY`; `gb||NAMEY`, which has no
+    // release, takes `emb||NAMEY` and `sp||NAMEY` (NCBI 2.17.0 writes the query: rows
+    // db.x72.bp.name_only.emb.f6 and db.x72.bp.name_only.sp.f6).
+    assert_eq!(
+        by_name("tr||NAMEY", "sp||NAMEY"),
+        (Err(NotNoted::NoHolder), false)
+    );
+    assert_eq!(
+        by_name("tr||NAMEY", "gb||NAMEY"),
+        (Err(NotNoted::NoHolder), false)
+    );
+    assert_eq!(by_name("tr||NAMEY", "tr||NAMEY"), (Ok(()), true));
+    assert_eq!(by_name("gb||NAMEY", "emb||NAMEY"), (Ok(()), true));
+    assert_eq!(by_name("gb||NAMEY", "sp||NAMEY"), (Ok(()), true));
 }
 
 /// The writers of line RG item X7-2b: BLASTP's, BLASTN's and TBLASTX's tables (TBLASTX's without

@@ -331,12 +331,16 @@ pub(crate) struct CompactLoc {
 /// What `GetOverlappingFeatures` reads of a location before it makes its feature iterator
 /// (`TseFeatureIndex::overlap_query`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum QueryReads {
-    /// A top level that gives the empty range: `equiv`, `bond`, `empty`, `null` or `feat`.
+    /// A top level that gives the empty range: `bond`, `empty`, `null` or `feat`.
     #[default]
     Other,
+    /// An `equiv` top level, which gives the empty range too; NCBI finds none of the features
+    /// of a feature iterator on it that a bond finds (`e25_q_equiv`), for a reason LOSAT does
+    /// not model.
+    Equiv,
     /// A `whole` top level: the whole range on the unknown strand.
     Whole,
     /// An `int`, `pnt`, `packed-int`, `mix` or `packed-pnt` top level: its start and its stop
@@ -2635,11 +2639,18 @@ impl TseFeatureIndex {
     /// The start of `s_TestForOverlapEx`: `None` (no overlap) when both locations have one Seq-id
     /// (`CSeq_loc::GetId`) that `IsSameBioseq` with the scope tells apart, or when they are on one
     /// sequence and their strands (`GetStrand` without a scope) cannot overlap; else whether both
-    /// have one Seq-id (one sequence).
+    /// have one Seq-id (one sequence). With `circ` (the query location has one Seq-id whose
+    /// Bioseq is circular, `circular_query`), a location with several Seq-ids makes
+    /// `TestForOverlap64` throw for the types but `eOverlap_Subset`, which
+    /// `GetOverlappingFeatures` catches: no overlap.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1831-1891
-    fn overlap_start(&self, outer: &CompactLoc, inner: &CompactLoc) -> Option<bool> {
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1190-1193
+    fn overlap_start(&self, outer: &CompactLoc, inner: &CompactLoc, circ: bool) -> Option<bool> {
         let single = outer.exact && inner.exact;
+        if circ && !single {
+            return None;
+        }
         if single {
             if let (Some(a), Some(b)) = (outer.first_id, inner.first_id) {
                 if !self.scope().same(a, b) {
@@ -2658,8 +2669,13 @@ impl TseFeatureIndex {
     /// swapping arguments).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1535-1589,1874-1909
-    fn test_for_overlap_subset(&self, outer: &CompactLoc, inner: &CompactLoc) -> Option<u64> {
-        let single = self.overlap_start(outer, inner)?;
+    fn test_for_overlap_subset(
+        &self,
+        outer: &CompactLoc,
+        inner: &CompactLoc,
+        circ: bool,
+    ) -> Option<u64> {
+        let single = self.overlap_start(outer, inner, circ)?;
         let o_ranges = self.loc_ranges_by_rev(outer, single);
         let i_ranges = self.loc_ranges_by_rev(inner, single);
         if !ranges_contain_all(&o_ranges, &i_ranges) {
@@ -2673,8 +2689,13 @@ impl TseFeatureIndex {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:1036-1150,1655-1755,1874-1902
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1144-1189
-    fn test_for_overlap_contained(&self, outer: &CompactLoc, inner: &CompactLoc) -> Option<u64> {
-        let single = self.overlap_start(outer, inner)?;
+    fn test_for_overlap_contained(
+        &self,
+        outer: &CompactLoc,
+        inner: &CompactLoc,
+        circ: bool,
+    ) -> Option<u64> {
+        let single = self.overlap_start(outer, inner, circ)?;
         let o_tot = self.total_ranges_by_rev(outer, single);
         let i_tot = self.total_ranges_by_rev(inner, single);
         if !ranges_contain_all(&o_tot, &i_tot) {
@@ -2719,24 +2740,34 @@ impl TseFeatureIndex {
     /// one of the Seq-id's ranges, and takes one whose strands match: with `intervals`
     /// (`SetOverlapIntervals`) the feature's handle range meets the query's (`has_gaps`), else
     /// the query's ranges meet its key on the strand its strands flag gives (unknown for both);
-    /// without (`SetOverlapTotalRange`) their strands flags share a strand.
+    /// without (`SetOverlapTotalRange`) their strands flags share a strand. A Seq-id of `query`
+    /// the scope does not find is looked at only with `unresolved` (`SetSearchUnresolved`), at
+    /// the features indexed under that Seq-id's handle (`unresolved_key`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-784
-    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2745,3132-3137,3294-3296,3432-3445
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-785
+    /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2696-2745,3132-3137,3294-3296,3432-3470
     fn feat_ci_collects(
         &self,
         query: &[(IdRef, HandleRange)],
         feat: &CompactLoc,
         intervals: bool,
+        unresolved: bool,
     ) -> bool {
         let feat_map = handle_range_map(feat);
         query.iter().any(|(q, hr)| {
-            let Some(bi) = self.bio_of(*q) else {
+            let bio = self.bio_of(*q);
+            if bio.is_none() && !unresolved {
                 return false;
-            };
+            }
             feat_map
                 .iter()
-                .filter(|(f, _)| self.attached(*f).contains(&(bi as u32)))
+                .filter(|(f, _)| match bio {
+                    Some(bi) => self.attached(*f).contains(&(bi as u32)),
+                    None => {
+                        self.bio_of(*f).is_none()
+                            && self.unresolved_key[*f as usize] == self.unresolved_key[*q as usize]
+                    }
+                })
                 .any(|(_, fhr)| {
                     fhr.keys().into_iter().any(|key| {
                         let meets = hr.ranges.iter().any(|&(r, _)| ranges_meet(r, key));
@@ -2758,63 +2789,88 @@ impl TseFeatureIndex {
         })
     }
 
-    /// The map of ranges of the feature iterator `GetOverlappingFeatures` makes for `loc`: on
-    /// one Seq-id the scope finds (`CSeq_loc::GetId`), one range from the location's start to
-    /// its stop on its strand where set (`QueryReads`; the whole range on the unknown strand for
-    /// `whole`), a range whose stop comes before its start being empty; else the location's own
-    /// map (`handle_range_map`). A Bioseq of circular topology with the stop before the start,
-    /// and a top level that reads no range (`QueryReads::Other`), keep the span of the location
-    /// on its strand (`loc_strand`). Gives the throw of a read (`LocThrow`); refuses an empty
-    /// range on a Bioseq whose map has a reference, whose walk LOSAT does not model.
+    /// The map of ranges of the feature iterator `GetOverlappingFeatures` makes for `loc`, and
+    /// whether it searches Seq-ids the scope does not resolve (`SetSearchUnresolved`). On one
+    /// Seq-id (`CSeq_loc::GetId`): the whole range for a `whole`; else one range from the
+    /// location's start to its stop on its strand where set (`QueryReads`), a range whose stop
+    /// comes before its start being empty. With the stop before the start and a Bioseq of
+    /// circular topology, or none, the iterator searches the two ranges the origin splits it
+    /// into (`crange_pos`): from the start to the Bioseq's end, and from 0 to the stop, the
+    /// start's first on the minus strand; with no Bioseq the second is empty (no length).
+    /// Without a Bioseq the iterator searches the unresolved Seq-ids with the location's own
+    /// map (`handle_range_map`). A top level that reads no range (`QueryReads::Other`, a bond)
+    /// on one Seq-id searches the whole range on the location's strand; an `equiv` is refused. Gives the throw of a read (`LocThrow`); refuses an empty range
+    /// on a Bioseq whose map has a reference, whose walk LOSAT does not model.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097
     /// NCBI reference (598d8ae6): c++/include/util/range.hpp:140-156,255-300
-    fn overlap_query(&self, loc: &CompactLoc) -> Result<Vec<(IdRef, HandleRange)>, Thrown> {
-        let one = loc
-            .first_id
-            .filter(|_| loc.exact)
-            .and_then(|r| Some((r, self.bio_of(r)?)));
-        let Some((r, bio)) = one else {
-            return Ok(handle_range_map(loc));
+    fn overlap_query(&self, loc: &CompactLoc) -> Result<OverlapQuery, Thrown> {
+        if matches!(loc.query[0], QueryReads::Equiv) {
+            return Err(Thrown::Unmodeled(QUERY_TOP_LEVEL));
+        }
+        let Some(r) = loc.first_id.filter(|_| loc.exact) else {
+            return Ok(OverlapQuery {
+                handles: handle_range_map(loc),
+                unresolved: true,
+            });
         };
+        let bio = self.bio_of(r);
+        let unresolved = bio.is_none();
         let mut hr = HandleRange::new();
         match loc.query[0] {
+            QueryReads::Throws(LocThrow::Unmodeled) => return Err(Thrown::Unmodeled(QUERY_THROWS)),
+            QueryReads::Throws(t) => return Err(Thrown::Loc(t)),
             QueryReads::Whole => hr.add(RANGE_WHOLE, 0),
             QueryReads::At {
                 start,
                 stop,
                 strand,
-            } if !(start > stop && self.circular.contains(&bio)) => {
-                // `CRange` positions: the invalid position (`u32::MAX`) is past every length, and
-                // the stop's end wraps over it.
-                let pos = |p: u32| {
-                    if p == u32::MAX {
-                        u64::MAX
-                    } else {
-                        u64::from(p)
-                    }
+            } if start > stop && bio.is_none_or(|b| self.circular.contains(&b)) => {
+                let len = match bio {
+                    Some(b) => match self.bioseq_lengths.get(b).copied().flatten() {
+                        Some(len) => len,
+                        None => return Err(Thrown::Unmodeled(QUERY_CIRCULAR_LEN)),
+                    },
+                    None => 0,
                 };
-                let range = (pos(start), pos(stop.wrapping_add(1)));
-                let has_ref = self
-                    .map_pieces
-                    .get(&bio)
-                    .is_some_and(|m| m.iter().any(MapPiece::is_ref));
+                let first = (0, crange_pos(stop.wrapping_add(1)));
+                let second = (crange_pos(start), len);
+                if is_reverse_strand(strand) {
+                    hr.add(second, strand);
+                    hr.add(first, strand);
+                } else {
+                    hr.add(first, strand);
+                    hr.add(second, strand);
+                }
+            }
+            QueryReads::At { .. } if bio.is_none() => {
+                return Ok(OverlapQuery {
+                    handles: handle_range_map(loc),
+                    unresolved: true,
+                });
+            }
+            QueryReads::At {
+                start,
+                stop,
+                strand,
+            } => {
+                let range = (crange_pos(start), crange_pos(stop.wrapping_add(1)));
+                let has_ref = bio.is_some_and(|b| {
+                    self.map_pieces
+                        .get(&b)
+                        .is_some_and(|m| m.iter().any(MapPiece::is_ref))
+                });
                 if range.0 >= range.1 && has_ref {
                     return Err(Thrown::Unmodeled(QUERY_EMPTY_WALK));
                 }
                 hr.add(range, strand);
             }
-            QueryReads::Throws(LocThrow::Unmodeled) => return Err(Thrown::Unmodeled(QUERY_THROWS)),
-            QueryReads::Throws(t) => return Err(Thrown::Loc(t)),
-            QueryReads::Other | QueryReads::At { .. } => match loc.pieces.as_slice() {
-                [p] if p.is_whole => hr.add(RANGE_WHOLE, 0),
-                _ => {
-                    let span = ranges_span_on(&self.loc_ranges_by_rev(loc, true), 0);
-                    hr.add(span.unwrap_or(RANGE_EMPTY), self.loc_strand(loc));
-                }
-            },
+            QueryReads::Other | QueryReads::Equiv => hr.add(RANGE_WHOLE, self.loc_strand(loc)),
         }
-        Ok(vec![(r, hr)])
+        Ok(OverlapQuery {
+            handles: vec![(r, hr)],
+            unresolved,
+        })
     }
 
     /// `s_GetCdregionLabel` + `feature::GetLabel` (`fFGL_Content`) for a `Cdregion` feature: the
@@ -2905,7 +2961,7 @@ impl TseFeatureIndex {
             if let Some(gis) = self.gene_by_feat_id.get(fid) {
                 for &gi in gis {
                     let g = &self.genes[gi];
-                    if self.feat_ci_collects(&cds_map, &g.loc, false) {
+                    if self.feat_ci_collects(&cds_map, &g.loc, false, false) {
                         return Some(g);
                     }
                 }
@@ -2919,11 +2975,11 @@ impl TseFeatureIndex {
         let mut best: Option<(i8, u64, u64, u64, GeneAnnotTieKey, usize)> = None;
         gene_index.for_each_covering(cds_from, cds_to, |gi| {
             let g = &self.genes[gi];
-            if !self.feat_ci_collects(&cds_map, &g.loc, false) {
+            if !self.feat_ci_collects(&cds_map, &g.loc, false, false) {
                 return;
             }
             let (neg_quality, diff) =
-                if let Some(d) = self.test_for_overlap_subset(&g.loc, &cds.loc) {
+                if let Some(d) = self.test_for_overlap_subset(&g.loc, &cds.loc, false) {
                     (0i8, d)
                 } else if cds.trans_splicing
                     && cds.loc.strand_free() == 255
@@ -2932,7 +2988,7 @@ impl TseFeatureIndex {
                     let g_strand = self.loc_strand(&g.loc);
                     let pstrand = if g_strand == 0 { 1 } else { g_strand };
                     let forced = force_loc_strand(&cds.loc, pstrand);
-                    let Some(d) = self.test_for_overlap_subset(&g.loc, &forced) else {
+                    let Some(d) = self.test_for_overlap_subset(&g.loc, &forced, false) else {
                         return;
                     };
                     (1i8, d)
@@ -2954,6 +3010,61 @@ impl TseFeatureIndex {
         best.map(|(_, _, _, _, _, gi)| &self.genes[gi])
     }
 
+    /// Whether the query location `target` has one Seq-id whose Bioseq the scope finds circular
+    /// (`TestForOverlap64` is then given a circular length).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1001-1032
+    fn circular_query(&self, target: &CompactLoc) -> bool {
+        target.exact
+            && target
+                .first_id
+                .and_then(|r| self.bio_of(r))
+                .is_some_and(|b| self.circular.contains(&b))
+    }
+
+    /// The features of one type (`index`, `locs` their locations) a feature iterator on the
+    /// CDS's Bioseq `cds_bio` may take: those whose total span there covers the CDS's range,
+    /// and, for a query that searches unresolved Seq-ids, those with a part on an unresolved
+    /// Seq-id of the same handle as one of the query's (`feat_ci_collects` tests each).
+    fn collect_candidates<'a>(
+        &self,
+        query: &OverlapQuery,
+        cds_ranges: &[(usize, bool, u64, u64)],
+        cds_bio: Option<usize>,
+        index: &HashMap<usize, SpanIndex>,
+        locs: impl Iterator<Item = &'a CompactLoc>,
+    ) -> Vec<usize> {
+        let mut out = Vec::new();
+        if let Some(b) = cds_bio {
+            if let (Some(index), Some((from, to))) = (index.get(&b), ranges_span_on(cds_ranges, b))
+            {
+                index.for_each_covering(from, to, |i| out.push(i));
+            }
+        }
+        if query.unresolved {
+            let keys: Vec<u32> = query
+                .handles
+                .iter()
+                .filter(|(q, _)| self.bio_of(*q).is_none())
+                .map(|(q, _)| self.unresolved_key[*q as usize])
+                .collect();
+            let before = out.len();
+            for (i, loc) in locs.enumerate() {
+                let hit = handle_range_map(loc).iter().any(|(f, _)| {
+                    self.bio_of(*f).is_none() && keys.contains(&self.unresolved_key[*f as usize])
+                });
+                if hit {
+                    out.push(i);
+                }
+            }
+            if out.len() > before {
+                out.sort_unstable();
+                out.dedup();
+            }
+        }
+        out
+    }
+
     /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` (`GetBestOverlappingFeat`)
     /// for `target`, the CDS's location or its reverse complement, among the features its
     /// iterator on `query` (`overlap_query`) collects (`source_taxname_via_cds`).
@@ -2964,23 +3075,31 @@ impl TseFeatureIndex {
         &self,
         cds: &CdsFeature,
         target: &CompactLoc,
-        query: &[(IdRef, HandleRange)],
+        query: &OverlapQuery,
     ) -> Option<&BiosrcFeature> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let cds_bio = self.first_found_bio(&cds_ranges)?;
-        let src_index = self.biosrcs_by_bioseq.get(&cds_bio)?;
-        let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
+        let cds_bio = self.first_found_bio(&cds_ranges);
+        let circ = self.circular_query(target);
+        let cands = self.collect_candidates(
+            query,
+            &cds_ranges,
+            cds_bio,
+            &self.biosrcs_by_bioseq,
+            self.biosrcs.iter().map(|s| &s.loc),
+        );
 
         let mut best: Option<(u64, u64, std::cmp::Reverse<u64>, BiosrcAnnotTieKey, usize)> = None;
-        src_index.for_each_covering(cds_from, cds_to, |si| {
+        for si in cands {
             let src = &self.biosrcs[si];
-            if !self.feat_ci_collects(query, &src.loc, true) {
-                return;
+            if !self.feat_ci_collects(&query.handles, &src.loc, true, query.unresolved) {
+                continue;
             }
-            let Some(diff) = self.test_for_overlap_subset(&src.loc, target) else {
-                return;
+            let Some(diff) = self.test_for_overlap_subset(&src.loc, target, circ) else {
+                continue;
             };
-            let (s_from, s_to) = self.loc_total_range_on(&src.loc, cds_bio).unwrap_or((0, 0));
+            let (s_from, s_to) = cds_bio
+                .and_then(|b| self.loc_total_range_on(&src.loc, b))
+                .unwrap_or((0, 0));
             let tie = biosrc_annot_tie_key(src, self.loc_strand(&src.loc));
             let is_better = match &best {
                 None => true,
@@ -2991,7 +3110,7 @@ impl TseFeatureIndex {
             if is_better {
                 best = Some((diff, s_from, std::cmp::Reverse(s_to), tie, si));
             }
-        });
+        }
         best.map(|(_, _, _, _, si)| &self.biosrcs[si])
     }
 
@@ -3001,26 +3120,30 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2621-2638
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,958-962,1144-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2737-2740
-    fn best_contained_gene(
-        &self,
-        cds: &CdsFeature,
-        query: &[(IdRef, HandleRange)],
-    ) -> Option<&GeneFeature> {
+    fn best_contained_gene(&self, cds: &CdsFeature, query: &OverlapQuery) -> Option<&GeneFeature> {
         let cds_ranges = self.loc_ranges_by_rev(&cds.loc, false);
-        let cds_bio = self.first_found_bio(&cds_ranges)?;
-        let gene_index = self.genes_by_bioseq.get(&cds_bio)?;
-        let (cds_from, cds_to) = ranges_span_on(&cds_ranges, cds_bio)?;
+        let cds_bio = self.first_found_bio(&cds_ranges);
+        let circ = self.circular_query(&cds.loc);
+        let found = self.collect_candidates(
+            query,
+            &cds_ranges,
+            cds_bio,
+            &self.genes_by_bioseq,
+            self.genes.iter().map(|g| &g.loc),
+        );
 
         let mut cands: Vec<(u64, u64, std::cmp::Reverse<u64>, GeneAnnotTieKey, usize)> = Vec::new();
-        gene_index.for_each_covering(cds_from, cds_to, |gi| {
+        for gi in found {
             let g = &self.genes[gi];
-            if !self.feat_ci_collects(query, &g.loc, false) {
-                return;
+            if !self.feat_ci_collects(&query.handles, &g.loc, false, query.unresolved) {
+                continue;
             }
-            let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc) else {
-                return;
+            let Some(diff) = self.test_for_overlap_contained(&g.loc, &cds.loc, circ) else {
+                continue;
             };
-            let (g_from, g_to) = self.loc_total_range_on(&g.loc, cds_bio).unwrap_or((0, 0));
+            let (g_from, g_to) = cds_bio
+                .and_then(|b| self.loc_total_range_on(&g.loc, b))
+                .unwrap_or((0, 0));
             cands.push((
                 diff,
                 g_from,
@@ -3028,7 +3151,7 @@ impl TseFeatureIndex {
                 gene_annot_tie_key(g, self.loc_strand(&g.loc)),
                 gi,
             ));
-        });
+        }
         if cands.is_empty() {
             return None;
         }
@@ -3886,7 +4009,7 @@ fn loc_throws(loc: &Value) -> (bool, bool) {
 /// stop at their positional extremes (`seq_loc_extreme`) and the strand where set
 /// (`seq_loc_is_set_strand`, `seq_loc_strand`), or `Throws` when one of these reads throws.
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:61-154
 fn query_reads(loc: &Value, rev: bool) -> QueryReads {
     let Some((c, _)) = as_choice(loc) else {
@@ -3894,6 +4017,9 @@ fn query_reads(loc: &Value, rev: bool) -> QueryReads {
     };
     if c == member::seq_loc::WHOLE.index() {
         return QueryReads::Whole;
+    }
+    if c == member::seq_loc::EQUIV.index() {
+        return QueryReads::Equiv;
     }
     let positional = [
         member::seq_loc::INT.index(),
@@ -4833,6 +4959,25 @@ impl WalkStart {
     }
 }
 
+/// The map of ranges of a feature iterator on a location (`TseFeatureIndex::overlap_query`) and
+/// whether it searches the Seq-ids the scope does not resolve.
+struct OverlapQuery {
+    handles: Vec<(IdRef, HandleRange)>,
+    unresolved: bool,
+}
+
+/// The position of a `CRange` whose end is `p`: the invalid position (`u32::MAX`) is past every
+/// length.
+///
+/// NCBI reference (598d8ae6): c++/include/util/range.hpp:140-156
+fn crange_pos(p: u32) -> u64 {
+    if p == u32::MAX {
+        u64::MAX
+    } else {
+        u64::from(p)
+    }
+}
+
 /// The empty range (`CRange`): it starts past every length.
 const RANGE_EMPTY: (u64, u64) = (u64::MAX, u64::MAX);
 /// The whole range (`CRange`).
@@ -5005,7 +5150,7 @@ impl HandleRange {
     /// other way round when the first range is on a reverse strand); none when `overlapping`
     /// is empty (NCBI posts an empty region and indexes nothing).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-784
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:757-785
     /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:377-414
     fn keys(&self) -> Vec<(u64, u64)> {
         let all = self.overlapping();
@@ -5096,8 +5241,9 @@ fn handle_range_map(loc: &CompactLoc) -> Vec<(IdRef, HandleRange)> {
             LocAdd::Piece(p) if p.is_whole => (p.id, RANGE_WHOLE, 0),
             LocAdd::Piece(p) => (p.id, (p.from, p.to_open), p.strand),
         };
+        // A null or not-set part adds no range and keeps the last Seq-id.
+        // NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-100
         let Some(r) = id else {
-            prev = None;
             continue;
         };
         let i = match handles.iter().position(|h| h.0 == r) {
@@ -5695,7 +5841,7 @@ impl BioseqFeatureView<'_> {
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_types_ci.cpp:121-151
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2430,3432-3445
     /// NCBI reference (598d8ae6): c++/include/objmgr/impl/handle_range.hpp:142-146
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1085-1097,1198-1201
     fn loc_walk(
         &self,
         handles: &[(IdRef, HandleRange)],
@@ -5749,8 +5895,8 @@ impl BioseqFeatureView<'_> {
     /// throw `GetBestOverlappingFeat` catches. `None` once a throw ended the title, else the map
     /// when the walk ended without a throw.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1060-1098,1198-1201
-    fn overlap_walk(&self, loc: &CompactLoc) -> Option<Option<Vec<(IdRef, HandleRange)>>> {
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097,1198-1201
+    fn overlap_walk(&self, loc: &CompactLoc) -> Option<Option<OverlapQuery>> {
         if self.thrown.borrow().is_some() {
             return None;
         }
@@ -5761,7 +5907,7 @@ impl BioseqFeatureView<'_> {
                 return None;
             }
         };
-        let walked = self.loc_walk(&query, Some(loc), true)?;
+        let walked = self.loc_walk(&query.handles, Some(loc), true)?;
         Some(walked.then_some(query))
     }
 
@@ -6203,6 +6349,8 @@ const WALK_UNMAPPED: &str = "reaches features below the first level of the seque
 const SEG_EXT_UNSET: &str = "reads the unset ext of a segmented Bioseq";
 const QUERY_EMPTY_WALK: &str =
     "goes over the empty range of a location whose stop comes before its start";
+const QUERY_TOP_LEVEL: &str = "starts from a location that is an equiv at its top level";
+const QUERY_CIRCULAR_LEN: &str = "crosses the origin of a circular Bioseq whose length is unset";
 const QUERY_THROWS: &str = "starts from a location whose start, stop or strand LOSAT does not \
      read (one with a feat part, a mix of null locations only, or packed points without points)";
 const REFERENCE_CYCLE: &str = "follows a chain of references that comes back to a Bioseq (NCBI \

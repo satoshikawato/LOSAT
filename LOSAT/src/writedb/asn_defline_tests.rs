@@ -783,7 +783,7 @@ fn an_empty_location_of_a_seg_walks_its_bioseq_from_past_its_length() {
 /// (NCBI: `unnamed protein product [Homo sapiens]`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:100-105
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1085-1097,1198-1201
 #[test]
 fn an_empty_part_of_a_cds_location_is_walked_by_the_source_lookup() {
     let input = r#"Bioseq-set ::= {
@@ -978,7 +978,7 @@ fn an_empty_location_from_another_seq_id_walks_the_whole_map() {
 /// protein product`). With `L1` 0..4 in place of `S` 0..4 it finds the source on `N`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:330-374
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1085-1097,1198-1201
 #[test]
 fn an_empty_part_of_a_cds_location_from_another_seq_id_walks_the_whole_map() {
     let input = r#"Bioseq-set ::= {
@@ -1050,7 +1050,7 @@ fn mix(parts: &[String]) -> String {
 /// finds no source, unless `N` is circular (NCBI BLAST+ 2.17.0, probes e24_s_* and e25_s_*,
 /// e25_c_*, e25_u_src_mix, e25_q_equiv_far of 2026-11-30: rc 0, these titles).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,258-273
 #[test]
 fn the_source_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
@@ -1194,11 +1194,61 @@ fn the_source_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
             human,
         ),
         (
-            "e25_q_equiv_far",
-            format!("equiv {{ {} }}", n(1, 3, "plus")),
-            n(5, 9, "plus"),
+            "e25_c_multi",
+            n(1, 3, "plus"),
+            mix(&[n09p.clone(), x_int(0, 9, "N2", "plus")]),
+            true,
+            unnamed,
+        ),
+        (
+            "e25_u_src",
+            x_int(0, 8, "U", "plus"),
+            x_int(0, 9, "U", "plus"),
+            false,
+            human,
+        ),
+        (
+            "e27_u_cross_all",
+            mix(&[x_int(7, 8, "U", "plus"), x_int(0, 1, "U", "plus")]),
+            x_int(0, 9, "U", "plus"),
+            false,
+            human,
+        ),
+        (
+            "e27_u_cross_mid",
+            mix(&[x_int(7, 8, "U", "plus"), x_int(0, 1, "U", "plus")]),
+            x_int(3, 5, "U", "plus"),
             false,
             unnamed,
+        ),
+        (
+            "e27_u_mid_lin",
+            mix(&[x_int(1, 2, "U", "plus"), x_int(5, 6, "U", "plus")]),
+            x_int(3, 4, "U", "plus"),
+            false,
+            unnamed,
+        ),
+        (
+            "e27_c_mid",
+            mix(&[n(7, 9, "plus"), n(0, 1, "plus")]),
+            n(3, 5, "plus"),
+            true,
+            unnamed,
+        ),
+        (
+            "e27_c_minus_in",
+            mix(&[n(1, 2, "minus"), n(7, 9, "minus")]),
+            n(0, 9, "minus"),
+            true,
+            human,
+        ),
+        (
+            "e27_q_bond",
+            "bond { a { point 1, strand plus, id local str \"N\" }, b { point 3, strand plus, id local str \"N\" } }"
+                .to_string(),
+            n09p.clone(),
+            false,
+            human,
         ),
     ];
     for (probe, cds, src, circular, title) in rows {
@@ -1211,7 +1261,7 @@ fn the_source_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
 /// lookup through the CDS finds it (NCBI BLAST+ 2.17.0, probes e24_x_* of 2026-11-30: rc 0,
 /// these titles).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097
 #[test]
 fn the_gene_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
     let n = |from, to, strand| x_int(from, to, "N", strand);
@@ -1280,7 +1330,7 @@ fn the_gene_lookup_through_a_cds_searches_from_its_start_to_its_stop() {
 /// before its start, on a map with a reference, is refused (NCBI, e26_k_emp_out and
 /// e26_k_emp_in: rc 0, no organism).
 ///
-/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:978-997,1086-1097
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1001-1062,1085-1097
 /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2236-2285,3794-3829
 #[test]
 fn the_walk_of_a_source_lookup_through_a_cds_goes_over_one_range() {
@@ -1360,4 +1410,83 @@ fn the_reads_of_a_cds_location_with_an_equiv_part_throw() {
         Err(WriteDbError::Unsupported(m)) => assert!(m.contains(QUERY_THROWS), "{m}"),
         other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
     }
+}
+
+/// A CDS location that is an `equiv` at its top level makes the source lookup start from a
+/// range NCBI BLAST+ 2.17.0 gives no feature for (probes e25_q_equiv, e25_q_equiv_far and
+/// e27_q_equiv2 of 2026-11-30: rc 0, no source even where the source covers every part); LOSAT
+/// refuses it. A `bond` at the top level is searched (e27_q_bond above).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998,1085-1097
+#[test]
+fn a_cds_location_that_is_an_equiv_at_its_top_level_is_refused() {
+    let n = |from, to| x_int(from, to, "N", "plus");
+    let rows = [
+        ("e25_q_equiv", format!("equiv {{ {} }}", n(1, 3)), n(0, 9)),
+        (
+            "e25_q_equiv_far",
+            format!("equiv {{ {} }}", n(1, 3)),
+            n(5, 9),
+        ),
+        (
+            "e27_q_equiv2",
+            format!("equiv {{ {}, {} }}", n(1, 3), n(5, 6)),
+            n(0, 9),
+        ),
+    ];
+    for (probe, cds, src) in rows {
+        match p_title(&source_query_entry(&cds, &src, false)) {
+            Err(WriteDbError::Unsupported(m)) => {
+                assert!(m.contains(QUERY_TOP_LEVEL), "{probe}: {m}")
+            }
+            other => panic!("{probe}: {:?}", other.map_err(|e| format!("{e:?}"))),
+        }
+    }
+}
+
+/// A CDS location that crosses the origin of a circular Bioseq whose length is unset (a `seg`
+/// without `length`, after the title of `P` that the lookup is made for) searches the range from its start to the Bioseq's end, which LOSAT does
+/// not know: refused.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1001-1062
+#[test]
+fn a_cds_location_over_the_origin_of_a_circular_bioseq_of_unset_length_is_refused() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr seg, mol dna, topology circular, ext seg { int { from 0, to 9, id local str "L1" } } },
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from 0, to 9, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 7, to 8, strand plus, id local str "N" }, int { from 0, to 1, strand plus, id local str "N" } } } } } } }
+  }
+}
+"#;
+    match titles_of(input) {
+        Err(WriteDbError::Unsupported(m)) => assert!(m.contains(QUERY_CIRCULAR_LEN), "{m}"),
+        other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
+    }
+}
+
+/// A part of a location without a Seq-id (`null`) adds no range and keeps the Seq-id before it,
+/// so the Seq-ids on its two sides still come from and go on to each other (read from NCBI's
+/// source only: no title shows it).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:91-100
+#[test]
+fn a_null_part_keeps_the_seq_id_before_it() {
+    let piece = |id: Option<IdRef>| LocPiece {
+        id,
+        from: 1,
+        to_open: 4,
+        is_whole: false,
+        strand: 1,
+    };
+    let loc = CompactLoc {
+        pieces: vec![piece(Some(0)), piece(None), piece(Some(1))],
+        ..CompactLoc::default()
+    };
+    let map = handle_range_map(&loc);
+    assert_eq!(map.len(), 2);
+    assert!(map[0].1.more_after && !map[0].1.more_before);
+    assert!(map[1].1.more_before && !map[1].1.more_after);
 }

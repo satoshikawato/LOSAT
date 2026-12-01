@@ -79,6 +79,16 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No NCBI counterpart: no new site that goes around a concept's one owner (NCBI environment
+      # variables, OS names as text, direct output, 32-bit database lengths, fixed waits in the Web
+      # tests). LOSAT/tests/owner_sites.tsv freezes the sites per family, file and key: a count
+      # above its row fails, a row rises above its frozen count only with the pull request named in
+      # its case (and not at all once its family is shrink-only), and a count below its row is
+      # printed with a warning (lower the row when you can).
+      - name: Owner-site ratchet
+        run: python3 LOSAT/tests/check_owner_sites.py --root .
+      - name: Owner-site ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check

@@ -2597,6 +2597,9 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
                     .unwrap_or_else(PoisonError::into_inner)
                     .take()
                     .expect("each run taken once");
+                // Locals of the task (copies; the loop's closure would otherwise reload them from the
+                // task's captures at each append: the raw write to `hits` may alias those).
+                let (out, mask) = (out, mask);
                 for &(query_offset, appends) in per_offset.iter().rev() {
                     debug_assert!((query_offset as u32) < 1 << (u32::BITS - X_BUCKET_SHIFT));
                     let high = (query_offset as u32) << X_BUCKET_SHIFT;

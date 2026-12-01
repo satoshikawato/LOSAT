@@ -9195,7 +9195,7 @@ fn run_in_pool(
         // reports: every record of the run, so that a later batch's query, which NCBI's kept
         // scope searches as the sequence, is found).
         let batch_scope = |xml_end: usize| {
-            crate::blastinput::query_batch::QueryScope::of_shown_records(match &queries {
+            crate::blastinput::query_batch::index_of_shown_records(match &queries {
                 x_query_stream::Queries::Records { input, .. } if xml => {
                     &input[..xml_end.min(input.len())]
                 }

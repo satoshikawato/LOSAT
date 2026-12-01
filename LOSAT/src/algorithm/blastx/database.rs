@@ -885,7 +885,7 @@ impl ReportedSubjects {
             Option<crate::report::pairwise::PairwiseReading>,
         ),
         holder_tables: shared::HolderTables,
-        prefetch_scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Self> {
         let BatchTitles {
             listed,

@@ -1052,6 +1052,7 @@ fn search_delta_batch(
     carried_ascii: &mut Option<Vec<(&'static str, KarlinBlk)>>,
     calls: &mut usize,
     outputs: &mut ReportOutputs<'_>,
+    family: &std::sync::Mutex<crate::seqid::family::FamilyState>,
 ) -> Result<DeltaBatch> {
     let RoundsRun {
         args,
@@ -1459,6 +1460,17 @@ fn search_delta_batch(
         last_searched,
         outputs,
     )?;
+    // Item 6g: the batch's queries and its one prefetch in the run's record of GenBank, EMBL and
+    // DDBJ families, which every round call of the batch then continues.
+    super::fill_delta_batch_family(
+        family,
+        &searched_queries[batch_queries.clone()],
+        subject_source.database(),
+        &prefetched
+            .iter()
+            .map(|(_, searched, done)| (searched, done))
+            .collect::<Vec<_>>(),
+    );
     // The remaining reports in the order of `formatted`.
     let mut rounds = prefetched.into_iter().peekable();
     let mut outcomes = Vec::with_capacity(cdd_queries_out.len());
@@ -1511,7 +1523,7 @@ fn search_delta_batch(
                 call.query,
                 searched_queries,
                 scope_records,
-                None,
+                Some(family),
             ),
         );
         if let Err(error) = reported {
@@ -1681,6 +1693,7 @@ fn run_queries(
                     &mut carried_ascii,
                     &mut calls,
                     outputs,
+                    &family,
                 )?;
                 (done.round_ones, done.first_searched, done.last_searched)
             }

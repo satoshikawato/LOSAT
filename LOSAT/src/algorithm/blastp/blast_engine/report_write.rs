@@ -187,23 +187,31 @@ pub(super) fn family_plan(
             let seq_aligns = seq_aligns(span.clone());
             crate::seqid::family::BatchFill {
                 queries: span.clone(),
-                hits: hit_lists[span.clone()]
-                    .iter()
-                    .flatten()
-                    .flat_map(|list| {
-                        &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
-                    })
-                    .filter_map(|hsp_list| {
-                        let first = hsp_list.hsps.first()?;
-                        listed_parsed.get(first.s_idx as usize)?.as_deref()
-                    })
-                    .collect(),
+                hits: listed_hits(&hit_lists[span.clone()], listed_parsed),
                 prefetch: seq_aligns != 0
                     && !crate::algorithm::common::database::prefetch_off(format, seq_aligns),
             }
         })
         .collect();
     state.plan_loads(&query_ids, &fills, |before| database.loads_after(before))
+}
+
+/// The subjects with parsed Seq-ids (`listed_parsed` by the hits' `s_idx`) of the hits of
+/// `hit_lists`, in the order of the rows that print them: what a batch's prefetch and rows load
+/// ([`crate::seqid::family::BatchFill::hits`], item 6g).
+pub(super) fn listed_hits<'p>(
+    hit_lists: &[Option<BlastpHitList>],
+    listed_parsed: &'p [Option<Arc<ParsedSubject>>],
+) -> Vec<&'p ParsedSubject> {
+    hit_lists
+        .iter()
+        .flatten()
+        .flat_map(|list| &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())])
+        .filter_map(|hsp_list| {
+            let first = hsp_list.hsps.first()?;
+            listed_parsed.get(first.s_idx as usize)?.as_deref()
+        })
+        .collect()
 }
 
 /// Outfmt 8, 9 and 12: the Seq-annot of each query with alignments

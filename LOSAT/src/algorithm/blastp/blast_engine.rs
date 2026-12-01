@@ -11965,6 +11965,80 @@ fn prefetch_call<'a>(
     Ok((searched, prefetched))
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-380
+/// Item 6g: the one fill of a deltablast batch in the run's record of GenBank, EMBL and DDBJ
+/// families `family`, before the batch's first report: NCBI reads every query of the batch into
+/// its scope (`GetNextSeqBatch`), prefetches the results of all of them at once
+/// (`BlastFormatter_PreFetchSequenceData`) and only then formats each, so the rows of a query
+/// read the handles of the batch's later queries and of their hits. `calls`: the batch's round
+/// calls after their prefetch, in query order; each [`report_call`] then continues this record
+/// (`BlastpReports::family`), where its own query and hits are there already. Nothing is filled
+/// where no format prints the Seq-id of a handle (`TabularSpec::prints_handle_ids`).
+fn fill_delta_batch_family<'p>(
+    family: &std::sync::Mutex<crate::seqid::family::FamilyState>,
+    batch_queries: &'p [FastaRecord],
+    database: Option<&database::BlastpDatabase>,
+    calls: &[(&'p SearchedCall<'_>, &'p CallPrefetch<'_>)],
+) {
+    let Some(&(first, first_prefetched)) = calls.first() else {
+        return;
+    };
+    if !first.requested_formats.iter().any(
+        |format| matches!(format, BlastpReport::CustomTabular(spec) if spec.prints_handle_ids()),
+    ) {
+        return;
+    }
+    let query_ids = |q_idx: usize| {
+        batch_queries
+            .get(q_idx)
+            .and_then(FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let mut state = family
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.continue_scope();
+    let Some(database) = database else {
+        let records: Vec<&crate::report::db_subject::ParsedSubject> = first_prefetched
+            .records_parsed
+            .iter()
+            .flatten()
+            .map(|subject| &**subject)
+            .collect();
+        let _ = state.plan_records(&query_ids, &records, &[0..batch_queries.len()]);
+        return;
+    };
+    let mut hits = Vec::new();
+    let mut seq_aligns = 0;
+    for &(searched, prefetched) in calls {
+        // The reported subjects with parsed Seq-ids by rank, as `report_call` reads them.
+        let listed_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>] =
+            match (&searched.titles, &searched.listed_subjects) {
+                (Some(titles), Some(_)) => titles.parsed(),
+                _ => &prefetched.records_parsed,
+            };
+        hits.extend(report_write::listed_hits(
+            &searched.hit_lists,
+            listed_parsed,
+        ));
+        seq_aligns += match prefetched.psiblast_hits_found.as_ref() {
+            Some(found) => found.iter().sum(),
+            None => blastp_seq_aligns(&searched.hit_lists, !searched.args.ungapped),
+        };
+    }
+    let format = report_prep::prefetch_format(
+        first.args.archive_after_prefetch(),
+        &first.requested_formats,
+    );
+    let fill = crate::seqid::family::BatchFill {
+        queries: 0..batch_queries.len(),
+        hits,
+        prefetch: seq_aligns != 0
+            && !crate::algorithm::common::database::prefetch_off(format, seq_aligns),
+    };
+    let _ = state.plan_loads(&query_ids, &[fill], |before| database.loads_after(before));
+}
+
 /// A call's reports (`run_call`), from what its search and its prefetch made (`SearchedCall`,
 /// `CallPrefetch`): each requested format, then the PSSM files of psiblast's one round.
 #[allow(clippy::too_many_arguments)]

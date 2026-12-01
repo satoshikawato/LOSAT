@@ -628,6 +628,19 @@ fn one_hsp_named(
     kind: Xml2Kind,
     taxonomy: &crate::report::blast_xml::HitTaxonomy,
 ) -> String {
+    let hit = (hits_title, taxid, taxonomy);
+    one_hsp_at(hit, target, kind, 20, 5)
+}
+
+/// `one_hsp_named`'s document (its hit: title, taxid, taxonomy) with the subject's length `len`
+/// and its HSP from `hit_from` to `hit_from + 5`.
+fn one_hsp_at(
+    (hits_title, taxid, taxonomy): (&'static [u8], i32, &crate::report::blast_xml::HitTaxonomy),
+    target: Xml2Target,
+    kind: Xml2Kind,
+    len: crate::core::subject_pos::SubjectPos,
+    hit_from: crate::core::subject_pos::SubjectPos,
+) -> String {
     let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
     let run = run(
         Some(&matrix),
@@ -668,7 +681,7 @@ fn one_hsp_named(
                     id: b"gnl|BL_ORD_ID|3",
                     title: hits_title,
                     accession: b"3",
-                    len: 20,
+                    len,
                     taxid,
                     taxonomy,
                     descriptions: &[],
@@ -683,8 +696,8 @@ fn one_hsp_named(
                         evalue: 1.515236,
                         query_from: 3,
                         query_to: 8,
-                        hit_from: 5,
-                        hit_to: 10,
+                        hit_from,
+                        hit_to: hit_from + 5,
                         query_frame: 0,
                         hit_frame: 0,
                         qrow: b"WCNYFW",
@@ -701,6 +714,46 @@ fn one_hsp_named(
         .unwrap();
     writer.finish(&mut out).unwrap();
     String::from_utf8(out).unwrap()
+}
+
+// A hit's `len`, `hit-from` and `hit-to` of outfmt 13-16 are their values past 2^31 (NCBI's
+// `Int4` members; line RG-D2 item ls widens a subject's positions and length for subjects of 2^31
+// letters or more, Owner 2026-11-30 Q-LS-OUT=A): the document of a subject of 2^31, 2^32 - 1,
+// 2^32 and 2^33 + 5 letters is the one of a short subject with those numbers' digits replaced
+// (outfmt 16 and 15; 14 and 13 write the same `write_report` with the same encoders, each report
+// into its own file).
+#[test]
+fn a_hit_past_int4_is_written_with_its_values() {
+    let unnamed = crate::report::blast_xml::records::UNNAMED;
+    let hit = (&b"t"[..], 0, unnamed);
+    for (kind, len, from, to) in [
+        (
+            Xml2Kind::Single16,
+            "<len>7654321<",
+            ">1234560<",
+            ">1234565<",
+        ),
+        (
+            Xml2Kind::Single15,
+            "\"len\": 7654321,",
+            ": 1234560,",
+            ": 1234565,",
+        ),
+    ] {
+        let short = one_hsp_at(hit, Xml2Target::Database, kind, 7_654_321, 1_234_560);
+        for text in [len, from, to] {
+            assert_eq!(short.matches(text).count(), 1, "{kind:?} {text}");
+        }
+        for value in [1 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+            let hit_from = value - 6;
+            let expected = short
+                .replace(len, &len.replace("7654321", &value.to_string()))
+                .replace(from, &from.replace("1234560", &hit_from.to_string()))
+                .replace(to, &to.replace("1234565", &(hit_from + 5).to_string()));
+            let long = one_hsp_at(hit, Xml2Target::Database, kind, value, hit_from);
+            assert_eq!(long, expected, "{kind:?} {value}");
+        }
+    }
 }
 
 // PD-LOSAT-NCBI-DEFECTS approved exception 17, Int8 -2^63 written as digits (review C of line RG

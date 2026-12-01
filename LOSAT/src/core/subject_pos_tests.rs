@@ -49,11 +49,16 @@ fn merged_bound_keeps_i32_values() {
 }
 
 // The sizes of the types that hold a `SubjectPos` or another 64-bit position of a long subject,
-// the first check of their memory (DESIGN_LS 4.5): each against dev d43d28c439 (2026-12-01).
-// HspRecord 96 -> 104, SubjectRecord 48 -> 56, SamSequence 72 -> 80, XmlHsp 104 -> 112 (their
+// the first check of their memory (DESIGN_LS 4.5): each against dev 31bf4cd43e (2026-12-01).
+// HspRecord 96 -> 104, SubjectRecord 48 -> 56, SamSequence 72 -> 80, XmlHsp 112 -> 120 (their
 // position fields from `i32`); XmlHit 96 and Segments 72 unchanged (XmlHit's length fills a
 // padding; Segments' starts grow from 4 to 8 bytes each in its `Vec`); SequenceBlock 136 -> 152
 // (`checked_length`, once per block, not per sequence); XChecked 24 -> 32 (once per search).
+// The query-anchored reports (outfmt 1-4): Segment 20 -> 32 (its subject `Option<u32>` ->
+// `Option<u64>`, one per HSP segment), Mask 12 -> 24 (`(u32, u32, i8)` -> `(u64, u64, i8)`, one
+// per mask of a section); `aln_mix::MixMatch` 48 -> 56 (query_anchored/tests.rs); per-line and
+// per-insertion entries of a row (`scrn_lefts` / `scrn_rights` 4 -> 8, `HspRow` screens 8 -> 16,
+// inserts 12 -> 16 bytes); `MixSegment` 32 and `HspRow` 40 unchanged.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn widened_types_have_the_measured_sizes() {
@@ -68,9 +73,11 @@ fn widened_types_have_the_measured_sizes() {
     );
     assert_eq!(
         size_of::<crate::report::blast_xml::records::XmlHsp<'_>>(),
-        112
+        120
     );
     assert_eq!(size_of::<crate::report::serial::seqalign::Segments>(), 72);
+    assert_eq!(size_of::<crate::report::query_anchored::Segment>(), 32);
+    assert_eq!(size_of::<crate::report::query_anchored::Mask>(), 24);
     assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 152);
     assert_eq!(
         size_of::<crate::algorithm::common::database::XChecked>(),

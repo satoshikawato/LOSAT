@@ -189,3 +189,88 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     assert!(!scope.conflicted(Some(&q3)));
     assert!(!scope.conflicted(None));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:216-247
+/// An archive's HSP whose subject row starts past 2^31 or 2^32 (`build_xml_hsp`, outfmt 5 and
+/// 13-16): `Hsp_hit-from` / `Hsp_hit-to` are its true 1-based positions, the minus subject's
+/// swapped (line RG-D2 item ls, Owner 2026-11-30 Q-LS-OUT=A), and the subject's letters are those
+/// of its positions; the query's row, ending past 2^31, keeps NCBI's `TSeqPos` in an `int`
+/// (`Hsp_query-to` wraps negative).
+#[test]
+fn hit_positions_past_int4_are_their_values() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTTGCAACGT";
+    const SUBJECT: &[u8] = b"ACGTAGCAACGT";
+    let q0: u64 = (1 << 31) - 6;
+    let codes = GeneticCodes::new(1, 0);
+    let scores = HspScores {
+        score: 20,
+        bit_score: 24.5,
+        evalue: 1e-3,
+        alignment_identities: 11,
+    };
+    for s0 in [1u64 << 31, (1 << 32) - 12, (1 << 32) + 5, (1 << 33) + 5] {
+        for first_minus in [false, true] {
+            let ds = PairDenseg {
+                starts: vec![q0 as SubjectPos, s0 as SubjectPos],
+                lens: vec![12],
+                strands: if first_minus {
+                    [Strand::Minus, Strand::Plus]
+                } else {
+                    [Strand::Plus, Strand::Plus]
+                },
+                widths: [1, 1],
+                translated: false,
+                first_minus,
+            };
+            let denseg = Denseg::pair(
+                [SeqKey::Query, SeqKey::Subject(0)],
+                &ds.starts,
+                &ds.lens,
+                ds.strands,
+                ds.widths,
+                ds.first_minus,
+            );
+            let mut bufs = MapBuffers::default();
+            let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+            let letters = RowLetters {
+                query: RowSequence {
+                    letters: RowSource::Held(QUERY, q0),
+                    size: q0 + 12,
+                    minus: false,
+                    protein: false,
+                },
+                subject: RowSequence {
+                    letters: RowSource::Held(SUBJECT, s0),
+                    size: s0 + 12,
+                    minus: first_minus,
+                    protein: false,
+                },
+                codes: &codes,
+            };
+            let mut ops = Vec::new();
+            let hsp = build_xml_hsp(&ds, &aln, scores, true, &letters, &codes, Some(&mut ops))
+                .expect("an HSP");
+            let (first, last) = ((s0 + 1) as SubjectPos, (s0 + 12) as SubjectPos);
+            let expected = if first_minus {
+                (last, first, -1)
+            } else {
+                (first, last, 1)
+            };
+            assert_eq!((hsp.hit_from, hsp.hit_to, hsp.hit_frame), expected, "{s0}");
+            // The query's 1-based stop 2^31 + 6 is NCBI's `int` of it.
+            assert_eq!(
+                (hsp.query_from, hsp.query_to, hsp.query_first),
+                (2_147_483_643, -2_147_483_642, 2_147_483_642),
+                "{s0}"
+            );
+            assert_eq!((hsp.query_frame, ops.len()), (1, 1), "{s0}");
+            assert_eq!(hsp.qrow, QUERY, "{s0}");
+            if !first_minus {
+                assert_eq!(hsp.srow, SUBJECT, "{s0}");
+            }
+        }
+    }
+}

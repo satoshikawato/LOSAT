@@ -43,10 +43,11 @@ pub(crate) enum SeqKey {
 }
 
 /// One segment of an HSP's Dense-seg (two rows: the query, then the subject): the query's and
-/// the subject's first position (0-based, in the records; `None` for a gap) and its length.
+/// the subject's first position (0-based, in the records; `None` for a gap) and its length. The
+/// query's is NCBI's `TSeqPos`; the subject's holds positions past 2^32 (line RG-D2 item ls).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Segment {
-    pub(crate) query: Option<u64>,
+    pub(crate) query: Option<u32>,
     pub(crate) subject: Option<u64>,
     pub(crate) len: u32,
 }
@@ -184,18 +185,22 @@ impl Hsps {
         subject: u32,
         starts: &[SubjectPos],
         lens: &[i32],
-        query_offset: u64,
+        query_offset: u32,
         subject_offset: u64,
         strands: HspStrands,
     ) {
-        let position = |start: SubjectPos, offset: u64| (start >= 0).then(|| start as u64 + offset);
+        // A query start is NCBI's `TSeqPos`: its low 32 bits (as `seqalign_read::row_pos`), moved
+        // in `TSeqPos` arithmetic.
+        let query_pos =
+            |start: SubjectPos| (start >= 0).then(|| (start as u32).wrapping_add(query_offset));
+        let subject_pos = |start: SubjectPos| (start >= 0).then(|| start as u64 + subject_offset);
         self.segments.extend(
             starts
                 .chunks_exact(2)
                 .zip(lens)
                 .map(|(pair, &len)| Segment {
-                    query: position(pair[0], query_offset),
-                    subject: position(pair[1], subject_offset),
+                    query: query_pos(pair[0]),
+                    subject: subject_pos(pair[1]),
                     len: len as u32,
                 }),
         );

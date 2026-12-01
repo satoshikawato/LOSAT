@@ -2232,6 +2232,10 @@ impl Volume {
                         .collect()
                 })?;
             let end = region_end.map_or(length, |end| end.min(length));
+            // The length that places the entries (`ambiguity_entry`) is NCBI's here, below 2^31
+            // (each offset is then NCBI's `Int4`), the stored one (`stored_length`) in
+            // `SequenceBlock::ambiguity_runs`: equal for a well-formed sequence; one owner once
+            // D4's limit lifts.
             (runs, reach) = x_decode_ambiguity_runs(&words, rebuild, end, length as u64)
                 .map_err(|message| x_sequence_format_error(file.path(), named, message))?;
         }

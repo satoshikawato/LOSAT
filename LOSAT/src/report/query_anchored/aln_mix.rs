@@ -255,9 +255,10 @@ impl MixSeq {
     }
 }
 
-/// `CAlnMixMatch`: one segment of an input Dense-seg (`CAlnMixMatches::Add`).
+/// `CAlnMixMatch`: one segment of an input Dense-seg (`CAlnMixMatches::Add`). (Visible to the
+/// module's tests, which measure its size.)
 #[derive(Clone, Copy)]
-struct MixMatch {
+pub(super) struct MixMatch {
     seq1: SeqIx,
     start1: u64,
     /// `m_AlnSeq2`, null for a segment of one row.
@@ -528,7 +529,7 @@ impl Mix {
                     self.seqs[ds_seq[1]].strand_score += signed(minus2);
                     self.matches.push(MixMatch {
                         seq1: ds_seq[0],
-                        start1,
+                        start1: u64::from(start1),
                         seq2: Some(ds_seq[1]),
                         start2,
                         len,
@@ -539,7 +540,7 @@ impl Mix {
                 }
                 (Some(start1), None) => self.matches.push(MixMatch {
                     seq1: ds_seq[0],
-                    start1,
+                    start1: u64::from(start1),
                     seq2: None,
                     start2: 0,
                     len,

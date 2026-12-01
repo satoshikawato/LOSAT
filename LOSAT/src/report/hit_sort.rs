@@ -72,7 +72,7 @@ pub(crate) struct HspScores {
     pub(crate) query_sort_start: i64,
     pub(crate) subject_from: u64,
     /// The HSP's Seq-align is a Std-seg that NCBI cannot convert to a Dense-seg
-    /// (`PairwiseEdge::Unconverted`): `GetAlignmentLength` of it throws, which the sorts that
+    /// (`PairwiseEdge::unconverted`): `GetAlignmentLength` of it throws, which the sorts that
     /// read it record (`SortedHits::unconverted_read`); `length` is then not read by anything,
     /// unless `untranslated`.
     pub(crate) unconverted: bool,
@@ -103,7 +103,7 @@ impl HspScores {
     /// <= to after `GetSeqRange`'s swap of a minus strand, or the `TSeqPos` range of a BLASTN
     /// `-db` HSP whose Seq-align query start is below 0).
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
-        if let super::pairwise::PairwiseEdge::Unconverted { untranslated } = hit.edge {
+        if let Some(untranslated) = hit.edge.as_unconverted() {
             return Self {
                 unconverted: true,
                 untranslated,

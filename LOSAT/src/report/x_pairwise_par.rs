@@ -717,7 +717,7 @@ pub(crate) trait QuerySections: Sync {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
     /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) that the
     /// alignment display throws at the first of the query's HSPs marked
-    /// `PairwiseEdge::Unconverted` (`unconverted_at`), where `blast_formatter` read a Std-seg
+    /// `PairwiseEdge::unconverted` (`unconverted_at`), where `blast_formatter` read a Std-seg
     /// Seq-align that NCBI cannot convert and that the description table does not read;
     /// `None` by default (every HSP converts).
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -877,7 +877,7 @@ pub(super) fn end_here(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
 /// Where the alignment display throws the conversion of the query's HSPs that NCBI cannot
 /// convert (`QuerySections::unconverted`) at aligned subject `s_idx` of `group`: the position of
-/// its first HSP marked `PairwiseEdge::Unconverted` (the HSPs before it convert and are shown
+/// its first HSP marked `PairwiseEdge::unconverted` (the HSPs before it convert and are shown
 /// whole) and the exception. The writers return it there (`unconverted_end`), where NCBI makes
 /// that HSP's Dense-seg, after the load of its subject (the first alignment's, by `GetDbType`)
 /// and before its alignment.
@@ -889,7 +889,7 @@ fn unconverted_at<'s, S: QuerySections>(
     let exception = sections.unconverted()?;
     let at = group.subject_hits[&s_idx]
         .iter()
-        .position(|hit| matches!(hit.edge, super::pairwise::PairwiseEdge::Unconverted { .. }))?;
+        .position(|hit| hit.edge.as_unconverted().is_some())?;
     Some((at, exception))
 }
 

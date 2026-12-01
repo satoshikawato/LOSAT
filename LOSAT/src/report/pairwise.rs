@@ -68,7 +68,7 @@ pub struct PairwiseConfig {
     pub section: Option<SectionHeading>,
     /// The exception of NCBI's conversion to a Dense-seg (`CreateDensegFromStdseg`) of the query's
     /// HSPs that LOSAT's `blast_formatter` read from an archive and could not convert
-    /// (`PairwiseEdge::Unconverted`): the alignment display throws it at the first of them that it
+    /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
     pub(crate) unconverted: Option<crate::ncbi_exception::NcbiException>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
@@ -458,9 +458,34 @@ pub(crate) enum PairwiseEdge {
     /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
     /// report reads: the hit carries its query and subject only. The alignment display throws at
     /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
-    /// `untranslated`: only TBLASTX's translation of its Dense-seg throws
-    /// (`hit_sort::HspScores::untranslated`).
-    Unconverted { untranslated: bool },
+    Unconverted,
+    /// `blast_formatter`: an `Unconverted` HSP whose Std-seg converts to a Dense-seg where only
+    /// TBLASTX's translation of that Dense-seg throws (`hit_sort::HspScores::untranslated`).
+    /// A unit variant, not a field of `Unconverted`: a second variant with data would end the
+    /// enum's one-byte layout and grow `PairwiseHit` by 8 bytes.
+    UnconvertedUntranslated,
+}
+
+impl PairwiseEdge {
+    /// The edge of a `blast_formatter` HSP that the report never converts: `untranslated` when
+    /// only TBLASTX's translation of its Dense-seg throws.
+    pub(crate) fn unconverted(untranslated: bool) -> Self {
+        if untranslated {
+            Self::UnconvertedUntranslated
+        } else {
+            Self::Unconverted
+        }
+    }
+
+    /// `Some(untranslated)` for an HSP that the report never converts (`unconverted`), `None`
+    /// for every other HSP.
+    pub(crate) fn as_unconverted(self) -> Option<bool> {
+        match self {
+            Self::Unconverted => Some(false),
+            Self::UnconvertedUntranslated => Some(true),
+            _ => None,
+        }
+    }
 }
 
 impl PairwiseHit {

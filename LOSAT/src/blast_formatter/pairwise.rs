@@ -173,11 +173,11 @@ struct PlannedQuery<'a> {
     /// The first Std-seg Seq-align, past the description table and among the alignments shown,
     /// that NCBI cannot convert to a Dense-seg (`CreateDensegFromStdseg`), by its index in
     /// `aligns`, and its exception: the alignment display throws it there, and the Seq-aligns
-    /// from it on are never converted (`PairwiseEdge::Unconverted`).
+    /// from it on are never converted (`PairwiseEdge::unconverted`).
     end: Option<(usize, crate::ncbi_exception::NcbiException)>,
     /// The first subject (`s_idx`) whose Seq-aligns no part of the report reads (past both
     /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those that
-    /// does not convert is never converted (`PairwiseEdge::Unconverted`), where it is read
+    /// does not convert is never converted (`PairwiseEdge::unconverted`), where it is read
     /// otherwise.
     unread_from: usize,
     /// Under `-sorthits` or `-sorthsps`: the Seq-aligns (by index in `aligns`, in that order) that
@@ -3064,7 +3064,7 @@ fn sorted_conversions(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
-/// The hit of a Seq-align that the report never converts (`PairwiseEdge::Unconverted`): its
+/// The hit of a Seq-align that the report never converts (`PairwiseEdge::unconverted`): its
 /// query and subject, and under a sort the values that the sort reads (`values`,
 /// `PlannedQuery::sorted_placeholders`); no part of the report reads anything else of it.
 fn unconverted_hit(
@@ -3102,9 +3102,7 @@ fn unconverted_hit(
     let mut placeholder = PairwiseHit::from(hit);
     placeholder.subject_length = Some(context.subject_length);
     placeholder.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
-    placeholder.edge = PairwiseEdge::Unconverted {
-        untranslated: values.untranslated,
-    };
+    placeholder.edge = PairwiseEdge::unconverted(values.untranslated);
     placeholder.seqalign_num_ident = values.num_ident;
     placeholder
 }

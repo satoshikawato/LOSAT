@@ -4924,6 +4924,12 @@ fn prefetched_answer_per_batch() {
     );
     // A batch whose prefetch did not read A has no answer for it.
     assert_eq!(loads.prefetched(Some(4), a), None);
+    // The subjects that their batches' prefetches loaded as themselves have no answer (review
+    // M1-r7 of RG-D pf-batch: the record keeps no `Loaded` answer).
+    for (batch, key) in [(1, c), (2, 2), (4, b2)] {
+        assert_eq!(loads.prefetched(Some(batch), key), None, "{batch} {key}");
+        assert!(loads.prefetched_batches(key).is_empty(), "{batch} {key}");
+    }
 }
 
 #[test]
@@ -4931,7 +4937,8 @@ fn each_batch_keeps_one_prefetch_answer() {
     // RG-D pf-batch D1, the rule of `HitLoads::note_prefetched`: an answer of the same batch
     // replaces its earlier one, one of another batch is added by its batch's number, and without
     // numbered batches (`ReportRead::from`) the last answer is kept. A subject in one batch's
-    // prefetch set is held without a vector (review of RG-D pf-batch, M1).
+    // prefetch set is held without a vector (review of RG-D pf-batch, M1), and a `Loaded` answer
+    // is kept as no answer (M1-r7).
     let answers = |record: &PrefetchRecord, key: usize| -> Vec<(Option<usize>, HitLoad)> {
         record
             .of_key(key)
@@ -4941,6 +4948,8 @@ fn each_batch_keeps_one_prefetch_answer() {
     };
     let mut record = PrefetchRecord::default();
     record.note(Some(3), 7, HitLoad::Loaded);
+    assert!(record.one.is_empty() && record.several.is_empty());
+    assert_eq!(record.get(Some(3), 7), None);
     record.note(Some(3), 7, HitLoad::Throws);
     record.note(Some(4), 8, HitLoad::Unread);
     assert_eq!(answers(&record, 7), [(Some(3), HitLoad::Throws)]);
@@ -4952,32 +4961,75 @@ fn each_batch_keeps_one_prefetch_answer() {
     // batches in their order; the rule holds in any order): the answers by batch number, each
     // read by its batch; the other subject keeps its one answer.
     record.note(Some(9), 7, HitLoad::Unread);
-    record.note(Some(5), 7, HitLoad::Loaded);
-    record.note(Some(9), 7, HitLoad::Loaded);
+    record.note(Some(5), 7, HitLoad::Throws);
+    record.note(Some(9), 7, HitLoad::Throws);
     record.note(Some(3), 7, HitLoad::Unread);
     assert_eq!(
         answers(&record, 7),
         [
             (Some(3), HitLoad::Unread),
-            (Some(5), HitLoad::Loaded),
-            (Some(9), HitLoad::Loaded),
+            (Some(5), HitLoad::Throws),
+            (Some(9), HitLoad::Throws),
         ]
     );
-    assert_eq!(record.get(Some(5), 7), Some(HitLoad::Loaded));
+    assert_eq!(record.get(Some(5), 7), Some(HitLoad::Throws));
     assert_eq!(record.get(Some(3), 7), Some(HitLoad::Unread));
     assert_eq!(record.get(Some(4), 7), None);
     assert!(!record.one.contains_key(&7));
     assert_eq!(answers(&record, 8), [(Some(4), HitLoad::Unread)]);
+    // A `Loaded` answer takes its batch's answer out; one of a batch without an answer changes
+    // nothing.
+    record.note(Some(5), 7, HitLoad::Loaded);
+    record.note(Some(6), 7, HitLoad::Loaded);
+    assert_eq!(
+        answers(&record, 7),
+        [(Some(3), HitLoad::Unread), (Some(9), HitLoad::Throws)]
+    );
+    assert_eq!(record.get(Some(5), 7), None);
     // A key that the rename drops reads as no answer; the others keep their answers.
-    let record = record.renamed(|key| (key == 7).then_some(2));
-    assert_eq!(answers(&record, 2).len(), 3);
+    let mut record = record.renamed(|key| (key == 7).then_some(2));
+    assert_eq!(answers(&record, 2).len(), 2);
+    assert!(record.several.contains_key(&2));
     assert_eq!(record.get(Some(4), 8), None);
+    assert!(record.one.is_empty());
+    // A subject left with one answer has it without a vector again, and with none takes no slot.
+    record.note(Some(9), 2, HitLoad::Loaded);
+    assert_eq!(answers(&record, 2), [(Some(3), HitLoad::Unread)]);
+    assert!(record.one.contains_key(&2) && record.several.is_empty());
+    record.note(Some(3), 2, HitLoad::Loaded);
+    assert!(record.one.is_empty() && record.several.is_empty());
     let mut unnumbered = PrefetchRecord::default();
     unnumbered.note(None, 0, HitLoad::Loaded);
     unnumbered.note(None, 0, HitLoad::Throws);
     assert_eq!(answers(&unnumbered, 0), [(None, HitLoad::Throws)]);
     assert_eq!(unnumbered.get(None, 0), Some(HitLoad::Throws));
     assert_eq!(unnumbered.get(Some(0), 0), None);
+    unnumbered.note(None, 0, HitLoad::Loaded);
+    assert_eq!(unnumbered.get(None, 0), None);
+    assert!(unnumbered.one.is_empty() && unnumbered.several.is_empty());
+}
+
+#[test]
+fn a_report_notes_its_batchs_answers_from_the_walk() {
+    // Review M1-r7 of RG-D pf-batch: the record keeps no `Loaded` answer, so a report of the
+    // walk takes its batch's answers, `Loaded` too, from that batch's prefetch: another sequence
+    // writes its holder, and a later load of the subject itself clears it.
+    let mut loads = HitLoads::default();
+    let keys = ReportKeys::Entries(vec![Some(0)]);
+    let loaded = std::collections::HashSet::new();
+    let shown = ShownInstead::new(Some(DbSequence::of_unrestricted(1)), ShownBy::Holder, 0);
+    let batch = |load: HitLoad| std::collections::HashMap::from([(0, load)]);
+    loads.note_batch_answers((&batch(HitLoad::Shown(shown)), &keys), &loaded);
+    assert_eq!(
+        loads.written.get(&0),
+        Some(&Some((DbSequence::of_unrestricted(1), 0)))
+    );
+    loads.note_batch_answers((&batch(HitLoad::Loaded), &keys), &loaded);
+    assert_eq!(loads.written.get(&0), Some(&None));
+    // A subject that the batch's prefetch did not read keeps what it had.
+    loads.note_batch_answers((&std::collections::HashMap::new(), &keys), &loaded);
+    assert_eq!(loads.written.get(&0), Some(&None));
+    assert!(loads.prefetched_batches(0).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360

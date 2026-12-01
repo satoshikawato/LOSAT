@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::TblastnDatabase;
+use super::database::{prefetch_queries, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -14,9 +14,7 @@ use super::stage_d_stats::LocalSubjectParameters;
 use super::stage_e_report::{render, ShownSubjects};
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::blastn::blast_engine::QueryReading;
-use crate::algorithm::common::database::{
-    prefetch_off, prefetch_warning, PrefetchQueries, PreliminaryReadError,
-};
+use crate::algorithm::common::database::{prefetch_off, prefetch_warning, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
@@ -3000,11 +2998,7 @@ fn search(
                                         cuts: xml_cuts,
                                     },
                                     hitlists,
-                                    &PrefetchQueries::new(
-                                        span.start,
-                                        reported.prefetch.report_read(span.start, 0).batch,
-                                        &scope,
-                                    )
+                                    &prefetch_queries(Some(reported), span.start, &scope)
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3128,14 +3122,8 @@ fn search(
                     cuts: xml_cuts,
                 },
                 &subjects,
-                &crate::algorithm::common::database::PrefetchQueries::new(
-                    span.start,
-                    reported
-                        .as_ref()
-                        .and_then(|reported| reported.prefetch.report_read(span.start, 0).batch),
-                    &scope,
-                )
-                .after_xml_reports(xml_before.as_ref()),
+                &prefetch_queries(reported.as_ref(), span.start, &scope)
+                    .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => failed = Some((span, failure.error)),

@@ -951,6 +951,19 @@ impl ReportedSubjects {
     }
 }
 
+/// The query batch whose first query is `start`, whose scope of queries at its prefetch `scope`
+/// makes (`shared::PrefetchQueries::new`), numbered as the walk of the loads of the reports
+/// `reported` numbers it (`shared::BatchPrefetch::report_read`, the one producer of the number,
+/// RG-D pf-batch D3; no number without reported subjects).
+pub(super) fn prefetch_queries<'a>(
+    reported: Option<&ReportedSubjects>,
+    start: usize,
+    scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+) -> shared::PrefetchQueries<'a> {
+    let batch = reported.and_then(|reported| reported.prefetch.report_read(start, 0).batch);
+    shared::PrefetchQueries::new(start, batch, scope)
+}
+
 /// The ranks of the reported sequences of the final hit lists `hitlists` (their subject index is
 /// the rank, `reported_subjects`): those with HSPs.
 fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize> + '_ {

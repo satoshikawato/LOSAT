@@ -7671,16 +7671,19 @@ impl HitLoads {
                 if !ended.get() {
                     // A found subject is neither loaded nor noted (`CallReads::found`): an
                     // earlier batch's answer for it is not this batch's, and a later batch's
-                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). Left out in place:
-                    // no second list of the keys (one test per key where none is found).
+                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`). Left out in place
+                    // only when the call has a found subject (one emptiness test per report on
+                    // an ordinary run).
                     let mut read = keys.keys();
-                    read.retain(|&key| {
-                        let found = call.found(report, key);
-                        if found {
-                            found_keys.insert(key);
-                        }
-                        !found
-                    });
+                    if !call.found.is_empty() {
+                        read.retain(|&key| {
+                            let found = call.found(report, key);
+                            if found {
+                                found_keys.insert(key);
+                            }
+                            !found
+                        });
+                    }
                     loads.note_batch_answers(&read, &loaded);
                     loaded.extend(read);
                 }
@@ -8964,22 +8967,30 @@ fn batch_prefetch_set(
         (first..reports.len()).take_while(|&at| at == first || same_batch(reports, first, at));
     let mut shown = std::collections::HashSet::new();
     let mut further = Vec::new();
-    let mut found = std::collections::HashSet::new();
-    for report in batch {
-        for key in reports[report].1.keys() {
-            if call.found(report, key) {
-                found.insert(key);
-            } else {
-                shown.insert(key);
-            }
+    if call.found.is_empty() {
+        for report in batch {
+            shown.extend(reports[report].1.keys());
+            further.extend_from_slice(call.prefetched(report));
         }
-        further.extend_from_slice(call.prefetched(report));
+        further.retain(|key| !shown.contains(key));
+    } else {
+        let mut found = std::collections::HashSet::new();
+        for report in batch {
+            for key in reports[report].1.keys() {
+                if call.found(report, key) {
+                    found.insert(key);
+                } else {
+                    shown.insert(key);
+                }
+            }
+            further.extend_from_slice(call.prefetched(report));
+        }
+        // Nothing to leave out where no subject of the batch is found.
+        if !found.is_empty() {
+            shown.retain(|key| !found.contains(key));
+        }
+        further.retain(|key| !shown.contains(key) && !found.contains(key));
     }
-    // Nothing to leave out where no subject of the batch is found (an ordinary run).
-    if !found.is_empty() {
-        shown.retain(|key| !found.contains(key));
-    }
-    further.retain(|key| !shown.contains(key) && !found.contains(key));
     further.sort_unstable();
     further.dedup();
     (shown, further)

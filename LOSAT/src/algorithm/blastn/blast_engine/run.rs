@@ -8672,11 +8672,11 @@ fn run_in_pool(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
     // (cited at `common::database::stop_lookup_unsure`) Outfmt 5 keeps the queries of the batches
     // before in NCBI's scope: where the loop does not hold the input records (not
-    // `x_query_stream::Queries::Records`), the scope of the batches read (`QueryScope`, the keys
-    // by which it finds them), kept where a prefetch of the run can stop
+    // `x_query_stream::Queries::Records`), the scope of the batches read (`QueryIndex`, numbered
+    // in the order read, `QueryIndex::extend`), kept where a prefetch of the run can stop
     // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
-    let mut xml_scope: Option<crate::blastinput::query_batch::QueryScope> = None;
+    let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
     // A batch is read from the input records (`input_start..input_end`); its searched
     // queries are `start..end` (all of them without `-query_loc`). A batch size counts the
     // whole records, and a record whose range starts past its end is skipped
@@ -8756,11 +8756,11 @@ fn run_in_pool(
         }
         if let (true, SubjectSource::Database(database)) = (keeps_xml_scope, source) {
             if database.prefetch_can_stop() {
-                xml_scope.get_or_insert_with(Default::default).extend(
-                    &crate::blastinput::query_batch::QueryScope::of_shown_records(
-                        batch_records.input(),
-                    ),
-                );
+                let kept = xml_scope.get_or_insert_with(Default::default);
+                kept.extend(&crate::blastinput::query_batch::index_of_shown_records(
+                    batch_records.input(),
+                ));
+                kept.settle();
             }
         }
         let mut batch_title_warnings = Posts::of_lines(
@@ -9294,14 +9294,12 @@ fn run_in_pool(
         // `xml_scope`, where the records are read batch by batch).
         let batch_scope = |xml_end: usize| match (&queries, &xml_scope) {
             (x_query_stream::Queries::Records { input, .. }, _) if xml => {
-                crate::blastinput::query_batch::QueryScope::of_shown_records(
+                crate::blastinput::query_batch::index_of_shown_records(
                     &input[..xml_end.min(input.len())],
                 )
             }
             (_, Some(kept)) => kept.clone(),
-            _ => {
-                crate::blastinput::query_batch::QueryScope::of_shown_records(batch_records.input())
-            }
+            _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
         // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids
         // (`reports_parsed`).

@@ -3145,7 +3145,11 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   searched with `aH2` or `llnH2` first, whose lookup gives the holder first (review hr2br's `qSX.faa`, `nS.fna`, `tS.faa`).
   `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
   pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
-  TBLASTX's second query batch a holder that only the first reported.
+  TBLASTX's second query batch a holder that only the first reported. `phQ1` (from `phQ1.fa`, `makeblastdb -dbtype prot
+  -parse_seqids`, NCBI 2.17.0: `lcl|Query_1`, `multidb/pq_1.faa`'s qp1 with every seventh letter from the first changed to
+  `A`, or `G` for an `A`, but the one in its N-G-L-S-T, and `lcl|other1`, qp1's letters) with `multidb/pq_1.faa` read without
+  `-parse_deflines` and `tests/fixtures/phi/nglst.pat` (rows `db.hr2.ps.phi.x7.*`, line DBID phirc, review 1 S1) gives
+  PHI-BLAST a subject with the query's generated id, whose table of `nident` alone NCBI writes without the query's letters.
 - `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
   no taxonomy database; `pcnc/README.md` says how they were built.
@@ -3212,3 +3216,22 @@ query's (layout `a` puts the mask where only the subject row can show it).
 - `../blast_formatter/in/kb12d_blastn_G_ap_flt.asn`, `kb12d_blastp_G_ap_lc.asn`: NCBI `blastn` / `blastp -db
   ../db_search/kb12d/db_<program> -query ../db_search/kb12d/q_<program>_G_ap_<M>.fa -evalue 1e-5 -outfmt 11` run in
   `../blast_formatter` (the archive keeps that database path).
+
+## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
+
+Rows `db.bptg.*` (`tests/db_search_manifest/blastp.bptg.tsv`). Committed under `tests/db_search/bptg/`: `gen.py`; the FASTA
+files `pa.faa` (A `gi|7001|ref|XA_000001.1|` and E `gi|7005|…`), `pb.faa` (B `gi|7002|…XB` whose second line holds A's
+ids) and `pc.faa` (C `gi|7003|…XC` whose second line holds A's ids, and D `gi|7004|…` of taxid 150); `pc.taxmap` (C and A
+99990, D 150); the queries `q1A.faa`, `q1B.faa`, `q1C.faa`; and the database files of `pa`, `pb` and `pc` (`.pdb .phr
+.pin .pjs .pnd .pni .pog .pos .pot .psq .ptf .pto`). `gen.py bptg L1` (the all-candidates survey's generator, 2026-11-29)
+wrote the `.faa` and `.taxmap` files and the queries; it writes three more kinds of file that are not kept
+(`pc_noD.faa`, `q1?.fna`, `q1?_mts.faa`). Each query file holds two queries: `q1_<X>best` hits B, A, C and D, the
+named one best (weaker E hits too), and `q2_A`, a copy of A's letters, hits A (E-value 1.8e-158) and, weakly (E-values
+0.66 to 4.1), E, B, C and D. The databases were made with `makeblastdb -dbtype prot -parse_seqids` of NCBI BLAST+ 2.17.0
+(version 5) with taxid 9606 (`pa`, `pb`) and `-taxid_map pc.taxmap` (`pc`: C 99990, D 150). With
+`BLASTDB=tests/seqdb/taxdb/offset_last_past_end` taxid 99990's lookup writes `Error: Offset error at end of taxdb file.`
+and D's 150 (= 99990 & 255) takes the same slot of `pc`'s taxonomy cache. With `BATCH_SIZE=1` and a table that reads
+nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder that its places give for A's
+`gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
+`db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
+one batch.

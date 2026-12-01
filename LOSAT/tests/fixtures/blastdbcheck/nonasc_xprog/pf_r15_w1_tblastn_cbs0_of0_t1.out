@@ -1,0 +1,166 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 70,000 total letters
+
+
+
+Query= qp
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              99.4    1e-29
+
+
+>s1 probe
+Length=70000
+
+ Score = 99.4 bits (246),  Expect = 1e-29
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  1     MKWLYHFCEDQNRPGIWTSVAKVMYHWFCEDLQNRPKWHY  40
+             MKWLYHFCEDQNRPGIWTSVAKVMYHWFCEDLQNRPKWHY
+Sbjct  935   MKWLYHFCEDQNRPGIWTSVAKVMYHWFCEDLQNRPKWHY  1054
+
+
+ Score = 19.6 bits (39),  Expect = 0.24
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = -3
+
+Query  3      WLYHFCE  9
+              WL+H CE
+Sbjct  65435  WLWHLCE  65415
+
+
+ Score = 18.9 bits (37),  Expect = 0.47
+ Identities = 6/12 (50%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = -3
+
+Query  3      WLYHFCEDQNRP  14
+              WLYH    + RP
+Sbjct  66473  WLYHSSRVKGRP  66438
+
+
+ Score = 16.9 bits (32),  Expect = 2.4
+ Identities = 4/14 (29%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = +2
+
+Query  16     IWTSVAKVMYHWFC  29
+              +W  V  ++   FC
+Sbjct  46469  VWNFVVTILVRLFC  46510
+
+
+ Score = 16.5 bits (31),  Expect = 3.4
+ Identities = 6/11 (55%), Positives = 6/11 (55%), Gaps = 0/11 (0%)
+ Frame = -2
+
+Query  25     YHWFCEDLQNR  35
+              Y W   DLQ R
+Sbjct  64836  YTWVRADLQGR  64804
+
+
+ Score = 16.5 bits (31),  Expect = 3.4
+ Identities = 5/8 (63%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  31     DLQNRPKW  38
+              + QNRP W
+Sbjct  60213  EAQNRP*W  60236
+
+
+ Score = 16.5 bits (31),  Expect = 3.4
+ Identities = 7/25 (28%), Positives = 12/25 (48%), Gaps = 1/25 (4%)
+ Frame = +3
+
+Query  15     GIWTSVAKVMYHWFCEDLQNRP-KW  38
+              G+W+ +     H     + NRP +W
+Sbjct  61770  GVWSGIDASNLHKRLLQM*NRPYRW  61844
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 2/9 (22%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +3
+
+Query  22     KVMYHWFCE  30
+              +  + W+C+
+Sbjct  19836  RAQFRWYCQ  19862
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -2
+
+Query  27     WFCEDLQNRP  36
+              W C D  +RP
+Sbjct  41409  WRCVDDSHRP  41380
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 10/37 (27%), Positives = 14/37 (38%), Gaps = 12/37 (32%)
+ Frame = -2
+
+Query  8      CEDQNRPGIWT------------SVAKVMYHWFCEDL  32
+              C      G+WT            SVAK +   +CE +
+Sbjct  12780  CISPRAIGLWTRSGTSEHRHFHHSVAKDLLRRWCESV  12670
+
+
+ Score = 15.8 bits (29),  Expect = 6.6
+ Identities = 4/9 (44%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = -1
+
+Query  9      EDQNRPGIW  17
+              +  +RPG W
+Sbjct  13174  DSSSRPGNW  13148
+
+
+ Score = 15.4 bits (28),  Expect = 9.5
+ Identities = 7/10 (70%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +3
+
+Query  11     QNRPGIWTSV  20
+              QNRP   TSV
+Sbjct  18207  QNRPMSATSV  18236
+
+
+ Score = 15.4 bits (28),  Expect = 9.5
+ Identities = 5/7 (71%), Positives = 5/7 (71%), Gaps = 0/7 (0%)
+ Frame = -2
+
+Query  14     PGIWTSV  20
+              PG WT V
+Sbjct  43116  PGGWTRV  43096
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.140    0.577    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 582950
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  3:32 PM
+  Number of letters in database: 70,000
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

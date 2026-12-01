@@ -252,9 +252,9 @@ pub(super) fn print_object(
 
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
-    // Seq-align whose Seq-ids do not read (`ids_stop`) or the end of the first run of the
-    // description table that reads discontinuous segments (`disc_run_end`): the report ends in
-    // that query's, after the queries before it.
+    // Seq-align whose Seq-ids do not read (`ids_stop`) or the first read of the description
+    // table's values of a run that stops (`table_end`): the report ends in that query's, after
+    // the queries before it.
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
     let mut stopped: Option<(usize, anyhow::Error)> = None;
     'queries: for (q, set) in sets.iter().enumerate() {
@@ -275,13 +275,13 @@ pub(super) fn print_object(
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
-        // The first run that holds discontinuous segments and that the description table may
-        // read, and whether one that it does not read holds some (only NCBI's alignment display
-        // reads those).
-        let mut disc_run: Option<usize> = None;
+        // Whether the query has discontinuous segments, and whether a run that the description
+        // table does not read holds some (only NCBI's alignment display reads those).
+        let mut has_disc = false;
         let mut display_disc = false;
-        // The runs that the description table has read without a stop, where it reads a run that
-        // holds discontinuous segments (`disc_run_end`).
+        // The runs that the description table has read without a stop (`table_end`), where it
+        // runs and the sort does not read every Seq-align first.
+        let table_steps = table_runs && !sort.sorts();
         let mut table_read = 0usize;
         for align in all {
             if align.variant() == "std" {
@@ -325,45 +325,49 @@ pub(super) fn print_object(
                 }
             };
             previous = Some((id, source));
-            // The table processes a run after the Seq-ids of the first Seq-align of the next; a
-            // sort reads every Seq-align's first.
-            if let Some(run) = disc_run.filter(|&run| run != s_idx && !sort.sorts()) {
-                match disc_run_end(&aligns, &mut table_read, run)? {
-                    Some(end) => {
-                        stopped = Some((q, end));
-                        break 'queries;
-                    }
-                    None => (disc_run, display_disc) = (None, true),
-                }
-            }
-            if align.variant() == "disc" && disc_run.is_none() {
-                if !sort.sorts() && (!table_runs || s_idx >= formatting.counts.num_descriptions) {
-                    return Err(disc_display_refusal());
-                }
-                disc_run = Some(s_idx);
-            }
-            aligns.push((align, s_idx as u32));
-        }
-        if let Some(run) = disc_run {
-            let end = if !sort.sorts() {
-                disc_run_end(&aligns, &mut table_read, run)?
-            } else if table_runs {
-                Some(disc_sorted_end(
+            // The table processes a run after the Seq-ids of the first Seq-align of the next
+            // are read (`x_InitDeflineTable`), whatever the run holds; a sort reads every
+            // Seq-align's first.
+            if table_steps {
+                if let Some(end) = table_end(
                     &aligns,
-                    &runs,
+                    &mut table_read,
+                    s_idx,
                     formatting.counts.num_descriptions,
-                    sort,
-                )?)
-            } else {
-                None
-            };
-            match end {
-                Some(end) => {
+                    &mut display_disc,
+                )? {
                     stopped = Some((q, end));
                     break 'queries;
                 }
-                None => display_disc = true,
             }
+            if align.variant() == "disc" {
+                if !sort.sorts() && (!table_runs || s_idx >= formatting.counts.num_descriptions) {
+                    return Err(disc_display_refusal());
+                }
+                has_disc = true;
+            }
+            aligns.push((align, s_idx as u32));
+        }
+        if table_steps {
+            if let Some(end) = table_end(
+                &aligns,
+                &mut table_read,
+                runs.len(),
+                formatting.counts.num_descriptions,
+                &mut display_disc,
+            )? {
+                stopped = Some((q, end));
+                break 'queries;
+            }
+        } else if has_disc {
+            if table_runs {
+                stopped = Some((
+                    q,
+                    disc_sorted_end(&aligns, &runs, formatting.counts.num_descriptions, sort)?,
+                ));
+                break 'queries;
+            }
+            display_disc = true;
         }
         if display_disc {
             return Err(disc_display_refusal());
@@ -1290,31 +1294,39 @@ fn table_reads(run: &[(ReadAlign<'_>, u32)]) -> std::result::Result<bool, ReadSt
     Ok(true)
 }
 
-/// The end of the report where the description table processes the run `run` of a query's
-/// Seq-aligns `aligns` (in the order of their runs), which holds discontinuous segments: the table
-/// processes the runs before it, then it, each as `table_reads` reads it, from the run
-/// `table_read` on (the runs before that read without a stop, as `table_read` is left for the
-/// next call). NCBI's exception of the first read that stops (`archive::stop_error`; that of
-/// `GetDenseg` on the discontinuous segments, `ReadAlign::dense_seg`) is the end; a stop that
-/// NCBI has no result for, or a form that LOSAT does not read as NCBI, is refused. `None`: the
-/// table reads none of the run's segments (an `hspNum` that is not 0).
-fn disc_run_end(
+/// The end of the report where the description table processes the runs of a query's Seq-aligns
+/// `aligns` (in the order of their runs) before the run `until`, from the run `table_read` on
+/// and not past the first `num_descriptions` runs, each as `table_reads` reads it (the runs
+/// before `table_read` read without a stop): NCBI's table processes a run when it has read the
+/// Seq-ids of the first Seq-align of the next, or the query's Seq-aligns end, of any run. NCBI's
+/// exception of the first read that stops (`archive::stop_error`; also that of `GetDenseg` on
+/// discontinuous segments, `ReadAlign::dense_seg`) is the end; a stop that NCBI has no result
+/// for, or a form that LOSAT does not read as NCBI, is refused. A run that holds discontinuous
+/// segments and whose values the table takes from its scores alone (an `hspNum` that is not 0)
+/// sets `display_disc`: only the alignments' display reads them.
+fn table_end(
     aligns: &[(ReadAlign<'_>, u32)],
     table_read: &mut usize,
-    run: usize,
+    until: usize,
+    num_descriptions: usize,
+    display_disc: &mut bool,
 ) -> Result<Option<anyhow::Error>> {
-    while *table_read <= run {
+    while *table_read < until.min(num_descriptions) {
         let at = *table_read;
         let from = aligns.partition_point(|&(_, s_idx)| (s_idx as usize) < at);
         let to = aligns.partition_point(|&(_, s_idx)| (s_idx as usize) <= at);
-        match table_reads(&aligns[from..to]) {
+        let run = &aligns[from..to];
+        match table_reads(run) {
             Err(ReadStop::Stop(
                 stop @ (Stop::Exception(_)
                 | Stop::InvalidSelection { .. }
                 | Stop::Unassigned { .. }),
             )) => return Ok(Some(super::archive::stop_error(stop))),
             Err(other) => return Err(read_stop(other)),
-            Ok(_) => *table_read += 1,
+            Ok(read) => {
+                *display_disc |= !read && run.iter().any(|(align, _)| align.variant() == "disc");
+                *table_read += 1;
+            }
         }
     }
     Ok(None)

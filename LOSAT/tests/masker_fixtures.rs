@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 44] = [
+const REFUSED_ROWS: [RefusedRow; 46] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -974,6 +974,24 @@ const REFUSED_ROWS: [RefusedRow; 44] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_pw_disc_gi_in_run_sorthsps1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    // The same where the table reads the run when the Seq-ids of the next run's first Seq-align are
+    // read, before a Seq-align whose Seq-ids do not read (with and without a Disc-seg).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_disc_gi_then_bad",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc'",
+        losat_err: "a gi: score whose name NCBI BLAST+ cannot convert to a GI",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_gi_then_bad",
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "Cannot convert string 'abc'",

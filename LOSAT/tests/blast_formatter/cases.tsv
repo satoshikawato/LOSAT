@@ -1075,3 +1075,7 @@ refused_pw_disc_gi_before	-archive in/disc_gi_before.asn
 refused_pw_disc_gi_before_sorthits1	-archive in/disc_gi_before.asn -sorthits 1
 refused_pw_disc_gi_in_run	-archive in/disc_gi_in_run.asn
 refused_pw_disc_gi_in_run_sorthsps1	-archive in/disc_gi_in_run.asn -sorthsps 1
+# Rows from refused_pw_disc_gi_then_bad on (line WQA item D43, review r3's M1, ad-WQA-36, 2026-12-01): NCBI BLAST+ 2.17.0 on ws, as the rows above, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/rr3/mk5.py and r3/mk4.py from in/db.asn's first query, each ending in a Seq-align whose Seq-ids do not read (one Seq-id): in/disc_gi_then_bad.asn, its first Seq-align with a score gi:abc, then the second in a Disc-seg, then that Seq-align; in/disc_real_then_bad.asn, the same with the first Seq-align's score as a real (NCBI's table reads it as an integer: invalid archive); in/gi_then_bad.asn, its first Seq-align with a score gi:abc, the second, then that Seq-align, with no Disc-seg. NCBI's table reads a run's values when it has read the Seq-ids of the next run's first Seq-align, before the Seq-align whose Seq-ids do not read. The refused_* rows: NCBI's error on gi:abc names its source file (CStringException), which LOSAT refuses by name.
+refused_pw_disc_gi_then_bad	-archive in/disc_gi_then_bad.asn
+pw0_disc_real_then_bad	-archive in/disc_real_then_bad.asn
+refused_pw_gi_then_bad	-archive in/gi_then_bad.asn

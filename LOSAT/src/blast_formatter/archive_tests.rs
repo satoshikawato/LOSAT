@@ -698,3 +698,29 @@ fn the_description_table_reads_the_runs_before_a_discontinuous_seq_align_in_the_
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4240
+// The description table reads a run's values when it has read the Seq-ids of the next run's first
+// Seq-align, so before a Seq-align whose Seq-ids do not read, in a query with a Disc-seg or without
+// (fixture rows of tests/blast_formatter; each archive ends in a Seq-align with one Seq-id): a
+// `gi:` score that NCBI cannot convert in the first run is refused by name
+// (in/disc_gi_then_bad.asn, in/gi_then_bad.asn), a real `score` throws NCBI's invalid archive
+// (in/disc_real_then_bad.asn). A sort reads every Seq-align's Seq-ids first, so NCBI's error is
+// the missing Seq-id's.
+#[test]
+fn the_description_table_reads_a_run_before_a_seq_align_whose_seq_ids_do_not_read() {
+    let gi = "a gi: score whose name NCBI BLAST+ cannot convert to a GI";
+    for name in ["disc_gi_then_bad", "gi_then_bad"] {
+        let archive = fixture_archive(name);
+        let (status, out, err) = run_on(archive.as_bytes(), &[]);
+        assert_eq!((status, out.as_slice()), (1, &b""[..]), "{name}: {err}");
+        assert!(err.contains(gi), "{name}: {err}");
+        let (status, _, err) = run_on(archive.as_bytes(), &["-sorthits", "1"]);
+        assert_eq!(status, 255, "{name} sorted: {err}");
+        assert!(err.contains("GetSeq_id"), "{name} sorted: {err}");
+    }
+    let archive = fixture_archive("disc_real_then_bad");
+    let (status, _, err) = run_on(archive.as_bytes(), &[]);
+    assert_eq!((status, err), (1, invalid_archive_text()));
+}

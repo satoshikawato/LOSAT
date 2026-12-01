@@ -1133,12 +1133,14 @@ fn cut_check(
         taxdb,
         scope_finds(reading.seen, &cut, ordinal).every,
     );
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
         loads.load_seen(ordinal as usize, facts.2)
     });
-    let refusal = check_parsed(database, written, shown, &reads, facts).err();
+    let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+    let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
 
@@ -1458,8 +1460,14 @@ pub(super) fn reported_subjects(
     // (the one model, `report_loads`).
     let (prefetch, reads, loads) =
         report_loads(database, titles, hitlists, reading, batches, has_nullb)?;
+    // The reports as line RG item X7 sorts them, and whether one reads the aligned strings, which
+    // read the subjects' bases through NCBI's data loader (`shared::LoadedParts`).
+    let found_formats =
+        super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
+    let writers = super::stage_e_report::found_writers(&found_formats);
+    let strings = writers.reads_aligned_rows();
     if let SubjectLetters::Stream(stream) = stores {
-        check_loads_read(stream, hitlists, &prefetch, letters)?;
+        check_loads_read(stream, hitlists, &prefetch, strings)?;
     }
     ordinals.sort_unstable();
     ordinals.dedup();
@@ -1474,17 +1482,19 @@ pub(super) fn reported_subjects(
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let mut taxdb_found: Option<bool> = None;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`), with
-    // the reports as line RG item X7 sorts them.
-    let found_formats =
-        super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
-    let writers = super::stage_e_report::found_writers(&found_formats);
+    // the reports as line RG item X7 sorts them (`writers`, above).
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Tblastn, Some(&writers)),
         PROGRAM,
+        lookups,
     );
     let mut recounted = Vec::new();
+    // The parts of the subjects, by rank, that the reports read of their holders.
+    let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1534,7 +1544,8 @@ pub(super) fn reported_subjects(
                     }
                 }
                 let facts = (ordinal, taxdb, finds.every);
-                check_parsed(database, written, shown, &reads, facts)?;
+                let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+                check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
@@ -1553,7 +1564,7 @@ pub(super) fn reported_subjects(
         });
         // The length of a sequence the reports read is its store's; of another, read from the
         // index and its last byte (`XDbStream::read_length`, NCBI's `GetSeqLength`).
-        let stored = || {
+        let stored = |read_ordinal: u32| {
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
             };
@@ -1564,21 +1575,53 @@ pub(super) fn reported_subjects(
                 )
             })
         };
+        // The subject's own reads are those of `check_loads_read`; the reports read the subject's
+        // parts of a holder (another sequence; `shared::LoadedParts`), whose reads are gathered by
+        // rank at the first holder.
+        let holder_parts = if read_ordinal == ordinal {
+            None
+        } else {
+            let ranked = match ranked_parts.take() {
+                Some(ranked) => ranked,
+                None => {
+                    let mut ranked = vec![shared::LoadedParts::default(); ordinals.len()];
+                    for (prefetches, list) in x_loaded_lists(hitlists, &prefetch, strings) {
+                        let rank = usize::try_from(list.oid)?;
+                        let length = match stores {
+                            SubjectLetters::Stream(stream) => {
+                                stream.read_length(ordinals[rank] as usize)?
+                            }
+                            _ => stored(ordinals[rank])?.len(),
+                        };
+                        ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
+                    }
+                    ranked
+                }
+            };
+            let parts = ranked[rank];
+            ranked_parts = Some(ranked);
+            shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
+                shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
+            })?;
+            Some(parts)
+        };
         lengths.push(if letters {
             let store = match stores {
                 SubjectLetters::Stream(stream) => {
                     let store = stream.read(read_ordinal as usize)?;
-                    // The subject's own reads are those of `check_loads_read`; the letters of a
-                    // holder (another sequence) are its fetch whole.
-                    if read_ordinal != ordinal {
-                        stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
+                    // Data that no read can read (`AmbiguityFault::meets`) are the error of the
+                    // fetch of the holder's letters.
+                    let to = holder_parts.map_or(0, |parts| parts.to(store.len()));
+                    if to > 0 {
+                        let end = crate::seqdb::loader_end(store.len(), to);
+                        stream.fetched_to(read_ordinal as usize, end, stream.traceback_fetch())?;
                     }
                     // The letters of NCBI's data loader (`XDbStream::loader_of`).
                     stream
                         .loader_of(read_ordinal as usize, &store)
                         .unwrap_or(store)
                 }
-                _ => stored()?.clone(),
+                _ => stored(read_ordinal)?.clone(),
             };
             let length = store.len();
             kept.push(store);
@@ -1586,7 +1629,7 @@ pub(super) fn reported_subjects(
         } else {
             match stores {
                 SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
-                _ => stored()?.len(),
+                _ => stored(read_ordinal)?.len(),
             }
         });
     }
@@ -1628,40 +1671,76 @@ pub(super) fn reported_subjects(
 /// The reports' reads of the subjects of `hitlists` (by ordinal id) whose ambiguity data cannot be
 /// read, which NCBI's traceback read on slices before the data's reach (`AmbiguityFault::reach`;
 /// the others met the error there): a query whose batch prefetches
-/// (`BatchPrefetch::prefetches`), and every query where the reports show letters (`letters`),
-/// reads each subject's aligned bases (`stage_e_report::subject_endpoints`) through NCBI's data
-/// loader, whose slices up to the one that holds the last aligned base (`seqdb::loader_end`) read
-/// the data up to their end: a read that meets the error (`XDbStream::fetched_to`) gives the
-/// traceback's fetch's.
+/// (`BatchPrefetch::prefetches`), and every query where a report reads the aligned strings
+/// (`strings`), reads each subject's parts (`x_list_parts`) through NCBI's data loader, whose
+/// slices up to the one that holds the last base read (`seqdb::loader_end`) read the data up to
+/// their end: a read that meets the error (`XDbStream::fetched_to`) gives the traceback's fetch's.
 fn check_loads_read(
     stream: &XDbStream<'_>,
     hitlists: &[KappaResultHitList],
     prefetch: &shared::BatchPrefetch,
-    letters: bool,
+    strings: bool,
 ) -> Result<()> {
-    let read = hitlists
-        .iter()
-        .enumerate()
-        .filter(|&(query, _)| letters || prefetch.prefetches(query))
-        .flat_map(|(_, hitlist)| hitlist.lists());
-    for list in read {
+    for (prefetches, list) in x_loaded_lists(hitlists, prefetch, strings) {
         let ordinal = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
         if !stream.ambiguity_unread(ordinal) {
             continue;
         }
         let length = stream.read_length(ordinal)?;
-        let subject_len = crate::core::subject_pos::SubjectPos::try_from(length)?;
-        let last = list.hsps.hsps.iter().map(|linked| {
-            let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
-            start.max(end)
-        });
-        let Some(last) = last.max() else {
+        let to = x_list_parts(list, length, prefetches, strings)?.to(length);
+        if to == 0 {
             continue;
-        };
-        let end = crate::seqdb::loader_end(length, usize::try_from(last)?);
+        }
+        let end = crate::seqdb::loader_end(length, to);
         stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
     }
     Ok(())
+}
+
+/// The lists of `hitlists` whose subjects' bases the reports read through NCBI's data loader, with
+/// whether their query's batch prefetches them (`BatchPrefetch::prefetches`): the lists of the
+/// queries whose batch prefetches and, where a report reads the aligned strings (`strings`), of
+/// every query (`check_loads_read`, and `shared::check_holder_read` of their holders in
+/// `reported_subjects`).
+fn x_loaded_lists<'h>(
+    hitlists: &'h [KappaResultHitList],
+    prefetch: &'h shared::BatchPrefetch,
+    strings: bool,
+) -> impl Iterator<Item = (bool, &'h KappaResultList)> + 'h {
+    hitlists
+        .iter()
+        .enumerate()
+        .filter(move |&(query, _)| strings || prefetch.prefetches(query))
+        .flat_map(move |(query, hitlist)| {
+            let prefetches = prefetch.prefetches(query);
+            hitlist.lists().iter().map(move |list| (prefetches, list))
+        })
+}
+
+/// The parts of the subject of `length` bases that the reports read of `list`
+/// (`shared::LoadedParts`): each HSP's aligned bases (`stage_e_report::subject_endpoints`) where
+/// its batch `prefetches` them (the Seq-align's query row is the protein's, so the prefetch never
+/// flips them), and, where a report reads the aligned strings (`strings`), those with, on a
+/// minus frame (a subject row on the minus strand), their mirrored bases.
+fn x_list_parts(
+    list: &KappaResultList,
+    length: usize,
+    prefetches: bool,
+    strings: bool,
+) -> Result<shared::LoadedParts> {
+    let subject_len = crate::core::subject_pos::SubjectPos::try_from(length)?;
+    let mut parts = shared::LoadedParts::default();
+    for linked in &list.hsps.hsps {
+        let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
+        let from = usize::try_from(start.min(end) - 1)?;
+        let end = usize::try_from(start.max(end))?;
+        parts.add(
+            (from, end),
+            prefetches.then_some(false),
+            strings.then_some(linked.hsp.frame < 0),
+        );
+    }
+    Ok(parts)
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads
@@ -1799,13 +1878,13 @@ fn scope_finds(
 /// show `shown` (`shared::check_reported_parsed`), of the record that the writers write for it
 /// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
 /// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
-/// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`) and whether the scopes of the queries
-/// that report it find a query for it (`seen`, `scope_finds`). The one check of
-/// `reported_subjects` and `title_stop`.
+/// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`), whether the scopes of the queries
+/// that report it find a query for it (`seen`, `scope_finds`) and the run's lookups that the
+/// batches' loads meet (`lookups`). The one check of `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
     written: crate::report::shown_bioseq::Written<'_>,
-    shown: shared::ParsedShown,
+    (shown, lookups): (shared::ParsedShown, shared::PrefetchLookups<'_>),
     reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
 ) -> Result<()> {
@@ -1816,7 +1895,7 @@ fn check_parsed(
         written.load,
         false,
         taxdb,
-        written.ordinal,
+        (written.ordinal, lookups),
         written.seen_by_scope(seen),
         PROGRAM,
     )

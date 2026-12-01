@@ -232,3 +232,83 @@ pf_q3_q8k_tblastn_cbs2_dm1_of11_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	
 pf_q3_q8k_tblastn_cbs2_dm1_of11_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	11
 pf_q3_q8k_tblastn_cbs2_dm1_of8_t1	pf_q3_q8k	1	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	1	-outfmt	8
 pf_q3_q8k_tblastn_cbs2_dm1_of8_t4	pf_q3_q8k	4	tblastn	-query	q.faa	-seg	no	-db	dm1	-num_threads	4	-outfmt	8
+pf_r15_ov70k_bf_dm0_of0_t1	pf_r15_ov70k	1	blast_formatter	-archive	dm0.blastn.asn	-outfmt	0
+pf_r15_ov70k_bf_dm0_of6s_t1	pf_r15_ov70k	1	blast_formatter	-archive	dm0.blastn.asn	-outfmt	6 std sseq qseq
+pf_r15_ov70k_bf_dm1_of0_t1	pf_r15_ov70k	1	blast_formatter	-archive	dm1.blastn.asn	-outfmt	0
+pf_r15_ov70k_bf_dm1_of6s_t1	pf_r15_ov70k	1	blast_formatter	-archive	dm1.blastn.asn	-outfmt	6 std sseq qseq
+pf_r15_w1_blastn_ungapped_of6_t1	pf_r15_w1	1	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	1	-outfmt	6
+pf_r15_w1_blastn_ungapped_of6_t4	pf_r15_w1	4	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	4	-outfmt	6
+pf_r15_w1_blastn_ungapped_of6s_t1	pf_r15_w1	1	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r15_w1_blastn_ungapped_of6s_t4	pf_r15_w1	4	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r15_w1_tblastn_cbs0_of0_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	1	-outfmt	0
+pf_r15_w1_tblastn_cbs0_of0_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	4	-outfmt	0
+pf_r15_w1_tblastn_cbs0_of6_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	1	-outfmt	6
+pf_r15_w1_tblastn_cbs0_of6_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	4	-outfmt	6
+pf_r15_w1_tblastn_cbs0_of6s_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r15_w1_tblastn_cbs0_of6s_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-comp_based_stats	0	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r15_w1_tblastn_cbs2_of0_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	1	-outfmt	0
+pf_r15_w1_tblastn_cbs2_of0_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	4	-outfmt	0
+pf_r15_w1_tblastn_cbs2_of6_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	1	-outfmt	6
+pf_r15_w1_tblastn_cbs2_of6_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	4	-outfmt	6
+pf_r15_w1_tblastn_cbs2_of6s_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r15_w1_tblastn_cbs2_of6s_t4	pf_r15_w1	4	tblastn	-query	q.faa	-seg	no	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r15_w1_tblastn_ungapped_cbs0_of6_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-ungapped	-comp_based_stats	0	-db	swap	-num_threads	1	-outfmt	6
+pf_r15_w1_tblastn_ungapped_cbs0_of6s_t1	pf_r15_w1	1	tblastn	-query	q.faa	-seg	no	-ungapped	-comp_based_stats	0	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r15_w2_blastn_ungapped_of6_t1	pf_r15_w2	1	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	1	-outfmt	6
+pf_r15_w2_blastn_ungapped_of6_t4	pf_r15_w2	4	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	4	-outfmt	6
+pf_r15_w2_blastn_ungapped_of6s_t1	pf_r15_w2	1	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r15_w2_blastn_ungapped_of6s_t4	pf_r15_w2	4	blastn	-query	qn.fna	-dust	no	-ungapped	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r16_a1_bf_dm0_of6s_t1	pf_r16_a1	1	blast_formatter	-archive	dm0.e10.asn	-outfmt	6 std sseq qseq
+pf_r16_a1_bf_dm1_of6s_t1	pf_r16_a1	1	blast_formatter	-archive	dm1.e10.asn	-outfmt	6 std sseq qseq
+pf_r16_w11_tblastn_dm_of6s_t1	pf_r16_w11	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r16_w11_tblastn_dm_of6s_t4	pf_r16_w11	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r16_w11_tblastn_dm_of8_t1	pf_r16_w11	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	8
+pf_r16_w11_tblastn_dm_of8_t4	pf_r16_w11	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	8
+pf_r16_w9_blastn_dm_of6_t1	pf_r16_w9	1	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r16_w9_blastn_dm_of6_t4	pf_r16_w9	4	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r16_w9_blastn_dm_of6s_t1	pf_r16_w9	1	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r16_w9_blastn_dm_of6s_t4	pf_r16_w9	4	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r16_w9_blastn_dm_of8_t1	pf_r16_w9	1	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	8
+pf_r16_w9_blastn_dm_of8_t4	pf_r16_w9	4	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	8
+pf_r17_refuse_ov70k_bf_tblastn_dm0_of6s_t1	pf_r17_ov70k	1	blast_formatter	-archive	dm0.tblastn.asn	-outfmt	6 std sseq qseq
+pf_r17_refuse_ov70k_bf_tblastn_dm1_of6s_t1	pf_r17_ov70k	1	blast_formatter	-archive	dm1.tblastn.asn	-outfmt	6 std sseq qseq
+pf_r17_refuse_w6_blastn_dm_of6_t1	pf_r17_w6	1	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r17_refuse_w6_blastn_dm_of6_t4	pf_r17_w6	4	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r17_refuse_w6_blastn_dm_of6s_t1	pf_r17_w6	1	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r17_refuse_w6_blastn_dm_of6s_t4	pf_r17_w6	4	blastn	-query	qn.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r17_refuse_w7_tblastn_dm_of6_t1	pf_r17_w7	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r17_refuse_w7_tblastn_dm_of6_t4	pf_r17_w7	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r17_refuse_w7_tblastn_dm_of6s_t1	pf_r17_w7	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r17_refuse_w7_tblastn_dm_of6s_t4	pf_r17_w7	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r18_pssm_tblastn_cbs0_of0_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	0	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbs0_of0_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	0	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbs0_of6_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	6	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbs0_of6_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbs0_of6s_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbs0_of6s_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq	-comp_based_stats	0
+pf_r18_pssm_tblastn_cbsdef_of0_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	0
+pf_r18_pssm_tblastn_cbsdef_of0_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	0
+pf_r18_pssm_tblastn_cbsdef_of6_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	6
+pf_r18_pssm_tblastn_cbsdef_of6_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6
+pf_r18_pssm_tblastn_cbsdef_of6s_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r18_pssm_tblastn_cbsdef_of6s_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
+pf_r18_refuse_w11_tblastn_dm_of6_t1	pf_r18_w11	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r18_refuse_w11_tblastn_dm_of6_t4	pf_r18_w11	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r22_refuse_x9_blastn_dm_pb4465_of6_t1	pf_r22_x9	1	blastn	-query	pb4465.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r22_refuse_x9_blastn_dm_rc_of6_t4	pf_r22_x9	4	blastn	-query	qr.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r22_refuse_x9_blastn_dm_rc_of6s_t1	pf_r22_x9	1	blastn	-query	qr.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_refuse_x9_blastn_dma_p4465_of6_t1	pf_r22_x9	1	blastn	-query	p4465.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6
+pf_r22_refuse_x9_blastn_dma_rc_of6_t1	pf_r22_x9	1	blastn	-query	ar.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6
+pf_r22_refuse_x9_blastn_dma_rc_of6s_t1	pf_r22_x9	1	blastn	-query	ar.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_refuse_x9_tblastn_dm_rc_of6s_t1	pf_r22_x9	1	tblastn	-query	qr.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_refuse_x9_tblastn_dma_rc_of6s_t1	pf_r22_x9	1	tblastn	-query	ar.faa	-seg	no	-db	dm/a	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_refuse_x9_tblastx_dm_minus_e10_of6s_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	minus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_s9_tblastn_dm_e10_of6_t1	pf_r22_s9	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6
+pf_r22_s9_tblastn_dm_e10_of6_t4	pf_r22_s9	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	4	-outfmt	6
+pf_r22_x9_blastn_dm_pb65400_of6_t1	pf_r22_x9	1	blastn	-query	pb65400.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r22_x9_blastn_dma_fw_of6s_t1	pf_r22_x9	1	blastn	-query	af.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_x9_blastn_dma_p4466_of6_t1	pf_r22_x9	1	blastn	-query	p4466.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6
+pf_r22_x9_tblastn_dm_fw_of6s_t1	pf_r22_x9	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_x9_tblastx_dm_plus_e10_of6_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6
+pf_r22_x9_tblastx_dm_plus_e10_of6s_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_x9_tblastx_dm_plus_e10_of6s_t4	pf_r22_x9	4	tblastx	-query	qn.fna	-strand	plus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	4	-outfmt	6 std sseq qseq

@@ -868,17 +868,22 @@ impl BlastnDatabase {
     /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
     /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's
     /// loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports' loads,
-    /// where it is off or fails), whose `m_Ids` (`walk`, dropped here: no report reads it) tells
-    /// which of the batch's sequences registered a handle last (`WalkIds::order`; line DBID
-    /// ord-hold): one note for a batch whose prefetch is on and one whose reports load one by
-    /// one. Nothing where no batch is set (the loop's single call without the stream, the
-    /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
-    /// cut (`shared::XmlCuts::NONE`).
+    /// where it is off or fails), with the walk's loads that NCBI's places answered with another
+    /// sequence than the lookup's (`held`, `HitLoads::held_loads`), which the record takes instead
+    /// of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose `m_Ids`
+    /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
+    /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
+    /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's
+    /// single call without the stream, the epilogs). The stream never writes outfmt 5
+    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        walk: Option<crate::report::db_subject::WalkIds>,
+        (held, walk): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkIds>,
+        ),
         (gapped, format): (bool, shared::PrefetchFormat),
     ) {
         let note = self
@@ -908,7 +913,7 @@ impl BlastnDatabase {
                 .map(|(_, subject)| subject)
             },
             (
-                &[],
+                held,
                 walk.as_ref().map(crate::report::db_subject::WalkIds::order),
             ),
         );
@@ -1551,7 +1556,8 @@ where
 /// 'B' (`mask_hard_letters`; NCBI's fetch with `check_oid_exclusion` applies the masks,
 /// seqsrc_seqdb.cpp:324-353), the masks read with the sequence (`BlastnDatabase::sequence_masks`).
 ///
-/// Where NCBI fetches parts of a sequence (`SeqDb::supports_partial_fetching`) and the slices'
+/// Where NCBI fetches parts of a sequence (`gapped`: a search with a traceback, whose fetch alone
+/// NCBI makes in parts; `SeqDb::supports_partial_fetching`) and the slices'
 /// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
 /// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
 /// fences, and its lists (`lists`: NCBI's batch of the sequence, one list per query, in the
@@ -1566,6 +1572,7 @@ where
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,
+    gapped: bool,
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
     parallel: bool,
@@ -1599,7 +1606,9 @@ where
             .to_vec())
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
-    let partial = db.supports_partial_fetching();
+    // NCBI fetches in parts for the traceback alone: an ungapped search (`-ungapped`, no
+    // traceback) re-evaluates its HSPs on the whole sequence.
+    let partial = gapped && db.supports_partial_fetching();
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
@@ -2570,7 +2579,10 @@ pub(super) fn reported_subjects(
                     .map(move |hsp_list| (query, hsp_list.oid))
             }),
     );
-    check_overruns_read(database, hit_lists, &prefetch, letters)?;
+    // Whether a report reads the aligned strings, which read the subjects' bases through NCBI's
+    // data loader (`shared::LoadedParts`).
+    let strings = writers.reads_aligned_rows();
+    check_overruns_read(database, hit_lists, &prefetch, strings)?;
     // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below).
     let recorded = database
         .written_batch
@@ -2587,9 +2599,15 @@ pub(super) fn reported_subjects(
         recorded.with_calls_before(database.taxdb.unrecorded_calls()),
         |ordinal| titled_parsed(titles, ordinal),
     );
-    // The stream's batch is noted after this walk of its loads, which tells their order; the
-    // walk's `m_Ids` goes with the note.
-    database.note_written(titles, hit_lists, walk, (gapped, format));
+    // The stream's batch is noted after this walk of its loads, which tells their order and the
+    // loads that NCBI's places answered with another sequence; the walk's `m_Ids` goes with the
+    // note.
+    database.note_written(
+        titles,
+        hit_lists,
+        (&loads.held_loads(0..hit_lists.len()), walk),
+        (gapped, format),
+    );
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `SeenFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -2639,13 +2657,19 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
     let holders = shared::ShownHolders::new(
         db,
         (crate::blastinput::app::Program::Blastn, Some(writers)),
         database.program,
+        lookups,
     );
+    // The parts of the subjects, by rank, that the reports read of their holders.
+    let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
             .get(&ordinal)
@@ -2687,7 +2711,10 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;
@@ -2699,6 +2726,19 @@ pub(super) fn reported_subjects(
                 )
             }
         };
+        // The reports read the subject's parts of a holder (`shared::LoadedParts`), whose reads
+        // are gathered by rank at the first holder.
+        if read != ordinal {
+            let parts = holder_parts.get_or_init(|| {
+                let mut parts = vec![shared::LoadedParts::default(); ordinals.len()];
+                for (rank, read) in x_shown_parts(hit_lists, &prefetch, strings) {
+                    parts[rank as usize].merge(read);
+                }
+                parts
+            });
+            shared::check_holder_read(db, read, &parts[rank(ordinal) as usize])
+                .map_err(|error| database_error(error, database.program))?;
+        }
         let store = if letters {
             Some(reported_store(db, read, database.program)?)
         } else {
@@ -2781,15 +2821,15 @@ pub(super) fn reported_subjects(
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The reports' reads of the subjects traced on slices whose ambiguity data NCBI's rebuild of the
 /// whole sequence reads past (`BlastnDatabase::overruns`): a batch that prefetches
-/// (`BatchPrefetch::prefetches`), and the reports that show letters (`letters`), read each
-/// subject's aligned bases through NCBI's data loader, whose slices up to the one that holds the
-/// last aligned base (`seqdb::loader_end`) read the data up to their end; a read past them
-/// (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
+/// (`BatchPrefetch::prefetches`), and the reports that read the aligned strings (`strings`), read
+/// each subject's parts (`x_shown_parts`) through NCBI's data loader, whose slices up to the one
+/// that holds the last base read (`seqdb::loader_end`) read the data up to their end; a read past
+/// them (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
 fn check_overruns_read(
     database: &BlastnDatabase,
     hit_lists: &[Option<BlastnHitList>],
     prefetch: &shared::BatchPrefetch,
-    letters: bool,
+    strings: bool,
 ) -> Result<()> {
     if !database
         .overruns
@@ -2798,19 +2838,11 @@ fn check_overruns_read(
     {
         return Ok(());
     }
-    let read = hit_lists
-        .iter()
-        .enumerate()
-        .filter(|&(query, _)| letters || prefetch.prefetches(query))
-        .filter_map(|(_, hit_list)| hit_list.as_ref())
-        .flat_map(|hit_list| hit_list.hsplist_array.iter());
-    for hsp_list in read {
-        let Some(overrun) = database.overruns.get(hsp_list.oid) else {
+    for (oid, parts) in x_shown_parts(hit_lists, prefetch, strings) {
+        let Some(overrun) = database.overruns.get(oid) else {
             continue;
         };
-        let Some(to) = hsp_list.hsps.iter().map(|hsp| hsp.internal_s_end_0).max() else {
-            continue;
-        };
+        let to = parts.to(overrun.length);
         if overrun
             .reach
             .reads_past(crate::seqdb::loader_end(overrun.length, to))
@@ -2819,6 +2851,46 @@ fn check_overruns_read(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-956
+/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`,
+/// and `shared::check_holder_read` of their holders), as `hit_lists` names them, with the parts
+/// that each of their lists reads (`shared::LoadedParts`): of the queries whose batch prefetches
+/// (`BatchPrefetch::prefetches`), each HSP's subject range, flipped on the query's minus strand
+/// (whose Seq-align has the query row on the minus strand and the subject row on the plus
+/// strand), and, where a report reads the aligned strings (`strings`), of every query, the range
+/// with, on the minus strand, its mirrored bases (the reports reverse a minus-strand Seq-align's
+/// rows, so the subject row is on the minus strand).
+fn x_shown_parts<'h>(
+    hit_lists: &'h [Option<BlastnHitList>],
+    prefetch: &'h shared::BatchPrefetch,
+    strings: bool,
+) -> impl Iterator<Item = (u32, shared::LoadedParts)> + 'h {
+    hit_lists
+        .iter()
+        .enumerate()
+        .filter(move |&(query, _)| strings || prefetch.prefetches(query))
+        .filter_map(|(query, hit_list)| Some((prefetch.prefetches(query), hit_list.as_ref()?)))
+        .flat_map(move |(prefetches, hit_list)| {
+            hit_list
+                .hsplist_array
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(move |hsp_list| {
+                    let mut parts = shared::LoadedParts::default();
+                    for hsp in &hsp_list.hsps {
+                        let minus = hsp.query_frame < 0;
+                        parts.add(
+                            (hsp.internal_s_offset_0, hsp.internal_s_end_0),
+                            prefetches.then_some(minus),
+                            strings.then_some(minus),
+                        );
+                    }
+                    (hsp_list.oid, parts)
+                })
+        })
 }
 
 // No NCBI counterpart: NCBI's formatter reads the Bioseq of its scope (the references above

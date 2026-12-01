@@ -64,7 +64,7 @@ fn whole_decode(length: usize, runs: &[AmbiguityRun]) -> Vec<u8> {
 
 fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Rng, ranges: usize) -> bool {
     let whole = whole_decode(length, &runs);
-    let ambiguity = NucleotideAmbiguity::new(length, 0, runs);
+    let ambiguity = NucleotideAmbiguity::new(length, 0, runs, None);
     for _ in 0..ranges {
         let from = rng.next(length as u64 + 1) as usize;
         let to = from + rng.next((length - from) as u64 + 1) as usize;
@@ -142,7 +142,7 @@ fn the_loader_rebuilds_each_slice_as_its_own_region() {
         if case % 2 == 0 {
             runs.sort_by_key(|run| run.offset);
         }
-        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone());
+        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone(), None);
         assert_eq!(
             ambiguity.descend,
             super::na8_runs_descend(&runs),
@@ -293,7 +293,7 @@ fn many_runs_and_many_ranges_equal_the_whole_decode() {
     // Ranges that start inside a run, end inside one, or lie between two.
     for run in runs.iter().step_by(97) {
         let mut one = [b'A'; 2];
-        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone());
+        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone(), None);
         ambiguity.overlay(run.offset as usize, run.offset as usize + 1, &mut one[..1]);
         assert_ne!(one[0], b'A');
     }
@@ -321,7 +321,7 @@ fn a_range_outside_every_run_stays_unchanged() {
         length: 4,
         ncbi4na: 15,
     }];
-    let ambiguity = NucleotideAmbiguity::new(40, 0, runs);
+    let ambiguity = NucleotideAmbiguity::new(40, 0, runs, None);
     for (from, to) in [(0, 10), (14, 40), (0, 0), (40, 40)] {
         let mut letters = vec![b'C'; to - from];
         ambiguity.overlay(from, to, &mut letters);

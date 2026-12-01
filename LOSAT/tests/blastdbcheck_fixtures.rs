@@ -173,6 +173,21 @@ fn set_mode_644(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
 }
 
+/// Builds `run/in`, `run/home` and `run/cases/<dir>` by the operations of `setup.tsv` for the
+/// case directory `dir`: the directory `run/cases/<dir>` (the tests of a closed pipe,
+/// `tool_logfile_closed_pipe`).
+pub(crate) fn build_case_dir(run: &Path, dir: &str) -> PathBuf {
+    let row = Row {
+        id: String::new(),
+        dir: dir.to_string(),
+        env: Vec::new(),
+        seed: String::new(),
+        args: String::new(),
+    };
+    build(run, &row);
+    run.join("cases").join(dir)
+}
+
 /// Builds `run/in`, `run/home` and `run/cases/<dir>` of `row` by the operations of `setup.tsv`.
 fn build(run: &Path, row: &Row) {
     let run_text = run.to_str().unwrap();
@@ -4113,6 +4128,14 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// and 11), blastn on one of 8,000 bases with `-outfmt` 8 or 11 (no prefetch), and tblastn
 /// (`-comp_based_stats 2`) in the same shapes. LOSAT prints NCBI's results there and keeps its
 /// refusal where NCBI reads past the stored runs (NCBI's three runs of each row were equal).
+///
+/// Rows `pf_r15_*` to `pf_r18_*` and `pf_r22_*` (rounds 15-18 and 22 of the same item): tblastn
+/// report identities, `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm`,
+/// holders (duplicate Seq-ids) and alignments on the minus strand on the databases above, each
+/// frozen from NCBI's two equal runs. A row
+/// whose label has `_refuse_` has no NCBI results: NCBI reads past its ambiguity data there, or
+/// LOSAT refuses the holder's record as for an undamaged database, and the test asks only that
+/// LOSAT refuses with the text of `<label>.refusal`.
 #[test]
 fn descending_ambiguity_runs_parity() {
     let base = fixtures().join("nonasc_xprog");
@@ -4131,7 +4154,11 @@ fn descending_ambiguity_runs_parity() {
         };
         let count: i64 = count.parse().unwrap();
         threads.push(count);
-        let ncbi = frozen_tail_row(label);
+        // A `_refuse_` row has no NCBI results: NCBI reads past its data there (and so does
+        // nothing LOSAT could copy), or LOSAT refuses the holder's record as for an undamaged
+        // database; LOSAT refuses with the text of `<label>.refusal`.
+        let refusal = label.contains("_refuse_");
+        let ncbi = (!refusal).then(|| frozen_tail_row(label));
         if count > cpus {
             continue;
         }
@@ -4140,10 +4167,21 @@ fn descending_ambiguity_runs_parity() {
             copy_tree(&base.join(directory), &run);
         }
         let got = run_losat_sub(&root, &run, program, args);
-        assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        if let Some(ncbi) = &ncbi {
+            assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        } else {
+            let text_of_refusal =
+                fs::read_to_string(base.join(format!("{label}.refusal"))).unwrap();
+            assert_tail_refusal(label, &got);
+            assert!(
+                text(&got.1).contains(text_of_refusal.trim_end()),
+                "{label}: expected the refusal {text_of_refusal:?}, got stderr={:?}",
+                text(&got.1)
+            );
+        }
         ran += 1;
     }
-    assert_eq!(threads.len(), 233, "pf_rows.tsv rows");
+    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
     assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
 }

@@ -31,7 +31,13 @@ import { runEnd } from './support/run-end';
 
 const HUMAN = 9606;
 const LAST_MODIFIED = 'Thu, 01 Oct 2026 08:00:00 GMT';
-const bytesOf = (length: number, seed = 1): Uint8Array<ArrayBuffer> => Uint8Array.from({ length }, (_, i) => (i * 31 + seed) & 255);
+// A plain loop over a preallocated array: Uint8Array.from with a map function costs one callback per byte (20 M for the
+// 20 MiB body below), seconds on a loaded host, which made the 5 s per-test timeout fail under load.
+const bytesOf = (length: number, seed = 1): Uint8Array<ArrayBuffer> => {
+  const bytes = new Uint8Array(length);
+  for (let i = 0; i < length; i++) bytes[i] = (i * 31 + seed) & 255;
+  return bytes;
+};
 const COUNTS: FakeCountsFile = { bytes: bytesOf(5000), lastModified: LAST_MODIFIED };
 
 // --- the form and the argv ---------------------------------------------------------------------

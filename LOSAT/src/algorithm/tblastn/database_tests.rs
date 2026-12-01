@@ -412,11 +412,12 @@ fn overrun_refusal(dir: &std::path::Path) -> String {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
-// RG-D2 pf DESIGN 5: the reports that show letters, and the formatter's prefetch (every format but
-// 8, 9, 11 and 13), read a subject through NCBI's data loader in slices of 65536 bases up to the
-// one that holds its last aligned base: an overrun subject fails only where that slice ends past
-// the reach (bases 65536..70000 here), with the traceback's error; reports that neither show
-// letters nor prefetch (`-outfmt 11` without letters) do not read it.
+// RG-D2 pf DESIGN 5: the reports that read the aligned strings (the default table's identities
+// included), and the formatter's prefetch (every format but 8, 9, 11 and 13), read a subject
+// through NCBI's data loader in slices of 65536 bases up to the one that holds its last aligned
+// base: an overrun subject fails only where that slice ends past the reach (bases 65536..70000
+// here), with the traceback's error; reports that neither read the strings nor prefetch
+// (`-outfmt 11`) do not read it, whatever letters the call asks for.
 #[test]
 fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() {
     use super::super::x_subject_store::SubjectLetters;
@@ -466,7 +467,7 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
         }
     }
     for span in [(21_800, 21_846), (22_100, 22_200), (300, 23_000)] {
-        for (letters, outfmt) in [(true, None), (false, None), (true, Some("11"))] {
+        for (letters, outfmt) in [(true, None), (false, None), (false, Some("6"))] {
             let error = report(span, letters, outfmt).unwrap_err();
             let error = format!("{error:#}");
             assert_eq!(
@@ -475,8 +476,10 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
                 "{span:?} {letters} {outfmt:?}"
             );
         }
-        let reported = report(span, false, Some("11")).unwrap();
-        assert_eq!(reported, [70_000], "{span:?}");
+        for letters in [false, true] {
+            let reported = report(span, letters, Some("11")).unwrap();
+            assert_eq!(reported, [70_000], "{span:?} {letters}");
+        }
     }
     drop(stream);
     drop(database);

@@ -1920,28 +1920,9 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // the stage lets it go after its last match (`_done`, declared before `held`).
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
-        let whole = held.nt();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3544-3567,3693-3701
-        // NCBI redoes the match on its partial fetch of the subject (the slices of the ranges of
-        // the list's HSPs) and counts the identities on a fetch of the same ranges; its redo's
-        // windows lie inside the slices. Only where the slices can have other letters than the
-        // subject (`XStageSubjects::damaged`) are they made (`slices`); the reports' counts read
-        // the letters of the formatter's fetch.
-        let slices = x_stage.slices(oid, |length| {
-            crate::algorithm::common::database::x_partial_ranges(
-                list.hsps.iter().map(|linked| {
-                    let hsp = &linked.hsp;
-                    crate::algorithm::common::database::translated_partial_span(
-                        hsp.s_start,
-                        hsp.s_end,
-                        i32::from(hsp.frame),
-                        length,
-                    )
-                }),
-                length,
-            )
-        })?;
-        let subject = slices.as_ref().map_or(whole, SubjectNt::Packed);
+        // The letters of the redo and of the reports' counts (`XRedoLetters`).
+        let letters = XRedoLetters::of(&x_stage, oid, &held, list.hsps.iter())?;
+        let subject = letters.redo(held.nt());
         let incoming: Vec<_> = list.hsps.iter().map(|hsp| hsp.hsp).collect();
         // The matrix that the match's adjustments leave, for the engine positives
         // (`postredo_engine_positives`).
@@ -2013,7 +1994,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
         };
         let bits = normalize_postredo_scores(&mut postredo, scaled.lambda, log_k, scale);
         let mut target = TargetTranslation::of(subject, &code);
-        let mut report_target = slices.as_ref().map(|_| TargetTranslation::of(whole, &code));
+        let mut report_target = letters.report(held.nt(), &code);
         let mut owned: Vec<_> = survivors.into_iter().map(Some).collect();
         let payloads = postredo
             .hsps
@@ -4530,6 +4511,13 @@ fn finish_local_ungapped(
         let _done = x_stage.x_match(oid);
         let held = x_stage.held(oid)?;
         let mut target = TargetTranslation::of(held.nt(), steps.code);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+        // The engine's counts read the re-evaluation's fetch of the whole subject; the reports'
+        // read the letters of the formatter's fetch (`XStageSubjects::shown`).
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), steps.code));
         let payloads = list
             .hsps
             .iter()
@@ -4543,15 +4531,21 @@ fn finish_local_ungapped(
                     )?)],
                     matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
                 };
-                let (
-                    (ident, positives, length, mismatches, gap_opens, gap_letters),
-                    (report_ident, report_mismatches),
-                ) = report_converted_stats(
+                let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &steps.query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     steps.matrix,
                 )?;
+                if shown_target.is_some() {
+                    stats = postredo_converted_stats_with_matrix(
+                        &converted,
+                        &steps.query_nomask[context],
+                        &mut target,
+                        steps.matrix,
+                    )?;
+                }
+                let (ident, positives, length, mismatches, gap_opens, gap_letters) = stats;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1918-1928
                 // The bit score of the context's ungapped block: (score * Lambda - ln K) / ln 2.
                 Ok(KappaHspPayload {
@@ -4599,6 +4593,73 @@ enum XFirst<'s> {
     Batch(Option<&'s PackedNucleotide>),
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1559-1565
+/// Subject `oid` as NCBI's partial fetch for the HSPs `hsps` reads it
+/// (`XStageSubjects::slices` on `common::database::x_partial_ranges` of the HSPs'
+/// `translated_partial_span`s), or `None` where its slices have its store's letters.
+fn x_hsp_slices<'h>(
+    stage: &super::x_db_stream::XStageSubjects<'_>,
+    oid: usize,
+    hsps: impl Iterator<Item = &'h LinkedHsp>,
+) -> Result<Option<PackedNucleotide>> {
+    use crate::algorithm::common::database::{translated_partial_span, x_partial_ranges};
+    stage.slices(oid, |length| {
+        let spans = hsps.map(|linked| {
+            let hsp = &linked.hsp;
+            translated_partial_span(hsp.s_start, hsp.s_end, i32::from(hsp.frame), length)
+        });
+        x_partial_ranges(spans, length)
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3544-3567,3693-3701
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:971-1022
+/// The letters of one redone match (`run_local_search_with_redo`). NCBI redoes the match on its
+/// partial fetch of the subject (the slices of the ranges of the list's HSPs) and counts the
+/// identities on a fetch of the same ranges; its redo's windows lie inside the slices. Only where
+/// the slices can have other letters than the subject (`XStageSubjects::damaged`) are they made
+/// (`slices`); the reports' counts read the letters of the formatter's fetch (`shown`,
+/// `XStageSubjects::shown`), else the subject whole.
+struct XRedoLetters {
+    slices: Option<PackedNucleotide>,
+    shown: Option<PackedNucleotide>,
+}
+
+impl XRedoLetters {
+    /// The letters of the match of the HSPs `hsps` of subject `oid`, held as `held`.
+    fn of<'h>(
+        stage: &super::x_db_stream::XStageSubjects<'_>,
+        oid: usize,
+        held: &super::x_db_stream::XHeld<'_>,
+        hsps: impl Iterator<Item = &'h LinkedHsp>,
+    ) -> Result<Self> {
+        Ok(Self {
+            slices: x_hsp_slices(stage, oid, hsps)?,
+            shown: stage.shown(oid, held),
+        })
+    }
+
+    /// The letters that the redo and the engine's counts read, of the subject `whole`.
+    fn redo<'s>(&'s self, whole: SubjectNt<'s>) -> SubjectNt<'s> {
+        self.slices.as_ref().map_or(whole, SubjectNt::Packed)
+    }
+
+    /// The translations of the letters that the reports' counts read where they are not the
+    /// redo's (`redo`), of the subject `whole`, by genetic code `code`.
+    fn report<'s>(
+        &'s self,
+        whole: SubjectNt<'s>,
+        code: &'s GeneticCode,
+    ) -> Option<TargetTranslation<'s>> {
+        let letters = match (&self.shown, &self.slices) {
+            (Some(shown), _) => SubjectNt::Packed(shown),
+            (None, Some(_)) => whole,
+            (None, None) => return None,
+        };
+        Some(TargetTranslation::of(letters, code))
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1559-1688
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203,591-606
 // NCBI's traceback reads the lists of one subject as one batch, by descending query index (the
@@ -4625,23 +4686,14 @@ fn x_batch_traced<'l>(
         Option<&PackedNucleotide>,
     ) -> Result<Option<((i32, Option<KappaResultList>), bool)>>,
 ) -> Result<(i32, Option<KappaResultList>)> {
-    use crate::algorithm::common::database::{translated_partial_span, x_partial_ranges};
     if let Some(done) = traced.remove(&index) {
         return Ok(done);
     }
     let oid = lists[index].1;
     let mut batch: Vec<usize> = (0..lists.len()).filter(|&at| lists[at].1 == oid).collect();
     batch.sort_by_key(|&at| std::cmp::Reverse(lists[at].0));
-    let spans = |length: usize| {
-        batch
-            .iter()
-            .flat_map(|&at| lists[at].2.hsps.iter())
-            .map(move |linked| {
-                let hsp = &linked.hsp;
-                translated_partial_span(hsp.s_start, hsp.s_end, i32::from(hsp.frame), length)
-            })
-    };
-    let slices = stage.slices(oid, |length| x_partial_ranges(spans(length), length))?;
+    let hsps = batch.iter().flat_map(|&at| lists[at].2.hsps.iter());
+    let slices = x_hsp_slices(stage, oid, hsps)?;
     let mut first = slices.as_ref();
     for &at in &batch {
         let (context, _, list) = &lists[at];
@@ -4817,11 +4869,16 @@ fn finish_local_mode0_no_sum_stats(
         let mut target = TargetTranslation::of(subject, code);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:583-605,1640-1688
         // The engine's counts read the letters the list was traced on (the slices unless an
-        // alignment met a fence); the reports' counts read the letters of the formatter's fetch.
+        // alignment met a fence); the reports' counts read the letters of the formatter's fetch
+        // (`XStageSubjects::shown`, else the subject whole).
         let mut engine_target = match first {
             Some(store) if !fenced => Some(TargetTranslation::of(SubjectNt::Packed(store), code)),
             _ => None,
         };
+        let shown = x_stage.shown(oid, &held);
+        let mut shown_target = shown
+            .as_ref()
+            .map(|shown| TargetTranslation::of(SubjectNt::Packed(shown), code));
         let mut owned: Vec<Option<TracebackOwnedHsp>> = traced.into_iter().map(Some).collect();
         let payloads = post
             .hsps
@@ -4839,10 +4896,14 @@ fn finish_local_mode0_no_sum_stats(
                 let (mut stats, (report_ident, report_mismatches)) = report_converted_stats(
                     &converted,
                     &query_nomask[context],
-                    &mut target,
+                    shown_target.as_mut().unwrap_or(&mut target),
                     scoring.matrix,
                 )?;
-                if let Some(engine_target) = engine_target.as_mut() {
+                let engine = match engine_target.as_mut() {
+                    Some(engine) => Some(engine),
+                    None => shown_target.is_some().then_some(&mut target),
+                };
+                if let Some(engine_target) = engine {
                     stats = postredo_converted_stats_with_matrix(
                         &converted,
                         &query_nomask[context],

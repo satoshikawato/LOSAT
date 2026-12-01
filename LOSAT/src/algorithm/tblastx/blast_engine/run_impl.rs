@@ -4808,7 +4808,8 @@ fn run_batch_loop(
             // (`report_stream`), from its lists numbered from its first query as it made them.
             // Its lists and its queries' warnings are not kept: a later batch's stop does not find
             // its hits among those the loop holds (the prefetches' `before`), so the report call
-            // records what NCBI's data loader loaded for the batch (`database::batch_loads_before`).
+            // records what NCBI's data loader loaded for the batch after its walk
+            // (`database::batch_loads_before`, `database::reported_subjects`).
             debug_assert_eq!(reports.queries_written.get(), start);
             let count = end - start;
             let batch_done = SearchedBatches {
@@ -5045,10 +5046,8 @@ impl BatchReports<'_> {
                 // (`database::batch_loads_before`).
                 let before = super::super::database::batch_loads_before(
                     database,
-                    &hits,
-                    (first, done.searched.len()),
-                    &self.titles.borrow(),
-                    (prefetch_format, first_format_rows(outputs)),
+                    first,
+                    first_format_rows(outputs),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
                 reported_subjects = super::super::database::reported_subjects(

@@ -9,7 +9,14 @@ alignment. A random coding region C of 100 sense codons between two random flank
   nctg_l.fna  the same with 8 codons of C replaced by codons of other amino acids (600 bases, other letters)
   nctg_g.fna  nctg_a's letters and 150 random bases after them (750 bases, longer)
   nctg_s.fna  nctg_a's first 480 bases (shorter; C, bases 151-450, within them)
-`pctg_q.faa` holds C's translation and `nctg_q.fna` C's bases, both as `q1`.
+  nctg_0t.fna nctg_a's first 300 bases (C passes its end; named to sort before nctg_a: NCBI 2.17.0 writes its
+              record for nctg_a's hit in either order of `-db "nctg_0t nctg_a"`)
+  nctg_m.fna  the flanks around C's reverse complement (600 bases, C on the minus strand)
+  nctg_mg.fna nctg_m's letters and 152 random bases after them (752 bases; 152 is not a multiple of 3, so the minus
+              frames of the two lengths have other numbers)
+  nctg_ms.fna nctg_m's first 520 bases (shorter by 80, not a multiple of 3; C within them)
+`pctg_q.faa` holds C's translation and `nctg_q.fna` C's bases, both as `q1`. The draws of the later files follow
+those of the earlier, so adding files leaves the earlier ones as they were.
 
 usage: make_contig_fasta.py [--out LOSAT/tests/db_search/ids]
 """
@@ -42,10 +49,15 @@ def main() -> int:
     letters = flank_l + "".join(other) + flank_r
     longer = a + dna(150)
     shorter = a[:480]
+    minus = flank_l + "".join(cds)[::-1].translate(str.maketrans("ACGT", "TGCA")) + flank_r
+    minus_longer = minus + dna(152)
     for name, text in (("pctg_q.faa", fasta("q1", "".join(CODE[codon] for codon in cds))),
                        ("nctg_q.fna", fasta("q1", "".join(cds))),
                        ("nctg_a.fna", fasta("contig_1", a)), ("nctg_l.fna", fasta("contig_1", letters)),
-                       ("nctg_g.fna", fasta("contig_1", longer)), ("nctg_s.fna", fasta("contig_1", shorter))):
+                       ("nctg_g.fna", fasta("contig_1", longer)), ("nctg_s.fna", fasta("contig_1", shorter)),
+                       ("nctg_0t.fna", fasta("contig_1", a[:300])), ("nctg_m.fna", fasta("contig_1", minus)),
+                       ("nctg_mg.fna", fasta("contig_1", minus_longer)),
+                       ("nctg_ms.fna", fasta("contig_1", minus[:520]))):
         (args.out / name).write_text(text)
     return 0
 

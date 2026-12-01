@@ -416,7 +416,7 @@ impl std::error::Error for TaxReportRefusal {}
 /// read (`report_batch`'s `unread`, its position `at` there): `GetSeq_id` or `GetAlnScores`
 /// throws (`TaxReport::write_query`, after the reads and lookups of the HSPs before it), and the
 /// caller writes the error of its archive.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct TaxReportStop {
     /// The query's index.
     pub query: usize,
@@ -1031,6 +1031,18 @@ impl TaxReport {
             wrote_first: std::cell::Cell::new(false),
             html,
         })
+    }
+
+    /// Where the batch's run ends at a Seq-align that does not read (`Ending::Throws`), if it
+    /// does: the report of that query ends with `TaxReportStop`.
+    pub fn stop(&self) -> Option<TaxReportStop> {
+        self.queries
+            .iter()
+            .enumerate()
+            .find_map(|(query, report)| match report {
+                Some((_, Ending::Throws(at))) => Some(TaxReportStop { query, at: *at }),
+                _ => None,
+            })
     }
 
     /// Writes the report of query `q_idx` (of the `queries` given to `new`): the caption, the

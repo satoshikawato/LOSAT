@@ -34,7 +34,7 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, ReadStop};
 use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
 use crate::report::tax_report::{
-    report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportRefusal,
+    report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
 use crate::seqid::defline_set::{compare, match_keys, Sic};
 use crate::seqid::ParsedSeqId;
@@ -173,10 +173,13 @@ fn check_skips(
 fn read_texts_by_query(
     db: &crate::seqdb::SeqDb,
     taxdb: &TaxdbRun,
-    planned: &[Vec<TaxHsp>],
+    planned: &[&[TaxHsp]],
     sources: &[SubjectSource],
 ) -> Result<Vec<QueryReads>> {
-    let reads = planned.iter().flatten().map(|hsp| hsp.subject);
+    let reads = planned
+        .iter()
+        .flat_map(|hsps| hsps.iter())
+        .map(|hsp| hsp.subject);
     let mut query_of: HashMap<usize, usize> = HashMap::new();
     for (q, hsps) in planned.iter().enumerate() {
         for hsp in hsps {
@@ -278,7 +281,10 @@ pub(super) fn print_object(
     let ungapped = !inputs.formatter.gapped;
     let mut planned: Vec<Vec<TaxHsp>> = Vec::with_capacity(sets.len());
     let mut pairs: Vec<Vec<(&ParsedSeqId, usize)>> = Vec::with_capacity(sets.len());
-    let mut stopped: Option<(usize, Stop)> = None;
+    // Per query, the Seq-aligns that do not read: the positions in its HSPs (`TaxReport::with_seen`'s
+    // `unread`) and, in the same order, what NCBI's code stops on there.
+    let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
+    let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
     'queries: for (q, set) in sets.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
@@ -292,6 +298,8 @@ pub(super) fn print_object(
         }
         let mut hsps: Vec<TaxHsp> = Vec::new();
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
+        let mut query_unread: Vec<usize> = Vec::new();
+        let mut query_stops: Vec<Stop> = Vec::new();
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -299,8 +307,12 @@ pub(super) fn print_object(
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
-                    stopped = Some((q, report_stop(stop)?));
+                    // `GetSeq_id` throws before the report's skip of a matching id.
+                    query_unread.push(hsps.len());
+                    query_stops.push(stop);
                     planned.push(hsps);
+                    unread.push(query_unread);
+                    stops.push(query_stops);
                     pairs.push(distinct.into_iter().collect());
                     break 'queries;
                 }
@@ -310,15 +322,32 @@ pub(super) fn print_object(
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores
             // (`GetAlnScores`, outside the `try`), and sets that id only where the HSP's `try`
-            // ends without an exception: where every lookup of its taxids found names. Without
-            // `taxdb.bti` on the search path every lookup throws, so NCBI reads the scores of
-            // every HSP; with one, a stop after other HSPs of the query is refused below.
+            // ends without an exception: where every lookup of its taxids found names. Which
+            // HSP is the previous one follows from the lookups, which the report's walk makes
+            // (`TaxReport::with_seen`): an HSP whose scores do not read goes into the walk when
+            // an HSP before it has its id (one that the walk may skip), else it throws where
+            // it stands.
             let scores = match align.scores() {
                 Ok(scores) => scores,
                 Err(ReadStop::Stop(stop)) => {
-                    stopped = Some((q, report_stop(stop)?));
+                    let may_skip = distinct
+                        .iter()
+                        .any(|&(before, at)| at == subject || compare(before, id) == Sic::Yes);
                     distinct.insert((id, subject));
+                    query_stops.push(stop);
+                    if may_skip {
+                        query_unread.push(hsps.len());
+                        hsps.push(TaxHsp {
+                            subject,
+                            evalue: 0.0,
+                            bit_score: 0.0,
+                        });
+                        continue;
+                    }
+                    query_unread.push(hsps.len());
                     planned.push(hsps);
+                    unread.push(query_unread);
+                    stops.push(query_stops);
                     pairs.push(distinct.into_iter().collect());
                     break 'queries;
                 }
@@ -338,6 +367,8 @@ pub(super) fn print_object(
             });
         }
         planned.push(hsps);
+        unread.push(query_unread);
+        stops.push(query_stops);
         pairs.push(distinct.into_iter().collect());
     }
 
@@ -381,16 +412,6 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    // Where the prefetch is off (`PRE_FETCH_SEQS_LIMIT`, or Seq-aligns that NCBI BLAST+'s
-    // prefetch cannot read), the report loads the subjects at its reads; made before the
-    // report's lookups, which follow the first read.
-    let subject_reads = match db {
-        Some(db) if !prefetched => {
-            read_texts_by_query(db, inputs.taxdb, &planned, &subjects.sources)?
-        }
-        _ => Vec::new(),
-    };
-
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
     // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
     // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
@@ -431,7 +452,7 @@ pub(super) fn print_object(
             title: &records.records[s].title,
         },
     };
-    let mut tax_queries: Vec<TaxQuery<'_>> = planned
+    let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()
         .enumerate()
         .map(|(q, hsps)| TaxQuery {
@@ -440,38 +461,6 @@ pub(super) fn print_object(
             hsps: Some(hsps),
         })
         .collect();
-    if let Some((q, _)) = &stopped {
-        // The report of the stopped query writes its caption and `Query=` block, reads
-        // `./.ncbirc` (`x_InitTaxFormat`, whose posts come before the throw) and looks up the
-        // taxids of the HSPs before the stop (`x_InitBlastDBTaxInfo`), whose texts come before the
-        // throw too: written where neither posts anything.
-        let before = tax_queries[*q].hsps.take().unwrap_or_default();
-        let registry_posts = match crate::report::formatter_registry::read_cwd_ncbirc() {
-            Ok(Some(read)) => {
-                !crate::report::formatter_registry::registry_posts(&read, None).is_empty()
-            }
-            Ok(None) | Err(_) => false,
-        };
-        if registry_posts || (names.is_some() && !before.is_empty()) {
-            return Err(refused(
-                "a Seq-align whose subject id or scores do not read, after the texts that NCBI \
-                 BLAST+'s report of its query posts or, with a taxonomy database, after other \
-                 Seq-aligns of its query (NCBI BLAST+ skips it where the lookups of a matching \
-                 subject before it found names)",
-            ));
-        }
-        // The refusals of the titles that NCBI's report makes before the stop.
-        if !before.is_empty() {
-            let checked = [TaxQuery {
-                title: tax_queries[*q].title,
-                length: tax_queries[*q].length,
-                hsps: Some(before),
-            }];
-            report_batch(
-                &checked, &parsed, plain, protein, None, None, PROGRAM, None, html, None, &[],
-            )?;
-        }
-    }
     let report = report_batch(
         &tax_queries,
         &parsed,
@@ -483,8 +472,50 @@ pub(super) fn print_object(
         None,
         html,
         None,
-        &[],
+        &unread,
     )?;
+    let stop = report.stop();
+    if let Some(TaxReportStop { query, at }) = stop {
+        // A stop that NCBI's code does not decide (`report_stop`) is refused before any byte, as
+        // are the posts of `./.ncbirc`'s registry (`x_InitTaxFormat`, whose posts come before the
+        // throw): written where neither posts anything.
+        report_stop(stops[query][at].clone())?;
+        let registry_posts = match crate::report::formatter_registry::read_cwd_ncbirc() {
+            Ok(Some(read)) => {
+                !crate::report::formatter_registry::registry_posts(&read, None).is_empty()
+            }
+            Ok(None) | Err(_) => false,
+        };
+        if registry_posts {
+            return Err(refused(
+                "a Seq-align whose subject id or scores do not read, after the texts that NCBI \
+                 BLAST+'s report of its query posts",
+            ));
+        }
+    }
+    // Where the prefetch is off (`PRE_FETCH_SEQS_LIMIT`, or Seq-aligns that NCBI BLAST+'s
+    // prefetch cannot read), the report loads the subjects at its reads, up to the Seq-align
+    // where its run ends.
+    let subject_reads = match db {
+        Some(db) if !prefetched => {
+            let reached: Vec<&[TaxHsp]> = tax_queries
+                .iter()
+                .enumerate()
+                .map(|(q, query)| {
+                    let hsps = query.hsps.as_deref().unwrap_or_default();
+                    match stop {
+                        Some(stop) if q == stop.query => {
+                            &hsps[..unread[q][stop.at].min(hsps.len())]
+                        }
+                        Some(stop) if q > stop.query => &[][..],
+                        _ => hsps,
+                    }
+                })
+                .collect();
+            read_texts_by_query(db, inputs.taxdb, &reached, &subjects.sources)?
+        }
+        _ => Vec::new(),
+    };
 
     // The prefetch's warning and the texts of its loads, then each query's report.
     let cell = SinkCell::new(sink);
@@ -504,16 +535,16 @@ pub(super) fn print_object(
         Ok(error) => return Err(cell.error_of(error)),
         Err(error) => error,
     };
-    match stopped {
-        // The stopped query's report ends after its `Query=` block (`TaxReport::write_query` of a
-        // query without HSPs), where NCBI's exception ends the run.
-        Some((_, stop)) if error.is::<TaxReportRefusal>() => {
+    match error.downcast_ref::<TaxReportStop>() {
+        // The report of the query ends at the Seq-align that does not read, after its reads and
+        // lookups, where NCBI's exception ends the run.
+        Some(&TaxReportStop { query, at }) => {
             StreamOut(&cell)
                 .flush()
                 .map_err(|error| cell.error_of(error))?;
-            Err(super::archive::stop_error(stop))
+            Err(super::archive::stop_error(stops[query][at].clone()))
         }
-        _ => Err(error),
+        None => Err(error),
     }
 }
 

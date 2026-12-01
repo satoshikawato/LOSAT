@@ -493,6 +493,7 @@ export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
 export LOSAT_X_SEEDUNMAP=1
+export LOSAT_X_SWINC=1
 export LOSAT_X_TBNBATCHRULE=1
 export LOSAT_X_TBNDIAGPACK=1
 export LOSAT_X_TBNFLOWHELP=1
@@ -5989,6 +5990,49 @@ Scheduling (each value computed by one thread with the original function; order 
   (8 pairs), instructions x1.0001 (`=0` x1.0000; the first form +0.27 %); the blastx case x0.990 (8 pairs),
   instructions x1.0000; at 1 thread 16 proteins x E. coli and fly proteins x fly genome 81.420 G / 127.235 G
   instructions in all three arms (base, default, `=0`). Max RSS within 3 % of the base everywhere.
+- `LOSAT_X_SWINC=1` blastp, blastx, tblastn, psiblast, rpsblast and rpstblastn with `-use_sw_tback` (speed; in the
+  strict set from the pull request that added it, 2026-11-30; `=0` runs the previous path: the scan of every row at
+  every round, `smith_waterman_score_only`, as on dev before it; always on, no rule on sizes, threads or options;
+  `core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`, `recorded_scan`,
+  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `window_rounds`): NCBI's Smith-Waterman round loop
+  (`redo_alignment.c` 1438-1529) scans every row of the window again after each alignment it forbids, though a new
+  forbidden range changes only its own rows and, through the columns, the rows after them until the columns come
+  back to what they were. In a window of more than one HSP (the loop's own test of whether a round can follow,
+  `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every row, which
+  records nothing) the scan keeps, on the thread's scratch, the best cell of every segment of rows between
+  checkpoints and the columns after every `ceil(rows / (7 + ceil(16384 / columns)))`-th row (at most
+  `6 + ceil(16384/columns)` checkpoints), each column coded exactly in 4 bytes (S minus the S before it, S minus C;
+  a column whose values do not fit is kept whole); a scan after the window's first starts at the checkpoint before
+  the first row a range pushed since the last scan holds, stops at the first checkpoint after the last such row
+  whose columns equal the recorded ones, and combines the segment bests in row order with strict `>` from 0 (NCBI's
+  test, `smith_waterman.c` 326-330). A cell reads only up, left and up-left, so the rows before the first changed
+  row and the rows after equal columns keep their values: every score, end and report stays the same (unit tests
+  `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of the loop's pushes,
+  overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and columns, a few of up
+  to 1,500 rows and 4,000 columns, and windows whose costs keep a column of every checkpoint whole; against the
+  scan of every row and, on small windows, NCBI's whole-matrix recurrence; fewer rows computed after the first
+  rounds), `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among
+  them), `checkpoint_rows_bounds_the_record` (the checkpoints and bytes of every window up to 2,000 rows, titin's
+  length) and `a_coded_checkpoint_round_trips_and_compares_exactly` (the 4-byte coding and the comparison with the
+  recorded columns, values at and past the coding's reach, `i32`'s wrap); `tests/redo_sw_inc.rs`: the default
+  report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a blastx and an rpsblast `-use_sw_tback`
+  case, and the `[X_STATS] SWINC scans=N rows=R full_rows=F` line shows fewer rows computed by default and every
+  row with `=0`). Memory per thread, kept for its next windows (each buffer only grows and keeps its own largest
+  size, which may come from different windows): coded columns below `28 * C + 65,536` bytes, C the columns of the
+  thread's widest window; segment bests 12 bytes per segment, at most `7 + ceil(16384 / columns)` segments per
+  window (at most 196,692 bytes, for 1-column windows; under 7 KB for windows of 30 columns or more); one list
+  header of 24 bytes per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more); 8 bytes per column
+  kept whole, whose capacity the thread keeps from earlier windows where columns did not fit (columns fit in 4
+  bytes unless scores and gap costs are far beyond NCBI's accepted ones). So: below `28 * C + 65,536` bytes plus
+  about 20 KB for windows of 30 columns or more, and under 0.6 MB more in any case; titin x titin (34,350 x
+  34,350): 961,896 bytes (0.96 MB). Time and max RSS against dev (ws node 1, 16 cores, 8 rounds per cell,
+  every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127
+  at 4, 8 and 16 threads (`BATCH_SIZE=40000`) and x0.122 (default batch, 16 threads), of a 9 kb query x0.131
+  (4 threads); rpsblast x0.20-0.33; tblastn x0.28-0.42; blastp of one 6,729 x 6,157 window of 7 HSPs x0.49, of
+  proteins against their tandem duplicates (every rescan full) x0.855, of 14 VP664 homologs at 16 threads
+  x0.814, against a protein database x0.875-0.917; one-HSP windows, rpstblastn of 2 rows and blastx without
+  rounds (controls) x1.00. Max RSS x0.93-1.08: the largest rises +2.4 MiB (+10.3 %) at blastp 8 threads (wall
+  x0.883) and +6.6 MiB (+6.9 %) at 16 threads (x0.814).
 - `LOSAT_X_TBNKEEPFEW=1` tblastn (memory; in the strict set from the pull request that added it,
   2026-10-19, with `TBNFRAMEREUSE` (graduated 2026-10-27); `=0` turns it off; `tblastn/search_seed.rs`
   `XSubjectSide::kept_within_threads`, `tblastn/stage_d_pipeline.rs` `x_searched_side_by_side`): a
@@ -7570,6 +7614,54 @@ Scheduling (each value computed by one thread with the original function; order 
   coverage cancelled at 240 min). With it every match redone ahead in the two short-hit-list rows of
   `tests/blastx_unit_cap.rs` was one the loop took (12 runs at 2, 4 and 8 threads), that row took 0.48-0.53 s
   (`=0` 0.52-0.60 s) and 8 x 4,000 x 595 `-max_target_seqs 1` the same 0.06-0.09 s, with the same bytes.
+  Since 2026-11-29 (no new switch; scheduling only), active flows register on a run-scoped board
+  (`runtime/x_redo_board.rs`, `XRedoBoard`): each helper job keeps claiming open matches while
+  `starting_batches == 0` (re-picking the open batch with the most remaining unclaimed matches and
+  re-checking `starting_batches` before every match, waking up to `min(open, threads - 1)` helpers in
+  parallel only when `x_announce_while` opened work, and returning to Rayon when nothing is open or a
+  newly spawned batch is waiting to start via `XStartingBatch`), a waiting owner in `Ahead::take_or`
+  helps another active batch instead of idling, and per-thread `KappaState` scratch workers live in
+  cache-line-padded per-thread slots (`thread_workers`, `seed_thread_worker`, `take_worker`,
+  `OwnerKappa`) pinned by `rayon::current_thread_index()` and rebound across batches (`XKappaTemplate`,
+  `KappaState::x_rebind` with `Arc::ptr_eq` fast path) so concurrent batches share at most `threads`
+  grown `GapAlignScratch` / `SwMatchScratch` instances without migrating allocations across threads or
+  glibc arenas. Before, `threads - 1` monolithic `xahead::work` helper tasks per batch held pool
+  threads inside the first batch until it drained, starving newly spawned batches, idling while its
+  ring filled or a helper finished one long match, and growing per-batch scratch buffers. Measured
+  2026-11-29 on the workstation (node 1, CPUs 32-47, 3-arm interleaved `d`=`ebb0ea465f` / byte-copy
+  null `e` / `f`=`d140525e6e`; paired per-round medians, null arm not used as tolerance; every output
+  byte identical across all 324 runs and matching NCBI BLAST+ 2.17.0): 200 queries of q200k against
+  40 proteins of `ov_atha`, `-use_sw_tback`, `LOSAT_BLASTX_BATCH_SIZE=40000` (6 rounds) at 4 / 8 / 16
+  threads wall x0.981 / x0.959 / x0.960 (6/6, 6/6, 5/6 rounds faster; VmHWM x0.969 / x0.950 / x0.944,
+  -1.22 / -2.75 / -3.34 MiB), default batch size at 16 threads (16 rounds) wall x0.991 (11/16 faster;
+  VmHWM x0.919, -6.93 MiB); 1 x 9,000 x 595 `-use_sw_tback -max_target_seqs 3` at 4 threads (36 rounds;
+  bimodal in all arms, fast <12.6 s / slow >=12.6 s: `d` 12/24 at 12.125 / 13.465 s, CPU 28.01 s; null
+  `e` 8/28 at 11.890 / 13.550 s, CPU 29.18 s; `f` 8/28 at 12.140 / 13.515 s, CPU 27.80 s) wall paired
+  x1.006 inside bimodal null x1.019 (`f/e` x0.994), VmHWM x0.998 (-0.08 MiB; `max(maxrss, VmHWM)`
+  x1.000; live heap peak 9.49 MiB < `d` 9.55-9.57 MiB with 4 total `KappaState`s vs `d`'s 5); 6 pieces
+  of 60 kb against 595 proteins (`-max_target_seqs 5`) at 16 threads (6 rounds) wall 0.14 s matching
+  null (paired x1.038 = null x1.038 at 10 ms resolution, CPU geomean x1.000), VmHWM x0.914 (-3.85 MiB);
+  800 fly cDNAs against 6,600 yeast proteins at 16 threads (16 rounds) wall x1.003 (+10 ms, null
+  x1.000, CPU geomean x1.003; `blastx_batch_end_alone` in-order loop wall including waits 5.005 ->
+  3.881 s, `main_jobs` 503 vs `d` 399, `instructions:u` +0.046%), VmHWM x0.894 (-6.63 MiB); EDL933
+  against AMRProt at 16 threads (16 rounds) wall x1.003 (+30 ms, null x1.002, CPU geomean x1.004;
+  `instructions:u` -0.029%), VmHWM x1.002 (null x1.003). In a follow-up 2x2 `.text` placement split
+  on node 1 after merging `origin/dev` `8353b8d5b2` (head `e52a6c6b10`; 5 arms `d`/`e`/`dP`/`f`/`fP`,
+  16 rounds interleaved each on `flys 16t` and `edl 16t`, all 160 runs byte-identical to NCBI 2.17.0,
+  where the four hot scan symbols `x_word_finder_fused_sent`, `x_cross_drain_w128`,
+  `x_scan_cells_avx2_cross`, and `x_cross_flush_cold` shifted by `+0x4000` instead of R3b's `+0x3f80`,
+  `dP` linked `d` at `f`'s exact scan addresses `.text=0x484f80`, and `fP` linked `f` at `d`'s
+  `mod 0x10000` alignment `.text=0x48d900`): `edl 16t` flipped to `f/d` paired x0.9977 (med x1.0000,
+  geo x0.9997, `f < d` 11/16, null `e/d` x0.9989, CPU geo x0.9998, VmHWM x0.9988) and `fP/d` paired
+  x1.0000 (geo x0.9998), while `dP/d` reproduced wall geo x1.0034 / CPU geo x1.0034 (`dP < d` 3/16,
+  `perf stat cycles:u` x1.0046 at `instructions:u` x1.0000); `flys 16t` dropped to `f/d` paired x1.0016
+  (med x1.0017, geo x1.0012 < null `e/d` geo x1.0018, CPU geo x1.0016 < null x1.0018, `f < d` 5/16 =
+  null 5/16, VmHWM x0.8959 / -6.53 MiB, `perf stat cycles:u` x1.0023 at `instructions:u` x1.0009;
+  `LOSAT_TIMING` `blastx_batch_alone` `sum` 24.01 -> 23.87 s with `batch_end` 3.30 -> 2.74 s and
+  `scan_par` 20.33 -> 20.76 s), `fP/d` lost the remaining wall/cycle delta completely (paired x1.0000,
+  med x1.0000, geo x0.9996, CPU geo x0.9994, `fP < d` 6/16, VmHWM x0.8943 / -6.67 MiB, `cycles:u`
+  x1.0002 at `instructions:u` x1.0008, `batch_alone sum` 23.81 s), and `dP/d` stayed x1.0000 paired
+  (geo x0.9986, CPU geo x0.9993, `cycles:u` x1.0008).
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
   unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the chunk
   subject tasks of `LOSAT_X_BXUNITCAP` below, where `-window_size` plus twice the longest subject is at most 2^28):

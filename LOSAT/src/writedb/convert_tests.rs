@@ -2,7 +2,7 @@ use super::*;
 
 fn iupacna(letters: &[u8]) -> BinarySequence {
     seq_data_to_binary(
-        &SeqData::Ncbi4na(iupacna_to_ncbi4na(letters)),
+        SeqData::Ncbi4na(iupacna_to_ncbi4na(letters)),
         letters.len() as u32,
         &mut Vec::new(),
     )
@@ -92,8 +92,8 @@ fn ncbi2na_has_no_ambiguity_data() {
         (&[0x8d, 0x8d, 0x80], 9, "8d8d81"),
     ];
     for (packed, length, seq) in cases {
-        let b = seq_data_to_binary(&SeqData::Ncbi2na(packed.to_vec()), length, &mut Vec::new())
-            .unwrap();
+        let b =
+            seq_data_to_binary(SeqData::Ncbi2na(packed.to_vec()), length, &mut Vec::new()).unwrap();
         assert_eq!(hex(&b.seq), seq);
         assert!(b.ambig.is_empty());
         assert_eq!(find_sequence_length(false, &b.seq), length);
@@ -119,10 +119,10 @@ fn runs_use_the_old_format_up_to_15_and_split_at_4095() {
 
 #[test]
 fn protein_letters_become_ncbistdaa() {
-    let b = seq_data_to_binary(&SeqData::Ncbieaa(b"MK*V-L*".to_vec()), 7, &mut Vec::new()).unwrap();
+    let b = seq_data_to_binary(SeqData::Ncbieaa(b"MK*V-L*".to_vec()), 7, &mut Vec::new()).unwrap();
     assert_eq!(hex(&b.seq), "0c0a1913000b19");
     let b = seq_data_to_binary(
-        &SeqData::Ncbieaa(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec()),
+        SeqData::Ncbieaa(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec()),
         26,
         &mut Vec::new(),
     )
@@ -137,7 +137,7 @@ fn protein_letters_become_ncbistdaa() {
 #[test]
 fn other_seq_data_is_not_processable() {
     assert_eq!(
-        seq_data_to_binary(&SeqData::Other, 10, &mut Vec::new()),
+        seq_data_to_binary(SeqData::Other, 10, &mut Vec::new()),
         Err(UnprocessableSequence)
     );
 }
@@ -157,7 +157,7 @@ fn sequence_hashes_are_makeblastdb_s() {
             Ok(Some(expected))
         );
         // The hash runs over the ncbistdaa codes of the sequence file.
-        let stdaa = seq_data_to_binary(&data, letters.len() as u32, &mut Vec::new())
+        let stdaa = seq_data_to_binary(data, letters.len() as u32, &mut Vec::new())
             .unwrap()
             .seq;
         let over_codes = stdaa.iter().fold(0u32, |h, &code| {
@@ -237,7 +237,7 @@ fn unhex(text: &str) -> Vec<u8> {
 /// The sequence bytes and the standard output of `x_CookSequence` of `data` and `length`.
 fn cooked(data: SeqData, length: u32) -> (String, String) {
     let mut cout = Vec::new();
-    let binary = seq_data_to_binary(&data, length, &mut cout).unwrap();
+    let binary = seq_data_to_binary(data, length, &mut cout).unwrap();
     (hex(&binary.seq), String::from_utf8(cout).unwrap())
 }
 
@@ -539,7 +539,7 @@ fn ncbi4na_blocks_are_the_byte_by_byte_loop() {
     let check = |ncbi4na: &[u8], base_length: u32| {
         let byte_length = base_length.div_ceil(2) as usize;
         assert_eq!(
-            ncbi4na_to_binary(ncbi4na, byte_length, base_length, &mut Vec::new()),
+            ncbi4na_to_binary(ncbi4na.to_vec(), byte_length, base_length, &mut Vec::new()),
             ncbi4na_to_binary_byte_by_byte(ncbi4na, base_length),
             "{ncbi4na:02x?} of {base_length} bases"
         );
@@ -662,4 +662,146 @@ fn iupacna_high_byte_finds_only_pair_positions() {
     assert_eq!(iupacna_high_byte(&SeqData::Ncbi2na(vec![0x80, 0xff])), None);
     assert_eq!(iupacna_high_byte(&SeqData::Ncbi4na(vec![0x80, 0xff])), None);
     assert_eq!(iupacna_high_byte(&SeqData::Other), None);
+}
+
+#[test]
+fn in_place_conversion_reuses_sequence_buffer() {
+    // NCBI4na: `blast_bytes <= inp_bytes` for every non-empty sequence, so conversion stays in
+    // place without allocating a second sequence buffer.
+    for len in [1usize, 4, 63, 64, 65, 256, 259] {
+        let mut letters = vec![b'A'; len];
+        letters[len / 2] = b'N';
+        let na4 = iupacna_to_ncbi4na(&letters);
+        let ptr = na4.as_ptr();
+        let expected = ncbi4na_to_binary_byte_by_byte(&na4, len as u32);
+        let got = seq_data_to_binary(SeqData::Ncbi4na(na4), len as u32, &mut Vec::new()).unwrap();
+        assert_eq!(got.seq.as_ptr(), ptr, "Ncbi4na len={len}");
+        assert_eq!(got, expected, "Ncbi4na len={len}");
+    }
+    // NCBI2na with `len % 4 != 0`: `data_bytes == blast_bytes`, so no reallocation occurs.
+    let na2 = vec![0x8d, 0x8d, 0x80];
+    let ptr = na2.as_ptr();
+    let got = seq_data_to_binary(SeqData::Ncbi2na(na2), 9, &mut Vec::new()).unwrap();
+    assert_eq!(got.seq.as_ptr(), ptr);
+    assert_eq!(hex(&got.seq), "8d8d81");
+    // Protein codings convert 1-to-1 in place.
+    for data in [
+        SeqData::Ncbieaa(b"MK*V-L*".to_vec()),
+        SeqData::Iupacaa(b"MKVL".to_vec()),
+        SeqData::Ncbistdaa(vec![12, 10, 19, 11]),
+    ] {
+        let (ptr, len) = match &data {
+            SeqData::Ncbieaa(v) | SeqData::Iupacaa(v) | SeqData::Ncbistdaa(v) => {
+                (v.as_ptr(), v.len() as u32)
+            }
+            _ => unreachable!(),
+        };
+        let got = seq_data_to_binary(data, len, &mut Vec::new()).unwrap();
+        assert_eq!(got.seq.as_ptr(), ptr);
+    }
+}
+
+/// Reference `CAmbigDataBuilder` keeping an intermediate `Vec<AmbiguousRegion>` to check direct
+/// encoding and in-place old-to-new upgrade across every format transition and boundary.
+fn reference_ambig(size: u32, calls: &[(u8, u32)]) -> Vec<u8> {
+    let mut regions: Vec<AmbiguousRegion> = Vec::new();
+    for &(data, offset) in calls {
+        if offset >= size {
+            continue;
+        }
+        if LOG2[usize::from(data & 0xF)] != -1 {
+            continue;
+        }
+        if let Some(last) = regions.last_mut() {
+            if last.append(data, offset) {
+                continue;
+            }
+        }
+        regions.push(AmbiguousRegion {
+            start: offset,
+            end: offset + 1,
+            value: data,
+        });
+    }
+    let new_format = size > 0xFF_FFFF || regions.iter().any(|r| r.length() > 0xF);
+    let num_amb = regions.len() as u32;
+    let amb_words = if new_format {
+        0x8000_0000 | num_amb.wrapping_mul(2)
+    } else {
+        num_amb
+    };
+    let mut amb = Vec::new();
+    amb.extend_from_slice(&amb_words.to_be_bytes());
+    for region in &regions {
+        if new_format {
+            pack_new_ambig(&mut amb, region);
+        } else {
+            pack_old_ambig(&mut amb, region);
+        }
+    }
+    amb
+}
+
+#[test]
+fn direct_ambig_builder_matches_region_vector_across_formats() {
+    let check = |name: &str, size: u32, calls: &[(u8, u32)]| {
+        let mut builder = AmbigDataBuilder::new(size);
+        for &(data, offset) in calls {
+            builder.check(data, offset);
+        }
+        let got = builder.get_ambig();
+        let expected = reference_ambig(size, calls);
+        assert_eq!(got, expected, "case {name}");
+    };
+
+    // Empty (old and new format by sequence size).
+    check("empty_old", 100, &[]);
+    check("empty_new_size", 0x0100_0000, &[]);
+
+    // Single region: lengths 1, 15 (old), 16 (new), and > 0xFF_FFFF size.
+    check("one_len1", 100, &[(0xF, 5)]);
+    check(
+        "one_len15",
+        100,
+        &(10..25).map(|o| (0x5, o)).collect::<Vec<_>>(),
+    );
+    check(
+        "one_len16",
+        100,
+        &(10..26).map(|o| (0x5, o)).collect::<Vec<_>>(),
+    );
+    check("one_big_size", 0x0100_0010, &[(0xA, 0x0100_0005)]);
+
+    // Multiple old-format regions (every ambiguity value, high 24-bit offsets).
+    let mut multi_old = Vec::new();
+    let codes = [0x3u8, 0x5, 0x6, 0x7, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF];
+    for (idx, &code) in codes.iter().enumerate() {
+        let base = 0x00FF_FE00 + (idx as u32) * 20;
+        let run = (idx as u32 % 15) + 1;
+        for d in 0..run {
+            multi_old.push((code, base + d));
+        }
+    }
+    check("multi_old", 0x00FF_FFFF, &multi_old);
+
+    // Old-format regions followed by a 16-base run triggering in-place upgrade in `push_region`,
+    // then more regions after the upgrade.
+    let mut upgrade_mid = multi_old.clone();
+    for d in 0..16 {
+        upgrade_mid.push((0xF, 0x00FF_FF00 + d));
+    }
+    upgrade_mid.push((0x7, 0x00FF_FF20));
+    upgrade_mid.push((0x7, 0x00FF_FF21));
+    check("upgrade_mid", 0x00FF_FFFF, &upgrade_mid);
+
+    // Old-format regions where the *last* region triggers in-place upgrade during `get_ambig`.
+    let mut upgrade_last = multi_old.clone();
+    for d in 0..16 {
+        upgrade_last.push((0xE, 0x00FF_FF10 + d));
+    }
+    check("upgrade_last", 0x00FF_FFFF, &upgrade_last);
+
+    // Run longer than MAX_REGION_LENGTH (0xFFF = 4095) splitting across two regions.
+    let long_run: Vec<(u8, u32)> = (0..5000).map(|o| (0xF, 100 + o)).collect();
+    check("split_max_region", 10_000, &long_run);
 }

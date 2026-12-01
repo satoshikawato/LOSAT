@@ -80,12 +80,18 @@ COMMAND_ALIAS_RE = re.compile(
 DYNAMIC_LOADER_RE = re.compile(
     r"\b(?:libloading|dlopen|dlsym|LoadLibrary(?:A|W)?|GetProcAddress)\b"
 )
-LIBC_CALL_RE = re.compile(r"\blibc::(?P<symbol>[A-Za-z_]\w*)")
+# Every `libc` path token: a call, an import (`use libc::{..}`, `use libc::*`, `use libc as c`),
+# `extern crate libc`, or a spaced path (`libc :: x`).
+LIBC_TOKEN_RE = re.compile(r"\blibc\b(?:\s*::\s*(?P<symbol>[A-Za-z_]\w*))?")
 NATIVE_BUILD_RE = re.compile(
     r"\b(?:cc::Build|cmake::|bindgen::|Command\s*::\s*new\s*\(\s*"
     r'["\'](?:cc|gcc|clang|cl|cmake)["\'])'
 )
 NATIVE_DEPENDENCY_NAMES = {"bindgen", "cc", "cmake", "libc", "libloading"}
+# The one reviewed direct libc call: its file, the function whose body holds it, its exact call, and
+# the dependency entry it needs (PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner
+# 2026-11-30 20:55 JST `Q-D2-XFSZ=A`).
+REVIEWED_LIBC_CALL = ("LOSAT/src/cleanup_blastdb_volumes/mod.rs", "ignore_file_size_signal", "libc::signal(libc::SIGXFSZ, libc::SIG_IGN)", "libc@target.cfg(unix).dependencies")
 
 
 @dataclass(frozen=True, order=True)
@@ -147,8 +153,9 @@ def _line_number(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _strip_rust_comments(text: str) -> str:
-    """Replace Rust comments with spaces while preserving offsets/newlines."""
+def _strip_rust_comments(text: str, blank_strings: bool = False) -> str:
+    """Replace Rust comments (and, with `blank_strings`, the contents of string and character
+    literals) with spaces while preserving offsets/newlines."""
 
     chars = list(text)
     i = 0
@@ -188,26 +195,23 @@ def _strip_rust_comments(text: str) -> str:
                 i += len(raw_terminator)
                 raw_terminator = None
             else:
+                if blank_strings and text[i] != "\n":
+                    chars[i] = " "
                 i += 1
             continue
 
-        if in_string:
+        if in_string or in_char:
+            closing_quote = '"' if in_string else "'"
             if escaped:
                 escaped = False
-            elif chars[i] == "\\":
+            elif text[i] == "\\":
                 escaped = True
-            elif chars[i] == '"':
-                in_string = False
-            i += 1
-            continue
-
-        if in_char:
-            if escaped:
-                escaped = False
-            elif chars[i] == "\\":
-                escaped = True
-            elif chars[i] == "'":
-                in_char = False
+            elif text[i] == closing_quote:
+                in_string = in_char = False
+                i += 1
+                continue
+            if blank_strings and text[i] != "\n":
+                chars[i] = " "
             i += 1
             continue
 
@@ -259,6 +263,33 @@ def _enclosing_function(text: str, offset: int) -> str:
 
 def _relative(path: Path, root: Path) -> str:
     return path.resolve().relative_to(root.resolve()).as_posix()
+
+
+def _reviewed_libc_call_span(raw: str, text: str, rel: str) -> tuple[int, int] | None:
+    """Offsets of the reviewed libc call in `text` (comments stripped), or None.
+
+    The call is admitted only in its file, once, in code (not in a string or a comment), and
+    inside the body of its function; every other `libc` token stays a finding.
+    """
+
+    path, function, call, _ = REVIEWED_LIBC_CALL
+    if rel != path or text.count(call) != 1:
+        return None
+    start = text.find(call)
+    code = _strip_rust_comments(raw, blank_strings=True)
+    if code[start : start + len(call)] != call:
+        return None
+    for match in FUNCTION_RE.finditer(code, 0, start):
+        if match.group(1) != function:
+            continue
+        opening = code.find("{", match.end())
+        # A bodiless declaration (`fn name();` in a trait) has no body of its own: the next `{`
+        # belongs to a later item.
+        if opening < 0 or ";" in code[match.end() : opening]:
+            continue
+        if opening < start < _matching_brace(code, opening):
+            return start, start + len(call)
+    return None
 
 
 def _scan_rust_file(path: Path, root: Path) -> tuple[list[Finding], list[Observation]]:
@@ -348,15 +379,28 @@ def _scan_rust_file(path: Path, root: Path) -> tuple[list[Finding], list[Observa
             )
         )
 
-    for match in LIBC_CALL_RE.finditer(text):
+    reviewed_span = _reviewed_libc_call_span(raw, text, rel)
+    if reviewed_span is not None:
+        observations.append(
+            Observation(
+                "rust.reviewed_libc_call",
+                rel,
+                REVIEWED_LIBC_CALL[2],
+                _line_number(text, reviewed_span[0]),
+                "reviewed_process_signal_setup",
+            )
+        )
+    for match in LIBC_TOKEN_RE.finditer(text):
+        if reviewed_span is not None and reviewed_span[0] <= match.start() < reviewed_span[1]:
+            continue
         findings.append(
             Finding(
                 "rust.libc_call",
                 rel,
-                match.group("symbol"),
+                match.group("symbol") or "libc",
                 _line_number(text, match.start()),
                 "production_system_call_candidate",
-                "direct libc call in project production source",
+                "direct libc use in project production source",
             )
         )
 
@@ -599,7 +643,11 @@ def audit_repository(
         findings.extend(file_findings)
         observations.extend(file_observations)
 
-    findings.extend(_scan_manifest(root / "LOSAT" / "Cargo.toml", root))
+    manifest_findings = _scan_manifest(root / "LOSAT" / "Cargo.toml", root)
+    if any(observation.kind == "rust.reviewed_libc_call" for observation in observations):
+        reviewed_dependency = ("cargo.native_dependency", "LOSAT/Cargo.toml", REVIEWED_LIBC_CALL[3])
+        manifest_findings = [f for f in manifest_findings if f.key != reviewed_dependency]
+    findings.extend(manifest_findings)
     findings.extend(_scan_build_scripts(root))
     if _is_reviewed_wasi_crt(root / "LOSAT/build.rs", root):
         observations.append(Observation("build.rust_wasi_crt", "LOSAT/build.rs", "crt1-reactor.o", 1, "reviewed_rust_toolchain_startup"))

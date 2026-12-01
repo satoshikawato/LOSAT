@@ -4414,6 +4414,10 @@ fn ungapped_subject_steps(
         XPrelimSubject::Nt(subject) => subject,
         XPrelimSubject::Stream(stream, oid, _) => {
             x_store = stream.read_stage(oid)?;
+            stream.fetched(
+                oid,
+                crate::algorithm::common::database::AmbiguityFetch::Preliminary,
+            )?;
             crate::sequence::packed_subject::SubjectNt::Packed(&x_store)
         }
     };

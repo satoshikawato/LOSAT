@@ -12,6 +12,7 @@ import {
   describeBrowserThreads,
   describePages,
   describeStalledTest,
+  watchedTest,
   watchStalledTest,
 } from '../e2e/support/browser-threads';
 
@@ -229,6 +230,24 @@ describe('watchStalledTest: the `stalledTest` fixture of every e2e test', () => 
       info,
       100,
     );
+  });
+
+  it('is the test that it watches while that test runs, and an outer one again after a watch inside it (watchedTest)', async () => {
+    const browsers = playwright();
+    const outer = testInfo();
+    const inner = testInfo();
+    expect(watchedTest()).toBeUndefined();
+    await watchStalledTest(
+      browsers,
+      async () => {
+        expect(watchedTest()).toBe(outer);
+        await watchStalledTest(browsers, async () => void expect(watchedTest()).toBe(inner), inner, 100);
+        expect(watchedTest()).toBe(outer);
+      },
+      outer,
+      100,
+    );
+    expect(watchedTest()).toBeUndefined();
   });
 
   it('fails every test where Playwright no longer offers its pages or its listeners', async () => {

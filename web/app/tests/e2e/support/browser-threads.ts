@@ -213,6 +213,16 @@ export interface PlaywrightPages {
   };
 }
 
+let watched: object | undefined;
+
+/**
+ * The test that watchStalledTest watches now (its TestInfo), or undefined: stalled-test.spec.ts checks with it that a
+ * test of support/test.ts and one of support/profile.ts have the `stalledTest` fixture.
+ */
+export function watchedTest(): object | undefined {
+  return watched;
+}
+
 /**
  * The `stalledTest` fixture of support/test.ts, around the test (`use`): a test that ran out of its time, or failed with
  * a page that does not answer a call, fails with describeStalledTest's text on every open page of every browser that
@@ -224,8 +234,12 @@ export interface PlaywrightPages {
  * gone (private-window.spec.ts's own Firefox browsers and its window of a normal profile, results.spec.ts's dot plot
  * test in a Chromium of its own, window-masker-save.spec.ts's second page, the random walks' context of
  * walk/runner.ts, guard-measure.spec.ts's page); when its time runs out, that `finally` has not run and they are read.
- * Thrown, not attached: the reporters cut an attachment's text at 300 characters. Without Playwright's two calls
- * (PlaywrightPages) it fails every test, so an update of Playwright that drops them shows at once.
+ * Thrown at the end, not attached: the reporters cut an attachment's text at 300 characters. The fixture has no time
+ * limit of its own, so the end comes also when a close never returns (support/test.ts).
+ *
+ * Without `_allPages` or `_instrumentation` it fails every test at its setup. A Playwright that renames, or no longer
+ * calls, `runBeforeCloseBrowserContext` passes that setup (its instrumentation answers every `run*` name with a
+ * function) and loses the pages; stalled-test.spec.ts's first test fails then, in each browser.
  */
 export async function watchStalledTest(
   playwright: object,
@@ -247,11 +261,14 @@ export async function watchStalledTest(
       if (testInfo.status === 'timedOut' || testInfo.status === 'failed') await read().catch(() => undefined);
     },
   };
+  const outer = watched;
+  watched = testInfo;
   instrumentation.addListener(listener);
   try {
     await use();
   } finally {
     instrumentation.removeListener(listener);
+    watched = outer;
   }
   const text = await read();
   if (text !== undefined) throw new Error(text);

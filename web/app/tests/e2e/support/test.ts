@@ -18,7 +18,7 @@
 // launches itself), with the pages of all of them, read before the first of them closes. Not read: the pages that a
 // test closes itself in a `finally` when it fails other than by running out of its time (watchStalledTest names
 // them). A stall of a page's call, as press-stays.spec.ts:180's on CI (line WQA's D47), otherwise said only "Test
-// timeout of 120000ms exceeded".
+// timeout of 120000ms exceeded". stalled-test.spec.ts fails where a test runs without the fixture.
 import { test as base } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';
@@ -28,7 +28,13 @@ export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>(
     if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
     await use(context);
   },
-  stalledTest: [async ({ playwright }, use, testInfo) => watchStalledTest(playwright, () => use(), testInfo), { auto: true }],
+  stalledTest: [
+    async ({ playwright }, use, testInfo) => watchStalledTest(playwright, () => use(), testInfo),
+    // No time limit of its own, as uploadableOutputs: a teardown before it that uses up the test's time must not skip
+    // the text. Firefox's close of support/profile.ts's context on disk closes the browser, and with a page that
+    // never answers that close never returns; the pages were read at its start.
+    { auto: true, timeout: 0 },
+  ],
   uploadableOutputs: [
     async ({}, use, testInfo) => {
       await use();

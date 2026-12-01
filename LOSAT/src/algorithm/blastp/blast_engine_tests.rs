@@ -3569,13 +3569,18 @@ fn hard_mask_starts_and_ends_move_the_table() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
 // The recount of a PHI-BLAST call (`recount_shown_identities::<true>`) of an HSP whose Seq-align
 // runs past the end of its query (a long subject's merged HSP, review PS8a-2 B1): the letters the
 // query lacks are the row's gap character, so a column of one facing the subject's gap is an
 // identity and a positive, one facing a subject letter neither. The recount of another call
 // leaves an HSP whose letters are not all there as it is (as before PS8a-2: such an HSP is no
 // other program's); both recount an HSP inside its letters alike. The subject's O (outside the
-// HSPs) makes the recount count its HSPs again.
+// HSPs) makes the recount count its HSPs again. The call's engine counts, made with the recount
+// (`report_prep::recounted_call_counts`), are PHI-BLAST's 0 for every HSP, whatever the HSP's
+// counts before the recount (its traceback counts no identities; line DBID phirc review 1 S1,
+// where a count above 0 made the check of a query found by a subject's id refuse `nident`), and
+// another call's the counts that the recount replaced.
 #[test]
 fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     let hsp = |q_end: usize, length: usize, ops: Vec<GapEditOp>| {
@@ -3627,32 +3632,18 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         let mut hit_list = BlastpHitList::new(10);
         hit_list.update(list);
         let mut hit_lists = vec![Some(hit_list)];
-        let mut engine_counts = super::super::seqalign::EngineCounts::default();
         let shown_queries = ShownQueries {
             records: &queries,
             bioseq: None,
             phi_shown: &[],
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
-        if phi {
-            recount_shown_identities::<true>(
-                &mut hit_lists,
-                shown_queries,
-                shown_subjects,
-                ScoringMatrix::Blosum62,
-                (false, None),
-                &mut engine_counts,
-            );
-        } else {
-            recount_shown_identities::<false>(
-                &mut hit_lists,
-                shown_queries,
-                shown_subjects,
-                ScoringMatrix::Blosum62,
-                (false, None),
-                &mut engine_counts,
-            );
-        }
+        let engine_counts = report_prep::recounted_call_counts(
+            phi,
+            &mut hit_lists,
+            (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
+            false,
+        );
         let hsps = hit_lists[0].take().unwrap().hsplist_array[0].hsps.clone();
         (hsps, engine_counts)
     };
@@ -3663,20 +3654,33 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     assert_eq!(hsps[0].mismatch, -1);
     assert_eq!(hsps[0].identity, 87.5);
     assert_eq!(hsps[0].gap_letters(), 2);
-    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 5);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
     // Trailing `Ins(2)` is a subject end gap (spaces, not `-`), so `-` past the query end does not
     // match it (`alnvec.cpp:361-373`).
     assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (5, 5));
     assert_eq!(hsps[2].mismatch, 1);
+    // PHI-BLAST's Seq-aligns: 0 for every HSP (the engine's 5, 1 and 1 before the recount).
+    for (hsp_index, hsp) in hsps.iter().enumerate() {
+        assert_eq!(
+            engine_counts.num_ident((0, 0, hsp_index as u32), hsp.num_ident),
+            0
+        );
+    }
     let (hsps, engine_counts) = recount(false);
     assert_eq!(
         (hsps[0].num_ident, hsps[0].num_positives, hsps[0].mismatch),
         (5, 5, 0)
     );
-    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 0);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
     assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (1, 5));
+    // Another call's: the engine's 1 of the HSP that the recount counted again (4), the shown
+    // counts of the others, which it left as they were.
+    let seqalign_num_ident: Vec<usize> = hsps
+        .iter()
+        .enumerate()
+        .map(|(hsp_index, hsp)| engine_counts.num_ident((0, 0, hsp_index as u32), hsp.num_ident))
+        .collect();
+    assert_eq!(seqalign_num_ident, [5, 1, 1]);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
@@ -3728,7 +3732,7 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
         best_evalue: 0.0,
     });
     let mut hit_lists = vec![Some(hit_list)];
-    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
     recount_shown_identities::<false>(
         &mut hit_lists,
         ShownQueries {
@@ -3805,7 +3809,7 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
         best_evalue: 0.0,
     });
     let mut hit_lists = vec![Some(hit_list)];
-    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    let mut engine_counts = super::super::seqalign::EngineCounts::of_call(false);
     recount_shown_identities::<false>(
         &mut hit_lists,
         ShownQueries {

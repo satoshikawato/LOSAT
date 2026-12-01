@@ -1492,7 +1492,7 @@ impl BatchPrefetch {
 /// NCBI's scope of the query records at the prefetch of each query batch of a BLASTX run
 /// (`common::database::PrefetchQueries`), whose reader drops each batch once it is reported: the
 /// batch's records (those that the `-query_loc` range skipped included, `input::shown_ids`;
-/// `query_batch::QueryScope::of_shown`), and in outfmt 5, whose scope the formatter keeps, those
+/// `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter keeps, those
 /// of the batches before, which the run keeps as they are reported (`reported`), against a
 /// database whose prefetch can stop only (`BlastxDatabase::prefetch_can_stop`, asked at the first
 /// batch reported; review 3 of line DBID loadord, M1). `query_batch::QueryScopes`, the owner of the
@@ -1503,7 +1503,7 @@ impl BatchPrefetch {
 pub(super) struct BatchScopes<'a> {
     /// The run's database where its reports include outfmt 5.
     database: Option<&'a BlastxDatabase>,
-    before: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScope>>,
+    before: std::cell::RefCell<Option<crate::seqid::relation::QueryIndex>>,
     /// Whether the database's prefetch can stop, asked once.
     keeps: std::cell::OnceCell<bool>,
 }
@@ -1520,12 +1520,9 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The scope at the prefetch of the batch of the records `queries`.
-    pub(super) fn of_batch(
-        &self,
-        queries: &[FastaRecord],
-    ) -> crate::blastinput::query_batch::QueryScope {
+    pub(super) fn of_batch(&self, queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
         let mut scope =
-            crate::blastinput::query_batch::QueryScope::of_shown(super::input::shown_ids(queries));
+            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
         if let Some(before) = self.before.borrow().as_ref() {
             scope.extend(before);
         }
@@ -1542,7 +1539,7 @@ impl<'a> BatchScopes<'a> {
             return;
         }
         let batch =
-            crate::blastinput::query_batch::QueryScope::of_shown(super::input::shown_ids(queries));
+            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
         self.before
             .borrow_mut()
             .get_or_insert_with(Default::default)

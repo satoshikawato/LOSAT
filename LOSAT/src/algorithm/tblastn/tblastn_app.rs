@@ -1703,12 +1703,12 @@ fn scope_of_batch(
     input_records: &[FastaRecord],
     input: std::ops::Range<usize>,
     xml_end: Option<usize>,
-) -> crate::blastinput::query_batch::QueryScope {
+) -> crate::seqid::relation::QueryIndex {
     if let Some(psi) = pssm {
         return psi.query_scope();
     }
     let input = xml_end.map_or(input, |end| 0..end.min(input_records.len()));
-    crate::blastinput::query_batch::QueryScope::of_shown_records(&input_records[input])
+    crate::blastinput::query_batch::index_of_shown_records(&input_records[input])
 }
 
 /// The check of line RG item X7 in a TBLASTN database search: what every batch's check reads.

@@ -263,6 +263,50 @@ pub(super) struct BlastnDatabase {
     /// Requested `-num_threads` of this search (used to refuse `amb > next` traceback reads at
     /// 2+ threads where NCBI BLAST+ aborts).
     mt_threads: usize,
+    /// The subjects traced on the slices of NCBI's partial fetch whose ambiguity data the
+    /// rebuild of the whole sequence reads past (`traceback_listed`), for the reports' reads of
+    /// them (`reported_subjects`); empty on an undamaged database.
+    pub(super) overruns: Overruns,
+}
+
+/// The sequences of `BlastnDatabase::overruns`, by ordinal id: where NCBI's rebuild reads past
+/// their ambiguity data (`seqdb::AmbiguityReach`) and the error of such a read.
+#[derive(Debug, Default)]
+pub(super) struct Overruns {
+    /// Whether `traced` holds one (read before its lock).
+    any: std::sync::atomic::AtomicBool,
+    traced: std::sync::Mutex<HashMap<u32, Overrun>>,
+}
+
+/// A sequence of `Overruns`: its length, where NCBI's rebuild reads past its ambiguity data, and
+/// the error of such a read.
+#[derive(Clone, Debug)]
+struct Overrun {
+    length: usize,
+    reach: crate::seqdb::AmbiguityReach,
+    error: Arc<SeqDbError>,
+}
+
+impl Overruns {
+    fn insert(&self, ordinal: u32, overrun: Overrun) {
+        self.traced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(ordinal, overrun);
+        self.any.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The overrun of sequence `ordinal`, or `None`.
+    fn get(&self, ordinal: u32) -> Option<Overrun> {
+        if !self.any.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        self.traced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
 }
 
 /// The query batch whose reports the loop writes next (LOSAT_X_RPTSTREAM, which writes each batch's
@@ -442,7 +486,7 @@ impl BlastnDatabase {
             ),
         };
         self.db
-            .nucleotide_iupac_range_with(ordinal, from, to, ambiguity)
+            .loader_iupac_range_with(ordinal, from, to, ambiguity)
             .map_err(|error| database_error(error, self.program))
     }
 
@@ -572,6 +616,7 @@ impl BlastnDatabase {
             parsed_seqids,
             program: app.name(),
             mt_threads: 1,
+            overruns: Default::default(),
         })
     }
 
@@ -1482,7 +1527,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 // The sequence comes in BLASTNA with its ambiguity codes, as the whole sequence (NCBI's
 // partial fetch of the HSP ranges with fences gives the same alignments; decision 87 of
-// the campaign: the whole sequence first).
+// the campaign: the whole sequence first), except where the slices of that fetch have other
+// letters than the whole sequence (runs whose offsets decrease, `seqdb::na8_runs_descend`).
 // The traceback is outside the handler of the reader's errors of the preliminary search
 // (local_blast.cpp:240-251), so a sequence that cannot be read there is the application's
 // `BLAST Database error` (`database_error`).
@@ -1507,13 +1553,23 @@ where
 /// 'B' (`mask_hard_letters`; NCBI's fetch with `check_oid_exclusion` applies the masks,
 /// seqsrc_seqdb.cpp:324-353), the masks read with the sequence (`BlastnDatabase::sequence_masks`).
 ///
+/// Where NCBI fetches parts of a sequence (`gapped`: a search with a traceback, whose fetch alone
+/// NCBI makes in parts; `SeqDb::supports_partial_fetching`) and the slices'
+/// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
+/// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
+/// fences, and its lists (`lists`: NCBI's batch of the sequence, one list per query, in the
+/// order NCBI traces them) are traced on them in turn until one meets a fence; that list and
+/// every later one are traced on the whole sequence, as NCBI's traceback does. Each list then
+/// gives its own result.
+///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases is decoded in
 /// the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`),
 /// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
 /// again from `kept`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn traceback_listed<T, P, R, I, K, S>(
+pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,
+    gapped: bool,
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
     parallel: bool,
@@ -1521,6 +1577,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S>(
     new_scratch: &I,
     traceback: &K,
     spans: &S,
+    lists: &L,
 ) -> Result<Vec<R>>
 where
     T: Send,
@@ -1529,6 +1586,7 @@ where
     I: Fn() -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
     S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
+    L: Fn(&P) -> Vec<P> + Sync + Send,
 {
     let db = &database.db;
     let (program, mt_threads) = (database.program, database.mt_threads);
@@ -1544,60 +1602,112 @@ where
             .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
             .to_vec())
     };
-    let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<R>> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
+    // NCBI fetches in parts for the traceback alone: an ungapped search (`-ungapped`, no
+    // traceback) re-evaluates its HSPs on the whole sequence.
+    let partial = gapped && db.supports_partial_fetching();
+    let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
         };
         let stored = x_read_sequence(db, ordinal).map_err(read_error)?;
         let length = stored.nucleotide_len(0).map_err(read_error)?;
+        let fetch_error =
+            |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+        // The letters of NCBI's partial fetch of `ranges` (with fences). Where NCBI fetches whole
+        // (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the whole sequence's
+        // letters.
+        let slices = |ranges: &[(usize, usize)]| -> Result<Vec<u8>> {
+            let mut blastna = stored
+                .x_nucleotide_blastna_ranges(0, ranges, partial)
+                .map_err(fetch_error)?;
+            if let Some(masks) = &masks {
+                mask_hard_letters(&mut blastna, masks, ranges);
+            }
+            Ok(blastna)
+        };
+        // The traceback of `list` on the letters of the partial fetch, or `None` when an
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
+        let on_slices = |scratch: &mut T, blastna: &[u8], list: &P| -> Option<Option<R>> {
+            let fenced = std::sync::atomic::AtomicBool::new(false);
+            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced));
+            let result = traceback(scratch, ordinal, subject, list);
+            (!fenced.into_inner()).then_some(result)
+        };
         let x_in_ranges = x_ranged && length >= x_min;
         if x_ranged {
             crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
         }
         if x_in_ranges {
-            let ranges = x_partial_ranges(spans(kept), length);
-            let mut blastna = stored
-                .x_nucleotide_blastna_ranges(0, &ranges)
-                .map_err(|error| {
-                    shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
-                })?;
-            if let Some(masks) = &masks {
-                mask_hard_letters(&mut blastna, masks, &ranges);
-            }
-            let fenced = std::sync::atomic::AtomicBool::new(false);
-            let subject = BlastnSubjectRef {
-                length,
-                packed: stored.nucleotide_packed(0),
-                letters: None,
-                blastna: Some(&blastna[1..=length]),
-                store: None,
-                x_fenced: Some(&fenced),
-                block: None,
-            };
-            let result = traceback(scratch, ordinal, subject, kept);
+            let ranges = shared::x_partial_ranges(spans(kept), length);
+            let blastna = slices(&ranges)?;
+            let traced = on_slices(scratch, &blastna, kept);
             drop(blastna);
-            let fenced = fenced.into_inner();
-            x_tb_range_count(length, &ranges, fenced);
-            if !fenced {
+            x_tb_range_count(length, &ranges, traced.is_none());
+            if let Some(result) = traced {
                 x_done_block(stored);
-                return Ok(result);
+                return Ok(result.map(Traced::One));
             }
         }
-        let result = x_traceback_whole(
-            &stored,
-            length,
-            masks.as_deref(),
-            scratch,
-            ordinal,
-            kept,
-            traceback,
-        )
-        .map_err(|error| {
-            shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
-        })?;
+        let (_, runs, reach) = stored.nucleotide_stored_reach(0).map_err(fetch_error)?;
+        // A fetch of the whole sequence whose ambiguity data NCBI's rebuild reads past.
+        let overrun = || Err(fetch_error(stored.overrun_error(0)));
+        // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
+        // offsets decrease (`na8_runs_descend`): only then are the traceback's lists traced on
+        // the slices, whose alignments are those of the whole sequence when they meet no fence.
+        // NCBI's slices read ambiguity data that its rebuild of the whole sequence reads past up
+        // to their own end (`reach`), so the slices are traced where they end before the reach
+        // (`slices` fails where they do not, `x_nucleotide_blastna_ranges`), and the reports'
+        // reads of the subject are checked in turn (`BlastnDatabase::overruns`).
+        if partial && !x_in_ranges && (crate::seqdb::na8_runs_descend(&runs) || reach.is_some()) {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+            // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
+            // fence; NCBI then fetches the whole sequence once, for that list and the later ones.
+            let blastna = slices(&shared::x_partial_ranges(spans(kept), length))?;
+            let mut whole: Option<Vec<u8>> = None;
+            let mut traced = Vec::new();
+            for list in lists(kept) {
+                if whole.is_none() {
+                    if let Some(result) = on_slices(scratch, &blastna, &list) {
+                        traced.extend(result);
+                        continue;
+                    }
+                    if reach.is_some() {
+                        return overrun();
+                    }
+                    whole = Some(x_blastna_whole(&stored, length, &runs, masks.as_deref()));
+                }
+                let whole = whole.as_deref().expect("decoded at the first fenced list");
+                let subject = x_listed_subject(&stored, length, whole, None);
+                traced.extend(traceback(scratch, ordinal, subject, &list));
+            }
+            drop(blastna);
+            if let Some(whole) = whole {
+                x_done_bytes(whole);
+            }
+            if let Some(reach) = reach {
+                let error = Arc::new(stored.overrun_error(0));
+                let overrun = Overrun {
+                    length,
+                    reach,
+                    error,
+                };
+                database.overruns.insert(ordinal, overrun);
+            }
+            x_done_block(stored);
+            return Ok(Some(Traced::Lists(traced)));
+        }
+        if reach.is_some() {
+            return overrun();
+        }
+        let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
+        let subject = x_listed_subject(&stored, length, &blastna, None);
+        let result = traceback(scratch, ordinal, subject, kept);
+        x_done_bytes(blastna);
         x_done_block(stored);
-        Ok(result)
+        Ok(result.map(Traced::One))
     };
     #[cfg(all(
         feature = "parallel",
@@ -1611,7 +1721,7 @@ where
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let found: Vec<Result<Option<R>>> = pool.install(|| {
+        let found: Vec<Result<Option<Traced<R>>>> = pool.install(|| {
             listed
                 .par_iter()
                 .map(|entry| {
@@ -1626,7 +1736,7 @@ where
         });
         let mut results = Vec::with_capacity(found.len());
         for result in found {
-            results.extend(result?);
+            Traced::put(result?, &mut results);
         }
         return Ok(results);
     }
@@ -1639,101 +1749,63 @@ where
     let mut scratch = new_scratch();
     let mut results = Vec::new();
     for entry in listed {
-        results.extend(one(&mut scratch, entry)?);
+        Traced::put(one(&mut scratch, entry)?, &mut results);
     }
     Ok(results)
 }
 
-/// The traceback of `traceback_listed` on the whole sequence of `stored`.
-/// `hard_masks`: the masks of a search with `-db_hard_mask` (`mask_hard_letters`). A read error
-/// is returned as the reader gives it, for the caller's report (`traceback_read_error`).
-fn x_traceback_whole<T, P, R, K>(
-    stored: &SequenceBlock,
-    length: usize,
-    hard_masks: Option<&[(u32, u32)]>,
-    scratch: &mut T,
-    ordinal: u32,
-    kept: &P,
-    traceback: &K,
-) -> std::result::Result<Option<R>, SeqDbError>
-where
-    K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R>,
-{
-    let mut blastna = x_blastna(stored)?;
-    if let Some(masks) = hard_masks {
-        mask_hard_letters(&mut blastna, masks, &[(0, length)]);
+/// What `traceback_listed` traced of a listed sequence: the result of its kept HSPs, or of each
+/// of its lists where they are traced in turn (a damaged sequence's traceback on slices).
+enum Traced<R> {
+    One(R),
+    Lists(Vec<R>),
+}
+
+impl<R> Traced<R> {
+    fn put(traced: Option<Self>, results: &mut Vec<R>) {
+        match traced {
+            Some(Traced::One(result)) => results.push(result),
+            Some(Traced::Lists(lists)) => results.extend(lists),
+            None => {}
+        }
     }
-    let subject = BlastnSubjectRef {
+}
+
+/// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters
+/// `blastna` (with the sentinel bytes) decoded whole or in slices (`fenced`: the flag that an
+/// alignment on slices sets when it meets a fence).
+fn x_listed_subject<'a>(
+    stored: &'a SequenceBlock,
+    length: usize,
+    blastna: &'a [u8],
+    fenced: Option<&'a std::sync::atomic::AtomicBool>,
+) -> BlastnSubjectRef<'a> {
+    BlastnSubjectRef {
         length,
         packed: stored.nucleotide_packed(0),
         letters: None,
         // The kernel's BLASTNA has no sentinel bytes.
         blastna: Some(&blastna[1..=length]),
         store: None,
-        x_fenced: None,
+        x_fenced: fenced,
         block: None,
-    };
-    let result = traceback(scratch, ordinal, subject, kept);
-    x_done_bytes(blastna);
-    Ok(result)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519
-// (blast_seqsrc.h:203-204: BLAST_SEQSRC_MINGAP 1024, BLAST_SEQSRC_OVERHANG 1024.) The ranges
-// come from every HSP that the batch keeps of the sequence (`BLAST_SetupPartialFetching`,
-// blast_traceback.c:1320-1370); the merged ranges do not depend on the order of equal starts.
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): NCBI's partial-fetch ranges of a sequence of `length` bases
-/// whose HSPs cover `spans` (`[from, to)`): each widened by 1024 bases on both sides within the
-/// sequence, sorted by start, and merged into the range before unless it starts more than 1024
-/// bases after that one's end. Sorted and disjoint.
-pub(super) fn x_partial_ranges(
-    spans: impl IntoIterator<Item = (usize, usize)>,
-    length: usize,
-) -> Vec<(usize, usize)> {
-    x_partial_ranges_padded(spans, length, x_tb_range_pad())
-}
-
-/// EXPERIMENT (`LOSAT_X_BNTBRANGEPAD=<bases>`, a test knob): NCBI's 1024 of `x_partial_ranges`
-/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback meet
-/// fences, so that the tests reach the whole sequence's second traceback. Not below 16: the
-/// start of a gapped alignment is found by reading up to 12 bases on each side of the seed
-/// (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
-fn x_tb_range_pad() -> usize {
-    static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *PAD.get_or_init(|| {
-        std::env::var("LOSAT_X_BNTBRANGEPAD")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .filter(|pad| (16..=1 << 20).contains(pad))
-            .unwrap_or(1024)
-    })
-}
-
-fn x_partial_ranges_padded(
-    spans: impl IntoIterator<Item = (usize, usize)>,
-    length: usize,
-    pad: usize,
-) -> Vec<(usize, usize)> {
-    #[allow(non_snake_case)]
-    let (OVERHANG, MINGAP) = (pad, pad);
-    let mut ranges: Vec<(usize, usize)> = spans
-        .into_iter()
-        .map(|(from, to)| {
-            (
-                from.saturating_sub(OVERHANG).min(length),
-                to.saturating_add(OVERHANG).min(length),
-            )
-        })
-        .collect();
-    ranges.sort_unstable_by_key(|range| range.0);
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (from, to) in ranges {
-        match merged.last_mut() {
-            Some(last) if from <= last.1.saturating_add(MINGAP) => last.1 = last.1.max(to),
-            _ => merged.push((from, to)),
-        }
     }
-    merged
+}
+
+/// The BLASTNA letters of the whole sequence of `stored` (its `length` and `runs`:
+/// `SequenceBlock::nucleotide_stored`), with the sentinel bytes. `hard_masks`: the masks of a
+/// search with `-db_hard_mask` (`mask_hard_letters`).
+fn x_blastna_whole(
+    stored: &SequenceBlock,
+    length: usize,
+    runs: &[crate::seqdb::AmbiguityRun],
+    hard_masks: Option<&[(u32, u32)]>,
+) -> Vec<u8> {
+    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
+    if let Some(masks) = hard_masks {
+        mask_hard_letters(&mut blastna, masks, &[(0, length)]);
+    }
+    blastna
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their
@@ -2504,6 +2576,10 @@ pub(super) fn reported_subjects(
                     .map(move |hsp_list| (query, hsp_list.oid))
             }),
     );
+    // Whether a report reads the aligned strings, which read the subjects' bases through NCBI's
+    // data loader (`shared::LoadedParts`).
+    let strings = writers.reads_aligned_rows();
+    check_overruns_read(database, hit_lists, &prefetch, strings)?;
     // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below).
     let recorded = database
         .written_batch
@@ -2589,6 +2665,8 @@ pub(super) fn reported_subjects(
         database.program,
         lookups,
     );
+    // The parts of the subjects, by rank, that the reports read of their holders.
+    let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
             .get(&ordinal)
@@ -2645,6 +2723,19 @@ pub(super) fn reported_subjects(
                 )
             }
         };
+        // The reports read the subject's parts of a holder (`shared::LoadedParts`), whose reads
+        // are gathered by rank at the first holder.
+        if read != ordinal {
+            let parts = holder_parts.get_or_init(|| {
+                let mut parts = vec![shared::LoadedParts::default(); ordinals.len()];
+                for (rank, read) in x_shown_parts(hit_lists, &prefetch, strings) {
+                    parts[rank as usize].merge(read);
+                }
+                parts
+            });
+            shared::check_holder_read(db, read, &parts[rank(ordinal) as usize])
+                .map_err(|error| database_error(error, database.program))?;
+        }
         let store = if letters {
             Some(reported_store(db, read, database.program)?)
         } else {
@@ -2722,6 +2813,83 @@ pub(super) fn reported_subjects(
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The reports' reads of the subjects traced on slices whose ambiguity data NCBI's rebuild of the
+/// whole sequence reads past (`BlastnDatabase::overruns`): a batch that prefetches
+/// (`BatchPrefetch::prefetches`), and the reports that read the aligned strings (`strings`), read
+/// each subject's parts (`x_shown_parts`) through NCBI's data loader, whose slices up to the one
+/// that holds the last base read (`seqdb::loader_end`) read the data up to their end; a read past
+/// them (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
+fn check_overruns_read(
+    database: &BlastnDatabase,
+    hit_lists: &[Option<BlastnHitList>],
+    prefetch: &shared::BatchPrefetch,
+    strings: bool,
+) -> Result<()> {
+    if !database
+        .overruns
+        .any
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return Ok(());
+    }
+    for (oid, parts) in x_shown_parts(hit_lists, prefetch, strings) {
+        let Some(overrun) = database.overruns.get(oid) else {
+            continue;
+        };
+        let to = parts.to(overrun.length);
+        if overrun
+            .reach
+            .reads_past(crate::seqdb::loader_end(overrun.length, to))
+        {
+            return Err(shared::database_error_of(&overrun.error, database.program));
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-956
+/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`,
+/// and `shared::check_holder_read` of their holders), as `hit_lists` names them, with the parts
+/// that each of their lists reads (`shared::LoadedParts`): of the queries whose batch prefetches
+/// (`BatchPrefetch::prefetches`), each HSP's subject range, flipped on the query's minus strand
+/// (whose Seq-align has the query row on the minus strand and the subject row on the plus
+/// strand), and, where a report reads the aligned strings (`strings`), of every query, the range
+/// with, on the minus strand, its mirrored bases (the reports reverse a minus-strand Seq-align's
+/// rows, so the subject row is on the minus strand).
+fn x_shown_parts<'h>(
+    hit_lists: &'h [Option<BlastnHitList>],
+    prefetch: &'h shared::BatchPrefetch,
+    strings: bool,
+) -> impl Iterator<Item = (u32, shared::LoadedParts)> + 'h {
+    hit_lists
+        .iter()
+        .enumerate()
+        .filter(move |&(query, _)| strings || prefetch.prefetches(query))
+        .filter_map(|(query, hit_list)| Some((prefetch.prefetches(query), hit_list.as_ref()?)))
+        .flat_map(move |(prefetches, hit_list)| {
+            hit_list
+                .hsplist_array
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(move |hsp_list| {
+                    let mut parts = shared::LoadedParts::default();
+                    for hsp in &hsp_list.hsps {
+                        let minus = hsp.query_frame < 0;
+                        parts.add(
+                            (hsp.internal_s_offset_0, hsp.internal_s_end_0),
+                            prefetches.then_some(minus),
+                            strings.then_some(minus),
+                        );
+                    }
+                    (hsp_list.oid, parts)
+                })
+        })
+}
+
 // No NCBI counterpart: NCBI's formatter reads the Bioseq of its scope (the references above
 // `reported_subjects`); this is the form in which LOSAT holds a reported sequence's data.
 /// The stored data of database sequence `ordinal` that a report reads its letters from: its
@@ -2730,19 +2898,23 @@ pub(super) fn reported_subjects(
 /// (`SequenceBlock::nucleotide_stored`). The store is the read's buffer cut to the 2-bit data, a
 /// quarter of a byte per letter, as `common::database::x_read_nucleotide_store` keeps it: with
 /// LOSAT_X_BNMAPPED a buffer of 1 MiB or more is mapped and leaves at the store's drop (it is not
-/// given back to `x_mapped::X_BYTES`), and no copy is made in the heap. LOSAT's refusals of a
-/// read name `program` (`BlastnDatabase::program`).
+/// given back to `x_mapped::X_BYTES`), and no copy is made in the heap. Where NCBI's data loader
+/// gives other letters than the whole sequence's (`PackedNucleotide::loader`: a sequence of more
+/// than one slice whose runs' offsets decrease, only a damaged database), the store is the
+/// loader's. LOSAT's refusals of a read name `program` (`BlastnDatabase::program`).
 fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucleotide> {
     let read_error = |error| database_error(error, program);
     let block = x_read_sequence(db, ordinal).map_err(read_error)?;
-    let (length, runs) = block.nucleotide_stored(0).map_err(read_error)?;
+    // A sequence whose ambiguity data NCBI's rebuild of the whole sequence reads past is reported
+    // only where its traceback and its reports read slices before the reach
+    // (`check_overruns_read`); the loader's slices are rebuilt from every entry the data hold.
+    let (length, runs, _) = block.nucleotide_stored_reach(0).map_err(read_error)?;
     let packed = block.x_into_nucleotide_packed();
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    Ok(PackedNucleotide::x_from_stored_buffer(
-        packed, length, &runs,
-    ))
+    let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
+    Ok(store.loader(&runs).unwrap_or(store))
 }
 
 /// A reported sequence's record, its stored data (`reported_store`, when the reports show

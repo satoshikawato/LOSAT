@@ -166,6 +166,9 @@ impl<'a> XStageSubjects<'a> {
                 // `-db_hard_mask` the stages read `B` over its masks (`XDbStream::read_stage`).
                 drop(slot);
                 let store = stream.read_stage(oid)?;
+                // NCBI reads the subject's ambiguity data here (the traceback's and the redo's
+                // fetch, `AmbiguityFetch::Traceback`).
+                stream.fetched(oid, stream.traceback_fetch())?;
                 slot = stores[at].lock().unwrap_or_else(|e| e.into_inner());
                 Ok(XHeld::Store(Arc::clone(slot.get_or_insert(store))))
             }

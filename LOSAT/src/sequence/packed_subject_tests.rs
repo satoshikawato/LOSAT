@@ -316,7 +316,9 @@ fn a_stored_sequence_reads_as_ncbis_reader_reads_it() {
             for i in 0..block.len() {
                 let packed = block.nucleotide_packed(i);
                 let length = block.nucleotide_len(i).unwrap();
-                let runs = block.ambiguity_runs(i).unwrap();
+                let runs = block
+                    .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
+                    .unwrap();
                 let store = PackedNucleotide::from_stored(packed, length, &runs);
                 let blastna = block.nucleotide_blastna(i).unwrap();
                 let mut out = Vec::new();

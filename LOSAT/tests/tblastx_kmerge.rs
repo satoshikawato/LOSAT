@@ -246,16 +246,21 @@ fn tied_hsps_of_two_queries_give_the_report_of_the_switch_off() {
         let (report, _) = tblastx(&query, &subject, threads, &[]);
         assert_eq!(report, expected, "no statistics, threads {threads}");
     }
-    let chunks = ("LOSAT_TBLASTX_TEST_CHUNK_SIZE", "700");
-    let (chunked, _) = tblastx(&query, &subject, 1, &[chunks, SWITCH_OFF]);
-    assert!(!chunked.is_empty(), "no hits with chunks");
-    for threads in [1, 4, 8, 16] {
-        let what = format!("chunks, threads {threads}");
-        let (report, stderr) = tblastx(&query, &subject, threads, &[STATS, chunks]);
-        assert_eq!(report, chunked, "{what}");
-        assert_kmerge_ran(&stderr, 1, &what);
-        let [_, chunks_merged, _, _, _] = kmerge(&stderr);
-        assert!(chunks_merged >= 18, "{what}:\n{stderr}");
+    // `LOSAT_TBLASTX_TEST_CHUNK_SIZE` acts in debug builds only (`tblastx_max_dbseq_len_for_run`,
+    // under `cfg(debug_assertions)`): a release build searches each subject frame whole, so it
+    // merges no chunks and the chunked half applies to debug builds alone.
+    if cfg!(debug_assertions) {
+        let chunks = ("LOSAT_TBLASTX_TEST_CHUNK_SIZE", "700");
+        let (chunked, _) = tblastx(&query, &subject, 1, &[chunks, SWITCH_OFF]);
+        assert!(!chunked.is_empty(), "no hits with chunks");
+        for threads in [1, 4, 8, 16] {
+            let what = format!("chunks, threads {threads}");
+            let (report, stderr) = tblastx(&query, &subject, threads, &[STATS, chunks]);
+            assert_eq!(report, chunked, "{what}");
+            assert_kmerge_ran(&stderr, 1, &what);
+            let [_, chunks_merged, _, _, _] = kmerge(&stderr);
+            assert!(chunks_merged >= 18, "{what}:\n{stderr}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

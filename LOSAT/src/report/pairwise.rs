@@ -3861,6 +3861,7 @@ fn blastp_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    nucleotide: bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
         super::query_anchored::Hsps::default(),
@@ -3868,7 +3869,13 @@ fn blastp_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| blastp_row_segments(&hit.hit, segments),
+        |hit, segments| {
+            if nucleotide {
+                blastn_row_segments(hit, segments)
+            } else {
+                blastp_row_segments(&hit.hit, segments)
+            }
+        },
     )
 }
 
@@ -3899,15 +3906,24 @@ pub(crate) fn blastn_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| match hit.left_of_record() {
-            Some(left) if hit.hit.gap_info.is_none() => {
-                super::serial::seqalign::nucleotide_left_of_record_segments(
-                    &hit.hit, left, segments,
-                )
-            }
-            _ => super::serial::seqalign::nucleotide_row_segments(&hit.hit, segments),
-        },
+        blastn_row_segments,
     )
+}
+
+/// The Dense-seg segments of a BLASTN HSP, for its rows in outfmt 1 to 4 (`blastn_section_hsps`):
+/// `seqalign::nucleotide_row_segments`. `blast_formatter` also gives them to the rows of a BLASTN
+/// Seq-align that the BLASTP writer shows (a file whose first archive is another program's:
+/// `blastp_section_hsps`).
+fn blastn_row_segments(
+    hit: &PairwiseHit,
+    segments: &mut super::serial::seqalign::Segments,
+) -> super::query_anchored::HspStrands {
+    match hit.left_of_record() {
+        Some(left) if hit.hit.gap_info.is_none() => {
+            super::serial::seqalign::nucleotide_left_of_record_segments(&hit.hit, left, segments)
+        }
+        _ => super::serial::seqalign::nucleotide_row_segments(&hit.hit, segments),
+    }
 }
 
 /// `section_hsps` of a BLASTX section (`seqalign::translated_row_segments`: a nucleotide query row
@@ -4095,7 +4111,7 @@ pub(crate) fn blastp_section_aborts(
         rows,
         subject_titles,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query),
+        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query, false),
     )
 }
 
@@ -4126,6 +4142,7 @@ pub(crate) fn blastp_section_frees(
         &group,
         (&[], None),
         |_| false,
+        false,
     ))
 }
 
@@ -4427,6 +4444,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                self.config.nucleotide_rows(),
             )
         })
     }

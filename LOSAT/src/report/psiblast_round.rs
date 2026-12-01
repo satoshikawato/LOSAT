@@ -517,6 +517,7 @@ impl QuerySections for RoundSections<'_> {
                 group,
                 (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                false,
             )
         })
     }

@@ -98,7 +98,11 @@ impl LoaderBioseq {
             })
             .collect::<Result<Vec<_>>>()?;
         let protein = db.seqtype() == SeqType::Protein;
-        let length = entry.length as u32;
+        let length = u32::try_from(entry.length).map_err(|_| {
+            failed(crate::seqdb::SeqDbError::Range(
+                "sequence length past 4294967295".into(),
+            ))
+        })?;
         let data = if length <= FAST_LOAD_LENGTH {
             Some(if protein {
                 db.read_sequence(ordinal)

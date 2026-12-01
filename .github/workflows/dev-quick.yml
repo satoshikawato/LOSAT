@@ -1,0 +1,85 @@
+name: Dev quick check
+
+# A light look at one commit of dev, started by dev-head.yml (workflow_dispatch, which the default
+# token may start) when dev's head has no run of this workflow. ci.yml runs on dev's head only every
+# four hours, so a dev that does not build, or that fails clippy, a ratchet or the function-size
+# limit after two pull requests that were each green merged, stayed red for hours (#1543, #1746,
+# #1796). This workflow runs what shows such a red sooner: the source checks that need no build,
+# the format check, clippy as ci.yml's job rust-lint runs it (every target, every feature, warnings
+# denied), a check build without the default features, and the function-size test. It runs no
+# search and no test other than the function-size one, so a test that fails at run time (#1459) is
+# not seen here; it does not replace ci.yml, which runs on every pull request and on dev.
+#
+# It has no concurrency group: a run belongs to the commit it started on (the commit that dev
+# pointed to when it was dispatched), so a later run never cancels it. A pull request that changes
+# this file runs it once (event pull_request); dev-head.yml reads only the runs on dev that it
+# started (workflow_dispatch).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/dev-quick.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    name: format, clippy, ratchets and function sizes
+    runs-on: ubuntu-24.04
+    # About three times a cold cache's run, to be set from the first runs on dev.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+          components: clippy, rustfmt
+      # The cache key holds the job id and the CARGO_* variables of the job: this job's cache is its
+      # own (dev's copy, saved on dev only, as in ci.yml).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: LOSAT -> target
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+      # The checks of ci.yml's job rust-lint that read the tree and need no build, in its order.
+      - name: Ratchets and source checks
+        run: |
+          set -euo pipefail
+          python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
+          python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
+          python3 LOSAT/tests/check_foreign_quotes.py --root .
+          python3 LOSAT/tests/check_program_edges.py --root .
+          python3 LOSAT/tests/check_manifest_sizes.py --root .
+          python3 LOSAT/tests/check_crate_test_files.py --root .
+          python3 LOSAT/tests/check_inline_test_modules.py --root .
+          python3 LOSAT/tests/check_tests_in_ci.py --root .
+          python3 LOSAT/tests/check_fp_contract.py source
+          python3 -I LOSAT/tests/check_pd_numbers.py --root .
+          python3 LOSAT/tests/ncbi_unit_case_ledger.py check --root .
+          python3 scripts/changelog_fragments.py check
+      # The same command as ci.yml's job rust-lint; it needs no build, so it runs first.
+      - name: cargo fmt
+        run: cd LOSAT && cargo fmt --check
+      # The same command as ci.yml's job rust-lint: every target (library, `losat`, examples,
+      # integration tests and the library's own unit tests) with every feature, warnings denied.
+      - name: cargo clippy, all targets and all features
+        run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
+      # The library and `losat` without the default features (the parallel feature off); no job of
+      # ci.yml builds that on this target.
+      - name: cargo check, no default features
+        run: cd LOSAT && cargo check --locked --lib --bins --no-default-features
+      # LOSAT/tests/function_size_limit.rs, in the test binary `common`; the test reads the source
+      # as text, so it is built without optimization. A filter that matches no test ends cargo test
+      # with success, so the step needs the test's own line.
+      - name: Function-size limit
+        run: |
+          set -euo pipefail
+          cd LOSAT
+          cargo test --locked --all-features --test common -- function_size_limit:: 2>&1 \
+            | tee "$RUNNER_TEMP/function-size.log"
+          grep -qx 'test function_size_limit::functions_stay_within_their_caps \.\.\. ok' \
+            "$RUNNER_TEMP/function-size.log"
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'

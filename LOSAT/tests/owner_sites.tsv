@@ -1,0 +1,286 @@
+# The sites that go around a concept's one owner, per family, file and key, read by
+# LOSAT/tests/check_owner_sites.py (CI `rust lint`; its docstring says how sites are found and what
+# is test code). No NCBI counterpart: this lists LOSAT's own source structure.
+# Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
+# owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 784f11fa04;
+# it only falls), case (optional free text; a row may end after frozen).
+# Per family, the owner to go through and the review rule for a row that rises above frozen (its
+# case names the pull request and why, and the reviewer checks it):
+# - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
+#   diagnostic, LOSAT/src/utils/xswitch.rs for speed-switch variables). Read the variable once
+#   through the owner (add a reader there) and pass the value; the case names the NCBI source that
+#   reads it at that point when it cannot.
+# - os-text: owner LOSAT/src/utils/os_bytes.rs. Write a name's bytes with utils::os_bytes as NCBI
+#   does; the case says why text is right there (NCBI's own lossy text, or text never written).
+# - direct-io: owners LOSAT/src/report/ostream.rs, LOSAT/src/ncbi_app/files.rs,
+#   LOSAT/src/report/run_files.rs, LOSAT/src/algorithm/psiblast/pssm_save.rs (line WQA's D48 adds
+#   it). Write through ReportStream or ncbi_app::files (open_output_file) and judge a closed pipe
+#   with report::ostream; the case names the pull request that moves the site onto an owner, or
+#   why none can.
+# - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
+#   u64 or with u32::try_from; a cast that copies NCBI's own Int4 truncation may rise with the case
+#   "NCBI Int4" and the NCBI source.
+# - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
+#   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
+#   settled(page, ...), settle/until); the case says why no state can be waited for.
+# Policy, one `#policy` line per family below. reasons: a change may add a site by raising the
+# count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
+# above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
+# Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
+# flips the families that have an owner to shrink-only.
+# A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
+# warning and does not fail: lower the row in the same change when you can. Never edit a count by
+# hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
+# frozen, lowered to the count; a new row gets frozen 0), then name the pull request in the case of
+# each new or raised row:
+# { grep '^#' LOSAT/tests/owner_sites.tsv; python3 LOSAT/tests/check_owner_sites.py --root . --list; } > owner_sites.new && mv owner_sites.new LOSAT/tests/owner_sites.tsv
+#policy	ncbi-env	reasons
+#policy	os-text	reasons
+#policy	direct-io	reasons
+#policy	db-u32	reasons
+#policy	web-wait	reasons
+family	file	key	count	frozen	case
+db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
+db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
+db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
+db-u32	LOSAT/src/algorithm/common/database.rs	as u32	7	7	
+db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
+db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
+db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
+db-u32	LOSAT/src/blast_formatter/archive.rs	as u32	4	4	
+db-u32	LOSAT/src/blast_formatter/archive_out.rs	as i32	3	3	
+db-u32	LOSAT/src/blast_formatter/archive_out.rs	as u32	4	4	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as i32	1	1	
+db-u32	LOSAT/src/blast_formatter/pairwise.rs	as u32	10	9	feature/rg-ff3-6c (PR 6c of line RG-F3): the key of a database subject's first load in the query's list of subjects (an index in memory, not a database length or position), which the shared subject_read_texts takes as u32
+db-u32	LOSAT/src/blast_formatter/structured.rs	as i32	9	9	
+db-u32	LOSAT/src/blast_formatter/tabular.rs	as u32	3	3	
+db-u32	LOSAT/src/blastdbcheck/volume.rs	as i32	1	1	
+db-u32	LOSAT/src/blastdbcheck/volume.rs	as u32	2	2	
+db-u32	LOSAT/src/blastdbcheck/work.rs	as u32	1	1	
+db-u32	LOSAT/src/blastdbcmd/bioseq.rs	as u32	1	1	
+db-u32	LOSAT/src/blastdbcmd/format.rs	as u32	1	1	
+db-u32	LOSAT/src/blastdbcmd/metadata.rs	as i32	2	2	
+db-u32	LOSAT/src/blastdbcmd/range.rs	as u32	2	2	
+db-u32	LOSAT/src/blastdbcmd/retrieve.rs	as i32	2	2	
+db-u32	LOSAT/src/dbindex/factory.rs	as u32	13	13	
+db-u32	LOSAT/src/dbindex/format.rs	as i32	1	1	
+db-u32	LOSAT/src/dbindex/search.rs	as u32	9	9	
+db-u32	LOSAT/src/dbindex/stream.rs	as i32	1	1	
+db-u32	LOSAT/src/dbindex/stream.rs	as u32	2	2	
+db-u32	LOSAT/src/report/query_bioseq.rs	as i32	1	1	
+db-u32	LOSAT/src/seqdb/alias.rs	as i32	4	4	
+db-u32	LOSAT/src/seqdb/alias.rs	as u32	4	4	
+db-u32	LOSAT/src/seqdb/column.rs	as i32	2	2	
+db-u32	LOSAT/src/seqdb/date.rs	as u32	5	5	
+db-u32	LOSAT/src/seqdb/filter.rs	as i32	3	3	
+db-u32	LOSAT/src/seqdb/filter.rs	as u32	6	6	
+db-u32	LOSAT/src/seqdb/gi_mask.rs	as i32	4	4	
+db-u32	LOSAT/src/seqdb/gi_mask.rs	as u32	2	2	
+db-u32	LOSAT/src/seqdb/id_list.rs	as i32	5	5	
+db-u32	LOSAT/src/seqdb/id_list.rs	as u32	1	1	
+db-u32	LOSAT/src/seqdb/index.rs	as u32	1	1	
+db-u32	LOSAT/src/seqdb/isam.rs	as u32	7	7	
+db-u32	LOSAT/src/seqdb/isam_num.rs	as i32	2	2	
+db-u32	LOSAT/src/seqdb/isam_num.rs	as u32	4	4	
+db-u32	LOSAT/src/seqdb/lookup.rs	as i32	3	3	
+db-u32	LOSAT/src/seqdb/mod.rs	as i32	5	5	
+db-u32	LOSAT/src/seqdb/mod.rs	as u32	6	6	
+db-u32	LOSAT/src/seqdb/rps.rs	as i32	1	1	
+db-u32	LOSAT/src/seqdb/rps.rs	as u32	3	3	
+db-u32	LOSAT/src/seqdb/rps/cd_data.rs	as i32	1	1	
+db-u32	LOSAT/src/seqdb/seqidlist.rs	as i32	1	1	
+db-u32	LOSAT/src/seqdb/seqidlist.rs	as u32	3	3	
+db-u32	LOSAT/src/seqdb/tax_files.rs	as u32	1	1	
+db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as i32	1	1	
+db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as u32	3	3	
+db-u32	LOSAT/src/seqdb/taxdb.rs	as i32	5	5	
+db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2	
+db-u32	LOSAT/src/seqdb/volume.rs	as i32	17	17	
+db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
+db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
+db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	
+db-u32	LOSAT/src/writedb/build_db.rs	as u32	1	1	
+db-u32	LOSAT/src/writedb/column.rs	as u32	3	3	
+db-u32	LOSAT/src/writedb/convert.rs	as u32	3	3	
+db-u32	LOSAT/src/writedb/deflines.rs	as i32	3	3	
+db-u32	LOSAT/src/writedb/fasta_source/pack.rs	as u32	5	5	
+db-u32	LOSAT/src/writedb/fasta_source/reader.rs	as i32	2	2	
+db-u32	LOSAT/src/writedb/fasta_source/reader.rs	as u32	7	7	
+db-u32	LOSAT/src/writedb/files.rs	as u32	7	7	
+db-u32	LOSAT/src/writedb/gi_mask.rs	as i32	4	4	
+db-u32	LOSAT/src/writedb/gi_mask.rs	as u32	10	10	
+db-u32	LOSAT/src/writedb/header.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/isam.rs	as i32	13	13	
+db-u32	LOSAT/src/writedb/isam.rs	as u32	5	5	
+db-u32	LOSAT/src/writedb/lmdb.rs	as u32	7	7	
+db-u32	LOSAT/src/writedb/makeblastdb.rs	as i32	2	2	
+db-u32	LOSAT/src/writedb/makeblastdb.rs	as u32	1	1	
+db-u32	LOSAT/src/writedb/mask_data/mod.rs	as u32	1	1	
+db-u32	LOSAT/src/writedb/mask_data/range_set.rs	as u32	1	1	
+db-u32	LOSAT/src/writedb/mask_info/reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/mask_info/reader.rs	as u32	4	4	
+db-u32	LOSAT/src/writedb/mdb/cursor.rs	as u32	25	25	
+db-u32	LOSAT/src/writedb/mdb/midl.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/mdb/mod.rs	as i32	2	2	
+db-u32	LOSAT/src/writedb/mdb/mod.rs	as u32	2	2	
+db-u32	LOSAT/src/writedb/oid_list.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/raw_source.rs	as u32	1	1	
+db-u32	LOSAT/src/writedb/time.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/time.rs	as u32	5	5	
+db-u32	LOSAT/src/writedb/windows_zone.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/writer.rs	as i32	2	2	
+db-u32	LOSAT/src/writedb/writer.rs	as u32	3	3	
+direct-io	LOSAT/src/algorithm/blastp/x_query_blocks.rs	stdout	1	1	
+direct-io	LOSAT/src/algorithm/blastx/web.rs	stderr	1	1	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	5	5	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stderr	1	1	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stdout	1	1	
+direct-io	LOSAT/src/algorithm/tblastx/stage_dump.rs	file-create	1	1	
+direct-io	LOSAT/src/api/local_blast.rs	file-create	1	1	
+direct-io	LOSAT/src/api/local_blast.rs	stdout	1	1	
+direct-io	LOSAT/src/blastdb_aliastool/work.rs	file-create	2	2	
+direct-io	LOSAT/src/blastdbcmd/retrieve.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/blastinput/input_files.rs	file-create	1	1	
+direct-io	LOSAT/src/blastinput/ncbi_environment.rs	file-create	2	2	
+direct-io	LOSAT/src/blastinput/ncbi_environment.rs	stderr	2	2	
+direct-io	LOSAT/src/cleanup_blastdb_volumes/mod.rs	stdout	1	1	
+direct-io	LOSAT/src/cleanup_blastdb_volumes/py_stdio.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/cleanup_blastdb_volumes/py_stdio.rs	stderr	1	1	
+direct-io	LOSAT/src/cleanup_blastdb_volumes/py_stdio.rs	stdout	1	1	
+direct-io	LOSAT/src/cleanup_blastdb_volumes/work.rs	stdout	1	1	
+direct-io	LOSAT/src/cli.rs	file-create	1	1	
+direct-io	LOSAT/src/cli.rs	stderr	1	1	
+direct-io	LOSAT/src/cli/main_entry.rs	stderr	5	5	
+direct-io	LOSAT/src/cli/standard_output.rs	stderr	4	4	
+direct-io	LOSAT/src/cli/standard_output.rs	stdout	4	4	
+direct-io	LOSAT/src/cli/stdio_buffer.rs	stdout	2	2	
+direct-io	LOSAT/src/dbindex/factory.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/dbindex/factory.rs	file-create	3	3	
+direct-io	LOSAT/src/dbindex/format.rs	file-create	1	1	
+direct-io	LOSAT/src/makeprofiledb/delta.rs	file-create	1	1	
+direct-io	LOSAT/src/ncbi_app/mod.rs	closed-pipe	4	4	
+direct-io	LOSAT/src/ncbi_app/mod.rs	stderr	1	1	
+direct-io	LOSAT/src/report/archive/strategy.rs	file-create	1	1	
+direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4	
+direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
+direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
+direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	2	2	
+direct-io	LOSAT/src/seqmasks_io/run.rs	closed-pipe	3	3	
+direct-io	LOSAT/src/seqmasks_io/writer.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/utils/same_file.rs	file-create	1	1	
+direct-io	LOSAT/src/utils/threading.rs	file-create	1	1	
+direct-io	LOSAT/src/utils/threading.rs	stderr	1	1	
+direct-io	LOSAT/src/utils/x_xdrop_capture.rs	file-create	1	1	
+direct-io	LOSAT/src/utils/xreach.rs	file-create	1	1	
+direct-io	LOSAT/src/web_api/v1_blastn.rs	stderr	1	1	
+direct-io	LOSAT/src/web_api/v1_blastp.rs	stderr	1	1	
+direct-io	LOSAT/src/web_api/v1_tblastx.rs	stderr	1	1	
+direct-io	LOSAT/src/writedb/alias_file.rs	file-create	5	5	
+direct-io	LOSAT/src/writedb/build_db.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/writedb/cout.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/writedb/makeblastdb.rs	closed-pipe	6	6	
+direct-io	LOSAT/src/writedb/makeblastdb.rs	stderr	1	1	
+direct-io	LOSAT/src/writedb/mdb/mod.rs	file-create	2	2	
+direct-io	LOSAT/src/writedb/ofstream.rs	closed-pipe	1	1	
+direct-io	LOSAT/src/writedb/ofstream.rs	file-create	1	1	
+ncbi-env	LOSAT/src/algorithm/blastn/blast_engine/run.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/algorithm/blastn/blast_engine/run.rs	BATCH_SIZE	1	1	
+ncbi-env	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	<all>	1	1	
+ncbi-env	LOSAT/src/algorithm/tblastx/blast_engine/run_impl.rs	BATCH_SIZE	1	1	
+ncbi-env	LOSAT/src/api/tools.rs	<expr>	2	2	
+ncbi-env	LOSAT/src/blast_formatter/archive.rs	BL2SEQ_LEGACY	1	1	
+ncbi-env	LOSAT/src/blast_formatter/pairwise.rs	BL2SEQ_LEGACY	1	1	
+ncbi-env	LOSAT/src/blast_formatter/tabular.rs	BL2SEQ_LEGACY	1	1	
+ncbi-env	LOSAT/src/blastinput/app.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/blastinput/app.rs	BATCH_SIZE	1	1	
+ncbi-env	LOSAT/src/blastinput/app.rs	BL2SEQ_LEGACY	1	1	
+ncbi-env	LOSAT/src/blastinput/app.rs	OLD_FSC	1	1	
+ncbi-env	LOSAT/src/blastinput/app.rs	PRE_FETCH_SEQS_LIMIT	1	1	
+ncbi-env	LOSAT/src/cleanup_blastdb_volumes/work.rs	BLASTDB	1	1	
+ncbi-env	LOSAT/src/cleanup_blastdb_volumes/work.rs	COLUMNS	1	1	
+ncbi-env	LOSAT/src/cleanup_blastdb_volumes/work.rs	HOME	1	1	
+ncbi-env	LOSAT/src/cleanup_blastdb_volumes/work.rs	NCBI	1	1	
+ncbi-env	LOSAT/src/cli/main_entry.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/cli/main_entry.rs	PWD	1	1	
+ncbi-env	LOSAT/src/core/blast_hspstream.rs	ADAPTIVE_CBS	1	1	
+ncbi-env	LOSAT/src/report/archive/mod.rs	ARCHIVE_FORMAT	1	1	
+ncbi-env	LOSAT/src/report/formatter_registry.rs	FMTCFG	1	1	
+ncbi-env	LOSAT/src/report/formatter_registry.rs	NCBI	1	1	
+ncbi-env	LOSAT/src/report/log_inputs.rs	FMTCFG	1	1	
+ncbi-env	LOSAT/src/report/log_inputs.rs	NCBI	1	1	
+ncbi-env	LOSAT/src/report/pairwise.rs	CTOOLKIT_COMPATIBLE	1	1	
+ncbi-env	LOSAT/src/rpsbproc/mod.rs	<all>	1	1	
+ncbi-env	LOSAT/src/seqdb/alias.rs	BLASTDB	1	1	
+ncbi-env	LOSAT/src/utils/x_mapped.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/utils/xexit.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/writedb/lmdb.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/writedb/local_offset.rs	TZ	1	1	
+ncbi-env	LOSAT/src/writedb/local_offset.rs	TZDIR	1	1	
+ncbi-env	LOSAT/src/writedb/makeblastdb.rs	<expr>	1	1	
+ncbi-env	LOSAT/src/writedb/windows_zone.rs	TZ	1	1	
+os-text	LOSAT/src/algorithm/blastn/alignment/gapped.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/algorithm/blastn/alignment/greedy.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
+os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	4	4	
+os-text	LOSAT/src/algorithm/psiblast/rounds.rs	display	3	3	
+os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
+os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
+os-text	LOSAT/src/algorithm/tblastx/args.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/api/error.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/api/strategy.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/blastdbcmd/retrieve.rs	display	1	1	
+os-text	LOSAT/src/blastinput/db_mask.rs	display	1	1	
+os-text	LOSAT/src/blastinput/input_files.rs	display	4	4	
+os-text	LOSAT/src/blastinput/ncbi_environment.rs	display	6	6	
+os-text	LOSAT/src/blastinput/ncbi_environment.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/cleanup_blastdb_volumes/config.rs	display	2	2	
+os-text	LOSAT/src/cleanup_blastdb_volumes/work.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/cli.rs	display	5	5	
+os-text	LOSAT/src/cli.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/cli/main_entry.rs	display	1	1	
+os-text	LOSAT/src/cli/main_entry.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/makeprofiledb/delta.rs	display	1	1	
+os-text	LOSAT/src/makeprofiledb/work.rs	display	1	1	
+os-text	LOSAT/src/makeprofiledb/work.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/report/archive/mod.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/report/archive/strategy.rs	display	1	1	
+os-text	LOSAT/src/report/formatter_registry.rs	display	1	1	
+os-text	LOSAT/src/report/log_inputs.rs	display	1	1	
+os-text	LOSAT/src/report/run_files.rs	display	7	7	
+os-text	LOSAT/src/rpsbproc/mod.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/seqdb/filter.rs	display	1	1	
+os-text	LOSAT/src/seqdb/mod.rs	display	7	7	
+os-text	LOSAT/src/seqdb/rps.rs	display	3	3	
+os-text	LOSAT/src/seqdb/volume.rs	display	2	2	
+os-text	LOSAT/src/utils/xreach.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/web_api/v1_blastn.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/web_api/v1_blastp.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/windowmasker/counts.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/windowmasker/work.rs	to_string_lossy	2	2	
+os-text	LOSAT/src/writedb/build_db.rs	display	1	1	
+os-text	LOSAT/src/writedb/build_db.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/writedb/gi_mask.rs	to_string_lossy	1	1	
+os-text	LOSAT/src/writedb/mask_info/reader.rs	display	3	3	
+os-text	LOSAT/src/writedb/mdb/mod.rs	display	1	1	
+web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
+web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
+web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	
+web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2	
+web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	2	2	
+web-wait	web/app/tests/e2e/unavailable.spec.ts	waitForTimeout	4	4	
+web-wait	web/app/tests/e2e/walk/steps.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/availability.test.ts	settle-helper	2	2	
+web-wait	web/app/tests/unit/coordinator.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/counts.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/draft.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/engine-gateway.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/engine-worker.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/examples.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/masking-tool.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/outputs.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/results.test.ts	settle-helper	1	1	
+web-wait	web/app/tests/unit/thread-worker.test.ts	settle-helper	1	1	

@@ -62,7 +62,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
-use crate::seqid::id_scope::{scope_finds, ScopeIndex};
+use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_order, mask_handle_packed, mask_info_key,
 };
@@ -664,10 +664,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// The queries that are Bioseqs of the request (`query_ids`) that NCBI's scope finds for
-    /// `id`, in order (none for a query location that the database holds, which only the
-    /// database's loader gives, or that no place holds).
-    pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
+    /// The query Bioseq or Bioseqs of the request (`query_ids`) that NCBI's scope finds for `id`
+    /// (none for a query location that the database holds, which only the database's loader
+    /// gives, or that no place holds).
+    pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.query_ids.finds(id)
     }
 
@@ -694,25 +694,25 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         if let Some(&at) = key.as_ref().and_then(|key| lookups.found.get(key)) {
             return Ok(at);
         }
-        let at = match self.queries_holding(id).as_slice() {
-            [at] => *at,
-            [_, _, ..] => {
+        let at = match self.queries_holding(id) {
+            Some(Finds::One(at)) => at,
+            Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.format,
                     "a query id that names several query Bioseqs of the request",
                 ))
             }
-            [] => match inputs.database {
+            None => match inputs.database {
                 Some((name, db)) => lookups.database(self, id, inputs, (name, db), subjects)?,
-                None => match self.row_ids.finds(id).as_slice() {
-                    [at] => *at,
-                    [] => {
+                None => match self.row_ids.finds(id) {
+                    Some(Finds::One(at)) => at,
+                    None => {
                         return Err(refused_in(
                             inputs.format,
                             "a query id that names none of the request's queries",
                         ))
                     }
-                    _ => {
+                    Some(Finds::Several) => {
                         return Err(refused_in(
                             inputs.format,
                             "a query id that names several query locations of the request",
@@ -727,15 +727,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         Ok(at)
     }
 
-    /// The `-subject` Bioseqs that NCBI's scope finds for `id`, in order.
-    fn subjects_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
+    /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id`.
+    fn subjects_holding(&self, id: &ParsedSeqId) -> Option<Finds> {
         self.subject_ids.finds(id)
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
     pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
-        self.queries_holding(id).is_empty() && self.subjects_holding(id).is_empty()
+        self.queries_holding(id).is_none() && self.subjects_holding(id).is_none()
     }
 }
 
@@ -1251,8 +1251,8 @@ impl<'r> QueryLookups<'r> {
                 .resolve((name, db), id, found, inputs.format)?
                 .or(found);
             if found.is_none() {
-                return match scope.row_ids.finds(id).as_slice() {
-                    [at] if !scope.queries[*at].found() => Ok(*at),
+                return match scope.row_ids.finds(id) {
+                    Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
                     _ => Err(refused_in(
                         inputs.format,
                         "a query id that names none of the request's queries",
@@ -1303,14 +1303,13 @@ impl<'r> QueryLookups<'r> {
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<LoadedFrom>, &'static str> {
-        if let Some(&at) = self.loaded_ids.holds(id).first() {
+        if let Some(at) = self.loaded_ids.first_holding(id) {
             return Ok(Some(self.loaded[at]));
         }
-        let found = self.loaded_ids.finds(id);
-        match found.as_slice() {
-            [] => return Ok(None),
-            [at] => return Ok(Some(self.loaded[*at])),
-            _ => {}
+        match self.loaded_ids.finds(id) {
+            None => return Ok(None),
+            Some(Finds::One(at)) => return Ok(Some(self.loaded[at])),
+            Some(Finds::Several) => {}
         }
         if !id
             .textseq()
@@ -1322,10 +1321,13 @@ impl<'r> QueryLookups<'r> {
             );
         }
         // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
-        // with the first loaded of its holders (`x_FindBestTSE` of that id).
+        // with the first loaded of its holders (`x_FindBestTSE` of that id). The key store keeps
+        // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
+        // only those that the id matches weakly hold an id that `scope_finds` takes, as no load
+        // holds the id itself.
         let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
-        for &at in &found {
-            for id_held in self.ids(scope, subjects, self.loaded[at]) {
+        for (at, &from) in self.loaded.iter().enumerate() {
+            for id_held in self.ids(scope, subjects, from) {
                 if scope_finds(id_held, id)
                     && !held.iter().any(|&(other, _)| one_handle(other, id_held))
                 {
@@ -1538,17 +1540,17 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<SubjectSource> {
-        Ok(match scope.queries_holding(id).as_slice() {
-            [query] => SubjectSource::Query(*query),
-            [_, _, ..] => {
+        Ok(match scope.queries_holding(id) {
+            Some(Finds::One(query)) => SubjectSource::Query(query),
+            Some(Finds::Several) => {
                 return Err(refused_in(
                     inputs.formats(),
                     "a subject id that names several query Bioseqs of the request",
                 ))
             }
-            [] => match inputs.database {
-                None => match scope.subjects_holding(id).as_slice() {
-                    [at] => SubjectSource::Bioseq(*at),
+            None => match inputs.database {
+                None => match scope.subjects_holding(id) {
+                    Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                     _ => {
                         return Err(refused_in(
                             inputs.formats(),
@@ -2851,13 +2853,15 @@ pub(super) fn located_queries<'r>(
         let mut out = Vec::new();
         for id in ids {
             let id = id?;
-            match index.finds(id).as_slice() {
-                [at] => out.push(QueryEntry::new(subjects[*at], believe).at_location(id)),
-                [] if matches!(id, ParsedSeqId::Local(_)) => {
+            match index.finds(id) {
+                Some(Finds::One(at)) => {
+                    out.push(QueryEntry::new(subjects[at], believe).at_location(id))
+                }
+                None if matches!(id, ParsedSeqId::Local(_)) => {
                     out.push(QueryEntry::unresolved(id, believe, false))
                 }
-                [] => return Ok(Located::Elsewhere),
-                _ => {
+                None => return Ok(Located::Elsewhere),
+                Some(Finds::Several) => {
                     return Err(refused_in(
                         format,
                         "a query location whose id names several -subject Bioseqs",
@@ -3022,9 +3026,7 @@ pub(super) fn database_letters(
             block.protein(0),
         ));
     }
-    let ambiguity = db.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
-    let length = ambiguity.length();
-    db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity)
+    db.loader_iupac(ordinal)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-808, 1024-1047
@@ -3061,10 +3063,10 @@ fn subject_header_texts(
         let Some(id) = subject.best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        let shown = match scope.queries_holding(id).as_slice() {
-            [at] => scope.queries[*at].bioseq().expect("a query Bioseq"),
-            [] => match scope.subjects_holding(id).as_slice() {
-                [at] => scope.subjects[*at],
+        let shown = match scope.queries_holding(id) {
+            Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
+            None => match scope.subjects_holding(id) {
+                Some(Finds::One(at)) => scope.subjects[at],
                 _ => return Err(refused("a subject id that names several -subject Bioseqs")),
             },
             _ => return Err(refused("a subject id that names several query Bioseqs")),
@@ -4257,7 +4259,7 @@ impl<'r> LetterCache<'r> {
                     let from = (from as usize).min(length);
                     let end = (to as usize).saturating_add(1).min(length);
                     let letters = if from < end {
-                        db.nucleotide_iupac_range_with(ordinal, from, end, ambiguity)
+                        db.loader_iupac_range_with(ordinal, from, end, ambiguity)
                             .map_err(db_failed)?
                     } else {
                         Vec::new()

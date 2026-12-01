@@ -2060,14 +2060,12 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
     /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative), read
-    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::sequence_range`]): the sequence
+    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::nucleotide_words`]): the sequence
     /// offset, then the ambiguity offset, so an offset past the index file's mapping is refused
     /// at the first one NCBI reads there.
     fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
-        let (start, amb_start) = self.index.sequence_range(oid)?;
-        // Both are 32-bit words of the index file, which `sequence_range` widens.
-        Ok((start as u32, amb_start as u32))
+        self.index.nucleotide_words(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323

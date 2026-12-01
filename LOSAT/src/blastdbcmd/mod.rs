@@ -49,7 +49,7 @@ const HELP: &str = include_str!("help.txt");
 /// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` states LOSAT's version
 /// where NCBI's states BLAST+'s (`CBlastDBCmdApp` sets `CBlastVersion`), its diagnostics carry the
 /// prefix `[blastdbcmd]`.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdbcmd",
     refusal_name: PROGRAM,
     help: HELP,

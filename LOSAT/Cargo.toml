@@ -115,7 +115,9 @@ ruzstd = "0.9"
 # test of makeblastdb's output directory (`access`, which NCBI's `euidaccess` calls,
 # `writedb::build_db::check_access_write`) and for the -logfile check's question whether an
 # output file that the argument reader opens would open (`access`, and `open` without creating
-# or emptying, `report::run_files::disk_can_create`). `try_close` reports the error of the
+# or emptying, `report::run_files::disk_can_create`), and `process` for the user ID that Linux's
+# rule of sticky folders compares with a FIFO's owner in that question (`geteuid`,
+# `report::run_files::sticky_folder_can_create_fifo`). `try_close` reports the error of the
 # `close` system call that the output files of makeblastdb can have (`writedb::ofstream`), and
 # `termios` queries stdout's terminal column width (`tcgetwinsize`) for
 # `cleanup-blastdb-volumes.py`'s `argparse` wrapping. No BLAST behavior, foreign algorithm, NCBI runtime/build
@@ -124,7 +126,7 @@ ruzstd = "0.9"
 # like every other dependency: Cargo.lock fixes the exact version for every build from this
 # repository (CI and the release with --locked), and Dependabot moves it.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "stdio", "termios", "try_close"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "process", "stdio", "termios", "try_close"] }
 
 # Windows file-handle type (`GetFileType`, `GetConsoleMode`, `GetConsoleScreenBufferInfo` for
 # `cleanup-blastdb-volumes.py`'s stdout column width) for the stream-position test of

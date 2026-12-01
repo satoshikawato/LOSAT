@@ -1153,7 +1153,8 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
     assert!(!out.exists(), "the check made -gi_file_out");
     // A file that the run's reader cannot open is the run's argument error, which the check's
     // reading gives too (fix-d40/probe-res g2-g7, NCBI 2.17.0: rc 1, the usage, nothing read): a
-    // missing folder, a file as a folder, a directory, a name ending in `/`, the empty name.
+    // missing folder, a file as a folder, a directory, a name ending in `/` (new and a file's; on
+    // every platform: review r2 M1), the empty name.
     std::fs::write(dir.join("in.txt"), b"1\n").unwrap();
     let kept = dir.join("kept.bgl");
     std::fs::write(&kept, b"kept").unwrap();
@@ -1162,6 +1163,7 @@ fn the_check_reads_the_arguments_as_the_run_reads_them() {
         (dir.join("in.txt").join("x.bgl").into_os_string(), false),
         (dir.clone().into_os_string(), false),
         (OsString::from(format!("{}/new/", dir.display())), false),
+        (OsString::from(format!("{}/", kept.display())), false),
         (OsString::new(), false),
         (OsString::from("-"), true),
         (kept.clone().into_os_string(), true),

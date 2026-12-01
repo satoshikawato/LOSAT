@@ -219,14 +219,21 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
     candidates
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-879 (`AppMain` opens `-logfile`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-421 (`x_TryInit`'s `LoadConfig`,
+// before `Init` reads the arguments)
 /// Collects all direct input file paths and BLAST database names that `program` with `words`,
-/// `supplied` and `start` reads. Version requests (`-version`, `-version-full`,
-/// `-version-full-xml`, `-version-full-json`) exit before reading command-line inputs, and so
-/// does a command line that the program's argument reader does not accept (an argument error,
-/// such as an `fPreOpen` key whose file the run's files `files` do not open, `-h`, `-help`:
-/// `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun` of a
-/// program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only the
-/// registry inputs recorded by `start` apply.
+/// `supplied` and `start` reads. A configuration load that ends the run (a `-conffile` that is
+/// not a file, a registry file that throws: `ApplicationStart::config_load_ends_run`, line WQA D40
+/// review r2 M2) ends it before the arguments are read, so only the registry inputs recorded by
+/// `start` apply (NCBI 2.17.0, fix-d40/probe-r2b: `blastp -query q.fa -conffile missing.ini
+/// -logfile q.fa` appends NCBI's `Critical` line to q.fa, exit status 255). Version requests
+/// (`-version`, `-version-full`, `-version-full-xml`, `-version-full-json`) exit before reading
+/// command-line inputs, and so does a command line that the program's argument reader does not
+/// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
+/// open, `-h`, `-help`: `ncbi_app::args::accepted`, line WQA D40, WQA DECISIONS 87) and `-dryrun`
+/// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
+/// the registry inputs recorded by `start` apply there too.
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -237,6 +244,9 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     let mut inputs = RunInputs::new(db_use(program, words));
     for path in start.registry_inputs() {
         push_file(&mut inputs.files, path.clone());
+    }
+    if start.config_load_ends_run() {
+        return inputs;
     }
     let word_refs: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
     let Preparsed::Words {

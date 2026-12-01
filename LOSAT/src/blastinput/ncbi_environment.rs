@@ -1955,11 +1955,14 @@ pub enum Preparsed<S> {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
 /// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
 /// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
-/// `Init` (`rpsbproc::dry_run`, makeprofiledb's `ncbi_app::Tool::dry_run`); every other program
-/// keeps NCBI's default `DryRun`, which reads nothing (`cli::main_entry`, `ncbi_app`). The one
-/// owner of that list for the runs and the `-logfile` check (`report::log_inputs`, line WQA D40).
+/// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
+/// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
+/// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
+/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// (`report::log_inputs`, line WQA D40; one owner, review r2 L3).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
-    matches!(program, "rpsbproc" | "makeprofiledb")
+    program == "rpsbproc"
+        || crate::ncbi_app::tool(program).is_some_and(|tool| tool.dry_run.is_some())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1015
@@ -2141,6 +2144,18 @@ impl ApplicationStart {
     /// checks (`report::log_inputs`).
     pub(crate) fn registry_inputs(&self) -> &[PathBuf] {
         &self.registry_inputs
+    }
+
+    /// Whether the configuration load ends the application (`write_config_load` gives an exit
+    /// status): the file of `-conffile` is not a file (exit status 255), or the program's `.ini`
+    /// (or the file of `-conffile`) throws (exit status 2). NCBI's application ends there, after
+    /// it opened its `-logfile` and before its argument reader, having read only the registry
+    /// files (`registry_inputs`; line WQA D40 review r2 M2).
+    pub(crate) fn config_load_ends_run(&self) -> bool {
+        matches!(
+            self.config,
+            Ok(ConfigLoad::NotFound(_) | ConfigLoad::Failed(_))
+        )
     }
 
     /// The NCBI application settings that LOSAT reproduces after the start, or LOSAT's refusal

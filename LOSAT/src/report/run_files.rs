@@ -962,59 +962,212 @@ const MAX_SYMLINKS: usize = 40;
 
 // No NCBI counterpart (`OpenFiles::can_create` on `Disk`).
 /// Whether `File::create` of `name` (an `open` for writing that makes and empties the file) opens
-/// on the file system, asked without opening, making or emptying a file: a name that resolves to
-/// a file where that file opens for writing without making or emptying it, without blocking and
-/// without becoming the controlling terminal (a FIFO, which such an opening refuses without a
-/// reader while `create` waits for one: where the user may write it); a missing name, after the
-/// symbolic links that point nowhere (the system makes the file that such a link names), where it
-/// does not end in `/` and its folder is a directory in which the user may write and search
-/// (`faccessat` with the effective ids, as the opening asks). Every other failure of the lookup
-/// (a folder that is missing or no directory, a name too long for its file system, a loop of
-/// links, a folder the user may not search) fails `create` too.
-#[cfg(unix)]
+/// on the file system, asked without opening, making or emptying a file: never for a name that
+/// ends in a separator of the platform's paths (`ends_in_separator`), which that opening makes
+/// and opens as no file, new or not (Linux and WASI `EISDIR` or `ENOTDIR`, Windows
+/// `ERROR_DIRECTORY`: line WQA D40 review r2 M1, fix-d40/probe-r2b); else the file system's
+/// answer for the name (`system_can_create`).
 fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+    if ends_in_separator(name) {
+        return Err(Unopened);
+    }
+    system_can_create(name)
+}
+
+/// Whether `name` ends in a separator of the platform's paths (`std::path::is_separator`: `/`,
+/// and `\` on Windows).
+fn ends_in_separator(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .last()
+        .is_some_and(|&byte| std::path::is_separator(char::from(byte)))
+}
+
+// No NCBI counterpart (`disk_can_create` with `faccessat`).
+/// `disk_can_create` of a name that does not end in `/`: a name that resolves to a file where
+/// that file opens as `create` opens it but without emptying it (`O_CREAT` without `O_TRUNC`,
+/// which on a file that is there makes nothing and has the kernel make all of `create`'s checks:
+/// the user's right to write, a directory, a running program, a read-only file system, the rules
+/// of sticky folders `fs.protected_regular`; line WQA D40 review r2 L1), without blocking and
+/// without becoming the controlling terminal (a FIFO, which such an opening refuses without a
+/// reader and wakes a reader that waits, while `create` waits for one: where the user may write
+/// it and, on Linux, the rule of sticky folders `fs.protected_fifos` lets `create` open it,
+/// `sticky_folder_can_create_fifo`); a missing name, after the symbolic links that point nowhere
+/// (the system makes the file that such a link names, `last_part_target`), where
+/// `missing_can_create` makes it. Every other failure of the lookup (a folder that is missing or
+/// no directory, a name too long for its file system, a loop of links, a folder the user may not
+/// search) fails `create` too.
+#[cfg(unix)]
+fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
     use rustix::fs::{Access, AtFlags, Mode, OFlags, CWD};
     use std::os::unix::fs::FileTypeExt;
-    let mut path = std::path::PathBuf::from(name);
-    for _ in 0..=MAX_SYMLINKS {
-        match std::fs::metadata(&path) {
-            Ok(meta) if meta.file_type().is_fifo() => {
-                return rustix::fs::accessat(CWD, &path, Access::WRITE_OK, AtFlags::EACCESS)
-                    .map_err(|_| Unopened);
-            }
-            Ok(_) => {
-                let flags = OFlags::WRONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-                return rustix::fs::open(&path, flags, Mode::empty())
-                    .map(drop)
-                    .map_err(|_| Unopened);
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(Unopened),
+    let path = std::path::Path::new(name);
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.file_type().is_fifo() => {
+            rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)
+                .map_err(|_| Unopened)?;
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            sticky_folder_can_create_fifo(path, &meta)?;
+            Ok(())
         }
+        Ok(_) => {
+            let flags = OFlags::WRONLY
+                | OFlags::CREATE
+                | OFlags::NONBLOCK
+                | OFlags::NOCTTY
+                | OFlags::CLOEXEC;
+            // `create`'s mode, for a file that goes between the lookup and this opening.
+            let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
+            rustix::fs::open(path, flags, mode)
+                .map(drop)
+                .map_err(|_| Unopened)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let target = last_part_target(path).map_err(|_| Unopened)?;
+            missing_can_create(target.as_os_str())
+        }
+        Err(_) => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (the kernel's walk of the symbolic links of a name's last part).
+/// The name that `path` names after the symbolic links of its last part (a link's target read
+/// from the link's folder), with no other lookup; `ELOOP` past `MAX_SYMLINKS` links.
+#[cfg(unix)]
+fn last_part_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=MAX_SYMLINKS {
         match std::fs::read_link(&path) {
             Ok(target) => {
                 path = path
                     .parent()
                     .map_or_else(|| target.clone(), |folder| folder.join(&target));
             }
-            Err(_) => return missing_can_create(path.as_os_str()),
+            Err(_) => return Ok(path),
         }
     }
-    Err(Unopened)
+    Err(rustix::io::Errno::LOOP.into())
 }
 
-// No NCBI counterpart (`disk_can_create` of a name that is missing).
+// No NCBI counterpart (`system_can_create` of an existing FIFO on Linux).
+/// Whether Linux's rule of sticky folders (`may_create_in_sticky`, fs/namei.c, which every
+/// `O_CREAT` opening of a file that is there runs; sysctl `fs.protected_fifos`) lets `create`
+/// open the FIFO `path` (`fifo`, its `stat`), asked without opening it, from the `stat` of the
+/// folder that holds it after the links of the name's last part (`holding_folder`): a FIFO that
+/// no level of the sysctl refuses opens (`sticky_rule_refuses_fifo` at level 2); else the level
+/// in /proc/sys/fs/protected_fifos decides, unless that file is root's (mode 0600 up to Linux
+/// 5.18, 0644 since 5.19) or `stat` cannot tell the FIFO's owner from the folder's or from the
+/// process (both the overflow ID, which `stat` shows for every owner outside the user
+/// namespace's map, or that ID unread), where the kernel's own answer does
+/// (`kernel_sticky_answer`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sticky_folder_can_create_fifo(
+    path: &std::path::Path,
+    fifo: &std::fs::Metadata,
+) -> Result<(), Unopened> {
+    use std::os::unix::fs::MetadataExt;
+    let folder = holding_folder(path).map_err(|_| Unopened)?;
+    let overflowuid = proc_sys_number("/proc/sys/kernel/overflowuid");
+    let told_from_fifo_owner =
+        |uid: u32| uid != fifo.uid() || overflowuid.is_some_and(|overflow| overflow != uid);
+    let folder_uid = Some(folder.uid()).filter(|&uid| told_from_fifo_owner(uid));
+    let fsuid = Some(rustix::process::geteuid().as_raw()).filter(|&uid| told_from_fifo_owner(uid));
+    let refuses =
+        |level| sticky_rule_refuses_fifo(folder.mode(), folder_uid, fifo.uid(), fsuid, level);
+    if !refuses(2) {
+        return Ok(());
+    }
+    match proc_sys_number("/proc/sys/fs/protected_fifos") {
+        Some(level) if folder_uid.is_some() && fsuid.is_some() => {
+            if refuses(level) {
+                Err(Unopened)
+            } else {
+                Ok(())
+            }
+        }
+        _ => kernel_sticky_answer(path),
+    }
+}
+
+// No NCBI counterpart (Linux's `may_create_in_sticky` for a FIFO, fs/namei.c).
+/// Whether Linux's rule of sticky folders refuses an `O_CREAT` opening of an existing FIFO
+/// owned by `fifo_uid` in a folder of mode `folder_mode` owned by `folder_uid`, for a process
+/// whose file-system user ID is `fsuid` (`None` for either: an ID that may be another than the
+/// FIFO owner's), at level `protected_fifos` of the sysctl: a sticky folder (`S_ISVTX`) and a
+/// FIFO that neither the folder's owner nor the process owns, in a folder that everyone may
+/// write (level 1 or 2) or its group may write (level 2).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sticky_rule_refuses_fifo(
+    folder_mode: u32,
+    folder_uid: Option<u32>,
+    fifo_uid: u32,
+    fsuid: Option<u32>,
+    protected_fifos: u32,
+) -> bool {
+    protected_fifos != 0
+        && folder_mode & 0o1000 != 0
+        && folder_uid != Some(fifo_uid)
+        && fsuid != Some(fifo_uid)
+        && (folder_mode & 0o002 != 0 || (folder_mode & 0o020 != 0 && protected_fifos >= 2))
+}
+
+// No NCBI counterpart (`nd->dir_mode`, `nd->dir_vfsuid` of Linux's `link_path_walk`).
+/// The `stat` of the folder that holds the file `path` names after the symbolic links of its
+/// last part (`last_part_target`; the folder before its last `/`, `.` for none), as the kernel's
+/// walk of an opening records it for the rule of sticky folders.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn holding_folder(path: &std::path::Path) -> io::Result<std::fs::Metadata> {
+    let target = last_part_target(path)?;
+    let folder = target
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    std::fs::metadata(folder)
+}
+
+/// The number in the /proc file `name` (a sysctl), or `None` where it cannot be read.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn proc_sys_number(name: &str) -> Option<u32> {
+    std::fs::read_to_string(name).ok()?.trim().parse().ok()
+}
+
+// No NCBI counterpart (an opening with `O_CREAT` and `O_DIRECTORY` on Linux up to 6.3).
+/// The kernel's answer of the rule of sticky folders for the FIFO `path`, without opening it:
+/// an opening with `O_CREAT` and `O_DIRECTORY` runs the rule (`EACCES` where it refuses) and then
+/// fails with `ENOTDIR` before it opens a file that is no directory (`do_open`, fs/namei.c). Linux
+/// 6.4 and later refuse the two flags together (`EINVAL`, `build_open_flags`, fs/open.c) and have
+/// the level readable: there this is asked only for owners that `stat` cannot tell apart, and with
+/// no answer of the kernel `create` of the run answers for itself (the FIFO counts as one it
+/// opens).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn kernel_sticky_answer(path: &std::path::Path) -> Result<(), Unopened> {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let flags = OFlags::WRONLY
+        | OFlags::CREATE
+        | OFlags::DIRECTORY
+        | OFlags::NONBLOCK
+        | OFlags::NOCTTY
+        | OFlags::CLOEXEC;
+    let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
+    match rustix::fs::open(path, flags, mode) {
+        Err(Errno::NOTDIR | Errno::INVAL) => Ok(()),
+        _ => Err(Unopened),
+    }
+}
+
+// No NCBI counterpart (`system_can_create` of a name that is missing).
 /// Whether `O_CREAT` makes the missing file `path`: a name that does not end in `/` (which the
-/// system opens as a directory, `EISDIR`), in a folder (the bytes before its last `/`; `.` for
-/// none) that is a directory where the user makes entries.
+/// system opens as a directory, `EISDIR`: the target of a link that points nowhere can end in
+/// one), in a folder (the bytes before its last `/`; `.` for none) that is a directory where the
+/// user makes entries.
 #[cfg(unix)]
 fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
     use rustix::fs::{Access, AtFlags, CWD};
     use std::os::unix::ffi::OsStrExt;
-    let bytes = path.as_bytes();
-    if bytes.last() == Some(&b'/') {
+    if ends_in_separator(path) {
         return Err(Unopened);
     }
+    let bytes = path.as_bytes();
     let folder = OsStr::from_bytes(match bytes.iter().rposition(|&byte| byte == b'/') {
         None => b".",
         Some(0) => b"/",
@@ -1032,12 +1185,13 @@ fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
     .map_err(|_| Unopened)
 }
 
-// No NCBI counterpart (`OpenFiles::can_create` on `Disk` without `faccessat`: Windows and WASI).
-/// Whether `File::create` of `name` opens: a name that resolves where it opens for writing
-/// (without `create` and `truncate`), else a name whose folder is a directory (the user's right to
-/// write in it is not asked, as `writedb::build_db::check_access_write` there).
+// No NCBI counterpart (`disk_can_create` without `faccessat`: Windows and WASI).
+/// `disk_can_create` of a name that does not end in a separator: a name that resolves where it
+/// opens for writing (without `create` and `truncate`), else a name whose folder is a directory
+/// (the user's right to write in it is not asked, as `writedb::build_db::check_access_write`
+/// there).
 #[cfg(not(unix))]
-fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
     let path = std::path::Path::new(name);
     if path.exists() {
         return std::fs::OpenOptions::new()

@@ -1899,3 +1899,117 @@ fn a_logfile_of_a_gi_file_out_that_cannot_be_made_is_the_run_s_log() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+// Line WQA D40 review r2 M2 (fix-d40/probe-r2b cmiss, cdir, dmiss, mmiss, bcmiss, NCBI 2.17.0): a
+// `-conffile` that names no file ends the run after NCBI opened the -logfile and before the
+// argument reader, so a -logfile that names one of the run's inputs is the run's log: NCBI's
+// `Critical` line appended to it, nothing on the standard output and error, exit status 255,
+// nothing else made.
+#[test]
+fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
+    let dir = fresh_dir("d40-conf");
+    fs::create_dir_all(dir.join("d")).unwrap();
+    let rows: [(&[&str], &str); 5] = [
+        (
+            &[
+                "blastp",
+                "-query",
+                "q.fa",
+                "-subject",
+                "q.fa",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "blastp",
+                "-query",
+                "q.fa",
+                "-subject",
+                "q.fa",
+                "-conffile",
+                "d",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "dustmasker",
+                "-in",
+                "q.fa",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "makeblastdb",
+                "-in",
+                "q.fa",
+                "-dbtype",
+                "prot",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "q.fa",
+            ],
+            "q.fa",
+        ),
+        (
+            &[
+                "blastdbcmd",
+                "-db",
+                "X",
+                "-entry",
+                "all",
+                "-conffile",
+                "missing.ini",
+                "-logfile",
+                "X.pal",
+            ],
+            "X.pal",
+        ),
+    ];
+    for (args, log) in rows {
+        fs::write(dir.join("q.fa"), b">q\nMKVLAAGIVALLLAAGCSS\n").unwrap();
+        fs::write(dir.join("X.pal"), b"keep\n").unwrap();
+        let before = fs::read(dir.join(log)).unwrap();
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            (Some(255), "".into(), "".into()),
+            "{args:?}"
+        );
+        let conffile = args[args.iter().position(|&word| word == "-conffile").unwrap() + 1];
+        let mut want = before;
+        want.extend_from_slice(
+            format!("Critical: (106.23) Registry file \"{conffile}\" not found, aborting.\n")
+                .as_bytes(),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
+            String::from_utf8_lossy(&want),
+            "{args:?}"
+        );
+        let mut names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["X.pal", "d", "q.fa"], "{args:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

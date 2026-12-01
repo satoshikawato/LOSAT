@@ -50,8 +50,30 @@ pub(crate) struct Tool {
     pub(crate) short_description: Option<&'static str>,
     /// What runs in place of `Run` with `-dryrun` (`DryRun`, after `Init`): the work of the
     /// program's `Init` that LOSAT does in its `Run` (makeprofiledb's parameters and files), or
-    /// nothing (`None`: exit status 0).
+    /// nothing (`None`: exit status 0). The one owner of whether a program on this reader reads
+    /// inputs with `-dryrun` (`ncbi_environment::dry_run_reads_inputs`).
     pub(crate) dry_run: Option<Body>,
+}
+
+/// The programs on this reader, each with its `Tool` (the command line's entry runs each through
+/// its module's `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but NCBI's
+/// `cleanup-blastdb-volumes.py` is on `cli::reader`.
+static TOOLS: [&Tool; 10] = [
+    &crate::blastdbcmd::TOOL,
+    &crate::dustmasker::TOOL,
+    &crate::segmasker::TOOL,
+    &crate::windowmasker::TOOL,
+    &crate::convert2blastmask::TOOL,
+    &crate::makembindex::TOOL,
+    &crate::makeprofiledb::TOOL,
+    &crate::blastdb_aliastool::TOOL,
+    &crate::blastdbcheck::TOOL,
+    &crate::blast_formatter::TOOL,
+];
+
+/// The `Tool` of `program`, if it is one of the programs on this reader.
+pub(crate) fn tool(program: &str) -> Option<&'static Tool> {
+    TOOLS.iter().copied().find(|tool| tool.program == program)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3829-3834
@@ -899,11 +921,6 @@ fn run_app_target<'a>(
     // in a run first). NCBI BLAST+ 2.17.0 dustmasker: `-in missing.fa -dryrun` and
     // `-infmt blastdb -in missing -dryrun` give exit status 0 and no output.
     let status = if dryrun {
-        debug_assert_eq!(
-            tool.dry_run.is_some(),
-            crate::blastinput::ncbi_environment::dry_run_reads_inputs(tool.program),
-            "the programs whose -dryrun reads inputs"
-        );
         match tool.dry_run {
             Some(init) => init(
                 &args.with_files(files),

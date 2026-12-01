@@ -1574,6 +1574,53 @@ fn a_command_line_that_the_reader_ends_reads_no_input() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Line WQA D40 review r2 M2 (fix-d40/probe-r2b cmiss, cdir, dmiss, mmiss, bcmiss, NCBI 2.17.0):
+// a configuration load that ends the run (a `-conffile` that is not a file, exit status 255; one
+// that throws, exit status 2) ends it after NCBI opened the -logfile and before the argument
+// reader, so the run reads none of its inputs; a `-conffile` that loads leaves them.
+#[test]
+fn a_configuration_load_that_ends_the_run_reads_no_input() {
+    let dir = fresh_dir("d40-conf");
+    let q = dir.join("q.fa");
+    std::fs::write(&q, ">q\nMKV\n").unwrap();
+    let pal = dir.join("X.pal");
+    std::fs::write(&pal, b"keep\n").unwrap();
+    std::fs::create_dir_all(dir.join("D")).unwrap();
+    std::fs::write(dir.join("ok.ini"), b"[BLAST]\n").unwrap();
+    std::fs::write(dir.join("c.ini"), b"[x\n").unwrap();
+    let name = |file: &str| dir.join(file).into_os_string();
+    let rows: [(&str, &[&str], &std::path::Path); 4] = [
+        ("blastp", &["-query", "q.fa", "-subject", "q.fa"], &q),
+        ("dustmasker", &["-in", "q.fa"], &q),
+        ("makeblastdb", &["-in", "q.fa", "-dbtype", "prot"], &q),
+        ("blastdbcmd", &["-db", "X", "-entry", "all"], &pal),
+    ];
+    for (program, words, path) in rows {
+        let line = |conffile: Option<&str>| {
+            let mut line: Vec<OsString> = words
+                .iter()
+                .map(|&word| match word {
+                    "q.fa" | "X" => name(word),
+                    _ => OsString::from(word),
+                })
+                .collect();
+            if let Some(conffile) = conffile {
+                line.extend([OsString::from("-conffile"), name(conffile)]);
+            }
+            line
+        };
+        assert!(refused(program, &line(None), path), "{program}");
+        assert!(refused(program, &line(Some("ok.ini")), path), "{program}");
+        for conffile in ["missing.ini", "D", "c.ini"] {
+            assert!(
+                !refused(program, &line(Some(conffile)), path),
+                "{program} -conffile {conffile}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D40 (fix-d40/probe-res y1-y8, NCBI 2.17.0): `-dryrun` ends the run after the reader
 // where the program keeps NCBI's default `DryRun` (exit status 0, the file as it was), so the
 // check counts no input there; makeprofiledb's and rpsbproc's `DryRun` run their `Init`, which

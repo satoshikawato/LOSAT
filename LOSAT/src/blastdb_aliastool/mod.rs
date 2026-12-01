@@ -29,7 +29,7 @@ const HELP: &str = include_str!("help.txt");
 /// states BLAST's (`CBlastVersion`), the arguments of its XML
 /// (`ncbi_xmlhelp/blastdb_aliastool.xml`, whose `-gi_file_out` is opened as it is read: `fPreOpen`)
 /// and no prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdb_aliastool",
     refusal_name: PROGRAM,
     help: HELP,

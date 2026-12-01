@@ -3237,3 +3237,10 @@ B2 2, C 3, D 4. NCBI's places give C for A's `gi|7001` at `b3_A`'s prefetch (the
 at `b5_A`'s; LOSAT checks each batch with its own prefetch's holder and refuses at `b3_A`
 (`db.pfb.bp.h2.6.reject`, `db.pfb.bp.h2ctl.6.reject`), and with `BLASTDB=tests/seqdb/taxdb/good`, where no lookup
 writes a text, writes NCBI's bytes (`db.pfb.bp.h2.ok.6`).
+
+`pcn` (the database files `pcn.*`, the same twelve extensions) is `pc_noD.faa` of `gen.py bptg L1` (C only, taxid 99990), made with
+`makeblastdb -dbtype prot -parse_seqids -taxid_map pc.taxmap` of NCBI BLAST+ 2.17.0 (`mkdb_L1.log` of the survey). Rows
+`db.pfb.bp.pcn.q1B.6` (`pa pb pcn`) and `db.pfb.bp.pcn.q1A.6` (`pcn pa pb`), `BATCH_SIZE=1`, `BLASTDB=tests/seqdb/taxdb/offset_last_past_end`,
+freeze NCBI's bytes of two of the 36 survey cells (BLASTP, databases `pa pb pcn` in every order, queries `q1A`, `q1B`, `q1C`) that an
+earlier LOSAT refused: with each batch's own prefetch answer, batch 1's check of A reads batch 1's answer, so LOSAT writes NCBI's
+bytes (the offset error once on stderr) in both orders and at `-num_threads 1` and 4.

@@ -972,7 +972,9 @@ pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Ve
             .read_sequence(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
-        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+        crate::seqdb::SeqType::Nucleotide => db
+            .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
+            .ok(),
     }
 }
 

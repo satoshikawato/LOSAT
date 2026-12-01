@@ -307,8 +307,8 @@ impl BatchCount {
 }
 
 /// The ids of the query records of one scope (`QueryScopes`): the keys of each id
-/// (`seqid::defline_set::scope_keys`, and the own kind of `id_scope::version_keys` and
-/// `id_scope::name_keys`; for generated ids also `spelling_key`) and their forms (`forms`).
+/// (`seqid::defline_set::scope_keys`, and `id_scope::kind_keys`, by which an id that matches it
+/// weakly finds it; for generated ids also `spelling_key`) and their forms (`forms`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueryScope {
     keys: std::collections::HashSet<u64>,
@@ -382,10 +382,15 @@ impl QueryScope {
         ) {
             return Err(refusal);
         }
-        // `duplicate_id` keeps the version's kind of two BLASTN queries only.
-        let mut other_form = false;
+        // `duplicate_id` keeps the version's kind of two BLASTN queries only. The scope keeps the
+        // `kind_keys` of every id, as `add_ids` does: by them a database sequence's id that matches
+        // a query weakly (`id_scope::weak_keys`) finds it.
+        let (mut other_form, mut kinds) = (false, Vec::new());
         for id in ids {
             other_form |= self.add_version_form(id);
+            kinds.clear();
+            crate::seqid::id_scope::kind_keys(id, &mut kinds);
+            self.keys.extend(kinds.iter().copied());
         }
         self.note_first(ids, record);
         Ok(other_form)
@@ -458,8 +463,8 @@ impl QueryScope {
     }
 
     /// Adds the ids `ids` of query records (`BelievedIds`), whatever ids the scope has
-    /// (`QueryScopes::with_whole_run`): the keys that `add` keeps of an id (`scope_keys` and the
-    /// own kind of `name_keys` and `version_keys`), which `has_key` asks.
+    /// (`QueryScopes::with_whole_run`): the keys that `add` keeps of an id (`scope_keys` and
+    /// `kind_keys`), which `has_key` asks.
     pub(crate) fn add_ids_of<'r>(
         &mut self,
         ids: impl IntoIterator<Item = &'r crate::blastinput::fasta_reader::believed::BelievedIds>,
@@ -564,9 +569,8 @@ impl QueryScope {
         for id in ids {
             keys.clear();
             crate::seqid::defline_set::scope_keys(id, &mut keys);
+            crate::seqid::id_scope::kind_keys(id, &mut keys);
             self.keys.extend(keys.iter().copied());
-            self.keys
-                .extend(crate::seqid::id_scope::name_keys(id).map(|(own, _)| own));
             other_form |= self.add_version_form(id);
         }
         other_form

@@ -69,6 +69,8 @@ mod function_size_limit;
 mod gi_mask_read;
 #[path = "../import_search_strategy.rs"]
 mod import_search_strategy;
+#[path = "../index_count_2p31.rs"]
+mod index_count_2p31;
 #[path = "../library_api.rs"]
 mod library_api;
 #[path = "../library_examples.rs"]
@@ -173,6 +175,8 @@ mod protein_db_32bit_lengths;
 mod protein_db_hard_long;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
+#[path = "../redo_sw_inc.rs"]
+mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]

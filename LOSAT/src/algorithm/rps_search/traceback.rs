@@ -75,7 +75,7 @@ impl RpsTraceScratch {
     pub(crate) fn new() -> Self {
         Self {
             gap: PssmGapScratch::new(),
-            pssm: QueryPssm { rows: Vec::new() },
+            pssm: QueryPssm::new(Vec::new()),
             ratios: Vec::new(),
             freq_bytes: Vec::new(),
             sw: RpsSwScratch::new(),

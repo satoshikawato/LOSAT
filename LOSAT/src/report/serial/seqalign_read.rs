@@ -289,9 +289,9 @@ impl<'a> ReadAlign<'a> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
-    /// `GetAlignmentLength` of a Std-seg Seq-align without NCBI's `kTranslation`: `GetAlnStop()
-    /// + 1` of the `CAlnMap` of its `CreateDensegFromStdseg` (`std_dense_seg`), the sum of the
-    /// segments' lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of
+    /// `GetAlignmentLength` of a Std-seg Seq-align without NCBI's `kTranslation`: the last
+    /// column plus one of the `CAlnMap` of its `CreateDensegFromStdseg` (`std_dense_seg`), the sum of
+    /// the segments' lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of
     /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
     /// throws only where the description table reads it).
     pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
@@ -654,7 +654,13 @@ fn pair_of(
 /// That each row of `ds` has letters in a segment (`pair_of`).
 fn rows_with_letters(ds: &PairDenseg) -> Result<(), ReadStop> {
     for row in 0..2 {
-        if !ds.starts.iter().skip(row).step_by(2).any(|&start| start >= 0) {
+        if !ds
+            .starts
+            .iter()
+            .skip(row)
+            .step_by(2)
+            .any(|&start| start >= 0)
+        {
             return Err(ReadStop::Unsupported("an alignment row without letters"));
         }
     }

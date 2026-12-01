@@ -8586,6 +8586,7 @@ fn write_reports_without_queries(
                     unreadable_query: None,
                     section: None,
                     unconverted: None,
+                    rows_nucleotide: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before
                 // (`write_pairwise_prologs`): the epilog alone.

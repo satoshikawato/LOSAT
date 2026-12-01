@@ -646,7 +646,7 @@ pub(super) fn print_object(
     let codes = super::tabular::genetic_codes(options);
     // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the Std-seg
     // conversion stay the program's (`translated`).
-    let rows = object_rows(&planned, &queries, translated, nucleotide, psi_task);
+    let (rows, rows_nucleotide) = object_rows(&planned, &queries, translated, nucleotide, psi_task);
     validate_object_hits(
         &planned,
         &queries,
@@ -663,6 +663,7 @@ pub(super) fn print_object(
         formatting.formatting.report_sort(),
         formatting.counts.num_alignments,
         nucleotide,
+        rows_nucleotide,
         rows,
         ungapped,
         matrix,
@@ -681,6 +682,7 @@ pub(super) fn print_object(
         line_length: formatting.formatting.line_length(),
         show_frame: false,
         program: program.to_string(),
+        rows_nucleotide: Some(rows_nucleotide),
         protein_matrix: matrix,
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:423-424
         sort,
@@ -818,26 +820,27 @@ pub(super) fn print_object(
         num_alignments: counts.num_alignments,
         ancillary: Some(Box::new(ancillary)),
     };
-    let blastp_queries: Vec<BlastpPairwiseQuery> = if !nucleotide {
-        queries
-            .iter()
-            .map(|query| BlastpPairwiseQuery {
-                // BLASTX's writer reads its `Query=` text here, the others by query index.
-                query_name: if rows == Some(Translated::Blastx) {
-                    query.title.to_vec()
-                } else {
-                    Vec::new()
-                },
-                query_length: usize::try_from(query.length).unwrap_or(0),
-                ungapped_karlin: gapped_karlin,
-                effective_search_space: 0,
-                valid: true,
-                batch_skipped: false,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let blastp_queries: Vec<BlastpPairwiseQuery> =
+        if !nucleotide || rows == Some(Translated::Blastx) {
+            queries
+                .iter()
+                .map(|query| BlastpPairwiseQuery {
+                    // BLASTX's writer reads its `Query=` text here, the others by query index.
+                    query_name: if rows == Some(Translated::Blastx) {
+                        query.title.to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    query_length: usize::try_from(query.length).unwrap_or(0),
+                    ungapped_karlin: gapped_karlin,
+                    effective_search_space: 0,
+                    valid: true,
+                    batch_skipped: false,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
     // TBLASTX's report (`write_tblastx_pairwise_report`): each query's footer is the archive's.
     let mut tblastx_report =
@@ -1024,7 +1027,7 @@ pub(super) fn print_object(
             &codes,
             &mut letters,
             &mut scratch,
-            nucleotide,
+            (nucleotide, rows_nucleotide),
             rows,
             matrix,
             view == PairwiseView::Pairwise,
@@ -1233,23 +1236,31 @@ fn write_query_range(
     anchored: Option<&dyn ReportSequences>,
     row_masks: Option<&[crate::report::query_anchored::HspMasks]>,
 ) -> io::Result<()> {
+    // BLASTX's Seq-aligns of a file whose first object is a BLASTN archive: BLASTX's writer shows
+    // the HSPs (with BLASTN's display flags, `PairwiseConfig::nucleotide_display`), BLASTN's
+    // report writes the epilog.
+    let mut blastn_epilog = None;
     if let Some(report) = blastn_report {
         report.epilog = epilog;
-        return write_blastn_pairwise_report(
-            hits,
-            out,
-            config,
-            blastn_queries,
-            range,
-            subject_titles,
-            report,
-            None,
-            Some(warnings),
-            None,
-            anchored,
-            row_masks,
-            loads,
-        );
+        if rows == Some(Translated::Blastx) {
+            blastn_epilog = Some(report);
+        } else {
+            return write_blastn_pairwise_report(
+                hits,
+                out,
+                config,
+                blastn_queries,
+                range,
+                subject_titles,
+                report,
+                None,
+                Some(warnings),
+                None,
+                anchored,
+                row_masks,
+                loads,
+            );
+        }
     }
     if let Some((report, queries)) = tblastx {
         report.epilog = epilog;
@@ -1320,6 +1331,27 @@ fn write_query_range(
         )?;
         if own_epilog {
             write_blastx_epilog(out, blastp_report, options, database, config.html.is_some())?;
+        }
+        if let Some(report) = blastn_epilog {
+            // BLASTN's epilog: its writer of no query.
+            if !epilog {
+                return Ok(());
+            }
+            return write_blastn_pairwise_report(
+                &[],
+                out,
+                config,
+                blastn_queries,
+                0..0,
+                subject_titles,
+                report,
+                None,
+                Some(warnings),
+                None,
+                anchored,
+                row_masks,
+                loads,
+            );
         }
         return write_program_epilog(out, other_epilog, blastx, blastp_report, database, html);
     }
@@ -1404,13 +1436,14 @@ fn write_query_range(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1850-1862
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2015
 /// The writer of an archive object's HSPs (`Translated` of its rows' widths, `None` for rows of
-/// width 1): NCBI's `blast_formatter` formats every object with the first object's program
+/// width 1) and whether its rows are those of an untranslated nucleotide query (a BLASTN
+/// Seq-align, whatever the program: its display flags are the program's, `PairwiseConfig::
+/// nucleotide_display`): NCBI's `blast_formatter` formats every object with the first object's program
 /// (`program`: the prolog, the epilog, the genetic codes `codes` and the Std-seg conversion) and
 /// shows each Seq-align by its own rows' widths (NCBI BLAST+ 2.17.0, two archives in one file,
 /// review R-4C-1 of line RG-F3). An object is one search, whose Seq-aligns share their widths:
 /// the first that converts decides (a Std-seg of rows without widths decides nothing). The
-/// program's writer stays for TBLASTX, psiblast (`keep`), rows of width 1 of a nucleotide query,
-/// and rows of a translated query under a nucleotide program. Rows of a translated subject whose
+/// program's writer stays for TBLASTX and psiblast (`keep`). Rows of a translated subject whose
 /// genetic code is 0 (a TBLASTN object under BLASTX, BLASTP or BLASTN) get TBLASTN's writer, whose
 /// display of each HSP stops at that code (`untranslatable`).
 fn object_rows(
@@ -1419,9 +1452,9 @@ fn object_rows(
     program: Option<Translated>,
     nucleotide: bool,
     keep: bool,
-) -> Option<Translated> {
+) -> (Option<Translated>, bool) {
     if keep || program == Some(Translated::Tblastx) {
-        return program;
+        return (program, nucleotide);
     }
     planned
         .iter()
@@ -1431,16 +1464,14 @@ fn object_rows(
                 let ds = align.dense_seg(false).ok()?;
                 match ds.widths {
                     [1, 1] if ds.translated => None,
-                    [1, 1] if queries[q].nucleotide() => Some(program),
-                    [1, 1] => Some(None),
-                    [3, 1] if nucleotide => Some(program),
-                    [3, 1] => Some(Some(Translated::Blastx)),
-                    [1, 3] => Some(Some(Translated::Tblastn)),
+                    [1, 1] => Some((None, queries[q].nucleotide())),
+                    [3, 1] => Some((Some(Translated::Blastx), false)),
+                    [1, 3] => Some((Some(Translated::Tblastn), false)),
                     _ => None,
                 }
             })
         })
-        .unwrap_or(program)
+        .unwrap_or((program, nucleotide))
 }
 
 /// Whether NCBI's display cannot translate a row of the widths `widths`: a row of width 3 whose
@@ -1494,6 +1525,7 @@ fn validate_object_hits<'r>(
     report_sort: crate::report::hit_sort::ReportSort,
     num_alignments: usize,
     nucleotide: bool,
+    rows_nucleotide: bool,
     translated: Option<Translated>,
     ungapped: bool,
     matrix: ScoringMatrix,
@@ -1594,7 +1626,7 @@ fn validate_object_hits<'r>(
                 usize::try_from(queries[q].length).unwrap_or(0),
                 shown[source_at].length,
             ];
-            let core = hsp_core(align, &ds, nucleotide, translated, lengths, scratch)
+            let core = hsp_core(align, &ds, rows_nucleotide, translated, lengths, scratch)
                 .map_err(read_stop)?;
             // A row that the display cannot translate is not read (`untranslatable`).
             if (core.aln.width(0) == 3 || core.aln.width(1) == 3)
@@ -1648,7 +1680,7 @@ fn validate_object_hits<'r>(
                 codes,
                 letters,
                 scratch,
-                nucleotide,
+                (nucleotide, rows_nucleotide),
                 translated,
                 matrix,
                 false,
@@ -1689,7 +1721,7 @@ fn build_query_hits<'r>(
     codes: &GeneticCodes,
     letters: &mut LetterCache<'r>,
     scratch: &mut HspScratch,
-    nucleotide: bool,
+    (nucleotide, rows_nucleotide): (bool, bool),
     translated: Option<Translated>,
     matrix: ScoringMatrix,
     with_rows: bool,
@@ -1703,6 +1735,7 @@ fn build_query_hits<'r>(
         let source = &sources[source_at];
         let context = HitContext {
             nucleotide,
+            rows_nucleotide,
             matrix,
             query_length,
             subject_length: shown[source_at].length,
@@ -2334,8 +2367,10 @@ fn source_shown(
 
 /// What the HSP of a Seq-align reads besides it.
 struct HitContext<'c> {
-    /// A blastn report (rows compared without the matrix, the Strand line).
+    /// A blastn report (the nucleotide display: no Positives, the Strand line).
     nucleotide: bool,
+    /// The rows are those of an untranslated nucleotide query (`object_rows`).
+    rows_nucleotide: bool,
     /// The display's matrix (`CDisplaySeqalign`'s, BLOSUM62 for an unknown or NULL name).
     matrix: ScoringMatrix,
     /// The query Bioseq's length.
@@ -2768,10 +2803,14 @@ fn sorted_conversions(
                 // A gap's Std-seg of `PrepareBlastUngappedSeqalign` converts too: its row without
                 // letters throws only in the description table's `GetSeqRange` (NCBI BLAST+
                 // 2.17.0, in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
-                let plain = tblastx
-                    .then(|| align.std_alignment_length().ok())
-                    .flatten();
-                (plain.unwrap_or(0), range(0), range(1), true, plain.is_some())
+                let plain = tblastx.then(|| align.std_alignment_length().ok()).flatten();
+                (
+                    plain.unwrap_or(0),
+                    range(0),
+                    range(1),
+                    true,
+                    plain.is_some(),
+                )
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
                 let (length, query, subject) =
@@ -3041,7 +3080,7 @@ fn pairwise_hit(
     let core = hsp_core(
         align,
         ds,
-        context.nucleotide,
+        context.rows_nucleotide,
         context.translated,
         [context.query_length, context.subject_length],
         scratch,
@@ -3079,7 +3118,7 @@ fn pairwise_hit(
                 query_case,
             )
         });
-        let [q_gaps, s_gaps] = if context.nucleotide {
+        let [q_gaps, s_gaps] = if context.rows_nucleotide {
             [Vec::new(), Vec::new()]
         } else {
             [
@@ -3162,11 +3201,11 @@ fn pairwise_hit(
         // the translated rows, 1 on both rows of blastp's.
         query_frame: match context.translated {
             Some(_) => frames[0],
-            None => (!context.nucleotide).then_some(1),
+            None => (!context.rows_nucleotide).then_some(1),
         },
         subject_frame: match context.translated {
             Some(_) => frames[1],
-            None => (!context.nucleotide).then_some(1),
+            None => (!context.rows_nucleotide).then_some(1),
         },
         positives,
         gaps: Some(gaps),

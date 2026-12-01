@@ -71,6 +71,12 @@ pub struct PairwiseConfig {
     /// (`PairwiseEdge::Unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
     pub(crate) unconverted: Option<crate::ncbi_exception::NcbiException>,
+    /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
+    /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
+    /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
+    /// each Seq-align of an archive by its own rows' widths and the first object's program (two
+    /// archives in one file). `None`: the rows are those of the program (every search).
+    pub(crate) rows_nucleotide: Option<bool>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
@@ -107,11 +113,27 @@ impl Default for PairwiseConfig {
             unreadable_query: None,
             section: None,
             unconverted: None,
+            rows_nucleotide: None,
         }
     }
 }
 
 impl PairwiseConfig {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
+    /// Whether the program's display is a nucleotide alignment's (`m_AlignType`,
+    /// `m_MidLineStyle`): the Identities line without Positives, the `Strand=` line, and bars in
+    /// the middle line; BLASTN's alone.
+    pub(crate) fn nucleotide_display(&self) -> bool {
+        self.program == "blastn"
+    }
+
+    /// Whether the HSPs' rows are those of an untranslated nucleotide query (`rows_nucleotide`).
+    pub(crate) fn nucleotide_rows(&self) -> bool {
+        self.rows_nucleotide
+            .unwrap_or_else(|| self.nucleotide_display())
+    }
+
     /// The Seq-id text of NCBI's line in place of each alignment of the subject `s_idx` where the
     /// query's sequence cannot be read (`UnreadableQuery`); `None` for a readable query.
     fn unreadable_query_id(
@@ -1983,7 +2005,9 @@ fn write_hsp_identities<W: Write>(
 
     // For protein/translated: show Identities, Positives, Gaps
     // For nucleotide: show Identities, Gaps (no Positives)
-    if config.program.contains("blast") && !config.program.contains("blastn") {
+    if config.program.contains("blast")
+        && (!config.program.contains("blastn") || config.program == "tblastn")
+    {
         writeln!(
             writer,
             " Identities = {}/{} ({}%), Positives = {}/{} ({}%), Gaps = {}/{} ({}%)",
@@ -2150,7 +2174,8 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1600-1625
     let max_start_len = coordinate_width(hit);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1570-1573
-    let nucleotide = config.program == "blastn";
+    let nucleotide = config.nucleotide_rows();
+    let display_nucleotide = config.nucleotide_display();
     // The rows' end gaps (`row_spans`). A BLASTN alignment (X-drop or greedy) starts and ends
     // with a substitution and has none: a `-` at the end of its query row fills a segment past the
     // query's end, the gap character (alnvec.cpp:288-297, cited at `row_spans`;
@@ -2179,7 +2204,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
                 query_span,
                 subject_span,
                 compared,
-                nucleotide,
+                display_nucleotide,
                 config.protein_matrix,
             );
         }
@@ -2189,7 +2214,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
             .map(|(&q, s)| {
                 let q = char::from(compared[usize::from(q as u8)]);
                 let s = s.to_ascii_uppercase();
-                if nucleotide {
+                if display_nucleotide {
                     if q == s {
                         '|'
                     } else {
@@ -6749,7 +6774,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit)?;
+            write_tblastn_hsp_info(writer, hit, false)?;
             write_tblastn_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
@@ -6904,7 +6929,15 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3604,2122-2149:
 // Format the identities, positives, and gaps summary line.
 // TBLASTN reports one translated subject frame, without a query frame.
-fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
+///
+/// `nucleotide`: the program's display is a nucleotide alignment's (`PairwiseConfig::
+/// nucleotide_display`, a BLASTX Seq-align that `blast_formatter` shows under BLASTN's program):
+/// the line has no Positives and the strands (`Strand=`) come before the frame.
+fn write_tblastn_hsp_info<W: Write>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+    nucleotide: bool,
+) -> io::Result<()> {
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
     let evalue = format_evalue_ncbi(h.e_value);
@@ -6931,19 +6964,47 @@ fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
     let percent = |n: usize| ncbi_percent_match(n, length);
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.query_range_lengths().gaps;
-    writeln!(
-        writer,
-        " Identities = {}/{} ({:.0}%), Positives = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
-        h.num_ident,
-        length,
-        percent(h.num_ident),
-        positives,
-        length,
-        percent(positives),
-        gaps,
-        length,
-        percent(gaps)
-    )?;
+    if nucleotide {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-320
+        writeln!(
+            writer,
+            " Identities = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
+            h.num_ident,
+            length,
+            percent(h.num_ident),
+            gaps,
+            length,
+            percent(gaps)
+        )?;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
+        let strand = |frame: Option<i8>| {
+            if frame.is_some_and(|f| f < 0) {
+                "Minus"
+            } else {
+                "Plus"
+            }
+        };
+        writeln!(
+            writer,
+            " Strand={}/{}",
+            strand(hit.query_frame),
+            strand(hit.subject_frame)
+        )?;
+    } else {
+        writeln!(
+            writer,
+            " Identities = {}/{} ({:.0}%), Positives = {}/{} ({:.0}%), Gaps = {}/{} ({:.0}%)",
+            h.num_ident,
+            length,
+            percent(h.num_ident),
+            positives,
+            length,
+            percent(positives),
+            gaps,
+            length,
+            percent(gaps)
+        )?;
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
@@ -7184,7 +7245,7 @@ impl BlastxSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit)?;
+            write_tblastn_hsp_info(writer, hit, config.nucleotide_display())?;
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
@@ -7578,6 +7639,11 @@ fn write_blastx_alignment(
         masks,
         width,
         |writer, columns| {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2125-2160
+            // A nucleotide display (BLASTN's program) has a bar where the letters are the same.
+            if config.nucleotide_display() {
+                return write_bar_middle(writer, q, s, columns, hit.query_case);
+            }
             write_protein_middle(
                 writer,
                 q,
@@ -7590,6 +7656,29 @@ fn write_blastx_alignment(
         },
         &PlainRows,
     )
+}
+
+/// The middle line of a nucleotide display (`m_MidLineStyle` eBar) of rows `query` and `subject`
+/// (the letters of a translated row): a bar where the letters are the same, a space elsewhere.
+fn write_bar_middle<W: Write>(
+    writer: &mut W,
+    query: &[u8],
+    subject: &[u8],
+    columns: std::ops::Range<usize>,
+    query_case: super::row_letters::QueryCase,
+) -> io::Result<()> {
+    let compared = query_case.compared_letters();
+    let middle = query[columns.clone()]
+        .iter()
+        .zip(&subject[columns])
+        .map(|(&q, &s)| {
+            if compared[usize::from(q)] == s.to_ascii_uppercase() {
+                b'|'
+            } else {
+                b' '
+            }
+        });
+    write_buffered(writer, middle)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161

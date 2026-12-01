@@ -1421,6 +1421,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         html: None,
         section: None,
         unconverted: None,
+        rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
     let write = |range: std::ops::Range<usize>, rows: &[PairwiseHit], out: &mut Vec<u8>| {

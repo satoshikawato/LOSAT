@@ -2315,6 +2315,22 @@ impl Cuts {
         self.0.extend(other.0);
     }
 
+    /// These cuts with a `Cut::Insertion` at each of `ends` (offsets in increasing order, `count`
+    /// of them), each before the cuts at its offset: the ends of the writes of a buffer of
+    /// `CutBuffer::of_writes`, where every other cut at a write's end was made after that write.
+    fn with_insertions(self, ends: impl Iterator<Item = usize>, count: usize) -> Cuts {
+        let mut merged = Vec::with_capacity(self.0.len() + count);
+        let mut others = self.0.into_iter().peekable();
+        for end in ends {
+            while let Some(cut) = others.next_if(|&(at, _)| at < end) {
+                merged.push(cut);
+            }
+            merged.push((end, Cut::Insertion));
+        }
+        merged.extend(others);
+        Cuts(merged)
+    }
+
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
@@ -2344,18 +2360,73 @@ impl Cuts {
 pub struct CutBuffer {
     /// The part's bytes.
     pub bytes: Vec<u8>,
-    /// The part's regions and flushes.
+    /// The part's regions and flushes (in a buffer of `of_writes`, without the ends of its
+    /// writes: `into_parts`).
     pub cuts: Cuts,
+    /// In a buffer of `of_writes`, the ends of its writes (`Write::write`, `write_all`, each piece
+    /// of `write!`), each the end of one insertion of NCBI's; `None` in any other, where a write
+    /// adds its bytes to the insertion that `insertion`, `end_insertion` or another cut ends.
+    write_ends: Option<WriteEnds>,
+}
+
+/// The ends of a buffer's writes in increasing order, each as its distance from the one before
+/// (the first from 0) in LEB128, 7 bits a byte: one byte for a write of fewer than 128 bytes,
+/// where a cut of `Cuts` takes 16, so that the many small writes of a pool's formatted rows (a
+/// tabular row's fields and delimiters) hold about a quarter of their bytes more, not four times
+/// as many.
+#[derive(Debug, Default)]
+struct WriteEnds {
+    deltas: Vec<u8>,
+    last: usize,
+    count: usize,
+}
+
+impl WriteEnds {
+    #[inline]
+    fn push(&mut self, end: usize) {
+        let mut delta = end - self.last;
+        self.last = end;
+        self.count += 1;
+        while delta >= 0x80 {
+            self.deltas.push(delta as u8 | 0x80);
+            delta >>= 7;
+        }
+        self.deltas.push(delta as u8);
+    }
+
+    /// The ends, in order.
+    fn ends(&self) -> impl Iterator<Item = usize> + '_ {
+        let mut bytes = self.deltas.iter();
+        let mut end = 0;
+        std::iter::from_fn(move || {
+            let mut delta = 0;
+            let mut shift = 0;
+            loop {
+                let byte = *bytes.next()?;
+                delta |= usize::from(byte & 0x7f) << shift;
+                if byte < 0x80 {
+                    end += delta;
+                    return Some(end);
+                }
+                shift += 7;
+            }
+        })
+    }
 }
 
 impl std::io::Write for CutBuffer {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.bytes.extend_from_slice(buf);
+        self.write_all(buf)?;
         Ok(buf.len())
     }
 
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         self.bytes.extend_from_slice(buf);
+        if let Some(ends) = &mut self.write_ends {
+            if !buf.is_empty() {
+                ends.push(self.bytes.len());
+            }
+        }
         Ok(())
     }
 
@@ -2386,6 +2457,44 @@ impl ReportWrite for CutBuffer {
 }
 
 impl CutBuffer {
+    /// An empty buffer of `capacity` bytes in which every write is one insertion of NCBI's: each
+    /// non-empty `Write::write` or `write_all` (each piece of a `write!`) ends with a
+    /// `Cut::Insertion`, as each write into the report's stream is one insertion there
+    /// (`ReportStream`'s `Write`). A part of the report that the serial writer's own functions
+    /// format away from the stream (on a pool's thread) is then written (`write_to`,
+    /// `query_warnings::write_marked`) in the insertions those functions make when they write into
+    /// the stream, so that the stream's buffer writes where the serial writer's does. `insertion`,
+    /// `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a `CutBuffer::default()`
+    /// instead adds its writes to the insertion that the next cut ends (writers that cut their
+    /// insertions themselves). The ends of the writes are kept apart from `cuts`, in one byte for
+    /// most writes (`WriteEnds`), and join them in `into_parts` and `write_to`.
+    pub fn of_writes(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            cuts: Cuts::default(),
+            write_ends: Some(WriteEnds {
+                // About four bytes a write (a tabular row's fields and delimiters).
+                deltas: Vec::with_capacity(capacity / 4),
+                ..WriteEnds::default()
+            }),
+        }
+    }
+
+    /// The bytes and every cut: `cuts` with, in a buffer of `of_writes`, an insertion's end at
+    /// the end of each write.
+    pub fn into_parts(self) -> (Vec<u8>, Cuts) {
+        let Self {
+            bytes,
+            cuts,
+            write_ends,
+        } = self;
+        let cuts = match write_ends {
+            Some(ends) => cuts.with_insertions(ends.ends(), ends.count),
+            None => cuts,
+        };
+        (bytes, cuts)
+    }
+
     /// An insertion of NCBI's of `bytes` (`operator<<` of a string or a number): its end is cut.
     #[inline]
     pub fn insertion(&mut self, bytes: &[u8]) {
@@ -2415,6 +2524,9 @@ impl CutBuffer {
 
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
+        if let Some(ends) = self.write_ends.as_mut().map(std::mem::take) {
+            self.cuts = std::mem::take(&mut self.cuts).with_insertions(ends.ends(), ends.count);
+        }
         let result = self
             .cuts
             .cursor()

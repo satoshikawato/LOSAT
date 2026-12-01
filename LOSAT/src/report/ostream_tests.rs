@@ -1657,3 +1657,56 @@ fn a_long_insertion_is_written_from_where_it_is() {
         }
     }
 }
+
+// A buffer of `CutBuffer::of_writes` keeps its writes' ends apart in one byte or more each; its
+// cuts are those of a list that cuts at each write's end, before the cuts made after it there.
+#[test]
+fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
+    use std::io::Write;
+    let mut buffer = CutBuffer::of_writes(16);
+    let mut want = Cuts::default();
+    let mut at = 0;
+    fn write(buffer: &mut CutBuffer, want: &mut Cuts, at: &mut usize, bytes: &[u8]) {
+        buffer.write_all(bytes).unwrap();
+        *at += bytes.len();
+        if !bytes.is_empty() {
+            want.push(*at, Cut::Insertion);
+        }
+    }
+    buffer.site(Site::Tabular).unwrap();
+    want.push(0, Cut::Site(Site::Tabular));
+    // Ends 127 and 128 bytes apart (one LEB128 byte and two), 16,384 (three), none, one.
+    for len in [3, 127, 128, 0, 16_384, 1, 1] {
+        write(&mut buffer, &mut want, &mut at, &vec![b'a'; len]);
+    }
+    buffer.ncbi_flush().unwrap();
+    want.push(at, Cut::Flush);
+    buffer.put(b'\t');
+    at += 1;
+    want.push(at, Cut::Put);
+    buffer.insertion(b"xyz");
+    at += 3;
+    want.push(at, Cut::Insertion);
+    write(&mut buffer, &mut want, &mut at, b"12");
+    buffer.site(Site::Report).unwrap();
+    want.push(at, Cut::Site(Site::Report));
+    buffer.endl();
+    at += 1;
+    want.push(at, Cut::Put);
+    want.push(at, Cut::Flush);
+    // `write!` writes its pieces one by one.
+    write!(buffer, "{}{}", '\t', 42).unwrap();
+    want.push(at + 1, Cut::Insertion);
+    want.push(at + 3, Cut::Insertion);
+    let (bytes, cuts) = buffer.into_parts();
+    assert_eq!(bytes.len(), at + 3);
+    assert_eq!(cuts, want);
+    // A buffer of no write keeps its cuts.
+    let mut buffer = CutBuffer::of_writes(0);
+    buffer.ncbi_flush().unwrap();
+    assert_eq!(buffer.into_parts().1, {
+        let mut cuts = Cuts::default();
+        cuts.push(0, Cut::Flush);
+        cuts
+    });
+}

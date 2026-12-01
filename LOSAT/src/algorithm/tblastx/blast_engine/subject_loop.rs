@@ -193,9 +193,10 @@ impl SubjectEmit<'_> {
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:203-209
 // A header that NCBI's fetch cannot read throws in `GetSeqIDs` (a `CSerialException`), which
 // NCBI reports as a `BLAST engine error` (exit 3) after it has printed the query batches before;
-// LOSAT's refusal comes there too (`ErrorAfterBatchReports`; the Owner's decision of 2026-11-16
-// on line RG's Q-X2c: "the results of the query batches before are written"). The run passes on
-// the refusal itself (`FetchRefusal`).
+// LOSAT's refusal comes there too (`ErrorAfterBatchReports`; OWNER_DECISIONS 44, Owner
+// 2026-11-03: check at report time, as NCBI does, extended to TBLASTX, Owner-delegated, by line RG
+// series D's D-SO-5; the same form the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
+// The run passes on the refusal itself (`FetchRefusal`).
 /// The check of `reevaluation_fetch_keeps` under a negative seqid list: whether the fetch
 /// of subject `ordinal` keeps it; a header that cannot be read is the batch's failure, after the
 /// reports of the batches before.

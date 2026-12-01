@@ -1,0 +1,181 @@
+use super::*;
+
+fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
+    crate::utils::test_dir::TempDir::unique(&format!("pssm-save-{name}"))
+}
+
+fn len(path: &std::path::Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |meta| meta.len())
+}
+
+#[test]
+fn padded_char_fills_by_sputc_before_the_character() {
+    let mut text = InsertedText::default();
+    text.str("ab");
+    text.padded_char(3, b'X');
+    assert_eq!(text.bytes, b"ab  X");
+    let parts: Vec<(&[u8], bool)> = text.insertions().collect();
+    assert_eq!(
+        parts,
+        vec![
+            (&b"ab"[..], false),
+            (&b" "[..], true),
+            (&b" "[..], true),
+            (&b"X"[..], false)
+        ]
+    );
+}
+
+#[test]
+fn ascii_pssm_header_is_inserted_as_ncbi_inserts_it() {
+    // blastfmtutil.cpp:191-193: three `<<` of the long header; :244: `setw(width) << char`.
+    let scores = vec![[0i32; crate::utils::matrix::BLASTAA_SIZE]];
+    let text = crate::algorithm::psiblast::pssm::write_ascii_pssm(&scores, &[1], None, &[]);
+    let parts: Vec<(&[u8], bool)> = text.insertions().collect();
+    assert_eq!(
+        parts[0],
+        (
+            &b"\nLast position-specific scoring matrix computed\n"[..],
+            false
+        )
+    );
+    assert_eq!(parts[1], (&b"         "[..], false));
+    // The scores are 0: no digit, width 2, so one fill byte by `sputc` before each letter.
+    assert_eq!(parts[2], (&b" "[..], true));
+    assert!(!parts[3].1);
+    assert_eq!(parts[3].0.len(), 1);
+    assert_eq!(parts[4], (&b" "[..], true));
+    let joined: Vec<u8> = parts.iter().flat_map(|(bytes, _)| bytes.to_vec()).collect();
+    assert_eq!(joined, text.bytes);
+}
+
+#[test]
+fn ascii_file_writes_its_buffer_where_an_insertion_overflows_it() {
+    let dir = scratch("overflow");
+    let path = dir.join("a.txt");
+    let mut file = AsciiFile::new(Some(std::fs::File::create(&path).unwrap()));
+    // 101 insertions of 81 bytes: 8181 bytes held (a `sputn` is held while it ends below 8191).
+    let mut text = InsertedText::default();
+    for _ in 0..101 {
+        text.sputn(&[b'a'; 81]);
+    }
+    file.insert(&text);
+    assert_eq!(len(&path), 0);
+    // The next one ends past 8191: the buffer and it are written at once.
+    file.insert(&InsertedText::whole(vec![b'b'; 81]));
+    assert_eq!(len(&path), 8262);
+    // Then 8190 held by `sputn`, the 8191st by `sputc` (the buffer is full, nothing written),
+    // and the next `sputc` overflows: 8192 bytes written.
+    let mut text = InsertedText::default();
+    for _ in 0..90 {
+        text.sputn(&[b'c'; 91]);
+    }
+    text.padded_char(2, b'd');
+    file.insert(&text);
+    assert_eq!(len(&path), 8262);
+    file.insert(&{
+        let mut text = InsertedText::default();
+        text.padded_char(2, b'e');
+        text
+    });
+    assert_eq!(len(&path), 8262 + 8192);
+    // The stream's deletion writes what is held.
+    drop(file);
+    assert_eq!(len(&path), 8262 + 8192 + 1);
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(&bytes[8262 + 8190..], b" d e");
+}
+
+#[test]
+fn ascii_file_that_did_not_open_takes_nothing() {
+    let mut file = AsciiFile::new(None);
+    file.insert(&InsertedText::whole(vec![b'a'; 9000]));
+    assert!(file.held.is_empty());
+}
+
+#[test]
+fn ascii_save_deletes_the_last_stream_after_the_next_file_opens() {
+    // `GetStream`: the next file is opened (version 0: an existing regular file of the name
+    // removed first) before the last save's stream is deleted, whose buffer writes then.
+    let dir = scratch("order");
+    let first = PssmFile {
+        path: dir.join("p.1"),
+        replaced: false,
+    };
+    let second = PssmFile {
+        path: dir.join("p.2"),
+        replaced: false,
+    };
+    let stream = AsciiStream::default();
+    save_ascii(&stream, &first, &InsertedText::whole(b"first".to_vec())).unwrap();
+    assert_eq!(len(&first.path), 0);
+    save_ascii(&stream, &second, &InsertedText::whole(b"second".to_vec())).unwrap();
+    assert_eq!(std::fs::read(&first.path).unwrap(), b"first");
+    assert_eq!(len(&second.path), 0);
+    drop(stream);
+    assert_eq!(std::fs::read(&second.path).unwrap(), b"second");
+}
+
+#[test]
+fn ascii_saves_of_one_name_overlay_or_replace_the_file_as_ncbi() {
+    let dir = scratch("overlay");
+    // A numbered name (or a device): truncated in place, the same file; the last save's bytes
+    // land at offset 0 after the truncation, the next save's over them at the stream's end.
+    let numbered = PssmFile {
+        path: dir.join("n"),
+        replaced: false,
+    };
+    let stream = AsciiStream::default();
+    save_ascii(
+        &stream,
+        &numbered,
+        &InsertedText::whole(b"AAAAAAAAAA".to_vec()),
+    )
+    .unwrap();
+    save_ascii(&stream, &numbered, &InsertedText::whole(b"BBBB".to_vec())).unwrap();
+    assert_eq!(std::fs::read(&numbered.path).unwrap(), b"AAAAAAAAAA");
+    drop(stream);
+    assert_eq!(std::fs::read(&numbered.path).unwrap(), b"BBBBAAAAAA");
+    // Version 0: the regular file is removed and made again; the last stream writes to the
+    // removed file.
+    let replaced = PssmFile {
+        path: dir.join("r"),
+        replaced: true,
+    };
+    let stream = AsciiStream::default();
+    save_ascii(
+        &stream,
+        &replaced,
+        &InsertedText::whole(b"AAAAAAAAAA".to_vec()),
+    )
+    .unwrap();
+    save_ascii(&stream, &replaced, &InsertedText::whole(b"BBBB".to_vec())).unwrap();
+    drop(stream);
+    assert_eq!(std::fs::read(&replaced.path).unwrap(), b"BBBB");
+}
+
+#[test]
+fn asn_save_outside_the_command_line_refuses_an_unwritable_file() {
+    let dir = scratch("asn");
+    let file = PssmFile {
+        path: dir.join("no-such-dir").join("p.asn"),
+        replaced: true,
+    };
+    let error = save_asn(
+        &file,
+        AsnText::of(b"PssmWithParameters ::= {}\n", None),
+        "psiblast",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("is not supported by LOSAT's PSIBLAST"),
+        "{error}"
+    );
+    let written = PssmFile {
+        path: dir.join("p.asn"),
+        replaced: true,
+    };
+    save_asn(&written, AsnText::of(b"text\n", None), "psiblast").unwrap();
+    assert_eq!(std::fs::read(&written.path).unwrap(), b"text\n");
+}

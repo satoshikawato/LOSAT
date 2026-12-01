@@ -37,11 +37,11 @@ use crate::algorithm::psiblast::pssm::{
     ncbistdaa_letters, query_pssm, seqalign_pssm_evalue, PssmAlignment, PssmAncillary,
     PssmQueryRecord, PssmScoring, PssmSeqAligns, QueryPssm,
 };
+use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::psiblast::rounds::{
     HandleIndex, InclusionSet, IterationState, PsiRoundIo, PsiRoundPlan, RoundFiles, RoundOutcome,
     SetKey,
 };
-use crate::algorithm::psiblast::pssm_save::AsnText;
 use crate::algorithm::pssm_search::PsiSearch;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::api::local_blast::ReportOutputs;
@@ -155,13 +155,11 @@ pub(super) fn search_rounds(
             if let Some(input) = plan.input.as_ref().filter(|_| search_error) {
                 let files = input.files(&plan.request)?;
                 write_file_posts(args, &files.posts, outputs)?;
-                RoundFiles::new(
-                    &plan.request,
-                    args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-                    args.app.ncbi_name(),
-                )
-                .write(
-                    files.asn.as_deref().map(|bytes| AsnText::of(bytes, input.object())),
+                RoundFiles::new(&plan.request, args.app.ncbi_name()).write(
+                    files
+                        .asn
+                        .as_deref()
+                        .map(|bytes| AsnText::of(bytes, input.object())),
                     files.ascii.as_ref(),
                 )?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
@@ -1574,11 +1572,7 @@ fn run_queries(
     epilog: bool,
     requests: Option<&crate::report::archive::requests::RunRequests<'_>>,
 ) -> Result<()> {
-    let mut files = RoundFiles::new(
-        &plan.request,
-        args.out.as_deref().filter(|path| path.as_os_str() != "-"),
-        args.app.ncbi_name(),
-    );
+    let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
     // With `-in_pssm` the options' mode is already the PSSM search's (`check_options`), so a later
     // round warns no more.
     let original_mode = args.comp_based_stats.mode;
@@ -1783,7 +1777,10 @@ fn run_queries(
                                 let object = plan.input.as_ref().and_then(|input| input.object());
                                 let written = files
                                     .write(
-                                        input.asn.as_deref().map(|bytes| AsnText::of(bytes, object)),
+                                        input
+                                            .asn
+                                            .as_deref()
+                                            .map(|bytes| AsnText::of(bytes, object)),
                                         input.ascii.as_ref(),
                                     )
                                     .and_then(|()| match input.thrown.take() {
@@ -1974,7 +1971,9 @@ fn run_queries(
                         write_file_posts(args, &posts, outputs)?;
                         let asn = asn.as_deref().map(|bytes| AsnText {
                             bytes,
-                            object: object.as_ref().map(|(object, karlin)| (object, Some(*karlin))),
+                            object: object
+                                .as_ref()
+                                .map(|(object, karlin)| (object, Some(*karlin))),
                         });
                         files.write(asn, round_1.ascii.as_ref())?;
                     }

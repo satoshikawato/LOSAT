@@ -853,6 +853,10 @@ impl NativeError {
         if crate::report::ostream::is_strategy_write_fault(io) {
             return Some(NativeError::silent_end());
         }
+        // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
+        if let Some(end) = crate::report::diag_log::save_end(io) {
+            return NativeError::caught(end).map(std::borrow::Cow::into_owned);
+        }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }
 

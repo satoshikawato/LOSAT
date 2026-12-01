@@ -343,16 +343,12 @@ pub(crate) struct RoundFiles {
 
 impl RoundFiles {
     /// `app`: the program's name in the refusals (`BlastpApp::ncbi_name`).
-    pub(crate) fn new(
-        request: &PssmRequest,
-        out: Option<&std::path::Path>,
-        app: &'static str,
-    ) -> Self {
+    pub(crate) fn new(request: &PssmRequest, app: &'static str) -> Self {
         let [asn, ascii] = request.streams();
         Self {
             asn,
             ascii,
-            check: PssmFileCheck::new(out, app),
+            check: PssmFileCheck::new(app),
             run_files: request.run_files.clone(),
             ascii_stream: request.ascii_stream(),
         }

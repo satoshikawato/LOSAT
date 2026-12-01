@@ -784,7 +784,10 @@ fn an_o_in_the_query_prints_as_x() {
             .bytes,
     )
     .unwrap();
-    assert_eq!(text.as_bytes(), print_ascii_pssm(&pssm, query, ANCILLARY).bytes);
+    assert_eq!(
+        text.as_bytes(),
+        print_ascii_pssm(&pssm, query, ANCILLARY).bytes
+    );
     let line = text
         .lines()
         .find(|line| line.starts_with("   30 "))
@@ -863,16 +866,28 @@ fn asn_request(path: &std::path::Path, save_each: bool) -> PssmRequest {
 }
 
 /// The PSSM files of `request` for the queries' PSSMs `asn` and `ascii` (one entry per query),
-/// written after the "reports".
+/// saved after the "reports" (the last ASCII stream writes when the request is dropped).
 fn write_files(request: &PssmRequest, asn: &[&[u8]], ascii: &[&[u8]]) -> Result<()> {
-    let mut files = PssmFiles::new(request);
+    let mut files = PssmFiles::new(request, "psiblast");
     for query in 0..asn.len().max(ascii.len()) {
         files.add(
-            asn.get(query).copied(),
-            ascii.get(query).map(|pssm| pssm.to_vec()),
-        )?;
+            query,
+            asn.get(query).map(|pssm| pssm.to_vec()),
+            None,
+            ascii
+                .get(query)
+                .map(|pssm| super::super::pssm_save::InsertedText::whole(pssm.to_vec())),
+        );
     }
-    files.commit()
+    save_all(&mut files)
+}
+
+/// Writes the posts of `files` (`PssmFiles::take_read_warnings`), which make its saves.
+fn save_all(files: &mut PssmFiles) -> Result<()> {
+    for (_, posts) in files.take_read_warnings() {
+        posts.write(&mut Vec::new(), None)?;
+    }
+    Ok(())
 }
 
 /// The names in `dir`, sorted.
@@ -919,52 +934,6 @@ fn each_pssm_replaces_the_file_or_gets_a_numbered_one() {
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321 (cited at
 // `run_resolved_in_pool`'s end): a run that fails before `SavePssmToFile` leaves every PSSM file
 // as it was (NCBI 2.17.0, `-out /dev/full`: the earlier file stays, none is made).
-#[test]
-fn staged_asn_files_change_no_target_before_the_commit() {
-    let dir = scratch("staged");
-    let file = dir.join("p.asn");
-    // Dropped (a run that fails before its reports): no file is made, none is left.
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    // The second PSSM's staging file replaces the first one's.
-    assert_eq!(names(&dir).len(), 1);
-    assert!(!file.exists());
-    drop(files);
-    assert!(names(&dir).is_empty());
-    // An existing file stays until the commit, which replaces it.
-    std::fs::write(&file, b"previous file\n").unwrap();
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    drop(files);
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    assert_eq!(names(&dir), ["p.asn"]);
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    files.commit().unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"pssm 2\n");
-    assert_eq!(names(&dir), ["p.asn"]);
-    // Numbered files: each staged, F.1 truncated in place by the commit, F.2 made.
-    std::fs::write(dir.join("p.asn.1"), b"previous file\n").unwrap();
-    let mut files = PssmFiles::new(&asn_request(&file, true));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(names(&dir).len(), 4);
-    assert_eq!(
-        std::fs::read(dir.join("p.asn.1")).unwrap(),
-        b"previous file\n"
-    );
-    assert!(!dir.join("p.asn.2").exists());
-    files.commit().unwrap();
-    assert_eq!(names(&dir), ["p.asn", "p.asn.1", "p.asn.2"]);
-    assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(std::fs::read(dir.join("p.asn.2")).unwrap(), b"pssm 2\n");
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1304-1318 (cited at
 // `PssmVersions`): the two streams are made once per run, so `-save_each_pssm` numbers the files
 // over the run. Two calls whose requests share one `PssmVersions` (the library's query batches)
@@ -999,7 +968,7 @@ fn the_runs_numbers_go_on_over_the_calls_that_share_them() {
         );
         assert_eq!(first.versions.next(), [4, 1]);
         let checked = |request: &PssmRequest, queries| {
-            check_pssm_files(request, queries, None, "psiblast").map_err(|error| error.to_string())
+            check_pssm_files(request, queries, "psiblast").map_err(|error| error.to_string())
         };
         assert_eq!(checked(&first, 1), Err(refusal.clone()));
         let fresh = asn_request(&file, true);
@@ -1038,55 +1007,6 @@ fn the_commit_makes_or_truncates_the_file_as_ncbi() {
 // NCBI 2.17.0 `err.baddir.p`: an -out_pssm file that cannot be opened stops the run after that
 // query's report (`PssmFiles::add`); `-out_pssm /dev/full`: one that cannot be written (the review
 // probe of PS3).
-#[test]
-fn an_asn_file_that_cannot_be_written_is_refused_when_staged() {
-    let dir = scratch("refused");
-    let refused = |path: &std::path::Path, save_each: bool| -> String {
-        let mut files = PssmFiles::new(&asn_request(path, save_each));
-        files.add(Some(b"pssm\n"), None).unwrap_err().to_string()
-    };
-    let cannot = "a -out_pssm file that cannot be written (";
-    assert!(refused(&dir.join("nodir").join("p.asn"), false).starts_with(cannot));
-    std::fs::create_dir(dir.join("d")).unwrap();
-    assert!(refused(&dir.join("d"), false).starts_with(cannot));
-    assert_eq!(names(&dir), ["d"]);
-    // Earlier queries' files are written by the commit after a refused one.
-    let file = dir.join("p.asn");
-    let mut files = PssmFiles::new(&asn_request(&file, true));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    std::fs::create_dir(dir.join("p.asn.2")).unwrap();
-    assert!(files
-        .add(Some(b"pssm 2\n"), None)
-        .unwrap_err()
-        .to_string()
-        .starts_with(cannot));
-    files.commit().unwrap();
-    assert_eq!(std::fs::read(dir.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(names(&dir), ["d", "p.asn.1", "p.asn.2"]);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(dir.join("missing"), dir.join("link")).unwrap();
-        assert_eq!(
-            refused(&dir.join("link"), false),
-            format!(
-                "an -out_pssm file that is a symbolic link to a missing file ({}) is not supported by LOSAT's PSIBLAST",
-                dir.join("link").display()
-            )
-        );
-    }
-    #[cfg(target_os = "linux")]
-    {
-        assert!(refused(std::path::Path::new("/dev/full"), false)
-            .starts_with("a -out_pssm file that cannot be written (/dev/full: "));
-        write_files(
-            &asn_request(std::path::Path::new("/dev/null"), false),
-            &[b"pssm\n"],
-            &[],
-        )
-        .unwrap();
-    }
-}
-
 // A file that cannot be opened for writing: version 0 removes it when its directory allows
 // (`CDirEntry::RemoveEntry`), a numbered file is opened in place and fails.
 #[cfg(unix)]
@@ -1101,13 +1021,10 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
     }
     // Root opens any file for writing.
     if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
-        let mut files = PssmFiles::new(&asn_request(&file, true));
-        assert!(files
-            .add(Some(b"pssm\n"), None)
+        assert!(write_files(&asn_request(&file, true), &[b"pssm\n"], &[])
             .unwrap_err()
             .to_string()
             .starts_with("a -out_pssm file that cannot be written ("));
-        drop(files);
         assert_eq!(
             std::fs::read(dir.join("p.asn.1")).unwrap(),
             b"previous file\n"
@@ -1122,142 +1039,15 @@ fn a_read_only_file_is_replaced_only_with_version_0() {
 // make (up to NAME_MAX, 255 bytes here) is staged; a longer one fails as NCBI's open does
 // (`ENAMETOOLONG` from the target's `stat`).
 #[cfg(unix)]
-#[test]
-fn a_long_target_name_is_staged_and_a_too_long_one_refused() {
-    let dir = scratch("longname");
-    let long = dir.join("L".repeat(245));
-    write_files(&asn_request(&long, false), &[b"pssm\n"], &[]).unwrap();
-    assert_eq!(std::fs::read(&long).unwrap(), b"pssm\n");
-    let mut files = PssmFiles::new(&asn_request(&dir.join("L".repeat(300)), false));
-    assert!(files
-        .add(Some(b"pssm\n"), None)
-        .unwrap_err()
-        .to_string()
-        .starts_with("a -out_pssm file that cannot be written ("));
-    drop(files);
-    assert_eq!(names(&dir), ["L".repeat(245)]);
-}
-
 // The re-review of PS3 (RS2): an existing file that opens for writing in a directory that takes no
 // new file is written in place after the reports, as NCBI's version 0 (which cannot remove its
 // name) and numbered files are (NCBI 2.17.0 `rodir`); nothing changes before the commit.
 #[cfg(unix)]
-#[test]
-fn an_existing_file_in_a_directory_that_takes_no_file_is_written_in_place() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let dir = scratch("rodir");
-    let ro = dir.join("ro");
-    std::fs::create_dir(&ro).unwrap();
-    for name in ["p.asn", "p.asn.1"] {
-        std::fs::write(ro.join(name), b"previous file\n").unwrap();
-    }
-    let inode = |name: &str| std::fs::metadata(ro.join(name)).unwrap().ino();
-    let (before, before_1) = (inode("p.asn"), inode("p.asn.1"));
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
-    // Root makes files in any directory: then the files are staged as elsewhere.
-    let in_place = std::fs::File::create(ro.join("probe")).is_err();
-    let file = ro.join("p.asn");
-    let mut files = PssmFiles::new(&asn_request(&file, false));
-    files.add(Some(b"pssm 1\n"), None).unwrap();
-    files.add(Some(b"pssm 2\n"), None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    drop(files);
-    assert_eq!(std::fs::read(&file).unwrap(), b"previous file\n");
-    write_files(&asn_request(&file, false), &[b"pssm 1\n", b"pssm 2\n"], &[]).unwrap();
-    write_files(&asn_request(&file, true), &[b"pssm 1\n"], &[]).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"pssm 2\n");
-    assert_eq!(std::fs::read(ro.join("p.asn.1")).unwrap(), b"pssm 1\n");
-    assert_eq!(inode("p.asn.1"), before_1);
-    if in_place {
-        assert_eq!(inode("p.asn"), before);
-    }
-    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let _ = std::fs::remove_file(ro.join("probe"));
-    assert_eq!(names(&ro), ["p.asn", "p.asn.1"]);
-}
-
 // The re-review of PS3 (RN1): `/dev/null` keeps no PSSM bytes; another device keeps them for the
 // commit. RN2: `EPERM` from the test open (an immutable or append-only file) is not removable.
 #[cfg(target_os = "linux")]
-#[test]
-fn dev_null_keeps_no_bytes_and_eperm_is_immutable() {
-    let mut files = PssmFiles::new(&asn_request(std::path::Path::new("/dev/null"), false));
-    files.add(Some(b"pssm\n"), None).unwrap();
-    assert!(matches!(files.pending[0].asn, Some((_, Staged::Null))));
-    files.commit().unwrap();
-    let mut files = PssmFiles::new(&asn_request(std::path::Path::new("/dev/zero"), false));
-    files.add(Some(b"pssm\n"), None).unwrap();
-    assert!(matches!(files.pending[0].asn, Some((_, Staged::Device(_)))));
-    // Linux's EPERM and EACCES.
-    assert!(immutable(&std::io::Error::from_raw_os_error(1)));
-    assert!(!immutable(&std::io::Error::from_raw_os_error(13)));
-}
-
 // The review of PS3 (B2): NCBI writes a PSSM file that is also a report stream among the reports'
 // bytes, in an order of their buffers; refused before the search.
-#[test]
-fn a_pssm_file_that_is_a_report_stream_is_refused() {
-    let dir = scratch("alias");
-    let out = dir.join("out.txt");
-    std::fs::write(&out, b"").unwrap();
-    let check = |request: &PssmRequest, queries: usize| {
-        check_pssm_files(request, queries, Some(&out), "psiblast")
-            .map_err(|error| error.to_string())
-    };
-    assert_eq!(
-        check(&asn_request(&out, false), 1),
-        Err(format!(
-            "an -out_pssm file that is also the -out file ({}) is not supported by LOSAT's PSIBLAST",
-            out.display()
-        ))
-    );
-    assert!(check(&request(&out, false), 1)
-        .unwrap_err()
-        .starts_with("an -out_ascii_pssm file that is also the -out file"));
-    // With -save_each_pssm, every numbered name up to the number of queries.
-    let base = dir.join("p.asn");
-    std::fs::write(dir.join("p.asn.2"), b"").unwrap();
-    assert!(check(&asn_request(&base, true), 2).is_ok());
-    assert!(check(&asn_request(&base, false), 2).is_ok());
-    let numbered = check_pssm_files(
-        &asn_request(&base, true),
-        2,
-        Some(&dir.join("p.asn.2")),
-        "psiblast",
-    );
-    assert!(numbered
-        .unwrap_err()
-        .to_string()
-        .starts_with("an -out_pssm file that is also the -out file"));
-    assert!(check_pssm_files(
-        &asn_request(&base, true),
-        1,
-        Some(&dir.join("p.asn.2")),
-        "psiblast"
-    )
-    .is_ok());
-    // `/dev/null` shows no order: it is no report stream (`report_stream_of`).
-    assert!(check(&asn_request(std::path::Path::new("/dev/null"), false), 1).is_ok());
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let null = std::fs::metadata("/dev/null").unwrap().rdev();
-        let is_null = |name: &str| std::fs::metadata(name).is_ok_and(|file| file.rdev() == null);
-        if !is_null("/dev/stdout") {
-            let stdout = check(&asn_request(std::path::Path::new("/dev/stdout"), false), 1);
-            assert!(stdout
-                .unwrap_err()
-                .starts_with("an -out_pssm file that is also the standard output (/dev/stdout)"));
-        }
-        if !is_null("/dev/stderr") {
-            let stderr = check(&request(std::path::Path::new("/dev/stderr"), false), 1);
-            assert!(stderr
-                .unwrap_err()
-                .starts_with("an -out_ascii_pssm file that is also the standard "));
-        }
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:302-321 and 440-450
 // (cited at `input_msa`): each included Seq-align's subject is read in turn, the scope loading
 // its sequence (and looking its taxids up) before the letters, whose failure warns.
@@ -1288,7 +1078,7 @@ fn a_reads_taxonomy_texts_come_before_its_warnings_and_after_those_before_it() {
 #[test]
 fn a_querys_read_messages_keep_the_order_of_the_queries() {
     let dir = scratch("read-messages");
-    let mut files = PssmFiles::new(&request(&dir.join("p.txt"), false));
+    let mut files = PssmFiles::new(&request(&dir.join("p.txt"), false), "psiblast");
     let mut warning = PssmReadMessages::default();
     warning.push(0, b"warn q1\n".to_vec());
     files.add_read_warnings(1, warning);
@@ -1472,15 +1262,19 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    check_pssm_files(&req, 2, None, "PSIBLAST").unwrap();
-    let mut files = PssmFiles::new(&req);
-    files
-        .add(Some(b"asn-1"), Some(b"ascii-1".to_vec()))
-        .unwrap();
-    files
-        .add(Some(b"asn-2"), Some(b"ascii-2".to_vec()))
-        .unwrap();
-    files.commit().unwrap();
+    check_pssm_files(&req, 2, "PSIBLAST").unwrap();
+    let mut files = PssmFiles::new(&req, "psiblast");
+    for (query, n) in [(0, "1"), (1, "2")] {
+        files.add(
+            query,
+            Some(format!("asn-{n}").into_bytes()),
+            None,
+            Some(super::super::pssm_save::InsertedText::whole(
+                format!("ascii-{n}").into_bytes(),
+            )),
+        );
+    }
+    save_all(&mut files).unwrap();
     assert_eq!(
         drain(&run_files),
         vec![
@@ -1499,12 +1293,14 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    let mut round_files = RoundFiles::new(&each_req, None, "PSIBLAST");
+    let mut round_files = RoundFiles::new(&each_req, "PSIBLAST");
     for (asn, ascii) in [(b"r1-asn", b"r1-asc"), (b"r2-asn", b"r2-asc")] {
         let ascii = crate::algorithm::psiblast::pssm_save::InsertedText::whole(ascii.to_vec());
         round_files
             .write(
-                Some(crate::algorithm::psiblast::pssm_save::AsnText::of(asn, None)),
+                Some(crate::algorithm::psiblast::pssm_save::AsnText::of(
+                    asn, None,
+                )),
                 Some(&ascii),
             )
             .unwrap();
@@ -1530,10 +1326,10 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files: run_files.clone(),
     };
-    check_pssm_files(&linked, 1, None, "PSIBLAST").unwrap();
-    let mut files = PssmFiles::new(&linked);
-    files.add(Some(b"asn-linked"), None).unwrap();
-    files.commit().unwrap();
+    check_pssm_files(&linked, 1, "PSIBLAST").unwrap();
+    let mut files = PssmFiles::new(&linked, "psiblast");
+    files.add(0, Some(b"asn-linked".to_vec()), None, None);
+    save_all(&mut files).unwrap();
     assert_eq!(
         drain(&run_files),
         vec![("/tmp/linked.pssm".to_string(), b"asn-linked".to_vec())]
@@ -1553,7 +1349,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         versions: Default::default(),
         run_files,
     };
-    assert!(check_pssm_files(&collision, 1, None, "PSIBLAST").is_err());
+    assert!(check_pssm_files(&collision, 1, "PSIBLAST").is_err());
 
     // Host name normalization helper matches RunFiles::log_host_name semantics.
     assert_eq!(

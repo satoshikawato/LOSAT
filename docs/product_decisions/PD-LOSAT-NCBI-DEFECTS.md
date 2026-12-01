@@ -3873,7 +3873,10 @@ file would differ, and NCBI's programs still could not open the database).
   the heap as any list (`blast_kappa.c:3687-3717`); when the round's status is 0 and a heap still
   holds it at the redo's end (a better list can push it out of a full heap), NCBI's clean-up
   crashes reading its first HSP (`blast_kappa.c:3775-3790`, `blast_hits.c:3266`; SIGSEGV of NCBI
-  BLAST+ 2.17.0's psiblast on rows `db.sw.evnan.r.lambda_*.c0.sw.6`), the crash of decision D12.
+  BLAST+ 2.17.0's psiblast on rows `db.sw.evnan.r.lambda_{nan,ninf}.{pinf,dmax}.c0.sw.6` of a
+  database, and with `-subject`, which NCBI also searches through a sequence source
+  (`psibl2seq.cpp:74-81`, `psiblast_impl.cpp:134`), on rows
+  `db.sw.evnan.r.lambda_nan.{pinf,dmax}.s.lpinf_BDT63560.6`), the crash of decision D12.
   LOSAT keeps the empty list in its heap as NCBI does and refuses that round at the redo's end
   (exit 1, "an infinite -evalue (inf) with a match whose Smith-Waterman redo (-use_sw_tback) keeps
   no alignment, with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's

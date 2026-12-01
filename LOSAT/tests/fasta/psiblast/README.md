@@ -131,4 +131,8 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   is empty (rows `db.sw.evnan.p.lpinf.e1000.*`); NCBI BLAST+ 2.17.0 took 576 s on BDT63579.1 (it tests every
   forbidden range at each cell), LOSAT 7 s. With `-searchsp 1000000` the e-value is Karlin-Altschul's, 0 for a
   positive score, so the list is kept with bit scores of inf (row `db.sw.evnan.p.lpinf.searchsp.BDT63560.sw.6`:
-  1,033 alignments, 52061 bytes).
+  1,033 alignments, 52061 bytes). `sw_lpinf_BDT63560.faa` is also the `-subject` of the refusal rows
+  `db.sw.evnan.r.lambda_nan.{pinf,dmax}.s.lpinf_BDT63560.6` (row PS12c fix round 2): with the PSSM
+  `tests/fixtures/pssm/ps7c_lambda_nan.asn` (Lambda NaN) under `-comp_based_stats 0 -use_sw_tback` and `-evalue`
+  +inf or DBL_MAX, the match keeps no alignment, NCBI BLAST+ 2.17.0 crashes on its list without HSPs (SIGSEGV) and
+  LOSAT refuses.

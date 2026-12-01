@@ -771,18 +771,21 @@ fn subject_mask_regions<'m>(
 fn database_shown_masks(
     stored: &[Vec<(u32, u32)>],
     hit_lists: &[Option<BlastnHitList>],
-    id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+    id_keys: impl FnMut(u32) -> (Option<Vec<u8>>, Vec<u8>),
 ) -> crate::algorithm::common::db_mask_search::ShownDbMasks {
     use crate::algorithm::common::db_mask_search as db_mask;
-    let hsps = hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| &hit_list.hsplist_array)
-        .flat_map(|hsp_list| &hsp_list.hsps)
-        .map(|hsp| {
-            let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
-            (hsp.q_idx, hsp.s_idx, range)
-        });
+    let hsp_lists = || {
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(|hit_list| &hit_list.hsplist_array)
+    };
+    // Collected at their count, which sizes the pairs' lists at once.
+    let mut hsps = Vec::with_capacity(hsp_lists().map(|hsp_list| hsp_list.hsps.len()).sum());
+    hsps.extend(hsp_lists().flat_map(|hsp_list| &hsp_list.hsps).map(|hsp| {
+        let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+        (hsp.q_idx, hsp.s_idx, range)
+    }));
     db_mask::shown_db_mask_runs(
         hsps,
         |rank| stored.get(rank as usize).map(Vec::as_slice),

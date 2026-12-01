@@ -74,7 +74,7 @@ fn database_masks_meeting_an_hsp_are_shown() {
         (900, 950),
     ]];
     let shown = |stored: &[Vec<(u32, u32)>], hsps: Vec<BlastnHsp>| {
-        let keys = |_: u32| (Vec::<u8>::new(), Vec::<u8>::new());
+        let keys = |_: u32| (None, Vec::<u8>::new());
         database_shown_masks(stored, &hit_lists(vec![hsps]), keys)
             .get(0, 0)
             .to_vec()

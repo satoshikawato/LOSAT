@@ -912,7 +912,9 @@ pub(crate) fn ordered_key(id: &ParsedSeqId) -> Vec<u8> {
             }
         }
     }
-    let mut key = vec![id.alternative()];
+    // Room for a usual key from the start: grown from one byte, it moves two or three times.
+    let mut key = Vec::with_capacity(64);
+    key.push(id.alternative());
     match id {
         ParsedSeqId::Local(local) => tag(&mut key, local),
         ParsedSeqId::Gibbsq(value) | ParsedSeqId::Gibbmt(value) => {

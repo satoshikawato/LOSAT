@@ -79,6 +79,24 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No NCBI counterpart: NCBI reads, searches and reports the query batches in one loop per
+      # application (NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-304: prolog,
+      # each batch, then the epilog; an exception ends the loop). The check freezes, per source
+      # file under LOSAT/src, the constructions of ErrorAfterBatchReports and the callers of the
+      # helpers that make it, the callers of the query-batch reader and planner, the programs'
+      # prolog writers, and the loops over the query batches (LOSAT/tests/batch_driver_sites.tsv,
+      # exemptions with a reason in batch_driver_exempt.tsv). A count above its row fails, and so
+      # does a count above the row's frozen number with an empty `case`: until the v0.2.0 cut
+      # (2026-12-04 18:00 JST) a pull request that adds a site may raise its row and name itself
+      # in `case`; after it, move the code onto LOSAT/src/blastinput/batch_run.rs, once it exists
+      # (the driver and the reader's own module are not counted). A count below the row is printed
+      # (STALE, with a warning annotation naming the count to lower the row to) and does not fail,
+      # so that a change elsewhere that removes a site is not red because of this list: that
+      # change lowers its row. `--strict` fails on STALE too.
+      - name: Batch-driver ratchet
+        run: python3 LOSAT/tests/check_batch_driver.py --root .
+      - name: Batch-driver ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_batch_driver.py'
       # No NCBI counterpart: no new site that goes around a concept's one owner (NCBI environment
       # variables, OS names as text, direct output, 32-bit database lengths, fixed waits in the Web
       # tests). LOSAT/tests/owner_sites.tsv freezes the sites per family, file and key: a count

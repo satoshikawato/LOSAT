@@ -149,6 +149,13 @@ fn rows_for(class: DayClass) -> Vec<Row> {
     chosen
 }
 
+/// A pipe whose reader is closed.
+fn closed_pipe() -> std::process::Stdio {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    writer.into()
+}
+
 fn has_prlimit() -> bool {
     Command::new("prlimit")
         .arg("--version")
@@ -321,30 +328,33 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
             other => panic!("unknown kind {other}"),
         };
         std::fs::write(tmp.join("in.fa"), input).unwrap();
-        let mut command = Command::new("sh");
-        command
-            .current_dir(&tmp)
-            .env("HOME", &tmp)
-            .env("TZ", &zone)
-            .env_remove("BLASTDB")
-            .arg("-c")
-            .arg(format!(
-                "trap '' XFSZ; exec prlimit --fsize={} -- \"$@\"",
-                row.limit
-            ))
-            .arg("sh")
-            .arg(env!("CARGO_BIN_EXE_losat"))
-            .args([
-                "makeblastdb",
-                "-in",
-                "in.fa",
-                "-dbtype",
-                dbtype,
-                "-parse_seqids",
-            ])
-            .args(&args)
-            .args(["-out", "o/db"]);
-        let output = command.output().expect("run losat makeblastdb");
+        let command = || {
+            let mut command = Command::new("sh");
+            command
+                .current_dir(&tmp)
+                .env("HOME", &tmp)
+                .env("TZ", &zone)
+                .env_remove("BLASTDB")
+                .arg("-c")
+                .arg(format!(
+                    "trap '' XFSZ; exec prlimit --fsize={} -- \"$@\"",
+                    row.limit
+                ))
+                .arg("sh")
+                .arg(env!("CARGO_BIN_EXE_losat"))
+                .args([
+                    "makeblastdb",
+                    "-in",
+                    "in.fa",
+                    "-dbtype",
+                    dbtype,
+                    "-parse_seqids",
+                ])
+                .args(&args)
+                .args(["-out", "o/db"]);
+            command
+        };
+        let output = command().output().expect("run losat makeblastdb");
         let d = tmp.to_str().unwrap();
         let status = output.status.code().unwrap_or(-1);
         // The limit refuses an instrumented build's profile too: its lines are not compared.
@@ -376,10 +386,90 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
             .collect();
         assert_eq!(masked(&pjs, d), row.pjs, "{name}");
         assert_eq!(files, row.files, "{name}");
+        if row.rc == -11 {
+            // With the standard error a pipe whose reader closed it (no `-logfile`), the refusal
+            // meets the closed pipe and keeps its exit status 1 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+            // exception 10, version 1.41), the log and the files as with the stream open.
+            std::fs::remove_dir_all(&out_dir).unwrap();
+            std::fs::create_dir_all(&out_dir).unwrap();
+            let closed = command()
+                .stderr(closed_pipe())
+                .output()
+                .expect("run losat makeblastdb");
+            let closed_name = format!("{name}, standard error closed");
+            assert_eq!(closed.status.code(), Some(1), "{closed_name}");
+            assert_eq!(
+                masked(&String::from_utf8_lossy(&closed.stdout), d),
+                row.out,
+                "{closed_name}"
+            );
+            assert_eq!(listing(&out_dir), row.files, "{closed_name}");
+        }
         let _ = std::fs::remove_dir_all(&tmp);
         compared += 1;
     }
     assert_eq!(compared, 18);
+}
+
+/// LOSAT's refusal of an index file of no bytes keeps its words after the ASN.1 input has failed
+/// the main thread's diagnostic stream (line RG item T8c round 6, review 4's N1): the annotation of
+/// row d3c6a_x47 of the makeblastdb ASN.1 manifest posts `Failed to parse location of `, after
+/// which NCBI's posts are their headers and the general handler's report its line feed
+/// (`cli::catch_all_text`), and a full disk (limit 0) leaves every file of the volume empty.
+/// makeblastdb 2.17.0 (the official Linux x64 release, 2026-11-30, the command below, SIGXFSZ
+/// ignored) writes the post and its log, leaves the 6 empty files and is killed by SIGSEGV where
+/// it maps the index file (rc -11). LOSAT refuses the database in its words, as without the failed
+/// stream (exit status 1, the same log and files; `writedb::makeblastdb::catch_all_report`,
+/// `is_losat_error`).
+#[test]
+fn a_refusal_after_the_failed_diagnostic_stream_keeps_its_words() {
+    if !has_prlimit() {
+        eprintln!("prlimit is not installed: skipped");
+        return;
+    }
+    let tmp = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "losat-mkdb-failed-index-muted-{}",
+            std::process::id()
+        ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let out_dir = tmp.join("o");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(
+        tmp.join("x47.asn"),
+        include_str!("fixtures/asn1/makeblastdb/in/om/x47_failed_parse_minus_wrap.asn"),
+    )
+    .unwrap();
+    let output = Command::new("sh")
+        .current_dir(&tmp)
+        .env("HOME", &tmp)
+        .env_remove("BLASTDB")
+        .arg("-c")
+        .arg("trap '' XFSZ; exec prlimit --fsize=0 -- \"$@\"")
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_losat"))
+        .args(["makeblastdb", "-in", "x47.asn", "-input_type", "asn1_txt"])
+        .args(["-dbtype", "nucl", "-blastdb_version", "4", "-out", "o/db"])
+        .output()
+        .expect("run losat makeblastdb");
+    let d = tmp.to_str().unwrap();
+    let stderr = crate::llvm_profile::without_profile_errors(&output.stderr);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        masked(&String::from_utf8_lossy(&stderr), d),
+        "Error: (1204.6) [makeblastdb] Failed to parse location of \nlosat makeblastdb: \
+         <D>/o/db.nin: unsupported database: the index file has no bytes, which NCBI maps as a \
+         null pointer (NCBI crashes on it)\n"
+    );
+    assert_eq!(
+        masked(&String::from_utf8_lossy(&output.stdout), d),
+        "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/o/db\nNew DB title:  \
+         x47.asn\nSequence type: Nucleotide\nKeep MBits: T\nMaximum file size: 3000000000B\n\
+         Adding sequences from FASTA; added 1 sequences in <S> seconds.\n\n\n"
+    );
+    assert_eq!(listing(&out_dir), "6 db.nin:*");
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The edge dates of the class choice. The epoch values are `calendar.timegm` of the UTC date.

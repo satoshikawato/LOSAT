@@ -5539,6 +5539,7 @@ fn post_process_hits_and_write(
                 subject: subject_masks.as_deref(),
                 database: database_masks.as_deref(),
             },
+            report_write::subject_names_of(report),
             report.ungapped,
         )
     });
@@ -5772,10 +5773,7 @@ fn post_process_hits_and_write(
                             query_records: report.query_records,
                             subjects: report.subjects,
                             subject_placements: report.ranges.subjects.placements,
-                            parsed: report.database_parsed,
-                            listed_ordinals: report
-                                .database_ordinals
-                                .zip(report.database_reader.map(|reader| reader.oid_map())),
+                            names: report_write::subject_names_of(report),
                             show_gis: report.show_gis,
                             rows: rows
                                 .as_ref()
@@ -6244,10 +6242,14 @@ pub fn run(
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match args.database_name() {
         Some(_) => {
-            match args
-                .db_filter
-                .resolve(&settings, args.app().ncbi_name(), &mut *diagnostics)
-            {
+            match args.db_filter.resolve(
+                &settings,
+                args.app().ncbi_name(),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *diagnostics,
+                    archive.as_ref(),
+                ),
+            ) {
                 Ok(list) => list,
                 Err(error) => {
                     write_run_error_archive(&args, archive.as_ref(), &error);
@@ -7280,9 +7282,14 @@ fn search_database(
     within: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list =
-        args.db_filter
-            .resolve(&settings, args.app().ncbi_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app().ncbi_name(),
+        &mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.resolve_dust()?;
@@ -9165,7 +9172,7 @@ fn run_in_pool(
         // reports: every record of the run, so that a later batch's query, which NCBI's kept
         // scope searches as the sequence, is found).
         let batch_scope = |xml_end: usize| {
-            crate::blastinput::query_batch::QueryScope::of_shown_records(match &queries {
+            crate::blastinput::query_batch::index_of_shown_records(match &queries {
                 x_query_stream::Queries::Records { input, .. } if xml => {
                     &input[..xml_end.min(input.len())]
                 }
@@ -10100,32 +10107,6 @@ fn write_reports_untimed(
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
     let query_records = queries.searched;
-    // Outfmt 0 only, each such output's refusal (`refuse_shared_masks_in`): the query-anchored
-    // sections (outfmt 1 to 4) draw these masks as NCBI does (`query_anchored::fill_loc_list`).
-    if args.parse_deflines {
-        crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-            outputs
-                .formats
-                .iter_mut()
-                .zip(output_formats)
-                .filter(|(_, output_format)| {
-                    **output_format
-                        == BlastnOutputFormat::Pairwise(
-                            crate::report::pairwise::PairwiseView::Pairwise,
-                        )
-                })
-                .map(|(format, _)| &mut format.refusal),
-            query_records,
-            |query| {
-                results
-                    .query_masks
-                    .get(query)
-                    .is_some_and(|m| !m.is_empty())
-            },
-            args.lcase_masking,
-            args.app().name(),
-        )?;
-    }
     let megablast = args.structured_megablast_reference();
     let config = configure_task(args);
     let mut hit_lists = results.hit_lists;

@@ -94,6 +94,7 @@ Also refused:
 - A domain database of several volumes.
 - A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
 - Some runs of several queries, where NCBI crashes.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.
 

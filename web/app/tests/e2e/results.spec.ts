@@ -1145,6 +1145,40 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
   await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 (Subject_9) has a title whose non-UTF-8 bytes');
 });
 
+// outfmt 0 that fails alone in the run's one search: BLASTP of a subject titled `, ,`, where NCBI BLAST+ 2.17.0 crashes in
+// outfmt 0 (`x_CleanAndCompress` reads past the title's end) and LOSAT refuses that format, while the CLI writes the argv's
+// -outfmt 6 (web/adapter/src/run.rs, a_blastp_title_of_punctuation_fails_stream_0_alone_where_the_argv_asks_for_another_format).
+// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notices say that outfmt 0 could not be written and
+// that outfmt 6 and 7 hold the HSPs (parse-deflines.spec.ts showed them on a record that is both a query and a subject and
+// has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 and 7 hold the HSPs', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
+  const protein =
+    'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1 one\n${protein}\n`);
+  await paste(page, 'subject', `>, ,\n${protein}\n`);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-outfmt 6');
+  await run(page, 1);
+  await openRun(page, 1);
+  const notice = page.locator('[data-testid="results-notice"][data-kind="outfmt0-failed"]');
+  await expect(notice).toHaveText(
+    "outfmt 0 could not be written (its error is under Warnings in Run details), so no alignment is linked to this query's 1 subject. outfmt 6 and 7 hold the HSPs.",
+  );
+  await page.getByTestId('results-view-hits').click();
+  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveText(
+    'No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is under Warnings in Run details. The outfmt 6 row below and outfmt 7 hold the HSP.',
+  );
+  await showOutput(page, 1, 0, false);
+  await expect(page.getByTestId('outputs-not-written')).toHaveText('outfmt 0 could not be written: its error is under Warnings in Run details.');
+  await showOutput(page, 1, 6, false);
+  await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
+  expect(await text(page.getByTestId('result-output'))).toContain('q1\t,\t100.000\t300\t');
+  await show(page, 'details');
+  await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 has a title of punctuation');
+});
+
 test("BLASTN: an HSP of one letter has no orientation in its record; the note points to outfmt 0's Strand= line", async ({ page }) => {
   // The example of docs/evidence/losat_web_e2c/AUTHORITY.md §P: a one-letter HSP on the minus
   // strand. The FakeEngine writes a one-letter BLASTN HSP for its third query.

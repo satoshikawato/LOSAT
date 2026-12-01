@@ -139,6 +139,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
         traceback_listed(
             &database,
+            true,
             Some(11),
             pool,
             false,
@@ -148,6 +149,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 Some(subject.blastna.expect("the traceback's letters").to_vec())
             },
             &|_: &()| Vec::new(),
+            &|kept: &()| vec![*kept],
         )
     })
     .unwrap();
@@ -163,7 +165,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
-    let mut ranged = stored.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+    let mut ranged = stored
+        .x_nucleotide_blastna_ranges(0, &ranges, true)
+        .unwrap();
     let before = ranged.clone();
     mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
     for position in 0..length {
@@ -363,6 +367,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         crate::algorithm::blastn::pairwise::QueryRecords::new(&queries, &query_input, &queries, 0),
         crate::algorithm::blastn::x_subject_store::SubjectLetters::new(&subjects, None),
         &masks,
+        crate::report::record::SubjectNames::Records(&subjects),
         false,
     );
     let rows = pairwise_hits(&hit_lists, &rows, None, None).unwrap();
@@ -505,6 +510,7 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
         QueryRecords::new(&searched_queries, &query_input, &full_queries, 0),
         SubjectLetters::new(&subjects, None),
         &masks,
+        crate::report::record::SubjectNames::Records(&subjects),
         true,
     );
     let writer_rows = pairwise_hits(&shifted_lists, &rows_builder, None, None).unwrap();
@@ -770,6 +776,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
+                true,
                 None,
                 pool,
                 threads > 1,
@@ -787,6 +794,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     (ordinal != 7).then_some((ordinal, letters))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();
@@ -832,6 +840,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
+                true,
                 None,
                 pool,
                 threads > 1,
@@ -843,6 +852,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                     (ordinal % 3 != 2).then(|| (*kept, work(*kept)))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();
@@ -853,37 +863,6 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
             "{threads} threads: {made} scratches"
         );
     }
-}
-
-// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
-// start, merged unless it starts more than 1024 bases after the range before.
-#[test]
-fn partial_ranges_are_ncbis() {
-    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
-    assert_eq!(
-        x_partial_ranges_padded([(10, 20)], 100, 1024),
-        vec![(0, 100)]
-    );
-    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
-        vec![(3976, 11124)]
-    );
-    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
-    assert_eq!(
-        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
-        vec![(0, 1124), (3172, 5500)]
-    );
-    // 0..1124 and 2148..: exactly 1024 apart merges.
-    assert_eq!(
-        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
-        vec![(0, 4224)]
-    );
-    // A range inside the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
-        vec![(3976, 10024)]
-    );
 }
 
 // seqdbvol.cpp:1565-1595 (`GetAmbigPartialSeq`): the bases of the ranges as the whole
@@ -910,7 +889,7 @@ fn blastna_in_ranges_is_the_whole_decode_inside_them() {
         }
         for ranges in lists {
             let ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|r| r.0 < r.1).collect();
-            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
             assert_eq!(ranged.len(), length + 2);
             let mut expected = vec![0u8; length + 2];
             for &(from, to) in &ranges {
@@ -1247,6 +1226,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,
+        overruns: Default::default(),
     }
 }
 

@@ -90,8 +90,12 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
+pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
-pub use volume::{AmbiguityRun, NucleotideAmbiguity, SequenceBlock, Volume, VolumeHeader};
+pub use volume::{
+    AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
+    VolumeHeader,
+};
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 
@@ -2046,18 +2050,40 @@ impl SeqDb {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
         let mut volume_starts = Vec::with_capacity(tree.volumes.len() + 1);
         let mut num_oids: u64 = 0;
+        let mut ncbi_num_oids: i64 = 0;
+        let mut negative: Option<PathBuf> = None;
+        let mut holding: Option<PathBuf> = None;
         let mut total_length: u64 = 0;
         let mut max_length: i32 = 0;
         for volume_name in &tree.volumes {
             let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
             volume_starts.push(num_oids as u32);
             num_oids += u64::from(volume.num_oids());
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
             // NCBI holds the number of sequences in a signed 32-bit `int`
-            // (seqdbimpl.cpp:948-949).
-            if num_oids > i32::MAX as u64 {
+            // (seqdbimpl.cpp:948-949): each volume's range ends at its start plus its `int` count
+            // (`SetStartAndEnd`), with signed overflow past `int` undefined.
+            ncbi_num_oids += i64::from(volume.ncbi_num_oids());
+            if i32::try_from(ncbi_num_oids).is_err() {
                 return Err(SeqDbError::Unsupported {
                     path: volume.base().to_path_buf(),
                     message: "the database holds more sequences than a signed 32-bit count"
+                        .to_string(),
+                });
+            }
+            // A volume of a negative count (2^31 or more stored) ends before it starts, and the
+            // volumes after it start there: beside a volume that holds sequences, NCBI reads
+            // fewer OIDs than the volumes hold, or OIDs of two volumes at once (line RG item T8m).
+            if volume.ncbi_num_oids() < 0 {
+                negative.get_or_insert_with(|| volume.base().to_path_buf());
+            } else if volume.num_oids() > 0 {
+                holding.get_or_insert_with(|| volume.base().to_path_buf());
+            }
+            if let (Some(path), Some(_)) = (&negative, &holding) {
+                return Err(SeqDbError::Unsupported {
+                    path: path.clone(),
+                    message: "a volume of 2^31 sequences or more beside a volume that holds \
+                              sequences"
                         .to_string(),
                 });
             }
@@ -2115,7 +2141,7 @@ impl SeqDb {
         })?;
 
         let counts = Counts {
-            num_seqs: num_oids as i32,
+            num_seqs: ncbi_num_oids as i32,
             total_length,
             max_length: max_length as u64,
             min_length: BLAST_SEQSRC_MINLENGTH,
@@ -2220,7 +2246,7 @@ impl SeqDb {
         };
         let totals = alias::walk_totals(root, &|path| {
             let volume = &self.volumes[at(path)];
-            (volume.num_oids(), volume.index().volume_length)
+            (volume.ncbi_num_oids(), volume.index().volume_length)
         });
         let num_oids = self.num_oids();
         let scan = alias::needs_totals_scan(root);
@@ -2478,6 +2504,20 @@ impl SeqDb {
         self.volume_starts[self.volumes.len()]
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
+    /// `CSeqDB::GetNumOIDs` as NCBI's `int`: the end of the last volume's range, the sum of the
+    /// volumes' counts ([`Volume::ncbi_num_oids`]), negative for a volume of a stored count of
+    /// 2^31 or more (whose set holds no OID: [`SeqDb::num_oids`] is 0).
+    pub fn ncbi_num_oids(&self) -> i32 {
+        let sum: i64 = self
+            .volumes
+            .iter()
+            .map(|volume| i64::from(volume.ncbi_num_oids()))
+            .sum();
+        // `open_tree` refuses a sum outside `int`.
+        sum as i32
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_bdb_reader.cpp:44-49
     /// Every OID of the volumes as an ordinal id ([`SeqDb::num_oids`] of them): the alias
     /// files' OID ranges (`FIRST_OID`, `LAST_OID`) no longer leave any out. For a reader that
@@ -2537,6 +2577,19 @@ impl SeqDb {
     /// NCBI, which a nucleotide of `2^31` bases or more passes: approved exception 40).
     pub fn max_length(&self) -> u64 {
         self.counts.max_length
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:231-261
+    /// Whether NCBI's traceback fetches only parts of a sequence of this database
+    /// (`s_SeqDbGetSupportsPartialFetching`): a nucleotide database whose longest sequence has
+    /// 5000 bases or more and whose mean length (`GetTotalLength` over `GetNumSeqs`, at least 1,
+    /// cut to NCBI's `Int4`) is 2048 or more.
+    pub fn supports_partial_fetching(&self) -> bool {
+        if self.seqtype != SeqType::Nucleotide || (self.max_length() as i32) < 5000 {
+            return false;
+        }
+        let num_seqs = i64::from(self.ncbi_num_seqs().max(1));
+        ((self.total_length() as i64) / num_seqs) as i32 >= 2048
     }
 
     /// `CSeqDB::GetMinLength`: without a list the walk of `MIN_SEQ_LENGTH` (0 for a branch of
@@ -3185,24 +3238,23 @@ impl SeqDb {
     }
 
     /// [`Self::mt_check_trailing_excluded`] after the block `range` that holds the last included
-    /// ordinal id (`range.end_ordinal()` is the number of included OIDs) and read `block`
-    /// without stopping at a negative length: NCBI reads on from the OID after the block.
+    /// ordinal id (`range.end_ordinal()` is the number of included OIDs), read without stopping
+    /// at a negative length (`stopped` false): NCBI reads on from the OID after the block.
     fn mt_check_after_last_block(
         &self,
         range: BlockRange,
         first_oid: u32,
-        block: SequenceBlock,
-    ) -> SeqBlockResult {
-        if block.stopped_at_negative()
+        stopped: bool,
+    ) -> Result<(), SeqDbError> {
+        if stopped
             || self
                 .filter
                 .as_deref()
                 .is_none_or(|filter| range.end_ordinal() != filter.count())
         {
-            return Ok(block);
+            return Ok(());
         }
-        self.mt_check_trailing_excluded(first_oid + range.len())?;
-        Ok(block)
+        self.mt_check_trailing_excluded(first_oid + range.len())
     }
 
     /// The errors of NCBI's multithreaded DB-split scan of a list-filtered database whose list
@@ -3220,21 +3272,88 @@ impl SeqDb {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+    /// NCBI's multithreaded DB-split scan over the block `range`: `stopped` of the volume and the
+    /// OID of the block's first sequence where the excluded OIDs before the block stop the scan
+    /// (`mt_gap_stopped_before_at`), else what `read` reads of the block, with the errors of
+    /// NCBI's reads of the excluded OIDs after the last included one where `read` did not stop at
+    /// a negative length (`is_stopped`, `mt_check_after_last_block`). The one owner of the scan's
+    /// order around a block, for the search's blocks (`mt_search_block`) and the check of one
+    /// nucleotide (`x_nucleotide_search_check`).
+    fn mt_scan<T>(
+        &self,
+        range: BlockRange,
+        read: impl FnOnce(&Volume, u32) -> Result<T, SeqDbError>,
+        stopped: impl FnOnce(&Volume, u32) -> T,
+        is_stopped: impl FnOnce(&T) -> bool,
+    ) -> Result<T, SeqDbError> {
+        let (volume, first_oid) = self.volume_and_first_oid(range)?;
+        if self.mt_gap_stopped_before_at(range, first_oid)? {
+            return Ok(stopped(volume, first_oid));
+        }
+        let read = read(volume, first_oid)?;
+        self.mt_check_after_last_block(range, first_oid, is_stopped(&read))?;
+        Ok(read)
+    }
+
     /// The search block of `range` that `read` reads from the volume (given the OID of the
-    /// block's first sequence): empty and stopped where the excluded OIDs before it stop NCBI's
-    /// scan (`mt_gap_stopped_before_at`), else `read`'s block, with the errors of NCBI's reads of
-    /// the excluded OIDs after the last included one (`mt_check_after_last_block`).
+    /// block's first sequence), in NCBI's scan (`mt_scan`): empty and stopped where the excluded
+    /// OIDs before it stop the scan.
     fn mt_search_block(
         &self,
         range: BlockRange,
         read: impl FnOnce(&Volume, u32) -> SeqBlockResult,
     ) -> SeqBlockResult {
+        self.mt_scan(
+            range,
+            read,
+            |volume, first_oid| volume.empty_stopped_block(range.first_ordinal, first_oid),
+            SequenceBlock::stopped_at_negative,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+    /// The check of the one nucleotide of `range` as the search reads it
+    /// ([`Self::read_nucleotide_search_block`], honoring [`Self::mt_stop_at_negative`]) without
+    /// its 2-bit data where its offsets are in order (`Volume::x_nucleotide_search_check`): its
+    /// length and a block whose `ambiguity_runs(0)` is the search block's, or `None` where NCBI's
+    /// scan stops at it or before it (`mt_scan`).
+    pub fn x_nucleotide_search_check(
+        &self,
+        range: BlockRange,
+    ) -> Result<Option<(usize, SequenceBlock)>, SeqDbError> {
+        self.mt_scan(
+            range,
+            |volume, first_oid| {
+                volume.x_nucleotide_search_check(
+                    range.first,
+                    range.end,
+                    range.first_ordinal,
+                    first_oid,
+                    self.mt_stop_at_negative,
+                )
+            },
+            |_, _| None,
+            Option::is_none,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// The block of `range` as the volume's search read gives it
+    /// (`Volume::read_nucleotide_search_block_mt`, which stops at a negative length with
+    /// [`Self::mt_stop_at_negative`]), without the scan's checks of the excluded OIDs around it
+    /// (`mt_scan`): the reads of a database whose scan was checked once for the run
+    /// (`algorithm::common::x_db_stream`, whose check reads [`Self::read_nucleotide_search_block`]).
+    pub fn x_read_nucleotide_scanned_block(&self, range: BlockRange) -> SeqBlockResult {
         let (volume, first_oid) = self.volume_and_first_oid(range)?;
-        if self.mt_gap_stopped_before_at(range, first_oid)? {
-            return Ok(volume.empty_stopped_block(range.first_ordinal, first_oid));
-        }
-        let block = read(volume, first_oid)?;
-        self.mt_check_after_last_block(range, first_oid, block)
+        volume.read_nucleotide_search_block_mt(
+            range.first,
+            range.end,
+            range.first_ordinal,
+            first_oid,
+            self.mt_stop_at_negative,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
@@ -3497,6 +3616,12 @@ impl SeqDb {
         self.volumes[at.volume].nucleotide_length_i64(at.vol_oid, self.location_oid(&at))
     }
 
+    /// The length of nucleotide `ordinal` as NCBI's `x_GetSequence` gives it to the readers of
+    /// the letters (`Volume::nucleotide_letters_len`).
+    pub fn nucleotide_letters_len(&self, ordinal: u32) -> Result<i64, SeqDbError> {
+        self.nucleotide_letters_len_at(self.find_volume(ordinal)?)
+    }
+
     /// The length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the readers of
     /// the letters (`Volume::nucleotide_letters_len`).
     pub fn nucleotide_letters_len_at(&self, at: SeqLocation) -> Result<i64, SeqDbError> {
@@ -3519,38 +3644,59 @@ impl SeqDb {
         ordinal: u32,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_iupac_range_at(self.find_volume(ordinal)?, from, to)
+        self.nucleotide_iupac_range_at(self.find_volume(ordinal)?, from, to, rebuild)
     }
 
-    /// The IUPAC letters `[from, to)` of the nucleotide at `at`: the bases of the range and the
-    /// ambiguity runs that overlap it, read without the rest of the sequence.
+    /// The IUPAC letters `[from, to)` of the nucleotide at `at` as NCBI's `rebuild` writes them:
+    /// the bases of the range and the ambiguity runs that overlap it, read without the rest of
+    /// the sequence (`Volume::nucleotide_iupac_range`).
     pub fn nucleotide_iupac_range_at(
         &self,
         at: SeqLocation,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        self.volumes[at.volume].nucleotide_iupac_range(at.vol_oid, self.location_oid(&at), from, to)
+        self.volumes[at.volume].nucleotide_iupac_range(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            rebuild,
+        )
     }
 
     /// [`SeqDb::nucleotide_iupac_at`] of nucleotide `ordinal`.
-    pub fn nucleotide_iupac(&self, ordinal: u32) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_iupac_at(self.find_volume(ordinal)?)
+    pub fn nucleotide_iupac(
+        &self,
+        ordinal: u32,
+        rebuild: RebuildDna,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        self.nucleotide_iupac_at(self.find_volume(ordinal)?, rebuild)
     }
 
-    /// The IUPAC letters of the whole nucleotide at `at`: [`SeqDb::nucleotide_iupac_range_at`]
-    /// of `[0, length)`, the length read once, with the sequence's ambiguity data
-    /// (`Volume::nucleotide_iupac`).
-    pub fn nucleotide_iupac_at(&self, at: SeqLocation) -> Result<Vec<u8>, SeqDbError> {
-        self.volumes[at.volume].nucleotide_iupac(at.vol_oid, self.location_oid(&at))
+    /// The IUPAC letters of the whole nucleotide at `at` as NCBI's `rebuild` writes them:
+    /// [`SeqDb::nucleotide_iupac_range_at`] of `[0, length)`, the length read once, with the
+    /// sequence's ambiguity data (`Volume::nucleotide_iupac`).
+    pub fn nucleotide_iupac_at(
+        &self,
+        at: SeqLocation,
+        rebuild: RebuildDna,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        self.volumes[at.volume].nucleotide_iupac(at.vol_oid, self.location_oid(&at), rebuild)
     }
 
-    /// The length and the ambiguity runs of nucleotide `ordinal`, read once for any number of
-    /// [`SeqDb::nucleotide_iupac_range_with`] calls on it.
-    pub fn nucleotide_ambiguity(&self, ordinal: u32) -> Result<NucleotideAmbiguity, SeqDbError> {
+    /// The length and the ambiguity runs that NCBI's `rebuild` of nucleotide `ordinal` writes,
+    /// read once for any number of [`SeqDb::nucleotide_iupac_range_with`] calls on it.
+    pub fn nucleotide_ambiguity(
+        &self,
+        ordinal: u32,
+        rebuild: RebuildDna,
+    ) -> Result<NucleotideAmbiguity, SeqDbError> {
         let at = self.find_volume(ordinal)?;
-        self.volumes[at.volume].nucleotide_ambiguity(at.vol_oid, self.location_oid(&at))
+        self.volumes[at.volume].nucleotide_ambiguity(at.vol_oid, self.location_oid(&at), rebuild)
     }
 
     /// [`SeqDb::nucleotide_iupac_range_at`] of nucleotide `ordinal` with the length and the runs
@@ -3570,6 +3716,46 @@ impl SeqDb {
             to,
             ambiguity,
         )
+    }
+
+    /// [`SeqDb::nucleotide_iupac_range_with`] as NCBI's formatters read the letters through its
+    /// data loader (`Volume::loader_iupac_range_with`: slices of 65,536 bases).
+    pub fn loader_iupac_range_with(
+        &self,
+        ordinal: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_iupac_range_with(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            ambiguity,
+        )
+    }
+
+    /// [`Volume::loader_read_check`] of nucleotide `ordinal` with the `ambiguity` that
+    /// [`SeqDb::nucleotide_ambiguity`] read for it: the error of NCBI's data loader's read of the
+    /// bases before `to` where it reads past ambiguity data shorter than their count.
+    pub fn loader_read_check(
+        &self,
+        ordinal: u32,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<(), SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].loader_read_check(self.location_oid(&at), to, ambiguity)
+    }
+
+    /// The IUPAC letters of the whole nucleotide `ordinal` as NCBI's formatters read them
+    /// through its data loader (`SeqDb::loader_iupac_range_with` of `[0, length)`, the runs of
+    /// NCBI's `Na8` rebuild).
+    pub fn loader_iupac(&self, ordinal: u32) -> Result<Vec<u8>, SeqDbError> {
+        let ambiguity = self.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
+        self.loader_iupac_range_with(ordinal, 0, ambiguity.length(), &ambiguity)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2222-2241

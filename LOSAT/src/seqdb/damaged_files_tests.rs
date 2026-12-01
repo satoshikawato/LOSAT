@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
 use super::volume::SequenceBlock;
-use super::{SeqDb, SeqDbError, SeqType};
+use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::utils::test_dir::TempDir;
 
 /// Seeded rounds of damage per target file, after the cuts.
@@ -265,9 +265,13 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
                         (length, length + 1),
                     ];
                     for (from, to) in ranges {
-                        tally.check(db.nucleotide_iupac_range(ordinal, from, to));
+                        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                            tally.check(db.nucleotide_iupac_range(ordinal, from, to, rebuild));
+                        }
                     }
-                    if let Some(ambiguity) = tally.check(db.nucleotide_ambiguity(ordinal)) {
+                    if let Some(ambiguity) =
+                        tally.check(db.nucleotide_ambiguity(ordinal, RebuildDna::Na8))
+                    {
                         tally.check(db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity));
                     }
                 }
@@ -372,7 +376,10 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                 tally.mix(block.nucleotide_packed(i));
                 tally.mix(block.ambiguity_bytes(i));
                 tally.check(block.nucleotide_len(i));
-                tally.check(block.ambiguity_runs(i));
+                if let Ok(length) = block.nucleotide_len(i) {
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na8, length));
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
+                }
                 tally.check(block.nucleotide_blastna(i));
                 tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));
@@ -803,6 +810,221 @@ fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader(
     }
 }
 
+/// The offset of the count of sequences in the index file `bytes`, whose title's length is at
+/// `title_at`: after the `strings` strings (the title, the LMDB file's name of version 5, the
+/// date).
+fn count_offset(bytes: &[u8], title_at: usize, strings: usize) -> usize {
+    let mut at = title_at;
+    for _ in 0..strings {
+        at += 4 + u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    at
+}
+
+/// An index file whose count of sequences is 2^31 or more (line RG item T8m): NCBI reads the
+/// stored `Uint4` as an `int` (`GetNumOIDs`), which is negative, and computes the bytes of each
+/// offset array in `Uint4` (4 bytes for 2^31, none for 2^32 - 1); the volume holds no OID and
+/// every program completes with the negative count (NCBI BLAST+ 2.17.0: `blastdbcmd -info`
+/// prints "-2,147,483,648 sequences" and "-1 sequences"). Every reader of LOSAT's opens the file
+/// (readers as `index_readers` names them), the volume and the database hold no OID, and the
+/// database's count is NCBI's. Both types (version 4).
+#[test]
+fn an_index_count_2_31_or_more_is_ncbis_negative_count_for_every_reader() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for (stem, seqtype, ext) in [
+        ("prot_v4", SeqType::Protein, "pin"),
+        ("nucl_v4", SeqType::Nucleotide, "nin"),
+    ] {
+        let bytes = std::fs::read(fixture_dir().join(format!("{stem}.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, 8, 2);
+        for (value, count) in [(1u32 << 31, i32::MIN), (u32::MAX, -1)] {
+            let (dir, index) = index_with_u32(stem, ext, count_at, value);
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                if let Err(error) = result {
+                    panic!("{stem} {value} {reader}: {error:?}");
+                }
+            }
+            for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+                let volume = Volume::open_as(&dir.join(stem), seqtype, mode).unwrap();
+                assert_eq!(
+                    (volume.index().num_oids, volume.num_oids()),
+                    (value, 0),
+                    "{stem} {value} {mode:?}"
+                );
+            }
+            let search = SearchPath::new(&dir, None, None);
+            let db = SeqDb::open_in(stem.as_bytes(), seqtype, &search).unwrap();
+            assert_eq!(
+                (db.num_oids(), db.ncbi_num_seqs()),
+                (0, count),
+                "{stem} {value}"
+            );
+        }
+    }
+}
+
+/// A volume of a count of 2^31 or more beside a volume that holds sequences (line RG item T8m):
+/// NCBI ends the negative volume's range before its start and starts the next volume there, so
+/// it reads fewer OIDs than the volumes hold or OIDs of two volumes at once. LOSAT refuses the
+/// database.
+#[test]
+fn an_index_count_2_31_beside_a_volume_with_sequences_is_refused() {
+    let bytes = std::fs::read(fixture_dir().join("prot_mv.00.pin")).unwrap();
+    let count_at = count_offset(&bytes, 8, 2);
+    for value in [1u32 << 31, u32::MAX] {
+        let (dir, _) = index_with_u32("prot_mv", "00.pin", count_at, value);
+        let search = SearchPath::new(&dir, None, None);
+        let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
+            .map(|_| ())
+            .expect_err("mixed");
+        assert!(
+            matches!(&error, SeqDbError::Unsupported { message, .. }
+                if message == "a volume of 2^31 sequences or more beside a volume that holds \
+                               sequences"),
+            "{value}: {error:?}"
+        );
+    }
+}
+
+/// The volume `stem` (`HEADER_FIXTURES`) opened from the fixtures with its arrays held and read
+/// from the file, and its count of sequences as built.
+fn built_volumes(stem: &str, seqtype: SeqType) -> ([super::volume::Volume; 2], u32) {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    let base = fixture_dir().join(stem);
+    let held = Volume::open_as(&base, seqtype, XDbIdxRead::Off).unwrap();
+    let read = Volume::open_as(&base, seqtype, XDbIdxRead::On).unwrap();
+    let count = held.num_oids();
+    ([held, read], count)
+}
+
+/// An index file whose count of sequences is 2^30 more than the volume holds (line RG item T8j,
+/// review finding 1): NCBI computes the bytes of each offset array as `4 * (count + 1)` in
+/// `Uint4` (`seqdbfile.cpp:207`), which wraps to the bytes of the built arrays, so its arrays
+/// start where the built ones do (NCBI BLAST+ 2.17.0 with 2 sequences and a count of 2^30 + 2:
+/// `blastdbcmd -info` prints "1,073,741,826 sequences" and `-entry` each sequence as from the
+/// built volume, 3 runs each; `tests/index_count_2p31.rs`). Every reader of LOSAT's opens the
+/// file (`index_readers`), the header, sequence and ambiguity ranges of the built OIDs are the
+/// built volume's, alike with the arrays held and read, and the database reads each built
+/// sequence and its titles as the built one does, with the stored count.
+#[test]
+fn an_index_count_2_30_above_the_built_one_reads_the_built_arrays() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let bytes = std::fs::read(fixture_dir().join(format!("{stem}.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, title_at, strings);
+        let (wants, built) = built_volumes(stem, seqtype);
+        let count = built + (1 << 30);
+        let (dir, index) = index_with_u32(stem, ext, count_at, count);
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            assert!(result.is_ok(), "{stem} {reader}: {result:?}");
+        }
+        for (mode, want) in [XDbIdxRead::Off, XDbIdxRead::On].into_iter().zip(&wants) {
+            let volume = Volume::open_as(&dir.join(stem), seqtype, mode).unwrap();
+            assert_eq!(volume.num_oids(), count, "{stem} {mode:?}");
+            let (got, want) = (volume.index(), want.index());
+            for oid in 0..built {
+                let case = format!("{stem} {mode:?} {oid}");
+                assert_eq!(
+                    got.header_range(oid).unwrap(),
+                    want.header_range(oid).unwrap(),
+                    "{case}"
+                );
+                assert_eq!(
+                    got.sequence_range(oid).unwrap(),
+                    want.sequence_range(oid).unwrap(),
+                    "{case}"
+                );
+                assert_eq!(
+                    got.ambiguity_range(oid).unwrap(),
+                    want.ambiguity_range(oid).unwrap(),
+                    "{case}"
+                );
+            }
+        }
+        let db = SeqDb::open_in(stem.as_bytes(), seqtype, &SearchPath::new(&dir, None, None));
+        let db = db.unwrap();
+        let fixtures = SearchPath::new(&fixture_dir(), None, None);
+        let intact = SeqDb::open_in(stem.as_bytes(), seqtype, &fixtures).unwrap();
+        assert_eq!(
+            (db.num_oids(), db.printed_num_seqs()),
+            (count, count as i32),
+            "{stem}"
+        );
+        for oid in 0..built {
+            let case = format!("{stem} {oid}");
+            assert_eq!(
+                db.deflines(oid).unwrap(),
+                intact.deflines(oid).unwrap(),
+                "{case}"
+            );
+            let (got, want) = (
+                db.read_sequence(oid).unwrap(),
+                intact.read_sequence(oid).unwrap(),
+            );
+            match seqtype {
+                SeqType::Protein => assert_eq!(got.protein(0), want.protein(0), "{case}"),
+                SeqType::Nucleotide => assert_eq!(
+                    got.nucleotide_iupac(0).unwrap(),
+                    want.nucleotide_iupac(0).unwrap(),
+                    "{case}"
+                ),
+            }
+        }
+    }
+}
+
+/// An index file whose count of sequences is 2^30 - 1 (line RG item T8j, review finding 1):
+/// NCBI's `Uint4` bytes of each offset array, `4 * (count + 1)`, are 0, so the three arrays start
+/// at the header array (`seqdbfile.cpp:207-235`: `off1 == off2 == off3`). NCBI reads the header
+/// entries of an OID as its sequence entries and as its ambiguity entries (`seqdbfile.hpp:
+/// 651-681`): a protein's sequence over its header's range; a nucleotide's sequence as the empty
+/// range at its header's start and its ambiguity data over its header's range (NCBI BLAST+ 2.17.0
+/// with 2 sequences: `blastdbcmd -info` prints "1,073,741,823 sequences" and `-entry` of the second
+/// protein the sequence file's bytes over its header's range, 3 runs each;
+/// `tests/index_count_2p31.rs`). Every reader of LOSAT's opens the file (`index_readers`) and
+/// reads those ranges, alike with the arrays held and read.
+#[test]
+fn an_index_count_2_30_minus_1_reads_every_array_at_the_header_array() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    let count = (1u32 << 30) - 1;
+    for (stem, seqtype, ext, title_at, strings) in HEADER_FIXTURES {
+        let bytes = std::fs::read(fixture_dir().join(format!("{stem}.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, title_at, strings);
+        let (wants, built) = built_volumes(stem, seqtype);
+        let (dir, index) = index_with_u32(stem, ext, count_at, count);
+        for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+            assert!(result.is_ok(), "{stem} {reader}: {result:?}");
+        }
+        for (mode, want) in [XDbIdxRead::Off, XDbIdxRead::On].into_iter().zip(&wants) {
+            let volume = Volume::open_as(&dir.join(stem), seqtype, mode).unwrap();
+            assert_eq!(volume.num_oids(), count, "{stem} {mode:?}");
+            let (got, want) = (volume.index(), want.index());
+            for oid in 0..built {
+                let case = format!("{stem} {mode:?} {oid}");
+                let header = want.header_range(oid).unwrap();
+                assert_eq!(got.header_range(oid).unwrap(), header, "{case}");
+                let (sequence, ambiguity) = match seqtype {
+                    SeqType::Protein => (header, None),
+                    SeqType::Nucleotide => ((header.0, header.0), Some(header)),
+                };
+                assert_eq!(got.sequence_range(oid).unwrap(), sequence, "{case}");
+                assert_eq!(got.ambiguity_range(oid).unwrap(), ambiguity, "{case}");
+            }
+        }
+        let db = SeqDb::open_in(stem.as_bytes(), seqtype, &SearchPath::new(&dir, None, None));
+        let db = db.unwrap();
+        assert_eq!(
+            (db.num_oids(), db.printed_num_seqs()),
+            (count, count as i32),
+            "{stem}"
+        );
+    }
+}
+
 /// A copy of the volume `stem` (`HEADER_FIXTURES`) in a new directory whose index file has its
 /// title padded with NULs so that `inside` bytes of its offset arrays lie inside its first 4 KiB
 /// page, cut at 4096 (the other entries past the page), and its count of sequences set to
@@ -1047,8 +1269,8 @@ fn an_index_whose_last_offset_alone_lies_past_its_page_reads_what_ncbi_reads() {
                 let last = oid + 1 == count;
                 match seqtype {
                     SeqType::Nucleotide => assert_eq!(
-                        got.nucleotide_iupac(oid, oid).unwrap(),
-                        want.nucleotide_iupac(oid, oid).unwrap(),
+                        got.nucleotide_iupac(oid, oid, RebuildDna::Na4).unwrap(),
+                        want.nucleotide_iupac(oid, oid, RebuildDna::Na4).unwrap(),
                         "{case} {oid}"
                     ),
                     SeqType::Protein if last => assert_eq!(

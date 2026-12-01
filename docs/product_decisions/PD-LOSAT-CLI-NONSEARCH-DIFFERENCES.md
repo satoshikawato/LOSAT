@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.40 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.41 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -98,8 +98,10 @@
   blast_formatter, the Owner's answer Q-T8b-N2=A of 2026-11-28);
   1.39 2026-11-29 (exception 16, `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and
   `SERIAL_VERIFY_DATA_WRITE` ignored; Owner instruction of 2026-11-28);
-  1.40 2026-11-27 (exception 10: makeprofiledb's database files at a closed pipe as NCBI's, and
-  LMDB's lock files left where NCBI's ended process leaves them, makeblastdb's too, line RG item
+  1.40 2026-11-30 (exception 10: a `maskinfo_*` object that NCBI's buffer still holds at the serial
+  stream's `Close` on a failed output is NCBI's; line WW item WW4f; the Owner's answer of 2026-11-30);
+  1.41 2026-11-30, first 1.40 of 2026-11-27 (exception 10: makeprofiledb's database files at a
+  closed pipe as NCBI's, and LMDB's lock files left where NCBI's ended process leaves them, makeblastdb's too, line RG item
   T8c; 2026-11-28, the tools' posts to a `-logfile` that is a closed pipe end them there, line RG
   item T8d; Owner-delegated, the same standing instruction; blastdb_aliastool and blastdbcheck named in
   exception 10 with their posts to a closed `-logfile` ending them there, the Owner's answer of
@@ -109,7 +111,7 @@
   object at its end as NCBI's, its cost above dev accepted by the Owner, 2026-11-28 13:36 JST,
   verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
   line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
-  item T8b's 1.38 and exception 16's 1.39, first 1.38)
+  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -353,7 +355,7 @@ BLAST+.
    line NP item M5a; version 1.31, 2026-11-24, makeblastdb's log, the Owner's choice, line
    RG item KD; version 1.32, 2026-11-25, makembindex, Owner-delegated, line RG item KD; version 1.35, 2026-11-26,
    makeprofiledb, Owner-delegated, line RG item KD; version 1.38, 2026-11-29, rpsbproc, Owner-delegated, line RG
-   item T8b; version 1.40, 2026-11-27, the files makeprofiledb leaves, Owner-delegated, line RG item T8c, and
+   item T8b; version 1.41 (first 1.40), 2026-11-27, the files makeprofiledb leaves, Owner-delegated, line RG item T8c, and
    2026-11-28, the tools' posts to a closed `-logfile`, Owner-delegated, line RG item T8d; blastdb_aliastool and
    blastdbcheck, the Owner's answer Q-T8d-W=A of 2026-11-28; the tools' messages to a closed standard error,
    Owner-delegated, line RG item T8c round 3). A write of NCBI's blastdbcmd 2.17.0,
@@ -385,7 +387,16 @@ BLAST+.
    `maskinfo_*`: exit status 3, 0 or 134 by the case; segmasker's: 1 or 134, the local official
    release with `-out /dev/full`; windowmasker's: 3 for `seqloc_*`, 134 for `maskinfo_*`, NCBI
    2.17.0 with `-out /dev/full` on ws, 2026-11-21; convert2blastmask's `maskinfo_*`), LOSAT refuses it (exit
-   status 1). blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
+   status 1). Since version 1.40 (line WW item WW4f) a `maskinfo_*` object that NCBI's buffer of
+   the output still holds at the serial stream's `Close` is NCBI's: the `Close` posts its failed
+   flush (four posts) and the run goes on to its end, exit status 0 or the error of the input that
+   follows (NCBI 2.17.0 on /dev/full, ws, 2026-11-29: an -out file below 8,191 bytes; standard
+   output below its buffer, 4,096 bytes on /dev/full and in a library or LOSAT Web run, 4,097 for
+   ASN.1 text). A larger object fails a write of NCBI's serial buffer before the `Close` and NCBI
+   aborts (exit status 134): LOSAT refuses it, also where the input then fails. The Owner,
+   2026-11-30 20:05 JST, answered line WW's report of 20:03 JST, which offered this text as the
+   recommended wording of exception 10 for version 1.40, with 「推奨通り」 (as recommended).
+   blastdbcmd's `-metadata` is not refused since version 1.28: its serial stream, its buffer
    and the stream under it (the `-out` file's `ofstream`, or `cout`) are NCBI's, so a failed write gives
    NCBI's lines, file bytes and exit status (6 when the flush of the part of the document that the buffers
    still hold fails, else 0; 300 runs of NCBI 2.17.0 on a full device and under file size limits,
@@ -417,7 +428,7 @@ BLAST+.
    `-max_file_sz` the same 32,976 header bytes and sequence file). Before, LOSAT's volume files
    held what its writer had passed on (every sequence but the last). NCBI's ended process also
    leaves LMDB's lock files (`.ndb-lock`, `.ntf-lock`), which no destructor removes; since version
-   1.40 (line RG item T8c) LOSAT's run leaves them too (`writedb::mdb::Env`), where before its
+   1.41 (line RG item T8c) LOSAT's run leaves them too (`writedb::mdb::Env`), where before its
    writer removed them as it does after an error (PD-LOSAT-DATABASE-SEARCH). A build that LOSAT
    refuses at its end (mask data whose order NCBI takes from memory addresses) removes its files
    when the closed pipe meets the first line of `EndBuild`, so that LOSAT leaves no database it
@@ -474,7 +485,7 @@ BLAST+.
    no message, and the `-logfile` file's buffered bytes lost as NCBI's are. Non-pipe
    write failures (`/dev/full`) and `-logfile` naming a regular file complete with exit status 0
    in both.
-   Since version 1.40 (line RG item T8c; NCBI makeprofiledb 2.17.0, 2026-11-27, cases of
+   Since version 1.41 (line RG item T8c; NCBI makeprofiledb 2.17.0, 2026-11-27, cases of
    `-dbtype rps` and `delta`, one volume and three, each run 3 times with the same result) the
    files left where makeprofiledb ends at a closed pipe hold NCBI's bytes. NCBI's ended process
    runs no destructor, and its file streams (`std::ofstream`, an 8,191-byte buffer) lose what
@@ -509,7 +520,7 @@ BLAST+.
    (line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
    `-xmlhelp` texts end with exit status 0 on a closed pipe or a full disk, an argument error
    with exit status 1, as in the other programs.
-   Since version 1.40 the same holds for a post of blastdbcmd, dustmasker, segmasker,
+   Since version 1.41 the same holds for a post of blastdbcmd, dustmasker, segmasker,
    windowmasker, convert2blastmask, makembindex and makeprofiledb to the file of `-logfile`
    (line RG item T8d; NCBI BLAST+ 2.17.0, the local official release, 2026-11-28: the 1,236
    cases of LOSAT's fixtures of those programs and of blastdb_aliastool and blastdbcheck whose
@@ -556,7 +567,7 @@ BLAST+.
    written before its post stays. blastdbcheck ends at the post (`blastdbcheck::volume::Stop::Closed`).
    Before, LOSAT dropped the post and ran on to its end, exit status and files (1, 2 or 255 by
    the case). blast_formatter's `-logfile` and standard error are exception 5 (Q-T8b-N2=A).
-   Since version 1.40 the same holds for the messages of those tools (blastdbcmd, dustmasker,
+   Since version 1.41 the same holds for the messages of those tools (blastdbcmd, dustmasker,
    segmasker, windowmasker, convert2blastmask, makembindex, makeprofiledb, blastdb_aliastool and
    blastdbcheck) to a standard error whose reader has closed it, without `-logfile` (line RG item
    T8c round 3; Owner-delegated, the same standing instruction: the Owner's rule of Q-T8d-W=A
@@ -579,7 +590,7 @@ BLAST+.
    before it wrote the whole index). An argument error keeps its usage and exit status 1
    (version 1.19, `ncbi_app::Diag::refuse`). Before, LOSAT lost the messages and ran on to its
    end and exit status. The search programs and blast_formatter are not changed (exception 5).
-   Since version 1.40 the same holds for makeblastdb without `-logfile` (line RG item T8c round 4;
+   Since version 1.41 the same holds for makeblastdb without `-logfile` (line RG item T8c round 4;
    Owner-delegated, the same standing instruction, the Owner's rule of Q-T8d-W=A applied as above;
    the option rejected is to run on, as before). NCBI's makeblastdb writes each post to `cerr` at
    once, so its first post there ends it by SIGPIPE: 55 of the 61 runs of line RG item T8c's probe

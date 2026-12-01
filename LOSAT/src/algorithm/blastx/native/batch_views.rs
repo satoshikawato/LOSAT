@@ -9,12 +9,12 @@
 
 use super::{add_batch_scope, BatchTake, SetUpStop};
 use crate::algorithm::blastx::args::BlastxArgs;
+use crate::algorithm::blastx::held_record::HeldRecord;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
 use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// What `BatchTake::deliver_views` keeps from one reader batch to the next.
@@ -37,9 +37,9 @@ pub(super) struct Delivered<'a> {
     /// `QueryScopes::read_ahead`), and where the input cannot be read again (standard input, a
     /// pipe, an imported search strategy's queries) every record of a scope that spans the run
     /// (`QueryScopes::repeats_unknown_ahead`: NCBI's scope holds them all there too); else read
-    /// again. And the letters on each side of a `-query_loc` interval that the reader keeps
-    /// (`QueryStream::around`).
-    pub(super) earlier: Option<EarlierRecords<'a, FastaRecord>>,
+    /// again; each as its repeats read it, in the fewest bytes (`HeldRecord`). And the letters on
+    /// each side of a `-query_loc` interval that the reader keeps (`QueryStream::around`).
+    pub(super) earlier: Option<EarlierRecords<'a, HeldRecord>>,
     pub(super) around: usize,
 }
 
@@ -151,9 +151,17 @@ impl BatchTake<'_> {
             .earlier_records(queries, input_before, repeats, program)?;
         let mut views = queries.to_vec();
         for &(query, repeat) in repeats {
-            let first = earlier_in_batch(queries, input_before, repeat.first_input)
-                .or_else(|| kept.get(&repeat.first_input))
-                .expect("earlier_records finds every earlier record");
+            // The batch's own record is read as a held one is: one form for the repeat's reads.
+            let in_batch;
+            let first = match earlier_in_batch(queries, input_before, repeat.first_input) {
+                Some(record) => {
+                    in_batch = HeldRecord::of(record, self.delivered.around > 0);
+                    &in_batch
+                }
+                None => kept
+                    .get(&repeat.first_input)
+                    .expect("earlier_records finds every earlier record"),
+            };
             set_up_repeat(
                 &mut views[query - queries_before],
                 first,
@@ -176,19 +184,25 @@ impl BatchTake<'_> {
 /// Bioseq (`set_up_around`). The lower-case runs stay the query's own (`RecordSource::own_runs`:
 /// the archive's `LCaseMask`, and the search's masks of a query read within the earlier record; one
 /// read past its end has none, `LettersAround::repeat`).
-fn set_up_repeat(view: &mut FastaRecord, first: &FastaRecord, repeat: RepeatQuery, around: usize) {
+fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery, around: usize) {
     let from = view.placement().offset;
     let runs = view.whole_record_runs();
+    // A read past the earlier record's end reads none of its letters.
+    let letters = if repeat.past_end.is_none() {
+        first.letters_from(from, view.sequence.len())
+    } else {
+        Vec::new()
+    };
     repeat.set_up_parts(
         &mut view.title,
         &mut view.sequence,
-        (&first.title, letters_from(first, from)),
+        (first.title(), &letters),
         true,
     );
-    RepeatQuery::set_up_source(
+    RepeatQuery::set_up_source_of(
         view.source.as_deref_mut(),
-        first.source.as_deref(),
-        &whole_letters(first),
+        first.source(),
+        || std::borrow::Cow::Owned(first.whole_letters()),
         runs,
     );
     if repeat.past_end.is_none() {
@@ -199,45 +213,11 @@ fn set_up_repeat(view: &mut FastaRecord, first: &FastaRecord, repeat: RepeatQuer
     view.around.get_or_insert_with(Default::default).repeat = Some(repeat);
 }
 
-/// The letters of the record `record` from its letter `from` on (none where it holds none there):
-/// of its whole letters where it keeps them (`FastaRecord::archive_letters`), else of the letters
-/// it was cut to (`FastaRecord::placement`).
-fn letters_from(record: &FastaRecord, from: usize) -> &[u8] {
-    if let Some(uncut) = record
-        .source
-        .as_deref()
-        .and_then(|source| source.uncut.as_deref())
-    {
-        return uncut.get(from..).unwrap_or_default();
-    }
-    from.checked_sub(record.placement().offset)
-        .and_then(|at| record.sequence.get(at..))
-        .unwrap_or_default()
-}
-
-/// The whole letters of the record `record` as the shared reader holds them, lower case where the
-/// reader's masks lie (`FastaRecord::archive_letters`, which a record cut to its interval keeps
-/// so; BLASTX's reader keeps every other record's letters in upper case, its masks apart).
-fn whole_letters(record: &FastaRecord) -> Cow<'_, [u8]> {
-    let kept_whole = record
-        .source
-        .as_deref()
-        .is_some_and(|source| source.uncut.is_some());
-    if kept_whole || record.lowercase_masks.is_empty() {
-        return Cow::Borrowed(record.archive_letters());
-    }
-    let mut letters = record.sequence.clone();
-    for &(left, right) in &record.lowercase_masks {
-        letters[left as usize..=right as usize].make_ascii_lowercase();
-    }
-    Cow::Owned(letters)
-}
-
 /// The letters of the earlier record `first` within `around` of the interval of `view` on each side
 /// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`): the Bioseq that NCBI's
 /// Seq-loc mapper reads for the query's id is `first`'s. `first` holds them: read whole, or cut to
 /// an interval of the same start that ends at or after the view's, with its own letters around it.
-fn set_up_around(view: &mut FastaRecord, first: &FastaRecord, around: usize) {
+fn set_up_around(view: &mut FastaRecord, first: &HeldRecord, around: usize) {
     if around == 0 {
         return;
     }
@@ -269,12 +249,10 @@ impl Delivered<'_> {
         if later.is_empty() && earlier.keeps_named_only() {
             return;
         }
+        let around = self.around > 0;
         let record = |input: usize| {
-            earlier_in_batch(queries, input_before, input).map(|record| {
-                let mut record = record.clone();
-                record.skipped = None;
-                record
-            })
+            earlier_in_batch(queries, input_before, input)
+                .map(|record| HeldRecord::of(record, around))
         };
         for (_, repeat) in later {
             earlier.keep(repeat.first_input, true, || record(repeat.first_input));
@@ -296,7 +274,7 @@ impl Delivered<'_> {
         input_before: usize,
         repeats: &[(usize, RepeatQuery)],
         program: &str,
-    ) -> Result<BTreeMap<usize, FastaRecord>> {
+    ) -> Result<BTreeMap<usize, HeldRecord>> {
         let mut missing: Vec<usize> = repeats
             .iter()
             .map(|(_, repeat)| repeat.first_input)
@@ -361,14 +339,16 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
 /// (`QueryStreamSettings::stream_before_search` of `settings`, in batches of `batch_size`
 /// letters, keeping each defline line where the search keeps them, `keep_defline`): earlier
 /// records that the batches no longer hold, which a repeat reads (`BatchTake::deliver_views`),
-/// where the input can be read again (`query_read_again`).
+/// where the input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`;
+/// `around`: the letters on each side of a `-query_loc` interval that the reader keeps).
 pub(super) fn reread_query_records(
     args: &BlastxArgs,
     settings: &QueryStreamSettings,
     batch_size: usize,
     keep_defline: bool,
     inputs: &[usize],
-) -> Result<Vec<(usize, FastaRecord)>> {
+    around: usize,
+) -> Result<Vec<(usize, HeldRecord)>> {
     let Ok(file) =
         crate::blastinput::input_files::open_input(&args.query, "query", settings.program.upper)
     else {
@@ -385,7 +365,7 @@ pub(super) fn reread_query_records(
         &mut |batch| {
             for (at, record) in batch.iter().enumerate() {
                 if inputs.binary_search(&(read + at)).is_ok() {
-                    records.push((read + at, record.clone()));
+                    records.push((read + at, HeldRecord::of(record, around > 0)));
                 }
             }
             read += batch.len();

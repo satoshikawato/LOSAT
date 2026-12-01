@@ -8,6 +8,7 @@ use super::{
     args::{BlastxArgs, ResolvedOptions, SemanticOptionsError},
     database::{BlastxDatabase, ReportedSubjects},
     empty_rows::SubjectLoc,
+    held_record::HeldRecord,
     input::FastaRecord,
     input_source::{from_shared_ref, BatchCutter, CutSettings},
     native::{
@@ -774,13 +775,14 @@ fn write_run(
     // that record, whole, of the records in memory (the input records, those that `-query_loc`
     // skips among them: `keep_skipped`), as the command line's reader rereads the query file
     // (`batch_views::reread_query_records`).
-    let earlier = |inputs: &[usize]| -> Result<Vec<(usize, FastaRecord)>> {
+    let earlier = |inputs: &[usize]| -> Result<Vec<(usize, HeldRecord)>> {
         inputs
             .iter()
             .filter_map(|&input| {
-                query_records
-                    .get(input)
-                    .map(|record| from_shared_ref(record, lowercase).map(|record| (input, record)))
+                query_records.get(input).map(|record| {
+                    from_shared_ref(record, lowercase)
+                        .map(|record| (input, HeldRecord::of(&record, around > 0)))
+                })
             })
             .collect()
     };

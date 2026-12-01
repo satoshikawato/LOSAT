@@ -858,6 +858,7 @@ fn run_inner(
     let keep_defline = archive.is_some() || strategy.is_some();
     let earlier = if batch_views::query_read_again(args) {
         let query_settings = &query_settings;
+        let around = query_stream.around;
         EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
             batch_views::reread_query_records(
                 args,
@@ -865,6 +866,7 @@ fn run_inner(
                 batch_size,
                 keep_defline,
                 inputs,
+                around,
             )
         }))
     } else if query_scopes
@@ -2143,7 +2145,7 @@ impl<'a> BatchTake<'a> {
     /// `input_source::QueryStream::around`).
     pub(super) fn with_earlier_records(
         mut self,
-        earlier: EarlierRecords<'a, FastaRecord>,
+        earlier: EarlierRecords<'a, super::held_record::HeldRecord>,
         around: usize,
     ) -> Self {
         self.delivered.earlier = Some(earlier);

@@ -21,7 +21,6 @@
 //! reads it once.
 
 use anyhow::Result;
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// The program's reading again of its query input (`EarlierRecords::read_again`): of the input
@@ -42,11 +41,12 @@ pub(crate) enum Keep {
     Every,
 }
 
-/// The earlier query records of a run that its repeats read (the module's): those kept, by input
-/// record, what else is kept (`keep`), and the program's reading again of an input that allows it
-/// (`again`).
+/// The earlier query records of a run that its repeats read (the module's): those kept, in a
+/// `Vec` ordered by input record (a record is a push where the run keeps them all, in the order
+/// it reads them), what else is kept (`keep`), and the program's reading again of an input that
+/// allows it (`again`).
 pub(crate) struct EarlierRecords<'a, R> {
-    held: Mutex<BTreeMap<usize, R>>,
+    held: Mutex<Vec<(usize, R)>>,
     keep: Keep,
     again: Option<ReadAgain<'a, R>>,
 }
@@ -55,7 +55,7 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
     /// The earlier records of an input that can be read again (`again`): none is kept ahead.
     pub(crate) fn read_again(again: ReadAgain<'a, R>) -> Self {
         Self {
-            held: Mutex::new(BTreeMap::new()),
+            held: Mutex::new(Vec::new()),
             keep: Keep::Listed(Vec::new()),
             again: Some(again),
         }
@@ -64,7 +64,7 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
     /// The earlier records of an input that cannot be read again: those `keep` keeps.
     pub(crate) fn held(keep: Keep) -> Self {
         Self {
-            held: Mutex::new(BTreeMap::new()),
+            held: Mutex::new(Vec::new()),
             keep,
             again: None,
         }
@@ -94,9 +94,9 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let std::collections::btree_map::Entry::Vacant(entry) = held.entry(input) {
+        if let Some(at) = vacant(&held, input) {
             if let Some(record) = record() {
-                entry.insert(record);
+                held.insert(at, (input, record));
             }
         }
     }
@@ -114,16 +114,35 @@ impl<'a, R: Clone> EarlierRecords<'a, R> {
             let missing: Vec<usize> = wanted
                 .iter()
                 .copied()
-                .filter(|input| !held.contains_key(input))
+                .filter(|&input| vacant(&held, input).is_some())
                 .collect();
             if !missing.is_empty() {
-                held.extend(again(&missing)?);
+                for (input, record) in again(&missing)? {
+                    if let Some(at) = vacant(&held, input) {
+                        held.insert(at, (input, record));
+                    }
+                }
             }
         }
         Ok(wanted
             .iter()
-            .map(|input| held.get(input).cloned())
+            .map(|&input| {
+                held.binary_search_by_key(&input, |(held, _)| *held)
+                    .ok()
+                    .map(|at| held[at].1.clone())
+            })
             .collect())
+    }
+}
+
+/// Where the record of the input record `input` goes into the records `held` (ascending by input
+/// record), `None` where it is held already. After the last one (the usual place) it is no search.
+fn vacant<R>(held: &[(usize, R)], input: usize) -> Option<usize> {
+    match held.last() {
+        Some(&(last, _)) if input <= last => {
+            held.binary_search_by_key(&input, |(held, _)| *held).err()
+        }
+        _ => Some(held.len()),
     }
 }
 

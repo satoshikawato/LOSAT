@@ -1067,13 +1067,33 @@ impl RepeatQuery {
         first_letters: &[u8],
         own_runs: Vec<(i32, i32)>,
     ) {
-        let (Some(source), Some(first)) = (source, first) else {
+        Self::set_up_source_of(
+            source,
+            first.map(|first| (first.defline.as_slice(), &first.believed)),
+            || std::borrow::Cow::Borrowed(first_letters),
+            own_runs,
+        );
+    }
+
+    /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
+    /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
+    /// are read (a record with a defline).
+    pub(crate) fn set_up_source_of<'l>(
+        source: Option<&mut crate::blastinput::fasta_reader::RecordSource>,
+        first: Option<(
+            &[u8],
+            &Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
+        )>,
+        first_letters: impl FnOnce() -> std::borrow::Cow<'l, [u8]>,
+        own_runs: Vec<(i32, i32)>,
+    ) {
+        let (Some(source), Some((defline, believed))) = (source, first) else {
             return;
         };
-        source.defline.clone_from(&first.defline);
-        source.believed.clone_from(&first.believed);
-        if !first.defline.is_empty() {
-            source.uncut = Some(first_letters.to_vec());
+        defline.clone_into(&mut source.defline);
+        source.believed.clone_from(believed);
+        if !defline.is_empty() {
+            source.uncut = Some(first_letters().into_owned());
             source.own_runs = Some(std::sync::Arc::new(own_runs));
         }
     }

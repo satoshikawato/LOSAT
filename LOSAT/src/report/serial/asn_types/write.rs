@@ -70,7 +70,14 @@ impl<'a> ValueWriter<'a> {
 
     /// `write_value` of `value`, a value of the type `ty`, with `hand_on(enc)` before a step once
     /// the encoder holds `every` bytes, then each time it holds `every` more than it kept after the
-    /// last `hand_on` (the caller hands the encoder's final bytes on: `Encoder::flush_to`).
+    /// last `hand_on`, and at least twice what it kept (the caller hands the encoder's final bytes
+    /// on: `Encoder::flush_to`).
+    ///
+    /// A `hand_on` looks back over and moves what the encoder keeps: its current line, whose
+    /// indentation grows with the depth (2 bytes a level in ASN.1 text). Taking at least as many new
+    /// bytes as it kept before the next one bounds that work by twice the bytes written, whatever
+    /// the length of the line; `every` alone would repeat a line longer than `every` once each
+    /// `every` bytes (O(depth^3) at a nest of lines of O(depth) bytes).
     pub(crate) fn write<E: Encoder>(
         &mut self,
         enc: &mut E,
@@ -84,7 +91,8 @@ impl<'a> ValueWriter<'a> {
         let mut limit = every;
         while !write_steps(&mut self.todo, enc, limit) {
             hand_on(enc);
-            limit = enc.buffered().saturating_add(every);
+            let kept = enc.buffered();
+            limit = kept.saturating_add(every.max(kept));
         }
     }
 }

@@ -3352,7 +3352,7 @@ fn psiblast_pssms(
                         &pssm.asn_posts,
                     ),
                 );
-                files.add(pssm.asn.as_deref(), pssm.ascii)
+                files.add(pssm.asn.as_deref(), pssm.ascii.map(|text| text.bytes))
             }),
         };
         if let Err(error) = made {

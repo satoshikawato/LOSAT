@@ -117,6 +117,8 @@ impl Eq for PssmRequest {}
 pub struct PssmVersions {
     asn: Version,
     ascii: Version,
+    /// The `ofstream` of `-out_ascii_pssm`'s last save (`pssm_save::AsciiStream`).
+    ascii_stream: super::pssm_save::AsciiStream,
 }
 
 /// The next number of one PSSM stream, shared by the clones of its `PssmVersions`.
@@ -128,6 +130,7 @@ impl Default for PssmVersions {
         Self {
             asn: first(),
             ascii: first(),
+            ascii_stream: Default::default(),
         }
     }
 }
@@ -182,6 +185,11 @@ impl PssmRequest {
             stream(self.asn_path.as_deref(), &self.versions.asn),
             stream(self.ascii_path.as_deref(), &self.versions.ascii),
         ]
+    }
+
+    /// The run's stream of `-out_ascii_pssm` since its last save (`pssm_save::save_ascii`).
+    pub(crate) fn ascii_stream(&self) -> super::pssm_save::AsciiStream {
+        self.versions.ascii_stream.clone()
     }
 
     /// The diagnostics the engine computes (`PSIDiagnosticsRequestNewEx` with `SaveAsciiPssm`).
@@ -507,7 +515,7 @@ pub(crate) struct QueryPssm {
     /// outside the visible ASCII range; `report::serial::pssm::asn_text_posting`), which come
     /// with each write of the file (`file_posts`).
     pub(crate) asn_posts: Vec<ReplacedChar>,
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<super::pssm_save::InsertedText>,
     /// The engine's PSSM, which the next round searches (`algorithm::psiblast::rounds`).
     pub(crate) engine: PsiPssm,
 }
@@ -1052,7 +1060,11 @@ fn fixed(value: f64, precision: usize) -> String {
 // search's buffer, in which an O is X (cited at `query_pssm`): `query` is that buffer, so an O
 // of the record prints as X and takes the X branch of the gapless weight. The diagnostics it
 // reads are those that `-out_ascii_pssm` asks for (`PssmRequest::diagnostics`).
-pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAncillary) -> Vec<u8> {
+pub(crate) fn print_ascii_pssm(
+    pssm: &PsiPssm,
+    query: &[u8],
+    ancillary: PssmAncillary,
+) -> super::pssm_save::InsertedText {
     const REQUESTED: &str = "a diagnostic that -out_ascii_pssm requests";
     let diagnostics = &pssm.diagnostics;
     // `vector<int>` of `GetNumMatchingSeqs`: the engine's `Uint4` counts as `int`.
@@ -1118,13 +1130,15 @@ pub(crate) fn write_ascii_pssm(
     query: &[u8],
     long: Option<AsciiPssmDiagnostics<'_>>,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
-    use std::fmt::Write as _;
-    let mut out = String::new();
+) -> super::pssm_save::InsertedText {
+    // Each `str` and `sputn` is one `<<` of NCBI's (`InsertedText`).
+    let mut out = super::pssm_save::InsertedText::default();
     if long.is_some() {
-        out.push_str("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n");
+        out.str("\nLast position-specific scoring matrix computed, weighted ");
+        out.str("observed percentages rounded down, information per position, ");
+        out.str("and relative weight of gapless real matches to pseudocounts\n");
     } else {
-        out.push_str("\nLast position-specific scoring matrix computed\n");
+        out.str("\nLast position-specific scoring matrix computed\n");
     }
     let mut max_score: i32 = 0;
     for &score in scores.iter().flatten() {
@@ -1144,31 +1158,31 @@ pub(crate) fn write_ascii_pssm(
         num_digits += 1;
     }
     let width = num_digits + 2;
-    out.push_str("         ");
+    out.str("         ");
     for &c in &RESIDUE_ORDER {
-        let _ = write!(out, "{:>width$}", NCBISTDAA_TO_AMINOACID[c] as char);
+        out.padded_char(width, NCBISTDAA_TO_AMINOACID[c]);
     }
     if long.is_some() {
         for &c in &RESIDUE_ORDER {
-            let _ = write!(out, "   {}", NCBISTDAA_TO_AMINOACID[c] as char);
+            out.str("   ");
+            out.sputn(&[NCBISTDAA_TO_AMINOACID[c]]);
         }
     }
     for (i, &residue) in query.iter().enumerate() {
         let row = &scores[i];
-        let _ = write!(
-            out,
-            "\n{:>5} {}  ",
-            i + 1,
-            NCBISTDAA_TO_AMINOACID[residue as usize] as char
-        );
+        out.str("\n");
+        out.str(&format!("{:>5}", i + 1));
+        out.str(" ");
+        out.sputn(&[NCBISTDAA_TO_AMINOACID[residue as usize]]);
+        out.str("  ");
         for &c in &RESIDUE_ORDER {
             if row[c] == BLAST_SCORE_MIN {
-                out.push_str("-I ");
+                out.str("-I ");
             } else {
-                let _ = write!(out, "{:>width$}", row[c]);
+                out.str(&format!("{:>width$}", row[c]));
             }
         }
-        out.push(' ');
+        out.str(" ");
         let Some(long) = &long else {
             continue;
         };
@@ -1177,27 +1191,28 @@ pub(crate) fn write_ascii_pssm(
                 let mut value = 100.0;
                 value *= long.weighted_residue_freqs[i][c];
                 value = (value + if value > 0.0 { 0.5 } else { -0.5 }) as i32 as f64;
-                let _ = write!(out, "{:>4}", value as i32);
+                out.str(&format!("{:>4}", value as i32));
             }
         }
-        let _ = write!(out, "  {} ", fixed(long.information_content[i], 2));
+        out.str("  ");
+        out.str(&fixed(long.information_content[i], 2));
+        out.str(" ");
         if long.num_matching_seqs[i] > 1 && residue != ncbistdaa::X {
-            out.push_str(&fixed(long.gapless_column_weights[i], 2));
+            out.str(&fixed(long.gapless_column_weights[i], 2));
         } else {
-            out.push_str("    0.00");
+            out.str("    0.00");
         }
     }
-    out.push_str("\n\n");
-    out.push_str("                      K         Lambda\n");
+    out.str("\n\n");
+    out.str("                      K         Lambda\n");
     for (label, block) in blocks {
-        let _ = writeln!(
-            out,
-            "{label}{}     {}",
-            fixed(block.k, 4),
-            fixed(block.lambda, 4)
-        );
+        out.str(label);
+        out.str(&fixed(block.k, 4));
+        out.str("     ");
+        out.str(&fixed(block.lambda, 4));
+        out.str("\n");
     }
-    out.into_bytes()
+    out
 }
 
 /// NCBI's posts of the bytes replaced in a PSSM's ASN.1 text (`QueryPssm::asn_posts`), which

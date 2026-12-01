@@ -556,7 +556,7 @@ fn the_ascii_pssm_has_ncbis_columns() {
         },
     };
     let query = [ncbistdaa::A, ncbistdaa::X];
-    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY)).unwrap();
+    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY).bytes).unwrap();
     let mut expected = String::from("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n         ");
     for letter in "ARNDCQEGHILKMFPSTWYV".chars() {
         expected.push_str(&format!("{letter:>4}"));
@@ -780,10 +780,11 @@ fn an_o_in_the_query_prints_as_x() {
         run_query_pssm(&pssm_request(0), 0.002, &record, &alignments, &subject)
             .unwrap()
             .ascii
-            .unwrap(),
+            .unwrap()
+            .bytes,
     )
     .unwrap();
-    assert_eq!(text.as_bytes(), print_ascii_pssm(&pssm, query, ANCILLARY));
+    assert_eq!(text.as_bytes(), print_ascii_pssm(&pssm, query, ANCILLARY).bytes);
     let line = text
         .lines()
         .find(|line| line.starts_with("   30 "))
@@ -1499,8 +1500,15 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         run_files: run_files.clone(),
     };
     let mut round_files = RoundFiles::new(&each_req, None, "PSIBLAST");
-    round_files.write(Some(b"r1-asn"), Some(b"r1-asc")).unwrap();
-    round_files.write(Some(b"r2-asn"), Some(b"r2-asc")).unwrap();
+    for (asn, ascii) in [(b"r1-asn", b"r1-asc"), (b"r2-asn", b"r2-asc")] {
+        let ascii = crate::algorithm::psiblast::pssm_save::InsertedText::whole(ascii.to_vec());
+        round_files
+            .write(
+                Some(crate::algorithm::psiblast::pssm_save::AsnText::of(asn, None)),
+                Some(&ascii),
+            )
+            .unwrap();
+    }
     assert_eq!(
         drain(&run_files),
         vec![

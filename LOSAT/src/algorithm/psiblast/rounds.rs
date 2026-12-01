@@ -337,6 +337,8 @@ pub(crate) struct RoundFiles {
     ascii: Option<OutputFileReset>,
     check: PssmFileCheck,
     run_files: crate::report::run_files::RunFiles,
+    /// The run's `-out_ascii_pssm` stream (`pssm_save::save_ascii`).
+    ascii_stream: super::pssm_save::AsciiStream,
 }
 
 impl RoundFiles {
@@ -352,15 +354,21 @@ impl RoundFiles {
             ascii,
             check: PssmFileCheck::new(out, app),
             run_files: request.run_files.clone(),
+            ascii_stream: request.ascii_stream(),
         }
     }
 
     /// `SavePssmToFile` of a PSSM whose ASN.1 text is `asn` and ASCII PSSM `ascii` (each as
-    /// requested). An ASN.1 file that cannot be written is LOSAT's refusal there, where NCBI stops
-    /// with its serial stream's write error (DECISIONS 10 of line PS: after the report of the round
-    /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an ASCII file that cannot be opened gets nothing, as
-    /// NCBI's unchecked `ofstream`.
-    pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
+    /// requested), on the command line through `pssm_save`: an ASN.1 file that cannot be written
+    /// ends the run as NCBI's (exit status 0 with NCBI's post, after the report of the round
+    /// before, or with `-in_pssm` before round 1, after the prolog: WQA DECISIONS 98, which
+    /// re-decides DECISIONS 10 of line PS); an ASCII file that cannot be opened gets nothing, as
+    /// NCBI's unchecked `ofstream`. LOSAT Web's run gives the bytes to its run files.
+    pub(crate) fn write(
+        &mut self,
+        asn: Option<super::pssm_save::AsnText<'_>>,
+        ascii: Option<&super::pssm_save::InsertedText>,
+    ) -> Result<()> {
         use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
         if let RunFiles::Receiver(_) = &self.run_files {
             let deliver = |option: RunFileOption,
@@ -402,46 +410,25 @@ impl RoundFiles {
                 }
                 Ok(())
             };
-            if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+            if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutPssm, &file, bytes, true)?;
+                deliver(RunFileOption::OutPssm, &file, asn.bytes, true)?;
             }
-            if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+            if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file, bytes, false)?;
+                deliver(RunFileOption::OutAsciiPssm, &file, &text.bytes, false)?;
             }
             return Ok(());
         }
-        if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+        if let (Some(stream), Some(asn)) = (self.asn.as_mut(), asn) {
             let file = stream.next_file();
             self.check.check("-out_pssm", &file.path)?;
-            let written = file.open().and_then(|mut out| {
-                out.write_all(bytes)?;
-                out.flush()
-            });
-            if let Err(error) = written {
-                if is_regular_file(&file.path) {
-                    let _ = std::fs::remove_file(&file.path);
-                }
-                if self.check.app() != "psiblast" {
-                    anyhow::bail!(
-                        "a -out_pssm file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-                        file.path.display(),
-                        self.check.app().to_ascii_uppercase()
-                    );
-                }
-                anyhow::bail!(
-                    "a -out_pssm file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                    file.path.display()
-                );
-            }
+            super::pssm_save::save_asn(&file, asn, self.check.app())?;
         }
-        if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+        if let (Some(stream), Some(text)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();
             self.check.check("-out_ascii_pssm", &file.path)?;
-            if let Ok(mut out) = file.open() {
-                let _ = out.write_all(bytes);
-            }
+            super::pssm_save::save_ascii(&self.ascii_stream, &file, text)?;
         }
         Ok(())
     }

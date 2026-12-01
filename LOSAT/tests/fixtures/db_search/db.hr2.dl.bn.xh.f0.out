@@ -1,0 +1,123 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: dlnA.fa; dlnB.fa; dlnC.fa
+           3 sequences; 720 total letters
+
+
+
+Query= qX
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in Y                                               444     3e-129
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=240
+
+ Score = 444 bits (240),  Expect = 3e-129
+ Identities = 67/240 (28%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+              |              |  |    |               |   |    |  |      
+Sbjct  1    TCTAAAACCAACTTTCCGGCTAACTCTAAACGTTACATTGTTGCTTACTTTCGTAACGGT  60
+
+Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCATATTTACGCTCGTATGCGTTGGCATACC  120
+              || ||   |  | | ||||        |  |  |  |  |  |  ||||   ||    
+Sbjct  61   ATGCATTGTTGGCATGATACCATGCCGGATGCTTGTACCATTGATCAGCGTGAACAGTTT  120
+
+Query  121  ATTCTGTCTGCTGATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCG  180
+             || |||  | || | ||         |||           |    || |   ||   | 
+Sbjct  121  GTTATGTACGTTGGTTGTGTTGGTACCGATCCGTACCAGTACTCTTCTTACCCGGTTGCT  180
+
+Query  181  GAACTGCCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  240
+            || |      |     | |   |      |  |    |    |||            | |
+Sbjct  181  GATCATAAAAACAACCCGCTGGAAAAAATTATGAACAACACCTGGACCGGTGCTCCGCAG  240
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 157323
+
+
+Query= qH
+
+Length=240
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 444     3e-129
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=240
+
+ Score = 444 bits (240),  Expect = 3e-129
+ Identities = 240/240 (100%), Gaps = 0/240 (0%)
+ Strand=Plus/Plus
+
+Query  1    AAACTGGGTATTTTTATTGGTTTTGATGTTCATCTGGCTCAGTTTTACGCTAAATTTGAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    AAACTGGGTATTTTTATTGGTTTTGATGTTCATCTGGCTCAGTTTTACGCTAAATTTGAT  60
+
+Query  61   AAACGTCAGTTTAAAAACATTTCTGTTTGGCAGAACCAGATGGAAAACTACAAACGTGTT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AAACGTCAGTTTAAAAACATTTCTGTTTGGCAGAACCAGATGGAAAACTACAAACGTGTT  120
+
+Query  121  TACTTTCGTCGTGTTGGTCTGCATGGTACCAACAAAAACCGTAAATACAAACCGTTTTGG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TACTTTCGTCGTGTTGGTCTGCATGGTACCAACAAAAACCGTAAATACAAACCGTTTTGG  180
+
+Query  181  TCTGTTATTTGGATTCATAACTTTGATCAGCGTCCGGCTCAGTGTATTTTTTCTCGTAAA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TCTGTTATTTGGATTCATAACTTTGATCAGCGTCCGGCTCAGTGTATTTTTTCTCGTAAA  240
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 157323
+
+
+  Database: dlnA.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnB.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: dlnC.fa
+    Posted date:  Nov 30, 2026  3:00 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

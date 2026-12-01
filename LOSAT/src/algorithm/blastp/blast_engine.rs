@@ -11720,9 +11720,14 @@ fn prefetch_call<'a>(
     // A batch that these refusals fail (a sequence found by a generated id, line RG item X7) is
     // refused at its reports, after NCBI's prefetch of it: its prefetch's posts go with the failure
     // (`ErrorAfterBatchReports::prefetch_posts`, line RG item X7-1r).
-    report_prep::refuse_unreportable(&prep, &rows_of).map_err(|error| {
-        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut prefetched.posts)
-    })?;
+    report_prep::refuse_unreportable(&prep, &rows_of, &prefetched.shown_records).map_err(
+        |error| {
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(
+                error,
+                &mut prefetched.posts,
+            )
+        },
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its

@@ -884,7 +884,7 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             ("lcl|hx7", "hx holder own line", taxid),
             (second, "hx line holding Query_2", taxid),
         ]);
-        ParsedSubject::shown_by(&record, 1, own.alignment_id()).unwrap()
+        ParsedSubject::shown_by(&record, 1, &own).unwrap()
     };
     let held = holder("lcl|Query_2", None);
     let apart = FoundMatch::default();

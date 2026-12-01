@@ -840,14 +840,15 @@ impl ReportedSubjects {
     /// every report that NCBI cuts reads, `ResolvedOptions::shown_lists`: BLAST XML, XML2 and
     /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`).
     /// `after`: what the reports do after a subject whose lookup throws (the run's answer,
-    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of` (where `read`
-    /// is one by one, which subjects throw and which no report loads; the refusals, the names, the
-    /// tables' rows, the taxonomy reads and the run's record of the loads, `note_loaded`, take that
-    /// one answer), with how a pairwise report reads the subjects (`pairwise_read_order`): the
-    /// batch's reports come after the loads of the record (the batches before and the calls
-    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of`). `holder_tables`:
-    /// what the tables read of a holder besides its record (`shared::HolderTables`), which
-    /// decides whether the reports write the record of a holder (`shown_records`).
+    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_noted` (where
+    /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
+    /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
+    /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
+    /// (`pairwise_read_order`): the batch's reports come after the loads of the record (the batches
+    /// before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
+    /// (`HitLoads::of_noted`). `holder_tables`: what the tables read of a holder besides its record
+    /// (`shared::HolderTables`), which decides whether the reports write the record of a holder
+    /// (`shown_records`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_batch(
         database: &BlastxDatabase,
@@ -986,7 +987,8 @@ impl ReportedSubjects {
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
         // The reports of one query batch, in its scope, with the walk's `m_Ids` for the batch's
-        // note (`note_loaded`).
+        // note (`note_loaded`); the lines of a holder that no report names are read from the
+        // database.
         let (loads, walk) = HitLoads::of_noted(
             database.taxdb.loads_before(read.batch),
             after,
@@ -1014,7 +1016,10 @@ impl ReportedSubjects {
                     .max()
                     .unwrap_or(0)
             },
-            &crate::report::db_subject::CallReads::default(),
+            (
+                &crate::report::db_subject::CallReads::default(),
+                &|holder| shared::holder_lines(&database.db, holder),
+            ),
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
@@ -1619,7 +1624,7 @@ impl ReportedSubjects {
         use crate::algorithm::common::db_mask_search as db_mask;
         let masks = self.db_masks.as_ref()?;
         Some(db_mask::shown_db_subject_masks(
-            hits,
+            db_mask::row_subject_ranges(hits),
             |rank| masks.get(rank as usize).map(Vec::as_slice),
             |rank| {
                 db_mask::subject_id_keys(

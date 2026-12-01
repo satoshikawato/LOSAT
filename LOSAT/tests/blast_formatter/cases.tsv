@@ -1246,3 +1246,9 @@ of6_m3_gg_h	-archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid s
 of6_m3_gg_h_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db_m3_gg.asn -outfmt "6 qseqid qgi qaccver qlen sseqid sgi saccver slen staxid"
 of7_m3_gx	-archive in/db_m3_gx.asn -outfmt 7
 of7_m3_xg	-archive in/db_m3_xg.asn -outfmt 7
+# Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
+kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
+kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
+kb12d_bn_G_ap_flt_1	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 1
+kb12d_bp_G_ap_lc_0	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 0
+kb12d_bp_G_ap_lc_3	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 3

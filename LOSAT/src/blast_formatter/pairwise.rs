@@ -122,9 +122,36 @@ pub(super) struct PairwiseInputs<'a> {
 /// One query's Seq-aligns as the report reads them, and its per-query subject runs
 /// (`CDisplaySeqalign`'s and `CShowBlastDefline`'s grouping, showalign.cpp:1972-1975): each entry
 /// of `runs` is the source index (`Subjects::sources`) for that query-local subject index `s_idx`.
+/// `query_id` is the query's Seq-id in its first Seq-align and each entry of `run_ids` the
+/// subject's in the first Seq-align of that run: the rows' Seq-ids, which `x_FillLocList` compares
+/// with the masks' (`query_masks`, `row_pairs`, `ReportSequences::subject_seq_id`).
 struct PlannedQuery<'a> {
     aligns: Vec<(ReadAlign<'a>, u32)>,
     runs: Vec<u32>,
+    query_id: Option<&'a ParsedSeqId>,
+    run_ids: Vec<&'a ParsedSeqId>,
+}
+
+impl PlannedQuery<'_> {
+    /// The pairs of the rows `hits` of query `q` whose rows' Seq-ids match
+    /// (`seqid::relation::RowPairs`), whose query masks `x_FillLocList` may place through the
+    /// subject's row (`set_row_masks`); none asked for a query without masks.
+    fn row_pairs(
+        &self,
+        q: usize,
+        hits: &[PairwiseHit],
+        masked: bool,
+    ) -> crate::seqid::relation::RowPairs {
+        use crate::report::seqid::SeqId;
+        match self.query_id {
+            Some(query_id) if masked => crate::seqid::relation::RowPairs::of(
+                hits.iter().map(|hit| (q as u32, hit.hit.s_idx)),
+                |_| SeqId::Db(query_id),
+                |s_idx| SeqId::Db(self.run_ids[s_idx as usize]),
+            ),
+            _ => Default::default(),
+        }
+    }
 }
 
 /// The values of one source as the writers read them (by source index).
@@ -256,6 +283,7 @@ pub(super) fn print_object(
         let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
         let mut aligns = Vec::with_capacity(all.len());
         let mut runs: Vec<u32> = Vec::new();
+        let (mut first_query_id, mut run_ids) = (None, Vec::new());
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
@@ -298,14 +326,21 @@ pub(super) fn print_object(
                 }
                 _ => {
                     runs.push(source as u32);
+                    run_ids.push(id);
                     runs_before += 1;
                     runs.len() - 1
                 }
             };
+            first_query_id.get_or_insert(query_id);
             previous = Some((id, source));
             aligns.push((align, s_idx as u32));
         }
-        planned.push(PlannedQuery { aligns, runs });
+        planned.push(PlannedQuery {
+            aligns,
+            runs,
+            query_id: first_query_id,
+            run_ids,
+        });
     }
 
     // The values of each source as the writers show them, checked as the search programs check
@@ -777,10 +812,12 @@ pub(super) fn print_object(
             if let Some(masks) = q_html_masks.as_mut() {
                 masks.clear();
             }
+            let pairs = pq.row_pairs(q, &q_hits, !query_masks[q].is_empty());
             crate::algorithm::blastp::blast_engine::set_row_masks(
                 &mut q_hits,
                 Some(query_masks.as_slice()),
                 [&empty_subject_masks[0], &empty_subject_masks[1]],
+                &pairs,
                 q_html_masks.as_mut(),
             );
         }
@@ -792,7 +829,7 @@ pub(super) fn print_object(
                 &queries,
                 &subject_bioseqs,
                 &subjects.sources,
-                &pq.runs,
+                pq,
                 &shown,
                 db,
                 &query_masks,
@@ -1283,6 +1320,9 @@ struct QueryArchiveSequences<'a, 'r> {
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
     sources: &'a [SubjectSource],
     q_runs: &'a [u32],
+    /// The rows' Seq-ids (`PlannedQuery::query_id`, `run_ids`).
+    query_id: Option<&'a ParsedSeqId>,
+    run_ids: &'a [&'a ParsedSeqId],
     shown: &'a [SourceShown],
     db: Option<&'a crate::seqdb::SeqDb>,
     cache: std::sync::Mutex<AnchoredSubjectCache>,
@@ -1297,7 +1337,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         queries: &'a [QueryEntry<'r>],
         subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
         sources: &'a [SubjectSource],
-        q_runs: &'a [u32],
+        planned: &'a PlannedQuery<'_>,
         shown: &'a [SourceShown],
         db: Option<&'a crate::seqdb::SeqDb>,
         query_masks: &'a [Vec<(i32, i32)>],
@@ -1315,7 +1355,9 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             queries,
             subject_bioseqs,
             sources,
-            q_runs,
+            q_runs: &planned.runs,
+            query_id: planned.query_id,
+            run_ids: &planned.run_ids,
             shown,
             db,
             cache: std::sync::Mutex::new(AnchoredSubjectCache::default()),
@@ -1458,6 +1500,16 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        debug_assert_eq!(q_idx, self.query_idx);
+        // A query-anchored section is made for a query with Seq-aligns only.
+        crate::report::seqid::SeqId::Db(self.query_id.expect("a query with Seq-aligns"))
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        crate::report::seqid::SeqId::Db(self.run_ids[s_idx as usize])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
@@ -1538,40 +1590,64 @@ fn refuse_anchored_aborts(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4294-4337
 /// The masks of each query that its rows show (`TMaskedQueryRegions` of its result,
-/// `Results::masks`): those whose id is the query's Seq-align id (`x_FillLocList` compares each
-/// mask's id with each row's), as 0-based inclusive ranges. A mask that names a subject of the
-/// query's Seq-aligns would lower that subject's rows: refused.
+/// `Results::masks`): those whose id matches the query's Seq-align id (`PlannedQuery::query_id`),
+/// as 0-based inclusive ranges. `x_FillLocList` places each mask through the first row of an
+/// alignment whose Seq-id matches the mask's (`seqid::relation::matches`), which the reports ask
+/// of the query's Seq-align id (`PlannedQuery::row_pairs`, `query_anchored::Sequences::rows_match`):
+/// the masks of a subject whose Seq-id matches the query's go through its rows too (line RG-KB
+/// item 12d). A mask whose id relates to an alignment's rows otherwise than the query's id does
+/// (an id that matches one row's and not the other's where the query's id matches both, or a
+/// subject's and not the query's) is refused.
 fn query_masks(
     queries: &[QueryEntry<'_>],
     sets: &[Range<usize>],
     masks: &[Vec<MaskRange<'_>>],
     planned: &[PlannedQuery<'_>],
 ) -> Result<Vec<Vec<(i32, i32)>>> {
+    use crate::seqid::relation::matches;
     let mut out = vec![Vec::new(); queries.len()];
     for (q, pq) in planned.iter().enumerate() {
-        let aligns = &pq.aligns;
         let Some(list) = masks.get(q).filter(|list| !list.is_empty()) else {
             continue;
         };
-        if sets[q].is_empty() || aligns.is_empty() {
+        let Some(query_id) = pq.query_id.filter(|_| !sets[q].is_empty()) else {
             continue;
+        };
+        // The masks' ids, each once (one, the query's, in NCBI's archives).
+        let mut mask_ids: Vec<&ParsedSeqId> = Vec::new();
+        for mask in list {
+            if !mask_ids.contains(&mask.id) {
+                mask_ids.push(mask.id);
+            }
         }
-        let query_id = aligns[0].0.seq_id(0).map_err(super::archive::stop_error)?;
-        for (align, _) in aligns {
-            let subject_id = align.seq_id(1).map_err(super::archive::stop_error)?;
-            if list
-                .iter()
-                .any(|mask| compare(mask.id, subject_id) == Sic::Yes)
-            {
-                return Err(refused(
-                    "a query mask that names a subject of the query's alignments, whose rows \
-                     NCBI BLAST+ lowers too",
-                ));
+        let mut last = None;
+        for (align, s_idx) in &pq.aligns {
+            let row_ids = (
+                align.seq_id(0).map_err(super::archive::stop_error)?,
+                align.seq_id(1).map_err(super::archive::stop_error)?,
+            );
+            if last == Some((row_ids, *s_idx)) {
+                continue;
+            }
+            last = Some((row_ids, *s_idx));
+            let pair_matches = matches(query_id, pq.run_ids[*s_idx as usize]);
+            for &mask_id in &mask_ids {
+                let kept = matches(mask_id, query_id);
+                if matches(mask_id, row_ids.0) != kept
+                    || matches(mask_id, row_ids.1) != (kept && pair_matches)
+                {
+                    return Err(refused(
+                        "a query mask whose Seq-id matches the rows of an alignment otherwise \
+                         than the query's Seq-align id does, through whose rows NCBI BLAST+ \
+                         places it",
+                    ));
+                }
             }
         }
         for mask in list {
-            if compare(mask.id, query_id) != Sic::Yes {
+            if !matches(mask.id, query_id) {
                 continue;
             }
             let (Ok(from), Ok(to)) = (i32::try_from(mask.from), i32::try_from(mask.to)) else {

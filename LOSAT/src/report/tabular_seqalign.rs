@@ -379,6 +379,11 @@ impl Sequences for LengthsOnly<'_> {
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
 
     fn masks(&self, _seq: SeqKey, _out: &mut Vec<crate::report::query_anchored::Mask>) {}
+
+    // No masks (`masks`), so `fill_loc_list` asks no relation.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
@@ -907,6 +912,11 @@ impl Sequences for RowLetters<'_> {
     fn label(&self, _seq: SeqKey, _out: &mut Vec<u8>) {}
 
     fn masks(&self, _seq: SeqKey, _out: &mut Vec<crate::report::query_anchored::Mask>) {}
+
+    // A row of a Seq-align file shows no masks (`masks`), so `fill_loc_list` asks no relation.
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b
+    }
 }
 
 #[cfg(test)]

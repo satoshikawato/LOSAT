@@ -2,22 +2,111 @@
 //! questions (line RG-KB item 12d; decisions KB-12c-3 and XT-X7-split-1 of
 //! `remaining-gaps-20261112/DECISIONS.md`).
 //!
+//! - [`matches()`]: `CSeq_id::Match`, `defline_set::compare` (the port of `CSeq_id::Compare`) giving
+//!   `Sic::Yes`: a text Seq-id's accession, else its name, in any letter case, the versions
+//!   compared only where both ids have one, across the GenBank-like alternatives; every other
+//!   alternative by its own `Match`.
+//! - [`row_matches`] and [`RowPairs`]: `matches` of the Seq-ids of two reported sequences
+//!   (`report::seqid::SeqId`: a generated local id, a database's ordinal id, a parsed id), what
+//!   `CDisplaySeqalign::x_FillLocList` asks of a mask's id and an alignment row's: a mask goes to
+//!   the first row whose id matches its own and whose range meets it
+//!   (`report::query_anchored::fill_row_loc_list`, `fill_loc_list`).
 //! - The scope's finding: [`scope_finds`], [`ScopeIndex`] and the keys they index
 //!   ([`weak_keys`], [`kind_keys`], [`version_keys`], [`name_keys`], [`match_form`]; with
 //!   `defline_set::scope_keys`, an id's own key): the Bioseq that NCBI's scope finds for an id, by
 //!   the id itself or weakly.
 //!
-//! `CSeq_id::Match` of the Seq-ids of two reported sequences (an alignment row's and a mask's, line
-//! RG-KB item 12d) and the questions of a reported subject against the queries of its scope
-//! (whether the scope finds it as a query, by its own or a weak key, and by its display id) come
-//! here too (lines XT X7-2, RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its
-//! callers.
+//! The questions of a reported subject against the queries of its scope (whether the scope finds
+//! it as a query, by its own or a weak key, and by its display id) come here too (lines XT X7-2,
+//! RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its callers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::defline_set::{scope_keys, upper_part, KEY_PART};
+use super::defline_set::{
+    compare, general_id_match, local_str_match, object_str_match, scope_keys, upper_part, Sic,
+    KEY_PART,
+};
 use super::model::ParsedSeqId;
+use crate::report::seqid::SeqId;
+
+// NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1065-1070
+/// `CSeq_id::Match`: whether `CSeq_id::Compare` (`defline_set::compare`) finds `a` and `b` the
+/// same.
+pub(crate) fn matches(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    compare(a, b) == Sic::Yes
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:364-367
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2221-2238
+/// Whether the Seq-ids `a` and `b` of two reported sequences match (`CSeq_id::Match`, [`matches()`]):
+/// a generated id (`Query_N`, `Subject_N`) as the local id of that string, a sequence of a
+/// database without parsed Seq-ids as the `general` id of the database `BL_ORD_ID` and its OID.
+/// The generated ids are compared as those Seq-ids without building them
+/// (`defline_set::local_str_match`, `general_id_match`, `object_str_match`: `compare`'s own
+/// matchers).
+pub(crate) fn row_matches(a: SeqId<'_>, b: SeqId<'_>) -> bool {
+    match (a, b) {
+        (SeqId::Db(a), SeqId::Db(b)) => matches(a, b),
+        // Two `general` ids of one database: their tags, two numbers (`CDbtag::Match`).
+        (SeqId::BlOrdId(a), SeqId::BlOrdId(b)) => a == b,
+        // A `local` and a `general` id: `Compare` gives `e_DIFF`.
+        (SeqId::Local(_), SeqId::BlOrdId(_)) | (SeqId::BlOrdId(_), SeqId::Local(_)) => false,
+        (SeqId::Local(a), SeqId::Local(b)) => object_str_match(a.as_bytes(), b.as_bytes()),
+        (SeqId::Local(text), SeqId::Db(id)) | (SeqId::Db(id), SeqId::Local(text)) => {
+            local_str_match(text.as_bytes(), id)
+        }
+        (SeqId::BlOrdId(oid), SeqId::Db(id)) | (SeqId::Db(id), SeqId::BlOrdId(oid)) => {
+            // An OID is below 2^31 (an `Int4` in NCBI, `report::seqid::SeqId::write`).
+            general_id_match(BL_ORD_ID, oid.get() as i32, id)
+        }
+    }
+}
+
+/// The database of the `general` id of a database sequence without parsed Seq-ids
+/// (`gnl|BL_ORD_ID|n`, `row_matches`).
+const BL_ORD_ID: &[u8] = b"BL_ORD_ID";
+
+// No NCBI counterpart: the pairs whose rows match, found once for a report, so that the rows of
+// each HSP ask a set (empty in nearly every search) and not the ids.
+/// The pairs (query, subject) of a report whose Seq-ids match ([`row_matches`]): the pairs of
+/// whose HSPs `x_FillLocList` may place a query's mask on the subject's row, and a subject's on the
+/// query's.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RowPairs {
+    pairs: HashSet<(u32, u32)>,
+}
+
+impl RowPairs {
+    /// The pairs of `pairs` (query and subject index, an HSP's; a pair may come again) whose ids
+    /// `query_id` and `subject_id` match.
+    pub(crate) fn of<'i>(
+        pairs: impl IntoIterator<Item = (u32, u32)>,
+        query_id: impl Fn(u32) -> SeqId<'i>,
+        subject_id: impl Fn(u32) -> SeqId<'i>,
+    ) -> Self {
+        let mut found = HashSet::new();
+        // The HSPs of a pair come together: each pair is asked once per run of them.
+        let mut last = None;
+        for pair in pairs {
+            if last == Some(pair) {
+                continue;
+            }
+            last = Some(pair);
+            if row_matches(query_id(pair.0), subject_id(pair.1)) {
+                found.insert(pair);
+            }
+        }
+        Self { pairs: found }
+    }
+
+    /// Whether the rows of query `q_idx` and subject `s_idx` match.
+    #[inline(always)]
+    pub(crate) fn matches(&self, q_idx: u32, s_idx: u32) -> bool {
+        !self.pairs.is_empty() && self.pairs.contains(&(q_idx, s_idx))
+    }
+}
 
 /// For a text Seq-id with a name, the key of its name with its kind (with or without an accession)
 /// and the key of the other kind. NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though
@@ -306,3 +395,7 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     weak_keys(id, &mut id_keys);
     held_keys.iter().any(|key| id_keys.contains(key))
 }
+
+#[cfg(test)]
+#[path = "relation_tests.rs"]
+mod tests;

@@ -138,7 +138,9 @@ impl Drop for AsciiFile {
 
 /// A run's ASCII PSSM stream (`CAutoOutputFileReset` of `-out_ascii_pssm`): the `ofstream` of its
 /// last save, shared by the run's queries and rounds (`pssm::PssmVersions`); the last holder's end
-/// is the stream's deletion.
+/// is the stream's deletion. On the command line that holder is NCBI's application object
+/// (`cli::exit_on_native_error_deleting`), which ends after the run's report, posts and error
+/// archive.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsciiStream(std::sync::Arc<std::sync::Mutex<Option<AsciiFile>>>);
 

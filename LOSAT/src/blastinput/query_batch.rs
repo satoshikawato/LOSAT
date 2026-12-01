@@ -2101,6 +2101,24 @@ impl QueryBatches {
             .map_or(self.searched_done, |&(_, searched)| searched);
         self.start_of(query).1..end
     }
+
+    /// The input records of the batch whose searched queries start at `first` (those that
+    /// `-query_loc` skips included), or none where no batch starts there.
+    pub(crate) fn input_span(&self, first: usize) -> std::ops::Range<usize> {
+        let batch = self
+            .starts
+            .partition_point(|&(_, searched)| searched < first);
+        match self.starts.get(batch) {
+            Some(&(input, searched)) if searched == first => {
+                let end = self
+                    .starts
+                    .get(batch + 1)
+                    .map_or(self.input_done, |&(input, _)| input);
+                input..end
+            }
+            _ => 0..0,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
@@ -2150,13 +2168,21 @@ pub(crate) fn read_query_batches(
         input,
         reading,
         batch_size,
-        &|batch| {
-            crate::blastinput::app::check_query_split_environment(false, reads_overlap)
-                .err()
-                .or_else(|| no_data_batch_error(batch))
-        },
+        &|batch| search_batch_error(reads_overlap, batch),
         query_scopes,
     )
+}
+
+/// The errors of a blastp or tblastn batch after those of NCBI's batch reader
+/// (`read_query_batches`, `BatchPlanner::new`): its query splitter's (`reads_overlap`, as
+/// `app::check_query_split_environment`), then a batch whose queries all have no letters.
+pub(crate) fn search_batch_error(
+    reads_overlap: bool,
+    batch: &[FastaRecord],
+) -> Option<anyhow::Error> {
+    crate::blastinput::app::check_query_split_environment(false, reads_overlap)
+        .err()
+        .or_else(|| no_data_batch_error(batch))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468
@@ -2243,46 +2269,18 @@ fn read_batches(
     input_records: &[FastaRecord],
     searched: &[FastaRecord],
     input: &crate::blastinput::seq_range::QueryInput,
-    mut reading: QueryReading,
+    reading: QueryReading,
     batch_size: u32,
     batch_error: &dyn Fn(&[FastaRecord]) -> Option<anyhow::Error>,
     query_scopes: Option<QueryScopes>,
 ) -> QueryBatches {
-    let records = input.input_lengths.len();
-    let mut input_start = 0;
-    // NCBI's reader's count of the records into the batches (`BatchCount`).
-    let mut count = BatchCount::of(query_scopes.as_ref());
     let planner = BatchPlanner::new(batch_error, query_scopes);
-    // The reader is at the end of its input after the last record, unless an `eEOF` or an
-    // error ends the reading there; that comes in the batch being read when the records
-    // run out before the batch reaches its size, and otherwise in a batch of its own.
-    let read = std::iter::from_fn(|| {
-        if input_start == records && !reading.reads_past_records() {
-            return None;
-        }
-        let (input_end, reached_size) = BatchCount::next_batch(
-            count.as_mut(),
-            &|record| input_records[record].believed_shared(),
-            &input.input_lengths,
-            &input.skipped,
-            input_start,
-            batch_size,
-        );
-        let searched_span = input.searched_in(input_start..input_end);
-        // What ended the reading comes once (`reading` is then `End`).
-        let end = (input_end == records && !reached_size && reading.reads_past_records())
-            .then(|| std::mem::replace(&mut reading, QueryReading::End));
-        let batch = ReadBatch {
-            input_records: &input_records[input_start..input_end],
-            skipped: &input.skipped[input_start..input_end],
-            searched: &searched[searched_span.clone()],
-            start: (input_start, searched_span.start),
-            end,
-        };
-        input_start = input_end;
-        Some(batch)
-    });
-    plan_batches(planner, searched.len(), read)
+    let mut records = planner.record_batches(reading);
+    plan_batches(
+        planner,
+        searched.len(),
+        std::iter::from_fn(|| records.next(input_records, searched, input, batch_size)),
+    )
 }
 
 /// The query batches (`QueryBatches`) of the batches `read`, in the order NCBI's loop reads them,
@@ -2293,44 +2291,64 @@ fn plan_batches<'b>(
     searched: usize,
     read: impl Iterator<Item = ReadBatch<'b>>,
 ) -> QueryBatches {
-    let mut batches = QueryBatches {
-        warnings: vec![Vec::new(); searched],
-        input_done: 0,
-        searched_done: searched,
-        starts: Vec::new(),
-        stop: None,
-        stop_batch: None,
-        query_scopes: None,
-        scope_refusal: false,
-        xml_refusals: Vec::new(),
-    };
     for batch in read {
-        let start = batch.start;
-        let input_end = start.0 + batch.input_records.len();
-        match planner.next(batch) {
-            // The batch's first searched query has no messages yet: each searched query starts
-            // one batch at most.
-            PlannedBatch::Search { warnings } => {
-                batches.warnings[start.1] = warnings;
-                batches.starts.push(start);
-                batches.input_done = input_end;
-            }
-            PlannedBatch::Stop {
-                warnings,
-                error,
-                stop_batch,
-                scope_refusal,
-            } => {
-                (batches.input_done, batches.searched_done) = start;
-                batches.stop = Some((warnings, error));
-                batches.stop_batch = stop_batch;
-                batches.scope_refusal = scope_refusal;
-                break;
-            }
+        if !planner.next(batch) {
+            break;
         }
     }
-    (batches.query_scopes, batches.xml_refusals) = planner.finish();
-    batches
+    planner.finish_run(searched)
+}
+
+/// NCBI's reader of query records read before the search (`BatchPlanner::record_batches`): the
+/// batches cut from the records, one at a time (`next`). A batch counts the whole records up to
+/// the batch size (`BatchCount::next_batch`), and what ended the reading (`reading`) comes in the
+/// batch being read when the records run out before it reaches its size, otherwise in a batch of
+/// its own.
+pub(crate) struct RecordBatches {
+    /// The first input record of the next batch.
+    input_start: usize,
+    /// NCBI's reader's count of the records into the batches (`BatchCount`).
+    count: Option<BatchCount>,
+    /// What ended the reading after the records: it comes once (it is then `End`).
+    reading: QueryReading,
+}
+
+impl RecordBatches {
+    /// The next batch of the input records `input_records` (whose searched queries are `searched`,
+    /// as `input` maps them), of `batch_size` letters; `None` once the reader is at the end of its
+    /// input, unless an `eEOF` or an error ends the reading there.
+    pub(crate) fn next<'b>(
+        &mut self,
+        input_records: &'b [FastaRecord],
+        searched: &'b [FastaRecord],
+        input: &'b crate::blastinput::seq_range::QueryInput,
+        batch_size: u32,
+    ) -> Option<ReadBatch<'b>> {
+        let records = input.input_lengths.len();
+        let input_start = self.input_start;
+        if input_start == records && !self.reading.reads_past_records() {
+            return None;
+        }
+        let (input_end, reached_size) = BatchCount::next_batch(
+            self.count.as_mut(),
+            &|record| input_records[record].believed_shared(),
+            &input.input_lengths,
+            &input.skipped,
+            input_start,
+            batch_size,
+        );
+        let searched_span = input.searched_in(input_start..input_end);
+        let end = (input_end == records && !reached_size && self.reading.reads_past_records())
+            .then(|| std::mem::replace(&mut self.reading, QueryReading::End));
+        self.input_start = input_end;
+        Some(ReadBatch {
+            input_records: &input_records[input_start..input_end],
+            skipped: &input.skipped[input_start..input_end],
+            searched: &searched[searched_span.clone()],
+            start: (input_start, searched_span.start),
+            end,
+        })
+    }
 }
 
 /// One batch of query records as NCBI's reader reads it, for `BatchPlanner::next`.
@@ -2374,10 +2392,9 @@ pub(crate) enum PlannedBatch {
 /// (`QueryBatches::xml_refusals`, `resolve_refusals`).
 pub(crate) struct BatchPlanner<'e> {
     batch_error: &'e dyn Fn(&[FastaRecord]) -> Option<anyhow::Error>,
-    query_scopes: Option<QueryScopes>,
-    xml_refusals: Vec<(usize, anyhow::Error)>,
-    /// The batches planned for a search so far.
-    searched_batches: usize,
+    /// The batches planned so far (`starts`, `searched_done`: the end of the last one), the stop,
+    /// the scopes and the refusals that the XML failure may take.
+    batches: QueryBatches,
 }
 
 impl<'e> BatchPlanner<'e> {
@@ -2390,14 +2407,92 @@ impl<'e> BatchPlanner<'e> {
     ) -> Self {
         Self {
             batch_error,
-            query_scopes,
-            xml_refusals: Vec::new(),
-            searched_batches: 0,
+            batches: QueryBatches {
+                warnings: Vec::new(),
+                input_done: 0,
+                searched_done: 0,
+                starts: Vec::new(),
+                stop: None,
+                stop_batch: None,
+                query_scopes,
+                scope_refusal: false,
+                xml_refusals: Vec::new(),
+            },
+        }
+    }
+
+    /// The batches planned so far.
+    pub(crate) fn batches(&self) -> &QueryBatches {
+        &self.batches
+    }
+
+    /// The batches planned so far, for the program's set-up of a batch whose refusal the XML
+    /// failure may take (`QueryBatches::resolve_refusals`, once after each batch is planned).
+    pub(crate) fn batches_mut(&mut self) -> &mut QueryBatches {
+        &mut self.batches
+    }
+
+    /// The batches planned.
+    pub(crate) fn finish(self) -> QueryBatches {
+        self.batches
+    }
+
+    /// The batches of a run of `searched` searched queries, planned up to the batch that stops it
+    /// (`plan_batches`): the reader's messages by searched query for every one of them.
+    fn finish_run(self, searched: usize) -> QueryBatches {
+        let mut batches = self.batches;
+        // The batches planned cover the searched queries up to the stop, else every one.
+        debug_assert!(batches.stop.is_some() || batches.searched_done == searched);
+        batches.warnings.resize(searched, Vec::new());
+        batches
+    }
+
+    /// NCBI's reader of query records read before the search, whose reading ended as `reading`
+    /// ends it, counted into batches as this planner's scopes count them (`RecordBatches`).
+    pub(crate) fn record_batches(&self, reading: QueryReading) -> RecordBatches {
+        RecordBatches {
+            input_start: 0,
+            count: BatchCount::of(self.batches.query_scopes.as_ref()),
+            reading,
+        }
+    }
+
+    /// Plans the batch `batch`, read after the batches planned before: whether NCBI searches it
+    /// (it joins `QueryBatches::starts`), else it stops the run (`QueryBatches::stop`).
+    pub(crate) fn next(&mut self, batch: ReadBatch<'_>) -> bool {
+        let start = batch.start;
+        let input_end = start.0 + batch.input_records.len();
+        let searched = batch.searched.len();
+        let planned = self.plan(batch);
+        let batches = &mut self.batches;
+        match planned {
+            // The batch's first searched query has no messages yet: each searched query starts
+            // one batch at most.
+            PlannedBatch::Search { warnings } => {
+                batches.warnings.resize(start.1 + searched, Vec::new());
+                batches.warnings[start.1] = warnings;
+                batches.starts.push(start);
+                batches.input_done = input_end;
+                batches.searched_done = start.1 + searched;
+                true
+            }
+            PlannedBatch::Stop {
+                warnings,
+                error,
+                stop_batch,
+                scope_refusal,
+            } => {
+                (batches.input_done, batches.searched_done) = start;
+                batches.stop = Some((warnings, error));
+                batches.stop_batch = stop_batch;
+                batches.scope_refusal = scope_refusal;
+                false
+            }
         }
     }
 
     /// What the run does at the batch `batch`, read after the batches planned before.
-    pub(crate) fn next(&mut self, batch: ReadBatch<'_>) -> PlannedBatch {
+    fn plan(&mut self, batch: ReadBatch<'_>) -> PlannedBatch {
         let ReadBatch {
             input_records,
             skipped,
@@ -2448,10 +2543,12 @@ impl<'e> BatchPlanner<'e> {
         // XML failure for its matrix name may take (`ScopeRefusal::xml_takes`) waits for the
         // program's set-up of the batch (`QueryBatches::resolve_refusals`), and the reading goes on
         // as NCBI's does where the set-up passes.
-        if let Some(scopes) = self.query_scopes.as_mut() {
+        if let Some(scopes) = self.batches.query_scopes.as_mut() {
             if let Err(refusal) = scopes.add_batch(input_records, skipped, start.1) {
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
-                    self.xml_refusals.push((self.searched_batches, refusal));
+                    // The batch's number among those searched (`QueryBatches::starts`).
+                    let batch = self.batches.starts.len();
+                    self.batches.xml_refusals.push((batch, refusal));
                 } else {
                     return PlannedBatch::Stop {
                         warnings,
@@ -2462,14 +2559,7 @@ impl<'e> BatchPlanner<'e> {
                 }
             }
         }
-        self.searched_batches += 1;
         PlannedBatch::Search { warnings }
-    }
-
-    /// The scopes of the batches planned (`QueryBatches::query_scopes`) and the refusals that the
-    /// run's XML failure may take, each with its batch (`QueryBatches::xml_refusals`).
-    pub(crate) fn finish(self) -> (Option<QueryScopes>, Vec<(usize, anyhow::Error)>) {
-        (self.query_scopes, self.xml_refusals)
     }
 }
 

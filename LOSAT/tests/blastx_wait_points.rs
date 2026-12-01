@@ -13,6 +13,10 @@
 //! flushes `cout` before each read), then each batch's report as NCBI's flushes left it and the
 //! requests of the batches read.
 //!
+//! TBLASTN's batches are checked the same way with `-subject`
+//! (`tblastn_pipe_wait_points_equal_ncbi`), with `-query -` and with `-query /dev/stdin`, which
+//! NCBI's bytes do not tell apart at any point.
+//!
 //! The posts of BLASTN's and TBLASTX's batches are checked the same way on standard error
 //! (`blastn_tblastx_posts_wait_points_equal_ncbi`): a FIFO that the test fills before the run, so
 //! the run's first post blocks; and their first search strategy request on the strategy file
@@ -52,10 +56,31 @@ const WRITES: [&str; 2] = ["64", "66"];
 /// `O_NONBLOCK` (the same on both targets).
 const O_NONBLOCK: i32 = 0o4000;
 
-/// One case: its fixture name, outfmt, whether it writes a strategy file, and whether the report
-/// is on standard output (a file) instead of `-out`.
+/// What a case runs: the program with its subjects, and the query file that the test feeds it
+/// through the pipe.
+struct Program {
+    args: [&'static str; 3],
+    query: &'static str,
+}
+
+/// BLASTX on `DB`, the six queries of `QUERY`.
+const BLASTX: Program = Program {
+    args: ["blastx", "-db", DB],
+    query: QUERY,
+};
+
+/// TBLASTN on the subjects of `QUERY`, the three protein queries of `tbn.faa` (`posts.p2.faa`
+/// without its line of invalid letters).
+const TBLASTN: Program = Program {
+    args: ["tblastn", "-subject", QUERY],
+    query: "tests/fixtures/wait_points/tbn.faa",
+};
+
+/// One case: its fixture name, program, outfmt, whether it writes a strategy file, and whether the
+/// report is on standard output (a file) instead of `-out`.
 struct Case {
     id: &'static str,
+    program: &'static Program,
     outfmt: &'static str,
     strategy: bool,
     stdout: bool,
@@ -64,32 +89,62 @@ struct Case {
 const CASES: [Case; 5] = [
     Case {
         id: "bx.f0",
+        program: &BLASTX,
         outfmt: "0",
         strategy: true,
         stdout: false,
     },
     Case {
         id: "bx.f6",
+        program: &BLASTX,
         outfmt: "6",
         strategy: true,
         stdout: false,
     },
     Case {
         id: "bx.f0.noss",
+        program: &BLASTX,
         outfmt: "0",
         strategy: false,
         stdout: false,
     },
     Case {
         id: "bx.f0.so",
+        program: &BLASTX,
         outfmt: "0",
         strategy: true,
         stdout: true,
     },
     Case {
         id: "bx.f7.so",
+        program: &BLASTX,
         outfmt: "7",
         strategy: false,
+        stdout: true,
+    },
+];
+
+/// TBLASTN's cases (`tblastn_pipe_wait_points_equal_ncbi`).
+const TBLASTN_CASES: [Case; 3] = [
+    Case {
+        id: "tbn.f0",
+        program: &TBLASTN,
+        outfmt: "0",
+        strategy: true,
+        stdout: false,
+    },
+    Case {
+        id: "tbn.f6",
+        program: &TBLASTN,
+        outfmt: "6",
+        strategy: true,
+        stdout: false,
+    },
+    Case {
+        id: "tbn.f7.so",
+        program: &TBLASTN,
+        outfmt: "7",
+        strategy: true,
         stdout: true,
     },
 ];
@@ -189,20 +244,24 @@ fn check_state(case: &Case, state: &str, files: &[(&str, PathBuf)], stderr: &Pat
     );
 }
 
-/// One run of `case` at `threads` threads with `-query -` from a pipe: before any input (state
-/// `s0`), then at each `k` of `pauses` the test writes the queries up to query `k` and the header
-/// line of query `k + 1` (state `s<k>`: the run has searched and written batch `k` and reads batch
-/// `k + 1`), then the rest (`final`).
-fn run_case(case: &Case, threads: &str, pauses: &[usize], env: &[(&str, &str)]) {
-    let id = format!("{}.t{threads}", case.id);
+/// One run of `case` at `threads` threads with its queries from a pipe, `-query input` (`-`, or
+/// `/dev/stdin`): before any input (state `s0`), then at each `k` of `pauses` the test writes the
+/// queries up to query `k` and the header line of query `k + 1` (state `s<k>`: the run has searched
+/// and written batch `k` and reads batch `k + 1`), then the rest (`final`).
+fn run_case(case: &Case, input: &str, threads: &str, pauses: &[usize], env: &[(&str, &str)]) {
+    let id = match input {
+        "-" => format!("{}.t{threads}", case.id),
+        _ => format!("{}.t{threads}.named", case.id),
+    };
     let dir = temp_support::unique_dir(&id);
     let out = dir.path().join("out");
     let ss = dir.path().join("ss");
     let so = dir.path().join("so");
     let stderr = dir.path().join("err");
     let mut command = Command::new(BIN);
-    command.args(["blastx", "-query", "-", "-db", DB, "-outfmt", case.outfmt]);
-    command.args(["-num_threads", threads]);
+    let [program, subjects @ ..] = case.program.args;
+    command.args([program, "-query", input]).args(subjects);
+    command.args(["-outfmt", case.outfmt, "-num_threads", threads]);
     let mut files: Vec<(&str, PathBuf)> = Vec::new();
     if case.stdout {
         files.push(("so", so.clone()));
@@ -223,31 +282,70 @@ fn run_case(case: &Case, threads: &str, pauses: &[usize], env: &[(&str, &str)]) 
         .stderr(std::fs::File::create(&stderr).expect("standard error"))
         .spawn()
         .expect("spawn losat");
-    let text = std::fs::read(QUERY).expect("query");
+    let text = std::fs::read(case.program.query).expect("query");
     let records = records(&text);
-    assert_eq!(records.len(), 6, "{QUERY}");
+    assert!(
+        pauses.iter().all(|&pause| pause < records.len()),
+        "{}",
+        case.program.query
+    );
     let lines: Vec<&[u8]> = records.iter().flatten().copied().collect();
-    let mut input = child.stdin.take().expect("standard input");
-    wait_blocked(&mut child, &id, 0);
+    let mut pipe = child.stdin.take().expect("standard input");
+    let descriptor = match input {
+        "-" => "0x0".to_string(),
+        _ => input_descriptor(&mut child, &id),
+    };
+    wait_blocked_in(&mut child, &id, 0, &[READ], &descriptor);
     check_state(case, "s0", &files, &stderr);
     let mut fed = 0;
     for &pause in pauses {
         let through = records[..pause].iter().map(Vec::len).sum::<usize>() + 1;
         for line in &lines[fed..through] {
-            input.write_all(line).expect("feed");
+            pipe.write_all(line).expect("feed");
         }
         fed = through;
-        input.flush().expect("feed");
-        wait_blocked(&mut child, &id, pause);
+        pipe.flush().expect("feed");
+        wait_blocked_in(&mut child, &id, pause, &[READ], &descriptor);
         check_state(case, &format!("s{pause}"), &files, &stderr);
     }
     for line in &lines[fed..] {
-        input.write_all(line).expect("feed");
+        pipe.write_all(line).expect("feed");
     }
-    drop(input);
+    drop(pipe);
     let status = child.wait().expect("wait");
     assert!(status.success(), "{id}: {status}");
     check_state(case, "final", &files, &stderr);
+}
+
+/// The descriptor, other than standard input, on which the run has opened its standard input's
+/// pipe (`-query /dev/stdin`), as `/proc/<pid>/syscall` prints it (`0x3`); at most two minutes.
+fn input_descriptor(child: &mut Child, id: &str) -> String {
+    let pid = child.id();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        assert!(
+            child.try_wait().expect("wait").is_none(),
+            "{id}: the run ended before it opened its input"
+        );
+        let pipe = std::fs::read_link(format!("/proc/{pid}/fd/0")).expect("standard input");
+        for entry in std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let descriptor = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok());
+            if let Some(descriptor @ 1..) = descriptor {
+                if std::fs::read_link(entry.path()).is_ok_and(|target| target == pipe) {
+                    return format!("{descriptor:#x}");
+                }
+            }
+        }
+        assert!(Instant::now() < deadline, "{id}: its input not opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// A FIFO made at `path` and the test's end of it (read and write, `O_NONBLOCK`), which the test
@@ -624,7 +722,7 @@ fn blastx_batch_size_0_waits_before_its_first_read() {
 #[test]
 fn blastx_pipe_wait_points_equal_ncbi() {
     for case in &CASES {
-        run_case(case, "1", &[1, 2], &[]);
+        run_case(case, "-", "1", &[1, 2], &[]);
     }
 }
 
@@ -639,7 +737,26 @@ fn blastx_pipe_wait_points_equal_ncbi() {
 fn blastx_pipe_point_at_4_threads_equals_ncbi() {
     for env in [&[][..], &[("LOSAT_X_BXFLOW", "0")][..]] {
         for case in &CASES {
-            run_case(case, "4", &[2], env);
+            run_case(case, "-", "4", &[2], env);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-301
+/// TBLASTN's query batches as it reads them from a pipe (stage S3a of step 3 of line RG item
+/// F1c-4's PR 2, rows R2 and R4): NCBI reads batch `k + 1` once batch `k` is reported, so where
+/// the run waits for it, `-out`, standard output and the strategy file hold what batches 1 to `k`
+/// wrote and nothing of the batches after. LOSAT reads and plans each batch when the batch before
+/// has been reported (`RunQueries::read_next`). `BATCH_SIZE=1`, one thread, `-subject`, outfmt 0
+/// and 6 in `-out`, outfmt 7 on standard output, each with `-export_search_strategy`; with
+/// `-query -` (R2) and with `-query /dev/stdin` (R4, the pipe opened by its name, where NCBI
+/// writes the bytes of `-query -` at every point: both frozen from NCBI BLAST+ 2.17.0,
+/// `tests/fixtures/wait_points/tbn.*`).
+#[test]
+fn tblastn_pipe_wait_points_equal_ncbi() {
+    for input in ["-", "/dev/stdin"] {
+        for case in &TBLASTN_CASES {
+            run_case(case, input, "1", &[1, 2], &[]);
         }
     }
 }

@@ -599,14 +599,14 @@ pub(super) fn fetch_excluded(database: &TblastnDatabase) -> Option<shared::Fetch
 
 /// A TBLASTN call's reads of header records: NCBI's fetches with `check_oid_exclusion` of the
 /// redo and the traceback of its batches (`excluded`, [`fetch_excluded`]), with the note of each
-/// batch's first fetch that read a header with a UTF8String where a VisibleString is expected, by
-/// the batch's first query (`notes`: the batches may be searched side by side), then the reads of
-/// each batch's Seq-aligns and reported sequences (`titles`), whose first such read is the call's
-/// (`utf8`, `shared::CallUtf8`: its warning, the model of the loads after it).
+/// batch's first fetch that read a header with a UTF8String where a VisibleString is expected (in
+/// the batch's own slot, `crate::seqdb::Utf8Reads`, which the batch's search holds: `of_batch`,
+/// `titles`, `fetched_before_failure`), then the reads of each batch's Seq-aligns and reported
+/// sequences (`titles`), whose first such read is the call's (`utf8`, `shared::CallUtf8`: its
+/// warning, the model of the loads after it).
 pub(super) struct CallReads<'a> {
     database: Option<&'a TblastnDatabase>,
     excluded: Option<shared::FetchExcluded<'a>>,
-    notes: BTreeMap<usize, crate::seqdb::Utf8Reads>,
     utf8: shared::CallUtf8,
     /// NCBI's posts of the titles that each batch's Seq-aligns read, by the batch's first query
     /// (`shared::seq_align_title_posts`, `take_title_posts`).
@@ -617,24 +617,11 @@ pub(super) struct CallReads<'a> {
 }
 
 impl<'a> CallReads<'a> {
-    /// The reads of a call of `database` (`None`: the subjects are records) whose batches
-    /// `batches` makes (each with its searched queries).
-    pub(super) fn of(
-        database: Option<&'a TblastnDatabase>,
-        batches: impl FnOnce() -> Vec<crate::blastinput::seq_range::RangedBatch>,
-    ) -> Self {
-        let excluded = database.and_then(fetch_excluded);
-        let notes = match excluded {
-            Some(_) => batches()
-                .into_iter()
-                .map(|batch| (batch.searched.start, Default::default()))
-                .collect(),
-            None => Default::default(),
-        };
+    /// The reads of a call of `database` (`None`: the subjects are records).
+    pub(super) fn of(database: Option<&'a TblastnDatabase>) -> Self {
         Self {
             database,
-            excluded,
-            notes,
+            excluded: database.and_then(fetch_excluded),
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
@@ -653,33 +640,33 @@ impl<'a> CallReads<'a> {
         )
     }
 
-    /// The fetches of the batch of the queries `range` (`stage_d_pipeline::BatchFetches`).
-    pub(super) fn of_batch(
-        &self,
-        range: &std::ops::Range<usize>,
-    ) -> Option<super::stage_d_pipeline::BatchFetches<'_>> {
+    /// The fetches of a batch, noted in its slot `slot` (`stage_d_pipeline::BatchFetches`).
+    pub(super) fn of_batch<'s>(
+        &'s self,
+        slot: &'s crate::seqdb::Utf8Reads,
+    ) -> Option<super::stage_d_pipeline::BatchFetches<'s>> {
         self.excluded
             .as_ref()
             .map(|excluded| super::stage_d_pipeline::BatchFetches {
                 excluded,
-                utf8: self.notes.get(&range.start),
+                utf8: Some(slot),
             })
     }
 
     /// The batch of the queries `range` failed after its fetches with `check_oid_exclusion`
     /// (a failed Smith-Waterman redo of the batch's last match, `stage_d_pipeline::note_redo_fetched`):
-    /// the first of them that read a header with a UTF8String where a VisibleString is expected is
-    /// the call's read of this batch, where none came before, so that its warning comes before the
-    /// batch's error (`write_failed`).
-    pub(super) fn fetched_before_failure(&self, range: &std::ops::Range<usize>) {
+    /// the first of them that read a header with a UTF8String where a VisibleString is expected
+    /// (noted in the batch's slot `slot`, `of_batch`) is the call's read of this batch, where none
+    /// came before, so that its warning comes before the batch's error (`write_failed`).
+    pub(super) fn fetched_before_failure(
+        &self,
+        range: &std::ops::Range<usize>,
+        slot: &crate::seqdb::Utf8Reads,
+    ) {
         let Some(database) = self.database else {
             return;
         };
-        let Some(note) = self
-            .notes
-            .get(&range.start)
-            .and_then(crate::seqdb::Utf8Reads::take)
-        else {
+        let Some(note) = slot.take() else {
             return;
         };
         let read = database
@@ -694,7 +681,8 @@ impl<'a> CallReads<'a> {
 
     /// `-db`: the definition lines of the final hit lists `hitlists` of the batch of the queries
     /// `range`, read where NCBI makes the batch's Seq-aligns ([`read_titles`], after the batch's
-    /// fetches and Seq-aligns that read a UTF8String header, [`drop_unaligned`]), into `titles`;
+    /// fetches, noted in its slot `slot`, and Seq-aligns that read a UTF8String header,
+    /// [`drop_unaligned`]), into `titles`;
     /// the first read of such a header is the call's where none came before (`utf8`).
     /// `Ok(Some(error))`: NCBI's reader error (a header file that NCBI cannot read), which fails
     /// this batch after the reports of the batches before; LOSAT's refusals are errors.
@@ -703,16 +691,13 @@ impl<'a> CallReads<'a> {
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
+        slot: &crate::seqdb::Utf8Reads,
         titles: &mut DatabaseTitles,
     ) -> Result<Option<anyhow::Error>> {
         let Some(database) = self.database else {
             return Ok(None);
         };
-        let fetched = self
-            .notes
-            .get(&range.start)
-            .and_then(crate::seqdb::Utf8Reads::take)
-            .map(|note| note.at);
+        let fetched = slot.take().map(|note| note.at);
         let aligned = drop_unaligned(database, hitlists);
         let earlier = shared::EarlierUtf8::of_batch(range.start, fetched, aligned);
         let read = read_titles(database, hitlists, range.start, earlier, titles);

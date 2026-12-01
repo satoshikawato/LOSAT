@@ -321,11 +321,13 @@ pub(crate) struct ReadFailure {
     pub(crate) warnings: Vec<u8>,
 }
 
-/// A reader batch taken out of the reader (`BatchReader::next_batch_ended`): its records and the
-/// reader's error that ended it (`failure`; the records are those read before it).
+/// A reader batch taken out of the reader (`BatchReader::next_batch_ended`): its records, the
+/// reader's error that ended it (`failure`; the records are those read before it), and whether no
+/// batch follows it (`last`: the reading ended with it, or its input's end was seen after it).
 pub(crate) struct ReaderBatch<T> {
     pub(crate) records: Vec<T>,
     pub(crate) failure: Option<ReadFailure>,
+    pub(crate) last: bool,
 }
 
 impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchReader<S, T> {
@@ -357,9 +359,14 @@ impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchRe
         let Some(failure) = self.read_batch(batch_size, warn, wait)? else {
             return Ok(None);
         };
+        // After a batch that reached its size the next read reads nothing where the input's end
+        // was seen (`read_batch`); `input_ended` first, so that `end` does not wait for a line.
+        let last =
+            matches!(self.at, ReaderAt::End) || (self.source.input_ended() && self.source.end());
         Ok(Some(ReaderBatch {
             records: self.cutter.take_batch(),
             failure,
+            last,
         }))
     }
 

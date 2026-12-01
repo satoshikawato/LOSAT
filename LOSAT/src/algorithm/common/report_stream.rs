@@ -161,18 +161,17 @@ impl Off {
 }
 
 /// Whether the loop writes each batch's reports when it takes the batch (`Ok`), or why not
-/// (`input`: the search's query input, `batch_size`: the first batch's size, `family`: the
-/// program's class of its one format, `debug`: whether the search writes debugging output while
-/// it searches a batch). The reasons are asked in this order (the first is named).
+/// (`one_batch`: whether the first batch takes every query record, `first_batch_takes_all` of
+/// records read before the search, or the reader's first batch that no batch follows; `family`:
+/// the program's class of its one format, `debug`: whether the search writes debugging output
+/// while it searches a batch). The reasons are asked in this order (the first is named).
 pub(crate) fn check(
     outputs: &ReportOutputs<'_>,
-    input: &QueryInput,
-    batch_size: u32,
+    one_batch: bool,
     family: impl FnOnce(&[u8]) -> Family,
     debug: impl FnOnce() -> bool,
 ) -> Result<(), Off> {
-    let (first_end, _) = next_ranged_batch(&input.input_lengths, &input.skipped, 0, batch_size);
-    if first_end == input.input_lengths.len() {
+    if one_batch {
         return Err(Off::OneBatch);
     }
     let [format] = outputs.formats.as_slice() else {
@@ -190,6 +189,13 @@ pub(crate) fn check(
         return Err(Off::Debug);
     }
     Ok(())
+}
+
+/// Whether the first query batch of the query input `input`, of `batch_size` letters, takes every
+/// record (`check`'s `one_batch`).
+pub(crate) fn first_batch_takes_all(input: &QueryInput, batch_size: u32) -> bool {
+    let (first_end, _) = next_ranged_batch(&input.input_lengths, &input.skipped, 0, batch_size);
+    first_end == input.input_lengths.len()
 }
 
 /// How the batch loop writes the reports of a search's batches (`check`).

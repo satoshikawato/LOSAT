@@ -310,11 +310,12 @@ impl ScopeIndex {
 
     /// Moves the open keys into the sorted part where they are at least an eighth of it (always
     /// where it is empty), so that a scope that takes a batch after another rewrites its sorted
-    /// part a bounded number of times per doubling. Only a store that takes more Bioseqs after a
-    /// lookup settles: a scope of the run (`query_batch::QueryScopeSpan::Run`, and
-    /// `query_batch::BatchCount`'s), whose last batch may leave open fewer keys than an eighth of
-    /// the sorted ones, and [`QueryIndex::of_shown`]; a scope of one batch keeps only its keys once
-    /// its batch is added ([`QueryIndex::finish`]).
+    /// part a bounded number of times per doubling. A store settles where it is kept after its
+    /// adds ([`QueryIndex::of_shown`]) or takes more Bioseqs after a lookup: a scope of the run
+    /// (`query_batch::QueryScopeSpan::Run`, and `query_batch::BatchCount`'s), whose last batch
+    /// may leave open fewer keys than an eighth of the sorted ones. A scope of one batch does not
+    /// settle: once its batch is added it keeps only its keys ([`QueryIndex::finish`];
+    /// `BatchCount`'s, none).
     pub(crate) fn settle(&mut self) {
         if self.open.is_empty() || self.open.len() * 8 < self.sorted.len() {
             return;
@@ -475,7 +476,7 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498 (the
 // description lines look the display id up again)
 /// The keys by which NCBI's scope looks a reported sequence up among the queries of its scope
-/// ([`QueryIndex::found`], [`QueryIndex::display_found`]), made once per reported sequence
+/// ([`QueryFinds::found`], [`QueryFinds::display_found`]), made once per reported sequence
 /// (`report::db_subject::ParsedSubject::reported_keys`): its Seq-align id's own keys and the keys
 /// of the ids that it matches weakly, its display id's alike (the description lines' second
 /// lookup), and of a local string Seq-align id the number `N` of `lcl|Query_N` and its spelling.
@@ -515,7 +516,7 @@ impl ReportedKeys {
 }
 
 /// What NCBI's scope finds for a reported sequence's id among the queries of its scope
-/// ([`QueryIndex::found`]).
+/// ([`QueryFinds::found`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
     /// The query `item` (its number in the [`QueryIndex`]), by an id that the scope takes for the

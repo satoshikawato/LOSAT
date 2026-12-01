@@ -139,9 +139,9 @@ fn the_scope_of_a_batch_holds_its_input_records() {
 
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
-// `sp||KCPIR7` (a release); a batch's scope finds them (its `index`, not `QueryScope::keys`) as the
-// scope of shown records does, as a query found weakly: once its batch is added it keeps only the
-// keys of its ids, with no number of the query (fix 4 of line XT item X7-2a-1).
+// `sp||KCPIR7` (a release); a batch's scope finds them (its keys, `ScopeKeySet`) as the scope of
+// shown records does, as a query found weakly: once its batch is added it keeps only the keys of
+// its ids, with no number of the query (fix 4 of line XT item X7-2a-1).
 #[test]
 fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
     use super::{index_of_shown_records, QueryScopeSpan, QueryScopes};
@@ -174,12 +174,14 @@ fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
     }
 }
 
-// Decision XT-X7-2a1-9: `QueryScope::keys` holds what its readers ask (`scope_keys` and the own
-// kinds of `name_keys` and `version_keys`), not the only-name key of `kind_keys` by which a `pir` or
-// `prf` accession alone finds a query weakly (`index`'s, above). Each reader answers as it did with
-// that key: `meets` and `duplicate_id` take `pir|KCPIR7|` and `pir||KCPIR7` for new ids either way
-// round, a repeat by `scope_keys`, a name with and without an accession (`name_keys`), BLASTN's
-// accession with and without a version and another form of it in any program (`version_keys`).
+// Decisions XT-X7-2a1-9, -16 and -17: the scope's one key store (`QueryScope::index`) holds what
+// its readers ask (`scope_keys` and the own kinds of `name_keys` and `version_keys`) and the
+// only-name key of `kind_keys` by which a `pir` or `prf` accession alone finds a query weakly
+// (above), which no reader asks: the keys of the key set that `QueryScope` had before line XT
+// item X7-2a-1. Each reader answers as with that set: `meets` and `duplicate_id` take
+// `pir|KCPIR7|` and `pir||KCPIR7` for new ids either way round, a repeat by `scope_keys`, a name
+// with and without an accession (`name_keys`), BLASTN's accession with and without a version and
+// another form of it in any program (`version_keys`).
 #[test]
 fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     use super::{Meets, QueryScope};
@@ -261,6 +263,14 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     }
 }
 
+/// Whether nothing of a scope of one batch stays in the scope being added once its batch is
+/// added: its keys alone stay (`QueryScopes::finished`), its records' letters go before the
+/// batch's search (review 4 of line XT item X7-2a-1, N3).
+fn nothing_adding(scopes: &super::QueryScopes) -> bool {
+    let adding = &scopes.adding;
+    adding.letters.capacity() == 0 && adding.records == 0 && adding.index.key_count() == 0
+}
+
 // blast_format.cpp:2295-2313 (series Q of line RG, Q1c): a batch's scope holds its own queries;
 // a call that searches from a later query numbers them from there.
 #[test]
@@ -269,7 +279,9 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     let records = parsed_records(b">a x\nAC\n>b x\nAC\n>a y\nAC\n>c x\nAC\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&records[..2], &[false; 2], 0).unwrap();
+    assert!(nothing_adding(&scopes));
     scopes.add_batch(&records[2..], &[false; 2], 2).unwrap();
+    assert!(nothing_adding(&scopes));
     assert!(scopes.of_query(0).found(&local_keys("b")).is_some());
     assert!(scopes.of_query(1).found(&local_keys("b")).is_some());
     assert!(scopes.of_query(2).found(&local_keys("b")).is_none());
@@ -322,6 +334,23 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     let mut batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_whole_run_of(&records);
     batch.add_batch(&records[..2], &[false; 2], 0).unwrap();
     assert!(batch.of_query(0).found(&local_keys("c")).is_none());
+    assert!(nothing_adding(&batch));
+    // The run's scope reserves the letters of each batch's records, not of the records before
+    // again: grown by doubling, its block has room for fewer than twice its records (review 4,
+    // N3).
+    let mut text = Vec::new();
+    for record in 0..80 {
+        text.extend_from_slice(format!(">r{record} x\nAC\n").as_bytes());
+    }
+    let many = parsed_records(&text);
+    let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    for start in (0..80).step_by(10) {
+        run.add_batch(&many[start..start + 10], &[false; 10], start)
+            .unwrap();
+    }
+    let letters = &run.adding.letters;
+    assert_eq!((letters.len(), run.adding.records), (80, 80));
+    assert!(letters.capacity() < 160, "{}", letters.capacity());
 }
 
 // The refusal of two queries of one scope stops the run at the batch of the second, after the
@@ -528,6 +557,8 @@ fn batch_count_scope_of_a_million_queries() {
         );
         assert_eq!(scope.index.key_count(), 1_090_000, "{name}");
     }
+    // One block of the batch's records' letters (review 4 of line XT item X7-2a-1, N3).
+    assert_eq!(scopes.adding.letters.capacity(), 1_000_000);
 }
 
 // Review 3 of line XT item X7-2a-1, N3: of the ids `>q0` to `>q999999`, `q10000` to `q99999` are

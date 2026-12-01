@@ -4157,7 +4157,7 @@ fn database_record(
 
 /// With `-parse_deflines`, LOSAT's refusal of a reported database sequence whose Seq-align id is
 /// the id of a query of a scope: `found`, what that scope finds for it
-/// (`seqid::relation::QueryIndex::found` of `query_batch::QueryScopes::of_query` of a query that
+/// (`seqid::relation::QueryFinds::found` of `query_batch::QueryScopes::of_query` of a query that
 /// reports it, which the caller asks once; a query whose ids the reports show: `-parse_deflines`,
 /// and the PSSM query of `-in_pssm` whose Seq-id is not one local id): NCBI's scope finds the query
 /// instead, so its
@@ -4221,7 +4221,7 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// LOSAT's refusal of a database sequence that a description table shows (outfmt 0 to 4, the
 /// first `-num_descriptions` subjects) whose display id (`ParsedSubject::display_id`, the id of its
 /// description line) is, or is matched weakly by NCBI's scope to, the id of a query of the scope
-/// `queries` (`seqid::relation::QueryIndex::display_found`): the description line looks its title up again by that
+/// `queries` (`seqid::relation::QueryFinds::display_found`): the description line looks its title up again by that
 /// id, a second lookup after the one by the Seq-align id (`refuse_id_of_a_query`, every format),
 /// and NCBI's scope finds the query, so NCBI BLAST+ shows the query's title there (`gi|779|lcl|abc`
 /// and a query `lcl|abc`; review 3 of line RG item T3a). `queries` holds the ids of queries read
@@ -4267,7 +4267,7 @@ pub(crate) fn refuse_display_id_of_a_query(
 /// sequences by rank (BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b; BLASTP's `ListedTitles` asks
 /// the same refusals): for each query `0..num_queries` that reports a sequence (`reported`, by
 /// rank) with parsed Seq-ids (`parsed`, by rank; `oid_of` a rank's OID) whose display id the
-/// scope of the query's batch finds a query for (`scope_of`; `QueryIndex::display_found`), with queries read
+/// scope of the query's batch finds a query for (`scope_of`; `QueryFinds::display_found`), with queries read
 /// without `-parse_deflines` (`generated`, their `lcl|Query_N`) or with it,
 /// `refuse_display_id_of_a_query` of each sequence whose description line its report shows
 /// (`described`, by rank: the description line looks the title up again by that id and NCBI shows
@@ -11231,7 +11231,7 @@ impl LoadOrder {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2032-2068 and 1449-1468
 // A data source without a loader (the queries' entries) finds a Bioseq of the id itself or, where
 // it holds none, of an id that the id matches weakly (`x_GetSeqMatch`), as the reports' reads
-// find a query (`refuse_id_of_a_query`'s keys, `QueryIndex::found`).
+// find a query (`refuse_id_of_a_query`'s keys, `QueryFinds::found`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
 /// Why NCBI's prefetch may never make the lookup of the Seq-align id of the stopping subject
 /// `parsed` of the batch of `queries` that fails with its exception (reviews 1 to 3 of

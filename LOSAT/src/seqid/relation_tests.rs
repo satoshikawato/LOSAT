@@ -344,3 +344,67 @@ fn settled_keys_keep_every_answer() {
     assert_eq!(found(&both), expected);
     assert_eq!(entries(&both), before);
 }
+
+// Review 4 of line XT item X7-2a-1, N3: a finished scope (`QueryIndex::finish`) keeps every key of
+// both parts of its store (settled and open), sorted, once each, and finds a query where the index
+// found one or several, by the id itself or weakly as there ([`Found::Unnumbered`]).
+#[test]
+fn a_finished_scope_finds_every_query_of_its_index() {
+    // The queries' ids, which find them by the id itself; the even ones' accessions without a
+    // version find them weakly.
+    let own: Vec<String> = (0..300)
+        .map(|n| match n % 2 {
+            0 => format!("gb|AAQ{n:05}.1|"),
+            _ => format!("lcl|q{n}"),
+        })
+        .collect();
+    let ids: Vec<ParsedSeqId> = own.iter().map(|text| id(text)).collect();
+    let weak: Vec<String> = (0..300)
+        .step_by(2)
+        .map(|n| format!("gb|AAQ{n:05}|"))
+        .collect();
+    let unheld = ["gb|AAQ99999.1|", "gb|AAQ99999|", "lcl|q300", "lcl|q0"];
+    let mut index = QueryIndex::default();
+    for (item, id) in ids.iter().enumerate().take(150) {
+        index.add(item, id);
+    }
+    index.settle();
+    for (item, id) in ids.iter().enumerate().skip(150) {
+        index.add(item, id);
+    }
+    assert!(!index.shown.sorted.is_empty() && !index.shown.open.is_empty());
+    let count = index.key_count();
+    let expected = |text: &str| {
+        let found = index.found(&reported(text, None));
+        found.map(|found| Found::Unnumbered { weak: found.weak() })
+    };
+    let probes: Vec<&str> = own
+        .iter()
+        .chain(&weak)
+        .map(String::as_str)
+        .chain(unheld)
+        .collect();
+    let answers: Vec<_> = probes.iter().map(|text| expected(text)).collect();
+    let set = index.finish();
+    assert_eq!(set.keys.len(), count);
+    assert!(set.keys.windows(2).all(|pair| pair[0] < pair[1]));
+    let finds = QueryFinds::Keys(&set);
+    for (text, answer) in probes.iter().zip(&answers) {
+        assert_eq!(finds.found(&reported(text, None)), *answer, "{text}");
+    }
+    let weakly = Some(Found::Unnumbered { weak: true });
+    for text in &own {
+        let found = finds.found(&reported(text, None));
+        assert_eq!(found, Some(Found::Unnumbered { weak: false }), "{text}");
+        assert_eq!(
+            finds.display_found(&reported("gi|5", Some(text.as_str()))),
+            found
+        );
+    }
+    for text in &weak {
+        assert_eq!(finds.found(&reported(text, None)), weakly, "{text}");
+    }
+    for text in unheld {
+        assert_eq!(finds.found(&reported(text, None)), None, "{text}");
+    }
+}

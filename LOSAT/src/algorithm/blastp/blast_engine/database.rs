@@ -2211,7 +2211,7 @@ impl ListedTitles<'_> {
     /// it: `described(query)`
     /// gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryIndex::display_found`). The scope is asked for only
+    /// whose display id the scope has (`QueryFinds::display_found`). The scope is asked for only
     /// where such a subject may be found in it (with `generated`, one with a local display id, as
     /// `common::database::refuse_display_ids_of_queries`).
     pub(super) fn refuse_display_ids<'s>(

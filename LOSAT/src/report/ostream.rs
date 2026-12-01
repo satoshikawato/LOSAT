@@ -2758,8 +2758,8 @@ pub fn write_side_file(
 /// (`back_limit` that buffer's `m_BackLimit`). The caller made NCBI's writes of the report so far
 /// before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
 /// fails stops NCBI before the save, and the open's truncation follows the report's writes. The
-/// document is written whole. A file whose
-/// write fails ends as a side file's (`side_file_failure`). A file that did not open is a failed
+/// document is written whole. A file whose write fails ends as a side file's
+/// (`side_file_failure`). A file that did not open is a failed
 /// `ofstream`, which takes no byte: the object stream's first write of its buffer fails, posted
 /// at the buffer's position then, and the run ends with exit status 0 (NCBI BLAST+ 2.17.0:
 /// `-save_each_pssm -out_pssm /dev/stdout`, `error at byte 4094`, WQA P-D48). Without the command

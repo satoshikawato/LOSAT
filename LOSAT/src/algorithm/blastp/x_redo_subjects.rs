@@ -53,7 +53,7 @@ use anyhow::Result;
 
 use super::encoding::EncodedProtein;
 use crate::algorithm::common::db_mask_search::{mask_protein_letters, SubjectMasks};
-use crate::seqdb::{SeqDb, SequenceBlock};
+use crate::seqdb::{SeqDb, SequenceBlock, XPooledBlock};
 
 /// The stored residues of pyrrolysine (O) and of the gap character (`blast_engine.rs` `STORED_O`,
 /// `STORED_GAP`).
@@ -92,8 +92,9 @@ pub(crate) struct XDbSubjects<'a> {
 /// A subject as the redo reads it: its residues, without the sentinels.
 pub(crate) enum XRedoSubject<'a> {
     Encoded(&'a [u8]),
-    /// The sequence read from the database.
-    Read(SequenceBlock),
+    /// The sequence read from the database (`XDbSubjects::read`; returns a pooled buffer to
+    /// `utils::x_mapped::X_BYTES` on drop).
+    Read(XPooledBlock),
 }
 
 impl XRedoSubject<'_> {
@@ -164,9 +165,13 @@ impl XDbSubjects<'_> {
     // `ListedSubjects::read`: the redo fetches each match's sequence from the database.
     /// Reads the subject of rank `rank`.
     #[inline(never)]
-    fn read(&self, rank: u32) -> Result<SequenceBlock> {
+    fn read(&self, rank: u32) -> Result<XPooledBlock> {
         let ordinal = self.ordinals[rank as usize];
-        let mut block = self.db.read_sequence(ordinal).map_err(|error| {
+        // No NCBI counterpart (only where the bytes are kept; NCBI reads the subject in its
+        // mapping of the volume): a long sequence reuses an idle resident buffer of `X_BYTES`
+        // (`SeqDb::x_read_sequence_pooled`) and returns it when the `XPooledBlock` drops (including
+        // on a `mask_hard` error); a smaller sequence is read into a new buffer.
+        let mut block = self.db.x_read_sequence_pooled(ordinal).map_err(|error| {
             crate::algorithm::common::database::database_error(error, self.program)
         })?;
         if x_has_recounted_residue(block.protein(0)) {

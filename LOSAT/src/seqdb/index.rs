@@ -29,7 +29,8 @@ pub struct IndexFile {
     pub lmdb_file: Option<Vec<u8>>,
     /// Creation date, as stored (may end in NUL padding).
     pub date: Vec<u8>,
-    /// Number of sequences (ordinal ids) in the volume.
+    /// The number of sequences (ordinal ids), the stored `Uint4` (NCBI reads it as an `int`:
+    /// [`IndexFile::ncbi_num_oids`]).
     pub num_oids: u32,
     /// Total number of residues or bases in the volume.
     pub volume_length: u64,
@@ -470,14 +471,13 @@ impl IndexFile {
         if file_seqtype != seqtype {
             return Err(format("Error: requested sequence type does not match DB."));
         }
-        // NCBI holds the count in a signed 32-bit `int`.
-        if num_oids > i32::MAX as u32 {
-            return Err(format(
-                "index file holds more sequences than a signed 32-bit count",
-            ));
-        }
-
-        let region_bytes = 4 * (u64::from(num_oids) + 1);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:206-212
+        // NCBI computes the bytes of an array in `Uint4`, four for each sequence and four more (a
+        // defined wrap for a count of 2^30 - 1 or more: 4 bytes for 2^31, none for 2^32 - 1), and
+        // the arrays start where those bytes put them. A count of 2^31 or more is negative as
+        // NCBI's `int` (`IndexFile::ncbi_num_oids`): its volume holds no OID, and no entry is
+        // read (NCBI BLAST+ 2.17.0 with 2^31 and 2^32 - 1: line RG item T8m).
+        let region_bytes = u64::from(num_oids.wrapping_add(1).wrapping_mul(4));
         let hdr_at = cursor.pos;
         let seq_at = hdr_at + region_bytes;
         let amb_at = match seqtype {
@@ -533,9 +533,9 @@ impl IndexFile {
     pub fn parse(bytes: &[u8], seqtype: SeqType, path: &Path) -> Result<Self, SeqDbError> {
         let mapped = MappedSlice(bytes);
         let fixed = Self::parse_fixed(&mapped, seqtype, path)?;
-        let region = fixed.num_oids as usize + 1;
+        let region = u64::from(fixed.num_oids) + 1;
         let array = |at: u64| -> Result<Vec<u32>, SeqDbError> {
-            let held = (mapped.len().saturating_sub(at) / 4).min(region as u64) as usize;
+            let held = (mapped.len().saturating_sub(at) / 4).min(region) as usize;
             let mut raw = vec![0u8; 4 * held];
             mapped.read_at(&mut raw, at)?;
             let mut words = vec![0u32; held];
@@ -588,10 +588,10 @@ impl IndexFile {
     fn entries_at(&self, region: Region, first: usize, count: usize) -> Result<u64, SeqDbError> {
         let entries = match (region, self.seqtype) {
             (Region::Ambiguity, SeqType::Protein) => 0,
-            _ => self.num_oids as usize + 1,
+            _ => u64::from(self.num_oids) + 1,
         };
         assert!(
-            first <= entries && count <= entries - first,
+            first as u64 <= entries && count as u64 <= entries - first as u64,
             "index entries {first}..{} outside the {entries} of the array",
             first + count
         );
@@ -762,7 +762,9 @@ impl IndexFile {
     /// (`parse`, `LOSAT_X_DBIDXREAD=0`) and none of them passes the mapping of the file.
     pub(super) fn held_sequence_offsets(&self) -> Option<&[u32]> {
         match &self.offsets {
-            Offsets::Held(held) if held.seq.len() == self.num_oids as usize + 1 => Some(&held.seq),
+            Offsets::Held(held) if held.seq.len() as u64 == u64::from(self.num_oids) + 1 => {
+                Some(&held.seq)
+            }
             Offsets::Held(_) | Offsets::Read(_) => None,
         }
     }
@@ -770,5 +772,12 @@ impl IndexFile {
     /// Whether the arrays are held in memory (`parse`) rather than read from the file.
     pub fn holds_offsets(&self) -> bool {
         matches!(self.offsets, Offsets::Held(_))
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:544-548
+    /// `CSeqDBIdxFile::GetNumOIDs`: the stored count as NCBI's `int`, negative for a count of
+    /// 2^31 or more.
+    pub fn ncbi_num_oids(&self) -> i32 {
+        self.num_oids as i32
     }
 }

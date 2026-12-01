@@ -69,6 +69,8 @@ mod function_size_limit;
 mod gi_mask_read;
 #[path = "../import_search_strategy.rs"]
 mod import_search_strategy;
+#[path = "../index_count_2p31.rs"]
+mod index_count_2p31;
 #[path = "../library_api.rs"]
 mod library_api;
 #[path = "../library_examples.rs"]

@@ -802,6 +802,83 @@ fn an_index_string_of_2_31_bytes_or_more_is_ncbis_volume_error_for_every_reader(
     }
 }
 
+/// The offset of the count of sequences in the index file `bytes`, whose title's length is at
+/// `title_at`: after the `strings` strings (the title, the LMDB file's name of version 5, the
+/// date).
+fn count_offset(bytes: &[u8], title_at: usize, strings: usize) -> usize {
+    let mut at = title_at;
+    for _ in 0..strings {
+        at += 4 + u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    at
+}
+
+/// An index file whose count of sequences is 2^31 or more (line RG item T8m): NCBI reads the
+/// stored `Uint4` as an `int` (`GetNumOIDs`), which is negative, and computes the bytes of each
+/// offset array in `Uint4` (4 bytes for 2^31, none for 2^32 - 1); the volume holds no OID and
+/// every program completes with the negative count (NCBI BLAST+ 2.17.0: `blastdbcmd -info`
+/// prints "-2,147,483,648 sequences" and "-1 sequences"). Every reader of LOSAT's opens the file
+/// (readers as `index_readers` names them), the volume and the database hold no OID, and the
+/// database's count is NCBI's. Both types (version 4).
+#[test]
+fn an_index_count_2_31_or_more_is_ncbis_negative_count_for_every_reader() {
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    for (stem, seqtype, ext) in [
+        ("prot_v4", SeqType::Protein, "pin"),
+        ("nucl_v4", SeqType::Nucleotide, "nin"),
+    ] {
+        let bytes = std::fs::read(fixture_dir().join(format!("{stem}.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, 8, 2);
+        for (value, count) in [(1u32 << 31, i32::MIN), (u32::MAX, -1)] {
+            let (dir, index) = index_with_u32(stem, ext, count_at, value);
+            for (reader, result) in index_readers(&dir, stem, seqtype, &index) {
+                if let Err(error) = result {
+                    panic!("{stem} {value} {reader}: {error:?}");
+                }
+            }
+            for mode in [XDbIdxRead::Off, XDbIdxRead::On] {
+                let volume = Volume::open_as(&dir.join(stem), seqtype, mode).unwrap();
+                assert_eq!(
+                    (volume.index().num_oids, volume.num_oids()),
+                    (value, 0),
+                    "{stem} {value} {mode:?}"
+                );
+            }
+            let search = SearchPath::new(&dir, None, None);
+            let db = SeqDb::open_in(stem.as_bytes(), seqtype, &search).unwrap();
+            assert_eq!(
+                (db.num_oids(), db.ncbi_num_seqs()),
+                (0, count),
+                "{stem} {value}"
+            );
+        }
+    }
+}
+
+/// A volume of a count of 2^31 or more beside a volume that holds sequences (line RG item T8m):
+/// NCBI ends the negative volume's range before its start and starts the next volume there, so
+/// it reads fewer OIDs than the volumes hold or OIDs of two volumes at once. LOSAT refuses the
+/// database.
+#[test]
+fn an_index_count_2_31_beside_a_volume_with_sequences_is_refused() {
+    let bytes = std::fs::read(fixture_dir().join("prot_mv.00.pin")).unwrap();
+    let count_at = count_offset(&bytes, 8, 2);
+    for value in [1u32 << 31, u32::MAX] {
+        let (dir, _) = index_with_u32("prot_mv", "00.pin", count_at, value);
+        let search = SearchPath::new(&dir, None, None);
+        let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
+            .map(|_| ())
+            .expect_err("mixed");
+        assert!(
+            matches!(&error, SeqDbError::Unsupported { message, .. }
+                if message == "a volume of 2^31 sequences or more beside a volume that holds \
+                               sequences"),
+            "{value}: {error:?}"
+        );
+    }
+}
+
 /// A copy of the volume `stem` (`HEADER_FIXTURES`) in a new directory whose index file has its
 /// title padded with NULs so that `inside` bytes of its offset arrays lie inside its first 4 KiB
 /// page, cut at 4096 (the other entries past the page), and its count of sequences set to

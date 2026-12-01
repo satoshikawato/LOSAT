@@ -13,6 +13,7 @@ mod loader_bioseq;
 mod pairwise;
 pub(crate) mod refusals;
 mod search_program;
+mod structured;
 mod tabular;
 
 use std::ffi::{OsStr, OsString};

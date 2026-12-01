@@ -1105,7 +1105,7 @@ def tool() -> list[dict]:
     # -out / -logfile / shared files, help/version, errors and LOSAT Web refusals.
     bf_tests = REPO / "LOSAT/tests/blast_formatter"
     bf_files: dict[str, str] = {}
-    for name in ("bn.asn", "db.asn", "batch.asn", "empty.asn", "cut2.asn", "garbage.asn", "warn.asn", "nodb.asn"):
+    for name in ("bn.asn", "db.asn", "batch.asn", "empty.asn", "cut2.asn", "garbage.asn", "warn.asn", "nodb.asn", "bx.asn"):
         bf_files[f"in/{name}"] = str(bf_tests / "in" / name)
     for db_file in sorted((bf_tests / "in/db").iterdir()):
         if db_file.is_file():
@@ -1137,7 +1137,8 @@ def tool() -> list[dict]:
     add_bf("error.rid_empty", "-rid ''", failure=True)
     add_bf("error.rid_refused", "-rid ABCDEFGH01R", failure=True)
     add_bf("error.rid_archive", "-rid ABCDEFGH01R -archive in/bn.asn", failure=True)
-    add_bf("error.of5_refused", "-archive in/bn.asn -outfmt 5", failure=True)
+    # The structured formats of a translated search (a BLASTX archive) stay refused until PR 5c of line RG-F3.
+    add_bf("error.of5_translated_refused", "-archive in/bx.asn -outfmt 5", failure=True)
     add_bf("error.missing_archive", "-archive in/no_such.asn -outfmt 8", failure=True)
     add_bf("error.empty_archive", "-archive in/empty.asn -outfmt 8", failure=True)
     add_bf("error.cut_archive", "-archive in/cut2.asn -outfmt 8", failure=True)
@@ -1159,7 +1160,7 @@ def tool() -> list[dict]:
             ("rid_refused", "-rid ABCDEFGH01R", True),
             ("rid_archive", "-rid X -archive in/bn.asn", True),
             ("unknown_opt", "-archive in/bn.asn -nosuchopt", True),
-            ("late_of5", "-archive in/bn.asn -outfmt 5", "late_failure"),
+            ("late_of5_translated", "-archive in/bx.asn -outfmt 5", "late_failure"),
             ("refusal.logfile_existing", "-archive in/bn.asn -outfmt 8 -logfile in/bn.asn", "refusal"),
             ("refusal.logfile_missing_archive", "-archive missing.asn -outfmt 8 -logfile missing.asn", "refusal"),
             # The run opens -out once it has read the archive's first search: an -out that LOSAT Web does not write

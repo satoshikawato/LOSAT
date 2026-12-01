@@ -258,8 +258,11 @@ impl Delivered<'_> {
             earlier.keep(repeat.first_input, true, || record(repeat.first_input));
         }
         if !earlier.keeps_named_only() {
-            for input in input_before..input_before + scope_records(queries).len() {
-                earlier.keep(input, false, || record(input));
+            // Every input record of the batch, in one pass over its records (`earlier_in_batch`).
+            for (at, &(_, _, place)) in scope_records(queries).iter().enumerate() {
+                earlier.keep(input_before + at, false, || {
+                    place.map(|place| HeldRecord::of(&queries[place], around))
+                });
             }
         }
     }

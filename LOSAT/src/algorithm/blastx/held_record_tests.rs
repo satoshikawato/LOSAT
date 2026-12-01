@@ -1,4 +1,4 @@
-use super::{whole_letters, HeldRecord, LETTERS};
+use super::{common_code, whole_letters, HeldRecord, BLOCK, LETTERS, LOWER, NONE, ROWS};
 use crate::algorithm::blastx::input::FastaRecord;
 use crate::blastinput::fasta_reader::RecordSource;
 
@@ -71,10 +71,12 @@ fn assert_reads_alike(record: &FastaRecord, around: usize) {
 
 #[test]
 fn every_iupac_code_and_the_case_runs_come_back_identical() {
-    let letters = b"ACGTNRYKMSWBDHVU";
-    assert_eq!(LETTERS, letters);
-    for length in 0..=40 {
-        let sequence: Vec<u8> = (0..length).map(|at| letters[at % 16]).collect();
+    let mut letters = *LETTERS;
+    letters.sort_unstable();
+    assert_eq!(&letters, b"ABCDGHKMNRSTUVWY");
+    let lengths = (0..=40).chain([63, 64, 65, 127, 128, 129, 200]);
+    for length in lengths {
+        let sequence: Vec<u8> = (0..length).map(|at| LETTERS[at % 16]).collect();
         assert_reads_alike(&record(&sequence, &[], Some(b">Query_1 a title")), 0);
         // Lower-case runs: a mask over each third letter, a run of two, one at each end.
         let masks: Vec<(i32, i32)> = (0..length as i32)
@@ -95,11 +97,75 @@ fn every_iupac_code_and_the_case_runs_come_back_identical() {
 
 #[test]
 fn a_letter_that_is_no_iupac_code_keeps_the_record_as_bytes() {
-    for sequence in [&b"ACGTX"[..], b"AC-GT", b"AC*", b"X", b"ACGTACGTACGTACGTN~"] {
+    let common: Vec<u8> = b"ACGTN".iter().copied().cycle().take(3 * BLOCK).collect();
+    // A byte that is no code in the first block, in a later one, in the last letters.
+    let late: Vec<Vec<u8>> = [10, BLOCK + 3, 2 * BLOCK + 1, 3 * BLOCK - 1]
+        .into_iter()
+        .map(|at| {
+            let mut letters = common.clone();
+            letters[at] = b'X';
+            letters
+        })
+        .collect();
+    let short = [&b"ACGTX"[..], b"AC-GT", b"AC*", b"X", b"ACGTACGTACGTACGTN~"];
+    for sequence in short.into_iter().chain(late.iter().map(Vec::as_slice)) {
         let mut record = record(sequence, &[], Some(b">q"));
         assert_reads_alike(&record, 0);
+        assert_eq!(HeldRecord::of(&record, false).flags & super::PACKED, 0);
         record.lowercase_masks = vec![(0, 0)];
         assert_reads_alike(&record, 0);
+    }
+}
+
+#[test]
+fn blocks_of_common_letters_and_of_others_pack_alike() {
+    // `A`, `C`, `G`, `T`, `N` by comparisons and every letter by `ROWS` give one code.
+    for byte in 0..=u8::MAX {
+        let code = common_code(byte);
+        let common = b"ACGTN".contains(&byte.to_ascii_uppercase());
+        assert_eq!(code != 0, common, "byte {byte}");
+        if common {
+            assert_eq!(code, ROWS[usize::from(byte)] & 15, "byte {byte}");
+        }
+        let row = ROWS[usize::from(byte)];
+        assert_eq!(row & LOWER != 0, byte.is_ascii_lowercase(), "byte {byte}");
+        let letter = LETTERS.iter().position(|&l| l == byte.to_ascii_uppercase());
+        assert_eq!(row & NONE == 0, letter.is_some(), "byte {byte}");
+        if let Some(code) = letter {
+            assert_eq!(usize::from(row & 15), code, "byte {byte}");
+        }
+    }
+    // Blocks of common letters only, with a rare code (`R`, `U`) in one, lower case in a common
+    // block and in a rare one; each record a whole number of blocks and not.
+    let common: Vec<u8> = b"ACGTN".iter().copied().cycle().take(4 * BLOCK + 7).collect();
+    for (at, letter, masks) in [
+        (0, b'A', vec![]),
+        (BLOCK + 5, b'R', vec![]),
+        (2 * BLOCK, b'U', vec![(3, 9)]),
+        (4 * BLOCK + 2, b'U', vec![(BLOCK + 1, BLOCK + 1), (4 * BLOCK, 4 * BLOCK + 6)]),
+    ] {
+        for length in [BLOCK, 3 * BLOCK, 4 * BLOCK + 3, 4 * BLOCK + 7] {
+            let mut letters = common[..length].to_vec();
+            if at < length {
+                letters[at] = letter;
+            }
+            let masks: Vec<(i32, i32)> = masks
+                .iter()
+                .filter(|&&(_, right)| right < length)
+                .map(|&(left, right)| (left as i32, right as i32))
+                .collect();
+            let record = record(&letters, &masks, Some(b">q"));
+            assert_reads_alike(&record, 0);
+            let held = HeldRecord::of(&record, false);
+            assert_ne!(held.flags & super::PACKED, 0);
+            // Two codes a byte, the first in the high bits, an odd last one with a low half 0.
+            let codes: Vec<u8> = letters.iter().map(|&l| ROWS[usize::from(l)] & 15).collect();
+            let want: Vec<u8> = codes
+                .chunks(2)
+                .map(|two| two[0] << 4 | two.get(1).copied().unwrap_or(0))
+                .collect();
+            assert_eq!(held.data(), want.as_slice(), "length {length}, {at}");
+        }
     }
 }
 

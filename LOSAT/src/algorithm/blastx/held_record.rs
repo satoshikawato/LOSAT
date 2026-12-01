@@ -16,29 +16,46 @@
 
 use super::input::FastaRecord;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::writedb::fasta_source::pack::pair_byte;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
 /// The record's source is held (`HeldRecord::source`).
 const HAS_SOURCE: u8 = 1;
-/// The letters are 4 bits each (`CODES`), else bytes.
+/// The letters are 4 bits each (`ROWS`), else bytes.
 const PACKED: u8 = 2;
 
-/// The IUPAC nucleotide letters (`ABCDGHKMNRSTUVWY`: 16), by their 4-bit code.
-const LETTERS: &[u8; 16] = b"ACGTNRYKMSWBDHVU";
+/// The IUPAC nucleotide letters (`ABCDGHKMNRSTUVWY`: 16) by their 4-bit code: NCBI4na's
+/// (`pack::ncbi4na_code`: `A` 1, `C` 2, `G` 4, `T` 8, `N` 15, ...), with `U`, which NCBI4na reads
+/// as `T`, at 0 (NCBI4na's gap), so that every letter reads back as it was.
+const LETTERS: &[u8; 16] = b"UACMGRSVTWYHKDBN";
 
-/// The 4-bit code of each byte (a letter of either case), 16 for a byte that is none.
-const CODES: [u8; 256] = {
-    let mut codes = [16u8; 256];
+/// A row of `ROWS`: the byte is none of `LETTERS` in either case.
+const NONE: u8 = 16;
+/// A row of `ROWS`: the byte is a lower-case letter (bit 5 of a letter).
+const LOWER: u8 = 32;
+
+/// Each byte's 4-bit code (`LETTERS`, either case), else `NONE`; and `LOWER` for a lower-case
+/// letter.
+const ROWS: [u8; 256] = {
+    let mut rows = [NONE; 256];
     let mut code = 0;
     while code < LETTERS.len() {
-        codes[LETTERS[code] as usize] = code as u8;
-        codes[LETTERS[code].to_ascii_lowercase() as usize] = code as u8;
+        rows[LETTERS[code] as usize] = code as u8;
+        rows[LETTERS[code].to_ascii_lowercase() as usize] = code as u8;
         code += 1;
     }
-    codes
+    let mut byte = b'a';
+    while byte <= b'z' {
+        rows[byte as usize] |= LOWER;
+        byte += 1;
+    }
+    rows
 };
+
+/// The letters that `pack` reads at a time (`pack_block`).
+const BLOCK: usize = 64;
 
 /// The earlier record of a repeat, held (`HeldRecord::of`): one block of its title, defline and
 /// letters, and what is not bytes.
@@ -93,8 +110,8 @@ impl HeldRecord {
             Vec::with_capacity(first.title.len() + defline.len() + whole.len().div_ceil(2));
         block.extend_from_slice(&first.title);
         block.extend_from_slice(defline);
-        let packed = pack(&whole, &mut block);
-        let runs = if whole.iter().any(u8::is_ascii_lowercase) {
+        let (packed, lower) = pack(&whole, &mut block);
+        let runs = if lower {
             crate::algorithm::common::masks::lowercase_runs(&whole)
         } else {
             Vec::new()
@@ -249,22 +266,81 @@ fn whole_letters(record: &FastaRecord) -> Cow<'_, [u8]> {
     Cow::Owned(letters)
 }
 
-/// Appends `letters` to `block` as 4 bits each, the first letter in the high bits, where each is
-/// an IUPAC nucleotide letter of either case (`CODES`); else as bytes, in upper case. Returns
-/// whether they are 4 bits each.
-fn pack(letters: &[u8], block: &mut Vec<u8>) -> bool {
+/// Appends `letters` to `block` as 4 bits each (`ROWS`), two to a byte, the first in the high
+/// bits, where each is one of `LETTERS` in either case; else as bytes, in upper case. Returns
+/// whether they are 4 bits each, and whether a letter is in lower case.
+fn pack(letters: &[u8], block: &mut Vec<u8>) -> (bool, bool) {
     let from = block.len();
-    for pair in letters.chunks(2) {
-        let high = CODES[usize::from(pair[0])];
-        let low = pair.get(1).map_or(0, |&letter| CODES[usize::from(letter)]);
-        if (high | low) & 16 != 0 {
-            block.truncate(from);
-            block.extend(letters.iter().map(u8::to_ascii_uppercase));
-            return false;
-        }
-        block.push((high << 4) | low);
+    block.resize(from + letters.len().div_ceil(2), 0);
+    let (blocks, rest) = letters.as_chunks::<BLOCK>();
+    let (whole, last) = block[from..].split_at_mut(blocks.len() * (BLOCK / 2));
+    let mut any = 0;
+    for (chunk, bytes) in blocks.iter().zip(whole.as_chunks_mut::<{ BLOCK / 2 }>().0) {
+        any |= pack_block(chunk, bytes);
     }
-    true
+    if !rest.is_empty() {
+        // The last letters, after them `A`s, which set no flag; the code of the `A` after an odd
+        // last letter is cleared.
+        let mut tail = [b'A'; BLOCK];
+        tail[..rest.len()].copy_from_slice(rest);
+        let mut bytes = [0; BLOCK / 2];
+        any |= pack_block(&tail, &mut bytes);
+        if rest.len() % 2 == 1 {
+            bytes[rest.len() / 2] &= 0xf0;
+        }
+        last.copy_from_slice(&bytes[..last.len()]);
+    }
+    if any & NONE != 0 {
+        block.truncate(from);
+        block.extend(letters.iter().map(u8::to_ascii_uppercase));
+        return (false, any & LOWER != 0);
+    }
+    (true, any & LOWER != 0)
+}
+
+/// Packs the letters `letters` into `bytes` (`pack`) and returns the OR of their flags (`NONE`,
+/// `LOWER`). A block of `A`, `C`, `G`, `T` and `N` only (most) by comparisons, two codes to a byte
+/// (`pack::pair_byte`), without a table and without a branch a letter, as makeblastdb's
+/// `pack::ncbi4na_block` (LOSAT's speed: rustc computes many letters at once); else by `ROWS`.
+#[inline(always)]
+fn pack_block(letters: &[u8; BLOCK], bytes: &mut [u8; BLOCK / 2]) -> u8 {
+    let mut codes = [0u8; BLOCK];
+    for (code, &letter) in codes.iter_mut().zip(letters) {
+        *code = common_code(letter);
+    }
+    // A fold of bytes, not of `bool`s: rustc 1.92 vectorizes only the former
+    // (`pack::ncbi4na_block`).
+    if codes
+        .iter()
+        .fold(0u8, |any, &code| any | u8::from(code == 0))
+        == 0
+    {
+        for (byte, &two) in bytes.iter_mut().zip(codes.as_chunks::<2>().0) {
+            *byte = pair_byte(two);
+        }
+        // Every byte of the block is a letter, whose bit 5 is its lower case.
+        return letters.iter().fold(0, |any, &letter| any | letter) & LOWER;
+    }
+    let mut any = 0;
+    for (byte, two) in bytes.iter_mut().zip(letters.as_chunks::<2>().0) {
+        let (high, low) = (ROWS[usize::from(two[0])], ROWS[usize::from(two[1])]);
+        any |= high | low;
+        *byte = (high << 4) | (low & 15);
+    }
+    any & (NONE | LOWER)
+}
+
+/// The code (`ROWS`) of `A`, `C`, `G`, `T` and `N` in either case; 0 for every other byte. By
+/// comparisons, without a table, so that a loop over letters computes the codes of many at once
+/// (as `pack::common_letter_code`, which also reads `U` as `T`).
+#[inline(always)]
+fn common_code(letter: u8) -> u8 {
+    let upper = letter & 0xdf;
+    u8::from(upper == b'A')
+        | u8::from(upper == b'C') << 1
+        | u8::from(upper == b'G') << 2
+        | u8::from(upper == b'T') << 3
+        | u8::from(upper == b'N') * 15
 }
 
 /// `value` as the 32 bits that hold every record LOSAT reads (`MAX_RECORD_LETTERS`), and the

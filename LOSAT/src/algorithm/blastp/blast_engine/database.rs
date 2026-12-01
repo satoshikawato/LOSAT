@@ -209,6 +209,15 @@ impl BlastpDatabase {
         self.taxdb.reset_scope();
     }
 
+    /// The loads after the call's batches `before` (`shared::TaxdbRun::loads_after`): what the
+    /// loader's `m_Ids` holds at the scope's reset before a later batch (`seqid::family`, item 6g).
+    pub(super) fn loads_after<'p>(
+        &self,
+        before: impl IntoIterator<Item = (usize, &'p crate::report::db_subject::ParsedSubject)>,
+    ) -> crate::report::db_subject::LoadsBefore {
+        self.taxdb.loads_after(before)
+    }
+
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors, which name `program`.
     #[cfg(test)]

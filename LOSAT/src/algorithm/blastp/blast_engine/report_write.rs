@@ -137,6 +137,64 @@ pub(super) struct ReportView<'a> {
     /// The call ends with an exception before any query's report: the pairwise report writes its
     /// prolog alone (`empty_alignments::write_exception_prolog`).
     pub(super) prolog_only: bool,
+    /// The record of the GenBank, EMBL and DDBJ families that the call's handles hold, which the
+    /// tabular rows' `qseqid`, `sseqid` and `sallseqid` read where a family met two of the types
+    /// ([`family_plan`]; `None`: every id prints as its own).
+    pub(super) family: Option<&'a crate::seqid::family::FamilyPlan>,
+}
+
+/// The record of the GenBank, EMBL and DDBJ families that the handles of the call's query batches
+/// `batches` hold for their tabular rows (`seqid::family`, item 6g), in a record of the call's
+/// own (blastp's call writes every batch of its run): the queries' ids, and the subjects of the
+/// hits of `hit_lists` (`listed_parsed` by the hits' `s_idx`): against `database`, each batch's
+/// hits and whether its prefetch runs (`format`, `seq_aligns` of a batch, as the prefetch counts
+/// them; [`crate::algorithm::common::database::prefetch_off`]), what the loader's `m_Ids` holds
+/// after the batches before from the run's record (`BlastpDatabase::loads_after`); under
+/// `-subject` the subject records. `None` where no id prints another type than its own.
+pub(super) fn family_plan(
+    query_records: &[FastaRecord],
+    batches: &[Range<usize>],
+    hit_lists: &[Option<BlastpHitList>],
+    (listed_parsed, database): (&[Option<Arc<ParsedSubject>>], Option<&database::BlastpDatabase>),
+    (format, seq_aligns): (
+        crate::algorithm::common::database::PrefetchFormat,
+        &dyn Fn(Range<usize>) -> usize,
+    ),
+) -> Option<crate::seqid::family::FamilyPlan> {
+    let mut state = crate::seqid::family::FamilyState::default();
+    let query_ids = |q_idx: usize| {
+        query_records
+            .get(q_idx)
+            .and_then(FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let Some(database) = database else {
+        let records: Vec<&ParsedSubject> = listed_parsed.iter().flatten().map(|subject| &**subject).collect();
+        return state.plan_records(&query_ids, &records, batches);
+    };
+    let fills: Vec<crate::seqid::family::BatchFill<'_>> = batches
+        .iter()
+        .map(|span| {
+            let seq_aligns = seq_aligns(span.clone());
+            crate::seqid::family::BatchFill {
+                queries: span.clone(),
+                hits: hit_lists[span.clone()]
+                    .iter()
+                    .flatten()
+                    .flat_map(|list| {
+                        &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
+                    })
+                    .filter_map(|hsp_list| {
+                        let first = hsp_list.hsps.first()?;
+                        listed_parsed.get(first.s_idx as usize)?.as_deref()
+                    })
+                    .collect(),
+                prefetch: seq_aligns != 0
+                    && !crate::algorithm::common::database::prefetch_off(format, seq_aligns),
+            }
+        })
+        .collect();
+    state.plan_loads(&query_ids, &fills, |before| database.loads_after(before))
 }
 
 /// Outfmt 8, 9 and 12: the Seq-annot of each query with alignments
@@ -1419,8 +1477,7 @@ pub(super) fn write_custom_tabular(
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
-            // Item 6g (WIP): the run's record is not planned for blastp yet.
-            family: None,
+            family: view.family,
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,
@@ -1428,7 +1485,7 @@ pub(super) fn write_custom_tabular(
             accessions: subject_accessions,
             parsed: listed_parsed,
             length: &subject_length,
-            family: None,
+            family: view.family,
         },
     };
     let program_version = format!(

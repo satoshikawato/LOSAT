@@ -12233,6 +12233,31 @@ fn report_call(
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
+    // Item 6g: the record of the GenBank, EMBL and DDBJ families that the call's tabular rows
+    // with a field list read (`report_write::family_plan`).
+    let family = format_plans
+        .iter()
+        .any(|outfmt| matches!(outfmt, BlastpReport::CustomTabular(_)))
+        .then(|| {
+            let gapped = !args.ungapped;
+            let seq_aligns = |span: std::ops::Range<usize>| -> usize {
+                match psiblast_hits_found.as_ref() {
+                    Some(found) => found[span].iter().sum(),
+                    None => blastp_seq_aligns(&hit_lists[span], gapped),
+                }
+            };
+            report_write::family_plan(
+                query_records,
+                &batch_spans(),
+                &hit_lists,
+                (listed_parsed, database),
+                (
+                    report_prep::prefetch_format(args.archive_after_prefetch(), format_plans),
+                    &seq_aligns,
+                ),
+            )
+        })
+        .flatten();
     // What the reports of the loop over the formats read of the call (`report_write`).
     let report_view = report_write::ReportView {
         args: &args,
@@ -12286,6 +12311,7 @@ fn report_call(
         x_rows_pool,
         blastp_parallel_pool,
         prolog_only: subject_start_exception.is_some(),
+        family: family.as_ref(),
     };
     for (format_index, (format, &outfmt)) in outputs
         .formats

@@ -903,7 +903,9 @@ pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Ve
             .read_sequence(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
-        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+        crate::seqdb::SeqType::Nucleotide => db
+            .nucleotide_iupac(ordinal, crate::seqdb::RebuildDna::Na8)
+            .ok(),
     }
 }
 
@@ -1130,10 +1132,14 @@ pub(crate) fn check(
             };
         }
     };
-    let scope = scopes.of_query(query);
     let keys = subject.reported_keys();
+    let found = scopes.of_query(query).found(keys);
+    // Two answers, each by the id itself: the scope's (`found`: every record of the scope, one
+    // that a range skips too) for whether NCBI's scope finds a query for the sequence, and in
+    // `note` the span's searched queries that the caller has, for the Bioseq that it gives. They
+    // may differ, and a weak find of either stays refused (review 2 of line XT item X7-2a-1, N3).
     if run.shows
-        && scope.found(keys).is_some_and(|found| !found.weak())
+        && found.is_some_and(|found| !found.weak())
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
             .note(
@@ -1149,7 +1155,7 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, found, program)
 }
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
@@ -1182,8 +1188,9 @@ pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or th
 /// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
 /// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
 /// the round, so the caller writes the round's report first and gives the refusal where the
-/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`), or none where the round
-/// makes no PSSM (review 2 of line RG item X7-1, S4).
+/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`; the PSSM that one round of
+/// `-save_pssm_after_last_round` saves, after its query's report, `psiblast::pssm::PssmStop`,
+/// line RG item X7-1r), or none where the round makes no PSSM (review 2 of line RG item X7-1, S4).
 #[derive(Debug)]
 pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
 

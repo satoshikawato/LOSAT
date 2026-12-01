@@ -975,10 +975,10 @@ fn write_run(
                     match (database, reported.as_ref()) {
                         (Some(run), Some(reported)) => (
                             None,
-                            super::seqalign::SeqalignSubjects::Database {
+                            super::seqalign::SeqalignSubjects::database(
                                 reported,
-                                title: &run.pairwise.definition,
-                            },
+                                &run.pairwise.definition,
+                            ),
                             reported.records(),
                         ),
                         _ => (
@@ -1206,9 +1206,11 @@ fn search_database(
         .ok_or_else(app::missing_subject_error)?;
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
-    let list = args
-        .db_filter
-        .resolve(&settings, args.app_name(), &mut *outputs.diagnostics)?;
+    let list = args.db_filter.resolve(
+        &settings,
+        args.app_name(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
+    )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`native::run`).
     outputs.open_out()?;
     check_filtering(args)?;

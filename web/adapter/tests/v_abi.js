@@ -34,13 +34,10 @@
 // with `-out results`: the side files `results_<n>.json|xml`, and the master file as
 // `results.json|xml`.
 //
-// A search with `"fails_alone"` lists the formats of 0, 6 and 7 whose CLI run of the argv fails
-// while the argv's own format runs (a record that is both a query and a subject under
-// -parse_deflines and has masks: LOSAT refuses outfmt 0 alone; line WQA's sweep, D7, 2026-11-19),
-// and their CLI runs must fail. As for every format whose CLI run fails in a run that completes, the
-// run writes no stream for them, stream 3 adds their error after the warnings (`nativeOutputs`; the
-// adapter writes a refusal of a format that failed alone, abi_v2.md §7), and the run's signals of
-// stream 9 name them, each with the place of its error, which holds it (abi_v2.md §5). Its `"outfmt"` may be 6 or 7 (the argv's own
+// A format whose CLI run fails in a run that completes (a format that fails alone, abi_v2.md §7)
+// gets no stream, stream 3 adds its error after the warnings (`nativeOutputs`; the adapter writes a
+// refusal of a format that failed alone), and the run's signals of stream 9 name it, with the place
+// of its error, which holds it (abi_v2.md §5). A search's `"outfmt"` may be 6 or 7 (the argv's own
 // format then is that stream, and no stream 4 is written). Every run that succeeds says once where its messages go
 // (stream 10): stream 3 without -logfile (line WQA's sweep, D7, 2026-11-20).
 //
@@ -513,8 +510,7 @@ function searchOrder(formats) {
 // up to 4). A structured -outfmt's run does not write the queries' warnings, which the other
 // formats' runs add (line WQA's sweep, D3 review r3 M2, 2026-11-19: this harness kept only the
 // formatting handler's lines of the other formats there, and so took their loss), as they add the
-// error of a format that fails alone (LOSAT's refusal of outfmt 0 of a record that is both a query
-// and a subject and has masks, line WQA's sweep, D7, 2026-11-19).
+// error of a format that fails alone (§7).
 function nativeOutputs(native, search, scratch) {
   const outputs = new Map();
   const stderrs = new Map(), failed = new Map();
@@ -523,8 +519,6 @@ function nativeOutputs(native, search, scratch) {
   // the output of its own (`null`).
   const outfmt = search.outfmt === undefined ? "0" : search.outfmt.trim();
   const ownFormat = /^[067]$/.test(outfmt) ? Number(outfmt) : null;
-  // The formats that the search says fail alone (`"fails_alone"`), whose CLI run must fail.
-  const alone = new Set(search.fails_alone || []);
   let status = null;
   for (const format of FORMATS[search.program]) {
     const out = path.join(scratch, `native.${format}.out`);
@@ -536,8 +530,6 @@ function nativeOutputs(native, search, scratch) {
         throw new Error(`native ${argv.join(" ")} ${fails ? "failed" : "succeeded"} (exit ${result.status}): ${result.error ?? result.stderr}`);
       }
       status = result.status;
-    } else if (alone.has(format) && !fails) {
-      throw new Error(`native ${argv.join(" ")} succeeded, where "fails_alone" says that it fails`);
     }
     const file = fs.existsSync(out) ? fs.readFileSync(out) : Buffer.alloc(0);
     outputs.set(format, fails && !failure ? Buffer.alloc(0) : file);
@@ -2127,6 +2119,22 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: subjIds,
       extra: ["-num_iterations", "2", "-logfile", "E.1", "-out_pssm", "E", "-save_each_pssm", "-save_pssm_after_last_round"],
     },
+    // Line WQA D37: a strategy file of the name of a PSSM file, and of the log's and a PSSM file's, is the run's one file
+    // as the CLI's (the strategy file empties the log's file; the PSSM file of version 0 removes it and makes another).
+    {
+      id: "psiblast.subject.it2.strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-export_search_strategy", "S", "-out_pssm", "S", "-save_pssm_after_last_round"],
+    },
+    {
+      id: "psiblast.subject.it2.logfile_strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-logfile", "X", "-export_search_strategy", "X", "-out_pssm", "X", "-save_pssm_after_last_round"],
+    },
     {
       id: "psiblast.subject.in_pssm.it2",
       program: "psiblast",
@@ -2170,7 +2178,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
         const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile"].includes(arr[i - 1])) return path.join(cliDir, w);
+          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
           return w;
         });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {
@@ -2490,7 +2498,6 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        if (search.fails_alone) row.fails_alone = search.fails_alone;
         row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, shownIds, search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);

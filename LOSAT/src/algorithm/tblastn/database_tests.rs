@@ -278,3 +278,92 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
 }
+
+// Review 1 of line RG item X7-1r, item 2: the batch of the held refusal of a sequence found by a
+// generated id is prefetched on the model of the run cut after it (`held_batch`: the queries up to
+// its end and the batches that end there; the sequence of ordinal id 0, which only the batch after
+// reports, is not read, and the lists name the sequence of ordinal id 1 by its rank 0; a model
+// that fails to read a sequence gives none), and only LOSAT's refusal of that prefetch is dropped
+// (`loads_failure`): the batch writes no text then, and the held refusal follows the reports of
+// the batches before. A refusal of another batch's prefetch is the run's, before any byte, and a
+// load where NCBI crashes stops the loads of either batch (review 2 of line RG item X7-1r: an
+// ordinal id other than its rank, and the model's `None`).
+#[test]
+fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
+    use super::super::x_subject_store::SubjectLetters;
+    use crate::seqdb::SeqDbError;
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-held-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let stream = database.x_stream(1, None).unwrap();
+    // Three batches of one query each; the second holds the refusal. The first two report the
+    // sequence of ordinal id 1, the third that of ordinal id 0.
+    let hitlists = vec![
+        hitlist(&[(1, 50)]),
+        hitlist(&[(1, 40)]),
+        hitlist(&[(0, 30)]),
+    ];
+    let mut titles = DatabaseTitles::new();
+    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let batches = [0..1, 1..2, 2..3];
+    let letters = (SubjectLetters::Stream(&stream), reading());
+    let cut = (&hitlists[..], &batches[..], Some(1..2), false);
+    let held = held_batch(&database, &titles, cut, letters).expect("the cut run is read");
+    assert_eq!(held.span, 1..2);
+    assert_eq!(held.hitlists.len(), 2);
+    assert_eq!(held.reported.lengths, [stream.read_length(1).unwrap()]);
+    // Named by rank: the sequence of ordinal id 1 is rank 0.
+    assert!(held
+        .hitlists
+        .iter()
+        .flat_map(KappaResultHitList::lists)
+        .all(|list| list.oid == 0));
+    let (span, reported, hits, nullb, reports) = held.prefetched();
+    assert_eq!(
+        (span, hits.len(), nullb, reports),
+        (&(1..2), 2, false, false)
+    );
+    assert!(std::ptr::eq(reported, &held.reported));
+    // No held batch, no model.
+    let none = (&hitlists[..], &batches[..], None, false);
+    assert!(held_batch(&database, &titles, none, letters).is_none());
+    // A batch past the run's hit lists has no model.
+    let past = (&hitlists[..], &batches[..], Some(3..4), false);
+    assert!(held_batch(&database, &titles, past, letters).is_none());
+    // Nor a batch whose model fails to read a sequence (`reported_subjects`; here no title of
+    // it is read).
+    let untitled = (&hitlists[..], &batches[..], Some(1..2), false);
+    assert!(held_batch(&database, &DatabaseTitles::new(), untitled, letters).is_none());
+    let refusal = || {
+        shared::taxdb_error_for_tests(SeqDbError::Unsupported {
+            path: "taxdb.btd".into(),
+            message: "the taxonomy record of taxid 9606 reaches past the mapped end".into(),
+        })
+    };
+    let crash = || {
+        shared::taxdb_error_for_tests(SeqDbError::TaxdbNullMap {
+            path: "/d/taxdb.btd".into(),
+            message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+                .into(),
+        })
+    };
+    assert!(loads_failure(Some(&held), 1..2, refusal())
+        .unwrap()
+        .is_none());
+    for (run_held, span) in [(Some(&held), 0..1), (None, 1..2)] {
+        let error = loads_failure(run_held, span, refusal()).unwrap_err();
+        assert_eq!(format!("{error:#}"), format!("{:#}", refusal()));
+    }
+    for span in [0..1, 1..2] {
+        let (stopped, error) = loads_failure(Some(&held), span.clone(), crash())
+            .unwrap()
+            .expect("the batch's loads stop");
+        assert_eq!(stopped, span);
+        assert_eq!(format!("{error:#}"), format!("{:#}", crash()));
+    }
+    std::fs::remove_dir_all(&cwd).unwrap();
+}

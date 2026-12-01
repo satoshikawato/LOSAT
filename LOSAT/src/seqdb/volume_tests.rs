@@ -1,5 +1,5 @@
 use super::{overlay_ambiguity_runs, AmbiguityRun, NucleotideAmbiguity, SequenceBlock};
-use crate::seqdb::SeqType;
+use crate::seqdb::{RebuildDna, SeqType};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:896-945
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:403-442
@@ -270,6 +270,37 @@ fn ncbi_protein_length_wraps_signed_32_bit_boundaries() {
     assert_eq!(ncbi_protein_length(u32::MAX), -1);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+#[test]
+fn ncbi_nucleotide_length_keeps_the_narrowed_whole_bytes_and_widens_the_product() {
+    use super::{ncbi_nucleotide_length, ncbi_whole_bytes};
+    // NCBI's defined narrowing of the offsets' difference less one to `int`, kept.
+    assert_eq!(ncbi_whole_bytes(10, 11), 0);
+    assert_eq!(ncbi_whole_bytes(10, 10), -1);
+    assert_eq!(ncbi_whole_bytes(10, 2), -9);
+    assert_eq!(ncbi_whole_bytes(0, (1 << 29) + 6), (1 << 29) + 5);
+    assert_eq!(ncbi_whole_bytes(0, (1u32 << 31) + 6), -2_147_483_643);
+    assert_eq!(ncbi_whole_bytes(4, u32::MAX), -6);
+    // Four bases a whole byte plus the last byte's two low bits, in 64 bits: past NCBI's wrap
+    // at `2^29` whole bytes (approved exception 40), negative exactly where the bytes are.
+    assert_eq!(ncbi_nucleotide_length(0, 0xFF), 3);
+    assert_eq!(ncbi_nucleotide_length(-1, 3), -1);
+    assert_eq!(ncbi_nucleotide_length((1 << 29) - 1, 3), (1 << 31) - 1);
+    assert_eq!(ncbi_nucleotide_length(1 << 29, 0), 1 << 31);
+    assert_eq!(ncbi_nucleotide_length((1 << 29) + 5, 2), (1i64 << 31) + 22);
+    assert_eq!(ncbi_nucleotide_length((1 << 30) + 5, 0), (1i64 << 32) + 20);
+    assert_eq!(
+        ncbi_nucleotide_length(i32::MAX, 3),
+        4 * i64::from(i32::MAX) + 3
+    );
+    assert_eq!(ncbi_nucleotide_length(-2_147_483_643, 3), -8_589_934_569);
+    assert_eq!(
+        ncbi_nucleotide_length(i32::MIN, 3),
+        4 * i64::from(i32::MIN) + 3
+    );
+}
+
 fn push_be_u32s(out: &mut Vec<u8>, vals: &[u32]) {
     for &v in vals {
         out.extend_from_slice(&v.to_be_bytes());
@@ -349,7 +380,7 @@ fn write_oidlist_file(path: &std::path::Path, num_oids: u32) {
 }
 
 #[test]
-fn sparse_protein_volumes_match_ncbi_32bit_lengths_and_keep_nucleotide_widened() {
+fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
     use crate::seqdb::{BlockRange, SearchPath, SeqDb};
     use crate::utils::test_dir::TempDir;
 
@@ -391,7 +422,10 @@ fn sparse_protein_volumes_match_ncbi_32bit_lengths_and_keep_nucleotide_widened()
     );
     std::fs::write(root.join("mix0.phr"), b"").unwrap();
 
-    // 4. Nucleotide volume whose `.nin` max_length is 2^31: must stay widened, NOT wrapped to 0.
+    // 4. Nucleotide volume whose `.nin` max_length is 2^31: NCBI's `GetMaxLength` is the `int` of
+    // the stored `Uint4` (a defined conversion, not the overflow of approved exception 40), so the
+    // volume set's maximum from 0 stays 0, as for a protein (NCBI BLAST+ 2.17.0: blastdbcmd
+    // `-info` prints `Longest sequence: 0 bases`, frozen row `hm_info` of `nonasc_xprog`).
     write_v4_index(
         &root.join("nucl.nin"),
         SeqType::Nucleotide,
@@ -434,9 +468,9 @@ fn sparse_protein_volumes_match_ncbi_32bit_lengths_and_keep_nucleotide_widened()
     assert_empty_sentinels(&blk, 1);
     assert_eq!(blk.protein(2), &residues);
 
-    // Check nucleotide max_length >= 2^31 is NOT wrapped
+    // A nucleotide volume's max_length >= 2^31 is NCBI's `int`: the volume set keeps 0.
     let ndb = SeqDb::open_search_in(b"nucl", SeqType::Nucleotide, &path).unwrap();
-    assert_eq!(ndb.max_length(), TWO_POW_31);
+    assert_eq!(ndb.max_length(), 0);
 
     // 5. Sparse >= 2^31-residue protein volumes (Unix sparse holes; Windows CLI coverage lives in
     // `LOSAT/tests/protein_db_32bit_lengths.rs` via `fsutil sparse setflag`).
@@ -779,21 +813,21 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     std::fs::write(root.join("nirr.nhr"), b"").unwrap();
 
     let mut ndb = SeqDb::open_search_in(b"nirr", SeqType::Nucleotide, &path).unwrap();
-    assert_eq!(ndb.nucleotide_length_i32(0).unwrap(), 4);
-    assert_eq!(ndb.nucleotide_length_i32(1).unwrap(), -4);
-    assert_eq!(ndb.nucleotide_length_i32(2).unwrap(), 12);
+    assert_eq!(ndb.nucleotide_length_i64(0).unwrap(), 4);
+    assert_eq!(ndb.nucleotide_length_i64(1).unwrap(), -4);
+    assert_eq!(ndb.nucleotide_length_i64(2).unwrap(), 12);
     assert_eq!(
-        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(0).unwrap())
+        ndb.nucleotide_sequence_or_null_i64_at(ndb.find_volume(0).unwrap())
             .unwrap(),
         Some(4)
     );
     assert_eq!(
-        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(1).unwrap())
+        ndb.nucleotide_sequence_or_null_i64_at(ndb.find_volume(1).unwrap())
             .unwrap(),
         Some(-4)
     );
     assert!(ndb
-        .nucleotide_ambiguity(2)
+        .nucleotide_ambiguity(2, RebuildDna::Na8)
         .unwrap_err()
         .is_ambiguity_data_error());
 
@@ -843,7 +877,7 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     assert_eq!((exact_total, exact_longest), (want_total, 12));
 
     // 2c. Poked nucleotide `start` past `.nsq` EOF with `whole_bytes < 0` and `last_pos` in-file:
-    // NCBI reads only `file[start + whole_bytes]`, so `nucleotide_length_i32` and search block
+    // NCBI reads only `file[start + whole_bytes]`, so `nucleotide_length_i64` and search block
     // reads cleanly stop/skip without checking `file[start]`.
     write_v4_index(
         &root.join("npast.nin"),
@@ -857,7 +891,7 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     std::fs::write(root.join("npast.nhr"), b"").unwrap();
     let mut npast = SeqDb::open_search_in(b"npast", SeqType::Nucleotide, &path).unwrap();
     // OID 0: whole_bytes = (2 - 100_000 - 1) = -99_999; last_pos = 100_000 + (-99_999) = 1.
-    assert_eq!(npast.nucleotide_length_i32(0).unwrap(), -399_996);
+    assert_eq!(npast.nucleotide_length_i64(0).unwrap(), -399_996);
     let npast_range = BlockRange {
         volume: 0,
         first: 0,
@@ -914,7 +948,7 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     std::fs::write(root.join("namb0.nhr"), b"").unwrap();
     let zdb = SeqDb::open_search_in(b"namb0", SeqType::Nucleotide, &path).unwrap();
     assert!(matches!(
-        zdb.nucleotide_length_i32(0),
+        zdb.nucleotide_length_i64(0),
         Err(SeqDbError::NcbiCrashes { .. })
     ));
     assert!(matches!(
@@ -1302,11 +1336,17 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     // length (`GetSeqLengthExact`) copies a byte out of the empty file, NCBI's crash.
     let db = SeqDb::open_search_in(b"nz", SeqType::Nucleotide, &path).unwrap();
     let volume = &db.volumes()[0];
-    assert_eq!(volume.nucleotide_sequence_or_null_i32(0, 0).unwrap(), None);
-    assert_eq!(volume.nucleotide_sequence_len_i32(0, 0).unwrap(), -1);
-    assert_eq!(volume.nucleotide_ambiguity(0, 0).unwrap().length, 0);
+    assert_eq!(volume.nucleotide_sequence_or_null_i64(0, 0).unwrap(), None);
+    assert_eq!(volume.nucleotide_letters_len(0, 0).unwrap(), -1);
+    assert_eq!(
+        volume
+            .nucleotide_ambiguity(0, 0, RebuildDna::Na8)
+            .unwrap()
+            .length,
+        0
+    );
     assert!(matches!(
-        volume.nucleotide_length_i32(0, 0),
+        volume.nucleotide_length_i64(0, 0),
         Err(SeqDbError::NcbiCrashes { .. })
     ));
 }

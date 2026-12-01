@@ -57,7 +57,7 @@ The PSSM files are written as in `psiblast`; the PSSM of round 1 is the PSSM of 
 | `-show_domain_hits` | off | Also print the domain search's hits of each query, before its results |
 | `-seg yes\|no\|"W L H"` | no | Filter low-complexity regions of the query |
 | `-lcase_masking`, `-soft_masking` | off | Use lower-case letters of the query and subjects as masks; apply filters as soft masks |
-| `-num_threads N` | 1 | Number of threads; the output is the same at every value |
+| `-num_threads N` | 1 | Number of threads; the output is the same at every value, except for some database errors (an empty database, an alias range or list that selects no sequence, conflicting membership bits, a volume that cannot be read), where the message can depend on the thread count (see [What LOSAT refuses](../refusals.md#psiblast)) |
 | `-outfmt FORMAT` | 0 | Output format |
 | `-html` | off | Produce HTML output (formats `0` to `4` and `18`) |
 | `-export_search_strategy FILE` | | Write the search strategy as ASN.1 text (`Blast4-request`) |
@@ -73,7 +73,7 @@ With `-show_domain_hits`, each query's results start with the hits of its domain
 
 With `-query_loc START-STOP`, each query is searched over that part, as in `psiblast`: the reports give the part's coordinates and the record's length (the range's length in `-outfmt 5`), the archive and search strategy store the whole record with `RequiredStart` and `RequiredEnd`, and the domain hits are shown in the record's coordinates.
 
-The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (standard output, error messages, exit status, search strategy and PSSM files), at every thread count, apart from the tied-domain-hit order noted below. The program line says `DELTABLAST (LOSAT 0.2.0)`, `ident` in `-outfmt 11` and `-export_search_strategy` reads `LOSAT 0.2.0`, and error messages start with `LOSAT ...`, as in the other programs.
+The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (standard output, error messages, exit status, search strategy and PSSM files), at every thread count, apart from the tied-domain-hit order noted below and some database errors (an empty database, an alias range or list that selects no sequence, conflicting membership bits, a volume that cannot be read), where the message can depend on the thread count (see [What LOSAT refuses](../refusals.md#psiblast)). The program line says `DELTABLAST (LOSAT 0.2.0)`, `ident` in `-outfmt 11` and `-export_search_strategy` reads `LOSAT 0.2.0`, and error messages start with `LOSAT ...`, as in the other programs.
 
 ## Differences from NCBI BLAST+
 
@@ -94,6 +94,7 @@ Also refused:
 - A domain database of several volumes.
 - A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
 - Some runs of several queries, where NCBI crashes.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.
 

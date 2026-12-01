@@ -231,6 +231,7 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
   },
   {
     name: 'storage full: an append fails with StorageFullError, the block can only be discarded, and sealed blocks stay readable',
+    needs: 'quota',
     async run(env) {
       const { store } = env;
       const kept = await sealed(store, 'kept/a', [pattern(4096, 9)]);

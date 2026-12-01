@@ -306,8 +306,39 @@ class WalkTests(unittest.TestCase):
             self.assertEqual(existing, set(contexts))
             # only the files with the word `mod` are parsed; `parsed` reads the others once
             self.assertEqual(sorted(sources), ["bin/tool.rs", "bin/x.rs", "lib.rs"])
-            self.assertIs(ratchet.parsed(src, sources, "a.rs"), sources["a.rs"])
+            first = ratchet.parsed(src, sources, "a.rs")
+            self.assertIs(ratchet.parsed(src, sources, "a.rs"), first)
+            self.assertIs(sources["a.rs"], first)
             self.assertEqual(set(ratchet.walk_modules(src)[1]), {"lib.rs", "a.rs"})
+
+
+    def test_a_file_reached_again_as_code_is_not_parsed_without_mod(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "#[cfg(test)]\nmod a;\nmod b;\n")
+            write(src, "a.rs", '#[path = "c.rs"]\nmod c;\n')
+            write(src, "b.rs", '#[path = "c.rs"]\nmod c;\n')
+            write(src, "c.rs", "fn f() {}\n")
+            sources, contexts, _ = ratchet.walk_modules(src)
+            self.assertIs(contexts["c.rs"].test, False)
+            self.assertNotIn("c.rs", sources)
+
+    def test_every_masked_mod_declaration_has_the_word_in_the_raw_text(self) -> None:
+        # The walk skips a file whose raw text has no MOD_WORD_RE match, which is sound only while
+        # masking never makes `mod` + space + name out of text that has no word `mod`: a blanked
+        # span neither ends in an identifier letter nor starts with one right after `mod`.
+        befores = ["", " ", "\n", "x", "_", "1", "/* c */", "// c\n", '"s"', 'r"s"', 'r#"s"#', "b'x'",
+                   'c"s"', "r#", "\u00a0", "\u2003", "\ufeff", "\u0301", "'a ", "#"]
+        afters = [" x;", "  x {", " r#x;", "/* c */ x;", "\nx;", '"s" x;', 'r"s" x;', "r x;",
+                   "\u00a0x;", "\u0301 x;", " x /* c */ ;", " // c\n x;"]
+        words = ["mod", "modr", "rmod", "mo", "MOD"]
+        for before in befores:
+            for word in words:
+                for after in afters:
+                    text = before + word + after
+                    raw = {m.start() for m in ratchet.MOD_WORD_RE.finditer(text)}
+                    for m in ratchet.MOD_RE.finditer(ratchet.mask(text)):
+                        self.assertIn(m.start(), raw, repr(text))
 
 
 class OutcomeTests(unittest.TestCase):

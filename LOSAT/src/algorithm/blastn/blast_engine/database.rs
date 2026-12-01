@@ -1084,13 +1084,14 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:121-133
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, in the order
     /// they are stored (`[start, end)`), which the reports of a masked search show in lowercase
-    /// where they meet an HSP (`pairwise::Rows`); `masks` is the reports' block buffer.
+    /// where they meet an HSP, by NCBI's Seq-id (`pairwise::Rows`); `masks` is the reports' block
+    /// buffer.
     pub(super) fn display_masks(
         &self,
         ordinal: u32,
         algo_id: i32,
         masks: &mut MaskBlock,
-    ) -> Result<Vec<crate::utils::dust::MaskedInterval>> {
+    ) -> Result<Vec<(u32, u32)>> {
         let Some(block) = self.db.x_block_range(ordinal, ordinal.saturating_add(1)) else {
             anyhow::bail!(
                 "LOSAT internal error: the reported sequence {ordinal} is not in the database"
@@ -1098,11 +1099,7 @@ impl BlastnDatabase {
         };
         Ok(self
             .stored_masks(block, ordinal, algo_id, masks, shared::database_error_of)?
-            .iter()
-            .map(|&(start, end)| {
-                crate::utils::dust::MaskedInterval::new(start as usize, end as usize)
-            })
-            .collect())
+            .to_vec())
     }
 
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, read alone

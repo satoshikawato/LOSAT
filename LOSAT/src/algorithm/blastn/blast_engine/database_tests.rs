@@ -212,13 +212,7 @@ fn a_masked_search_reads_each_sequence_s_masks() {
         .unwrap();
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     let shown = database.display_masks(4, 12, &mut masks).unwrap();
-    assert_eq!(
-        shown,
-        [
-            crate::utils::dust::MaskedInterval::new(100, 300),
-            crate::utils::dust::MaskedInterval::new(200, 400)
-        ]
-    );
+    assert_eq!(shown, [(100, 300), (200, 400)]);
 }
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed

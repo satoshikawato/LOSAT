@@ -11,8 +11,9 @@
 //! - [`SubjectPlan`]: the scan ranges (`-db_soft_mask`) or the hard chunks (`-db_hard_mask`) of a
 //!   sequence with masks, from the complement of its masks (`core::subject_split`);
 //! - [`mask_protein_letters`]: the letters of NCBI's later fetches with `-db_hard_mask`;
-//! - [`shown_subject_masks`], [`read_shown_stored`] and [`shown_db_subject_masks`]: the masks
-//!   that the pairwise report shows in lower case, by NCBI's Seq-id ([`subject_id_keys`]).
+//! - [`shown_subject_masks`], [`read_shown_stored`], [`shown_db_masks`] and
+//!   [`shown_db_subject_masks`]: the masks that the pairwise report shows in lower case, by
+//!   NCBI's Seq-id ([`subject_id_keys`]); BLASTN's rows read them too (`blastn::pairwise::Rows`).
 //!
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
 //! per call.
@@ -358,11 +359,32 @@ pub(crate) fn subject_id_keys(
 // entry of its Seq-align id. Two database sequences share a Seq-id only across databases with
 // parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last.
 /// The subject masks that the pairwise rows `hits` (in the order of the hit lists) show in lower
-/// case, by (query, subject rank), inclusive: each subject's stored masks (`stored`, by rank) that
-/// meet its HSPs with the query ([`shown_subject_masks`]), under the first Seq-id of its
-/// [`subject_id_keys`] (`id_keys`), read back by its Seq-align id.
+/// case, by (query, subject rank), inclusive ([`shown_db_masks`] of the rows' subject ranges).
 pub(crate) fn shown_db_subject_masks<'a>(
     hits: &[PairwiseHit],
+    stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
+    id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
+    shown_db_masks(
+        hits.iter().map(|hit| {
+            (
+                hit.hit.q_idx,
+                hit.hit.s_idx,
+                (hit.hit.s_start - 1, hit.hit.s_end),
+            )
+        }),
+        stored,
+        id_keys,
+    )
+}
+
+/// The subject masks that the pairwise rows of the HSPs `hsps` show in lower case, by (query,
+/// subject rank), inclusive. `hsps` gives each HSP's query, subject rank and subject range
+/// (`[offset, end)`, end one past the last letter) in the order of the hit lists: each subject's
+/// stored masks (`stored`, by rank) that meet its HSPs with the query ([`shown_subject_masks`]),
+/// under the first Seq-id of its [`subject_id_keys`] (`id_keys`), read back by its Seq-align id.
+pub(crate) fn shown_db_masks<'a>(
+    hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
     stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
     mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
@@ -370,8 +392,7 @@ pub(crate) fn shown_db_subject_masks<'a>(
     let mut queries: Vec<(u32, Vec<u32>)> = Vec::new();
     let mut query_at: HashMap<u32, usize> = HashMap::new();
     let mut hsp_ranges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
-    for hit in hits {
-        let (query, rank) = (hit.hit.q_idx, hit.hit.s_idx);
+    for (query, rank, range) in hsps {
         let ranges = hsp_ranges.entry((query, rank)).or_insert_with(|| {
             let at = *query_at.entry(query).or_insert_with(|| {
                 queries.push((query, Vec::new()));
@@ -380,7 +401,7 @@ pub(crate) fn shown_db_subject_masks<'a>(
             queries[at].1.push(rank);
             Vec::new()
         });
-        ranges.push((hit.hit.s_start - 1, hit.hit.s_end));
+        ranges.push(range);
     }
     let mut keys: HashMap<u32, (Vec<u8>, Vec<u8>)> = HashMap::new();
     let mut shown = HashMap::new();

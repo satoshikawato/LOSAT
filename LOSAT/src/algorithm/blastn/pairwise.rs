@@ -98,13 +98,24 @@ pub(crate) struct DisplayMasks<'a> {
     /// Per subject, with `-lcase_masking`: the input lowercase of the subject's record.
     pub subject: Option<&'a [Vec<MaskedInterval>]>,
     /// Per reported database sequence (by rank), with `-db_soft_mask`: its stored masks of the
-    /// search's algorithm in the order they are stored (`BlastnDatabase::display_masks`).
-    pub database: Option<&'a [Vec<MaskedInterval>]>,
+    /// search's algorithm in the order they are stored, `[start, end)` each
+    /// (`BlastnDatabase::display_masks`).
+    pub database: Option<&'a [Vec<(u32, u32)>]>,
+}
+
+/// The subject masks that the rows show (`Rows::list`, `Rows::subject_masks`).
+enum ShownSubjectMasks {
+    /// Per subject of a subject set with `-lcase_masking`: its record's merged lowercase, of
+    /// which a list's rows show those that meet its HSPs (`subject_mask_regions`).
+    Records(Vec<Vec<MaskedInterval>>),
+    /// Of a masked database search: those that the rows of each (query, rank) show, inclusive,
+    /// by NCBI's Seq-ids (`database_shown_masks`).
+    Database(std::collections::HashMap<(u32, u32), Vec<(i32, i32)>>),
 }
 
 impl<'a> Rows<'a> {
-    /// The rows' inputs of a report call of `queries` and `subjects`, its shown masks made
-    /// once for every window of its queries (`pairwise_hits`).
+    /// The rows' inputs of a report call of `queries` and `subjects` whose final hit lists are
+    /// `hit_lists`, its shown masks made once for every window of its queries (`pairwise_hits`).
     // Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
     // shared post-processing makes every BLASTN run compile it in Wasm hosts.
     #[inline(never)]
@@ -113,6 +124,7 @@ impl<'a> Rows<'a> {
         subjects: SubjectLetters<'a>,
         masks: &DisplayMasks<'_>,
         subject_names: crate::report::record::SubjectNames<'a>,
+        hit_lists: &[Option<BlastnHitList>],
         ungapped: bool,
     ) -> Self {
         let query_masks: Vec<Vec<MaskedInterval>> = masks
@@ -128,13 +140,33 @@ impl<'a> Rows<'a> {
                 )
             })
             .collect();
-        // A subject set's lowercase is merged first; a database's masks are kept as stored
-        // (`subject_mask_regions` keeps them as they are).
-        let subject_masks: Option<Vec<Vec<MaskedInterval>>> = match (masks.database, masks.subject)
-        {
-            (Some(database), _) => Some(database.to_vec()),
-            (None, Some(subject)) => Some(subject.iter().map(|masks| merged(masks)).collect()),
-            (None, None) => None,
+        // A subject set's lowercase is merged first; a database's masks are kept as stored and
+        // looked up by NCBI's Seq-ids (`database_shown_masks`).
+        let subject_masks = match (masks.database, subject_names, masks.subject) {
+            (
+                Some(stored),
+                crate::report::record::SubjectNames::Database {
+                    ordinals,
+                    oids,
+                    parsed,
+                    ..
+                },
+                _,
+            ) => Some(ShownSubjectMasks::Database(database_shown_masks(
+                stored,
+                hit_lists,
+                |rank| {
+                    let rank = rank as usize;
+                    crate::algorithm::common::db_mask_search::subject_id_keys(
+                        parsed.get(rank).and_then(Option::as_deref),
+                        oids.oid(ordinals[rank]),
+                    )
+                },
+            ))),
+            (_, _, Some(subject)) => Some(ShownSubjectMasks::Records(
+                subject.iter().map(|masks| merged(masks)).collect(),
+            )),
+            _ => None,
         };
         Rows {
             queries,
@@ -279,11 +311,10 @@ pub(crate) struct Rows<'a> {
     subjects: SubjectLetters<'a>,
     /// Per query, the shown masks (`shown_query_masks`).
     query_masks: Vec<Vec<MaskedInterval>>,
-    /// Per subject, the masks that `subject_mask_regions` shows with its HSPs: of a subject set's
-    /// record with `-lcase_masking`, its merged lowercase (`DisplayMasks::subject`); of a reported
-    /// database sequence with `-db_soft_mask`, its stored masks as stored
-    /// (`DisplayMasks::database`).
-    subject_masks: Option<Vec<Vec<MaskedInterval>>>,
+    /// The subject masks that the rows show: of a subject set's record with `-lcase_masking`, its
+    /// merged lowercase (`DisplayMasks::subject`); of a reported database sequence with
+    /// `-db_soft_mask`, the stored masks (`DisplayMasks::database`) by NCBI's Seq-ids.
+    subject_masks: Option<ShownSubjectMasks>,
     /// The subjects' Seq-align ids, which `x_FillLocList` compares with the queries' (`list`).
     subject_names: crate::report::record::SubjectNames<'a>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
@@ -302,10 +333,16 @@ impl Rows<'_> {
     /// the query-anchored reports place each one on the first row that meets it
     /// (`query_anchored::fill_loc_list`). None without subject masks.
     pub(crate) fn subject_masks(&self, hsps: &[BlastnHsp]) -> Vec<MaskedInterval> {
-        match (self.subject_masks.as_deref(), hsps.first()) {
-            (Some(subject_masks), Some(hsp)) => {
-                subject_mask_regions(&subject_masks[hsp.s_idx as usize], hsps).collect()
+        match (self.subject_masks.as_ref(), hsps.first()) {
+            (Some(ShownSubjectMasks::Records(records)), Some(hsp)) => {
+                subject_mask_regions(&records[hsp.s_idx as usize], hsps).collect()
             }
+            (Some(ShownSubjectMasks::Database(shown)), Some(hsp)) => shown
+                .get(&(hsp.q_idx, hsp.s_idx))
+                .into_iter()
+                .flatten()
+                .map(|&(from, to)| MaskedInterval::new(from as usize, to as usize + 1))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -321,12 +358,21 @@ impl Rows<'_> {
         mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) -> Result<()> {
         let (queries, subjects) = (self.queries, self.subjects);
-        let list_subject_masks = self.subject_masks.as_deref().and_then(|subject_masks| {
-            let s_idx = hsp_list.hsps.first()?.s_idx as usize;
-            Some(subject_mask_seek(subject_mask_regions(
-                &subject_masks[s_idx],
-                &hsp_list.hsps,
-            )))
+        let list_subject_masks = self.subject_masks.as_ref().and_then(|shown| {
+            let hsp = hsp_list.hsps.first()?;
+            Some(match shown {
+                ShownSubjectMasks::Records(records) => subject_mask_seek(subject_mask_regions(
+                    &records[hsp.s_idx as usize],
+                    &hsp_list.hsps,
+                )),
+                ShownSubjectMasks::Database(shown) => MaskSeek::new(
+                    shown
+                        .get(&(hsp.q_idx, hsp.s_idx))
+                        .into_iter()
+                        .flatten()
+                        .map(|&(from, to)| (from as usize, to as usize)),
+                ),
+            })
         });
         // Whether the rows' Seq-ids match (`seqid::relation::row_matches`, the query's record and
         // the subject's Seq-align id): `x_FillLocList` then places a mask that misses its own row
@@ -713,6 +759,37 @@ fn subject_mask_regions<'m>(
                 })
         })
         .cloned()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1586-1601
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
+// A masked database search keeps each sequence's masks that meet its HSPs with a query under its
+// first Seq-id, and each row shows those of its Seq-align id (`db_mask_search::shown_db_masks`):
+// a sequence whose first Seq-id is not its Seq-align id (a GI after another Seq-id) shows none.
+/// The masks that the rows of each (query, rank) of the final hit lists `hit_lists` show in a
+/// masked database search, inclusive: the stored masks `stored` (by rank) that meet the pair's
+/// HSPs, by NCBI's Seq-ids of each rank (`id_keys`, `db_mask_search::subject_id_keys`;
+/// `db_mask_search::shown_db_masks`).
+fn database_shown_masks(
+    stored: &[Vec<(u32, u32)>],
+    hit_lists: &[Option<BlastnHitList>],
+    id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+) -> std::collections::HashMap<(u32, u32), Vec<(i32, i32)>> {
+    use crate::algorithm::common::db_mask_search as db_mask;
+    let hsps = hit_lists
+        .iter()
+        .flatten()
+        .flat_map(|hit_list| &hit_list.hsplist_array)
+        .flat_map(|hsp_list| &hsp_list.hsps)
+        .map(|hsp| {
+            let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+            (hsp.q_idx, hsp.s_idx, range)
+        });
+    db_mask::shown_db_masks(
+        hsps,
+        |rank| stored.get(rank as usize).map(Vec::as_slice),
+        id_keys,
+    )
 }
 
 /// The masked positions as disjoint intervals in order (`shown_query_masks`, a subject set's

@@ -1050,7 +1050,6 @@ impl<R: Read> FastaReader<R> {
                 self.config.protein,
                 &self.seq_data,
                 self.gaps.iter().map(|gap| (gap.position, gap.length)),
-                !self.mask.is_empty(),
             )
         });
         let shared = scope

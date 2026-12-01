@@ -778,7 +778,10 @@ impl HitPosts {
         if self.document.is_empty() {
             self.document = posts;
         } else {
+            // In the report's order (`write`), whatever order the posts came in (a `Hit`'s post
+            // before the writer's posts of the query's head); posts at one place keep theirs.
             self.document.extend(posts);
+            self.document.sort_by_key(|post| post.at);
         }
         self.cuts.extend(cuts);
         self.cut |= cut;

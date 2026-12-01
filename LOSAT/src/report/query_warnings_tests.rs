@@ -274,6 +274,33 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     assert!(write_hit_posts(b"", &alone, 0, &mut Vec::new(), None).is_err());
 }
 
+/// Document posts that came out of the report's order (a `Hit`'s post added before the writer's
+/// post of the query's head, item O-4 of line RG-F3) are written at their places, each once, and
+/// posts at one place keep the order they came in.
+#[test]
+fn document_posts_are_written_in_the_report_s_order() {
+    use crate::report::blast_xml::writer::DocumentPost;
+    let post = |at: usize, text: &[u8]| crate::report::blast_xml::DocumentPosts {
+        posts: vec![DocumentPost {
+            at,
+            text: text.to_vec(),
+            cerr: false,
+        }],
+        ..Default::default()
+    };
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink);
+    let mut posts = HitPosts::new(false);
+    posts.document(post(5, b"H\n"));
+    posts.document(post(5, b"T\n"));
+    posts.document(post(2, b"Q\n"));
+    write_hit_posts(b"abcdefgh", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "abQ\ncdeH\nT\nfgh");
+}
+
 /// A read with what its load looks up (`ReadLoad`), the run's texts `texts`.
 fn loaded(
     texts: &std::sync::Arc<LoadTexts>,

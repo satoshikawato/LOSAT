@@ -1579,8 +1579,9 @@ impl<'r> HspMaker<'_, '_, 'r> {
             ds.first_minus,
         );
         let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
+        let query = (q_idx, &self.scope.queries[q_idx]);
         self.letters
-            .read_rows(&aln, self.scope, q_idx, source, &mut self.made)
+            .read_rows(&aln, self.scope, query, source, &mut self.made)
             .map_err(letter_failure)?;
         let span = subject_range(&ds);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
@@ -1593,7 +1594,7 @@ impl<'r> HspMaker<'_, '_, 'r> {
                 self.scope,
                 self.inputs,
                 source,
-                (q_idx, &self.scope.queries[q_idx]),
+                query,
             )
             .map_err(letter_failure)?;
         let scores = HspScores {

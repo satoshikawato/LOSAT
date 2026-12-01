@@ -3319,8 +3319,7 @@ impl<'p> PrePass<'p, '_, '_> {
         let spec = self.spec;
         let query = self.lookups.entry(self.scope.queries, q_idx);
         // A query location's database sequence has no sequence map of the request.
-        let query_key = query.bioseq().map(|_| BioseqKey::Query(q_idx));
-        let subject_key = BioseqKey::of_subject(&subjects.sources[s_idx]);
+        let [query_key, subject_key] = row_keys((q_idx, query), &subjects.sources[s_idx]);
         let query_block = spec.has_any(&[
             TabularField::QuerySeqId,
             TabularField::QueryGi,
@@ -4177,11 +4176,11 @@ impl<'r> LetterCache<'r> {
         &mut self,
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
-        q_idx: usize,
+        (q_idx, query): (usize, &QueryEntry<'_>),
         source: &SubjectSource,
         made: &mut MadeMaps,
     ) -> std::result::Result<(), LetterEnd> {
-        let keys = row_keys(scope, q_idx, source);
+        let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let mut vectors = RowVectors::new(&self.maps, keys);
         let mut read = Ok(());
@@ -4222,7 +4221,7 @@ impl<'r> LetterCache<'r> {
                 codes,
             });
         };
-        let keys = row_keys(scope, q_idx, source);
+        let keys = row_keys((q_idx, query), source);
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
         if let QuerySequence::Database(ordinal) = query.sequence {
@@ -4283,7 +4282,7 @@ impl<'r> LetterCache<'r> {
                 letters: RowSource::Held(letters, 0),
                 size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
                 minus: !query_plus,
-                protein: !scope.queries[q_idx].nucleotide,
+                protein: !query.nucleotide,
             },
             _ => map_sequence(self.maps.map(0), query_plus),
         };
@@ -4295,17 +4294,16 @@ impl<'r> LetterCache<'r> {
     }
 }
 
-/// The Bioseqs of the request that a row of the query `q_idx` and the subject `source` reads
-/// (`BioseqKey`): a query location's and a database subject's are none.
+/// The Bioseqs of the request that a row of the query `query` (of the index `q_idx` that
+/// `QueryLookups::entry` gives: a row's database query is past the scope's queries) and the
+/// subject `source` reads (`BioseqKey`): a query location's, a row's database query's and a
+/// database subject's are none.
 fn row_keys(
-    scope: &ScopeBioseqs<'_, '_>,
-    q_idx: usize,
+    (q_idx, query): (usize, &QueryEntry<'_>),
     source: &SubjectSource,
 ) -> [Option<BioseqKey>; 2] {
     [
-        scope.queries[q_idx]
-            .bioseq()
-            .map(|_| BioseqKey::Query(q_idx)),
+        query.bioseq().map(|_| BioseqKey::Query(q_idx)),
         BioseqKey::of_subject(source),
     ]
 }

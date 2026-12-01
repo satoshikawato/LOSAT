@@ -8,7 +8,7 @@ import type { CaseResult, Need } from '../../contract/contract';
  */
 export function pageUnavailable(): Partial<Record<Need, string>> {
   return window.setStorageQuota === undefined
-    ? { quota: 'this page cannot set the storage quota of its origin (Chromium through the DevTools Protocol can: contracts.spec.ts)' }
+    ? { quota: 'this spec gives the page no way to set its origin\'s storage quota (contracts.spec.ts sets it in Chromium through the DevTools Protocol and runs this case there)' }
     : {};
 }
 

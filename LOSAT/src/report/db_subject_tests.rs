@@ -4581,6 +4581,40 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
     assert!(shown.described_by(2).is_err());
 }
 
+// Line RG-KB item X7-3 PR-A: where the description table's second lookup, by the display id
+// (`gi|N|lcl|x` shows `lcl|x`), finds another Bioseq (a query of blast_formatter's scope), the
+// line keeps the sequence's id and writes that Bioseq's title (`described_as`); the heading's
+// title, which is the sequence's own, stays, and a display id of the Seq-align id's handle has
+// no other lookup (`display_other_id`).
+#[test]
+fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
+    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
+    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local("kcd8")]]);
+    assert_eq!(subject.display_other_id(), Some(&local("kcd8")));
+    assert_eq!(subject.display_other_id(), subject.display_id());
+    assert!(subject.display_keys().is_some());
+    let same = lines(vec![vec![gb("AAA00001", 1)]]);
+    assert_eq!(same.display_other_id(), None);
+    assert!(same.display_keys().is_none());
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![local("kcd8")],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let query = ParsedSubject::of_record(&ids, b"q disp pos1");
+    let (_, query_title, _) = query.description_line(true);
+    let (start, title, caught) = subject.description_line(true);
+    assert_eq!(title.text, b"t");
+    let described = subject.clone().described_as(query);
+    let (described_start, described_title, described_caught) = described.description_line(true);
+    // The start is the sequence's (its display id), the title the query Bioseq's.
+    assert_eq!(described_start, start);
+    assert_eq!(described_title.text, query_title.text);
+    assert_ne!(described_title.text, title.text);
+    assert_eq!((described_caught, caught), (false, false));
+    assert_eq!(described.first_title(), subject.first_title());
+    assert_eq!(described.alignment_fasta(), subject.alignment_fasta());
+}
+
 // Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
 // joins the row of the subject that loads the same holder by the same line as its own record's;
 // two held subjects of one Bioseq that no subject has as its own, or a holder loaded by another

@@ -53,6 +53,11 @@ pub struct ParsedSubject {
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
     /// target but where a holder's record names another, [`HitLoads::described_line`]).
     described: u32,
+    /// The record of another Bioseq whose title the description line writes, where its second
+    /// lookup, by the display id, finds a Bioseq that LOSAT holds as a record, not a line of this
+    /// sequence (`described_as`: a query of the request, in blast_formatter); `None` for the
+    /// lines' own title (`described`).
+    described_other: Option<std::sync::Arc<ParsedSubject>>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
     /// (`new`, `fetched`).
     unfetchable: bool,
@@ -4106,6 +4111,7 @@ impl ParsedSubject {
             alignment_id,
             target: target as u32,
             described: target as u32,
+            described_other: None,
             unfetchable,
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
@@ -4147,6 +4153,7 @@ impl ParsedSubject {
             alignment_id: alignment_id.clone(),
             target: line as u32,
             described: line as u32,
+            described_other: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4179,9 +4186,23 @@ impl ParsedSubject {
         Ok(self)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// This record whose description line (outfmt 0 to 4) keeps the id of this sequence and
+    /// writes the title of `record`: the Bioseq that the description's second lookup, by the
+    /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
+    /// has the display id: its title, the id and the heading, `Length=` and rows staying the
+    /// subject's).
+    pub fn described_as(mut self, record: ParsedSubject) -> Self {
+        self.described_other = Some(std::sync::Arc::new(record));
+        self
+    }
+
     /// The record whose title the description line writes ([`ParsedSubject::described_by`]): this
     /// one, or its view by the described line.
     fn described_record(&self) -> std::borrow::Cow<'_, ParsedSubject> {
+        if let Some(record) = &self.described_other {
+            return std::borrow::Cow::Borrowed(record);
+        }
         if self.described == self.target {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -4226,6 +4247,7 @@ impl ParsedSubject {
             alignment_id: ids.best.clone(),
             target: 0,
             described: 0,
+            described_other: None,
             unfetchable: false,
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
@@ -4510,12 +4532,20 @@ impl ParsedSubject {
     /// `R/hr/bin/hr1open.py` D.ab: two records with other GIs and one accession). `None` where
     /// that lookup is the Seq-align id's own.
     pub fn display_keys(&self) -> Option<IdKeys> {
+        self.display_other_id().map(IdKeys::of)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// The display id ([`ParsedSubject::display_id`]) where its handle is not the Seq-align id's,
+    /// as [`ParsedSubject::display_keys`] has it, without the keys (`None` where the second lookup
+    /// is the Seq-align id's own).
+    pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
         let display = self.display_id()?;
         let display_handle = handle_key(display)?;
         if Some(display_handle) == self.id_handle() {
             return None;
         }
-        Some(IdKeys::of(display))
+        Some(display)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at

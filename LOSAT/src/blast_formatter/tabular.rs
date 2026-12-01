@@ -400,6 +400,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.query_ids.finds(id)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// The query Bioseqs of the request that NCBI's scope finds for the display id of the database
+    /// sequence `subject`, in order: the description table looks its title up again by that id
+    /// (a second `GetBioseqHandle`), and the scope finds a query before the database's sequence.
+    /// None where the display id's handle is the Seq-align id's (that lookup is the first one's:
+    /// `queries_holding`). The same find as `queries_holding`, which becomes `Scope::find_display`.
+    pub(super) fn display_holding(&self, subject: &ParsedSubject) -> Vec<usize> {
+        subject
+            .display_other_id()
+            .map_or_else(Vec::new, |display| self.queries_holding(display))
+    }
+
     /// The queries whose Bioseq the scope gives for a row's query id `id`: the request's query
     /// Bioseqs that NCBI's scope finds for it, or where the queries are locations those whose
     /// database Bioseq it finds.

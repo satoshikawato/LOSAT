@@ -1637,6 +1637,7 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
+                    let subject = &described_by_query(subject, scope)?;
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -1709,6 +1710,32 @@ fn source_shown(
                 oid: None,
             })
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The database sequence `subject` as the description table shows it: where the second lookup of
+/// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
+/// the queries before the database), the line has the sequence's display id and that query's
+/// title (`ParsedSubject::described_as`; the heading, `Length=` and rows stay the sequence's).
+fn described_by_query(
+    subject: &Arc<ParsedSubject>,
+    scope: &ScopeBioseqs<'_, '_>,
+) -> Result<Arc<ParsedSubject>> {
+    match scope.display_holding(subject).as_slice() {
+        [] => Ok(Arc::clone(subject)),
+        [query] => {
+            let bioseq = scope.queries[*query].bioseq().expect("a query Bioseq");
+            let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+                bioseq.ids().cloned().collect(),
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            );
+            let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
+            Ok(Arc::new(ParsedSubject::clone(subject).described_as(record)))
+        }
+        [_, _, ..] => Err(refused(
+            "a display id that names several query Bioseqs of the request",
+        )),
     }
 }
 

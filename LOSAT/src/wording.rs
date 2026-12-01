@@ -319,10 +319,11 @@ fn kept_piece(out: &[u8], rest: &[u8]) -> Option<usize> {
     }
 }
 
-/// `text` with LOSAT's words for the NCBI texts of [`INTERNAL_NAMES`] and no other rule of the
-/// module: what every writer of a message whose other words are LOSAT's writes (an engine's error
-/// `NativeError::text`, a post of a report stream, of rpsbproc, of a program's diagnostics, the
-/// error of a database writer). A piece that a message quotes from the input stays as it is.
+/// `text` with LOSAT's words for the NCBI texts of the table `INTERNAL_NAMES` and no other
+/// rule of the module: what every writer of a message whose other words are LOSAT's writes (an
+/// engine's error `NativeError::text`, a post of a report stream, of rpsbproc, of a program's
+/// diagnostics, the error of a database writer). A piece that a message quotes from the input
+/// stays as it is.
 pub fn internal_names_text(text: &str) -> Cow<'_, str> {
     match internal_names_bytes(text.as_bytes()) {
         Cow::Borrowed(_) => Cow::Borrowed(text),

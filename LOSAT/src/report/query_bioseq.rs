@@ -1232,6 +1232,9 @@ pub(crate) fn check(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:230-330
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-594
 /// The other side of a database sequence with the id of a query (module docs): the XML2 and JSON
 /// reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database are
 /// made after NCBI's loop has dropped each query from its scope
@@ -1260,11 +1263,14 @@ pub(crate) fn check(
 /// table holds its id (`ScopeDatabase::indexed`, the lookup in those files,
 /// `SeqidLookup::in_indexed_files`), and refused where one does. LOSAT also refuses a query whose
 /// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). Where
-/// the domain database's lookup throws and its files with the table do not hold the id, LOSAT
-/// asks `-db` next, and so refuses a query that `-db` holds whether NCBI's object manager goes on
-/// to `-db`'s loader after that throw or stops there. The
-/// callers ask for every searched FASTA query of a run that writes those reports
-/// (`blast_xml2::queries_dropped`) before its search.
+/// the domain database's lookup throws (a domain database of one volume without the accession
+/// table) and its files with the table do not hold the id, LOSAT asks `-db` next and refuses a
+/// query that `-db` holds: an over-refusal, as NCBI's lookup stops at that throw (the object
+/// manager catches only `CBlobStateException` there, scope_impl.cpp:2160-2173, the BLAST database
+/// loader catches nothing, bdbloader.cpp:230-330) and the formatter's catch writes the query as
+/// one not found (blastxml2_format.cpp:586-594); no row reaches that state. The callers ask for
+/// every searched FASTA query of a run that writes those reports (`blast_xml2::queries_dropped`)
+/// before its search.
 pub(crate) fn refuse_found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
     scope: Option<crate::seqid::relation::QueryFinds<'_>>,

@@ -537,6 +537,32 @@ pub(crate) fn database_error(diag: &mut Diag, error: crate::seqdb::SeqDbError) -
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1015 (the version words, cited at
+// `preparse`)
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2856-2932 (the reader's help words, cited
+// at `args::parse_in`)
+/// What a run of `tool` with `words` (the arguments after the program's name) prints in place of
+/// its run, as `run_app_target` prints it: `"version"` for a version word (`preparse`), which
+/// NCBI's application reads before the configuration and the arguments; `"help"` where the
+/// argument reader stops at a help word (`-h`, `-help`, `-help-full`, `-xmlhelp`), the words
+/// before it read as the reader reads them (`-out -help` names the file `-help`); `None` for words
+/// that run or that the reader refuses. Read without the configuration, which does not move where
+/// the reader stops. LOSAT Web's *start* of a tool's argv (`web_adapter::tool_prints`; line WQA
+/// WSR-B2, 2026-12-01): no tool of LOSAT Web has an `fPreOpen` argument, so the reading opens no
+/// file.
+pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
+    let words = match preparse(words) {
+        Preparsed::Version(_) => return Some("version"),
+        Preparsed::Words { words, .. } => words,
+    };
+    match args::parse_in(tool, &words, &OpenFiles::disk()) {
+        Err(ArgsError::Usage | ArgsError::Help | ArgsError::HelpFull | ArgsError::XmlHelp) => {
+            Some("help")
+        }
+        Ok(_) | Err(ArgsError::Invalid(_)) => None,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:685-697
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1086-1112 (cited at
 // `Diag::report_arg_exception`)

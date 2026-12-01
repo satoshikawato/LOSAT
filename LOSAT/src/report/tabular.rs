@@ -356,6 +356,17 @@ impl SubjectFetch {
             Self::WithIdentities => num_ident > 0,
         }
     }
+
+    /// Whether the row of any of the HSPs with the engine's identities `idents` reads the
+    /// subject, without a walk where the answer is known (`Never`, and `Every` with an HSP).
+    pub fn reads_any(self, idents: impl IntoIterator<Item = usize>) -> bool {
+        let mut idents = idents.into_iter();
+        match self {
+            Self::Never => false,
+            Self::Every => idents.next().is_some(),
+            Self::WithIdentities => idents.any(|num_ident| num_ident > 0),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660

@@ -395,6 +395,11 @@ fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     })
 }
 
+/// The loader's handle of `id` ([`LoadsBefore::holds`]); `None` where no handle holds it again.
+pub(crate) fn loader_handle(id: &ParsedSeqId) -> Option<u128> {
+    handle_key(id)
+}
+
 /// The keys of a sequence with parsed Seq-ids that NCBI loads (`BlobKeys::of_deflines`): all exact
 /// handles of all definition lines flattened into one slice, plus flat per-line scope and weak
 /// keys for a holder loaded by `LoaderIds`, and the line of its own Seq-align id (`target`, the
@@ -2064,13 +2069,13 @@ impl LoadsBefore {
         LoadsBefore::default()
     }
 
-    /// Whether the loader's `m_Ids` holds a handle of one of `ids` ([`LoaderIds::held`]; a handle
-    /// that LOSAT does not know to be gone, `Held::Maybe`, counts): the handles that keep the
-    /// record of a GenBank, EMBL or DDBJ family past the scope's reset (`seqid::family`, item 6g).
-    pub fn holds_any(&self, ids: &[ParsedSeqId]) -> bool {
-        ids.iter()
-            .filter_map(handle_key)
-            .any(|key| self.ids.held(key) != Held::Absent)
+    /// Whether the loader's `m_Ids` surely holds the handle `handle` ([`loader_handle`],
+    /// [`LoaderIds::held`]): the handles that keep the record of a GenBank, EMBL or DDBJ family
+    /// past the scope's reset (`seqid::family`, item 6g). A handle that LOSAT does not know to be
+    /// held or gone (`Held::Maybe`: the order of the loads of one batch decides, which the model
+    /// does not keep) decides nothing: no type is written on it.
+    pub fn holds(&self, handle: HandleKey) -> bool {
+        matches!(self.ids.held(handle), Held::Present(_))
     }
 
     /// The loads that `record` holds now, before reports of the query batch `batch`, after calls

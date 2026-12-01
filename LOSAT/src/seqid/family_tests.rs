@@ -67,8 +67,8 @@ fn keep_holds_the_families_of_held_loads() {
     family.load([&id(b'g', "XY000014", 1)]);
     family.make_handle(&id(b'e', "XY000015", 1));
     assert!(family.retypes());
-    let loaded = id(b'g', "XY000014", 1);
-    family.keep(|ids| ids.contains(&loaded));
+    let loaded = loader_handle(&id(b'g', "XY000014", 1));
+    family.keep(|handle| Some(handle) == loaded);
     family.make_handle(&id(b'e', "AB000012", 1));
     // the family of AB000011 is gone with the query: its next handle makes a new record
     assert_eq!(shown(&family, &id(b'g', "AB000011", 1)), "emb|AB000011.1|");

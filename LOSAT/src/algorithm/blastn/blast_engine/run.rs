@@ -6047,7 +6047,7 @@ fn blastn_family_plan(
     // Each list's subject, and whether one of its rows reads it (`rows`).
     let subject = |hsp_list: &BlastnHspList| {
         let first = hsp_list.hsps.first()?;
-        let reads = hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident));
+        let reads = rows.reads_any(hsp_list.hsps.iter().map(|hsp| hsp.num_ident));
         Some((parsed.get(first.s_idx as usize)?.as_deref()?, reads))
     };
     match source {

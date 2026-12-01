@@ -588,7 +588,8 @@ impl TblastnDatabase {
 pub(super) fn reads_subject(list: &KappaResultList, rows: SubjectFetch) -> bool {
     match rows {
         SubjectFetch::Every => !list.hsps.hsps.is_empty(),
-        SubjectFetch::Never | SubjectFetch::WithIdentities => list
+        SubjectFetch::Never => false,
+        SubjectFetch::WithIdentities => list
             .payloads
             .iter()
             .any(|payload| rows.reads(usize::try_from(payload.num_ident).unwrap_or(0))),

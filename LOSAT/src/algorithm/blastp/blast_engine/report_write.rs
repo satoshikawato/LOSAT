@@ -213,7 +213,7 @@ pub(super) fn listed_hits<'p>(
         .flat_map(|list| &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())])
         .filter_map(|hsp_list| {
             let first = hsp_list.hsps.first()?;
-            let reads = hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident));
+            let reads = rows.reads_any(hsp_list.hsps.iter().map(|hsp| hsp.num_ident));
             Some((listed_parsed.get(first.s_idx as usize)?.as_deref()?, reads))
         })
         .collect()

@@ -83,9 +83,11 @@ pub(super) fn reads_list(
     gapped: bool,
     rows: crate::report::tabular::SubjectFetch,
 ) -> bool {
-    list.hsps
-        .iter()
-        .any(|hsp| has_seqalign(hsp, gapped) && rows.reads(hsp.identity))
+    rows != crate::report::tabular::SubjectFetch::Never
+        && list
+            .hsps
+            .iter()
+            .any(|hsp| has_seqalign(hsp, gapped) && rows.reads(hsp.identity))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:162-176

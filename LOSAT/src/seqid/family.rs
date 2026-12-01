@@ -25,11 +25,11 @@
 
 use std::borrow::Cow;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::mask_handle::{handle_seq_id, mask_info_key};
 use super::model::ParsedSeqId;
-use crate::report::db_subject::{LoadsBefore, ParsedSubject};
+use crate::report::db_subject::{loader_handle, LoadsBefore, ParsedSubject};
 
 /// Which of GenBank, EMBL and DDBJ a set of ids holds: a bit each. A query batch that meets none
 /// while the run's record is empty builds nothing ([`FamilyState::plan`]).
@@ -61,17 +61,20 @@ impl Kinds {
     }
 }
 
-/// The families that handles hold now, each with the Seq-id that made its record, and the Seq-ids
-/// of each family that the run's loads registered in the BLAST database data loader's `m_Ids`,
-/// whose handles may hold the family past a scope's reset ([`FamilyRun::keep`]).
+/// The families that handles hold now, each with the Seq-id that made its record, and the loader
+/// handles of each family that the run's loads registered in the BLAST database data loader's
+/// `m_Ids` (a set of 128-bit keys: a family holds every accession of one prefix, digit count and
+/// version, so a run's loads of it are many), whose handles may hold the family past a scope's
+/// reset ([`FamilyRun::keep`]).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FamilyRun {
     /// By `mask_info_key`: the Seq-id that first made a handle of the family.
     first: FxHashMap<Vec<u8>, ParsedSeqId>,
-    /// By `mask_info_key`: the family's Seq-ids that loads registered (`RegisterIds`), each once.
-    loaded: FxHashMap<Vec<u8>, Vec<ParsedSeqId>>,
-    /// Whether a family has met an id of another of the three types than its first.
-    retyped: bool,
+    /// By `mask_info_key`: the loader handles of the family's Seq-ids that loads registered
+    /// (`RegisterIds`), each once.
+    loaded: FxHashMap<Vec<u8>, FxHashSet<u128>>,
+    /// The families that have met an id of another of the three types than their first.
+    mixed: FxHashSet<Vec<u8>>,
 }
 
 impl FamilyRun {
@@ -87,8 +90,8 @@ impl FamilyRun {
         };
         match self.first.get(&key) {
             Some(first) => {
-                if first.alternative() != id.alternative() {
-                    self.retyped = true;
+                if first.alternative() != id.alternative() && !self.mixed.contains(&key) {
+                    self.mixed.insert(key.clone());
                 }
             }
             None => {
@@ -114,11 +117,8 @@ impl FamilyRun {
     /// of every definition line, `RegisterIds`): a handle of each, which `m_Ids` keeps.
     pub(crate) fn load<'a>(&mut self, ids: impl IntoIterator<Item = &'a ParsedSeqId>) {
         for id in ids {
-            if let Some(key) = self.handle_key(id) {
-                let loaded = self.loaded.entry(key).or_default();
-                if !loaded.contains(id) {
-                    loaded.push(id.clone());
-                }
+            if let (Some(key), Some(handle)) = (self.handle_key(id), loader_handle(id)) {
+                self.loaded.entry(key).or_default().insert(handle);
             }
         }
     }
@@ -127,7 +127,7 @@ impl FamilyRun {
     /// then does a printed id differ from its own ([`FamilyRun::handle_id`]).
     #[inline]
     pub(crate) fn retypes(&self) -> bool {
-        self.retyped
+        !self.mixed.is_empty()
     }
 
     /// Whether no family has a record.
@@ -139,7 +139,7 @@ impl FamilyRun {
     /// GenBank, EMBL or DDBJ, or its family has no record, or the record's type is its own; else
     /// `id` of the type of the record. The family of an id that no handle has met keeps its own.
     pub(crate) fn handle_id<'a>(&self, id: &'a ParsedSeqId) -> Cow<'a, ParsedSeqId> {
-        if !self.retyped || Kinds::of(id) == Kinds::default() {
+        if !self.retypes() || Kinds::of(id) == Kinds::default() {
             return Cow::Borrowed(id);
         }
         let Ok(Some(key)) = mask_info_key(id) else {
@@ -156,7 +156,7 @@ impl FamilyRun {
     /// `handle_id` of each id of `ids` where some id changes (`None` otherwise, the common case:
     /// no allocation).
     pub(crate) fn retyped_list(&self, ids: &[ParsedSeqId]) -> Option<Vec<ParsedSeqId>> {
-        if !self.retyped
+        if !self.retypes()
             || !ids
                 .iter()
                 .any(|id| matches!(self.handle_id(id), Cow::Owned(_)))
@@ -171,14 +171,18 @@ impl FamilyRun {
     }
 
     /// The scope's reset (`ResetScopeHistory`): a family stays where `held` says that the loader's
-    /// `m_Ids` still holds a handle of one of its loaded Seq-ids; every other family is gone (the
-    /// handles of the scope, the queries' and the loaded Bioseqs', are released).
-    pub(crate) fn keep(&mut self, mut held: impl FnMut(&[ParsedSeqId]) -> bool) {
+    /// `m_Ids` still holds one of the handles that its loads registered; every other family is gone
+    /// (the handles of the scope, the queries' and the loaded Bioseqs', are released).
+    pub(crate) fn keep(&mut self, mut held: impl FnMut(u128) -> bool) {
         let loaded = &self.loaded;
-        self.first
-            .retain(|key, _| loaded.get(key).is_some_and(|ids| held(ids)));
+        self.first.retain(|key, _| {
+            loaded
+                .get(key)
+                .is_some_and(|handles| handles.iter().any(|&handle| held(handle)))
+        });
         let first = &self.first;
         self.loaded.retain(|key, _| first.contains_key(key));
+        self.mixed.retain(|key| first.contains_key(key));
     }
 }
 
@@ -234,7 +238,7 @@ impl FamilyState {
         query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
         records: Option<&[&'a ParsedSubject]>,
         batches: &[BatchFill<'a>],
-        held: &mut dyn FnMut(usize, &[ParsedSeqId]) -> bool,
+        held: &mut dyn FnMut(usize, u128) -> bool,
     ) -> Option<FamilyPlan> {
         let mut plan = FamilyPlan::default();
         for (at, batch) in batches.iter().enumerate() {
@@ -266,7 +270,7 @@ impl FamilyState {
                     }
                 }
                 Some(_) => {}
-                None if !first_batch && !continues => self.record.keep(|ids| held(at, ids)),
+                None if !first_batch && !continues => self.record.keep(|handle| held(at, handle)),
                 None => {}
             }
             for ids in batch.queries.clone().filter_map(query_ids) {
@@ -341,7 +345,7 @@ impl FamilyState {
     /// The reset of the scope after a query's rounds (each round a call of its own): the record
     /// keeps the families of which the loader's `m_Ids` holds a handle (`held`, asked now, after
     /// the rounds' loads and before the next query's).
-    pub(crate) fn reset_scope(&mut self, held: impl FnMut(&[ParsedSeqId]) -> bool) {
+    pub(crate) fn reset_scope(&mut self, held: impl FnMut(u128) -> bool) {
         self.record.keep(held);
     }
 
@@ -376,7 +380,7 @@ impl FamilyState {
         loads_after: impl Fn(Vec<(usize, &'a ParsedSubject)>) -> LoadsBefore,
     ) -> Option<FamilyPlan> {
         let mut before: Option<(usize, LoadsBefore)> = None;
-        let mut held = |at: usize, ids: &[ParsedSeqId]| {
+        let mut held = |at: usize, handle: u128| {
             if before.as_ref().is_none_or(|(made, _)| *made != at) {
                 let loads = loads_after(
                     fills[..at]
@@ -394,7 +398,7 @@ impl FamilyState {
             }
             before
                 .as_ref()
-                .is_some_and(|(_, loads)| loads.holds_any(ids))
+                .is_some_and(|(_, loads)| loads.holds(handle))
         };
         self.plan(query_ids, None, fills, &mut held)
     }

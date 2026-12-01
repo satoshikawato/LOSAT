@@ -2032,7 +2032,7 @@ fn run_queries(
             family
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reset_scope(|ids| held.holds_any(ids));
+                .reset_scope(|handle| held.holds(handle));
             database.reset_scope();
         }
     }

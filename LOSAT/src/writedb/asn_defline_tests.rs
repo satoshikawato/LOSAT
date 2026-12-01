@@ -3460,8 +3460,8 @@ fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
 /// impl/fix7/tie4/gen `t7e_*`, P's title of each): the least overlap of the genes that hold the
 /// mRNA on its strand (a gene nested in an intron, or one on the other strand, is no pick), the
 /// gene a Gene-ref of the mRNA names among the genes of the tree (none: no gene), ahead of a gene
-/// the CDS names itself. LOSAT refuses a Gene-ref that names two genes of the tree and an mRNA
-/// on another strand than the CDS (`FEAT_MRNA_REF`).
+/// the CDS names itself. LOSAT refuses a Gene-ref that names two genes of the tree
+/// (`FEAT_MRNA_REF`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1493-1560,2106-2232,2488-2700
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_handle.cpp:890-948
@@ -3618,8 +3618,218 @@ fn the_gene_of_a_cds_follows_the_overlap_pick_of_its_mrna() {
         "Gb",
         vec![a.clone(), b.clone(), gene("Gb", 4, &[(0, 14)], "plus")],
     ));
-    // An mRNA on another strand than the CDS is not scanned (`t7e_ms_a`: NCBI gives `Gb`).
-    refused(vec![a, b, mrna(&[(0, 14)], "minus", ""), c]);
+    // An mRNA that the tree of the CDS does not hold (another strand) is not its parent: the CDS
+    // has the gene of its own overlap (`t7e_ms_a`: NCBI gives `Gb`).
+    assert_eq!(title(vec![a, b, mrna(&[(0, 14)], "minus", ""), c]), gb);
+}
+
+/// Review 6B probes of PR #1675 (impl/fix7/run_f9/probes_*.rs from C/review6B/gen, P's title of
+/// each from NCBI BLAST+ 2.17.0): an empty Gene-ref cross-reference on the mRNA a CDS names
+/// suppresses its gene (`b1_*`; the controls `b1_k`, `b1_nk`, `b1_nx` have none or no link); an
+/// immunoglobulin segment a CDS names is its parent (`b2_*`); trans-splicing flags that differ
+/// between the CDS and its mRNA (`b7_*`); a CDS naming two mRNAs, or an mRNA that its tree does not
+/// hold, or a trans-spliced mRNA and CDS inside one gene (`b8_*`, `b3_*`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1138-1157,1408-1426,2106-2232
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:2737-2759,3171-3208
+#[test]
+fn the_parent_a_cds_names_gives_it_its_gene_as_ncbi_does() {
+    let genbank: [(&str, &str, &str); 20] = [
+        (
+            "b1_a",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene {  } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "b1_b",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene {  } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "b1_c",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene { desc "x" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "b1_k",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b2_a",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data imp { key "C_region" }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b2_b",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data imp { key "V_segment" }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b2_c",
+            r#"{ { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data imp { key "C_region" }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "b7_a",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } } }, { data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 2 } }, except-text "trans-splicing" } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "b7_b",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, except TRUE, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, except-text "trans-splicing" }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b7_c",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, except TRUE, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, except-text "trans-splicing" }, { data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 2 } }, except-text "trans-splicing" } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b7_k",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } } }, { data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, except-text "trans-splicing" } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b8_a",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" } }, { id local id 5, data rna { type mRNA }, location int { from 2, to 12, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 }, { id local id 5 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b8_b",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 0, to 20, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene { locus "Ga" } } } }, { id local id 5, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene { locus "Gb" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 }, { id local id 5 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b8_c",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 0, to 20, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene { locus "Ga" } } } }, { id local id 5, data rna { type mRNA }, location int { from 0, to 14, strand plus, id local str "N" }, xref { { data gene { locus "Gb" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 5 }, { id local id 2 } } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "b8_d",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand minus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 }, { id local id 1 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b8_e",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, except TRUE, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, except-text "trans-splicing" }, { data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 5, to 9, strand plus, id local str "N" }, int { from 20, to 24, strand minus, id local str "N" } }, xref { { id local id 2 } }, except-text "trans-splicing" } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b3_a",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand minus, id local str "N" }, xref { { data gene { locus "Ga" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "b3_b",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 3, data gene { locus "Gb" }, location int { from 5, to 9, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 20, to 29, strand plus, id local str "N" }, xref { { data gene { locus "Ga" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Gb gene product",
+        ),
+        (
+            "b3_c",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 9, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 0, to 14, strand minus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+        (
+            "b3_d",
+            r#"{ { id local id 1, data gene { locus "Ga" }, location int { from 0, to 9, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA }, location int { from 20, to 29, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 5, to 9, strand plus, id local str "N" }, xref { { id local id 2 } } } }"#,
+            "Ga gene product",
+        ),
+    ];
+    for (name, ftable, want) in genbank {
+        let p = title_picks_of(&npd_probe(false, ftable))
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            .remove(1);
+        assert!(p.alternatives.is_empty(), "{name}: {p:?}");
+        assert_eq!(p.text, want, "{name}");
+    }
+    let nuc_prot: [(&str, &str, &str); 6] = [
+        (
+            "b1_n",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus-tag "ABC_0001" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "N" } }, xref { { id local id 3 }, { data gene { } } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 15, to 23, strand plus, id local str "N" } }, xref { { id local id 2 } } } } } }
+}
+"#,
+            "hypothetical protein",
+        ),
+        (
+            "b1_n1",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus-tag "ABC_0001" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "N" } }, xref { { data gene { } } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 15, to 23, strand plus, id local str "N" } }, xref { { id local id 2 } } } } } }
+}
+"#,
+            "hypothetical protein",
+        ),
+        (
+            "b1_nk",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus-tag "ABC_0001" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "N" } }, xref { { id local id 3 } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 15, to 23, strand plus, id local str "N" } }, xref { { id local id 2 } } } } } }
+}
+"#,
+            "hypothetical protein ABC_0001",
+        ),
+        (
+            "b1_nx",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus-tag "ABC_0001" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "N" } }, xref { { id local id 3 }, { data gene { } } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 15, to 23, strand plus, id local str "N" } } } } } }
+}
+"#,
+            "hypothetical protein ABC_0001",
+        ),
+        (
+            "b8_n",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus "rps12", locus-tag "ABC_0001" }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, except TRUE, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 3 } }, except-text "trans-splicing" } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, except TRUE, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 20, to 26, strand minus, id local str "N" } }, xref { { id local id 2 } }, except-text "trans-splicing" } } } }
+}
+"#,
+            "hypothetical protein ABC_0001",
+        ),
+        (
+            "b8_n1",
+            r#"Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus "rps12", locus-tag "ABC_0001" }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 20, to 29, strand minus, id local str "N" } }, xref { { id local id 3 } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 20, to 26, strand minus, id local str "N" } }, xref { { id local id 2 } } } } } }
+}
+"#,
+            "hypothetical protein ABC_0001",
+        ),
+    ];
+    for (name, input, want) in nuc_prot {
+        let p = title_picks_of(input)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            .remove(1);
+        assert!(p.alternatives.is_empty(), "{name}: {p:?}");
+        assert_eq!(p.text, want, "{name}");
+    }
 }
 
 /// The first gene of the title of a segmented `NR_` Bioseq whose genes are on the raw Bioseqs it

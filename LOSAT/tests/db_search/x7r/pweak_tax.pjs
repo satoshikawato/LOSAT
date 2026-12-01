@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pweak_tax",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pweak_tax (parsed Seq-ids; taxid 9606 for sp|P0C000|)",
+  "number-of-letters": 440,
+  "number-of-sequences": 2,
+  "last-updated": "2026-11-30T22:31:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50036,
+  "bytes-to-cache": 595,
+  "files": [
+    "pweak_tax.pdb",
+    "pweak_tax.phr",
+    "pweak_tax.pin",
+    "pweak_tax.pog",
+    "pweak_tax.pos",
+    "pweak_tax.pot",
+    "pweak_tax.psq",
+    "pweak_tax.ptf",
+    "pweak_tax.pto"
+  ]
+}

@@ -117,7 +117,7 @@ impl ReportPrep<'_, '_> {
         &self,
         span: &Range<usize>,
         to_end: bool,
-    ) -> crate::blastinput::query_batch::QueryScope {
+    ) -> crate::seqid::relation::QueryIndex {
         self.batch_scopes().batch_scope(span, to_end)
     }
 }
@@ -181,10 +181,10 @@ impl<'a> BatchScopes<'a> {
         self,
         span: &Range<usize>,
         to_end: bool,
-    ) -> crate::blastinput::query_batch::QueryScope {
+    ) -> crate::seqid::relation::QueryIndex {
         match self.in_pssm() {
             Some(psi) => psi.query_scope(),
-            None => crate::blastinput::query_batch::QueryScope::of_shown_records(
+            None => crate::blastinput::query_batch::index_of_shown_records(
                 self.scope_records(span, to_end),
             ),
         }
@@ -1336,12 +1336,14 @@ pub(super) fn refuse_unreportable(
                 }
                 // The scope is made where the check first asks for it (a sequence with a local
                 // display id), as the Seq-align check makes it, not for every batch (XT-X7-1y).
-                let none = crate::blastinput::query_batch::QueryScope::default();
-                let batch_scope = |_: usize| match queries {
-                    crate::blastinput::query_batch::BatchQueries::Generated(generated) => {
-                        generated.scope()
-                    }
-                    crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                let none = crate::seqid::relation::QueryIndex::default();
+                let batch_scope = |_: usize| {
+                    crate::seqid::relation::QueryFinds::Index(match queries {
+                        crate::blastinput::query_batch::BatchQueries::Generated(generated) => {
+                            generated.scope()
+                        }
+                        crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                    })
                 };
                 check.titles.refuse_display_ids(
                     hit_lists,

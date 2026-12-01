@@ -4,9 +4,11 @@ Rust file of the repository's Cargo packages that rustc never compiles.
 
 No NCBI counterpart: this checks LOSAT's own packaging and build, not ported behavior.
 
-The packages are the directories of the `Cargo.toml` files in Git's file list that have a
-`[package]` (LOSAT/, web/adapter/, python/ and a probe under docs/evidence/ on 2026-12-01); a
-package's files are those under its directory, less those of a nested package and its `target`.
+The packages are the directories of the `Cargo.toml` files that Git tracks and that have a
+`[package]` (LOSAT/, web/adapter/, python/ and a probe under docs/evidence/ on 2026-12-01; an
+untracked tree such as `cargo vendor`'s `vendor/` is not one); a package's files are those under its
+directory, less those of a nested package (a directory whose `Cargo.toml` has a `[package]`, tracked
+or not; a manifest without one is a data file) and its `target`.
 
 In each package the check follows, from the crate roots (`src/lib.rs` or `[lib] path`, the
 `[[bin]]` and `[[example]]` targets, `src/main.rs`, `src/bin/`, `build.rs`, `examples/`) and from
@@ -174,14 +176,20 @@ class Exclude:
         return None if hit is None or hit.negated else hit
 
 
+def ls_files(root: Path, *options: str) -> set[str]:
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *options],
+                         capture_output=True, check=True).stdout.decode("utf-8")
+    return set(out.split("\0")) - {""}
+
+
 def repo_files(root: Path) -> list[str]:
     """The files that Git tracks or would add (not ignored), relative to `root`."""
-    def ls_files(*options: str) -> set[str]:
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *options],
-                             capture_output=True, check=True).stdout.decode("utf-8")
-        return set(out.split("\0")) - {""}
+    return sorted(ls_files(root, "--cached", "--others", "--exclude-standard") - ls_files(root, "--deleted"))
 
-    return sorted(ls_files("--cached", "--others", "--exclude-standard") - ls_files("--deleted"))
+
+def tracked_files(root: Path) -> list[str]:
+    """The files that Git tracks (and the working tree still has), relative to `root`."""
+    return sorted(ls_files(root, "--cached") - ls_files(root, "--deleted"))
 
 
 def under(files: Iterable[str], directory: str) -> list[str]:
@@ -195,17 +203,22 @@ def git_files(root: Path, crate: str = CRATE) -> list[str]:
     return under(repo_files(root), crate)
 
 
-def own_files(files: Sequence[str]) -> list[str]:
-    """The files of a package (relative to it) less those of a nested package and the root `target`."""
-    nested = [posixpath.dirname(f) for f in files if f.endswith("/Cargo.toml")]
+def own_files(files: Sequence[str], nested: Sequence[str] | None = None) -> list[str]:
+    """The files of a package (relative to it) less those of a nested package and the root `target`.
+    `nested` are the directories of the nested packages (relative to the package); without it, the
+    directory of every `Cargo.toml` in `files` counts (a manifest without `[package]` is data, so
+    `check` passes the real ones)."""
+    if nested is None:
+        nested = [posixpath.dirname(f) for f in files if f.endswith("/Cargo.toml")]
     return [f for f in files if not f.startswith("target/") and not any(f.startswith(d + "/") for d in nested)]
 
 
-def package_files(files: Sequence[str], exclude: Exclude) -> tuple[list[str], dict[str, Pattern]]:
+def package_files(files: Sequence[str], exclude: Exclude,
+                  nested: Sequence[str] | None = None) -> tuple[list[str], dict[str, Pattern]]:
     """Cargo's package list: no nested package, no root `target`, nothing `exclude` matches."""
     packaged = []
     excluded = {}
-    for f in own_files(files):
+    for f in own_files(files, nested):
         pattern = exclude.excluding(f)
         if pattern is None:
             packaged.append(f)
@@ -536,13 +549,19 @@ def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, 
 
 
 # ---------------------------------------------------------------- the check
-def packages(root: Path, files: Sequence[str]) -> list[tuple[str, dict]]:
+def packages(root: Path, files: Sequence[str], lenient: bool = False) -> list[tuple[str, dict]]:
     """The Cargo packages among `files`: each directory ("" for `root`) whose `Cargo.toml` has a
-    `[package]` (a virtual manifest's members are packages of their own), with its manifest."""
+    `[package]` (a virtual manifest's members are packages of their own), with its manifest.
+    `lenient` skips a manifest that cannot be read or parsed instead of failing."""
     out = []
     for path in files:
         if posixpath.basename(path) == "Cargo.toml":
-            manifest = tomllib.loads((root / path).read_text(encoding="utf-8"))
+            try:
+                manifest = tomllib.loads((root / path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                if lenient:
+                    continue
+                raise
             if "package" in manifest:
                 out.append((posixpath.dirname(path), manifest))
     return out
@@ -552,7 +571,11 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
     """The findings, a one-line summary, and the packaged files of the published packages."""
     repo = repo_files(root)
     in_repo = set(repo)
-    found = packages(root, repo)
+    # The packages to check are Git's own: an untracked tree (`cargo vendor`'s `vendor/`, a scratch
+    # copy) is not the repository's. Any package directory, tracked or not, is a nested package's
+    # files' owner, as Cargo's package list has it.
+    found = packages(root, tracked_files(root))
+    package_dirs = [d for d, _ in packages(root, repo, lenient=True)]
     if not found:
         raise ValueError("no Cargo.toml with a [package] in Git's files (is --root the repository root?)")
     findings: list[str] = []
@@ -564,7 +587,9 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
             return posixpath.join(crate, path)
 
         package = manifest["package"]
-        files = own_files(under(repo, crate))
+        inside = [d[len(crate) + 1:] if crate else d for d in package_dirs
+                  if d != crate and (not crate or d.startswith(crate + "/"))]
+        files = own_files(under(repo, crate), inside)
         file_set = set(files)
         roots = crate_roots(manifest, file_set)
         if not roots:
@@ -583,7 +608,7 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
         if published:
             if "include" in package:
                 raise ValueError(f"{name('Cargo.toml')} has `include`: this check reads only `exclude`")
-            packaged, excluded = package_files(files, Exclude(package.get("exclude", [])))
+            packaged, excluded = package_files(files, Exclude(package.get("exclude", [])), inside)
             packaged_files += packaged
             in_package = set(packaged)
             for path, r in sorted(reach.items()):

@@ -33,20 +33,29 @@ def cargo_toml(exclude: list[str]) -> str:
     return f'[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\nexclude = [{lines}]\n'
 
 
+# A user's own Git configuration (a global excludes file) must not change what the tests see.
+ISOLATED_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 class CrateTree:
-    """A Git repository with a LOSAT/ crate made of the given files (untracked: Cargo lists them too),
-    and `others`, files relative to the repository root."""
+    """A Git repository with a LOSAT/ crate made of the given files (untracked: Cargo lists them too,
+    but every `Cargo.toml` is added to the index: the packages are Git's own), `others`, files
+    relative to the repository root, and `untracked`, files relative to it that stay out of the index
+    (a manifest there is no package of the repository)."""
 
     def __init__(self, files: dict[str, str], exclude: list[str] | None = None,
-                 others: dict[str, str] | None = None) -> None:
+                 others: dict[str, str] | None = None, untracked: dict[str, str] | None = None) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         files = {"Cargo.toml": cargo_toml(PATTERNS if exclude is None else exclude), **files}
-        for path, text in [*((f"LOSAT/{p}", t) for p, t in files.items()), *(others or {}).items()]:
+        written = [(f"LOSAT/{p}", t) for p, t in files.items()] + list((others or {}).items())
+        for path, text in [*written, *(untracked or {}).items()]:
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
+        manifests = [path for path, _ in written if path.endswith("Cargo.toml")]
+        subprocess.run(["git", "-C", str(self.root), "add", "--", *manifests], check=True, env={**os.environ, **ISOLATED_GIT})
 
     def run(self, *options: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -59,10 +68,6 @@ class CrateTree:
 
     def __exit__(self, *exc: object) -> None:
         self.tmp.cleanup()
-
-
-# A user's own Git configuration (a global excludes file) must not change what the tests see.
-ISOLATED_GIT = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 @mock.patch.dict(os.environ, ISOLATED_GIT)
@@ -269,12 +274,15 @@ class CheckTests(unittest.TestCase):
 
     def test_a_declared_target_without_a_file_fails(self) -> None:
         # Review r1 of D50 (2026-12-01): Cargo cannot build these targets, and the check cannot walk them.
-        manifest = cargo_toml(PATTERNS).replace("edition", "autotests = false\nautobins = false\nedition") + (
+        manifest = cargo_toml(PATTERNS + ["benches/"]).replace("edition", "autotests = false\nautobins = false\nedition") + (
             '[lib]\npath = "src/engine.rs"\n'
             '[[bin]]\nname = "demo"\n'  # named as the package: src/main.rs
             '[[bin]]\nname = "tool"\n'
             '[[test]]\nname = "suite"\npath = "tests/suites/missing.rs"\n'
-            '[[test]]\nname = "gone"\n')
+            '[[test]]\nname = "gone"\n'
+            '[[test]]\nname = "outside"\npath = "../x/t.rs"\n'  # leaves the package; the file exists
+            '[[example]]\nname = "demo"\n'  # by name: examples/demo.rs, not src/bin/ or tests/
+            '[[bench]]\nname = "speed"\n')  # by name: benches/speed.rs
         files = {"Cargo.toml": manifest, "src/main.rs": "fn main() {}\n"}
         with CrateTree(files) as tree:
             code, text = tree.run()
@@ -283,13 +291,68 @@ class CheckTests(unittest.TestCase):
         self.assertIn("LOSAT/Cargo.toml: [[bin]] tool has no file at src/bin/tool.rs or src/bin/tool/main.rs:", text)
         self.assertIn("LOSAT/Cargo.toml: [[test]] suite has no file at tests/suites/missing.rs:", text)
         self.assertIn("LOSAT/Cargo.toml: [[test]] gone has no file at tests/gone.rs or tests/gone/main.rs:", text)
-        self.assertIn("crate test-file check: 4 findings", text)
+        self.assertIn("LOSAT/Cargo.toml: [[example]] demo has no file at examples/demo.rs or examples/demo/main.rs:",
+                      text)
+        self.assertIn("LOSAT/Cargo.toml: [[bench]] speed has no file at benches/speed.rs or benches/speed/main.rs:",
+                      text)
+        self.assertIn("LOSAT/Cargo.toml: [[test]] outside has no file at ../x/t.rs:", text)  # not in the repository
+        self.assertIn("crate test-file check: 7 findings", text)
+        # The files exist: `[lib]` named by its path, the rest where Cargo looks (a `[lib]` without a
+        # path is `src/lib.rs`, which the first run does not need).
         files.update({"src/engine.rs": "", "src/bin/tool/main.rs": "mod cli;\nfn main() {}\n",
-                      "src/bin/tool/cli.rs": "", "tests/suites/missing.rs": "", "tests/gone/main.rs": ""})
-        with CrateTree(files) as tree:
+                      "src/bin/tool/cli.rs": "", "tests/suites/missing.rs": "", "tests/gone/main.rs": "",
+                      "examples/demo.rs": "fn main() {}\n", "benches/speed.rs": ""})
+        with CrateTree(files, others={"x/t.rs": ""}) as tree:
             code, text = tree.run()
         self.assertEqual(code, 0, text)
-        self.assertIn("the build reads 4, all packaged", text)
+        self.assertIn("the build reads 5, all packaged", text)
+        self.assertIn("the 3 test targets reach the other 3 .rs files left out", text)
+
+    def test_a_lib_without_a_path_is_src_lib_rs(self) -> None:
+        manifest = cargo_toml(PATTERNS) + "[lib]\nname = \"demo_lib\"\n"
+        with CrateTree({"Cargo.toml": manifest, "src/main.rs": "fn main() {}\n"}) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/Cargo.toml: [lib] has no file at src/lib.rs:", text)
+        with CrateTree({"Cargo.toml": manifest, "src/lib.rs": "mod a;\n", "src/a.rs": ""}) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+
+    def test_a_manifest_that_git_does_not_track_is_no_package(self) -> None:
+        # Review r2 of D50 (2026-12-01): `cargo vendor` leaves untracked crates, some with `include`.
+        vendored = ('[package]\nname = "foo"\nversion = "0.1.0"\nedition = "2021"\ninclude = ["src"]\n')
+        untracked = {"vendor/foo/Cargo.toml": vendored, "vendor/foo/src/lib.rs": "mod gone;\n",
+                     "vendor/foo/src/orphan.rs": ""}
+        with CrateTree({"src/lib.rs": ""}, untracked=untracked) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("vendor", text)
+        # the same tree with the manifest tracked is a package like any other
+        with CrateTree({"src/lib.rs": ""}, others=untracked) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 2, text)
+        self.assertIn("vendor/foo/Cargo.toml has `include`", text)
+        # an untracked package inside a package still owns its files (Cargo leaves them out of the parent)
+        nested = {"LOSAT/vendor/foo/Cargo.toml": vendored.replace('include = ["src"]\n', ""),
+                  "LOSAT/vendor/foo/src/lib.rs": "mod gone;\n"}
+        with CrateTree({"src/lib.rs": ""}, untracked=nested) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+
+    def test_a_manifest_without_a_package_is_data_not_a_nested_package(self) -> None:
+        # Review r2 of D50 (2026-12-01): a fixture `Cargo.toml` must not hide the `.rs` files beside it.
+        fixture = {"tests/fixtures/p/Cargo.toml": '[workspace]\nmembers = []\n',
+                   "tests/fixtures/p/lonely.rs": "fn main() {}\n"}
+        with CrateTree({"src/lib.rs": "", **fixture}) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/tests/fixtures/p/lonely.rs\tno `mod` or `include!` that the check reads reaches it",
+                      text)
+        fixture["tests/fixtures/p/Cargo.toml"] = ('[package]\nname = "p"\nversion = "0.1.0"\nedition = "2021"\n'
+                                                  '[lib]\npath = "lonely.rs"\n')
+        with CrateTree({"src/lib.rs": "", **fixture}) as tree:  # a real nested package owns its files
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
 
     def test_a_declaration_without_a_file_fails(self) -> None:
         with CrateTree({"src/lib.rs": "mod missing;\n"}) as tree:

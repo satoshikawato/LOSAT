@@ -45,6 +45,7 @@ use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
 use crate::report::defline::SourceTaxname;
+use crate::report::hit_sort::ReportSort;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
@@ -279,6 +280,9 @@ pub(super) fn print_object(
         // reads those).
         let mut disc_run: Option<usize> = None;
         let mut display_disc = false;
+        // The runs that the description table has read without a stop, where it reads a run that
+        // holds discontinuous segments (`disc_run_end`).
+        let mut table_read = 0usize;
         for align in all {
             if align.variant() == "std" {
                 return Err(refused("Std-seg Seq-aligns (those of a translated search)"));
@@ -324,7 +328,7 @@ pub(super) fn print_object(
             // The table processes a run after the Seq-ids of the first Seq-align of the next; a
             // sort reads every Seq-align's first.
             if let Some(run) = disc_run.filter(|&run| run != s_idx && !sort.sorts()) {
-                match disc_run_end(&aligns, run)? {
+                match disc_run_end(&aligns, &mut table_read, run)? {
                     Some(end) => {
                         stopped = Some((q, end));
                         break 'queries;
@@ -342,12 +346,13 @@ pub(super) fn print_object(
         }
         if let Some(run) = disc_run {
             let end = if !sort.sorts() {
-                disc_run_end(&aligns, run)?
+                disc_run_end(&aligns, &mut table_read, run)?
             } else if table_runs {
                 Some(disc_sorted_end(
                     &aligns,
-                    runs.len(),
+                    &runs,
                     formatting.counts.num_descriptions,
+                    sort,
                 )?)
             } else {
                 None
@@ -1248,103 +1253,148 @@ fn disc_display_refusal() -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2906-2935
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4240
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4310
-/// The end of the report where the description table processes the run `run` of a query's
-/// Seq-aligns `aligns`, which holds discontinuous segments (`x_GetScoreInfoForTable`): the scores
-/// of the run's first Seq-align (`GetSeqAlignSetCalcParamsFromASN`,
-/// `ReadAlign::table_hsp_num`), and where they give no `hspNum` the run's segments
-/// (`GetSeqAlignSetCalcParams`): each Seq-align's range of row 0 and of row 1
-/// (`ReadAlign::row_range`), the first's strands after its ranges (`ReadAlign::row_strand`),
-/// then each one's `GetAlignmentLength`, whose `GetDenseg` throws NCBI's
-/// `CInvalidChoiceSelection` on discontinuous segments (`ReadAlign::dense_seg`). NCBI's exception
-/// (`archive::stop_error`) is the end; a stop that NCBI has no result for is refused. `None`:
-/// the table reads none of the run's segments (an `hspNum` that is not 0).
-fn disc_run_end(aligns: &[(ReadAlign<'_>, u32)], run: usize) -> Result<Option<anyhow::Error>> {
-    let run_aligns = || {
-        aligns
-            .iter()
-            .filter(move |&&(_, s_idx)| s_idx as usize == run)
-            .map(|(align, _)| align)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2906-2935
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1490
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+/// The reads of the description table's values of one run of a query's Seq-aligns `run`
+/// (`x_GetScoreInfoForTable`), in NCBI's order: the scores of the run's first Seq-align
+/// (`GetSeqAlignSetCalcParamsFromASN`, `ReadAlign::table_hsp_num`); where they give no `hspNum`,
+/// its scores again (`GetSeqAlignCalcParams`' `GetAlnScores`, `ReadAlign::scores`), each
+/// Seq-align's range of row 0 and of row 1 (`ReadAlign::row_range`) with the first's strands after
+/// its ranges (`ReadAlign::row_strand`, `GetSeqAlignCoverageParams`), then each one's
+/// `GetAlignmentLength`, whose `GetDenseg` throws NCBI's `CInvalidChoiceSelection` on
+/// discontinuous segments (`ReadAlign::dense_seg`), and its scores. Whether the table reads the
+/// run's segments; the first read that stops.
+fn table_reads(run: &[(ReadAlign<'_>, u32)]) -> std::result::Result<bool, ReadStop> {
+    let Some((first, _)) = run.first() else {
+        return Ok(false);
     };
-    let reads = || -> Result<bool, ReadStop> {
-        if run_aligns()
-            .next()
-            .map_or(Ok(0), ReadAlign::table_hsp_num)?
-            != 0
-        {
-            return Ok(false);
-        }
-        for (n, align) in run_aligns().enumerate() {
-            align.row_range(0)?;
-            align.row_range(1)?;
-            if n == 0 {
-                align.row_strand(0)?;
-                align.row_strand(1)?;
-            }
-        }
-        for align in run_aligns() {
-            align.dense_seg(false)?;
-        }
-        Ok(true)
-    };
-    match reads() {
-        Err(ReadStop::Stop(
-            stop @ (Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }),
-        )) => Ok(Some(super::archive::stop_error(stop))),
-        Err(other) => Err(read_stop(other)),
-        Ok(false) => Ok(None),
-        // The run's discontinuous segments, whose `GetDenseg` `dense_seg` gives as NCBI's.
-        Ok(true) => Ok(Some(super::archive::invalid_archive())),
+    if first.table_hsp_num()? != 0 {
+        return Ok(false);
     }
+    first.scores()?;
+    for (n, (align, _)) in run.iter().enumerate() {
+        align.row_range(0)?;
+        align.row_range(1)?;
+        if n == 0 {
+            align.row_strand(0)?;
+            align.row_strand(1)?;
+        }
+    }
+    for (align, _) in run {
+        align.dense_seg(false)?;
+        align.scores()?;
+    }
+    Ok(true)
+}
+
+/// The end of the report where the description table processes the run `run` of a query's
+/// Seq-aligns `aligns` (in the order of their runs), which holds discontinuous segments: the table
+/// processes the runs before it, then it, each as `table_reads` reads it, from the run
+/// `table_read` on (the runs before that read without a stop, as `table_read` is left for the
+/// next call). NCBI's exception of the first read that stops (`archive::stop_error`; that of
+/// `GetDenseg` on the discontinuous segments, `ReadAlign::dense_seg`) is the end; a stop that
+/// NCBI has no result for, or a form that LOSAT does not read as NCBI, is refused. `None`: the
+/// table reads none of the run's segments (an `hspNum` that is not 0).
+fn disc_run_end(
+    aligns: &[(ReadAlign<'_>, u32)],
+    table_read: &mut usize,
+    run: usize,
+) -> Result<Option<anyhow::Error>> {
+    while *table_read <= run {
+        let at = *table_read;
+        let from = aligns.partition_point(|&(_, s_idx)| (s_idx as usize) < at);
+        let to = aligns.partition_point(|&(_, s_idx)| (s_idx as usize) <= at);
+        match table_reads(&aligns[from..to]) {
+            Err(ReadStop::Stop(
+                stop @ (Stop::Exception(_)
+                | Stop::InvalidSelection { .. }
+                | Stop::Unassigned { .. }),
+            )) => return Ok(Some(super::archive::stop_error(stop))),
+            Err(other) => return Err(read_stop(other)),
+            Ok(_) => *table_read += 1,
+        }
+    }
+    Ok(None)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1261-1353
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1097-1124
 /// The end of the report of a query's Seq-aligns `aligns` that hold discontinuous segments under
-/// the sort of `-sorthits` or `-sorthsps` above 0, where the description table runs, after the
-/// query's `Query=` block: the sort (`SortSeqalignForSortableFormat`) reads every Seq-align's
-/// subject id, then its comparisons read scores, ranges and the alignment length
-/// (`GetAlignmentLength`, whose `GetDenseg` throws NCBI's `CInvalidChoiceSelection` on
-/// discontinuous segments) and reorder the runs and their Seq-aligns (a hit's sort sorts them
-/// too); the description table then processes the first `-num_descriptions` runs in that order,
-/// each from the scores of its first Seq-align (`ReadAlign::table_hsp_num`). With `runs` no more
-/// than `num_descriptions` the table reads every run, so NCBI's exception comes in every order
-/// where every other read of every Seq-align holds and where no Seq-align of a run that holds
-/// discontinuous segments, which may come first, gives the table its values; otherwise the order
-/// decides whether only the alignments' display reads the segments, and it is refused, as a read
-/// that stops before is (its order is the sort's).
+/// the sort of `-sorthits` or `-sorthsps` above 0 (`sort`), where the description table runs,
+/// after the query's `Query=` block: the sort (`SortSeqalignForSortableFormat`) reads every
+/// Seq-align's subject id and makes the hits of the runs `runs` (`HspListToHitList`), then its
+/// comparisons read scores (`GetAlnScores`, `GetSeqAlignSetCalcParamsFromASN`), ranges and the
+/// alignment length (`GetAlignmentLength`, whose `GetDenseg` throws NCBI's
+/// `CInvalidChoiceSelection` on discontinuous segments), reorder each hit's Seq-aligns and, by
+/// `-sorthits` above 0, the hits, which puts hits of one subject next to each other; the
+/// description table then processes the first `-num_descriptions` of its runs of subject ids in
+/// that order (one run of hits next to each other), each from the scores of its first Seq-align
+/// (`ReadAlign::table_hsp_num`, then `table_reads`). With `runs` no more than `num_descriptions`
+/// the table reads every run, so NCBI's exception comes in every order where every read of every
+/// Seq-align that the sort or the table may make before it holds and where no Seq-align that may
+/// come first in the table's run of the discontinuous segments (one of their hit, or by
+/// `-sorthits` above 0 of their subject) gives the table its values. Otherwise the order decides
+/// which read stops first, or whether only the alignments' display reads the segments, and it is
+/// refused; a form that LOSAT does not read as NCBI is refused by its name.
 fn disc_sorted_end(
     aligns: &[(ReadAlign<'_>, u32)],
-    runs: usize,
+    runs: &[u32],
     num_descriptions: usize,
+    sort: ReportSort,
 ) -> Result<anyhow::Error> {
-    if runs > num_descriptions {
+    if runs.len() > num_descriptions {
         return Err(refused(
             "a discontinuous Seq-align with -sorthits or -sorthsps above 0 and more subjects \
              than -num_descriptions",
         ));
     }
-    let disc_runs: Vec<u32> = aligns
+    // What may share a run of the table with discontinuous segments: their hit, and where the
+    // hits are sorted, their subject's other hits.
+    let hits_move = sort.hits.is_some_and(|hits| hits > 0);
+    let group = |s_idx: u32| {
+        if hits_move {
+            runs[s_idx as usize]
+        } else {
+            s_idx
+        }
+    };
+    let disc_groups: Vec<u32> = aligns
         .iter()
         .filter(|(align, _)| align.variant() == "disc")
-        .map(|&(_, s_idx)| s_idx)
+        .map(|&(_, s_idx)| group(s_idx))
         .collect();
     for (align, s_idx) in aligns {
-        let read = align.row_range(0).is_ok()
-            && align.row_range(1).is_ok()
-            && align.row_strand(0).is_ok()
-            && align.row_strand(1).is_ok()
-            && (align.variant() == "disc" || align.dense_seg(false).is_ok())
-            && (!disc_runs.contains(s_idx) || matches!(align.table_hsp_num(), Ok(0)));
-        if !read {
-            return Err(refused(
-                "a discontinuous Seq-align with -sorthits or -sorthsps above 0 among Seq-aligns \
-                 whose segments or scores do not read, or whose scores give NCBI BLAST+'s \
-                 description table its values",
-            ));
+        let reads = || -> std::result::Result<i64, ReadStop> {
+            let hsp_num = align.table_hsp_num()?;
+            align.scores()?;
+            align.row_range(0)?;
+            align.row_range(1)?;
+            align.row_strand(0)?;
+            align.row_strand(1)?;
+            if align.variant() != "disc" {
+                align.dense_seg(false)?;
+            }
+            Ok(hsp_num)
+        };
+        match reads() {
+            Ok(hsp_num) if hsp_num == 0 || !disc_groups.contains(&group(*s_idx)) => {}
+            Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+            _ => {
+                return Err(refused(
+                    "a discontinuous Seq-align with -sorthits or -sorthsps above 0 among \
+                     Seq-aligns whose scores, ranges or other segments do not read (the sort's \
+                     order decides which of them NCBI BLAST+ reads first), or where a Seq-align \
+                     that the sort may put first in the description table's run of its subject \
+                     carries a seq_hspnum score other than 0, from which the table takes its \
+                     values",
+                ));
+            }
         }
     }
     Ok(super::archive::invalid_archive())

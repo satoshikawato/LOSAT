@@ -1061,3 +1061,17 @@ pw0_disc_hspnum_real	-archive in/disc_hspnum_real.asn
 pw0_disc_hspnum_s2	-archive in/disc_hspnum_s2.asn
 of6_disc_ds_qcovus	-archive in/disc_ds_qcovus.asn -outfmt '6 qseqid sseqid qcovus'
 of6_ds_disc_qcovus	-archive in/ds_disc_qcovus.asn -outfmt '6 qseqid sseqid qcovus'
+# Rows from pw0_disc_hspnum_apart on (line WQA item D43, review r2's H1 and M1, ad-WQA-33, 2026-12-01): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit, twice with identical bytes, by web-qa-20261119/fix-d43/scripts/freeze.py. Inputs by web-qa-20261119/fix-d43/r2/mk3.py from in/db.asn's first query: in/disc_hspnum_apart.asn, its first Seq-align with a score seq_hspnum 1, its second (another subject), then the first in a Disc-seg (the first subject in two runs: -sorthits puts its hits next to each other, where the seq_hspnum may come first in the description table's run; with no sort of the hits the Disc-seg is a run of its own); in/disc_gi_before.asn, its first Seq-align with a score gi:abc (a gi: name that NCBI cannot convert), then the second in a Disc-seg (the table reads the first run's scores before the Disc-seg's run); in/disc_gi_in_run.asn, one run of the first Seq-align three times: as it is, with a score gi:abc, then in a Disc-seg (the table reads the scores of each Seq-align of the run). The refused_* rows: under -sorthits the sort's order decides whether the table reads the Disc-seg; NCBI's error on gi:abc names its source file (CStringException), which LOSAT refuses by name; NCBI's bytes stay in ncbi/.
+pw0_disc_hspnum_apart	-archive in/disc_hspnum_apart.asn
+refused_pw_disc_hspnum_apart_sorthits1	-archive in/disc_hspnum_apart.asn -sorthits 1
+refused_pw_disc_hspnum_apart_sorthits2	-archive in/disc_hspnum_apart.asn -sorthits 2
+refused_pw_disc_hspnum_apart_sorthits3	-archive in/disc_hspnum_apart.asn -sorthits 3
+refused_pw_disc_hspnum_apart_sorthits4	-archive in/disc_hspnum_apart.asn -sorthits 4
+pw0_disc_hspnum_apart_sorthsps1	-archive in/disc_hspnum_apart.asn -sorthsps 1
+pw0_disc_hspnum_apart_sorthsps2	-archive in/disc_hspnum_apart.asn -sorthsps 2
+pw0_disc_hspnum_apart_sorthsps3	-archive in/disc_hspnum_apart.asn -sorthsps 3
+pw0_disc_hspnum_apart_sorthsps4	-archive in/disc_hspnum_apart.asn -sorthsps 4
+refused_pw_disc_gi_before	-archive in/disc_gi_before.asn
+refused_pw_disc_gi_before_sorthits1	-archive in/disc_gi_before.asn -sorthits 1
+refused_pw_disc_gi_in_run	-archive in/disc_gi_in_run.asn
+refused_pw_disc_gi_in_run_sorthsps1	-archive in/disc_gi_in_run.asn -sorthsps 1

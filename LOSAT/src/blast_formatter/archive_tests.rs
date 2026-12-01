@@ -604,7 +604,7 @@ fn discontinuous_segments_that_the_description_table_does_not_read_are_refused()
     // A sort may put a Seq-align whose scores give the table its values first.
     let sorted = refused(text(&[hsp_num("int 1")]).as_bytes(), &["-sorthits", "1"]);
     assert!(
-        sorted.contains("give NCBI BLAST+'s description table its values"),
+        sorted.contains("from which the table takes its values"),
         "{sorted}"
     );
     // `seq_hspnum` 0 reads the segments; a real value throws.
@@ -626,24 +626,8 @@ fn discontinuous_segments_that_the_description_table_does_not_read_are_refused()
     // The table reads the second subject's segments after the first's scores: NCBI's error, after
     // the database was opened (`PrintFormattedOutput` opens it before any query is formatted; an
     // archive whose database cannot be opened is refused first). The fixture names its database
-    // relative to tests/blast_formatter, where the fixture rows run; the lib tests run in the
-    // crate's directory, so the name is made absolute (an ASN.1 string doubles a quote).
-    let second = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/blast_formatter/in/disc_hspnum_s2.asn"
-    ))
-    .unwrap();
-    let named = "subject database \"in/db/s3\",";
-    assert_eq!(second.matches(named).count(), 1);
-    let database = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/blast_formatter/in/db/s3"
-    );
-    let second = second.replacen(
-        named,
-        &format!("subject database \"{}\",", database.replace('"', "\"\"")),
-        1,
-    );
+    // relative to tests/blast_formatter, where the fixture rows run (`fixture_archive`).
+    let second = fixture_archive("disc_hspnum_s2");
     let (status, out, err) = run_on(second.as_bytes(), &["-outfmt", "0"]);
     assert_eq!((status, err), (1, invalid_archive_text()));
     assert!(
@@ -651,4 +635,66 @@ fn discontinuous_segments_that_the_description_table_does_not_read_are_refused()
         "{}",
         String::from_utf8_lossy(&out)
     );
+}
+
+/// The archive `tests/blast_formatter/in/<name>.asn`, whose database is named relative to
+/// tests/blast_formatter, where the fixture rows run: the lib tests run in the crate's directory,
+/// so the name is made absolute (an ASN.1 string doubles a quote).
+fn fixture_archive(name: &str) -> String {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    let archive = std::fs::read_to_string(format!("{dir}/in/{name}.asn")).unwrap();
+    let named = "subject database \"in/db/s3\",";
+    assert_eq!(archive.matches(named).count(), 1, "{name}");
+    let database = format!("{dir}/in/db/s3").replace('"', "\"\"");
+    archive.replacen(named, &format!("subject database \"{database}\","), 1)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1097-1124
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4310
+// The description table reads its runs of subjects in the sort's order, each run's values before
+// the next: a Disc-seg's end is NCBI's where every order ends there, and refused where the order
+// decides (fixture rows of tests/blast_formatter). in/disc_hspnum_apart.asn holds a subject's
+// Seq-align with a seq_hspnum score of 1, another subject's, then the first subject's Disc-seg:
+// with no sort of the hits (none, -sorthsps) the Disc-seg is a run of its own, which the table
+// reads (NCBI's invalid archive); -sorthits puts a subject's hits next to each other, where the
+// seq_hspnum may come first (NCBI then writes the report): refused. A gi: score that NCBI cannot
+// convert, in a run before the Disc-seg's (in/disc_gi_before.asn) or in its run
+// (in/disc_gi_in_run.asn), throws in every order: refused by name.
+#[test]
+fn the_description_table_reads_the_runs_before_a_discontinuous_seq_align_in_the_sort_s_order() {
+    let mut sorts = vec![Vec::new()];
+    for option in ["-sorthits", "-sorthsps"] {
+        for value in ["1", "2", "3", "4"] {
+            sorts.push(vec![option, value]);
+        }
+    }
+    let order = "the sort's order decides which of them NCBI BLAST+ reads first";
+    let gi = "a gi: score whose name NCBI BLAST+ cannot convert to a GI";
+    for name in ["disc_hspnum_apart", "disc_gi_before", "disc_gi_in_run"] {
+        let archive = fixture_archive(name);
+        for words in &sorts {
+            let (status, out, err) = run_on(archive.as_bytes(), words);
+            let hits_sorted = words.first() == Some(&"-sorthits");
+            if name == "disc_hspnum_apart" && !hits_sorted {
+                assert_eq!(
+                    (status, err),
+                    (1, invalid_archive_text()),
+                    "{name} {words:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                (status, out.as_slice()),
+                (1, &b""[..]),
+                "{name} {words:?}: {err}"
+            );
+            let text = if name == "disc_hspnum_apart" {
+                order
+            } else {
+                gi
+            };
+            assert!(err.contains(text), "{name} {words:?}: {err}");
+        }
+    }
 }

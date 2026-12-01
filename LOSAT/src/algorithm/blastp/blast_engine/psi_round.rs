@@ -109,30 +109,29 @@ pub(super) fn search_rounds(
     if batches.searched_done == 0 {
         // As `search`: the first batch's stop after the prolog, or the reports of no query.
         if let Some((warnings, error)) = batches.stop.as_ref() {
+            // The prologs of the first report (the start of the XML2 and JSON documents,
+            // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288-329
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
             // When NCBI already built a query factory for deltablast's first batch (`stop_batch`
             // is `Some`), `CDeltaBlast::Run` opens `-rpsdb` and checks the domain search options
             // before the query splitter (`CHUNK_SIZE`) and before `BlastSetup_Validate`
-            // (`Sequence contains no data` / `Bad argument to function detected`). The start of
-            // the XML2 and JSON documents comes before (`PrintProlog`, deltablast_app.cpp:288, as
-            // in `run_queries`).
+            // (`Sequence contains no data` / `Bad argument to function detected`).
             if let Some(delta) = args
                 .delta
                 .as_deref()
                 .filter(|_| batches.stop_batch.is_some())
             {
-                start_round_documents(outputs, &Default::default())?;
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                 delta.open_domain_side(&mut *outputs.diagnostics)?;
                 return Err(batches.stop.expect("stop").1);
             }
-            // The prologs of the first report, then the request of a batch that NCBI made a query
-            // factory of; NCBI's stream that throws while it writes the request
-            // (`encoder::NullElement`) ends the run after the prolog (psiblast_app.cpp:506, 340).
-            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            // The request of a batch that NCBI made a query factory of; NCBI's stream that throws
+            // while it writes the request (`encoder::NullElement`) ends the run after the prolog
+            // (psiblast_app.cpp:506, 340).
             write_stop_request()?;
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
             // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM

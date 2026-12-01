@@ -826,7 +826,7 @@ pub(crate) struct RowLetters<'a> {
     pub(crate) codes: &'a GeneticCodes,
 }
 
-/// One row's sequence (`RowLetters`): its letters, the size of its vector and its strand.
+/// One row's sequence (`RowLetters`): its letters, the size of its vector and whether it is a protein.
 #[derive(Clone, Copy)]
 pub(crate) struct RowSequence<'a> {
     pub(crate) letters: RowSource<'a>,
@@ -859,10 +859,7 @@ impl RowSequence<'_> {
 
 impl Sequences for RowLetters<'_> {
     fn is_protein(&self, seq: SeqKey) -> bool {
-        match seq {
-            SeqKey::Query => self.query.protein,
-            SeqKey::Subject(_) => self.subject.protein,
-        }
+        self.row(seq).protein
     }
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// `GetSeqString`'s letters (of the range that `seq_string_range` gives of the vector's

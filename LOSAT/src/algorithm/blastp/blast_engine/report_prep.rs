@@ -1673,7 +1673,7 @@ impl HeldLetters {
         for (rank, bioseq) in shown_records {
             let block = database
                 .seqdb()
-                .read_sequence(bioseq.ordinal())
+                .x_read_sequence_pooled(bioseq.ordinal())
                 .map_err(|error| {
                     crate::algorithm::common::database::database_error(error, program)
                 })?;

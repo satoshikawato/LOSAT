@@ -863,26 +863,68 @@ fn an_index_count_2_31_or_more_is_ncbis_negative_count_for_every_reader() {
     }
 }
 
-/// A volume of a count of 2^31 or more beside a volume that holds sequences (line RG item T8m):
-/// NCBI ends the negative volume's range before its start and starts the next volume there, so
-/// it reads fewer OIDs than the volumes hold or OIDs of two volumes at once. LOSAT refuses the
-/// database.
+/// The volumes of `prot_mv` (6) and their counts of sequences.
+const MV_COUNTS: [u32; 6] = [3, 1, 1, 1, 3, 1];
+
+/// A count of 2^31 or more in one volume of `prot_mv` beside volumes that hold sequences (line
+/// RG items T8m and T8m-MIX): NCBI gives each volume the OIDs `[start, start + count)` of its
+/// `int` count, `start` the sum of the counts before it, and iterates `0..` the sum of every
+/// count (NCBI BLAST+ 2.17.0, `T/t8m/mix/report.md`). 2^31 (`int` -2^31) leaves no OID
+/// wherever the volume is; 2^32 - 1 (-1) first starts the next volume at OID -1, so that its
+/// first sequence has none and OID `o` is the sequence of plain OID `o + 4`; last, it ends
+/// the volume before it one sequence short. LOSAT opens each database as NCBI's OIDs, and reads
+/// each OID's sequence where NCBI does.
 #[test]
-fn an_index_count_2_31_beside_a_volume_with_sequences_is_refused() {
-    let bytes = std::fs::read(fixture_dir().join("prot_mv.00.pin")).unwrap();
-    let count_at = count_offset(&bytes, 8, 2);
-    for value in [1u32 << 31, u32::MAX] {
-        let (dir, _) = index_with_u32("prot_mv", "00.pin", count_at, value);
-        let search = SearchPath::new(&dir, None, None);
-        let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
-            .map(|_| ())
-            .expect_err("mixed");
-        assert!(
-            matches!(&error, SeqDbError::Unsupported { message, .. }
-                if message == "a volume of 2^31 sequences or more beside a volume that holds \
-                               sequences"),
-            "{value}: {error:?}"
+fn an_index_count_2_31_or_more_beside_volumes_with_sequences_is_ncbis_oids() {
+    let plain = SeqDb::open_in(
+        b"prot_mv",
+        SeqType::Protein,
+        &SearchPath::new(&fixture_dir(), None, None),
+    )
+    .unwrap();
+    let place = |db: &SeqDb, oid: u32| {
+        let at = db.locate_oid(oid).unwrap();
+        (at.volume, at.vol_oid)
+    };
+    let total: u32 = MV_COUNTS.iter().sum();
+    // (volume, stored count, NCBI's sum of the counts, OID 0's plain OID, number of OIDs)
+    for (volume, value, sum, shift, oids) in [
+        (0, 1u32 << 31, i32::MIN + 7, 0, 0),
+        (2, 1 << 31, i32::MIN + 9, 0, 0),
+        (5, 1 << 31, i32::MIN + 9, 0, 0),
+        (0, u32::MAX, 6, 4, 6),
+        (5, u32::MAX, 8, 0, 8),
+    ] {
+        let case = format!("{volume} {value}");
+        let ext = format!("0{volume}.pin");
+        let bytes = std::fs::read(fixture_dir().join(format!("prot_mv.{ext}"))).unwrap();
+        let count_at = count_offset(&bytes, 8, 2);
+        let (dir, _) = index_with_u32("prot_mv", &ext, count_at, value);
+        let db = SeqDb::open_in(
+            b"prot_mv",
+            SeqType::Protein,
+            &SearchPath::new(&dir, None, None),
+        )
+        .unwrap();
+        assert_eq!(
+            (db.num_oids(), db.ncbi_num_oids(), db.ncbi_num_seqs()),
+            (oids, sum, sum),
+            "{case}"
         );
+        assert!(oids + shift <= total, "{case}");
+        for oid in 0..oids {
+            assert_eq!(place(&db, oid), place(&plain, oid + shift), "{case} {oid}");
+            assert_eq!(
+                db.read_sequence(oid).unwrap().protein(0).to_vec(),
+                plain
+                    .read_sequence(oid + shift)
+                    .unwrap()
+                    .protein(0)
+                    .to_vec(),
+                "{case} {oid}"
+            );
+        }
+        assert!(db.locate_oid(oids).is_err(), "{case}");
     }
 }
 
@@ -1022,6 +1064,29 @@ fn an_index_count_2_30_minus_1_reads_every_array_at_the_header_array() {
             "{stem}"
         );
     }
+}
+
+/// A count of 2^32 - 1 (`int` -1) in a middle volume of `prot_mv` (line RG item T8m-MIX): the
+/// volume after it starts at the last OID of the volume before it, so that NCBI reads that OID
+/// from either volume (`FindVol`'s cache of the last volume used, which its threads share): its
+/// searches vary from run to run. LOSAT refuses the database, naming the later volume, as the
+/// Owner decided (Q-T8m-MIX=A, 2026-12-01; PD-LOSAT-NCBI-DEFECTS 1.143).
+#[test]
+fn an_index_count_2_32_minus_1_that_makes_two_volumes_overlap_is_refused() {
+    let bytes = std::fs::read(fixture_dir().join("prot_mv.02.pin")).unwrap();
+    let count_at = count_offset(&bytes, 8, 2);
+    let (dir, _) = index_with_u32("prot_mv", "02.pin", count_at, u32::MAX);
+    let search = SearchPath::new(&dir, None, None);
+    let error = SeqDb::open_in(b"prot_mv", SeqType::Protein, &search)
+        .map(|_| ())
+        .expect_err("overlap");
+    assert!(
+        matches!(&error, SeqDbError::Unsupported { path, message }
+            if path == &dir.join("prot_mv.03")
+                && message == "a volume of 2^31 sequences or more before it makes its OIDs \
+                               overlap those of an earlier volume"),
+        "{error:?}"
+    );
 }
 
 /// A copy of the volume `stem` (`HEADER_FIXTURES`) in a new directory whose index file has its

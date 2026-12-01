@@ -204,9 +204,9 @@ impl IdLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(None);
             }
-            let vol_start = i64::from(self.db.volume_starts[at]);
+            let range = self.db.volume_ranges[at];
             for oid in vol_oids {
-                let Ok(oid) = u32::try_from(i64::from(oid) + vol_start) else {
+                let Some(oid) = range.found_oid(i64::from(oid)) else {
                     continue;
                 };
                 if !self.db.check_oid(oid)? {
@@ -231,7 +231,7 @@ impl IdLookup<'_> {
         simplified: &SimplifiedAccession,
     ) -> Result<Vec<i32>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(Vec::new());
         }
         let seqtype = self.db.seqtype;
@@ -247,7 +247,7 @@ impl IdLookup<'_> {
                     let read = super::SeqLocation {
                         volume: at,
                         vol_oid: oid,
-                        id: self.db.volume_starts[at] + oid,
+                        id: (i64::from(self.db.volume_ranges[at].start()) + i64::from(oid)) as u32,
                     };
                     // A read that fails may have posted the warning before (the note's path is
                     // then that of the string before the failure, `utf8_string_path`).
@@ -289,7 +289,7 @@ impl IdLookup<'_> {
                         volume.base(),
                         seqtype,
                         ListIsam::Ti,
-                        volume.num_oids(),
+                        volume.ncbi_num_oids(),
                     )
                 })?;
                 match isam {
@@ -336,15 +336,18 @@ impl IdLookup<'_> {
     fn string_key_oids(&self, key: &[u8]) -> Result<Vec<u32>, SeqDbError> {
         let mut oids = Vec::new();
         for at in 0..self.db.volumes.len() {
-            if self.db.volumes[at].num_oids() == 0 {
+            if self.db.volumes[at].ncbi_num_oids() == 0 {
                 continue;
             }
             let Some(isam) = self.string_isam(at)? else {
                 continue;
             };
-            let vol_start = self.db.volume_starts[at];
+            let range = self.db.volume_ranges[at];
             for oid in isam.string_to_oids(key, true, false)?.oids {
-                if let Some(oid) = oid.checked_add(vol_start).filter(|&oid| self.visible(oid)) {
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
+                    .filter(|&oid| self.visible(oid))
+                {
                     if !oids.contains(&oid) {
                         oids.push(oid);
                     }
@@ -357,7 +360,7 @@ impl IdLookup<'_> {
     /// The GI ISAM of the volume `at` (`x_OpenGiFile`).
     fn gi_isam(&self, at: usize) -> Result<Option<&NumericIsam>, SeqDbError> {
         let volume = &self.db.volumes[at];
-        if volume.num_oids() == 0 {
+        if volume.ncbi_num_oids() == 0 {
             return Ok(None);
         }
         opened(&self.isams.gi[at], || {
@@ -378,7 +381,7 @@ impl IdLookup<'_> {
     pub fn pig_to_oid(&self, pig: i32) -> Result<Option<Option<u32>>, SeqDbError> {
         let mut searched = false;
         for (at, volume) in self.db.volumes.iter().enumerate() {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 continue;
             }
             let isam = opened(&self.isams.pig[at], || {
@@ -389,7 +392,7 @@ impl IdLookup<'_> {
             };
             searched = true;
             if let Some(oid) = isam.id_to_oid(i64::from(pig))? {
-                let oid = i64::from(oid) + i64::from(self.db.volume_starts[at]);
+                let oid = i64::from(oid) + i64::from(self.db.volume_ranges[at].start());
                 return u32::try_from(oid).map(|oid| Some(Some(oid))).map_err(|_| {
                     SeqDbError::Format {
                         path: volume.base().to_path_buf(),
@@ -421,8 +424,7 @@ impl IdLookup<'_> {
             let Some(oid) = isam.id_to_oid(gi)? else {
                 continue;
             };
-            let Ok(found) = u32::try_from(i64::from(oid) + i64::from(self.db.volume_starts[at]))
-            else {
+            let Some(found) = self.db.volume_ranges[at].found_oid(i64::from(oid)) else {
                 continue;
             };
             let mut oid = found;
@@ -552,7 +554,7 @@ impl SeqDb {
             super::isam::open_if_exists(&index, &data).is_err()
         };
         self.volumes.iter().any(|volume| {
-            if volume.num_oids() == 0 {
+            if volume.ncbi_num_oids() == 0 {
                 return false;
             }
             StringIsam::file_names(volume.base(), protein).map_or(true, fails)
@@ -830,10 +832,10 @@ impl SeqidLookup<'_> {
             if !(ident == -1 || ident >> 32 == 0) {
                 return Ok(Vec::new());
             }
-            let vol_start = i64::from(db.volume_starts[at]);
+            let range = db.volume_ranges[at];
             for oid in vol_oids {
-                if let Some(oid) = u32::try_from(i64::from(oid) + vol_start)
-                    .ok()
+                if let Some(oid) = range
+                    .found_oid(i64::from(oid))
                     .filter(|&oid| self.volumes.visible(oid))
                 {
                     oids.push(oid);

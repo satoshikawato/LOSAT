@@ -1713,12 +1713,13 @@ pub(super) struct AliasOids {
 }
 
 /// A volume of the alias tree as [`alias_oids`] reads it: its path without extension and its
-/// global OIDs `[start, end)`.
+/// OIDs ([`super::VolumeRange`]) and its count as NCBI's `int` (`GetNumOIDs`), with which NCBI
+/// opens its ISAM files when it is not 0.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TreeVolume<'a> {
     pub name: &'a [u8],
-    pub start: u32,
-    pub end: u32,
+    pub range: super::VolumeRange,
+    pub count: i32,
 }
 
 /// The OIDs that the alias tree `root` includes and the shape of NCBI's bit set of them:
@@ -1767,8 +1768,8 @@ pub(super) fn alias_oids(
             v5_root_lists[vol_idx] = node.lists;
         }
         let frame = Frame {
-            start: u64::from(volume.start),
-            end: u64::from(volume.end),
+            start: u64::from(volume.range.first()),
+            end: u64::from(volume.range.end()),
         };
         let mut reach = VolumeReach {
             volume,
@@ -2120,10 +2121,10 @@ impl<'a> ListSet<'a, '_> {
                 .concat(),
             ))
         };
-        let num_oids = volume.end - volume.start;
+        let num_oids = volume.count;
         let frame = Frame {
-            start: u64::from(volume.start),
-            end: u64::from(volume.end),
+            start: u64::from(volume.range.first()),
+            end: u64::from(volume.range.end()),
         };
         let list = &mut self.loaded[at];
         if list.count == 0 {
@@ -2132,8 +2133,8 @@ impl<'a> ListSet<'a, '_> {
         let bits_of = |oids: &mut dyn Iterator<Item = Option<u32>>| {
             let mut bits = frame.clear_words();
             for oid in oids.flatten() {
-                if oid >= volume.start && oid < volume.end {
-                    let at = oid - volume.start;
+                if oid >= volume.range.first() && oid < volume.range.end() {
+                    let at = oid - volume.range.first();
                     bits[(at / 64) as usize] |= 1u64 << (at % 64);
                 }
             }
@@ -2158,7 +2159,7 @@ impl<'a> ListSet<'a, '_> {
                         .ok_or_else(|| no_isam(what))?;
                 match (&mut list.ids, isam) {
                     (ListIds::Gi(gis), super::isam_num::Opened::Ready(isam)) => {
-                        isam.ids_to_oids(volume.start, gis).map_err(keep)?;
+                        isam.ids_to_oids(volume.range.start(), gis).map_err(keep)?;
                         Ok(bits_of(&mut gis.iter().map(|gi| gi.oid)))
                     }
                     (ListIds::Gi(_), super::isam_num::Opened::Uninitialized) => {
@@ -2190,7 +2191,8 @@ impl<'a> ListSet<'a, '_> {
                 let Some(isam) = isam else {
                     return Err(no_isam("SI"));
                 };
-                isam.ids_to_oids(volume.start, ids, sorted).map_err(keep)?;
+                isam.ids_to_oids(volume.range.start(), ids, sorted)
+                    .map_err(keep)?;
                 Ok(bits_of(&mut ids.iter().map(|id| id.oid)))
             }
         }
@@ -2407,7 +2409,7 @@ fn attach_and_excluded(
         if vols.contains(&volume.name) {
             vol_lists[idx].push(std::sync::Arc::clone(&list));
         } else {
-            excluded.push((volume.start, volume.end));
+            excluded.push((volume.range.first(), volume.range.end()));
         }
     }
     excluded
@@ -3082,7 +3084,10 @@ fn v5_list_filters<'a>(
             }
         }
         if vol_cleared {
-            cleared.push((u64::from(volume.start), u64::from(volume.end)));
+            cleared.push((
+                u64::from(volume.range.first()),
+                u64::from(volume.range.end()),
+            ));
         }
     }
     if seqid_fnames.is_empty() && taxid_fnames.is_empty() {

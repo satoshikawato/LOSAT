@@ -639,8 +639,8 @@ fn the_first_header_check_reads_the_stored_lines() {
     let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![
         b"NOSUCH_1".to_vec()
     ]));
-    for (volume, &start) in db.volumes.iter_mut().zip(&db.volume_starts) {
-        volume.set_defline_rule(rule.clone(), start);
+    for (volume, range) in db.volumes.iter_mut().zip(&db.volume_ranges) {
+        volume.set_defline_rule(rule.clone(), range.start());
     }
     assert!(db.deflines(0).is_err());
     assert!(!db.has_parsed_seqids().unwrap());
@@ -653,13 +653,13 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     // so a list's `gnl|BL_ORD_ID|n` keeps the line of OID n, not that of the n-th sequence of a
     // later volume (prot_mv: six volumes, each record's stored tag its number in the volume).
     let mut db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
-    let later = db.volume_starts[1];
+    let later = db.volume_ranges[1].first();
     assert!(later > 0);
     let with_rule = |db: &mut SeqDb, id: String| {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![id.into_bytes()]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_rule(&mut db, format!("BL_ORD_ID:{later}"));
@@ -673,9 +673,9 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
         let rule = std::sync::Arc::new(super::filter::DeflineRule::NegativeSeqids(vec![
             id.into_bytes()
         ]));
-        let starts = db.volume_starts.clone();
-        for (volume, start) in db.volumes.iter_mut().zip(starts) {
-            volume.set_defline_rule(rule.clone(), start);
+        let ranges = db.volume_ranges.clone();
+        for (volume, range) in db.volumes.iter_mut().zip(ranges) {
+            volume.set_defline_rule(rule.clone(), range.start());
         }
     };
     with_negative(&mut db, format!("BL_ORD_ID:{later}"));
@@ -684,6 +684,46 @@ fn a_seqid_rule_reads_ordinal_ids_as_oids_in_the_database() {
     with_negative(&mut db, "BL_ORD_ID:0".to_string());
     assert!(db.deflines(0).is_err());
     assert_eq!(db.deflines(later).unwrap()[0].bl_ord_id, later);
+}
+
+#[test]
+fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
+    // Line RG item T8m-MIX: NCBI's `int` counts (a stored count of 2^31 or more is negative)
+    // give each volume `[start, start + count)`, iterated `0..` the sum of the counts; LOSAT's
+    // ranges are those OIDs, and a volume whose OIDs meet those of a volume before it is named.
+    let range = |start, first, end| VolumeRange { start, first, end };
+    // -1 first: the next volume starts at OID -1, so that its first sequence has none.
+    let ranges = VolumeRange::partition(&[-1, 2, 2]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 0), range(-1, 0, 1), range(1, 1, 3)]);
+    let locals: Vec<_> = ranges.iter().map(|range| range.locals()).collect();
+    assert_eq!(locals, [0..0, 1..2, 0..2]);
+    assert_eq!((ranges[1].oid(1), ranges[1].local(0)), (0, 1));
+    assert_eq!((ranges[2].oid(0), ranges[2].local(2)), (1, 1));
+    assert_eq!(ranges[1].found_oid(0), None);
+    assert_eq!(ranges[1].found_oid(1), Some(0));
+    // -1 last: the sum ends the volume before it one sequence short.
+    let ranges = VolumeRange::partition(&[2, 2, -1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 2), range(2, 2, 3), range(4, 3, 3)]);
+    let locals: Vec<_> = ranges.iter().map(|range| range.locals()).collect();
+    assert_eq!(locals, [0..2, 0..1, 0..0]);
+    assert_eq!(ranges[2].found_oid(0), Some(4));
+    // 2^31 first: the sum is negative and the database holds no OID.
+    let ranges = VolumeRange::partition(&[i32::MIN, 2, 2]).unwrap();
+    assert_eq!(
+        ranges,
+        [
+            range(0, 0, 0),
+            range(i32::MIN, 0, 0),
+            range(i32::MIN + 2, 0, 0)
+        ]
+    );
+    assert!(ranges.iter().all(|range| range.is_empty()));
+    // -1 in the middle: the third volume starts at the second OID of the first.
+    assert_eq!(VolumeRange::partition(&[2, -1, 2]), Err(2));
+    assert_eq!(VolumeRange::partition(&[5, -3, 5]), Err(2));
+    // Plain counts: one range after the other.
+    let ranges = VolumeRange::partition(&[3, 0, 1]).unwrap();
+    assert_eq!(ranges, [range(0, 0, 3), range(3, 3, 3), range(3, 3, 4)]);
 }
 
 #[test]

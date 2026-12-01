@@ -44,21 +44,21 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
 }
 
-/// A list's rule for the definition lines of a volume's sequences, with the volume's first OID in
+/// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
 /// reads the Seq-ids (`Volume::line_mask`).
 #[derive(Debug)]
 struct LineRule {
     rule: std::sync::Arc<DeflineRule>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
-/// The alias files' id lists attached to a volume, with the volume's first OID in the database,
+/// The alias files' id lists attached to a volume, with the volume's `OIDStart` in the database,
 /// which NCBI adds to the tag of each `BL_ORD_ID` before the lists read the Seq-ids.
 #[derive(Debug)]
 struct AliasLines {
     lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-    volume_start: u32,
+    volume_start: i32,
 }
 
 /// File name of `base` with the three-letter extension `{p|n}{ext}`.
@@ -1518,12 +1518,12 @@ impl Volume {
     }
 
     /// Restricts the definition lines that the reads of this volume give to those `rule`
-    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's first
-    /// OID in the database.
+    /// keeps (`SeqDb::restrict_taxids`, `restrict_seqids`); `volume_start` is the volume's
+    /// `OIDStart` in the database (`VolumeRange::start`).
     pub(super) fn set_defline_rule(
         &mut self,
         rule: std::sync::Arc<DeflineRule>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.defline_rule = Some(LineRule { rule, volume_start });
     }
@@ -1556,11 +1556,12 @@ impl Volume {
     }
 
     /// Attaches the alias files' id lists that reach this volume (`SeqDb::read_alias_tree`), or
-    /// clears them when `lists` is empty; `volume_start` is the volume's first OID in the database.
+    /// clears them when `lists` is empty; `volume_start` is the volume's `OIDStart` in the
+    /// database (`VolumeRange::start`).
     pub(super) fn set_alias_lists(
         &mut self,
         lists: Vec<std::sync::Arc<super::id_list::AliasIdList>>,
-        volume_start: u32,
+        volume_start: i32,
     ) {
         self.alias_lines = (!lists.is_empty()).then_some(AliasLines {
             lists,
@@ -1660,7 +1661,7 @@ impl Volume {
         };
         let reads_seqids = alias.is_some() || user.is_some_and(|rule| rule.rule.reads_seqids());
         let adjusted;
-        let set = if volume_start > 0 && super::has_ordinal_tag(set) {
+        let set = if volume_start != 0 && super::has_ordinal_tag(set) {
             let mut copy = set.clone();
             match super::adjust_ordinal_tags(&mut copy, volume_start) {
                 Ok(_) => {
@@ -1671,7 +1672,10 @@ impl Volume {
                 // exception and changes none of its tests, and the reports adjust the kept lines
                 // again where they read them.
                 Err(super::OrdinalTagError::PastSigned32) if !reads_seqids => set,
-                Err(error) => return Err(error.error(&self.base, volume_start + oid)),
+                Err(error) => {
+                    let named = (i64::from(volume_start) + i64::from(oid)) as u32;
+                    return Err(error.error(&self.base, named));
+                }
             }
         } else {
             set

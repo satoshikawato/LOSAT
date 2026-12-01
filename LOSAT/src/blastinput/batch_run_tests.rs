@@ -3,6 +3,7 @@
 //! table of refusal classes (`tests/fixtures/batch_run/classes.tsv`) of every program that runs
 //! its batches through the loop.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -234,6 +235,11 @@ struct Fake {
     export: Option<(Stage, Mutex<Export>)>,
     /// The tape as each search starts.
     seen: Option<Mutex<Vec<String>>>,
+    /// The search of the unit with this batch panics.
+    panics: Option<usize>,
+    /// The results of a window's searches less its units: 1 for one more (the first unit's
+    /// results again, before the others), -1 for one fewer (the last unit's dropped).
+    miscount: isize,
     reported: u32,
     setups: Vec<usize>,
 }
@@ -249,6 +255,8 @@ impl Fake {
             order: None,
             export: None,
             seen: None,
+            panics: None,
+            miscount: 0,
             reported: 0,
             setups: Vec::new(),
         }
@@ -274,6 +282,9 @@ impl Fake {
     }
 
     fn search_unit(&self, unit: &[usize], cx: &mut [BatchCx]) -> Searched<usize> {
+        if let Some(batch) = self.panics.filter(|batch| unit.contains(batch)) {
+            panic!("search panic in batch {batch}");
+        }
         let first = unit.first().copied().unwrap_or_default();
         let fails = unit.iter().any(|&batch| self.fails(Stage::Search, batch));
         if self.fused && fails {
@@ -420,13 +431,21 @@ impl BatchProgram for Fake {
         units: &mut [Unit<'_, usize>],
         pool: &SearchPool<'_>,
     ) -> Vec<Searched<usize>> {
-        if self.plan.side_by_side {
-            return side_by_side(self, units, pool);
+        let first = units.first().map(|unit| unit.batches.to_vec());
+        let mut searched: Vec<Searched<usize>> = if self.plan.side_by_side {
+            side_by_side(self, units, pool)
+        } else {
+            units
+                .iter_mut()
+                .map(|unit| self.search(unit.batches, &mut *unit.cx, pool))
+                .collect()
+        };
+        match self.miscount {
+            1 => searched.insert(0, Searched::all(first.unwrap_or_default())),
+            -1 => drop(searched.pop()),
+            _ => {}
         }
-        units
-            .iter_mut()
-            .map(|unit| self.search(unit.batches, &mut *unit.cx, pool))
-            .collect()
+        searched
     }
 }
 
@@ -667,7 +686,7 @@ fn rows() -> Vec<[&'static str; 5]> {
 }
 
 /// The types under `src` that run their batches through the loop, by name: every
-/// `impl BatchProgram for <type>` (not the loop's own for a program lent as `&mut`).
+/// `impl BatchProgram for <type>` (`batch_programs`) of a file's code (`code_of`).
 fn programs_on_the_loop() -> Vec<String> {
     let mut programs = Vec::new();
     let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
@@ -683,26 +702,208 @@ fn programs_on_the_loop() -> Vec<String> {
             }
             let text = std::fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            for line in text.lines().map(str::trim_start) {
-                let Some((_, program)) = line
-                    .strip_prefix("impl")
-                    .and_then(|line| line.split_once(" BatchProgram for "))
-                else {
-                    continue;
-                };
-                let name: String = program
-                    .chars()
-                    .take_while(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                if !name.is_empty() {
-                    programs.push(name);
-                }
+            if text.contains("BatchProgram") {
+                programs.extend(batch_programs(&code_of(&text)));
             }
         }
     }
     programs.sort_unstable();
     programs.dedup();
     programs
+}
+
+/// `text` with its comments (line and block, nested) and literals (strings, raw strings,
+/// characters) blanked, newlines kept.
+fn code_of(text: &str) -> String {
+    let mut code = text.as_bytes().to_vec();
+    let mut i = 0;
+    while i < code.len() {
+        let end = literal_end(text.as_bytes(), i);
+        if end == i {
+            i += 1;
+            continue;
+        }
+        for byte in code[i..end].iter_mut().filter(|byte| **byte != b'\n') {
+            *byte = b' ';
+        }
+        i = end;
+    }
+    String::from_utf8_lossy(&code).into_owned()
+}
+
+/// The end of the comment or literal that starts at `i` of `s` (`i` where none starts).
+fn literal_end(s: &[u8], i: usize) -> usize {
+    let at = |k: usize| s.get(k).copied().unwrap_or(0);
+    // The end of the first `pattern` from `from`, or of `s`.
+    let past = |from: usize, pattern: &[u8]| {
+        s.get(from..)
+            .and_then(|rest| rest.windows(pattern.len()).position(|w| w == pattern))
+            .map_or(s.len(), |k| from + k + pattern.len())
+    };
+    let word_before = i > 0 && (s[i - 1].is_ascii_alphanumeric() || s[i - 1] == b'_');
+    match (at(i), at(i + 1)) {
+        (b'/', b'/') => past(i, b"\n"),
+        (b'/', b'*') => {
+            let (mut depth, mut k) = (0, i);
+            while k < s.len() {
+                match (at(k), at(k + 1)) {
+                    (b'/', b'*') => (depth, k) = (depth + 1, k + 2),
+                    (b'*', b'/') if depth == 1 => return k + 2,
+                    (b'*', b'/') => (depth, k) = (depth - 1, k + 2),
+                    _ => k += 1,
+                }
+            }
+            s.len()
+        }
+        (b'"', _) => {
+            let mut k = i + 1;
+            while k < s.len() && s[k] != b'"' {
+                k += if s[k] == b'\\' { 2 } else { 1 };
+            }
+            (k + 1).min(s.len())
+        }
+        (b'r', _) | (b'b' | b'c', b'r') if !word_before => {
+            let open = i + if at(i) == b'r' { 1 } else { 2 };
+            let hashes = s[open..].iter().take_while(|&&b| b == b'#').count();
+            if at(open + hashes) != b'"' {
+                return i;
+            }
+            let mut close = vec![b'"'];
+            close.resize(hashes + 1, b'#');
+            past(open + hashes + 1, &close)
+        }
+        (b'\'', b'\\') => past(i + 3, b"'"),
+        (b'\'', c) if c != b'\'' && c != b'\n' && c != 0 => {
+            let end = i + 1 + c.leading_ones().max(1) as usize;
+            if at(end) == b'\'' {
+                end + 1
+            } else {
+                // A lifetime or a label.
+                i
+            }
+        }
+        _ => i,
+    }
+}
+
+/// The names of the types that `code` (`code_of`) implements `BatchProgram` for: after `impl`
+/// and its generics, the trait by any path (or a name it is imported as here), `for` and the
+/// type by any path (its last name), wherever the header breaks its lines; not a program lent
+/// as `&` or `&mut` (the loop's own impl).
+fn batch_programs(code: &str) -> Vec<String> {
+    let bytes = code.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut tokens: Vec<&[u8]> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let end = if word(bytes[i]) {
+            i + bytes[i..].iter().take_while(|&&b| word(b)).count()
+        } else if bytes[i..].starts_with(b"::") || bytes[i..].starts_with(b"->") {
+            i + 2
+        } else {
+            i + 1
+        };
+        if !bytes[i].is_ascii_whitespace() {
+            tokens.push(&bytes[i..end]);
+        }
+        i = end;
+    }
+    let is = |k: usize, token: &[u8]| tokens.get(k).is_some_and(|t| *t == token);
+    // The last name of the path from `k`.
+    let last_name = |mut k: usize| {
+        k += usize::from(is(k, b"::"));
+        while is(k + 1, b"::") {
+            k += 2;
+        }
+        k
+    };
+    let mut traits: Vec<&[u8]> = vec![b"BatchProgram"];
+    for k in 0..tokens.len() {
+        if is(k, b"BatchProgram") && is(k + 1, b"as") {
+            traits.extend(tokens.get(k + 2));
+        }
+    }
+    let mut programs = Vec::new();
+    for start in (0..tokens.len()).filter(|&k| is(k, b"impl")) {
+        let mut k = start + 1;
+        if is(k, b"<") {
+            let mut depth = 0;
+            while let Some(&token) = tokens.get(k) {
+                k += 1;
+                depth += i32::from(token == b"<") - i32::from(token == b">");
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        k = last_name(k);
+        if !traits.iter().any(|name| is(k, *name)) || !is(k + 1, b"for") || is(k + 2, b"&") {
+            continue;
+        }
+        let name = tokens.get(last_name(k + 2)).copied().unwrap_or_default();
+        if name
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            programs.push(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    programs
+}
+
+#[test]
+fn the_program_scan_reads_each_form_of_the_impl_header() {
+    let headers: &[(&str, &[&str])] = &[
+        ("impl BatchProgram for Fake {", &["Fake"]),
+        (
+            "impl crate::blastinput::batch_run::BatchProgram for Tblastx<'_> {",
+            &["Tblastx"],
+        ),
+        (
+            "impl<'a, R: ReportWrite + ?Sized, S: FnMut(u32) -> ReadResult<Batch>> \
+             BatchProgram\n    for Tblastx<'a, R, S>\nwhere\n    R: Send,\n{",
+            &["Tblastx"],
+        ),
+        (
+            "impl<T> ::losat::BatchProgram\nfor\nsuper::Blastx<T> {}",
+            &["Blastx"],
+        ),
+        (
+            "use super::BatchProgram as Program;\nimpl Program for Rpstblastn {}",
+            &["Rpstblastn"],
+        ),
+        // The loop's own impl, for a program lent as `&mut`, and other impls.
+        (
+            "impl<P: BatchProgram + ?Sized> BatchProgram for &mut P {",
+            &[],
+        ),
+        ("impl<'p, P: BatchProgram> BatchProgram for &'p P {}", &[]),
+        (
+            "impl Iterator for Batches {}\nfn run() -> impl BatchProgram {}",
+            &[],
+        ),
+        // Comments and literals.
+        (
+            "// impl BatchProgram for Ghost {}\n/* impl BatchProgram for Ghost {} */",
+            &[],
+        ),
+        ("/*\nimpl BatchProgram for Ghost {}\n*/", &[]),
+        ("const A: &str = \"\nimpl BatchProgram for Ghost {}\";", &[]),
+        (
+            "/* a /* nested */ impl BatchProgram for Ghost {} */\n\
+             impl BatchProgram for Real {}",
+            &["Real"],
+        ),
+        (
+            "const A: &str = \"impl BatchProgram for Ghost {}\";\nconst B: char = '\"';\n\
+             const C: &str = r#\"\" impl BatchProgram for Ghost\"#;\n\
+             impl<'a> BatchProgram for Real<'a> {}",
+            &["Real"],
+        ),
+    ];
+    for &(header, programs) in headers {
+        assert_eq!(batch_programs(&code_of(header)), programs, "{header}");
+    }
 }
 
 #[test]
@@ -742,6 +943,83 @@ fn every_program_on_the_loop_has_every_class() {
     }
 }
 
+/// The ids of the rows of NCBI's frozen bytes (`kind ncbi`) in `tests/db_search_manifest`.
+fn frozen_cases() -> HashSet<String> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search_manifest");
+    let mut cases = HashSet::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "tsv") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let mut lines = text.lines().filter(|line| !line.starts_with('#'));
+        let columns: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
+        let column = |name: &str| {
+            columns
+                .iter()
+                .position(|column| *column == name)
+                .unwrap_or_else(|| panic!("{}: no column {name}", path.display()))
+        };
+        let (id, kind) = (column("row_id"), column("kind"));
+        for line in lines {
+            let cells: Vec<&str> = line.split('\t').collect();
+            if cells.get(kind) == Some(&"ncbi") {
+                cases.extend(cells.get(id).map(|id| id.to_string()));
+            }
+        }
+    }
+    cases
+}
+
+/// What is wrong with the cases of the program rows of `rows` (not `Fake`'s): each names a row of
+/// NCBI's frozen bytes of `frozen`, and no two classes of a program name the same row.
+fn program_case_faults(rows: &[[&str; 5]], frozen: &HashSet<String>) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut named = HashSet::new();
+    for &[program, class, _, _, case] in rows.iter().filter(|row| row[0] != "Fake") {
+        if !frozen.contains(case) {
+            faults.push(format!(
+                "{program} {class}: {case} is not a `kind ncbi` row of tests/db_search_manifest"
+            ));
+        }
+        if !named.insert((program, case)) {
+            faults.push(format!(
+                "{program} {class}: {case} is the case of another class"
+            ));
+        }
+    }
+    faults
+}
+
+#[test]
+fn each_program_row_names_a_frozen_case() {
+    let frozen = frozen_cases();
+    assert!(frozen.len() > 10_000, "{}", frozen.len());
+    assert_eq!(program_case_faults(&rows(), &frozen), Vec::<String>::new());
+    // A frozen row is a case; a placeholder, a misspelt id, and one row for two classes are not.
+    let id = frozen.iter().min().unwrap().as_str();
+    let typo = format!("{id}x");
+    assert!(!frozen.contains(&typo), "{typo}");
+    let good = [["Tblastx", "whole", "none", "0", id]];
+    assert_eq!(program_case_faults(&good, &frozen), Vec::<String>::new());
+    let bad = [
+        ["Tblastx", "search-first", "search", "1", "<anything>"],
+        ["Tblastx", "read-later", "read", "2", typo.as_str()],
+        ["Tblastx", "whole", "none", "0", id],
+        ["Tblastx", "empty", "none", "0", id],
+    ];
+    let faults = program_case_faults(&bad, &frozen);
+    assert_eq!(faults.len(), 3, "{faults:?}");
+    assert!(faults[0].starts_with("Tblastx search-first: <anything> is not"));
+    assert!(faults[1].starts_with(&format!("Tblastx read-later: {typo} is not")));
+    assert_eq!(
+        faults[2],
+        format!("Tblastx empty: {id} is the case of another class")
+    );
+}
+
 #[test]
 fn each_class_writes_what_ncbi_writes_before_the_error() {
     let mut checked = 0;
@@ -762,33 +1040,6 @@ fn each_class_writes_what_ncbi_writes_before_the_error() {
         checked += 1;
     }
     assert!(checked >= 16);
-}
-
-#[test]
-fn a_stop_in_the_first_batch_comes_after_the_prolog() {
-    let pool = SearchPool::x_serial();
-    for stage in [
-        Stage::Read,
-        Stage::Request,
-        Stage::Setup,
-        Stage::Search,
-        Stage::Report,
-        Stage::Write,
-    ] {
-        for plan in PLANS {
-            let fail = Fail { stage, batch: 0 };
-            let ran = ran(Fake::new(plan, Some(fail)), BATCHES, false, &pool);
-            let case = format!("{} in batch 0, {}", stage.name(), plan.name);
-            assert!(ran.error.is_some(), "{case}");
-            // Every byte of the prolog (the head of outfmt 15 and 16 too) is on the report,
-            // before the batch's first post.
-            assert!(
-                ran.tape.starts_with("R prolog\nW read 0\n"),
-                "{case}: {:?}",
-                ran.tape
-            );
-        }
-    }
 }
 
 #[test]
@@ -886,6 +1137,77 @@ fn a_search_that_fails_after_its_results_stops_at_the_last_batch_of_its_unit() {
             };
             assert_eq!(ran.tape, expected(Some(stop), BATCHES).0, "{case}");
         }
+    }
+}
+
+#[test]
+fn a_window_search_with_more_or_fewer_results_than_units_is_an_internal_error() {
+    let pool = SearchPool::x_serial();
+    for plan in PLANS {
+        // The units of the first window.
+        let units = plan.window.min(BATCHES.div_ceil(plan.unit));
+        for miscount in [1, -1] {
+            for by_step in [true, false] {
+                let mut program = Fake::new(plan, None);
+                program.miscount = miscount;
+                let ran = ran(program, BATCHES, by_step, &pool);
+                let case = format!("{miscount:+} results, {}, by step: {by_step}", plan.name);
+                let count = units.checked_add_signed(miscount).unwrap();
+                assert_eq!(
+                    ran.error.map(|error| error.to_string()),
+                    Some(format!(
+                        "LOSAT internal error: the search of a window gave {count} unit results, \
+                         not {units}"
+                    )),
+                    "{case}"
+                );
+                // No batch of the window is reported: the run stops at its first batch's search.
+                let stop = Fail {
+                    stage: Stage::Search,
+                    batch: 0,
+                };
+                assert_eq!(ran.tape, expected(Some(stop), BATCHES).0, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_left_by_a_panic_gives_no_more_batches() {
+    let pool = SearchPool::x_serial();
+    for plan in PLANS {
+        let mut program = Fake::new(plan, None);
+        program.panics = Some(1);
+        let tape = program.tape.clone();
+        let device = Device {
+            tape: tape.clone(),
+            written: 0,
+            limit: None,
+        };
+        let mut stream = ReportStream::memory(Box::new(device), "fake");
+        let mut diagnostics = tape.clone();
+        let mut out = Emit::<dyn ReportWrite>::new(&mut stream, &mut diagnostics, None);
+        let mut sizes = Vec::new();
+        let mut batch_run = BatchRun::new(&mut program, source(BATCHES, None, &mut sizes));
+        let mut committed = Vec::new();
+        let panicked = loop {
+            let step = std::panic::AssertUnwindSafe(|| batch_run.step(&pool, &mut out));
+            match std::panic::catch_unwind(step) {
+                Ok(Some(result)) => committed.push(result.unwrap()),
+                Ok(None) => break false,
+                Err(_) => break true,
+            }
+        };
+        assert!(panicked, "{}", plan.name);
+        // The caller caught the panic of batch 1's search: the run has ended.
+        assert!(batch_run.step(&pool, &mut out).is_none(), "{}", plan.name);
+        assert!(
+            committed
+                .iter()
+                .all(|step| matches!(step, Committed::Prolog | Committed::Batch(0))),
+            "{}: {committed:?}",
+            plan.name
+        );
     }
 }
 

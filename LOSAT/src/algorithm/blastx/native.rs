@@ -3042,8 +3042,10 @@ fn x_flow(
 
         // Spawns the held units beyond the newest `lookahead` (all of them at the end of the
         // input, then searched alone) while fewer than `max_live` are spawned and unsearched,
-        // and a unit of several places (`XUnit::places`) while its places and those of the
-        // spawned units still scanning are at most `max_places`, or none is scanning: a reader
+        // and a unit (`XUnit::places`: one, or several) while its places and those of the
+        // spawned units still scanning are at most `max_places`, or none is scanning, so that
+        // a unit of one place too waits while `max_places` are scanning (under the cap, `max_live`
+        // counts the units in their batch ends beside the scans, which hold no table): a reader
         // batch searched whole takes the places of the units the split would make of it, so
         // that the letters scanned at a time (each scan holds a lookup table and diagonal tables
         // of its letters) stay those of the split's units (one place each), and one of more
@@ -3061,9 +3063,7 @@ fn x_flow(
                     let mut held = self.held();
                     let keep = if held.ended { 0 } else { self.lookahead };
                     let fits = held.batches.front().is_some_and(|(_, unit)| {
-                        unit.places <= 1
-                            || held.places == 0
-                            || held.places + unit.places <= self.max_places
+                        held.places == 0 || held.places + unit.places <= self.max_places
                     });
                     if !held.stopped
                         && held.batches.len() > keep

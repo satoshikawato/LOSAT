@@ -137,6 +137,18 @@ fn the_units_results_are_the_reader_batchs() {
 /// it), and the reports are written in the reader's order.
 #[test]
 fn a_unit_gives_back_its_places_when_its_scan_ends() {
+    units_scan_one_at_a_time(4, usize::MAX, 4);
+}
+
+/// The same for units of one place under the capped flow's bounds at K = 1 (`flow_live`: two live,
+/// one place): the places bound the scans (each holds a lookup table) of units of one place too,
+/// and the next unit's scan starts during the batch end of the one before it.
+#[test]
+fn units_of_one_place_scan_one_at_a_time_under_the_cap() {
+    units_scan_one_at_a_time(1, 2, 1);
+}
+
+fn units_scan_one_at_a_time(places: usize, max_live: usize, max_places: usize) {
     use std::sync::{Condvar, Mutex};
     const UNITS: usize = 3;
     let pool = rayon::ThreadPoolBuilder::new()
@@ -159,7 +171,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
                 batch: std::sync::Arc::new(queries.to_vec()),
                 range: 0..queries.len(),
                 last: true,
-                places: 4,
+                places,
                 prep: None,
             }]
         };
@@ -205,8 +217,8 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
         x_flow(
             2 * UNITS,
             0,
-            usize::MAX,
-            4,
+            max_live,
+            max_places,
             &mut read,
             &split,
             &prepare,

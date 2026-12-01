@@ -1044,7 +1044,7 @@ impl StringIsam {
     /// the list's order flag (`m_CurrentOrder` at `eGi`), which [`insure_order`] sets.
     pub fn ids_to_oids(
         &self,
-        vol_start: u32,
+        vol_start: i32,
         ids: &mut [SiOid],
         sorted: &mut bool,
     ) -> Result<(), SeqDbError> {
@@ -1126,8 +1126,8 @@ impl StringIsam {
     /// global end OID of the volume (see the quirks above).
     pub fn negative_scan(
         &self,
-        vol_start: u32,
-        vol_end: u32,
+        vol_start: i32,
+        vol_end: i32,
         ids: &mut [Vec<u8>],
         out: &mut NegativeOids,
     ) -> Result<(), SeqDbError> {
@@ -1168,10 +1168,11 @@ impl StringIsam {
                     found = find_in_negative_list(ids, &mut gilist_index, keys[i]);
                 }
                 // 3. If not found, add the OID to the negative ID list.
-                if i64::from(vals[i]) < i64::from(vol_end) {
-                    let oid = (vals[i] as u32)
-                        .checked_add(vol_start)
-                        .ok_or_else(overflow)?;
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is past NCBI's
+                // bit set, whose write there is undefined: it is left out.
+                let oid = i64::from(vals[i]) + i64::from(vol_start);
+                if i64::from(vals[i]) < i64::from(vol_end) && oid >= 0 {
+                    let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
                     }
@@ -1331,10 +1332,11 @@ fn set_translation(
     gi_index: &mut usize,
     key: &[u8],
     value: u32,
-    vol_start: u32,
+    vol_start: i32,
 ) {
+    let oid = i64::from(value) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].si.as_slice() == key {
-        gis[*gi_index].oid = Some(value.wrapping_add(vol_start));
+        gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
 }

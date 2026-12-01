@@ -1742,7 +1742,7 @@ impl SeqDb {
             }
             entries.push(LmdbEntry {
                 lmdb,
-                oid_start: self.volume_starts[range.start],
+                oid_start: self.volume_ranges[range.start].first(),
                 partial: included != total,
                 num_oids: total as u32,
                 volumes,
@@ -1783,7 +1783,7 @@ impl SeqDb {
             }
             warning = Some(text);
         }
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let fill = if negative { u64::MAX } else { 0 };
         let mut words = vec![fill; (num_oids as usize).div_ceil(64)];
         for oid in oids {
@@ -1865,7 +1865,7 @@ impl SeqDb {
             base,
             self.seqtype,
             kind,
-            self.volumes[at].num_oids(),
+            self.volumes[at].ncbi_num_oids(),
         )? {
             Some(isam_num::Opened::Ready(isam)) => Ok(isam),
             Some(isam_num::Opened::Uninitialized) => Err(isam::batch_mode_error()),
@@ -1891,7 +1891,7 @@ impl SeqDb {
     // keep the original file order on `m_NegativeGiList` for archives and search strategies.
     /// Restricts the database to the OIDs of a GI list (`-gilist`, `-negative_gilist`).
     pub fn restrict_gis(&mut self, list: &GiList) -> Result<(), SeqDbError> {
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         if list.negative {
             self.list_gis = list.gis.iter().map(|&gi| i64::from(gi)).collect();
@@ -1903,8 +1903,8 @@ impl SeqDb {
                 for at in 0..self.volumes.len() {
                     self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
                         .negative_scan(
-                            self.volume_starts[at],
-                            self.volume_starts[at + 1],
+                            self.volume_ranges[at].start(),
+                            self.volume_ranges[at].start() + self.volumes[at].ncbi_num_oids(),
                             &sorted,
                             &mut out,
                         )?;
@@ -1936,10 +1936,10 @@ impl SeqDb {
         self.list_gis = entries.iter().map(|entry| entry.key).collect();
         if !entries.is_empty() {
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
                 self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
-                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                    .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
             }
         }
         let mut words = vec![0u64; word_count];
@@ -1965,7 +1965,7 @@ impl SeqDb {
     // and clear only the resolved OIDs, leaving OIDs without a PIG included.
     /// Restricts the database to the OIDs of an IPG (PIG) list (`-ipglist`, `-negative_ipglist`).
     pub fn restrict_pigs(&mut self, list: &PigList) -> Result<(), SeqDbError> {
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         let mut entries: Vec<isam_num::NumOid> = list
             .pigs
@@ -1980,7 +1980,7 @@ impl SeqDb {
             if !entries.is_empty() {
                 for at in 0..self.volumes.len() {
                     self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
-                        .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                        .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
                 }
             }
             let mut words = vec![u64::MAX; word_count];
@@ -1998,10 +1998,10 @@ impl SeqDb {
         }
         if !entries.is_empty() {
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
                 self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
-                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                    .ids_to_oids(self.volume_ranges[at].start(), &mut entries)?;
             }
         }
         let mut words = vec![0u64; word_count];
@@ -2077,7 +2077,7 @@ impl SeqDb {
                 // The emptied list is still the volumes' list (`DeflineRule`): no OID is
                 // excluded by its ids, and its lines without a Seq-id are erased.
                 warnings.push(ListWarning::Posted(EMPTY_LIST_WARNING.to_string()));
-                let num_oids = self.volume_starts[self.volumes.len()];
+                let num_oids = self.num_oids();
                 if list.negative {
                     let words = vec![u64::MAX; (num_oids as usize).div_ceil(64)];
                     return self.apply_filter(
@@ -2105,7 +2105,7 @@ impl SeqDb {
             ids.sort();
             ids
         };
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let words = self.seqid_words_v5(&ids, list.negative, num_oids)?;
         let user = user_seqids(list, ids.len());
         let rule = if list.negative {
@@ -2287,14 +2287,14 @@ impl SeqDb {
             }
             isam::StringIsam::open_volume(base, protein)
         };
-        let num_oids = self.volume_starts[self.volumes.len()];
+        let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         let words = if list.negative {
             let mut out = isam::NegativeOids::new();
             for at in 0..self.volumes.len() {
                 string_isam(at)?.negative_scan(
-                    self.volume_starts[at],
-                    self.volume_starts[at + 1],
+                    self.volume_ranges[at].start(),
+                    self.volume_ranges[at].start() + self.volumes[at].ncbi_num_oids(),
                     &mut ids,
                     &mut out,
                 )?;
@@ -2312,9 +2312,13 @@ impl SeqDb {
                 ids.iter().map(|id| isam::SiOid::new(id.clone())).collect();
             let mut sorted = false;
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
-            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].ncbi_num_oids()));
             for at in order {
-                string_isam(at)?.ids_to_oids(self.volume_starts[at], &mut entries, &mut sorted)?;
+                string_isam(at)?.ids_to_oids(
+                    self.volume_ranges[at].start(),
+                    &mut entries,
+                    &mut sorted,
+                )?;
             }
             let mut words = vec![0u64; word_count];
             for oid in entries.iter().filter_map(|entry| entry.oid) {
@@ -2391,8 +2395,8 @@ impl SeqDb {
             None => (0, num_oids),
         };
         if let Some(rule) = rule.map(Arc::new) {
-            for (volume, &start) in self.volumes.iter_mut().zip(&self.volume_starts) {
-                volume.set_defline_rule(Arc::clone(&rule), start);
+            for (volume, range) in self.volumes.iter_mut().zip(&self.volume_ranges) {
+                volume.set_defline_rule(Arc::clone(&rule), range.start());
             }
         }
         self.list_applied = true;
@@ -2450,11 +2454,7 @@ impl SeqDb {
     /// a test's list on a fixture without the ids or taxids of one (several volumes).
     #[cfg(test)]
     pub(crate) fn x_keep_oids(&mut self, keep: impl Fn(u32) -> bool) {
-        let num_oids = self
-            .volumes
-            .iter()
-            .map(|volume| volume.num_oids())
-            .sum::<u32>();
+        let num_oids = self.num_oids();
         let mut words = vec![0u64; (num_oids as usize).div_ceil(64)];
         for oid in (0..num_oids).filter(|&oid| keep(oid)) {
             words[(oid / 64) as usize] |= 1 << (oid % 64);
@@ -2526,12 +2526,15 @@ impl SeqDb {
     fn scan_totals(&self, list: &OidFilter, from: u32, to: u32) -> Result<ScanTotals, SeqDbError> {
         let mut totals = ScanTotals::default();
         for (at, volume) in self.volumes.iter().enumerate() {
-            let start = self.volume_starts[at];
-            let mut first = from.max(start) - start;
-            let stop = to.min(start + volume.num_oids()).saturating_sub(start);
+            let range = self.volume_ranges[at];
+            if range.is_empty() || from >= range.end() || to <= range.first() {
+                continue;
+            }
+            let mut first = range.local(from.max(range.first()));
+            let stop = range.local(to.min(range.end()));
             while first < stop {
                 let end = stop.min(first.saturating_add(SCAN_WINDOW));
-                if list.listed_below(start + end) == list.listed_below(start + first) {
+                if list.listed_below(range.oid(end)) == list.listed_below(range.oid(first)) {
                     first = end;
                     continue;
                 }
@@ -2540,7 +2543,7 @@ impl SeqDb {
                 let amb = index.ambiguity_offsets(first, end)?;
                 for i in 0..(end - first) as usize {
                     let oid = first + i as u32;
-                    if !list.listed(start + oid) {
+                    if !list.listed(range.oid(oid)) {
                         continue;
                     }
                     totals.add_length(match self.seqtype {
@@ -2586,12 +2589,13 @@ impl SeqDb {
     #[cfg(any(feature = "parallel", test))]
     pub fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) -> Result<(), SeqDbError> {
         for (at, volume) in self.volumes.iter().enumerate() {
-            let start = self.volume_starts[at];
-            let mut first = 0;
-            while first < volume.num_oids() {
-                let end = volume.num_oids().min(first.saturating_add(SCAN_WINDOW));
+            let range = self.volume_ranges[at];
+            let locals = range.locals();
+            let mut first = locals.start;
+            while first < locals.end {
+                let end = locals.end.min(first.saturating_add(SCAN_WINDOW));
                 if let Some(filter) = &self.filter {
-                    if filter.rank(start + end) == filter.rank(start + first) {
+                    if filter.rank(range.oid(end)) == filter.rank(range.oid(first)) {
                         first = end;
                         continue;
                     }
@@ -2604,7 +2608,7 @@ impl SeqDb {
                     if self
                         .filter
                         .as_ref()
-                        .is_some_and(|filter| !filter.contains(start + oid))
+                        .is_some_and(|filter| !filter.contains(range.oid(oid)))
                     {
                         continue;
                     }

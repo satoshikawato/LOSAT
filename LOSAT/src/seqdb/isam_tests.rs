@@ -1086,7 +1086,8 @@ fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_s
     for i in (1..ids.len()).rev() {
         ids.swap(i, rng.below(i + 1));
     }
-    isam.ids_to_oids(vol_start, &mut ids, &mut false).unwrap();
+    isam.ids_to_oids(i32::try_from(vol_start).unwrap(), &mut ids, &mut false)
+        .unwrap();
     assert!(ids.windows(2).all(|w| w[0].si <= w[1].si));
     for entry in &ids {
         let possible = expected_batch(lines, &entry.si, vol_start);
@@ -1220,8 +1221,13 @@ fn check_negative(
 ) {
     let mut sorted = list.to_vec();
     let mut got = NegativeOids::new();
-    isam.negative_scan(vol_start, vol_end, &mut sorted, &mut got)
-        .unwrap();
+    isam.negative_scan(
+        i32::try_from(vol_start).unwrap(),
+        i32::try_from(vol_end).unwrap(),
+        &mut sorted,
+        &mut got,
+    )
+    .unwrap();
     assert!(sorted.windows(2).all(|w| w[0] <= w[1]));
     let want = expected_negative(lines, isam.page_size() as usize, list, vol_start, vol_end);
     let top = lines.iter().map(|l| l.1).max().unwrap() + vol_start;

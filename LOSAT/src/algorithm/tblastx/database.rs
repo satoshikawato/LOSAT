@@ -68,6 +68,15 @@ impl TblastxDatabase {
         self.db.oid_map()
     }
 
+    /// The loads after the call's batches `before` (`shared::TaxdbRun::loads_after`): what the
+    /// loader's `m_Ids` holds at the scope's reset before a later batch (`seqid::family`, item 6g).
+    pub(crate) fn loads_after<'p>(
+        &self,
+        before: impl IntoIterator<Item = (usize, &'p crate::report::db_subject::ParsedSubject)>,
+    ) -> crate::report::db_subject::LoadsBefore {
+        self.taxdb.loads_after(before)
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(crate) fn loads_write_texts(&self) -> bool {
@@ -848,6 +857,10 @@ pub(crate) struct ReportedSubjects {
     /// rank): the refusals, the names (`blast_xml`'s `XmlSubjects`) and the taxonomy reads
     /// (`read_taxids`) take it.
     pub(crate) loads: HitLoads,
+    /// Whether the batch of each query prefetches (`batches_prefetch`, the one producer, by the
+    /// call's query index): the tabular rows' record of the GenBank, EMBL and DDBJ families
+    /// (item 6g) takes it.
+    pub(crate) prefetch: shared::BatchPrefetch,
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
@@ -1382,6 +1395,7 @@ pub(crate) fn reported_subjects(
         parsed,
         sources,
         loads,
+        prefetch,
     })
 }
 

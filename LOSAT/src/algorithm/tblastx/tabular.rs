@@ -104,6 +104,71 @@ pub(super) struct TblastxTabular<'a, 'r> {
     pub unsearched: &'a [bool],
 }
 
+/// The record of the GenBank, EMBL and DDBJ families that the handles of the call's query batches
+/// hold for the rows of `tab.hits` (`seqid::family`, item 6g), in a record of the call's own (the
+/// custom tabular reports are one call of every batch, `report_stream::Off::CustomTabular`): the
+/// queries' ids, and the subjects of the batches' rows (in row order): against a database, each
+/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer),
+/// what the loader's `m_Ids` holds after the batches before (`TblastxDatabase::loads_after`);
+/// under `-subject` the subject records `records_parsed`. `None` where no id prints another type
+/// than its own.
+fn family_plan(
+    tab: &TblastxTabular<'_, '_>,
+    records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+) -> Option<crate::seqid::family::FamilyPlan> {
+    let run = tab.run;
+    let whole = [0..run.queries.len()];
+    let spans = if run.archive_spans.is_empty() {
+        &whole[..]
+    } else {
+        run.archive_spans
+    };
+    let query_ids = |q_idx: usize| {
+        run.queries
+            .get(q_idx)
+            .and_then(crate::blastinput::fasta_reader::FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let mut state = crate::seqid::family::FamilyState::default();
+    let Some(database) = &run.database else {
+        let records: Vec<&crate::report::db_subject::ParsedSubject> = records_parsed
+            .iter()
+            .flatten()
+            .map(|subject| &**subject)
+            .collect();
+        return state.plan_records(&query_ids, &records, spans);
+    };
+    let fills: Vec<crate::seqid::family::BatchFill<'_>> = spans
+        .iter()
+        .map(|span| {
+            let mut previous = None;
+            crate::seqid::family::BatchFill {
+                queries: span.clone(),
+                hits: tab
+                    .hits
+                    .iter()
+                    .filter(|hsp| span.contains(&(hsp.hit.q_idx as usize)))
+                    .filter(|hsp| {
+                        previous.replace((hsp.hit.q_idx, hsp.hit.s_idx))
+                            != Some((hsp.hit.q_idx, hsp.hit.s_idx))
+                    })
+                    .filter_map(|hsp| {
+                        database
+                            .reported
+                            .parsed
+                            .get(hsp.hit.s_idx as usize)?
+                            .as_deref()
+                    })
+                    .collect(),
+                prefetch: database.reported.prefetch.prefetches(span.start),
+            }
+        })
+        .collect();
+    state.plan_loads(&query_ids, &fills, |before| {
+        database.database.loads_after(before)
+    })
+}
+
 /// Writes the report of every query of `tab.run` to `writer`: outfmt 20's header line first
 /// (for the run's first queries), then for each query its warnings (and the taxonomy database's
 /// warning of its formatter) before its lines, and outfmt 7's last line after the last query when
@@ -147,13 +212,18 @@ pub(super) fn write_tblastx_tabular(
     } else {
         Vec::new()
     };
+    // The rows' record of the GenBank, EMBL and DDBJ families (item 6g; the organism report
+    // prints no Seq-id of a handle).
+    let family = (spec.kind != crate::report::tabular::TabularKind::TaxReport)
+        .then(|| family_plan(tab, &records_parsed))
+        .flatten();
     let subjects = match &run.database {
         None => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed: &records_parsed,
             records: run.subjects,
-            family: None,
+            family: family.as_ref(),
         },
         Some(database) => TabularSubjects::Database {
             ids: tab.subject_ids,
@@ -166,7 +236,7 @@ pub(super) fn write_tblastx_tabular(
             taxonomy: run.tabular_taxonomy,
             loads: &database.reported.loads,
             seen: database.seen,
-            family: None,
+            family: family.as_ref(),
         },
     };
     let names = run.tabular_names;
@@ -287,7 +357,8 @@ pub(super) fn write_tblastx_tabular(
             run.queries[q_idx].believed(),
             run.query_ids[q_idx].as_ref(),
             query_length,
-        );
+        )
+        .with_id(family.as_ref().and_then(|family| family.query_id(q_idx)));
         let query_hits = &by_query[q_idx];
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,204-208: a skipped search has a
         // null alignment set, so outfmt 7 has no count line (`report::write_tabular`).

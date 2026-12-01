@@ -62,6 +62,15 @@ impl TblastnDatabase {
         self.db.oid_map()
     }
 
+    /// The loads after the call's batches `before` (`shared::TaxdbRun::loads_after`): what the
+    /// loader's `m_Ids` holds at the scope's reset before a later batch (`seqid::family`, item 6g).
+    pub(super) fn loads_after<'p>(
+        &self,
+        before: impl IntoIterator<Item = (usize, &'p crate::report::db_subject::ParsedSubject)>,
+    ) -> crate::report::db_subject::LoadsBefore {
+        self.taxdb.loads_after(before)
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// (`shared::TaxdbRun::loads_write_texts`).
     pub(super) fn loads_write_texts(&self) -> bool {

@@ -44,6 +44,9 @@ pub(super) enum ShownSubjects<'a> {
         name: &'a [u8],
         pairwise: &'a PairwiseDatabase,
         reported: &'a super::database::ReportedSubjects,
+        /// The database, whose model of the loader's `m_Ids` the tabular rows' record of the
+        /// GenBank, EMBL and DDBJ families asks (`TblastnDatabase::loads_after`, item 6g).
+        database: &'a super::database::TblastnDatabase,
         /// The OID of each ordinal id, which names a sequence without parsed Seq-ids.
         oids: crate::seqdb::OidMap<'a>,
         /// `-db_hard_mask` (series NP, M4b PR 2): the search read `B` over the masked bases
@@ -854,6 +857,7 @@ pub(super) fn render(
                             matrix: scoring.matrix,
                             program_version: super::tabular::program_version(pssm.is_some()),
                             query_other_coding: pssm.and_then(|psi| psi.query_other_coding),
+                            batch_starts,
                         },
                         hitlists,
                         &mut writer,

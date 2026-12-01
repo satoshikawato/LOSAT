@@ -2054,6 +2054,9 @@ pub(crate) struct ReportDatabase<'a> {
     pub pairwise: &'a crate::report::pairwise::PairwiseDatabase,
     /// The reported sequences by rank (their tabular ids).
     pub reported: &'a super::super::database::ReportedSubjects,
+    /// The database, whose model of the loader's `m_Ids` the tabular rows' record of the
+    /// GenBank, EMBL and DDBJ families asks (`TblastxDatabase::loads_after`, item 6g).
+    pub database: &'a super::super::database::TblastxDatabase,
     /// The OID of each ordinal id, which names a sequence without parsed Seq-ids.
     pub oids: crate::seqdb::OidMap<'a>,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
@@ -5096,6 +5099,7 @@ impl BatchReports<'_> {
                         name: database.name(),
                         pairwise,
                         reported: &reported_subjects,
+                        database,
                         oids: database.oid_map(),
                         seen: seen.numbered_from(first),
                     }),

@@ -135,6 +135,10 @@ pub(super) struct TblastnTabular<'a> {
     /// A PSSM query of the molecule `other` (`PsiSearch::query_other_coding`): the first row
     /// whose fields read the query's letters throws (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
+    /// The first searched query of each query batch (`stage_e_report::render`'s `batch_starts`;
+    /// empty: one batch), whose handles the rows' record of the GenBank, EMBL and DDBJ families
+    /// fills batch by batch ([`family_plan`]).
+    pub batch_starts: &'a [usize],
 }
 
 /// The custom tabular report of a checked `-outfmt` value (`TabularSpec::of_app`, tblastn's
@@ -183,6 +187,71 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
         .map(|list| list.oid as usize)
 }
 
+/// The record of the GenBank, EMBL and DDBJ families that the handles of the run's query batches
+/// hold for the rows of `hitlists` (`seqid::family`, item 6g), in a record of the call's own (the
+/// call writes every batch of the run): the queries' ids, and the subjects of the batches' rows
+/// (subject index or rank of each hit list with HSPs, in row order): against a database, each
+/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer),
+/// what the loader's `m_Ids` holds after the batches before (`TblastnDatabase::loads_after`);
+/// under `-subject` the subject records. `None` where no id prints another type than its own.
+fn family_plan(
+    tab: &TblastnTabular<'_>,
+    hitlists: &[KappaResultHitList],
+) -> Option<crate::seqid::family::FamilyPlan> {
+    let spans: Vec<std::ops::Range<usize>> = if tab.batch_starts.is_empty() {
+        vec![0..hitlists.len()]
+    } else {
+        tab.batch_starts
+            .iter()
+            .enumerate()
+            .map(|(at, &start)| {
+                start..tab
+                    .batch_starts
+                    .get(at + 1)
+                    .copied()
+                    .unwrap_or(hitlists.len())
+            })
+            .collect()
+    };
+    let query_ids = |q_idx: usize| {
+        tab.queries
+            .get(q_idx)
+            .and_then(FastaRecord::believed)
+            .map(|believed| believed.ids.as_slice())
+    };
+    let mut state = crate::seqid::family::FamilyState::default();
+    match tab.shown {
+        ShownSubjects::Fasta { parsed, .. } => {
+            let records: Vec<&crate::report::db_subject::ParsedSubject> = parsed
+                .iter()
+                .flatten()
+                .map(|subject| &**subject)
+                .collect();
+            state.plan_records(&query_ids, &records, &spans)
+        }
+        ShownSubjects::Database {
+            reported, database, ..
+        } => {
+            let fills: Vec<crate::seqid::family::BatchFill<'_>> = spans
+                .iter()
+                .map(|span| crate::seqid::family::BatchFill {
+                    queries: span.clone(),
+                    hits: hitlists
+                        .get(span.clone())
+                        .into_iter()
+                        .flatten()
+                        .flat_map(KappaResultHitList::lists)
+                        .filter(|list| !list.hsps.hsps.is_empty())
+                        .filter_map(|list| reported.parsed_subject(list.oid as usize))
+                        .collect(),
+                    prefetch: reported.prefetch.prefetches(span.start),
+                })
+                .collect();
+            state.plan_loads(&query_ids, &fills, |before| database.loads_after(before))
+        }
+    }
+}
+
 /// Writes the report of every query of `hitlists` (indexed by query, sorted for the report by
 /// `render`) to `writer`: outfmt 20's header line first, then for each query its warnings (and the
 /// taxonomy database's warning of its formatter) before its lines, and outfmt 7's last line after
@@ -213,13 +282,18 @@ pub(super) fn write_tblastn_tabular(
         }
         _ => Vec::new(),
     };
+    // The rows' record of the GenBank, EMBL and DDBJ families (item 6g; the organism report
+    // prints no Seq-id of a handle).
+    let family = (spec.kind != TabularKind::TaxReport)
+        .then(|| family_plan(tab, hitlists))
+        .flatten();
     let subjects = match tab.shown {
         ShownSubjects::Fasta { parsed, .. } => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed,
             records: tab.subject_records,
-            family: None,
+            family: family.as_ref(),
         },
         ShownSubjects::Database {
             reported,
@@ -237,7 +311,7 @@ pub(super) fn write_tblastn_tabular(
             taxonomy: &tab.inputs.taxonomy,
             loads: &reported.loads,
             seen: *seen,
-            family: None,
+            family: family.as_ref(),
         },
     };
     let names = tab.inputs.names.as_ref();
@@ -337,7 +411,8 @@ pub(super) fn write_tblastn_tabular(
         let searched_length = query_letters.len();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
         let query_length = tab.inputs.range_length.unwrap_or(searched_length);
-        let tabular_query = TabularQuery::of_ids(query.believed(), query.shown_id(), query_length);
+        let tabular_query = TabularQuery::of_ids(query.believed(), query.shown_id(), query_length)
+            .with_id(family.as_ref().and_then(|family| family.query_id(q_idx)));
         let hit_count: usize = hitlist
             .lists()
             .iter()

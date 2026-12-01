@@ -3178,6 +3178,7 @@ fn search(
                         .as_ref()
                         .expect("a database search has its Database: lines"),
                     reported,
+                    database,
                     oids: database.oid_map(),
                     hard_masked,
                     seen: query_bioseqs.numbered_from(0),

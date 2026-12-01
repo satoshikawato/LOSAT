@@ -609,7 +609,7 @@ fn pssm_rows(
         return Err(RpsError::Blast("PSSM too large for this sequence"));
     }
     rows[seq_size] = [-BLAST_SCORE_MAX; BLASTAA_SIZE];
-    Ok(QueryPssm { rows })
+    Ok(QueryPssm::new(rows))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1009-1057

@@ -46,13 +46,21 @@ def counts(root: Path, exempt: dict | None = None) -> dict[tuple[str, str], int]
     return {key: found.n for key, found in ratchet.count(root, exempt)[0].items()}
 
 
+def full(row: str) -> str:
+    """`file kind count` is a row whose `frozen` is its count; longer rows are taken as given."""
+    cells = row.split("\t")
+    return "\t".join([*cells, cells[2]] if len(cells) == 3 else cells)
+
+
 def run(root: Path, rows: list[str] | None, *extra: str, exempt: list[str] | None = None
         ) -> tuple[int, str]:
     if rows is not None:
         write(root, "LOSAT/tests/batch_driver_sites.tsv",
-              "# comment\nfile\tkind\tcount\tcase\n" + "".join(f"{row}\n" for row in rows))
+              "# comment\nfile\tkind\tcount\tfrozen\tcase\n"
+              + "".join(f"{full(row)}\n" for row in rows))
     write(root, "LOSAT/tests/batch_driver_exempt.tsv",
-          "# comment\nfile\titerated\tcount\treason\n" + "".join(f"{row}\n" for row in exempt or []))
+          "# comment\nfile\titerated\tcount\treason\n"
+          + "".join(f"{row}\n" for row in exempt or []))
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = ratchet.main(["--root", str(root), *extra])
@@ -90,7 +98,8 @@ class CountTests(unittest.TestCase):
             "impl std::error::Error for ErrorAfterBatchReports {}\n"
             "fn f(e: anyhow::Error) -> Option<ErrorAfterBatchReports> {\n"
             "    if e.is::<ErrorAfterBatchReports>() {}\n"
-            "    match e.downcast::<ErrorAfterBatchReports>() { Ok(x) => x.title_posts(), _ => 0 };\n"
+            "    match e.downcast::<ErrorAfterBatchReports>() {\n"
+            "        Ok(x) => x.title_posts(), _ => 0 };\n"
             "    ErrorAfterBatchReports::title_posts(&x);\n"
             "    let Ok(ErrorAfterBatchReports { error, .. }) = r else { return };\n"
             "    let ErrorAfterBatchReports { error, query } = x;\n"
@@ -187,6 +196,60 @@ class CountTests(unittest.TestCase):
             {"loop": 4},
         )
 
+    def test_while_let_collect_and_a_for_each_after_a_block_closure_are_loops(self) -> None:
+        self.check(
+            "fn f() {\n"
+            "    while let Some(batch) = query_batches.pop_front() { g(batch)?; }\n"
+            "    while let Some(b) = reader.next_ranged_batch() {}\n"
+            "    while let Some(x) = queue.pop() {}\n"
+            "    while i < batches.len() {}\n"
+            "    let r: Vec<_> = query_batches.iter().map(|b| search(b)).collect::<Result<_>>()?;\n"
+            "    let v = query_batches.iter().map(|b| s(b)).collect::<anyhow::Result<Vec<_>>>();\n"
+            "    let w: Vec<_> = query_batches.iter().map(|b| search(b)).collect::<Vec<_>>();\n"
+            "    let u = other.iter().map(|b| search(b)).collect::<Result<Vec<_>, E>>()?;\n"
+            "    query_batches.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+            "    items.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+            "    items.iter().for_each(|x| { let batches = 1; });\n"
+            "}\n",
+            {"loop": 5},
+        )
+
+    def test_a_chain_ends_at_the_statement_not_at_a_block_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {BLASTN: (
+                "fn f() {\n"
+                "    let done = 1;\n"
+                "    run(|| { x(); }, query_batches.len());\n"
+                "    items.iter().map(|b| { g(b) }).for_each(|x| h(x));\n"
+                "    let e = match r { A => query_batches.iter().for_each(|b| h(b)), B => () };\n"
+                "}\n")})
+            sites = ratchet.count(root)[0][(BLASTN, "loop")].sites
+            self.assertEqual([site.where.rsplit(":", 1)[1] for site in sites], ["5"])
+            self.assertEqual(sites[0].text, "for_each over query_batches.iter()")
+
+    def test_a_rename_of_the_wrap_type_is_found_anywhere_outside_test_code(self) -> None:
+        for text in (
+            "#[cfg(test)]\nmod t { use crate::x::ErrorAfterBatchReports as T; }\n"
+            "use crate::x::ErrorAfterBatchReports as Late;\nfn f() { Late::new(e); }\n",
+            "type Late = ErrorAfterBatchReports;\nfn f() { Late::new(e); Late { error: e }; }\n",
+            "type Late = crate::blastinput::app::ErrorAfterBatchReports;\n",
+            "type Late = ErrorAfterBatchReports;\n#[cfg(test)]\nmod t { type T = X; }\n",
+        ):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                make_tree(root, {BLASTN: text})
+                code, out = run(root, [])
+                self.assertEqual(code, 2, out)
+                self.assertIn("is renamed", out)
+        with tempfile.TemporaryDirectory() as tmp:  # in test code, and not a rename
+            root = Path(tmp)
+            make_tree(root, {BLASTN: (
+                "#[cfg(test)]\nmod t { use crate::x::ErrorAfterBatchReports as T; }\n"
+                "#[cfg(test)]\ntype U = ErrorAfterBatchReports;\n"
+                "type R = Result<ErrorAfterBatchReports, E>;\n")})
+            self.assertEqual(run(root, [])[0], 0)
+
     def test_run_query_batches_next_ranged_batch_and_the_planner(self) -> None:
         self.check(
             "fn run_query_batches() {}\n"
@@ -263,7 +326,8 @@ class CountTests(unittest.TestCase):
             make_tree(root, {
                 "blastinput/mod.rs": "pub mod query_batch;\npub mod seq_range;\n",
                 "blastinput/query_batch.rs":
-                    "fn a() { read_batches(x); next_ranged_batch(y); write_pairwise_prologs(w); }\n",
+                    "fn a() { read_batches(x); next_ranged_batch(y); "
+                    "write_pairwise_prologs(w); }\n",
                 "blastinput/seq_range.rs": "fn a() { for b in batches {} x.batches(n); }\n",
             })
             self.assertEqual(counts(root), {("blastinput/query_batch.rs", "prolog"): 1})
@@ -276,6 +340,19 @@ class CountTests(unittest.TestCase):
                 "    for b in &mut batches {}\n    for b in batches {}\n}\n")})
             exempt = {(BLASTN, "&mut batches"): (2, "simd lanes")}
             self.assertEqual(counts(root, exempt), {(BLASTN, "loop"): 2})
+
+    def test_a_test_loop_does_not_take_the_exemption_of_a_production_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {BLASTN: (
+                "#[cfg(test)]\nmod t { fn a() { for b in &mut batches {} } }\n"
+                "fn f() { for b in &mut batches {} }\n"
+                "fn g() { for b in &mut batches {} }\n")})
+            exempt = {(BLASTN, "&mut batches"): (1, "simd lanes")}
+            got, used = ratchet.count(root, exempt)
+            self.assertEqual({key: found.n for key, found in got.items()}, {(BLASTN, "loop"): 1})
+            self.assertEqual(used, {(BLASTN, "&mut batches"): 1})
+            self.assertEqual(got[(BLASTN, "loop")].sites[0].where.rsplit(":", 1)[1], "4")
 
     def test_test_code_is_left_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -335,7 +412,7 @@ class RatchetTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("unexpected=0\tstale=0", out)
 
-    def test_a_count_above_the_list_is_unexpected_with_the_first_new_site(self) -> None:
+    def test_a_count_above_the_row_is_unexpected_and_names_every_site(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.tree(root)
@@ -344,26 +421,56 @@ class RatchetTests(unittest.TestCase):
             line = next(l for l in out.splitlines() if l.startswith("UNEXPECTED"))
             cells = line.split("\t")
             self.assertEqual(cells[1:4], [BLASTN, "wrap", "found=2 listed=1"])
-            self.assertIn(f"LOSAT/src/{BLASTN}:2 ", cells[4])  # every site, the new one is among them
+            self.assertIn(f"LOSAT/src/{BLASTN}:2 ", cells[4])  # every site: the new one is one
             self.assertIn(f"LOSAT/src/{BLASTN}:3 ", cells[4])
             self.assertIn("unexpected=1\tstale=0", out)
-            self.assertIn(f"LOSAT/src/{BLASTN}:2", line)  # every site of the row, not only one
-            self.assertIn(f"LOSAT/src/{BLASTN}:3", line)
-            self.assertIn("raise the row and name the case", line)
+            self.assertIn("above the row", line)
 
-    def test_a_raised_row_with_a_case_passes_and_a_count_without_a_raised_row_fails(self) -> None:
+    def test_the_message_names_the_cut_and_the_driver_once_it_exists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.tree(root)
-            code, out = run(root, [f"{BLASTN}\twrap\t2\t#1900 F1 step 3: a v0.2.0 fix",
-                                   f"{BLASTN}\treader\t1\t"])
+            code, out = run(root, [f"{BLASTN}\twrap\t1", f"{BLASTN}\treader\t1"])
+            line = next(l for l in out.splitlines() if l.startswith("UNEXPECTED"))
+            self.assertIn("until the v0.2.0 cut (2026-12-04 18:00 JST)", line)
+            self.assertIn("name itself in column case", line)
+            self.assertIn("after it, move the code onto the one batch driver", line)
+            self.assertIn("batch_run.rs, once it exists", line)
+
+    def test_a_raised_row_passes_with_a_case_and_fails_without(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            code, out = run(root, [f"{BLASTN}\twrap\t2\t1\t#1900 a v0.2.0 fix",
+                                   f"{BLASTN}\treader\t1"])
             self.assertEqual(code, 0, out)
-            code, out = run(root, [f"{BLASTN}\twrap\t1\t", f"{BLASTN}\treader\t1\t"])
+            code, out = run(root, [f"{BLASTN}\twrap\t2\t1\t", f"{BLASTN}\treader\t1"])
+            self.assertEqual(code, 1, out)  # raised above `frozen`, no case
+            self.assertIn(f"UNEXPECTED\t{BLASTN}\twrap\tfound=2 listed=2", out)
+            self.assertIn("above the frozen 1 with an empty case", out)
+            code, out = run(root, [f"{BLASTN}\twrap\t2\t1", f"{BLASTN}\treader\t1"])
+            self.assertEqual(code, 1, out)  # a row of four cells has an empty case
+            code, out = run(root, [f"{BLASTN}\twrap\t1\t1\t#1900", f"{BLASTN}\treader\t1"])
+            self.assertEqual(code, 1, out)  # a case does not raise the row
+            self.assertIn("above the row", out)
+
+    def test_a_row_that_is_not_listed_has_frozen_0_and_needs_a_case(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            code, out = run(root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1\t0\t#1901"])
+            self.assertEqual(code, 0, out)
+            code, out = run(root, [f"{BLASTN}\twrap\t2", f"{BLASTN}\treader\t1\t0\t"])
             self.assertEqual(code, 1, out)
-            self.assertIn("UNEXPECTED", out)
-            code, out = run(root, [f"{BLASTN}\twrap\t2\t"])  # a new row (kind) needs its row
+            code, out = run(root, [f"{BLASTN}\twrap\t2"])
             self.assertEqual(code, 1, out)
-            code, out = run(root, [f"{BLASTN}\twrap\t2\t", f"{BLASTN}\treader\t1\t#1901"])
+            self.assertIn(f"UNEXPECTED\t{BLASTN}\treader\tfound=1 listed=0", out)
+
+    def test_a_case_may_stay_on_a_row_that_fell_back_to_frozen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            code, out = run(root, [f"{BLASTN}\twrap\t2\t2\t#1900", f"{BLASTN}\treader\t1"])
             self.assertEqual(code, 0, out)
 
     def test_an_unlisted_file_or_kind_is_unexpected(self) -> None:
@@ -382,6 +489,11 @@ class RatchetTests(unittest.TestCase):
                                    "algorithm/blastn/gone.rs\tloop\t1"])
             self.assertEqual(code, 0, out)  # STALE alone does not fail
             self.assertEqual(run(root, None, "--strict")[0], 1)
+            self.assertIn(
+                "::warning file=LOSAT/tests/batch_driver_sites.tsv::STALE "
+                f"{BLASTN} wrap: 2 of 3 sites left: lower the row to 2", out)
+            self.assertIn("::warning file=LOSAT/tests/batch_driver_sites.tsv::STALE "
+                          "algorithm/blastn/gone.rs loop: 0 of 1 sites left: remove the row", out)
             self.assertIn(f"STALE\t{BLASTN}\twrap\tfound=2 listed=3", out)
             self.assertIn("STALE\talgorithm/blastn/gone.rs\tloop\tfound=0 listed=1\t-", out)
             self.assertIn("unexpected=0\tstale=2", out)
@@ -394,6 +506,7 @@ class RatchetTests(unittest.TestCase):
             code, out = run(root, rows)
             self.assertEqual(code, 0, out)
             self.assertIn(f"STALE\t{BLASTN}\twrap", out)
+            self.assertNotIn("UNEXPECTED", out)
             code, out = run(root, rows, "--strict")
             self.assertEqual(code, 1, out)
             self.assertIn("unexpected=0\tstale=1", out)
@@ -411,8 +524,9 @@ class RatchetTests(unittest.TestCase):
             root = Path(tmp)
             self.tree(root)
             other = root / "other.tsv"
-            other.write_text(f"file\tkind\tcount\tcase\n{BLASTN}\twrap\t2\n{BLASTN}\treader\t1\n",
-                             encoding="utf-8")
+            other.write_text(
+                f"file\tkind\tcount\tfrozen\tcase\n{BLASTN}\twrap\t2\t2\n"
+                f"{BLASTN}\treader\t1\t1\n", encoding="utf-8")
             code, out = run(root, [f"{BLASTN}\twrap\t1"], "--sites", str(other))
             self.assertEqual(code, 0, out)
             self.assertIn("unexpected=0\tstale=0", out)
@@ -425,6 +539,8 @@ class RatchetTests(unittest.TestCase):
             code, out = run(root, rows, exempt=[f"{BLASTN}\t&mut batches\t1\tsimd lanes"])
             self.assertEqual(code, 0, out)
             self.assertIn(f"STALE\t{BLASTN}\texempt\tfound=0 listed=1", out)
+            self.assertIn("::warning file=LOSAT/tests/batch_driver_exempt.tsv::STALE "
+                          f"{BLASTN} `&mut batches`: 0 of 1 loops left: remove the row", out)
             self.assertEqual(run(root, rows, "--strict",
                                  exempt=[f"{BLASTN}\t&mut batches\t1\tsimd lanes"])[0], 1)
             for bad in (
@@ -443,35 +559,63 @@ class RatchetTests(unittest.TestCase):
                 "fn f() { Late::new(e); }\n")})
             code, out = run(root, [])
             self.assertEqual(code, 2, out)
-            self.assertIn("renames the type", out)
+            self.assertIn("is renamed", out)
             self.assertIn(f"LOSAT/src/{BLASTN}:1", out)
 
-    def test_list_prints_every_count_as_rows_and_exits_0(self) -> None:
+    def test_list_without_a_list_file_freezes_every_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.tree(root)
             code, out = run(root, None, "--list")
             self.assertEqual(code, 0, out)
             self.assertEqual(out.splitlines(), [
-                "file\tkind\tcount\tcase", f"{BLASTN}\twrap\t2\t", f"{BLASTN}\treader\t1\t"])
+                "file\tkind\tcount\tfrozen\tcase", f"{BLASTN}\twrap\t2\t2\t",
+                f"{BLASTN}\treader\t1\t1\t"])
 
-    def test_list_keeps_the_case_of_a_row(self) -> None:
+    def test_list_keeps_the_case_and_frozen_and_gives_a_new_row_frozen_0(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.tree(root)
             write(root, "LOSAT/tests/batch_driver_sites.tsv",
-                  f"file\tkind\tcount\tcase\n{BLASTN}\twrap\t1\t#1900 F1 step 3\n")
+                  f"file\tkind\tcount\tfrozen\tcase\n{BLASTN}\twrap\t1\t1\t#1900\n")
             code, out = run(root, None, "--list")
             self.assertEqual(code, 0, out)
             self.assertEqual(out.splitlines()[1:], [
-                f"{BLASTN}\twrap\t2\t#1900 F1 step 3", f"{BLASTN}\treader\t1\t"])
+                f"{BLASTN}\twrap\t2\t1\t#1900", f"{BLASTN}\treader\t1\t0\t"])
+            # the listed rows after `--list` fail the check until the new row names its case
+            self.assertEqual(run(root, [f"{BLASTN}\twrap\t2\t1\t#1900",
+                                        f"{BLASTN}\treader\t1\t0"])[0], 1)
+
+    def test_list_lowers_frozen_to_a_count_that_fell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            write(root, "LOSAT/tests/batch_driver_sites.tsv",
+                  f"file\tkind\tcount\tfrozen\tcase\n{BLASTN}\twrap\t5\t4\t#1900\n")
+            code, out = run(root, None, "--list")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(out.splitlines()[1], f"{BLASTN}\twrap\t2\t2\t#1900")
+
+    def test_list_with_a_malformed_list_exits_2_and_only_a_missing_list_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.tree(root)
+            write(root, "LOSAT/tests/batch_driver_sites.tsv", f"{BLASTN}\twrap\t2\n")
+            code, out = run(root, None, "--list")
+            self.assertEqual(code, 2, out)
+            self.assertIn("header", out)
+            write(root, "LOSAT/tests/batch_driver_sites.tsv",
+                  f"file\tkind\tcount\tfrozen\tcase\n{BLASTN}\twrap\ttwo\n")
+            self.assertEqual(run(root, None, "--list")[0], 2)
 
     def test_a_malformed_list_or_tree_exits_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.tree(root)
             for rows in (
-                [f"{BLASTN}\twrap\t2\tcase\textra"],
+                [f"{BLASTN}\twrap\t2\t1\tcase\textra"],
+                [f"{BLASTN}\twrap\t2\tcase"],  # `frozen` is not a number
+                [f"{BLASTN}\twrap\t2\t-1"],
                 [f"{BLASTN}\tsometimes\t2"],
                 [f"{BLASTN}\twrap\t0"],
                 [f"{BLASTN}\twrap\ttwo"],
@@ -483,7 +627,8 @@ class RatchetTests(unittest.TestCase):
             code, out = run(root, None)
             self.assertEqual(code, 2)
             self.assertIn("header", out)
-            write(root, "LOSAT/tests/batch_driver_sites.tsv", f"file\tkind\tcount\n{BLASTN}\twrap\t2\n")
+            write(root, "LOSAT/tests/batch_driver_sites.tsv",
+                  f"file\tkind\tcount\tcase\n{BLASTN}\twrap\t2\n")
             code, out = run(root, None)
             self.assertEqual(code, 2)
             self.assertIn("header", out)

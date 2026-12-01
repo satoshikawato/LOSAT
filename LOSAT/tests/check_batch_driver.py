@@ -12,11 +12,11 @@ c++/src/app/blast/blast_app_util.hpp:167). The other applications have the same 
 the batch-size mixer, c++/src/app/blast/blastn_app.cpp:261-272. LOSAT reads, searches and reports
 its query batches in several loops, and each marks the errors that come after the reports of the
 earlier batches with `ErrorAfterBatchReports` (`LOSAT/src/blastinput/app.rs`). The one driver that
-takes both over lives in `LOSAT/src/blastinput/batch_run.rs` once it exists: nothing else under
+takes both over is to live in `LOSAT/src/blastinput/batch_run.rs`: nothing else under
 `LOSAT/src` may then read the batches, write a program's prolog or wrap a batch's error. This
-check freezes the numbers of today, per source file and kind, so that a new loop or a new wrap
-fails CI and every step that moves a program onto the driver has to lower its rows; when every
-program is on the driver the list is empty.
+check freezes the numbers of 2026-12-01, per source file and kind, so that a new loop or a new
+wrap fails CI and every step that moves a program onto the driver has to lower its rows; when
+every program is on the driver the list is empty.
 
 Kinds counted, per file under `LOSAT/src` (the matching is on code with comments, string
 literals and char literals blanked, as in check_program_edges.py, whose masking, `cfg(test)`
@@ -24,18 +24,20 @@ reading and module walk this file imports; a `use` item is never a site):
 
 - `wrap`: a construction of `ErrorAfterBatchReports`: a struct literal `ErrorAfterBatchReports {
   ... }` (not the definition, an `impl` header, nor a pattern: a brace body that ends in `..`, or
-  that is followed by `=`, `=>`, `|` or a match guard `if`), or a path `ErrorAfterBatchReports::name`
-  of any associated function but `title_posts` (a method of an existing value); and a mention of
-  a program's helper that makes the wrap (`after_batch_reports` of blastn, `batch_failure` of
-  blastp and of tblastn, `search_error_held` of blastx) other than its `fn` line. A mention as a
-  type (`downcast_ref::<ErrorAfterBatchReports>()`, a signature) is not a construction. A rename
-  `ErrorAfterBatchReports as Other` stops the check (exit 2): the names above are how it counts.
+  that is followed by `=`, `=>`, `|` or a match guard `if`), or a path
+  `ErrorAfterBatchReports::name` of any associated function but `title_posts` (a method of an
+  existing value); and a mention of a program's helper that makes the wrap (`after_batch_reports`
+  of blastn, `batch_failure` of blastp and of tblastn, `search_error_held` of blastx) other than
+  its `fn` line. A mention as a type (`downcast_ref::<ErrorAfterBatchReports>()`, a signature) is
+  not a construction. A rename (`ErrorAfterBatchReports as Other`, `type Other =
+  ErrorAfterBatchReports;`) stops the check (exit 2): the names above are how it counts.
 - `reader`: a mention of an entry point that reads the batches, other than its `fn` line:
   `read_query_batches`, `QueryBatches::`, `BatchCount::next_batch`, `read_batches` (blastx's
   `QueryStream::read_batches` and the reader's own), `read_source_batches`, `QueryBatchReader`
   (the type of the reader that blastx and rpstblastn pass to their loop), and a call
   `.batches(n)` of the planner `QueryInput::batches` (an argument that does not start with `&`:
-  the other `batches(&spans)` split a database's or a search's spans).
+  `batches(&spans)` splits a database's, a search's or one RPS volume's results, and the loops
+  over what it returns are counted as loops).
 - `prolog`: a mention of a program's prolog writer: `write_pairwise_prologs`,
   `write_first_batch_prologs`, `write_format_prolog`, `write_tabular_prolog`,
   `write_tabular_prolog_warning`, `write_exception_prolog`, `write_mapped_empty_prologs`, other
@@ -43,14 +45,16 @@ reading and module walk this file imports; a `use` item is never a site):
   same name in `report/` and `blast_formatter/` formats one prolog and is what the programs call).
 - `loop`: a mention of `next_ranged_batch` (other than its `fn` line) or of `run_query_batches`
   (blastx's and rpstblastn's loop and its callers; the `fn` line is one too, it is the loop), and
-  every `for .. in` (the pattern may hold braces) and `.for_each` / `.try_for_each` whose
+  every `for .. in` (the pattern may hold braces), `while let .. = ..`, `.for_each`,
+  `.try_for_each` and `.collect::<Result<..>>()` (a loop that ends at the first error) whose
   iterated expression names `batches` (`query_batches`, `batches.starts`, `call.batches`,
-  `batches.iter()`, ...). A loop is counted by what it iterates, not by whose variable it is: the
-  producers above are `reader` sites, and what they produce is named `..batches` in this code. A
-  loop that iterates something else under such a name (a database's volumes or chunks, the spans
-  of an RPS search) is reviewed and listed with its reason in
-  `LOSAT/tests/batch_driver_exempt.tsv` (`file<TAB>iterated expression<TAB>count<TAB>reason`, the
-  expression with its spaces collapsed); a loop that is not listed is a `loop` site.
+  `batches.iter()`, ...; for the iterator methods the whole chain before the call). A loop is
+  counted by what it iterates, not by whose variable it is: the producers above are `reader`
+  sites, and what they produce is named `..batches` in this code. A loop that iterates something
+  else under such a name (a database's volumes or chunks, the spans of an RPS search) is reviewed
+  and listed with its reason in `LOSAT/tests/batch_driver_exempt.tsv`
+  (`file<TAB>iterated expression<TAB>count<TAB>reason`, the expression with its spaces
+  collapsed); a loop that is not listed is a `loop` site.
 
 Not counted, by file: the reader's own module (`blastinput/query_batch.rs` and
 `blastinput/seq_range.rs`, kinds `reader` and `loop`: the module that defines the reader, which
@@ -64,21 +68,22 @@ The matching is simple on purpose and over- or under-counts at the margins (a ma
 name is not seen); the number only has to move when someone adds a loop or a wrap, and fall when
 one goes.
 
-`LOSAT/tests/batch_driver_sites.tsv` lists the frozen numbers (`file<TAB>kind<TAB>count<TAB>case`,
-the file under `LOSAT/src`, a count above 0). Until the v0.2.0 cut other lines still fix v0.2.0
-defects in their own program and may add a site (ESR DECISIONS 9, parent addition 2026-12-01): such
-a change raises its row's count (or adds a row) and names in `case`, free text, the pull request
-and/or the F1 case (a step of DESIGN_F1) the added count belongs to; `case` is empty for the rows
-frozen on 2026-12-01. Nothing is enforced by date: the check compares counts, and the reviewer
-reads `case`. After the cut the counts only fall again. The ratchet reports, one tab-separated
-line each, with every site of the row (a new site may be any of them: site N+1 in file order is not necessarily the new
-one):
-- UNEXPECTED (exit 1): a count above the list (or a file and kind not listed): a new loop or wrap.
-  Raise the row and name the case, or move the code onto the driver;
-- STALE: a count below the list, or a listed exemption that is gone. It is printed and does not
-  fail, so that another line's change that removes a site is never red because of this list. Line
-  RG-F runs `--strict`, which fails on STALE (exit 1), and lowers the lists in each driver step
-  (Owner-delegated 2026-12-01, DECISIONS F44-5).
+`LOSAT/tests/batch_driver_sites.tsv` lists the numbers
+(`file<TAB>kind<TAB>count<TAB>frozen<TAB>case`: the file under `LOSAT/src`, the count allowed now
+(above 0), the count of 2026-12-01 and, optional, free text). `frozen` is the number the ratchet
+started from and only falls. Until the v0.2.0 cut (2026-12-04 18:00 JST) other changes still fix
+v0.2.0 defects in their own program: such a change may add a site by raising the `count` of its
+row (or adding a row with `frozen` 0) and naming its pull request in `case`. After the cut, move
+the code onto the one batch driver instead. The check holds no date: it compares counts, and a
+reviewer reads `case`. The ratchet reports, one tab-separated line each, with every site of the
+row (a new site may be any of them: site N+1 in file order is not necessarily the new one):
+- UNEXPECTED (exit 1): a count above `count` (or a file and kind not listed), or above `frozen`
+  with an empty `case`: a new loop or wrap. Raise the row and name the pull request in `case`
+  (until the cut above), or move the code onto the driver;
+- STALE: a count below `count`, or a listed exemption that is gone. It is printed, with a GitHub
+  `::warning file=LOSAT/tests/batch_driver_sites.tsv::` annotation that names the row and the count
+  to lower it to, and does not fail, so that a change elsewhere that removes a site is never red
+  because of this list: that change lowers its row. `--strict` fails on STALE too (exit 1).
 
 Not seen: a file brought in by `include!`; a `mod x;` whose file cannot be found, or one with
 `#[cfg_attr(..., path = "...")]`, stops the check (exit 2) instead of being skipped.
@@ -86,11 +91,14 @@ Not seen: a file brought in by `include!`; a `mod x;` whose file cannot be found
 Usage: python3 LOSAT/tests/check_batch_driver.py --root .
        python3 LOSAT/tests/check_batch_driver.py --root . --strict
        python3 LOSAT/tests/check_batch_driver.py --root . --list
-       (`--list` prints the header line and every count as list rows: keep the `#` lines at the
-       top of the list and put the `--list` output below them. `--sites FILE` reads another list.)
+       (`--list` prints the header line and every count as list rows; a row keeps its `case` and
+       its `frozen` (lowered to the count when that is lower), a row that is not yet listed gets
+       `frozen` 0, and with no list file every `frozen` is the count. Keep the `#` lines at the
+       top of the list and put the `--list` output below them. `--sites FILE` reads another list.
+       A list that exists and is malformed exits 2.)
 Exit status: 0 clean (STALE is printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a source file
 or a list could not be read or is malformed, a `mod x;` cannot be followed, or
-`ErrorAfterBatchReports` is renamed with `as`.
+`ErrorAfterBatchReports` is renamed (`as`, or `type X = ..`).
 """
 
 from __future__ import annotations
@@ -104,14 +112,15 @@ from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader, one module walk)
+# A sibling checker: one masking, one `cfg(test)` reader, one module walk.
+from check_program_edges import (  # noqa: E402
     SourceFile,
     walk_modules,
 )
 
 SRC_DIR = ("LOSAT", "src")
 LIST_NAME = "batch_driver_sites.tsv"
-LIST_HEADER = ("file", "kind", "count", "case")
+LIST_HEADER = ("file", "kind", "count", "frozen", "case")
 EXEMPT_NAME = "batch_driver_exempt.tsv"
 EXEMPT_HEADER = ("file", "iterated", "count", "reason")
 KINDS = ("wrap", "reader", "prolog", "loop")
@@ -127,6 +136,9 @@ BLASTX_DIR = "algorithm/blastx/"
 WRAP_LITERAL_RE = re.compile(r"\bErrorAfterBatchReports\s*\{")
 WRAP_PATH_RE = re.compile(r"\bErrorAfterBatchReports\s*::\s*([A-Za-z_][A-Za-z0-9_]*)")
 WRAP_ALIAS_RE = re.compile(r"\bErrorAfterBatchReports\s+as\b")
+WRAP_TYPE_ALIAS_RE = re.compile(
+    r"\btype\s+\w+\s*=\s*(?:[A-Za-z_]\w*\s*::\s*)*ErrorAfterBatchReports\s*;"
+)
 WRAP_NOT_CONSTRUCTORS = frozenset({"title_posts"})
 HEAD_BEFORE_LITERAL_RE = re.compile(r"\b(?:struct|impl|for)\s+(?:[A-Za-z_][A-Za-z0-9_:]*::)?$")
 PATTERN_AFTER_RE = re.compile(r"[\s)]*(?:=>|=(?!=)|\||if\b)")
@@ -154,7 +166,11 @@ USE_RE = re.compile(r"(?<![A-Za-z0-9_])use\s[^;]*;")
 LOOP_NAME_RE = re.compile(r"\bnext_ranged_batch\b")
 LOOP_FN_RE = re.compile(r"\brun_query_batches\b")  # its `fn` line is the loop: counted
 FOR_RE = re.compile(r"\bfor\b")
+WHILE_LET_RE = re.compile(r"\bwhile\s+let\b")
 FOR_EACH_RE = re.compile(r"\.\s*(?:try_)?for_each\s*\(")
+COLLECT_RESULT_RE = re.compile(r"\.\s*collect\s*::\s*<\s*(?:[A-Za-z_]\w*\s*::\s*)*Result\b")
+CHAIN_CHARS = frozenset("_.:?!&*<>'")
+ARROWS = ("=>", "->")
 WORD_RE = re.compile(r"[A-Za-z0-9_]")
 LOOP_SOURCE_RE = re.compile(r"\b\w*batches\w*\b")
 
@@ -164,6 +180,13 @@ class Site:
     where: str  # `LOSAT/src/...:line`
     text: str  # what matched
     expr: str = ""  # a loop: the iterated expression, spaces collapsed
+
+
+@dataclass
+class Row:
+    count: int  # allowed now
+    frozen: int  # of 2026-12-01
+    case: str  # the pull request that raised the row
 
 
 @dataclass
@@ -311,26 +334,75 @@ def for_header(source: SourceFile, end: int) -> tuple[int, int] | None:
     return None
 
 
+def while_let_header(source: SourceFile, end: int) -> tuple[int, int] | None:
+    """The scrutinee of the `while let` whose keywords end at `end`: its first and last offset."""
+    masked, pairs = source.masked, source.pairs
+    eq = None
+    i = end
+    while i < len(masked):
+        c = masked[i]
+        if c in "([{":
+            close = pairs.get(i)
+            if close is None:
+                return None
+            if c == "{" and eq is not None:
+                return eq, i  # the loop's body
+            i = close + 1
+            continue
+        if c in ";}":
+            return None
+        if eq is None and c == "=" and masked[i + 1 : i + 2] not in ("=", ">") \
+                and masked[i - 1] not in "<>!=":
+            eq = i + 1
+        i += 1
+    return None
+
+
+def chain_start(source: SourceFile, at: int) -> int:
+    """The start of the method chain that ends before the `.` at `at`: groups in brackets and
+    closures are skipped as a whole, and the chain ends at `;`, `,`, `=`, `|` or an open bracket."""
+    masked = source.masked
+    opens = {close: open_ for open_, close in source.pairs.items()}
+    i = at
+    while i > 0:
+        c = masked[i - 1]
+        if c in ")]}":
+            open_ = opens.get(i - 1)
+            if open_ is None:
+                break
+            i = open_
+        elif c.isalnum() or c.isspace() or (c in CHAIN_CHARS and masked[i - 2 : i] not in ARROWS):
+            i -= 1
+        else:
+            break
+    return i
+
+
 def loop_matches(source: SourceFile, uses: list[tuple[int, int]]) -> list[tuple[int, str, str]]:
     """(offset, text, iterated expression) per loop."""
     masked = source.masked
     found = [(at, text, "") for at, text in named_matches(masked, LOOP_NAME_RE, uses, skip_fn=True)]
     found += [(at, text, "") for at, text in named_matches(masked, LOOP_FN_RE, uses, skip_fn=False)]
+    iterated = []  # (offset, text, expression)
     for m in FOR_RE.finditer(masked):
         span = for_header(source, m.end())
-        if span is None:
-            continue
-        expr = re.sub(r"\s+", " ", masked[span[0] : span[1]]).strip()
-        if LOOP_SOURCE_RE.search(expr):
-            found.append((m.start(), "for .. in " + expr[:60], expr))
-    for m in FOR_EACH_RE.finditer(masked):
-        start = max(0, m.start() - 400)
-        for c in ";{}":
-            start = max(start, masked.rfind(c, start, m.start()) + 1)
-        receiver = re.sub(r"\s+", " ", masked[start : m.start()]).strip()
-        if LOOP_SOURCE_RE.search(receiver):
-            found.append((m.start(), "for_each over " + receiver[-60:], receiver))
-    return found
+        if span is not None:
+            expr = collapse(masked[span[0] : span[1]])
+            iterated.append((m.start(), "for .. in " + expr[:60], expr))
+    for m in WHILE_LET_RE.finditer(masked):
+        span = while_let_header(source, m.end())
+        if span is not None:
+            expr = collapse(masked[span[0] : span[1]])
+            iterated.append((m.start(), "while let .. = " + expr[:60], expr))
+    for regex, what in ((FOR_EACH_RE, "for_each over "), (COLLECT_RESULT_RE, "collect over ")):
+        for m in regex.finditer(masked):
+            expr = collapse(masked[chain_start(source, m.start()) : m.start()])
+            iterated.append((m.start(), what + expr[-60:], expr))
+    return found + [site for site in iterated if LOOP_SOURCE_RE.search(site[2])]
+
+
+def collapse(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def exempt_rest(
@@ -363,14 +435,15 @@ def count(
             continue
         source = sources[rel]
         masked = source.masked
-        alias = WRAP_ALIAS_RE.search(masked)
-        if alias and not source.in_test(alias.start()):
-            raise ValueError(
-                f"{prefix}{rel}:{source.line(alias.start())}: `ErrorAfterBatchReports as ..` "
-                "renames the type, which this check cannot count: use its name"
-            )
+        for alias in (*WRAP_ALIAS_RE.finditer(masked), *WRAP_TYPE_ALIAS_RE.finditer(masked)):
+            if not source.in_test(alias.start()):
+                raise ValueError(
+                    f"{prefix}{rel}:{source.line(alias.start())}: `ErrorAfterBatchReports` is "
+                    "renamed (`as ..` or `type X = ..`), which this check cannot count: "
+                    "use its name"
+                )
         uses = use_spans(masked)
-        loops = loop_matches(source, uses)
+        loops = [site for site in loop_matches(source, uses) if not source.in_test(site[0])]
         if rel in OWN_FILES and "loop" in OWN_FILES[rel]:
             loops = []
         else:
@@ -406,26 +479,28 @@ def read_rows(path: Path, header: tuple[str, ...]) -> list[tuple[int, list[str]]
     return rows[1:]
 
 
-def load_listed(path: Path) -> dict[tuple[str, str], tuple[int, str]]:
-    """The rows of the list: (file, kind) -> (count, case)."""
-    listed: dict[tuple[str, str], tuple[int, str]] = {}
+def load_listed(path: Path) -> dict[tuple[str, str], Row]:
+    """The rows of the list: (file, kind) -> Row."""
+    listed: dict[tuple[str, str], Row] = {}
     for number, cells in read_rows(path, LIST_HEADER):
-        if len(cells) == 3:
-            cells.append("")  # a row may end after the count
+        if len(cells) == len(LIST_HEADER) - 1:
+            cells.append("")  # a row may end after `frozen`
         if (
-            len(cells) != 4
+            len(cells) != len(LIST_HEADER)
             or not cells[0].endswith(".rs")
             or cells[1] not in KINDS
             or not re.fullmatch(r"[1-9][0-9]*", cells[2])
+            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", cells[3])
         ):
             raise ValueError(
-                f"{path}:{number}: want `file<TAB>kind<TAB>count<TAB>case` with the file under "
-                f"LOSAT/src, kind {' or '.join(KINDS)}, a count above 0 and a free-text case"
+                f"{path}:{number}: want `file<TAB>kind<TAB>count<TAB>frozen<TAB>case` with the "
+                f"file under LOSAT/src, kind {' or '.join(KINDS)}, a count above 0, a frozen "
+                "count and a free-text case"
             )
         key = (cells[0], cells[1])
         if key in listed:
             raise ValueError(f"{path}:{number}: {cells[0]} {cells[1]} is listed twice")
-        listed[key] = (int(cells[2]), cells[3].strip())
+        listed[key] = Row(int(cells[2]), int(cells[3]), cells[4].strip())
     return listed
 
 
@@ -455,12 +530,29 @@ def load_exempt(path: Path) -> dict[tuple[str, str], tuple[int, str]]:
 
 
 def print_list(
-    counts: dict[tuple[str, str], Count], cases: dict[tuple[str, str], tuple[int, str]]
+    counts: dict[tuple[str, str], Count], listed: dict[tuple[str, str], Row] | None
 ) -> None:
-    """The rows for the list; a row keeps the `case` it has in the current list."""
+    """The rows for the list. A row keeps its `case` and its `frozen` (lowered to the count when
+    that is lower); a row that is not listed has `frozen` 0, and so has to name its case. Without
+    a list, every `frozen` is the count."""
     print("\t".join(LIST_HEADER))
     for (rel, kind), found in counts.items():
-        print(f"{rel}\t{kind}\t{found.n}\t{cases.get((rel, kind), (0, ''))[1]}")
+        if listed is None:
+            frozen, case = found.n, ""
+        else:
+            row = listed.get((rel, kind), Row(0, 0, ""))
+            frozen, case = min(row.frozen, found.n), row.case
+        print(f"{rel}\t{kind}\t{found.n}\t{frozen}\t{case}")
+
+
+def annotate(path: Path, root: Path, message: str) -> None:
+    """A GitHub annotation on the list, so that the change that removes a site sees it."""
+    try:
+        shown = path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        shown = path.as_posix()
+    text = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::warning file={shown}::STALE {text}")
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -483,34 +575,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         counts, used = count(root, exempt)
         if args.list:
             try:
-                cases = load_listed(sites_path)
-            except (OSError, ValueError):
-                cases = {}  # no list yet, or a broken one: the rows are written without cases
-            print_list(counts, cases)
+                listed = load_listed(sites_path)
+            except FileNotFoundError:
+                listed = None  # no list yet: the first rows
+            print_list(counts, listed)
             return 0
         listed = load_listed(sites_path)
     except (OSError, ValueError) as error:
         print(f"batch-driver ratchet error: {error}", file=sys.stderr)
         return 2
     unexpected = stale = 0
+    rule = (
+        "until the v0.2.0 cut (2026-12-04 18:00 JST) a pull request that adds a site may raise "
+        f"its row in {sites_path.name} and name itself in column case; after it, move the code "
+        "onto the one batch driver (LOSAT/src/blastinput/batch_run.rs, once it exists)"
+    )
     for (rel, kind), found in counts.items():
-        frozen = listed.get((rel, kind), (0, ""))[0]
-        if found.n > frozen:
-            unexpected += 1
-            every = "; ".join(f"{site.where} {site.text}" for site in found.sites)
-            print(f"UNEXPECTED\t{rel}\t{kind}\tfound={found.n} listed={frozen}\t{every}\t"
-                  f"a new {describe(kind)}: raise the row and name the case, or move the code "
-                  f"onto the driver (LOSAT/src/blastinput/batch_run.rs) ({sites_path.name}, "
-                  f"column case); the new site is one of those listed")
-    for (rel, kind), (frozen, _case) in sorted(listed.items()):
+        row = listed.get((rel, kind), Row(0, 0, ""))
+        if found.n > row.count:
+            why = f"a new {describe(kind)} (above the row): {rule}"
+        elif found.n > row.frozen and not row.case:
+            why = (f"a site above the frozen {row.frozen} with an empty case: name the pull "
+                   f"request in column case ({rule})")
+        else:
+            continue
+        unexpected += 1
+        every = "; ".join(f"{site.where} {site.text}" for site in found.sites)
+        print(f"UNEXPECTED\t{rel}\t{kind}\tfound={found.n} listed={row.count}\t{every}\t"
+              f"{why}; the new site is one of those listed")
+    for (rel, kind), row in sorted(listed.items()):
         found = counts.get((rel, kind))
         n = found.n if found else 0
-        if n < frozen:
+        if n < row.count:
             stale += 1
             where = found.sites[0].where if found else "-"
-            action = "lower the row" if n else "remove the row"
-            print(f"STALE\t{rel}\t{kind}\tfound={n} listed={frozen}\t{where}\t-\t"
+            action = f"lower the row to {n}" if n else "remove the row"
+            print(f"STALE\t{rel}\t{kind}\tfound={n} listed={row.count}\t{where}\t-\t"
                   f"fewer sites than listed: {action} in {sites_path.name} (fewer is welcome)")
+            annotate(sites_path, root, f"{rel} {kind}: {n} of {row.count} sites left: {action}")
     for (rel, expr), (frozen, _reason) in sorted(exempt.items()):
         n = used.get((rel, expr), 0)
         if n < frozen:
@@ -518,6 +620,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             action = f"lower the row to {n}" if n else "remove the row"
             print(f"STALE\t{rel}\texempt\tfound={n} listed={frozen}\t-\t{expr}\t"
                   f"fewer loops than listed: {action} in {exempt_path.name} (fewer is welcome)")
+            annotate(exempt_path, root, f"{rel} `{expr}`: {n} of {frozen} loops left: {action}")
     total = sum(found.n for found in counts.values())
     print(f"batch-driver ratchet\trows={len(counts)}\tlisted={len(listed)}\tsites={total}\t"
           f"exempt={sum(used.values())}\tunexpected={unexpected}\tstale={stale}")

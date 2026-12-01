@@ -30,6 +30,7 @@ pub(crate) use work::Env;
 /// `None` stream ([`PyStdStream::none`]); one that is a directory stops the run before it starts,
 /// as it stops Python's interpreter ([`py_stdio::stops_at_start`]).
 pub(crate) fn run(words: &[OsString]) -> i32 {
+    ignore_file_size_signal();
     let (out_closed, err_closed) = crate::cli::closed_at_start();
     if let Some(status) = py_stdio::stops_at_start(err_closed) {
         return status;
@@ -51,6 +52,25 @@ pub(crate) fn run(words: &[OsString]) -> i32 {
     };
     run_on(words, &env, &mut stdout, &mut stderr)
 }
+
+/// Sets SIGXFSZ to "ignore", as Python's interpreter does when it starts, before it opens its
+/// standard streams: a write past the file size limit (`ulimit -f`) then fails with EFBIG, and the
+/// run ends where NCBI's script ends (exit status 1 after a failed write, or 120 when the last
+/// flush fails), in place of the kernel ending the process with that signal. The one direct libc
+/// call of LOSAT (PD-PURE-RUST-RUNTIME-AUTHORITY approved exception 1, Owner 2026-11-30 20:55 JST
+/// `Q-D2-XFSZ=A`); no process is started after it, so no child inherits the setting.
+#[cfg(unix)]
+fn ignore_file_size_signal() {
+    // SAFETY: `signal` with `SIG_IGN` installs no handler, so no code runs when the signal comes;
+    // it changes only this process's action for SIGXFSZ, and its result is not needed.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+    }
+}
+
+/// Targets without SIGXFSZ have nothing to set.
+#[cfg(not(unix))]
+fn ignore_file_size_signal() {}
 
 /// Runs `cleanup-blastdb-volumes.py` with `words`, `env`, block-buffered `out`, and `err`; returns
 /// the exit status (`0` on success, `-h`, or `-version`; `1` when the database or alias file is

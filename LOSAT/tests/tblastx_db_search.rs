@@ -720,8 +720,10 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         );
     }
     // M2 and L6: rule 3 in a later batch. The batch of `qab` reports both, then the batch of `qa`
-    // reports `pa`, whose Seq-align id the load of `pb` may have registered last (NCBI writes `pb`'s
-    // letters for it): LOSAT's refusal after the first batch's report, naming `pb`.
+    // reports `pa`, whose Seq-align id `gi|7001` the load of `pb` registered last in the batch
+    // before (its walk's order, review 2 of line DBID hr2b, M-2): NCBI writes `pb`'s letters for it
+    // (7.538 % identity; NCBI BLAST+ 2.17.0's bytes, line DBID hr3c4), as LOSAT now does; dev
+    // refused it after the first batch's report.
     let rule3 = dir.join("rule3.fna");
     std::fs::write(
         &rule3,
@@ -735,17 +737,16 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         &["-evalue", "1e-10"],
         &[("BATCH_SIZE", "1")],
     );
-    assert_eq!(output.status.code(), Some(1));
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.starts_with("qab\t") && !stdout.contains("\nqa\t"),
-        "{stdout}"
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "qab\tXB_000001.1\t100.000\t200\t0\t0\t601\t1200\t1\t600\t3.89e-141\t484\n\
+         qab\tXA_000001.1\t100.000\t199\t0\t0\t599\t3\t599\t3\t5.36e-141\t484\n\
+         qa\tXA_000001.1\t7.538\t199\t184\t0\t599\t3\t599\t3\t2.59e-141\t484\n"
     );
     let stderr = other_lines(&output.stderr);
     assert!(
-        stderr.last().unwrap().contains(
-            "the Seq-align id gi|7001, for which LOSAT cannot list whether database sequence 1, which also holds it, is loaded before it"
-        ),
+        stderr.iter().all(|line| line.starts_with("[X_STATS] ")),
         "{stderr:?}"
     );
     // A search space overflow in a later batch (`aliaskeys/n_nseq1_l62p3` with `alln_q.fna`,

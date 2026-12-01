@@ -1177,6 +1177,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     let sp = |accession, name, version| ParsedSeqId::Swissprot(text(accession, name, version));
     let gb = |accession, version| ParsedSeqId::Genbank(text(Some(accession), None, version));
     let pir = |accession, name| ParsedSeqId::Pir(text(accession, name, None));
+    let gb_name = |name| ParsedSeqId::Genbank(text(None, Some(name), None));
     // q1, q2: a name with an accession and the name alone, both ways, in any case.
     let named = sp(Some("P00001"), Some("NAME_B"), Some(1));
     assert!(finds(&named, &sp(None, Some("NAME_B"), None)));
@@ -1193,6 +1194,18 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     assert!(finds(&pir(Some("ABCD"), None), &pir(None, Some("ABCD"))));
     assert!(!finds(&pir(None, Some("ABCD")), &pir(Some("ABCD"), None)));
     assert!(!finds(&gb("ABCD", None), &pir(None, Some("ABCD"))));
+    // Only a name with nothing else: not `sp||ABCD`, whose release NCBI's reader sets (line RG-XT
+    // probe x72l, case a_spq), nor a name with an accession.
+    let reviewed = ParsedSeqId::Swissprot(TextseqId {
+        release: Some(b"reviewed".to_vec()),
+        ..text(None, Some("ABCD"), None)
+    });
+    assert!(finds(&pir(Some("abcd"), None), &gb_name("ABCD")));
+    assert!(!finds(&pir(Some("ABCD"), None), &reviewed));
+    assert!(!finds(
+        &pir(Some("ABCD"), None),
+        &pir(Some("WXYZ"), Some("ABCD"))
+    ));
     // Other alternatives have no weak keys (their keys fold case and number forms already).
     let mut weak = Vec::new();
     weak_keys(&ParsedSeqId::Gi(777), &mut weak);

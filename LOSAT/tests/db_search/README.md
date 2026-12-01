@@ -3140,6 +3140,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
   pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
   TBLASTX's second query batch a holder that only the first reported.
+- `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
+  query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
+  no taxonomy database; `pcnc/README.md` says how they were built.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 
@@ -3159,3 +3162,18 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+`psp1_s` (rows `db.psp1.db.*`, line PS item PSP1) is the database of `tests/fasta/strategy/substart_s.faa`, which
+`tests/fasta/strategy/substart_q.faa` searches with `psiblast -window_size 0 -word_size 3 -threshold 1` into a one-hit
+alignment of negative length past its PSSM's last row in round 2. Version 4, no `-parse_seqids`, `.pjs` deleted; run
+from `LOSAT/`:
+
+    makeblastdb -in tests/fasta/strategy/substart_s.faa -dbtype prot -out tests/db_search/psp1_s \
+        -title "PSP1: substart subjects" -blastdb_version 4
+    rm tests/db_search/psp1_s.pjs
+
+Rows `db.xo.bp.*` (line RG series D, item bp-SF1 review L2, `blastp.xo.tsv`): `xonly/q_x1.faa` (one X-only query of 58 letters)
+and `xonly/q_x1_hba.faa` (that query, then hba, in one batch; `-max_target_seqs 2`) against `taxfilter/tfp` and, as a subject set,
+`taxfilter/tfp.faa`, with and without `-searchsp 1000000`, in outfmt 0, 5, 7, 11 and 16 (NCBI 2.17.0 `-num_threads 1`): the
+context that is not valid keeps the options' space and a length adjustment of 0 (`blast_setup.c:778-848`); the rows that
+fit `Int8` complement the `l55` rows, where the same context's valid-style space overflowed.

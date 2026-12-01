@@ -299,9 +299,9 @@ pub(super) fn sw_pssm_refusal() -> anyhow::Error {
 /// LOSAT's refusal of a batch with a match whose Smith-Waterman redo does not end in NCBI (a
 /// significant score of 0 in a window of two or more preliminary HSPs whose first query letter
 /// scores the window's first subject letter above 0; PD-LOSAT-NCBI-DEFECTS 1.73, rule 3), after
-/// the reports of the batches before (`ErrorAfterBatchReports`; OWNER_DECISIONS 44, Owner
-/// 2026-11-03: check at report time, as NCBI does, and the line's Owner-delegated extension to
-/// TBLASTN; the same form the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16). What
+/// the reports of the batches before (`ErrorAfterBatchReports`; drop-in survey DECISIONS 44, the
+/// Owner's 2026-11-03 (b): no check before the search, extended to TBLASTN, Owner-delegated; the
+/// form the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16). What
 /// makes the score of 0 significant: a cutoff score of 0 with sum statistics (a tiny `-dbsize`),
 /// or its e-value in e-value mode.
 #[cold]

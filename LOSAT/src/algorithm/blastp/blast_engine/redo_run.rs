@@ -1269,10 +1269,10 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
 /// [`sw_batch_failed`]): the refusal fails that batch as NCBI's own error of a batch's search
 /// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
 /// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
-/// OWNER_DECISIONS 44, Owner 2026-11-03: check at report time, as NCBI does, and the line's
-/// Owner-delegated extension to BLASTP; the same form the Owner chose for TBLASTX's X2c refusal,
-/// Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit status 1, its
-/// message.
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for TBLASTX's X2c
+/// refusal, Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit
+/// status 1, its message.
 #[cold]
 #[inline(never)]
 pub(in crate::algorithm::blastp) fn sw_endless(

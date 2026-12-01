@@ -1309,9 +1309,9 @@ impl<'a> FetchNotes<'a> {
 /// header cannot be read (`shared::FetchExcluded::refusal_at`), from the list of query `query`:
 /// NCBI's search ends in that query's batch, after the reports of the batches before, so the
 /// refusal fails that batch (`ErrorAfterBatchReports`, whose batches before are searched again and
-/// reported), as `-use_sw_tback`'s failed batch does (OWNER_DECISIONS 44, Owner 2026-11-03: check
-/// at report time, as NCBI does, and the line's Owner-delegated extension to BLASTP; the same form
-/// the Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
+/// reported), as `-use_sw_tback`'s failed batch does (drop-in survey DECISIONS 44, the Owner's
+/// 2026-11-03 (b): no check before the search, extended to BLASTP, Owner-delegated; the form the
+/// Owner chose for TBLASTX's X2c refusal, Q-X2c, 2026-11-16).
 #[cold]
 #[inline(never)]
 fn fetch_refused(database: &BlastpDatabase, query: usize, ordinal: u32) -> anyhow::Error {

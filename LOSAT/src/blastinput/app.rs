@@ -137,8 +137,9 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// the run has not posted it, and returns the error it holds, its message unchanged: TBLASTX's
 /// (`tblastx::blast_engine::run_impl`; its X2c refusal's form is the Owner's decision of
 /// 2026-11-16 on line RG's Q-X2c: "the results of the query batches before are written"; its
-/// other refusals follow it by OWNER_DECISIONS 44, Owner 2026-11-03: check at report time, as
-/// NCBI does, and the lines' Owner-delegated extensions to each program), TBLASTN's
+/// other refusals, and those of the programs below, take that form by drop-in survey
+/// DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended to each
+/// program, Owner-delegated), TBLASTN's
 /// (`tblastn::tblastn_app::batch_failure`), BLASTX's (`blastx::native`), BLASTN's
 /// (`blastn::blast_engine::run::run_in_pool`: its titles and prefetch, and its set-up failures
 /// and database search errors, `context_statistics::setup_failure` and `database_search_error`),

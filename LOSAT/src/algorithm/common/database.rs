@@ -8400,9 +8400,9 @@ impl TaxonomyRefusal {
 /// (`blastinput::app::ErrorAfterBatchReports`, as NCBI's own error of a lookup of the batch's
 /// prefetch does, [`prefetch_stop`]): the prologs, the reports of the batches before without the
 /// epilog, then the refusal, in every program and format (line DBID rf-1, DECISIONS 62 (22);
-/// OWNER_DECISIONS 44, Owner 2026-11-03: check at report time, as NCBI does, and the line's
-/// Owner-delegated extension to every program; the same form the Owner chose for TBLASTX's X2c
-/// refusal, Q-X2c, 2026-11-16). Any other error is returned as it is.
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to every program, Owner-delegated; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c,
+/// 2026-11-16). Any other error is returned as it is.
 pub(crate) fn batch_loads_error(query: usize, error: anyhow::Error) -> anyhow::Error {
     if TaxonomyRefusal::fails_its_batch(&error) {
         return ErrorAfterBatchReports::of_batch(query, error).into();

@@ -48,7 +48,8 @@ inputs of line WQA's D13 and D16 (`scan_d13`: gap lines, joined lines, Seq-id fi
 `-conffile` with `[BLAST] DATA_LOADERS=none`, whose registry file the host registers as kind 2), and BLASTN
 `-filtering_db` (line RG item D4): with `-db` (`REPEAT_ROWS`, `REPEAT_FAILURE_ROWS`) and with `-subject`
 (`repeat_subject`, `"run_directory": true`: the subject is registered as for every search, and the run goes to
-the instance whose `/work` holds the repeat database).
+the instance whose `/work` holds the repeat database), and PSIBLAST runs whose `-out_pssm` the run cannot open
+(`out_pssm_names`: the CLI's error words and report, line WQA D34).
 `--group fasta_input` writes that group of the full suite alone.
 
 Both suites add the tool runs of `losat_web2_tool` and `losat_web2_validate` for `windowmasker` (`tool`; line NP
@@ -770,6 +771,55 @@ def failed_outputs() -> list[dict]:
                      "argv": ["blastn", "-query", f"{batch}/later_batch.q.fna", "-subject", f"{batch}/later_batch.s.fna"],
                      "cwd": str(REPO), "cases": ["failed_outputs.blastn.later_batch.outfmt13"], "frozen": {},
                      "expect": "failure", "outfmt": "13", "files": True})
+    return searches
+
+
+# The `-out_pssm` names that a run cannot open (line WQA D34 review r1, M2, 2026-11-28), each the same on every Linux
+# host where the user is not root: missing folders, a file as a folder, a final `/`, `.` and `..`, a component or a
+# path too long, too many links, root's places, devices and procfs names that procfs does not have.
+OUT_PSSM_NAMES = [
+    "sub/x.asn", "nodir/deeper/x.asn", "<b>bold</b>.asn", "my dir/x.asn", "q1b_gi.faa/x.asn", "q1b_gi.faa/",
+    "nosuch/", "nosuch//", ".", "..", "./", "nodir/..", "q1b_gi.faa/..", "nodir/.", "a" * 256 + ".asn",
+    "x/" * 2100 + "p.asn", "/proc/self/root" * 21 + "/tmp/d34-loop.asn", "/etc/x.asn", "/etc/passwd", "/etc",
+    "/etc/passwd/", "/tmp", "/root/x.asn", "/root/x/", "/home/x.asn", "/dev/full", "/dev/null/x", "/dev/x.asn",
+    "/sys/x.asn", "/proc/self/status", "/proc/self/nonexistent", "/proc/x.asn",
+    # Review r2 (2026-11-29): folders of procfs that the user cannot search or follow, entries of procfs folders the
+    # model does not list, and components longer than NAME_MAX where a file system looks them up (or none does).
+    "/proc/1/cwd/x.asn", "/proc/1/exe/x.asn", "/proc/1/root/x.asn", "/proc/1/task/1/cwd/x.asn", "/proc/tty/driver/x.asn",
+    "/proc/sys/kernel/hostname", "/proc/net/dev", "/proc/self/net/dev", "nodir/" + "a" * 256, "a" * 256 + "/",
+    "/root/" + "a" * 256, "q1b_gi.faa/" + "a" * 256, "/proc/" + "a" * 256,
+    # Names that procfs does not have below its folders, and the namespaces of the run and of another process.
+    "/proc/sys/kernel/x.asn", "/proc/self/net/x.asn", "/proc/self/map_files/x.asn", "/proc/self/ns/net", "/proc/1/ns/net",
+    # Review r3 (2026-11-30): sysfs takes a component of any length (M-a); the run's own binary, which the user who
+    # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
+    "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
+    # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
+    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
+]
+# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
+# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
+# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
+OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
+
+
+def out_pssm_names() -> list[dict]:
+    """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
+    2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
+    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
+    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
+    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
+    searches = []
+    for mode, options in (("rounds", ["-num_iterations", "2"]),
+                          ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
+        for index, name in enumerate(OUT_PSSM_NAMES):
+            searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
+                             "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
+                                      "-out_pssm", name],
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
+                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
     return searches
 
 
@@ -1575,6 +1625,7 @@ def main() -> int:
         searches += database()
         searches += scan_d13()
         searches += failed_outputs()
+        searches += out_pssm_names()
         searches += tool()
         searches += masking()
         searches += makeblastdb()

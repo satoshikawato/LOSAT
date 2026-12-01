@@ -958,12 +958,7 @@ fn write_blastx_tax_report(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
             // The length of the query's Bioseq, as outfmt 0's: of the earlier record whose Bioseq
             // the scope finds for a query read past it (`RepeatQuery`).
-            length: query_scopes
-                .and_then(|scopes| scopes.repeat(ordinal))
-                .map_or_else(
-                    || queries[ordinal].placement().length,
-                    |repeat| repeat.first_length,
-                ),
+            length: queries[ordinal].bioseq_length(),
             // A query without an alignment set (`BatchResults::has_alignment_set`: of a batch
             // that NCBI did not search, but for the merge of several volumes) has no
             // Seq-align-set.

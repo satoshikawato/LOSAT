@@ -207,14 +207,19 @@ fn display_alignment(
     // A record cut to `-query_loc`: the reports read the frame from the record
     // (NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422,
     // `seq_range::record_frame`).
-    let query_place = query_record.placement();
-    let frame = if query_place.offset == 0 && query_place.length == query_length {
+    // A query whose ids repeat an earlier record's: in the length of that record, whose Bioseq
+    // NCBI's scope finds (`FastaRecord::bioseq_length`).
+    let (offset, record_length) = (
+        query_record.placement().offset,
+        query_record.bioseq_length(),
+    );
+    let frame = if offset == 0 && record_length == query_length {
         raw.frame
     } else {
         crate::blastinput::seq_range::record_frame(
             raw.frame > 0,
-            (qstart - 1) as usize + query_place.offset,
-            query_place.length,
+            (qstart - 1) as usize + offset,
+            record_length,
         ) as i8
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
@@ -791,8 +796,7 @@ fn write_pairwise(
                 query_name: query.query_line().into_owned(),
                 // The query record's length, also with `-query_loc`; of the earlier record whose
                 // Bioseq the scope finds for a query read past it.
-                query_length: past_first
-                    .map_or_else(|| query.placement().length, |repeat| repeat.first_length),
+                query_length: query.bioseq_length(),
                 ungapped_karlin: stat.map_or(batch.parameters[qidx * 6].ungapped, |p| p.ungapped),
                 effective_search_space: stat.map_or(0, |p| p.search_space),
             });
@@ -1136,7 +1140,8 @@ pub(super) fn pairwise_hits(
                         bit_score: hsp.bit_score,
                         num_ident: counts.identity,
                         query_frame: i32::from(a.frame),
-                        query_length: query.placement().length,
+                        // The Bioseq's, which the frame is read in.
+                        query_length: query.bioseq_length(),
                         q_idx: u32::try_from(absolute)?,
                         s_idx: u32::try_from(list.oid)?,
                         raw_score: raw.score,

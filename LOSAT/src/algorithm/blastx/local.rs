@@ -449,6 +449,8 @@ fn reader_batches(
         keep_whole,
         around,
         keep_skipped,
+        // The records in memory are read again whole (`earlier` below).
+        hold_skipped: false,
         batch_size,
         count,
         blank_batch: true,

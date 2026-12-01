@@ -299,6 +299,9 @@ impl MappedRows {
         let n = srow.len();
         let last = n.checked_sub(1)?;
         let place = query.placement();
+        // The Bioseq that NCBI's mapper reads for the query's ids: an earlier record's for a
+        // repeat of its ids (`FastaRecord::bioseq_length`).
+        let record_length = query.bioseq_length();
         let searched = query.sequence.len();
         // The query row's start in the record: `RemapToQueryLoc` moves the row first.
         let start = usize::try_from(
@@ -328,7 +331,7 @@ impl MappedRows {
         };
         // The record's letters; the gap character past its end.
         let letter = |at: usize| -> Option<u8> {
-            if at >= place.length {
+            if at >= record_length {
                 return Some(b'-');
             }
             query.record_letter(at)
@@ -348,7 +351,7 @@ impl MappedRows {
             q_end: q_end as i64 + 1,
             s_start: (s_offset + s_from) as i64 + 1,
             s_end: (s_offset + s_from + n) as i64,
-            q_frame: crate::blastinput::seq_range::record_frame(plus, q_start, place.length),
+            q_frame: crate::blastinput::seq_range::record_frame(plus, q_start, record_length),
             qrow,
             srow,
         }))

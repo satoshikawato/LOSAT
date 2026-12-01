@@ -23,6 +23,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         keep_whole: false,
         around: 0,
         keep_skipped: false,
+        hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
         blank_batch: true,
@@ -120,6 +121,7 @@ fn the_run_waits_before_each_read_of_the_input() {
             keep_whole: false,
             around: 0,
             keep_skipped: false,
+            hold_skipped: false,
             batch_size: 1,
             count: None,
             blank_batch: true,
@@ -160,6 +162,7 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 keep_whole: false,
                 around: 0,
                 keep_skipped: false,
+                hold_skipped: false,
                 batch_size: 0,
                 count: None,
                 blank_batch: true,
@@ -206,6 +209,7 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 keep_whole: false,
                 around: 0,
                 keep_skipped: false,
+                hold_skipped: false,
                 batch_size: 1,
                 count: None,
                 blank_batch: true,
@@ -277,6 +281,7 @@ fn batches_of(
             keep_whole: false,
             around: 0,
             keep_skipped,
+            hold_skipped: false,
             batch_size,
             count: None,
             blank_batch: true,
@@ -337,7 +342,7 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
         .into_iter()
-        .map(|(_, length, place)| (length, place))
+        .map(|(_, length, place)| (length, place.kept()))
         .collect();
     assert_eq!(order, [(10, Some(0)), (3, None), (8, Some(1))]);
 }
@@ -418,6 +423,7 @@ fn a_read_frees_each_batch_once_delivered() {
             keep_whole: false,
             around: 0,
             keep_skipped: false,
+            hold_skipped: false,
             batch_size: 1,
             count: None,
             blank_batch: true,

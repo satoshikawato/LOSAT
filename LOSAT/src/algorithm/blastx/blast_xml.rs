@@ -1303,7 +1303,7 @@ pub(super) fn scan_queries(
             let added = scopes.add_batch_records(
                 super::input::scope_records(batch)
                     .into_iter()
-                    .map(|(believed, length, place)| (believed, length, place.is_some())),
+                    .map(|(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
             if let Err(error) = added {
@@ -1837,7 +1837,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                                         plus,
                                         query_from,
                                         query_to,
-                                        place.length as i32,
+                                        query.bioseq_length() as i32,
                                     ),
                                     hit_frame: 0,
                                     qrow: &qrow,

@@ -101,6 +101,9 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) keep_whole: bool,
     pub(crate) around: usize,
     pub(crate) keep_skipped: bool,
+    /// Whether each record that the range skips is kept whole too (`SkippedRecord::held`,
+    /// `QueryStream::hold_skipped`).
+    pub(crate) hold_skipped: bool,
     pub(crate) batch_size: usize,
     pub(crate) count: Option<BatchCount>,
     /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
@@ -187,8 +190,11 @@ impl<'r> BatchCutter<'r> {
             }
             Some(RecordInterval::PastEnd) => {
                 if settings.keep_skipped {
-                    self.skipped
-                        .push(SkippedRecord::of(&record, self.batch.len()));
+                    self.skipped.push(SkippedRecord::of(
+                        &record,
+                        self.batch.len(),
+                        settings.hold_skipped,
+                    ));
                 }
             }
         }
@@ -269,6 +275,7 @@ impl QueryStreamSettings {
             // The records that `-query_loc` skips join the scopes of the queries
             // (`input::scope_records`).
             keep_skipped: self.parse_deflines,
+            hold_skipped: false,
             batch_count: self.batch_count.clone(),
         }
     }
@@ -307,6 +314,10 @@ pub(crate) struct QueryStream<R: Read> {
     /// a prefetch of the run can stop (`BlastxDatabase::prefetch_can_stop`; review 5 of line DBID
     /// loadord, L2).
     pub(crate) keep_skipped: bool,
+    /// Whether the reader keeps each record that it keeps for the scopes (`keep_skipped`) whole
+    /// too (`SkippedRecord::held`): a later record with its ids reads its title, Seq-ids and
+    /// letters where the run cannot read the query input again (`batch_views::query_read_again`).
+    pub(crate) hold_skipped: bool,
     /// Under `-parse_deflines`, NCBI's count of the records into the reader batches
     /// (`BatchCount`); `None` counts each record by its own letters.
     batch_count: Option<BatchCount>,
@@ -358,6 +369,7 @@ impl<R: Read> QueryStream<R> {
             keep_whole: self.keep_whole,
             around: self.around,
             keep_skipped: self.keep_skipped,
+            hold_skipped: self.hold_skipped,
             batch_size,
             count: self.batch_count.take(),
             blank_batch: true,
@@ -498,6 +510,7 @@ pub(crate) fn read_web_queries(
         keep_whole: false,
         around: 0,
         keep_skipped: false,
+        hold_skipped: false,
         batch_size,
         count: None,
         blank_batch: false,

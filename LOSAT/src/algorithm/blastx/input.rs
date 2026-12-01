@@ -45,12 +45,17 @@ pub struct SkippedRecord {
     pub length: usize,
     /// The records of the batch that the reader kept before it (its place in the batch).
     pub kept_before: usize,
+    /// The record as a later record with its ids reads it (past its end: the range starts past
+    /// it), where the run cannot read the query input again for it (`QueryStream::hold_skipped`):
+    /// the title, the defline and the Seq-ids of the Bioseq that NCBI's scope finds for the id,
+    /// and its letters (`HeldRecord::whole_letters`). `None` for every other skipped record.
+    pub held: Option<Box<super::held_record::HeldRecord>>,
 }
 
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
-    /// its batch.
-    pub fn of(record: &FastaRecord, kept_before: usize) -> Self {
+    /// its batch; `hold`: the record itself too (`held`).
+    pub fn of(record: &FastaRecord, kept_before: usize, hold: bool) -> Self {
         Self {
             internal_id: record.internal_id.clone(),
             believed: record
@@ -59,14 +64,15 @@ impl SkippedRecord {
                 .and_then(|source| source.believed.clone()),
             length: record.sequence.len(),
             kept_before,
+            held: hold.then(|| Box::new(super::held_record::HeldRecord::of(record, false))),
         }
     }
 }
 
 /// The records of a reader batch `records` in the order NCBI's reader read them, the records
 /// that the range skipped (`FastaRecord::skipped`) among them: the ids that `-parse_deflines`
-/// read, the letters of the whole record, and the record's place in `records` (`None` for a
-/// skipped record). NCBI's scope holds every record read, so the scopes of the queries
+/// read, the letters of the whole record, and the record's place in `records` (`ScopePlace`).
+/// NCBI's scope holds every record read, so the scopes of the queries
 /// (`query_batch::QueryScopes::add_batch_ids`) take them all (line WQA D10 round 6, 2026-11-20:
 /// NCBI BLAST+ 2.17.0 counts and sets up a `q1` after a `q1` that `-query_loc` skips by the
 /// skipped record's letters, `r6/probe/skip2`, `xskip`).
@@ -75,7 +81,7 @@ pub fn scope_records(
 ) -> Vec<(
     Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     usize,
-    Option<usize>,
+    ScopePlace<'_>,
 )> {
     let skipped: &[SkippedRecord] = records
         .first()
@@ -85,13 +91,39 @@ pub fn scope_records(
     let mut ordered = Vec::with_capacity(records.len());
     for place in 0..=records.len() {
         while let Some(record) = skipped.next_if(|record| record.kept_before <= place) {
-            ordered.push((record.believed.as_deref(), record.length, None));
+            ordered.push((
+                record.believed.as_deref(),
+                record.length,
+                ScopePlace::Skipped(record),
+            ));
         }
         if let Some(record) = records.get(place) {
-            ordered.push((record.believed(), record.placement().length, Some(place)));
+            ordered.push((
+                record.believed(),
+                record.placement().length,
+                ScopePlace::Kept(place),
+            ));
         }
     }
     ordered
+}
+
+/// Where a record of `scope_records` is: its place in the batch's records, or a record that the
+/// range skipped (`SkippedRecord`).
+#[derive(Clone, Copy, Debug)]
+pub enum ScopePlace<'r> {
+    Kept(usize),
+    Skipped(&'r SkippedRecord),
+}
+
+impl ScopePlace<'_> {
+    /// The record's place in the batch's records; `None` for a skipped record.
+    pub fn kept(self) -> Option<usize> {
+        match self {
+            Self::Kept(place) => Some(place),
+            Self::Skipped(_) => None,
+        }
+    }
 }
 
 /// The local ids and believed Seq-ids (`query_batch::index_of_shown`) of the query records of a reader
@@ -280,6 +312,18 @@ impl FastaRecord {
     /// repeat`), `None` for every other query.
     pub(crate) fn repeat_query(&self) -> Option<crate::blastinput::query_batch::RepeatQuery> {
         self.around.as_deref()?.repeat
+    }
+
+    /// The length of the Bioseq that NCBI's scope finds for the record's ids, which the reports
+    /// print (outfmt 0's `Length=`) and read the frames of the query's rows in (`GetBioseqLength`
+    /// at `seq_range::record_frame`): the record's own (`placement`), or for a query whose ids
+    /// repeat an earlier record's (`repeat_query`) the earlier record's (`RepeatQuery::
+    /// first_length`). The one producer of it for BLASTX's and RPSTBLASTN's reports.
+    pub(crate) fn bioseq_length(&self) -> usize {
+        self.repeat_query().map_or_else(
+            || self.placement().length,
+            |repeat| repeat.first_length,
+        )
     }
 
     /// The record's lower-case runs `[left, right]` in the whole record: those of its whole

@@ -241,7 +241,8 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
         return;
     };
     tally.opened += 1;
-    let _ = (db.title(), db.date(), db.total_length(), db.max_length());
+    let _ = (db.title(), db.date(), db.total_length());
+    tally.check(db.max_length());
     let _ = (db.min_length(), db.statistics_numbers(), db.is_version5());
     tally.check(db.has_parsed_seqids());
     let ordinals = db.num_seqs().min(MAX_ORDINALS);

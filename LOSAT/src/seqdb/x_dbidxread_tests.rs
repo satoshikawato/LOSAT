@@ -48,7 +48,7 @@ fn summary(index: &Result<IndexFile, SeqDbError>) -> String {
         index.date,
         n,
         index.volume_length,
-        index.max_length
+        index.max_length().unwrap()
     );
     // An entry past the mapping of the file is an error where it is read (line RG item T8k):
     // the OIDs are read up to the first one that meets one.

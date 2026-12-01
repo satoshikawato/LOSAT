@@ -201,16 +201,22 @@ fn run_body(
             String::from_utf8_lossy(&name)
         )));
     }
-    let exact = if args.given("exact_length") {
-        match db.exact_totals() {
-            Ok(totals) => Some(totals),
-            Err(error) => return database_error(diag, error),
-        }
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
+    // The longest length is printed after the title, but NCBI's open read it
+    // (seqdbfile.cpp:206): one past the mapping of an index file is refused before the
+    // first line, as the open of a database that needs it is.
+    let totals = if args.given("exact_length") {
+        db.exact_totals()
     } else {
-        None
+        db.max_length()
+            .map(|longest| (db.printed_total_length(), longest))
+    };
+    let totals = match totals {
+        Ok(totals) => totals,
+        Err(error) => return database_error(diag, error),
     };
     let mut text = CutBuffer::default();
-    write_info_head(&mut text, &db, exact);
+    write_info_head(&mut text, &db, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
@@ -278,14 +284,15 @@ fn open_database(
 ///
 /// The counts are `GetNumSeqs` and `GetTotalLength` of the database opened without a list:
 /// the walks of the alias tree, or the scan of the included OIDs that an alias file's
-/// `OIDLIST` asks for (`SeqDb::printed_num_seqs`). `exact` is `-exact_length`'s exact total and
-/// the longest length after it (`SeqDb::exact_totals`), which differ from the others only where
-/// NCBI scanned the totals (the OID ranges `FIRST_OID`, `LAST_OID` do not make it scan).
+/// `OIDLIST` asks for (`SeqDb::printed_num_seqs`). `totals` are the total and the longest
+/// length: `SeqDb::printed_total_length` and `SeqDb::max_length`, or `-exact_length`'s exact
+/// total and the longest length after it (`SeqDb::exact_totals`), which differ from the others
+/// only where NCBI scanned the totals (the OID ranges `FIRST_OID`, `LAST_OID` do not make it
+/// scan).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, exact: Option<(u64, u64)>) {
-    let (total, longest) = exact.unwrap_or((db.printed_total_length(), db.max_length()));
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)) {
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
         SeqType::Nucleotide => b"bases",

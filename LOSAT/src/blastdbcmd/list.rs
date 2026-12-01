@@ -8,6 +8,7 @@ use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::OutputFile;
 use crate::report::ostream::CutBuffer;
 use crate::seqdb::find::{find_blast_dbs, FoundDb};
+use crate::seqdb::index::HeaderField;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
 
 use super::{refusal, Diag};
@@ -185,31 +186,54 @@ fn disk_usage(db: &FoundDb, version5: bool, path: &SearchPath) -> Result<u64, Li
 // The database opens at its first letter that reads it (`CSeqDB` of the name in its quotes and
 // `type`: one name, looked for on the search path as written), so an unknown letter after one
 // that opens a damaged database is that database's error.
-/// `x_InitBlastDb`: the database `db`, opened at the first call.
+/// `x_InitBlastDb`: the database `db`, opened at the first call, whose letters use the fields
+/// `uses` of its volume's index header (`header_uses`).
 fn open<'a>(
     opened: &'a mut Option<SeqDb>,
     db: &FoundDb,
     path: &SearchPath,
+    uses: Option<HeaderField>,
 ) -> Result<&'a SeqDb, ListStop> {
     if opened.is_none() {
-        *opened = Some(SeqDb::open_in(&db.quoted, db.seqtype, path)?);
+        *opened = Some(SeqDb::open_in_using(&db.quoted, db.seqtype, path, uses)?);
     }
     Ok(opened.as_ref().expect("opened above"))
+}
+
+/// The last field of a volume's index header that the letters of `write_line` read, up to its
+/// first unknown letter (an error before the letters after it): NCBI's open reads every field,
+/// and what it writes comes from these alone (a field past NCBI's mapping of the file is refused
+/// where one of them needs it, `SeqDb::open_in_using`).
+fn header_uses(format: &ListFormat) -> Option<HeaderField> {
+    let mut uses = None;
+    for &kind in &format.types {
+        let field = match kind {
+            b't' => Some(HeaderField::Title),
+            b'd' => Some(HeaderField::Date),
+            b'n' => Some(HeaderField::NumOids),
+            b'l' => Some(HeaderField::VolumeLength),
+            b'f' | b'p' | b'U' | b'v' => None,
+            _ => break,
+        };
+        uses = uses.max(field);
+    }
+    uses
 }
 
 /// `Write(db)`: the line of `db` (without its line feed).
 fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Vec<u8>, ListStop> {
     let mut opened: Option<SeqDb> = None;
+    let uses = header_uses(format);
     let mut data = Vec::with_capacity(format.types.len());
     for &kind in &format.types {
         let value = match kind {
             b'f' => db.file_name(),
-            b't' => open(&mut opened, db, path)?.title().to_vec(),
-            b'n' => open(&mut opened, db, path)?
+            b't' => open(&mut opened, db, path, uses)?.title().to_vec(),
+            b'n' => open(&mut opened, db, path, uses)?
                 .printed_num_seqs()
                 .to_string()
                 .into_bytes(),
-            b'l' => open(&mut opened, db, path)?
+            b'l' => open(&mut opened, db, path, uses)?
                 .printed_total_length()
                 .to_string()
                 .into_bytes(),
@@ -218,7 +242,7 @@ fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Ve
                 SeqType::Nucleotide => b"Nucleotide".to_vec(),
             },
             b'd' => {
-                let date = open(&mut opened, db, path)?.date().to_string();
+                let date = open(&mut opened, db, path, uses)?.date().to_string();
                 if date.contains('\u{fffd}') {
                     return Err(ListStop::Refused(refusal(&format!(
                         "{}: the date of the database is not UTF-8 text",
@@ -228,10 +252,10 @@ fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Ve
                 date.into_bytes()
             }
             b'U' => {
-                let version5 = open(&mut opened, db, path)?.is_version5();
+                let version5 = open(&mut opened, db, path, uses)?.is_version5();
                 disk_usage(db, version5, path)?.to_string().into_bytes()
             }
-            b'v' => if open(&mut opened, db, path)?.is_version5() {
+            b'v' => if open(&mut opened, db, path, uses)?.is_version5() {
                 b"5"
             } else {
                 b"4"

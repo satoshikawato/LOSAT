@@ -400,7 +400,7 @@ fn check_info(db: &SeqDb, name: &str) {
         "{name}: letters"
     );
     assert_eq!(
-        db.max_length().to_string(),
+        db.max_length().unwrap().to_string(),
         info["longest"],
         "{name}: longest"
     );
@@ -1380,7 +1380,7 @@ fn index_file_errors() {
     let index = IndexFile::parse(&bytes, SeqType::Protein, &path).unwrap();
     assert_eq!(index.num_oids, 10);
     assert_eq!(index.volume_length, 801);
-    assert_eq!(index.max_length, 300);
+    assert_eq!(index.max_length().unwrap(), 300);
     assert_eq!(index.title, b"LOSAT seqdb fixture, protein, version 4");
     assert_eq!(index.sequence_range(0).unwrap(), (1, 63));
     assert_eq!(index.ambiguity_range(0).unwrap(), None);
@@ -1976,7 +1976,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     )
     .unwrap();
     assert_eq!(
-        SeqDb::open(&name, SeqType::Protein).unwrap().max_length(),
+        SeqDb::open(&name, SeqType::Protein).unwrap().max_length().unwrap(),
         300
     );
 
@@ -2839,7 +2839,7 @@ fn full_databases_match_their_fasta() {
         }
         assert_eq!(next, db.num_seqs());
         assert_eq!(db.total_length(), letters, "{}: letters", parts[1]);
-        assert_eq!(db.max_length() as usize, longest, "{}: longest", parts[1]);
+        assert_eq!(db.max_length().unwrap() as usize, longest, "{}: longest", parts[1]);
         println!(
             "{}: {} sequences, {} letters, longest {}, {} volumes, {} blocks, {} sequences with ambiguity data, title {:?}, date {:?}: all equal to {}",
             parts[1],

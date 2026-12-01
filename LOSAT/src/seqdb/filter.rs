@@ -2433,7 +2433,7 @@ impl SeqDb {
         self.counts = super::Counts {
             num_seqs: scan.count as i32,
             total_length: scan.total,
-            max_length: scan.longest,
+            max_length: Some(scan.longest),
             min_length: scan
                 .shortest
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
@@ -2492,7 +2492,7 @@ impl SeqDb {
     pub fn exact_totals(&self) -> Result<(u64, u64), SeqDbError> {
         let filter = match &self.filter {
             Some(filter) if self.alias_scanned || self.list_applied => filter,
-            _ => return Ok((self.counts.total_length, self.counts.max_length)),
+            _ => return Ok((self.counts.total_length, self.max_length()?)),
         };
         let mut totals = ScanTotals::default();
         for oid in filter.walk(true).oids(filter) {

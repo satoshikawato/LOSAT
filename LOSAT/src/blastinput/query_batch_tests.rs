@@ -1346,6 +1346,52 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293
+/// Probe of line DBID (2026-12-01, R/ad61/u1d6/lab; NCBI BLAST+ 2.17.0 deltablast `-parse_deflines
+/// -outfmt 5`, one batch): `>ref|NP_000001.1| first title` then `>ref|NP_000001| second title`:
+/// the second result shows `NP_000001.1`, `first title` and the first's length. LOSAT reports each
+/// query of a deltablast batch in a call of its own (`psi_round`), so the label stands before the
+/// call's first query: `XmlShow::before` (the run's number), whose record the call reads from the
+/// run's searched queries (`xml_shown_record`); the query's own names are unshown.
+#[test]
+fn a_call_of_one_query_shows_a_label_that_stands_before_it() {
+    use super::QueryScopeSpan::{Batch, Run};
+    let fasta: &[u8] = b">ref|NP_000002.1| a\nMKV\n>ref|NP_000001.1| first title\nMKVW\n\
+        >ref|NP_000001| second title\nMKVLL\n";
+    let records = parsed_records(fasta);
+    for span in [Run, Batch] {
+        let mut scopes = super::QueryScopes::new(span, "DELTABLAST");
+        scopes.add_batch(&records, &[false; 3], 0).unwrap();
+        // The call of the third query alone: the label (the second) is before it.
+        let call = scopes.numbered_from(2);
+        let show = call.xml_show(0);
+        assert_eq!((show.label, show.before), (None, Some(1)));
+        assert!(super::names_unshown_in(Some(call), 1, false, 0));
+        let shown = super::xml_shown_record(Some(call), 0, &records[2..], Some(&records[..]));
+        assert_eq!(
+            shown.map(|record| record.sequence.as_slice()),
+            Some(&b"MKVW"[..])
+        );
+        // Without the run's queries the record is not in hand.
+        assert!(super::xml_shown_record(Some(call), 0, &records[2..], None).is_none());
+        // The call of the second query alone shows its own names.
+        let call = scopes.numbered_from(1);
+        assert_eq!(call.xml_show(0), super::XmlShow::default());
+        assert!(!super::names_unshown_in(Some(call), 1, false, 0));
+        let shown = super::xml_shown_record(Some(call), 0, &records[1..2], Some(&records[..]));
+        assert_eq!(
+            shown.map(|record| record.sequence.as_slice()),
+            Some(&b"MKVW"[..])
+        );
+        // A call that holds the batch numbers the label as its own query, with nothing before.
+        let call = scopes.numbered_from(0);
+        let show = call.xml_show(2);
+        assert_eq!((show.label, show.before), (Some(1), None));
+        assert_eq!(super::xml_shown_of(Some(call), 2), 1);
+    }
+}
+
 // Line DBID item U1d (2026-12-01; NCBI BLAST+ 2.17.0, probes R/ad59/u1dup and
 // R/ad60/u1dup/probe2 of line DBID): a query record repeated with its defline as written and its
 // letters (QIIME2 representative sequences of several runs joined) is the record that NCBI's scope

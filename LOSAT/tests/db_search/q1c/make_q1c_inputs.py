@@ -203,4 +203,8 @@ serpin, dbs = recs('delta/q_serpin.faa')[0][1], dict((d.split()[0], s) for d, s 
 u1d('rp.faa', q40[0][1], q40[1][1][:min(len(q40[0][1]), len(q40[1][1]))])
 u1d('rt.fna', nq4[1][1], nq4[2][1][:min(len(nq4[1][1]), len(nq4[2][1]))])
 u1d('dl.faa', serpin, dbs['s2'][:min(len(serpin), len(dbs['s2']))])
+# deltablast -outfmt 5 of one batch (row db.pd.u1d.dl.lab.one.5): a result whose Seq-id matches an earlier query of its
+# batch shows that query's id, title and length (NCBI 2.17.0: NP_000001.1, first title, 364), where LOSAT, which reports
+# each query of a deltablast batch in a call of its own, showed its own id with "No definition line" (line DBID, U1d probe).
+write('u1d_lab_dl.faa', [('ref|NP_000001.1| first title', serpin), ('ref|NP_000001| second title', serpin[:300])])
 print(sorted(os.listdir(out)))

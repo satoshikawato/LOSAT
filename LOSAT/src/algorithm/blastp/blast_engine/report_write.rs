@@ -693,6 +693,7 @@ pub(super) fn write_xml(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
+        run_queries: reports.all_searched_queries,
     };
     // The rows of the queries' HSPs (`query_rows`), one query at a time: the document
     // reads their letters query by query and formats them serially, so a window of

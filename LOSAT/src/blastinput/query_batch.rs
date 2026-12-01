@@ -1049,8 +1049,14 @@ impl XmlFailingQuery {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct XmlShow {
     /// The earlier searched query of the result's batch whose id, title and length the result
-    /// shows (the run's number; the call's with `QueryScopesFrom::xml_show`); `None`: its own.
+    /// shows (the run's number; the call's with `QueryScopesFrom::xml_show`); `None`: its own,
+    /// or the query of `before`.
     pub(crate) label: Option<usize>,
+    /// With `QueryScopesFrom::xml_show`, the label where it stands before the call's first query
+    /// (the run's number): a call of psiblast's rounds searches and reports one query of a
+    /// deltablast batch (`psi_round`), whose label may be an earlier query of the batch, which
+    /// the call reads from the run's searched queries (`blast_xml::BlastpXml::run_queries`).
+    pub(crate) before: Option<usize>,
     /// Whether the result joins the held report of the queries before it where the XML2 and JSON
     /// documents hold their reports (`blast_xml::XmlQuery::joins_held`).
     pub(crate) joins_held: bool,
@@ -1603,6 +1609,7 @@ impl QueryScopes {
             .map(|at| held.labels[at].shown);
         XmlShow {
             label,
+            before: None,
             joins_held: held.joins.binary_search(&query).is_ok(),
         }
     }
@@ -1921,14 +1928,16 @@ impl<'a> QueryScopesFrom<'a> {
     }
 
     /// `QueryScopes::xml_show` of the call's query `query`, its label numbered as the call numbers
-    /// its queries (a call holds whole batches, so the label is one of its queries).
+    /// its queries where it is one of them (a call that holds whole batches), else in `before`.
     pub(crate) fn xml_show(&self, query: usize) -> XmlShow {
         let show = QueryScopes::xml_show(Some(self.scopes), self.first + query);
+        let (label, before) = match show.label {
+            Some(label) if label < self.first => (None, Some(label)),
+            label => (label.map(|label| label - self.first), None),
+        };
         XmlShow {
-            label: show.label.map(|label| {
-                debug_assert!(label >= self.first, "a call holds whole batches");
-                label.saturating_sub(self.first)
-            }),
+            label,
+            before,
             ..show
         }
     }
@@ -1941,10 +1950,32 @@ pub(crate) fn xml_show_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> 
 }
 
 /// The call's query whose id, title and length NCBI's XML family formats show for the call's query
-/// `query` (`XmlShow::label`, else the query itself): the record whose texts decide where NCBI's
-/// XML stream cuts the result's outfmt 5 report (`blast_xml::names::iteration_cut_before_hits`).
+/// `query` (`XmlShow::label`, else the query itself) in a call that holds whole batches (every
+/// call but those of psiblast's rounds, `xml_shown_record`): the record whose texts decide where
+/// NCBI's XML stream cuts the result's outfmt 5 report
+/// (`blast_xml::names::iteration_cut_before_hits`).
 pub(crate) fn xml_shown_of(scopes: Option<QueryScopesFrom<'_>>, query: usize) -> usize {
-    xml_show_of(scopes, query).label.unwrap_or(query)
+    let show = xml_show_of(scopes, query);
+    debug_assert!(show.before.is_none(), "a call that holds whole batches");
+    show.label.unwrap_or(query)
+}
+
+/// The record whose id, title and length NCBI's XML family formats show for the call's query
+/// `query` (`XmlShow`): the call's record of its label, else its own (`call`: the call's searched
+/// queries), or the run's searched query of `XmlShow::before` (`run`: the run's searched queries,
+/// which the calls of psiblast's rounds have, `psi_round`). `None` where that record is not in
+/// hand.
+pub(crate) fn xml_shown_record<'r, R>(
+    scopes: Option<QueryScopesFrom<'_>>,
+    query: usize,
+    call: &'r [R],
+    run: Option<&'r [R]>,
+) -> Option<&'r R> {
+    let show = xml_show_of(scopes, query);
+    match show.before {
+        Some(before) => run?.get(before),
+        None => call.get(show.label.unwrap_or(query)),
+    }
 }
 
 /// Where the held report of the last of a call's `queries` starts (`blast_xml::written_queries`):
@@ -1983,7 +2014,7 @@ pub(crate) fn names_unshown_in(
         return false;
     }
     let show = scopes.xml_show(query);
-    if show.label.is_none() && !(holds_back && show.joins_held) {
+    if show.label.is_none() && show.before.is_none() && !(holds_back && show.joins_held) {
         return false;
     }
     let abs = scopes.first + query;

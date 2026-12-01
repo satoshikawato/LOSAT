@@ -293,7 +293,8 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            if scope.queries_holding(query_id) != Some(Finds::One(q)) {
+            // The query's Bioseq, or the earlier one equal to it that the scope finds for both.
+            if scope.queries_holding(query_id) != Some(Finds::One(scope.query_found(q))) {
                 return Err(refused(
                     "a query id that names another query Bioseq of the request, or none, or \
                      several",

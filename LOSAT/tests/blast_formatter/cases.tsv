@@ -1363,3 +1363,12 @@ kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
 kb12d_bn_G_ap_flt_1	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 1
 kb12d_bp_G_ap_lc_0	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 0
 kb12d_bp_G_ap_lc_3	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 3
+# Rows from u1d_rp_i_0 on (line DBID item U1d, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn: a query record repeated exactly (-parse_deflines, ../db_search/q1c/u1d_i_*.faa|fna: the same defline and letters twice; u1d_i3_dl.faa: the repeat after another record) in one archive, whose request holds two equal query Bioseqs; NCBI's scope finds the first for both (rc 0), where LOSAT refused the archive. in/u1d_rp_i.asn, in/u1d_rt_i.asn: rpsblast and rpstblastn -parse_deflines -db in/rps/rps_mini -outfmt 11 (a full copy of rps_mini with its .aux, .loo, .rps and .freq under that path); in/u1d_dl_i.asn, in/u1d_dl_i3.asn: deltablast -parse_deflines -db ../db_search/delta/dbs -rpsdb ../db_search/delta/deltatest -outfmt 11 (rpstblastn's pairwise report stays LOSAT's refusal of a translated search).
+u1d_rp_i_0	-archive in/u1d_rp_i.asn -outfmt 0
+u1d_rp_i_6c	-archive in/u1d_rp_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_rt_i_6c	-archive in/u1d_rt_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_dl_i_0	-archive in/u1d_dl_i.asn -outfmt 0
+u1d_dl_i_5	-archive in/u1d_dl_i.asn -outfmt 5
+u1d_dl_i_6c	-archive in/u1d_dl_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+u1d_dl_i3_0	-archive in/u1d_dl_i3.asn -outfmt 0
+u1d_dl_i3_6c	-archive in/u1d_dl_i3.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'

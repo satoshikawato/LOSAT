@@ -69,9 +69,10 @@ fn run_of(consensus: &[u8]) -> RedoRun<'_> {
         k.glibc_ln(),
         (11, 1),
         (25.0, 0),
-        QueryPssm {
-            rows: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; consensus.len()],
-        },
+        QueryPssm::new(vec![
+            [0; crate::core::blast_util::BLASTAA_SIZE];
+            consensus.len()
+        ]),
         PssmGapScratch::new(),
     )
     .with_bound_check()
@@ -668,7 +669,7 @@ fn run_at_scale(
         k.glibc_ln(),
         (11, 1),
         (25.0, 0),
-        QueryPssm { rows },
+        QueryPssm::new(rows),
         PssmGapScratch::new(),
         scale,
     )
@@ -891,7 +892,7 @@ fn prelim_list(oid: u32, ranges: &[((i32, i32), (i32, i32))]) -> BlastpHspList {
 fn psiblast_loop_keeps_the_last_matchs_status() {
     let consensus = encode("AWCH");
     let rows = blosum62_rows(&consensus);
-    let pssm = QueryPssm { rows };
+    let pssm = QueryPssm::new(rows);
     let info = info_of(&consensus);
     let context = QueryContext {
         q_idx: 0,

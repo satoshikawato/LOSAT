@@ -63,7 +63,7 @@ fn whole_decode(length: usize, runs: &[AmbiguityRun]) -> Vec<u8> {
 
 fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Rng, ranges: usize) -> bool {
     let whole = whole_decode(length, &runs);
-    let ambiguity = NucleotideAmbiguity::new(length, 0, runs);
+    let ambiguity = NucleotideAmbiguity::new(length, 0, runs, None);
     for _ in 0..ranges {
         let from = rng.next(length as u64 + 1) as usize;
         let to = from + rng.next((length - from) as u64 + 1) as usize;
@@ -95,9 +95,103 @@ fn whole_runs(runs: &[AmbiguityRun], seq: &mut [u8]) {
     }
 }
 
-// LOSAT_X_BNTBRANGE: the runs over ranges give the whole decode's bytes inside the ranges,
-// for ordered runs, shuffled and overlapping ones, offsets of 2^31 and more (negative as
-// NCBI's Int4), and runs past the end (which stop the whole decode's loop).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+/// NCBI's rebuild of one region `[begin, end)` of `seq`: the runs in stored order, a run that
+/// ends at or before `begin` skipped, the first that starts at or after `end` stopping the loop.
+fn slice_runs(runs: &[AmbiguityRun], begin: i64, end: i64, seq: &mut [u8]) {
+    for run in runs {
+        let mut position = i64::from(run.offset as i32);
+        let row_len = i64::from(run.length);
+        if position + row_len <= begin {
+            continue;
+        }
+        if position >= end {
+            break;
+        }
+        for _ in 0..row_len {
+            if position >= begin && position < end {
+                seq[position as usize] = run.ncbi4na;
+            }
+            position += 1;
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+// The data loader's letters of a range (`Volume::loader_iupac_range_with`) are those of NCBI's
+// rebuild of each 65,536-base slice as its own region (`slice_runs`), for runs in any order over
+// sequences of more than one slice; with runs whose offsets do not decrease (`descend` false),
+// the whole decode's.
+#[test]
+fn the_loader_rebuilds_each_slice_as_its_own_region() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut descending = 0;
+    for case in 0..80 {
+        let length = super::LOADER_SLICE + 1 + rng.next(140_000) as usize;
+        let mut runs = Vec::new();
+        for _ in 0..1 + rng.next(30) {
+            let offset = rng.next(length as u64) as u32;
+            let longest = (length - offset as usize).min(if rng.next(8) == 0 { 3000 } else { 20 });
+            runs.push(AmbiguityRun {
+                offset,
+                length: 1 + rng.next(longest as u64) as u32,
+                ncbi4na: rng.next(16) as u8,
+            });
+        }
+        if case % 2 == 0 {
+            runs.sort_by_key(|run| run.offset);
+        }
+        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone(), None);
+        assert_eq!(
+            ambiguity.descend,
+            super::na8_runs_descend(&runs),
+            "case {case}"
+        );
+        descending += usize::from(ambiguity.descend);
+        let mut model = vec![1u8; length];
+        for start in (0..length).step_by(super::LOADER_SLICE) {
+            let end = (start + super::LOADER_SLICE).min(length);
+            slice_runs(&runs, start as i64, end as i64, &mut model);
+        }
+        let mut whole = vec![1u8; length];
+        whole_runs(&runs, &mut whole);
+        let iupac = |codes: &[u8]| -> Vec<u8> {
+            codes
+                .iter()
+                .map(|&code| super::NCBI4NA_TO_IUPAC[usize::from(code & 0xF)])
+                .collect()
+        };
+        for _ in 0..20 {
+            let from = rng.next(length as u64) as usize;
+            let to = from + 1 + rng.next((length - from) as u64) as usize;
+            let (first, end) = ambiguity.loader_span(from, to);
+            assert!(first <= from && to <= end && end <= length, "case {case}");
+            let mut letters = vec![b'A'; end - first];
+            ambiguity.loader_overlay(first, end, &mut letters);
+            let range = from - first..to - first;
+            assert_eq!(
+                letters[range.clone()],
+                iupac(&model[from..to])[..],
+                "case {case}, {from}..{to}"
+            );
+            if !ambiguity.descend {
+                assert_eq!(
+                    letters[range],
+                    iupac(&whole[from..to])[..],
+                    "case {case}, {from}..{to}"
+                );
+            }
+        }
+    }
+    assert!(descending > 20, "{descending} cases with runs that descend");
+}
+
+// The runs over ranges give NCBI's rebuild of each range as its own region (`slice_runs`), for
+// ordered runs, shuffled and overlapping ones, offsets of 2^31 and more (negative as NCBI's
+// Int4), runs past the end, and ranges that touch (the formatter's chunks); and, whenever the
+// runs' offsets do not decrease (`na8_runs_descend` false: every case sorted by its Int4
+// offset), the whole decode's bytes inside every range: the equivalence that lets the readers
+// of the whole sequence keep its decode for intact databases.
 #[test]
 fn runs_over_ranges_equal_the_whole_decode_inside_them() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
@@ -118,8 +212,14 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
                 ncbi4na: rng.next(16) as u8,
             });
         }
-        if case % 2 == 0 {
-            runs.sort_by_key(|run| run.offset);
+        match case % 3 {
+            0 => runs.sort_by_key(|run| run.offset as i32),
+            1 => runs.sort_by_key(|run| run.offset),
+            _ => {}
+        }
+        let descend = super::na8_runs_descend(&runs);
+        if case % 3 == 0 {
+            assert!(!descend, "case {case}");
         }
         let mut ranges = Vec::new();
         let mut at = 0usize;
@@ -129,18 +229,45 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
             if from < to {
                 ranges.push((from, to));
             }
-            at = to + 1 + rng.next(100) as usize;
+            at = if case % 4 == 0 {
+                to.max(at + 1)
+            } else {
+                to + 1 + rng.next(100) as usize
+            };
         }
         let mut whole = vec![1u8; length];
         whole_runs(&runs, &mut whole);
         let mut ranged = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, &super::X_NCBI4NA);
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, 0, &super::X_NCBI4NA, true);
+        let mut kept = vec![1u8; length];
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut kept, 0, &super::X_NCBI4NA, false);
+        // Every stored base A (code 0, NCBI4na 1), as the decodes above start.
+        let packed = vec![0u8; length / 4 + 1];
         for &(from, to) in &ranges {
             assert_eq!(
+                super::na8_slice_codes(&packed, &runs, from, to),
                 ranged[from..to],
+                "case {case}, range {from}..{to}"
+            );
+            assert_eq!(
+                kept[from..to],
                 whole[from..to],
                 "case {case}, range {from}..{to}"
             );
+            let mut slice = vec![1u8; length];
+            slice_runs(&runs, from as i64, to as i64, &mut slice);
+            assert_eq!(
+                ranged[from..to],
+                slice[from..to],
+                "case {case}, range {from}..{to}"
+            );
+            if !descend {
+                assert_eq!(
+                    ranged[from..to],
+                    whole[from..to],
+                    "case {case}, range {from}..{to}"
+                );
+            }
         }
     }
 }
@@ -165,7 +292,7 @@ fn many_runs_and_many_ranges_equal_the_whole_decode() {
     // Ranges that start inside a run, end inside one, or lie between two.
     for run in runs.iter().step_by(97) {
         let mut one = [b'A'; 2];
-        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone());
+        let ambiguity = NucleotideAmbiguity::new(length, 0, runs.clone(), None);
         ambiguity.overlay(run.offset as usize, run.offset as usize + 1, &mut one[..1]);
         assert_ne!(one[0], b'A');
     }
@@ -193,7 +320,7 @@ fn a_range_outside_every_run_stays_unchanged() {
         length: 4,
         ncbi4na: 15,
     }];
-    let ambiguity = NucleotideAmbiguity::new(40, 0, runs);
+    let ambiguity = NucleotideAmbiguity::new(40, 0, runs, None);
     for (from, to) in [(0, 10), (14, 40), (0, 0), (40, 40)] {
         let mut letters = vec![b'C'; to - from];
         ambiguity.overlay(from, to, &mut letters);
@@ -242,7 +369,7 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         let mut by_base = vec![0u8; length];
         super::x_blastna_by_base(&packed, &runs, &mut by_base);
         let mut by_byte = vec![0u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &[(0, length)], &mut by_byte);
+        super::x_blastna_by_byte(&packed, &runs, &[(0, length)], &mut by_byte, false);
         assert_eq!(by_byte, by_base, "case {case}, whole");
         let mut ranges = Vec::new();
         let mut at = rng.next(7) as usize;
@@ -252,11 +379,129 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             at = to + rng.next(12) as usize;
         }
         let mut by_base = vec![201u8; length];
-        super::x_blastna_by_base_ranges(&packed, &runs, &ranges, &mut by_base);
+        super::x_blastna_by_base_ranges(&packed, &runs, &ranges, &mut by_base, true);
         let mut by_byte = vec![201u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &ranges, &mut by_byte);
+        super::x_blastna_by_byte(&packed, &runs, &ranges, &mut by_byte, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
     }
+}
+
+/// An old-format ambiguity entry (`decode_ambiguity_runs`): NCBI4na `code`, `length` bases (1
+/// to 16) from `offset` (24 bits).
+fn old_entry(code: u32, length: u32, offset: u32) -> u32 {
+    code << 28 | (length - 1) << 24 | offset
+}
+
+/// A new-format ambiguity entry, two words: NCBI4na `code`, `length` bases (1 to 4096) from the
+/// signed `offset`.
+fn new_entry(code: u32, length: u32, offset: i32) -> [u32; 2] {
+    [code << 28 | (length - 1) << 16, offset as u32]
+}
+
+/// Ambiguity data shorter than their count: `Na8`'s rebuild of a region reads past them unless
+/// an entry they hold starts at or past the region's end (its loop stops there), so the reach is
+/// one past the greatest signed offset of the entries held, every region of data that hold none;
+/// the runs of the read past them are every entry held (all start before the end), and
+/// `decode_ambiguity_runs` still fails with the old text for every caller, `Na4` too.
+#[test]
+fn an_overrun_reaches_one_past_the_greatest_offset_held() {
+    use super::{decode_ambiguity_runs, x_decode_ambiguity_runs, AmbiguityReach};
+    const OVERRUN: &str = "the ambiguity data are shorter than their count";
+    let length = 200;
+    // Old format: 5 entries counted, 3 held, offsets 10, 100, 50 (the greatest not the last).
+    let old = vec![
+        5,
+        old_entry(15, 4, 10),
+        old_entry(2, 16, 100),
+        old_entry(4, 3, 50),
+    ];
+    // New format: 7 words counted, 5 held (2 entries and half of a third), offsets -1 and 120.
+    let mut new = vec![0x8000_0000 | 7];
+    new.extend(new_entry(15, 8, -1));
+    new.extend(new_entry(3, 30, 120));
+    new.push(new_entry(2, 2, 199)[0]);
+    // Counted entries, none held.
+    let none = vec![3];
+    for (words, reach) in [(&old, 101), (&new, 121), (&none, i64::MIN)] {
+        let reach = AmbiguityReach(reach);
+        for end in 0..=length {
+            let (runs, read_past) = x_decode_ambiguity_runs(words, RebuildDna::Na8, end).unwrap();
+            assert_eq!(
+                read_past.is_some(),
+                reach.reads_past(end),
+                "{words:x?} end {end}"
+            );
+            if let Some(read_past) = read_past {
+                assert_eq!(read_past, reach, "{words:x?} end {end}");
+            }
+            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end);
+            match read_past {
+                Some(_) => assert_eq!(decoded, Err(OVERRUN), "{words:x?} end {end}"),
+                None => assert_eq!(decoded, Ok(runs), "{words:x?} end {end}"),
+            }
+        }
+        assert_eq!(
+            decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            Err(OVERRUN)
+        );
+        assert_eq!(
+            x_decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            Err(OVERRUN)
+        );
+    }
+    let run = |offset, length, ncbi4na| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    // Past the reach every entry held is read, each cut to the region.
+    assert_eq!(
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105),
+        Ok((
+            vec![run(10, 4, 15), run(100, 5, 2), run(50, 3, 4)],
+            Some(AmbiguityReach(101))
+        ))
+    );
+    // Before it the loop stops at the first entry at or past the end.
+    assert_eq!(
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100),
+        Ok((vec![run(10, 4, 15)], None))
+    );
+    assert_eq!(
+        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length),
+        Ok((
+            vec![run(0, 7, 15), run(120, 30, 3)],
+            Some(AmbiguityReach(121))
+        ))
+    );
+    // Data of their full count read as before by both rebuilds (with their other errors),
+    // whatever the end.
+    let full = vec![2, old_entry(15, 4, 10), old_entry(4, 3, 50)];
+    for end in [1, 11, 52, length] {
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            let decoded = decode_ambiguity_runs(&full, rebuild, end);
+            assert_eq!(
+                x_decode_ambiguity_runs(&full, rebuild, end),
+                decoded.map(|runs| (runs, None)),
+                "{rebuild:?} end {end}"
+            );
+        }
+    }
+}
+
+/// The end of the slices of NCBI's data loader that hold the bases before `to`: a slice's end
+/// (65,536 bases each), cut at the sequence's end; a sequence of one slice is its own region.
+#[test]
+fn the_loader_end_is_the_end_of_the_slice_of_the_last_base_read() {
+    use super::loader_end;
+    assert_eq!(loader_end(100, 1), 100);
+    assert_eq!(loader_end(100, 100), 100);
+    assert_eq!(loader_end(65_536, 3), 65_536);
+    assert_eq!(loader_end(200_000, 1), 65_536);
+    assert_eq!(loader_end(200_000, 65_536), 65_536);
+    assert_eq!(loader_end(200_000, 65_537), 131_072);
+    assert_eq!(loader_end(200_000, 196_609), 200_000);
+    assert_eq!(loader_end(200_000, 200_000), 200_000);
 }
 
 #[test]

@@ -93,6 +93,7 @@ Also refused:
 - `-use_sw_tback`.
 - A domain database of several volumes.
 - Some runs of several queries, where NCBI crashes.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.
 

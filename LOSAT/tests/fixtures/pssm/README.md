@@ -88,3 +88,9 @@ ratios), gzipped without a name or time by `../db_search/pssw/make_pssw.py`; the
 -num_iterations 1 -save_pssm_after_last_round`), gzipped without a name or time by `../db_search/pssw/make_pssw.py
 --fix2-only`; the PSSM query of rows `db.sw.utf8.*` and `db.sw.rej.hdr2.*` (line PS-SW fix round 2, PSIBLAST
 `-use_sw_tback` on the databases `pssw/pfu8` and `pssw/pfu2t`).
+
+`psp1_substart_r1.asn.gz`: NCBI BLAST+ 2.17.0's `psiblast -query tests/fasta/strategy/substart_q.faa -subject
+tests/fasta/strategy/substart_s.faa -window_size 0 -word_size 3 -threshold 1 -evalue 1e5 -seg no -comp_based_stats 0
+-num_iterations 1 -save_pssm_after_last_round -out_pssm` under valgrind (`valgrind -q`; natively NCBI crashes in that
+round, PD-LOSAT-NCBI-DEFECTS exception 3), gzipped (`gzip -n -9`); LOSAT writes the same bytes. Its `-in_pssm` search
+of the same subject is `db.psp1.inpssm.6.reject` (line PS, item PSP1).

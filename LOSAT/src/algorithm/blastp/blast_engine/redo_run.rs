@@ -1320,7 +1320,7 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// pop; the heaps of the function's own `redoneMatches` (blast_kappa.c:3006, 3119-3130), which its
 /// clean-up empties at 3807-3813, receive no match (the loop inserts into its block's
 /// `redoneMatches`, :3472 and :3496, that thread's heaps), so they pop nothing. LOSAT refuses that
-/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.142 for PSIBLAST), in the place
+/// batch (rule 3: NCBI crashes; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.143 for PSIBLAST), in the place
 /// of NCBI's error and after the same reports (the S1 form of 2026-11-18: what NCBI formats before
 /// its failing step, not the part of its stdio buffer that its crash loses). Exit status 1, its
 /// message.
@@ -1354,7 +1354,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
 /// list without HSPs in a heap at status 0 under an `-evalue` of DBL_MAX or an infinite one
 /// (`evalue`; `pssm_search::redo1::RedoMatch::list_without_hsps`,
 /// `smith_waterman_match::sw_list_without_hsps_error`): NCBI's clean-up after the redo of every
-/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.142, rule 3). As
+/// match crashes on it (decision D12's crash; PD-LOSAT-NCBI-DEFECTS 1.143, rule 3). As
 /// [`sw_batch_failed`]'s, the refusal follows the reports of the batches before (without the
 /// epilog). Exit status 1, its message.
 #[cold]
@@ -1380,15 +1380,17 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
 }
 
 /// LOSAT's refusal of a match whose Smith-Waterman redo does not end in NCBI
-/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.142 for PSIBLAST, rule
+/// (`smith_waterman_match::SwRedoEndless`; PD-LOSAT-NCBI-DEFECTS 1.53, and 1.143 for PSIBLAST, rule
 /// 3, within the class of RPS-BLAST's refusal of 1.30). NCBI's search of the match's batch (in
 /// PSIBLAST, the round) never ends after NCBI has printed the reports of the batches (queries and
 /// rounds) before (`blastp_app.cpp:257-276` and `psiblast_app.cpp:246-262`, cited at
 /// [`sw_batch_failed`]): the refusal fails that batch as NCBI's own error of a batch's search
 /// does, after those reports (without the epilog), as TBLASTX's and TBLASTN's refusals of a step
-/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`,
-/// the Owner's decision of 2026-11-16 on line RG's Q-X2c: "the results of the query batches before
-/// are written"). Exit status 1, its message.
+/// where NCBI's search of a batch does not finish do (`blastinput::app::ErrorAfterBatchReports`;
+/// drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended
+/// to BLASTP, Owner-delegated, by line RG item X4; the form the Owner chose for TBLASTX's X2c
+/// refusal, Q-X2c, 2026-11-16: "the results of the query batches before are written"). Exit
+/// status 1, its message.
 #[cold]
 #[inline(never)]
 pub(in crate::algorithm::blastp) fn sw_endless(

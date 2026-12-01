@@ -1744,8 +1744,44 @@ fn a_cut_buffers_runs_are_written_as_their_insertions_one_by_one() {
     }
 }
 
-/// `Cuts::extend` keeps the regions and flushes of the cuts it appends, at their new indexes:
-/// the cuts are those pushed one by one.
+/// The ends of `Cuts` (a stream of their distances, `push_end`) read back as pushed: distances
+/// of one byte (up to 63) and of more (64 and up, to the largest), `put`s, and regions and
+/// flushes between them, also at one offset with ends.
+#[test]
+fn cuts_read_back_as_pushed() {
+    let big = usize::MAX >> 2;
+    let mut pushed = Vec::new();
+    let mut at = 0;
+    let distances = [
+        0usize, 1, 2, 63, 64, 65, 127, 128, 129, 8_191, 8_192, 8_193, 1_048_576, 0,
+    ];
+    for (k, distance) in distances.into_iter().chain([big, 3]).enumerate() {
+        at += distance;
+        pushed.push((at, if k % 3 == 1 { Cut::Put } else { Cut::Insertion }));
+        if k % 4 == 2 {
+            pushed.push((at, Cut::Flush));
+        }
+        if k % 5 == 3 {
+            pushed.push((at + 1, Cut::Site(Site::Alignments)));
+            at += 1;
+        }
+    }
+    let mut cuts = Cuts::default();
+    for &(at, cut) in &pushed {
+        cuts.push(at, cut);
+    }
+    assert_eq!(cuts.cuts(), pushed);
+    assert_eq!(cuts.last_at(), at);
+    // A byte a distance up to 63, two up to 8,191, three up to 2^20 - 1, then 7 bits a byte.
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(cuts.ends.len(), 4 + 2 * 6 + 3 * 2 + 4 + 1 + 9 + 1);
+    cuts.clear();
+    assert_eq!((cuts.cuts(), cuts.last_at()), (Vec::new(), 0));
+}
+
+/// `Cuts::extend` keeps the regions and flushes of the cuts it appends, at their new indexes,
+/// and the distance of their first end from the last cut before: the cuts are those pushed one
+/// by one.
 #[test]
 fn extended_cuts_are_the_cuts_pushed_one_by_one() {
     let first = [
@@ -1761,6 +1797,15 @@ fn extended_cuts_are_the_cuts_pushed_one_by_one() {
         (12, Cut::Put),
         (12, Cut::Flush),
     ];
+    // Appended cuts that start with ends (their first distance is from the last cut before),
+    // far and near.
+    let third = [
+        (200, Cut::Insertion),
+        (201, Cut::Put),
+        (201, Cut::Site(Site::Alignments)),
+        (230, Cut::Insertion),
+    ];
+    let fourth = [(230, Cut::Insertion), (231, Cut::Put)];
     let pushed = |cuts: &[(usize, Cut)]| {
         let mut out = Cuts::default();
         for &(at, cut) in cuts {
@@ -1773,6 +1818,16 @@ fn extended_cuts_are_the_cuts_pushed_one_by_one() {
     let mut extended = pushed(&first);
     extended.extend(pushed(&second));
     assert_eq!(extended, pushed(&whole));
+    let mut longer = extended.clone();
+    let mut longer_whole = whole.clone();
+    for part in [&third[..], &fourth] {
+        longer.extend(pushed(part));
+        longer_whole.extend_from_slice(part);
+        assert_eq!(longer, pushed(&longer_whole));
+        assert_eq!(longer.cuts(), longer_whole);
+    }
+    longer.extend(Cuts::default());
+    assert_eq!(longer, pushed(&longer_whole));
     let mut from_empty = Cuts::default();
     from_empty.extend(pushed(&second));
     assert_eq!(from_empty, pushed(&second));

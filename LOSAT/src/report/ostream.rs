@@ -755,8 +755,8 @@ impl Core {
         self.after_failure()
     }
 
-    /// The insertions `report[from..at]` for each cut `(at, _)` of `cuts` (all of them
-    /// `Cut::Insertion`, or `Cut::Put` after a byte that is a `put`) and `report[last..to]`
+    /// The insertions `report[from..at]` for each end `(at, put)` of `cuts` (an insertion's, or
+    /// a `put`'s after a byte that is a `put`) and `report[last..to]`
     /// (`ReportWrite::insert_cut_run`), each as `insert` or `put` makes it: NCBI's buffer is
     /// followed across the run, and the bytes are copied or written only where NCBI's buffer
     /// writes and once for the tail.
@@ -764,14 +764,14 @@ impl Core {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
             let mut at = from;
-            for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
+            for (cut_end, put) in cuts.chain([(to, false)]) {
                 let end = cut_end.max(at);
-                if cut == Cut::Put && end == at + 1 {
+                if put && end == at + 1 {
                     self.put(&report[at..end])?;
                 } else {
                     self.insert(&report[at..end])?;
@@ -783,25 +783,24 @@ impl Core {
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
-        let mut index = 0;
-        while index <= cuts.len() {
+        let mut cuts = cuts;
+        let mut tail = false;
+        while !tail {
             // NCBI's buffer takes each insertion of fewer bytes than its room with no write, and
             // its room is then that many bytes less (`Core::insert`; a `put` too, `Core::put`):
             // it takes every insertion that ends before `at` and the room, which are taken in one
             // step (their bytes stay in the run, as those of any insertion it takes).
             let room = buffer.room();
             if room > 0 {
-                let taken = cuts[index..].partition_point(|&(cut_end, _)| cut_end < at + room);
-                if taken > 0 {
-                    let end = cuts[index + taken - 1].0.max(at);
+                if let Some(end) = cuts.take_while_end(|cut_end| cut_end < at + room) {
+                    let end = end.max(at);
                     buffer.set_held(buffer.held() + (end - at));
                     at = end;
-                    index += taken;
                 }
             }
-            let tail = index == cuts.len();
-            let (cut_end, cut) = cuts.get(index).copied().unwrap_or((to, Cut::Insertion));
-            index += 1;
+            let cut = cuts.next();
+            tail = cut.is_none();
+            let (cut_end, put_end) = cut.unwrap_or((to, false));
             let end = cut_end.max(at);
             let n = end - at;
             // An empty insertion (two cuts at one offset, `CutBuffer::insertion` of no byte) is
@@ -809,14 +808,14 @@ impl Core {
             // after its last cut is no insertion when it is empty.
             if n == 0
                 && (tail
-                    || cut != Cut::Insertion
+                    || put_end
                     || buffer.stream() != NcbiStdio::File
                     || buffer.held() < NCBI_BUFSIZ - 1)
             {
                 continue;
             }
             let before = buffer;
-            let put = cut == Cut::Put && n == 1;
+            let put = put_end && n == 1;
             if put {
                 buffer.sputc(&report[..end]);
             } else {
@@ -1850,18 +1849,18 @@ pub trait ReportWrite: std::io::Write {
         Ok(false)
     }
 
-    /// The insertions `report[from..at]` for each cut `(at, _)` of `cuts`, then `report[..to]`
-    /// from the last cut: one region's run of NCBI's insertions (every cut a `Cut::Insertion`,
+    /// The insertions `report[from..at]` for each end `(at, _)` of `cuts`, then `report[..to]`
+    /// from the last end: one region's run of NCBI's insertions (ends of insertions and `put`s,
     /// in increasing order, none past `to`), each one write of the stream (`CutCursor::write`).
     fn insert_cut_run(
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         let mut at = from;
-        for end in cuts.iter().map(|&(end, _)| end).chain([to]) {
+        for end in cuts.map(|(end, _)| end).chain([to]) {
             let end = end.max(at);
             if end > at {
                 self.write_all(&report[at..end])?;
@@ -2029,7 +2028,7 @@ impl ReportWrite for ReportStream {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         lock(&self.0).insert_cut_run(report, from, cuts, to)
@@ -2113,7 +2112,7 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         (**self).insert_cut_run(report, from, cuts, to)
@@ -2235,7 +2234,7 @@ impl<W: ReportWrite> ReportWrite for Insertions<W> {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         self.insert_open()?;
@@ -2274,79 +2273,248 @@ pub enum Cut {
 /// increasing order: the buffer is written as NCBI inserts it (`CutCursor::write`), each insertion
 /// one write of the stream (`insert`), so that the stream's buffer (`ReportStream`) writes and
 /// fails where NCBI's does. A buffer without cuts is one insertion.
+///
+/// The ends of the insertions and `put`s, one an insertion of NCBI's (34 to 36 bytes of BLASTN's
+/// alignments, 2 of a description row), are a stream of bytes (`ends`): each end's distance from
+/// the cut before, of any kind, in one byte up to 63 (`push_end`), read in order (`CutRun`). The
+/// regions and flushes, a few a query, are apart (`others`), with where they come in the stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cuts {
-    cuts: Vec<(usize, Cut)>,
-    /// The indexes in `cuts` of the regions and flushes (no `Cut::Insertion` or `Cut::Put`), in
-    /// order: where each run of insertions ends (`CutCursor::write_until`), found with no pass
-    /// over the insertions' cuts.
-    others: Vec<usize>,
+    /// The ends of the insertions and `put`s (`push_end`).
+    ends: Vec<u8>,
+    /// The regions and flushes, in order: where each run of insertions ends
+    /// (`CutCursor::write_until`), found with no pass over the insertions' ends.
+    others: Vec<OtherCut>,
+    /// The last cut's offset (0 for none): the base of the next end's distance.
+    last: usize,
+}
+
+/// A region or a flush of `Cuts` (`Cut::Site`, `Cut::Flush`) after the ends of `Cuts::ends`
+/// before `ends` (a byte of the stream) and before those after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OtherCut {
+    ends: usize,
+    at: usize,
+    cut: Cut,
+}
+
+/// Where a cursor's `CutCursor::write_until` stops: after the cuts pushed before `Cuts::mark`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CutMark {
+    ends: usize,
+    others: usize,
+}
+
+impl CutMark {
+    /// After every cut.
+    pub const END: CutMark = CutMark {
+        ends: usize::MAX,
+        others: usize::MAX,
+    };
+}
+
+/// An end at `distance` bytes after the cut before, a `put`'s or an insertion's: the distance's
+/// low 6 bits and `put` in a byte (its high bit set where more bytes follow), the rest in bytes of
+/// 7 bits, low first, each with its high bit set but the last (LEB128).
+#[inline]
+fn push_end(ends: &mut Vec<u8>, distance: usize, put: bool) {
+    let first = u8::from(put) | ((distance & 0x3F) as u8) << 1;
+    let mut rest = distance >> 6;
+    if rest == 0 {
+        ends.push(first);
+        return;
+    }
+    ends.push(first | 0x80);
+    while rest >= 0x80 {
+        ends.push(rest as u8 | 0x80);
+        rest >>= 7;
+    }
+    ends.push(rest as u8);
 }
 
 impl Cuts {
     /// `cut` at `at`, after the cuts so far.
+    #[inline]
     pub fn push(&mut self, at: usize, cut: Cut) {
-        debug_assert!(self.cuts.last().is_none_or(|&(last, _)| last <= at));
-        if !matches!(cut, Cut::Insertion | Cut::Put) {
-            self.others.push(self.cuts.len());
+        debug_assert!(self.last <= at);
+        match cut {
+            Cut::Insertion => push_end(&mut self.ends, at - self.last, false),
+            Cut::Put => push_end(&mut self.ends, at - self.last, true),
+            Cut::Site(_) | Cut::Flush => self.others.push(OtherCut {
+                ends: self.ends.len(),
+                at,
+                cut,
+            }),
         }
-        self.cuts.push((at, cut));
+        self.last = at;
     }
 
-    /// Room for `additional` more cuts (one allocation for a document's cuts).
+    /// Room for about `additional` more cuts (one allocation for a document's cuts): a byte an
+    /// end within 63 bytes of the cut before.
     pub fn reserve(&mut self, additional: usize) {
-        self.cuts.reserve(additional);
+        self.ends.reserve(additional);
     }
 
     /// The cuts of `other`, after these.
     pub fn extend(&mut self, other: Cuts) {
-        if self.cuts.is_empty() {
+        if self.ends.is_empty() && self.others.is_empty() {
             *self = other;
             return;
         }
-        debug_assert!(other
-            .cuts
+        let mut ends = CutRun {
+            ends: &other.ends,
+            at: 0,
+        };
+        // The ends before `other`'s first region or flush are after its start (offset 0): the
+        // first of them is after the last of these.
+        let first_end = other
+            .others
             .first()
-            .is_none_or(|&(first, _)| { self.cuts.last().is_none_or(|&(last, _)| last <= first) }));
-        let offset = self.cuts.len();
-        self.others
-            .extend(other.others.iter().map(|&index| index + offset));
-        self.cuts.extend(other.cuts);
+            .is_none_or(|first| first.ends > 0)
+            .then(|| ends.next())
+            .flatten();
+        let first = (first_end.map(|(at, _)| at).into_iter())
+            .chain(other.others.first().map(|cut| cut.at))
+            .min();
+        debug_assert!(first.is_none_or(|first| self.last <= first));
+        if let Some((at, put)) = first_end {
+            push_end(&mut self.ends, at - self.last, put);
+        }
+        let offset = self.ends.len();
+        let skipped = other.ends.len() - ends.ends.len();
+        self.ends.extend_from_slice(ends.ends);
+        self.others.extend(other.others.iter().map(|&cut| OtherCut {
+            ends: cut.ends - skipped + offset,
+            ..cut
+        }));
+        if !(other.ends.is_empty() && other.others.is_empty()) {
+            self.last = other.last;
+        }
     }
 
     /// The last cut's offset (0 for none).
     #[inline]
     fn last_at(&self) -> usize {
-        self.cuts.last().map_or(0, |&(at, _)| at)
+        self.last
     }
 
     /// No cut.
     fn clear(&mut self) {
-        self.cuts.clear();
+        self.ends.clear();
         self.others.clear();
+        self.last = 0;
+    }
+
+    /// Where a cursor's `write_until` stops after the cuts pushed so far.
+    pub fn mark(&self) -> CutMark {
+        CutMark {
+            ends: self.ends.len(),
+            others: self.others.len(),
+        }
+    }
+
+    /// The cuts, in order (tests).
+    #[cfg(test)]
+    pub(crate) fn cuts(&self) -> Vec<(usize, Cut)> {
+        let end = |(at, put): (usize, bool)| (at, if put { Cut::Put } else { Cut::Insertion });
+        let mut cuts = Vec::new();
+        let mut run = CutRun {
+            ends: &self.ends,
+            at: 0,
+        };
+        for other in &self.others {
+            while self.ends.len() - run.ends.len() < other.ends {
+                cuts.extend(run.next().map(end));
+            }
+            cuts.push((other.at, other.cut));
+            run.at = other.at;
+        }
+        cuts.extend(run.map(end));
+        cuts
     }
 
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
-        self.cuts
-            .iter()
+        self.cuts()
+            .into_iter()
             .filter(|(_, cut)| matches!(cut, Cut::Insertion | Cut::Put))
-            .map(|&(at, _)| at)
+            .map(|(at, _)| at)
             .collect()
     }
 
     /// A cursor that writes the buffer from its start.
     pub fn cursor(&self) -> CutCursor<'_> {
         CutCursor {
-            cuts: &self.cuts,
-            others: &self.others,
+            cuts: self,
+            ends: 0,
+            base: 0,
             other: 0,
-            next: 0,
             region: (0, Site::Report),
             skipping: false,
             caught: false,
         }
+    }
+}
+
+/// A run of the ends of `Cuts` (`Cuts::ends`), read in order: each end's offset and whether it
+/// is a `put`'s (`ReportWrite::insert_cut_run`).
+#[derive(Clone, Copy, Debug)]
+pub struct CutRun<'c> {
+    ends: &'c [u8],
+    /// The offset of the cut before the run's next end.
+    at: usize,
+}
+
+impl CutRun<'_> {
+    /// Takes the ends for which `take` holds, up to the first for which it does not (the ends are
+    /// in increasing order); returns the last taken.
+    #[inline]
+    pub fn take_while_end(&mut self, take: impl Fn(usize) -> bool) -> Option<usize> {
+        let mut taken = None;
+        loop {
+            let mut ahead = *self;
+            match ahead.next() {
+                Some((end, _)) if take(end) => {
+                    *self = ahead;
+                    taken = Some(end);
+                }
+                _ => return taken,
+            }
+        }
+    }
+
+    /// The bytes of an end's distance after its first (`push_end`).
+    #[cold]
+    fn rest(&mut self) -> usize {
+        let mut rest = 0;
+        let mut shift = 0;
+        while let Some((&byte, ends)) = self.ends.split_first() {
+            self.ends = ends;
+            rest |= usize::from(byte & 0x7F) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        rest
+    }
+}
+
+impl Iterator for CutRun<'_> {
+    type Item = (usize, bool);
+
+    /// The next end's offset, and whether it is a `put`'s.
+    #[inline]
+    fn next(&mut self) -> Option<(usize, bool)> {
+        let (&first, ends) = self.ends.split_first()?;
+        self.ends = ends;
+        let mut distance = usize::from(first >> 1 & 0x3F);
+        if first & 0x80 != 0 {
+            distance |= self.rest() << 6;
+        }
+        self.at += distance;
+        Some((self.at, first & 1 != 0))
     }
 }
 
@@ -2492,12 +2660,13 @@ pub(crate) fn report_pieces(site: Site, report: &[u8]) -> Vec<BufferPiece> {
 
 /// The writing of a buffer with its `Cuts`, part by part (`write`).
 pub struct CutCursor<'c> {
-    cuts: &'c [(usize, Cut)],
-    /// `Cuts::others`.
-    others: &'c [usize],
-    /// The first of `others` at or after `next`, or before it (`write_until` moves it on).
+    cuts: &'c Cuts,
+    /// The next end to write (a byte of `Cuts::ends`), and the offset of the cut before it (the
+    /// base of its distance, `CutRun`).
+    ends: usize,
+    base: usize,
+    /// The first of `Cuts::others` not written.
     other: usize,
-    next: usize,
     /// Where the region being written starts, and its site.
     region: (usize, Site),
     /// The rest of the region was done where NCBI's pieces decided its end (`failed`), or where
@@ -2519,11 +2688,11 @@ impl CutCursor<'_> {
         from: usize,
         to: usize,
     ) -> std::io::Result<()> {
-        self.write_until(writer, report, from, to, usize::MAX)
+        self.write_until(writer, report, from, to, CutMark::END)
     }
 
-    /// `write` with the cuts before the `cuts_end`th alone: those after it, at `to`, come after
-    /// what is written between (a text on standard error that the formatter made after them,
+    /// `write` with the cuts before `until` alone: those after it, at `to`, come after what is
+    /// written between (a text on standard error that the formatter made after them,
     /// `blastx::blast_xml::HeldOutput`).
     pub fn write_until(
         &mut self,
@@ -2531,38 +2700,49 @@ impl CutCursor<'_> {
         report: &[u8],
         from: usize,
         to: usize,
-        cuts_end: usize,
+        until: CutMark,
     ) -> std::io::Result<()> {
-        let cuts = &self.cuts[..cuts_end.min(self.cuts.len())];
+        let cuts = self.cuts;
+        let ends_end = until.ends.min(cuts.ends.len());
+        let others = &cuts.others[..until.others.min(cuts.others.len())];
         let mut at = from;
         loop {
             // The run of insertions up to the next region or flush (or `to`), in one call: the
-            // insertions' cuts before the next of the others (`Cuts::others`) at or before `to`.
-            let run = self.next;
-            while self
-                .others
-                .get(self.other)
-                .is_some_and(|&index| index < run)
-            {
-                self.other += 1;
-            }
-            let other_index = self
-                .others
-                .get(self.other)
-                .map_or(cuts.len(), |&index| index.min(cuts.len()));
-            let next = run
-                + cuts[run.min(other_index)..other_index]
-                    .partition_point(|&(cut_at, _)| cut_at <= to);
-            let other = cuts.get(next).copied().filter(|&(cut_at, _)| cut_at <= to);
-            let stop = other.map_or(to, |(cut_at, _)| cut_at).max(at);
-            if !self.skipping && (stop > at || next > run) {
-                if let Err(error) = writer.insert_cut_run(report, at, &cuts[run..next], stop) {
+            // ends before the next of the others (`Cuts::others`) at or before `to`; all of them
+            // where the cut after the run is at or before `to`.
+            let other = others.get(self.other).copied();
+            let run_end = other.map_or(ends_end, |other| other.ends);
+            let start = self.ends;
+            let mut rest = CutRun {
+                ends: &cuts.ends[start..run_end],
+                at: self.base,
+            };
+            let whole = match other {
+                Some(other) => other.at <= to,
+                None => run_end == cuts.ends.len() && cuts.last <= to,
+            };
+            let base = if whole {
+                rest.ends = &[];
+                other.map_or(cuts.last, |other| other.at)
+            } else {
+                rest.take_while_end(|end| end <= to).unwrap_or(self.base)
+            };
+            let next = run_end - rest.ends.len();
+            let other = other.filter(|other| next == other.ends && other.at <= to);
+            let stop = other.map_or(to, |other| other.at).max(at);
+            if !self.skipping && (stop > at || next > start) {
+                let run = CutRun {
+                    ends: &cuts.ends[start..next],
+                    at: self.base,
+                };
+                if let Err(error) = writer.insert_cut_run(report, at, run, stop) {
                     self.failed(writer, report, error)?;
                 }
             }
-            self.next = next;
+            self.ends = next;
+            self.base = base;
             at = stop;
-            let Some((cut_at, cut)) = other else {
+            let Some(other) = other else {
                 // The catch returns to the formatter after the part (BLAST XML's next query, or
                 // what follows a held XML2 report: its next insertion into the bad stream throws).
                 if std::mem::take(&mut self.caught) {
@@ -2570,7 +2750,8 @@ impl CutCursor<'_> {
                 }
                 return Ok(());
             };
-            self.next += 1;
+            self.other += 1;
+            let (cut_at, cut) = (other.at, other.cut);
             if self.skipping && !matches!(cut, Cut::Site(_)) {
                 continue;
             }
@@ -2641,10 +2822,10 @@ impl CutCursor<'_> {
     ) -> std::io::Result<bool> {
         let resolved = if is_undecided_report_write_failure(&error) {
             let (start, site) = self.region;
-            let end = self.cuts[self.next..]
+            let end = self.cuts.others[self.other..]
                 .iter()
-                .find(|(_, cut)| matches!(cut, Cut::Site(_)))
-                .map_or(report.len(), |&(at, _)| at);
+                .find(|other| matches!(other.cut, Cut::Site(_)))
+                .map_or(report.len(), |other| other.at);
             let object = &report[start.min(end)..end];
             writer.resolve_object(&report_pieces(site, object), object)
         } else {
@@ -3070,7 +3251,7 @@ impl ReportWrite for NcbiOstream<'_> {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, Cut)],
+        cuts: CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         if let Some(hold) = &mut self.hold {

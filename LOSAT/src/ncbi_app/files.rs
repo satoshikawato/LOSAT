@@ -598,14 +598,14 @@ impl ReportWrite for OutputFile<'_> {
         &mut self,
         report: &[u8],
         from: usize,
-        cuts: &[(usize, crate::report::ostream::Cut)],
+        cuts: crate::report::ostream::CutRun<'_>,
         to: usize,
     ) -> std::io::Result<()> {
         match self {
             OutputFile::Stream(stream) => stream.insert_cut_run(report, from, cuts, to),
             OutputFile::Caller(caller) if caller.cut_aware => {
                 let mut at = from;
-                for end in cuts.iter().map(|&(end, _)| end).chain([to]) {
+                for end in cuts.map(|(end, _)| end).chain([to]) {
                     let end = end.max(at);
                     if end > at {
                         caller.write_all(&report[at..end])?;

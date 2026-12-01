@@ -403,11 +403,15 @@ impl HeldState {
         let events = std::mem::take(&mut self.events);
         let mut cuts = Cuts::default();
         cuts.reserve(events.len());
-        // By event: the number of texts written before it.
+        // By event: the number of texts written before it; the cuts up to each event (the first:
+        // none).
         let mut befores = Vec::with_capacity(events.len());
+        let mut marks = Vec::with_capacity(events.len() + 1);
+        marks.push(cuts.mark());
         for (at, before, cut) in events {
             cuts.push(at, cut);
             befores.push(before);
+            marks.push(cuts.mark());
         }
         let HeldState {
             inner,
@@ -427,8 +431,8 @@ impl HeldState {
         };
         let mut written = 0;
         for (k, (at, item)) in texts.into_iter().enumerate() {
-            let cuts_end = befores.partition_point(|&before| before <= k);
-            caught(cursor.write_until(&mut target, &held, written, at, cuts_end))?;
+            let until = marks[befores.partition_point(|&before| before <= k)];
+            caught(cursor.write_until(&mut target, &held, written, at, until))?;
             written = written.max(at);
             if cursor.skipping() {
                 continue;

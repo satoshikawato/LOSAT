@@ -377,7 +377,7 @@ fn the_display_id_has_its_own_scope_keys() {
     let gi = lines(vec![vec![ParsedSeqId::Gi(777), local("Query_1")]]);
     assert_eq!(text(&gi.alignment_fasta()), "gi|777");
     assert_eq!(fasta(gi.display_id()), "lcl|Query_1");
-    let scope = gi.query_scope_keys();
+    let scope = gi.reported_keys();
     assert!(keys(&query).iter().all(|key| scope.display.contains(key)));
     assert!(!keys(&query).iter().any(|key| scope.own.contains(key)));
     let refq = lines(vec![vec![refseq("NP_000777", Some(1)), local("Query_1")]]);
@@ -385,7 +385,7 @@ fn the_display_id_has_its_own_scope_keys() {
     assert_eq!(fasta(refq.display_id()), "ref|NP_000777.1|");
     assert!(!keys(&query)
         .iter()
-        .any(|key| refq.query_scope_keys().display.contains(key)));
+        .any(|key| refq.reported_keys().display.contains(key)));
     let versioned_query = |accession: &str, version: Option<i32>| {
         crate::seqid::id_scope::version_keys(&refseq(accession, version))
             .map(|(own, _)| own)
@@ -394,16 +394,16 @@ fn the_display_id_has_its_own_scope_keys() {
     let weak = lines(vec![vec![ParsedSeqId::Gi(781), refseq("NP_000781", None)]]);
     assert_eq!(fasta(weak.display_id()), "ref|NP_000781|");
     assert!(weak
-        .query_scope_keys()
-        .display
+        .reported_keys()
+        .display_weak
         .contains(&versioned_query("NP_000781", Some(1))));
     let versioned = lines(vec![vec![
         ParsedSeqId::Gi(782),
         refseq("NP_000782", Some(1)),
     ]]);
     assert!(!versioned
-        .query_scope_keys()
-        .display
+        .reported_keys()
+        .display_weak
         .contains(&versioned_query("NP_000782", None)));
 }
 
@@ -5099,23 +5099,80 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     });
     assert_eq!(kept.prefetch_stops(), None);
     // A query `pdb|1AB1|A` read with -parse_deflines holds the id.
-    let mut scope = crate::blastinput::query_batch::QueryScope::default();
-    let query = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-        vec![pdb_id("1AB1", Some(65), Some("A"))],
-        crate::report::archive::bioseq::SeqLocStrand::Unknown,
-    );
-    scope.add_ids_of([&query]);
-    let empty = crate::blastinput::query_batch::QueryScope::default();
+    let query = pdb_id("1AB1", Some(65), Some("A"));
+    let scope = crate::seqid::relation::QueryIndex::of_shown([(0, &query)]);
+    let empty = crate::seqid::relation::QueryIndex::default();
     assert!(other.prefetch_stops().is_some());
     assert!(other.hidden_by_query(|| &scope));
     assert!(!other.hidden_by_query(|| &empty));
     // A subject whose load neither throws nor gives an empty handle is not asked (its id of a
     // query is `common::database::refuse_id_of_a_query`'s refusal).
     assert!(
-        !kept.hidden_by_query(|| -> &'static crate::blastinput::query_batch::QueryScope {
+        !kept.hidden_by_query(|| -> &'static crate::seqid::relation::QueryIndex {
             unreachable!("the scope is made only where the load throws or finds no Bioseq")
         })
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792
+// Review 1 of line XT item X7-2a-1, B1: only a query that NCBI's scope surely finds hides a
+// subject at the prefetch (`QueryIndex::surely_finds`). `sp|P0C000|NAMEA_HUMAN` has a release
+// (`sp|` sets one) and `x_FindMatchByName` does not match it to a query `gb||NAMEA_HUMAN`
+// without one, so NCBI's prefetch looks the subject up and its load throws; LOSAT's weak keys,
+// which leave the release out, find that query weakly, and the subject stays.
+#[test]
+fn a_weak_find_of_a_name_with_another_release_does_not_hide_a_subject() {
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let throwing = |text: &str| {
+        lines(vec![vec![text_id(text)]]).resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+            gives: Some(DbSequence::of_unrestricted(1)),
+            gives_build: GivenBuild::Throws(220),
+            ..ScopeResolution::default()
+        })
+    };
+    let subject = throwing("sp|P0C000|NAMEA_HUMAN");
+    assert!(subject.bioseq_load_throws());
+    let index = |text: &str| crate::seqid::relation::QueryIndex::of_shown([(0, &text_id(text))]);
+    let name_only = index("gb||NAMEA_HUMAN");
+    assert!(
+        name_only
+            .found(subject.reported_keys())
+            .is_some_and(|found| found.weak()),
+        "LOSAT's weak keys find the name-only query"
+    );
+    assert!(!subject.hidden_by_query(|| &name_only));
+    // The query with the subject's own id hides it.
+    let own = index("sp|P0C000|NAMEA_HUMAN");
+    assert!(subject.hidden_by_query(|| &own));
+    // A weak find that NCBI makes too (a name with an accession for the name alone, an accession
+    // without a version for one with it) does not hide either: LOSAT refuses the subject at its
+    // reports (`refuse_id_of_a_query`) until NCBI's exact weak rule is pinned (decision
+    // XT-X7-2a1-11; review 1 of line XT item X7-2a-1, S3).
+    for (subject, weak) in [
+        ("gb|AAA00007.1|NAMEA", "gb||NAMEA"),
+        ("gb|AAA00008|", "gb|AAA00008.1|"),
+    ] {
+        let found = throwing(subject);
+        let query = index(weak);
+        assert!(
+            query
+                .found(found.reported_keys())
+                .is_some_and(|found| found.weak()),
+            "{subject}"
+        );
+        assert!(!found.hidden_by_query(|| &query), "{subject}");
+        let own = index(subject);
+        assert!(found.hidden_by_query(|| &own), "{subject}");
+    }
 }
 
 #[test]

@@ -132,7 +132,7 @@ impl RpsUnit {
     /// key, the shortest length `BLAST_SEQSRC_MINLENGTH`.
     fn of_volume(volume: &Volume) -> std::result::Result<Self, crate::seqdb::SeqDbError> {
         let total = volume.index().volume_length as i64;
-        let count = volume.num_oids() as i32;
+        let count = volume.ncbi_num_oids();
         let (setup_total, setup_count) = if total > 0 {
             (total, count)
         } else if volume.num_oids() > 0 {

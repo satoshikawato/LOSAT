@@ -443,7 +443,8 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
         first_rows_throw(&weak, [(0, 9, true, 1, 301)]),
         Some((0, 9))
     );
-    // Superset only (two versions held: not noted, `check` refuses it first): never asked here.
+    // Several (two versions held, `Found::Several`: not noted, `check` refuses it first): never
+    // asked here.
     let several = [
         (believed("gb|AAQ00001.1|"), &b"one"[..], 300),
         (believed("gb|AAQ00001.2|"), &b"two"[..], 300),
@@ -1251,6 +1252,133 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
         &bare
     ));
     assert!(seen.of(0, 7).is_none());
+    // A later batch's query of outfmt 5 (`Found::Later`) and several queries alike
+    // (`Found::Several`) have no record here (`GeneratedQueries::found_record`): noted without a
+    // Bioseq, `check` keeps the comparison of `FoundWriters::generated_effect`.
+    let later = GeneratedQueries::new(&make, Some(3..5)).with_records(&records, true);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_4"),
+        (0, 7),
+        &later
+    ));
+    assert!(seen.of(0, 7).is_none());
+    let make_alike = || index_of_generated_ids(["Query_1", "query_1"]);
+    let alike = GeneratedQueries::new(&make_alike, None).with_records(&records, true);
+    let mut seen = FoundShown::default();
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (0, 7),
+        &alike
+    ));
+    assert!(seen.of(0, 7).is_none());
+}
+
+/// `check`'s generated branch (line RG item X7-2b): where the reports write the found query's
+/// Bioseq (`FoundWriters::writes_found`) the find passes, unless psiblast's next PSSM reads letters
+/// that differ from the sequence's over an HSP (`AfterRoundReport`, given after the round's
+/// report); where they do not (`WrittenFinds::Refused`: `-phi_pattern`, a lower-case PSSM query of
+/// `-in_pssm`, decision XT-115-6), or the find has no Bioseq, the comparison of
+/// `FoundWriters::generated_effect` keeps LOSAT's refusal where a report differs.
+#[test]
+fn the_check_of_a_generated_find() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{index_of_generated_ids, BatchQueries, GeneratedQueries};
+    let make = || index_of_generated_ids(["Query_1"]);
+    let record = |item: usize| {
+        (item == 0).then_some(QueryRecordRef {
+            believed: None,
+            local_id: "Query_1",
+            title: b"pq",
+            length: 5,
+            letters: b"MKLVA",
+        })
+    };
+    let with_records =
+        BatchQueries::Generated(GeneratedQueries::new(&make, None).with_records(&record, true));
+    let bare = BatchQueries::Generated(GeneratedQueries::new(&make, None));
+    let found = subject("lcl|Query_1");
+    let ranges = || vec![0..5];
+    let hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &ranges,
+        minus: false,
+    };
+    let check_with = |queries: &BatchQueries<'_>, search_reads, finds, aligned: bool| {
+        let writers = FoundWriters {
+            program: Program::Blastp,
+            writers: vec![FoundWriter::Table(None)],
+            search_reads,
+            finds,
+        };
+        let compare =
+            move |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+                length: aligned,
+                aligned,
+                unstraddled: true,
+            };
+        let run = SeenRun {
+            shows: false,
+            known: 0..usize::MAX,
+            record: &record,
+            protein: true,
+            writers: Some(&writers),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: &compare,
+        };
+        let mut seen = FoundShown::default();
+        check(
+            &mut seen,
+            &found,
+            || crate::seqdb::OidMap::unrestricted().oid(7),
+            (0, 7),
+            &hsps,
+            queries,
+            &run,
+            "blastp",
+        )
+        .map_err(|error| error.downcast::<AfterRoundReport>().is_ok())
+    };
+    // Written: no refusal, also where the found query's letters differ (the reports write them).
+    assert_eq!(
+        check_with(&with_records, SearchReads::None, WrittenFinds::All, false),
+        Ok(())
+    );
+    // psiblast's next PSSM reads the letters: they differ, the refusal follows the round's report.
+    assert_eq!(
+        check_with(
+            &with_records,
+            SearchReads::Psiblast,
+            WrittenFinds::All,
+            false
+        ),
+        Err(true)
+    );
+    assert_eq!(
+        check_with(
+            &with_records,
+            SearchReads::Psiblast,
+            WrittenFinds::All,
+            true
+        ),
+        Ok(())
+    );
+    // Not written (`Refused`, or no Bioseq): the table's default fields read the letters that
+    // differ, LOSAT refuses at once; where they are the sequence's, the table is NCBI's.
+    for (queries, finds) in [
+        (&with_records, WrittenFinds::Refused),
+        (&bare, WrittenFinds::All),
+    ] {
+        assert_eq!(
+            check_with(queries, SearchReads::None, finds, false),
+            Err(false)
+        );
+        assert_eq!(check_with(queries, SearchReads::None, finds, true), Ok(()));
+    }
 }
 
 /// Line RG item X7-2b (decision XT-X7-2g): a sequence whose id the one query of the span holds

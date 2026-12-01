@@ -3809,11 +3809,23 @@ pub(crate) fn refuse_id_of_a_query(
     };
     let query = query_with_shown_ids(program);
     if !found.weak() {
+        // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
+        // (review 1 A2 of line XT item X7-2b, B2: `sp||NAMEY` shows the database sequence for a
+        // query `gb||NAMEY`).
+        let name_only = subject
+            .alignment_id()
+            .textseq()
+            .is_some_and(|text| text.accession.is_none() && text.name.is_some());
+        let shows = if name_only {
+            "the query or the database sequence for it, by the Seq-id type and release"
+        } else {
+            "the query for it"
+        };
         return Err(parsed_refusal(
             oid(),
             &format!(
                 "has the Seq-id of {query} in the query batch that reports it (in any with \
-                 outfmt 5; NCBI BLAST+ shows the query for it)"
+                 outfmt 5; NCBI BLAST+ shows {shows})"
             ),
             program,
         ));

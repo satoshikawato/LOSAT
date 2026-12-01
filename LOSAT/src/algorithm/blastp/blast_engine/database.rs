@@ -2183,7 +2183,10 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() {
             return Ok(None);
         }
-        // The generated path notes nothing (`check`).
+        // `check`'s generated path notes each find here (`note_generated_find`, with the found
+        // query's Bioseq where the caller gives its record) and reads it back (`seen.of`) to pick
+        // the written path (the reports write the Bioseq) or the comparison of
+        // `FoundWriters::generated_effect`.
         let mut seen = crate::report::query_bioseq::FoundShown::default();
         let mut after_report = None;
         for query in searched {

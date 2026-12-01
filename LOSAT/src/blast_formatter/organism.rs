@@ -292,6 +292,8 @@ pub(super) fn print_object(
         }
         let mut hsps: Vec<TaxHsp> = Vec::new();
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
+        // The Seq-align subject id of the last HSP taken (`previousId`).
+        let mut previous: Option<&ParsedSeqId> = None;
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -306,26 +308,19 @@ pub(super) fn print_object(
                 }
             };
             let subject = subjects.index_of(inputs, &scope, id).map_err(in_family)?;
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
+            // NCBI skips an HSP whose id matches the last one it took, before it reads its scores
+            // (`GetAlnScores`, outside the `try`): it reads those of every other HSP.
+            let skipped = previous.is_some_and(|previous| compare(previous, id) == Sic::Yes);
             let scores = match align.scores() {
                 Ok(scores) => scores,
-                // NCBI reads the scores of an HSP that it does not skip: of one whose id matches
-                // none of the query's before it.
-                Err(ReadStop::Stop(stop))
-                    if distinct
-                        .iter()
-                        .all(|&(earlier, _)| compare(earlier, id) != Sic::Yes) =>
-                {
+                Err(ReadStop::Stop(_)) if skipped => continue,
+                Err(ReadStop::Stop(stop)) => {
                     stopped = Some((q, report_stop(stop)?));
                     distinct.insert((id, subject));
                     planned.push(hsps);
                     pairs.push(distinct.into_iter().collect());
                     break 'queries;
-                }
-                Err(ReadStop::Stop(_)) => {
-                    return Err(refused(
-                        "a Seq-align whose scores do not read after one of a matching id, \
-                         which NCBI BLAST+ skips or reads as the Seq-aligns before it decide",
-                    ))
                 }
                 Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
             };
@@ -336,6 +331,9 @@ pub(super) fn print_object(
                 ));
             }
             distinct.insert((id, subject));
+            if !skipped {
+                previous = Some(id);
+            }
             hsps.push(TaxHsp {
                 subject,
                 evalue: scores.evalue,

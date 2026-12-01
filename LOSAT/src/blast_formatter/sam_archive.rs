@@ -260,11 +260,12 @@ pub(super) fn print_object(
         }
         match added {
             Ok(true) => {}
+            // NCBI's sort comparator throws on a Seq-align without scores: the object ends with
+            // the archive's error after the records of the queries before (NCBI BLAST+ 2.17.0,
+            // probes zz_dup_e1 and zz_two_q2 of review R-5B-1).
             Ok(false) => {
-                return Err(refused(
-                    "records of one start whose order NCBI BLAST+'s sort reads from a Seq-align \
-                     without scores, on which its comparator throws",
-                ))
+                ended = Some(super::archive::invalid_archive());
+                break;
             }
             Err(error) if error.downcast_ref::<Refusal>().is_some() => return Err(error),
             Err(error) => {

@@ -20,7 +20,7 @@ use crate::seqdb::isam::{seqdb_simplify_accession, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
 use crate::seqdb::taxdb::{SourceNames, TaxCache};
-use crate::seqdb::{MaskBlock, MaskRanges, SeqDb, SeqDbError, SeqLocation, SeqType};
+use crate::seqdb::{MaskBlock, MaskRanges, RebuildDna, SeqDb, SeqDbError, SeqLocation, SeqType};
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, DEFAULT, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::label::{content, fasta};
 use crate::seqid::parse::seq_id_from_text;
@@ -375,11 +375,14 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_string_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, true)
+            self.nucleotide_letters(oid, range, true, RebuildDna::Na8)
         }
     }
 
-    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:111-114
+    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`) of the Bioseq that
+    /// `GetBioseq` makes, whose nucleotide `Seq-data` is NCBI's `RebuildDna::Na4` of the whole
+    /// sequence.
     pub fn fasta_letters(&self, oid: u32, range: Option<(u32, u32)>) -> Result<Vec<u8>, Stop> {
         if self.protein {
             let at = self.at(oid)?;
@@ -390,16 +393,19 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_fasta_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, false)
+            self.nucleotide_letters(oid, range, false, RebuildDna::Na4)
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1628
+    /// The IUPAC letters of nucleotide `oid` (of `range` when one is given) as NCBI's `rebuild`
+    /// writes them: `Na8` for `GetSequenceAsString`, `Na4` for `GetBioseq`.
     fn nucleotide_letters(
         &self,
         oid: u32,
         range: Option<(u32, u32)>,
         error_when_empty: bool,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, Stop> {
         let at = self.at(oid)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1627-1628
@@ -416,9 +422,9 @@ impl<'a> Source<'a> {
         Ok(match range {
             Some((from, to)) => {
                 self.db
-                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1)?
+                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1, rebuild)?
             }
-            None => self.db.nucleotide_iupac_at(at)?,
+            None => self.db.nucleotide_iupac_at(at, rebuild)?,
         })
     }
 
@@ -569,10 +575,14 @@ impl Output<'_, '_> {
         self.closed()
     }
 
+    // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-828
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-355
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objostr.inl:58-61
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:910-918
     /// The write of `object` to `m_Out` through `MSerial_AsnText`: the ASN.1 text document
     /// `document`, with NCBI's post of each byte its text stream replaces
-    /// (`bioseq::write_asn_text`). The object stream's `Close` writes its buffer and does not
-    /// flush `m_Out`.
+    /// (`bioseq::write_asn_text`), then the end of `WriteObject`'s object stream: its
+    /// `Close` (`DefaultFlush`, no `fFlagNoAutoFlush`) writes its buffer and flushes `m_Out`.
     pub fn asn_text<D: AsnTextDocument>(&mut self, document: &D) -> Result<(), Stop> {
         let diag = &mut *self.diag;
         write_asn_text(document, &mut *self.out, |replaced| {
@@ -581,7 +591,20 @@ impl Output<'_, '_> {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
             Ok(())
-        })
+        })?;
+        self.out.ncbi_flush().map_err(Stop::write)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2722-2725
+    /// The end of the FASTA formatter (`CBlastDB_FastaFormatter`, whose `CFastaOstream` the
+    /// destructor flushes) at the end of `x_ProcessSearchRequest`'s `try`, before its catch posts
+    /// what stopped the retrieval; none where a post met the closed pipe of `-logfile`, which
+    /// ended NCBI's process there. A closed pipe of the output ends the run at the flush
+    /// (`OutputFile::closed`).
+    fn end_fasta(&mut self) {
+        if !self.diag.closed() {
+            let _ = self.out.ncbi_flush();
+        }
     }
 
     /// The line of `x_Print` whose one field is the ASN.1 text document `document`, which NCBI
@@ -814,34 +837,48 @@ fn request(
         stdin,
         output: Output { out, diag },
     };
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+    let result = search_type(&mut run, args, &mut config, tax_ids);
+    if matches!(run.formatter, Formatter::Fasta(_)) {
+        run.output.end_fasta();
+    }
+    result
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+/// `x_ProcessSearchType`: the retrieval that the arguments ask for.
+fn search_type(
+    run: &mut Run,
+    args: &Args,
+    config: &mut Config,
+    tax_ids: Option<&BTreeSet<i32>>,
+) -> Result<bool, Stop> {
     // A taxid list excludes `-entry` and `-entry_batch` but not `-ipg` and `-ipg_batch`
     // (its exclusion names `pig`, which is no argument): those then go first.
     let (entry, entry_batch) = (args.bytes("entry"), args.os_value("entry_batch"));
     match (entry.as_deref(), entry_batch) {
         (Some(b"all"), _) => {
-            run.dump_all(&config)?;
+            run.dump_all(config)?;
             Ok(false)
         }
         (_, Some(file)) => {
             if args.given("get_dups") {
-                run.batch_entry(file, &mut config)
+                run.batch_entry(file, config)
             } else {
-                run.batch_entry_no_dup(file, &mut config)
+                run.batch_entry_no_dup(file, config)
             }
         }
-        (Some(entry), None) => run.entry(entry, &config),
+        (Some(entry), None) => run.entry(entry, config),
         (None, None) => {
             if let Some(pig) = args.value("ipg") {
                 // The reader took a value of `int` (`AsInteger`).
                 let pig = args.integer("ipg").ok_or_else(|| {
                     Stop::refused(format!("-ipg {pig} is not a number of 32 bits"))
                 })?;
-                run.ipg(pig, &config)
+                run.ipg(pig, config)
             } else if let Some(file) = args.os_value("ipg_batch") {
-                run.batch_pig(file, &mut config)
+                run.batch_pig(file, config)
             } else if let Some(tax_ids) = tax_ids {
-                run.tax_id_list(tax_ids, &config)
+                run.tax_id_list(tax_ids, config)
             } else {
                 Err(Stop::Ncbi(
                     "Must specify query type: one of 'entry', 'entry_batch', or 'pig'".to_string(),

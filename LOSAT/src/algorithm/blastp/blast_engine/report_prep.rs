@@ -1629,7 +1629,10 @@ fn recount_of_call(
         ShownSubjects<'_>,
         crate::config::ScoringMatrix,
     ),
-    counted: (bool, Option<&HeldLetters>),
+    counted: (
+        bool,
+        Option<(&HeldLetters, &crate::blastinput::seq_range::Placements)>,
+    ),
     engine_counts: &mut EngineCounts,
 ) {
     if phi {
@@ -1671,12 +1674,14 @@ pub(super) struct HeldLetters {
 
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
-    /// with the HSPs of those subjects in `hit_lists` counted again on them
+    /// with the HSPs of those subjects in `hit_lists` (in the records' coordinates;
+    /// `query_offsets`: the starts of the queries' `-query_loc` intervals) counted again on them
     /// (`recount_shown_identities`; `letters`: the queries' and subjects' letters that the reports
     /// read, and the matrix; `phi`: the call is PHI-BLAST's), after the checks of the reports and
     /// before any of their rows.
     pub(super) fn recounted(
         shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        query_offsets: &crate::blastinput::seq_range::Placements,
         database: Option<&database::BlastpDatabase>,
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         letters: (
@@ -1736,8 +1741,22 @@ impl HeldLetters {
             holder.aa_seq = aa_seq;
         }
         let held = Self { held };
-        recount_of_call(phi, hit_lists, letters, (false, Some(&held)), engine_counts);
+        recount_of_call(
+            phi,
+            hit_lists,
+            letters,
+            (false, Some((&held, query_offsets))),
+            engine_counts,
+        );
         Ok(held)
+    }
+
+    /// The holders' letters `held` (by rank, ascending: the residues between two sentinels, as
+    /// `encode_protein_sequence` gives them, and the length) as `recounted` keeps them: the unit
+    /// tests of the recount.
+    #[cfg(test)]
+    pub(super) fn of_holders(held: Vec<(u32, EncodedProtein)>) -> Self {
+        Self { held }
     }
 
     /// The holder's residues (between two sentinels) and length that the reports read for the

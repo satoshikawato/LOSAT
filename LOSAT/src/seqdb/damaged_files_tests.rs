@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
 use super::volume::SequenceBlock;
-use super::{SeqDb, SeqDbError, SeqType};
+use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::utils::test_dir::TempDir;
 
 /// Seeded rounds of damage per target file, after the cuts.
@@ -264,9 +264,13 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
                         (length, length + 1),
                     ];
                     for (from, to) in ranges {
-                        tally.check(db.nucleotide_iupac_range(ordinal, from, to));
+                        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                            tally.check(db.nucleotide_iupac_range(ordinal, from, to, rebuild));
+                        }
                     }
-                    if let Some(ambiguity) = tally.check(db.nucleotide_ambiguity(ordinal)) {
+                    if let Some(ambiguity) =
+                        tally.check(db.nucleotide_ambiguity(ordinal, RebuildDna::Na8))
+                    {
                         tally.check(db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity));
                     }
                 }
@@ -362,7 +366,10 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                 tally.mix(block.nucleotide_packed(i));
                 tally.mix(block.ambiguity_bytes(i));
                 tally.check(block.nucleotide_len(i));
-                tally.check(block.ambiguity_runs(i));
+                if let Ok(length) = block.nucleotide_len(i) {
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na8, length));
+                    tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
+                }
                 tally.check(block.nucleotide_blastna(i));
                 tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));
@@ -587,4 +594,83 @@ fn a_mapped_index_header_reads_zeros_to_the_end_of_the_page() {
     let mut long = whole.clone();
     long[8..12].copy_from_slice(&5000u32.to_be_bytes());
     assert!(matches!(read(&long), Err(SeqDbError::Unsupported { .. })));
+}
+
+/// An index file of no bytes (line RG item T8h): NCBI maps it as a null pointer and crashes at
+/// its first read (SIGSEGV in every program that opens the database), and every reader of LOSAT's
+/// gives the one refusal (`IndexFile::read_header`): makeblastdb's open of the database it wrote
+/// (`IndexFile::read_mapped_header`), the open of a volume with its arrays held or read where
+/// they are needed (`LOSAT_X_DBIDXREAD`), and the open of the database by name of the searches,
+/// blastdbcmd and makeblastdb's `-input_type blastdb`. Both types, the other files of the volume
+/// as built or empty (the files a failed build leaves).
+#[test]
+fn an_empty_index_file_is_one_refusal_for_every_reader() {
+    use super::file::DbFile;
+    use super::index::IndexFile;
+    use super::volume::Volume;
+    use super::XDbIdxRead;
+    fn unit<T>(result: Result<T, SeqDbError>) -> Result<(), SeqDbError> {
+        result.map(|_| ())
+    }
+    for (stem, seqtype, ext) in [
+        ("prot_v4", SeqType::Protein, "pin"),
+        ("nucl_v5", SeqType::Nucleotide, "nin"),
+    ] {
+        for others_empty in [false, true] {
+            let dir = TempDir::unique("damaged-emptyindex");
+            copy_fixtures(&dir, &fixture_dir(), &[stem]);
+            for entry in std::fs::read_dir(&*dir).unwrap() {
+                let path = entry.unwrap().path();
+                if others_empty || path.extension().is_some_and(|x| x == ext) {
+                    std::fs::write(&path, b"").unwrap();
+                }
+            }
+            let index = dir.join(format!("{stem}.{ext}"));
+            let want = format!(
+                "{}: unsupported database: the index file has no bytes, which NCBI maps as a \
+                 null pointer {}",
+                index.display(),
+                super::NCBI_CRASHES_ON_IT
+            );
+            let base = dir.join(stem);
+            let search = SearchPath::new(&dir, None, None);
+            let readers = [
+                (
+                    "read_mapped_header",
+                    unit(IndexFile::read_mapped_header(
+                        &DbFile::open(&index).unwrap(),
+                        seqtype,
+                    )),
+                ),
+                ("parse", unit(IndexFile::parse(&[], seqtype, &index))),
+                (
+                    "open",
+                    unit(IndexFile::open(
+                        DbFile::open(&index).unwrap().zero_pad_last_page(),
+                        seqtype,
+                    )),
+                ),
+                (
+                    "volume held",
+                    unit(Volume::open_as(&base, seqtype, XDbIdxRead::Off)),
+                ),
+                (
+                    "volume read",
+                    unit(Volume::open_as(&base, seqtype, XDbIdxRead::On)),
+                ),
+                (
+                    "database",
+                    unit(SeqDb::open_in(stem.as_bytes(), seqtype, &search)),
+                ),
+            ];
+            for (reader, result) in readers {
+                let error = result.expect_err(reader);
+                assert!(
+                    error.ncbi_crashes(),
+                    "{stem} {others_empty} {reader}: {error:?}"
+                );
+                assert_eq!(error.to_string(), want, "{stem} {others_empty} {reader}");
+            }
+        }
+    }
 }

@@ -425,7 +425,7 @@ pub(super) fn print_object(
     let html = formatting.html;
     let links = crate::blastinput::app::html_links_of(
         html,
-        "blast_formatter",
+        None,
         program_type.subject_nucleotide,
         inputs.database.map(|(name, _)| name),
         &[inputs.choice.number],

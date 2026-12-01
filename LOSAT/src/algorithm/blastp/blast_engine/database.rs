@@ -1448,7 +1448,7 @@ impl<'a> CallTitles<'a> {
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(BlastpDatabase::seqdb),
-            program,
+            Some(program),
             usize::MAX,
         )
     }

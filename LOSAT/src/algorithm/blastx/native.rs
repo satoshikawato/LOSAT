@@ -1808,7 +1808,7 @@ fn failed_batch_reads(
     // The post's prefix is the running application's (`app_name`: BLASTX's own run names its
     // program, RPSTBLASTN's too).
     if let (Some(read), Some(db)) = (&failure.utf8, subjects.seqdb()) {
-        if let Some(posts) = read.post(db, options.app_name()) {
+        if let Some(posts) = read.post(db, Some(options.app_name())) {
             posts.write(diagnostics, None)?;
         }
     }

@@ -4345,7 +4345,7 @@ fn run_batch_loop(
                     let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                         read.as_ref(),
                         &database.db,
-                        args.app().ncbi_name(),
+                        Some(args.app().ncbi_name()),
                     );
                     if let Some(posts) = &utf8 {
                         warnings[start].append(posts);
@@ -4372,7 +4372,7 @@ fn run_batch_loop(
                             let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                                 failure.utf8.as_ref(),
                                 &database.db,
-                                args.app().ncbi_name(),
+                                Some(args.app().ncbi_name()),
                             );
                             let titled = refused!(failure.title_posts(
                                 &database.db,

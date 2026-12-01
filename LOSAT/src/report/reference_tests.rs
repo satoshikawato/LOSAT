@@ -269,7 +269,7 @@ e&list_uids=9254694&dopt=Citation\">Reference</a>:</b>"
 #[test]
 fn each_html_reference_reads_ncbirc_again() {
     let file = b"[BLASTFMTUTIL]\nPROTOCOL=ftp:\nPROTOCOL=http:\n";
-    let ncbirc = FormatterNcbirc::of("blastp", Some(file.to_vec())).unwrap();
+    let ncbirc = FormatterNcbirc::of(Some("blastp"), Some(file.to_vec())).unwrap();
     let read = crate::blastinput::ncbi_registry::read_registry(
         file,
         crate::blastinput::ncbi_registry::Layer::SystemWide,
@@ -303,7 +303,7 @@ fn each_html_reference_reads_ncbirc_again() {
 #[test]
 fn a_malformed_ncbirc_throws_at_the_first_html_reference() {
     let ncbirc = FormatterNcbirc::of(
-        "blastp",
+        Some("blastp"),
         Some(b"this line has no equals sign\n[BLASTFMTUTIL]\nPROTOCOL=http:\n".to_vec()),
     )
     .unwrap();
@@ -326,8 +326,8 @@ fn a_malformed_ncbirc_throws_at_the_first_html_reference() {
     let mut plain = Vec::new();
     write_prolog_references(&mut plain, None, "blastp", false, false).unwrap();
     assert!(!plain.is_empty());
-    assert!(FormatterNcbirc::of("blastp", Some(b"[NCBI]\n.Inherits=g\n".to_vec())).is_err());
-    assert!(FormatterNcbirc::of("blastp", None).is_ok());
+    assert!(FormatterNcbirc::of(Some("blastp"), Some(b"[NCBI]\n.Inherits=g\n".to_vec())).is_err());
+    assert!(FormatterNcbirc::of(Some("blastp"), None).is_ok());
 }
 
 #[test]

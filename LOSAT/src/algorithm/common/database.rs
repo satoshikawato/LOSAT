@@ -1043,7 +1043,7 @@ impl Utf8Read {
         program: &str,
     ) -> Option<crate::report::diag_log::Posts> {
         read.filter(|read| queries.contains(&read.query))
-            .and_then(|read| read.post(db, program))
+            .and_then(|read| read.post(db, Some(program)))
     }
 }
 

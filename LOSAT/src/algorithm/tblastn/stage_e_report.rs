@@ -704,7 +704,7 @@ pub(super) fn render(
                 )
             });
             crate::algorithm::common::database::refuse_display_ids_of_queries(
-                query_records.len(),
+                0..query_records.len(),
                 reported_ranks,
                 |q_idx| Ok(described(view, q_idx)),
                 (parsed, &[]),

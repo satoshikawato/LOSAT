@@ -239,7 +239,7 @@ pub(crate) fn refuse_pairwise_reports(
         run.archive_spans.to_vec(),
     );
     crate::algorithm::common::database::refuse_display_ids_of_queries(
-        run.queries.len(),
+        0..run.queries.len(),
         reported_ranks,
         described,
         (&reported.parsed, &[]),

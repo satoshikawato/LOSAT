@@ -1530,7 +1530,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
     };
     let refuse = |scope: &crate::seqid::relation::QueryIndex, held: &[(usize, ShownBioseq)]| {
         refuse_display_ids_of_queries(
-            1,
+            0..1,
             |_| vec![0],
             |_| Ok(vec![0]),
             (&parsed, held),

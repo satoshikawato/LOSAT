@@ -96,7 +96,7 @@ pub(super) fn refuse_anchored_reports(
                     )
                 });
                 crate::algorithm::common::database::refuse_display_ids_of_queries(
-                    hit_lists.len(),
+                    0..hit_lists.len(),
                     reported_ranks,
                     |q_idx| described(*view, q_idx),
                     (report.database_parsed, &[]),

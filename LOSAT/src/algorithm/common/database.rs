@@ -4511,10 +4511,11 @@ pub(crate) fn refuse_display_id_of_a_query(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
-/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query `0..num_queries` that reports a
-/// sequence (`reported`, by rank) with parsed Seq-ids whose display id the scope of the query's
-/// batch finds a query for (`scope_of`; `QueryFinds::display_found`), with queries read without `-parse_deflines`
-/// (`generated`, their `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
+/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's range
+/// of query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
+/// display id the scope of the query's batch finds a query for (`scope_of`;
+/// `QueryFinds::display_found`), with queries read without `-parse_deflines` (`generated`, their
+/// `lcl|Query_N`) or with it, `refuse_display_id_of_a_query` of each sequence
 /// whose description line its report shows (`described`, by rank: the description line looks the
 /// title up again by that id and NCBI shows the query's title there). The display id is that of
 /// the record that the reports write for the sequence (`written`, by rank; `oid_of` a rank's OID):
@@ -4532,7 +4533,7 @@ pub(crate) fn refuse_display_id_of_a_query(
 /// generated id (`ParsedSubject::display_id_is_local`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_display_ids_of_queries<'s>(
-    num_queries: usize,
+    queries: std::ops::Range<usize>,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     (parsed, held): (
@@ -4555,7 +4556,7 @@ pub(crate) fn refuse_display_ids_of_queries<'s>(
             .or_else(|| parsed.get(rank as usize).and_then(Option::as_deref))
             .filter(|subject| !generated || subject.display_id_is_local())
     };
-    for query in 0..num_queries {
+    for query in queries {
         let mut asked = None;
         if !reported(query).iter().any(|&rank| {
             parsed_of(rank).is_some_and(|subject| {

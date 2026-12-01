@@ -938,7 +938,7 @@ fn write_pairwise(
                 .collect(),
         );
         crate::algorithm::common::database::refuse_display_ids_of_queries(
-            queries.len(),
+            0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
             (parsed, &[]),

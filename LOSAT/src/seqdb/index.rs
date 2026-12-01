@@ -711,7 +711,6 @@ impl IndexFile {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
     /// The sequence offset and the ambiguity offset of nucleotide `oid` as stored (the 32-bit
     /// words of [`IndexFile::sequence_range`]), read in NCBI's order: the sequence offset first.
     pub(super) fn nucleotide_words(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {

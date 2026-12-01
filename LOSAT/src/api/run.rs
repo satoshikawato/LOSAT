@@ -719,6 +719,25 @@ fn run_local_entry(
         outputs.diagnostics.write_all(&warnings)?;
     }
     let (query, subject) = (inputs.query, inputs.subject);
+    // The records of a library call were read before its start (`input::read_search_inputs`): a
+    // variable that changes NCBI's rank of a gi refuses them here, as the command line's readers
+    // refuse them (`seqid::id_scope::check_rank_variable`).
+    let program = match &command {
+        Commands::Psiblast(_) => Some(Program::Psiblast),
+        command => super::strategy::program_of(command),
+    };
+    let rank_variable = start.settings().seq_id_rank_variable;
+    for believed in query
+        .iter()
+        .chain(subject)
+        .filter_map(FastaRecord::believed)
+    {
+        crate::seqid::id_scope::check_rank_variable(
+            rank_variable,
+            believed,
+            program.map_or("", Program::reader_name),
+        )?;
+    }
     // How the reading of the query records ended, which the search meets in its batch
     // (`Inputs::query_end`).
     let end = inputs.end();

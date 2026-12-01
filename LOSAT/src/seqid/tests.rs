@@ -2520,3 +2520,39 @@ fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
         assert_eq!(pair(a, b), (false, false), "{a} {b}");
     }
 }
+
+// Under `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI`, NCBI's Seq-aligns name a query or
+// subject record with a gi by its other id (probe qprobe of fix round 1 of line RG-X item
+// X7-db1): the scope refuses such a record in either role with the variable's name and adds the
+// others; without a variable it adds both, and without `-parse_deflines` there is no scope.
+#[test]
+fn a_record_with_a_gi_is_refused_under_a_variable_of_the_rank_of_a_gi() {
+    use super::id_scope::IdScope;
+    let genbank = ParsedSeqId::Genbank(TextseqId {
+        name: None,
+        accession: Some(b"AB000017".to_vec()),
+        release: None,
+        version: Some(1),
+    });
+    let with_gi = believed(&[ParsedSeqId::Gi(7), genbank.clone()]);
+    let without_gi = believed(&[genbank]);
+    assert!(IdScope::of_search(false, Some("SEQ_ID_AVOID_GI")).is_none());
+    for role in ["query", "subject"] {
+        for variable in crate::blastinput::ncbi_environment::SEQ_ID_RANK_VARIABLES {
+            let scope = IdScope::of_search(true, Some(variable)).unwrap();
+            let error = scope
+                .add_record(&with_gi, None, role, "BLASTP")
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                error,
+                format!(
+                    "the environment variable {variable}, which changes the Seq-ids that NCBI BLAST+ chooses for a query or subject record with a gi under -parse_deflines, is not supported by LOSAT's BLASTP"
+                )
+            );
+            assert!(scope.add_record(&without_gi, None, role, "BLASTP").is_ok());
+        }
+        let scope = IdScope::of_search(true, None).unwrap();
+        assert!(scope.add_record(&with_gi, None, role, "BLASTP").is_ok());
+    }
+}

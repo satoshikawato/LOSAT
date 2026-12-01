@@ -16,7 +16,9 @@ use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
 use super::label;
+use super::model::ParsedSeqId;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::ncbi_environment::check_seq_id_rank;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
@@ -95,9 +97,27 @@ struct RoleIds {
 pub struct IdScope {
     /// The queries', the subjects'.
     records: Mutex<[RoleIds; 2]>,
+    /// The first of the variables that change NCBI's rank of a gi that is set
+    /// (`ApplicationSettings::seq_id_rank_variable`).
+    rank_variable: Option<&'static str>,
 }
 
 impl IdScope {
+    /// The scope of a search that reads its records under `-parse_deflines` (`parse_deflines`;
+    /// `None` without it) in the environment of `rank_variable`
+    /// (`ApplicationSettings::seq_id_rank_variable`).
+    pub fn of_search(
+        parse_deflines: bool,
+        rank_variable: Option<&'static str>,
+    ) -> Option<std::sync::Arc<Self>> {
+        parse_deflines.then(|| {
+            std::sync::Arc::new(Self {
+                rank_variable,
+                ..Self::default()
+            })
+        })
+    }
+
     /// A scope with the ids added so far, for a read that the search repeats later (BLASTX's reads
     /// of the query file before the search): it refuses the record the search will refuse and
     /// leaves this scope as it is.
@@ -108,6 +128,7 @@ impl IdScope {
             .unwrap_or_else(|error| error.into_inner());
         Self {
             records: Mutex::new(records.clone()),
+            rank_variable: self.rank_variable,
         }
     }
 
@@ -143,6 +164,8 @@ impl IdScope {
     /// `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject` `ref|NP_1.1|`, which the scope
     /// finds the other way round; `tr||N` beside `sp||N`); where an alignment's remap takes them for
     /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
+    /// Under `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` a record with a gi is refused
+    /// first (`check_rank_variable`).
     pub fn add_record(
         &self,
         believed: &BelievedIds,
@@ -150,6 +173,7 @@ impl IdScope {
         role: &str,
         program: &str,
     ) -> anyhow::Result<Option<SharedRecord>> {
+        check_rank_variable(self.rank_variable, believed, program)?;
         let mut records = self
             .records
             .lock()
@@ -222,4 +246,26 @@ impl IdScope {
         }
         Ok(shared)
     }
+}
+
+/// LOSAT's refusal of the record `believed`, read under `-parse_deflines`, where `rank_variable`
+/// (`ApplicationSettings::seq_id_rank_variable`) is set and the record has a gi: NCBI's
+/// Seq-aligns then name such a query or subject by its other id (probe qprobe of fix round 1 of
+/// line RG-X item X7-db1). The readers of a search check it as they add a record
+/// (`IdScope::add_record`), the library's call the records it read before its start
+/// (`api::run::run_local_entry`).
+pub(crate) fn check_rank_variable(
+    rank_variable: Option<&'static str>,
+    believed: &BelievedIds,
+    program: &str,
+) -> anyhow::Result<()> {
+    check_seq_id_rank(
+        rank_variable,
+        believed
+            .ids
+            .iter()
+            .any(|id| matches!(id, ParsedSeqId::Gi(_))),
+        "a query or subject record with a gi under -parse_deflines",
+        program,
+    )
 }

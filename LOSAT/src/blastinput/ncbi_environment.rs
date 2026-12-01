@@ -1082,9 +1082,9 @@ pub struct ApplicationSettings {
     /// not: `utils::os_bytes`).
     pub blastdb: Option<Vec<u8>>,
     /// The first of `SEQ_ID_RANK_VARIABLES` that is set (with any value). NCBI's choice of the
-    /// Seq-ids of a database with parsed Seq-ids depends on it; only a program that opens such
-    /// a database has to refuse to run then (`algorithm::common::database::
-    /// check_seqids`), since the ids of the other searches are local or ordinal.
+    /// Seq-ids of a database with parsed Seq-ids and of a `-parse_deflines` record with a gi
+    /// depends on it; only a search that reads such a database or record has to refuse to run
+    /// then (`check_seq_id_rank`), since the ids of the other searches are local or ordinal.
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty
@@ -1114,6 +1114,31 @@ pub struct ApplicationSettings {
 /// `NCBI_CONFIG__SEQID__...` set the same parameters; LOSAT rejects both as entries it does not
 /// read.)
 pub const SEQ_ID_RANK_VARIABLES: [&str; 2] = ["SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI"];
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3064-3174 (five rank functions
+// move the gi behind every other id under the parameters)
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:470-670 (the object manager's
+// choices of a sequence's id and gi under them)
+/// LOSAT's refusal of `variable`, the first of `SEQ_ID_RANK_VARIABLES` that is set
+/// (`ApplicationSettings::seq_id_rank_variable`), where it changes the Seq-ids that NCBI BLAST+
+/// chooses (`chooses`) for `whose`: a database with parsed Seq-ids
+/// (`algorithm::common::database::check_seqids`), a query or subject record with a gi under
+/// `-parse_deflines` (`seqid::id_scope::IdScope::add_record`: NCBI's Seq-aligns then name such a
+/// query or subject by its other id). The parameters change five rank functions and the object
+/// manager's choices, which are not one form that LOSAT's rank could take.
+pub fn check_seq_id_rank(
+    variable: Option<&'static str>,
+    chooses: bool,
+    whose: &str,
+    program: &str,
+) -> anyhow::Result<()> {
+    match variable {
+        Some(name) if chooses => anyhow::bail!(
+            "the environment variable {name}, which changes the Seq-ids that NCBI BLAST+ chooses for {whose}, is not supported by LOSAT's {program}"
+        ),
+        _ => Ok(()),
+    }
+}
 
 /// What a program's reader of a database takes of its application settings
 /// (`ApplicationSettings::database`): the search path's registry entry.

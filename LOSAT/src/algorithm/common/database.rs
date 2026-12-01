@@ -4114,11 +4114,12 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
     let parsed = db
         .has_parsed_seqids()
         .map_err(|error| database_error(error, program))?;
-    if let (true, Some(name)) = (parsed, settings.seq_id_rank_variable) {
-        bail!(
-            "the environment variable {name}, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's {program}"
-        );
-    }
+    crate::blastinput::ncbi_environment::check_seq_id_rank(
+        settings.seq_id_rank_variable,
+        parsed,
+        "a database with parsed Seq-ids",
+        program,
+    )?;
     Ok(parsed)
 }
 

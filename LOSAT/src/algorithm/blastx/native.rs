@@ -154,8 +154,10 @@ fn run_inner(
     // An RPSTBLASTN run (`BlastxArgs::rpstblastn`) is the NCBI application rpstblastn: its
     // settings, messages and query batches are that program's (`args::ProgramName`).
     let program = args.program();
-    let id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>> =
-        args.parse_deflines.then(Default::default);
+    let id_scope = crate::seqid::id_scope::IdScope::of_search(
+        args.parse_deflines,
+        settings.seq_id_rank_variable,
+    );
     // Diagnostic (LOSAT_TIMING): the clock of the run (x_timing.rs). No NCBI counterpart.
     let x_t_run = super::x_timing::lap();
     use super::x_timing::Run as XRun;

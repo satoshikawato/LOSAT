@@ -4114,9 +4114,10 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// (`-comp_based_stats 2`) in the same shapes. LOSAT prints NCBI's results there and keeps its
 /// refusal where NCBI reads past the stored runs (NCBI's three runs of each row were equal).
 ///
-/// Rows `pf_r15_*` to `pf_r18_*` (rounds 15-18 of the same item): tblastn report identities,
-/// `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm` and holders
-/// (duplicate Seq-ids) on the databases above, each frozen from NCBI's two equal runs. A row
+/// Rows `pf_r15_*` to `pf_r18_*` and `pf_r22_*` (rounds 15-18 and 22 of the same item): tblastn
+/// report identities, `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm`,
+/// holders (duplicate Seq-ids) and alignments on the minus strand on the databases above, each
+/// frozen from NCBI's two equal runs. A row
 /// whose label has `_refuse_` has no NCBI results: NCBI reads past its ambiguity data there, or
 /// LOSAT refuses the holder's record as for an undamaged database, and the test asks only that
 /// LOSAT refuses with the text of `<label>.refusal`.
@@ -4165,7 +4166,7 @@ fn descending_ambiguity_runs_parity() {
         }
         ran += 1;
     }
-    assert_eq!(threads.len(), 295, "pf_rows.tsv rows");
+    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
     assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
 }

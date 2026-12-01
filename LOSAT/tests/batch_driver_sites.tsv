@@ -33,7 +33,7 @@ algorithm/blastp/blast_engine/call_setup.rs	reader	2	2
 algorithm/blastp/blast_engine/call_setup.rs	loop	1	1	
 algorithm/blastp/blast_engine/database.rs	wrap	2	2	
 algorithm/blastp/blast_engine/database.rs	loop	1	1	
-algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	PS8b (line PS: psiblast -phi_pattern rows by occurrence; adds PhiCall::library_rows and PhiCall::first_hsp)
+algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: psiblast -phi_pattern rows by occurrence; adds PhiCall::library_rows and PhiCall::first_hsp)
 algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
 algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
 algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
@@ -41,14 +41,14 @@ algorithm/blastp/blast_engine/redo_run.rs	loop	2	2
 algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
 algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
-algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); PS8b (line PS: psiblast -phi_pattern outfmt 5, adds write_phi_xml)
+algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: psiblast -phi_pattern outfmt 5, adds write_phi_xml)
 algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
 algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
 algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
 algorithm/blastp/kappa.rs	wrap	1	1	
-algorithm/blastp/tabular.rs	loop	2	0	PS8b (line PS: psiblast -phi_pattern outfmt 18, adds write_phi_tax_report)
+algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: psiblast -phi_pattern outfmt 18, adds write_phi_tax_report)
 algorithm/blastp/x_query_blocks.rs	loop	1	1	
 algorithm/blastx/anchored.rs	loop	1	1	
 algorithm/blastx/archive.rs	loop	2	2	

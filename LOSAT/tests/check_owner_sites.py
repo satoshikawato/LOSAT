@@ -170,8 +170,8 @@ The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per fami
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
 count allowed now (above 0), the count of 2026-12-01 (origin/dev 90bc3762c4; batch-driver's of
 origin/dev 82190b2a97, scope's at its fold into this list) and, optional, free text (a row may end
-after `frozen`). `frozen` is the number the ratchet started from and only falls. Its `#` header
-holds one policy line per family,
+after `frozen`). `frozen` is the number the ratchet started from and only falls, except at the flip
+to `shrink-only` (below). Its `#` header holds one policy line per family,
 `#policy<TAB><family><TAB>reasons` or `shrink-only`, and the exemptions,
 `#exempt<TAB><family><TAB><file><TAB><detail><TAB><count><TAB><reason>`: the first `count` sites
 of the family in the file (in file order, outside the owners and test code) whose detail is
@@ -184,8 +184,12 @@ a site by raising the `count` of its row (or adding a row with `frozen` 0) and n
 request at the start of `case` (then the NCBI reference, or why the site cannot go through the
 owner); a reviewer reads `case`. Policy `shrink-only`: no count may rise above `frozen`, case or
 not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is `reasons`; after it a pull
-request flips the families that have an owner to `shrink-only`. The check holds no date: it
-compares counts and reads the policy lines.
+request flips the families that have an owner to `shrink-only`. That pull request runs `--list` on
+its base, which gives each row the count found there, and then sets `frozen` to `count` by hand in
+each row of the families it flips: the one time `frozen` rises (`--list` keeps a lower `frozen`, so
+that no pull request can regenerate the list past the ratchet). A row raised for a pull request
+that has not merged by then falls back to the count found. The check holds no date: it compares
+counts and reads the policy lines.
 
 `--base <commit>` compares the list with its copy at a pull request's base, read by the names of
 its header's columns (CI passes the base of a pull request into dev and fetches it first; the
@@ -403,7 +407,9 @@ class Text:
         if self._uses is None:
             self._uses = []
             for m in USE_RE.finditer(self.masked):
-                if name_starts(self.masked, m.start()):
+                # `r#use` is a raw identifier (a name), not the keyword.
+                if (name_starts(self.masked, m.start())
+                        and self.masked[m.start() - 1:m.start()] != "#"):
                     end = self.masked.find(";", m.end())
                     self._uses.append((m.start(), len(self.masked) if end < 0 else end + 1))
         return self._uses
@@ -1342,7 +1348,7 @@ def count(
 @dataclass
 class Row:
     count: int  # allowed now
-    frozen: int  # of 2026-12-01; only falls
+    frozen: int  # of 2026-12-01; only falls, except at the flip to shrink-only
     case: str  # the pull request that raised the row, and why
 
 

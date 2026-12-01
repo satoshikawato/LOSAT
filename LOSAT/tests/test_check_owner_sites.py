@@ -752,6 +752,14 @@ class BatchDriver(unittest.TestCase):
             {"wrap": 2, "reader": 1, "loop": 1},
         )
 
+    def test_a_raw_identifier_use_is_not_a_use_item(self) -> None:
+        # `r#use` is a name (a raw identifier), not the keyword: the sites after it are counted.
+        self.check(
+            "fn f(){ let r#use = read_query_batches(x); }\n"
+            "fn g(){ x.r#use(read_query_batches(y)); }\n",
+            {"reader": 2},
+        )
+
     def test_types_patterns_methods_and_the_definition_are_not_constructions(self) -> None:
         self.check(
             "pub(crate) struct ErrorAfterBatchReports { pub error: E }\n"

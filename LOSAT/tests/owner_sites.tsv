@@ -3,9 +3,9 @@
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
 # owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4,
-# batch-driver's 82190b2a97, scope's at its fold into this list; it only falls), case (optional
-# free text; a row may end after frozen; a row above frozen needs a case that names its pull
-# request, `#<number>`, or its branch, a name with a `/`).
+# batch-driver's 82190b2a97, scope's at its fold into this list; it only falls, except at the flip
+# below), case (optional free text; a row may end after frozen; a row above frozen needs a case
+# that names its pull request, `#<number>`, or its branch, a name with a `/`).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
 # - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
@@ -46,9 +46,11 @@
 # count of its row (or adding a row with frozen 0) and naming its pull request in case; a count
 # above frozen with an empty case fails. shrink-only: no count may rise above frozen, case or not.
 # Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
-# flips the families that have an owner to shrink-only. That pull request takes frozen and count
-# again as the sites found on its base: a row raised for a pull request that has not merged by then
-# falls back, and that pull request goes through the owner.
+# flips the families that have an owner to shrink-only. That pull request runs --list on its base,
+# which gives each row the count found there, and then sets frozen to count by hand in each row of
+# the families it flips: the one time frozen rises (--list keeps a lower frozen, so that no pull
+# request can regenerate the list past the ratchet). A row raised for a pull request that has not
+# merged by then falls back to the count found, and that pull request goes through the owner.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
 # hand: keep these `#` lines and put the --list output below them (a row keeps its case and its

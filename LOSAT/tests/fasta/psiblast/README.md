@@ -138,3 +138,7 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   outfmt 13 to 16 against a list with `multidb/pU`, a database without the accession table) and
   `ps15b4_q1u.faa` (`qp1` and `qpU` of `multidb/pq_U12.faa`, in that order: with `PRE_FETCH_SEQS_LIMIT=4`
   against `multidb/pP pU` the first reads one by one and the second is prefetched).
+
+PS15b-6 (2026-12-01) adds `ps15b6_alt.faa` (the serpin `gb|AB000001.1|`, then the kinase `ref|AB000001.1|` of
+`../../db_search/delta/q_dup.faa`: two Seq-ids that do not match, which NCBI's scope finds as one; with `-parse_deflines`
+NCBI shows the second query in the first query's XML2 and JSON report against a database, which LOSAT refuses).

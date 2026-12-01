@@ -109,6 +109,7 @@ Not yet supported:
 
 - `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
 - `-outfmt` 13 to 16 with FASTA queries and `-db`, where the database holds the id of a query (`lcl|Query_1`, or the id that `-parse_deflines` reads): NCBI shows that database sequence in the query's report.
+- `-outfmt` 13 to 16 with FASTA queries, `-db` and `-parse_deflines`, where the next query of another Seq-id has an id by which NCBI's scope finds the query before it (the same accession and version under another type, such as `gb|AB000001.1|` and `ref|AB000001.1|`): NCBI shows the next query in the earlier query's report.
 - `-outfmt` 13 to 16 with `-db` and a damaged taxonomy database on the search path whose lookups write messages (such as `Offset error at end of taxdb file.`) or fail: refused before the search, because NCBI writes those messages when it makes a query's report.
 - With `-phi_pattern`: more than one round, `-html`, `-outfmt` other than 0, 6, 7, 10, 13 to 16 and 20 (8, 9 and 12 get NCBI's own error where an alignment is found). NCBI's own errors come before these refusals. The library and pylosat do not take `phi_pattern`.
 

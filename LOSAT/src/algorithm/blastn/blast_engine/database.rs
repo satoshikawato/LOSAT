@@ -2011,6 +2011,21 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
     )
 }
 
+/// Which rows of the first of the formats `output_formats` read the subjects' Bioseqs where a
+/// batch's prefetch is off (`TabularSpec::subject_fetch`; every row of a format that is not a
+/// field list): what the reports of such a batch load (`shared::batch_loads`) and what handles
+/// they make (`seqid::family`, item 6g).
+pub(super) fn first_rows(
+    output_formats: &[BlastnOutputFormat],
+) -> crate::report::tabular::SubjectFetch {
+    match output_formats.first() {
+        Some(BlastnOutputFormat::CustomTabular(spec)) => {
+            spec.subject_fetch(crate::blastinput::app::Program::Blastn)
+        }
+        _ => crate::report::tabular::SubjectFetch::Every,
+    }
+}
+
 /// The Seq-aligns of the results `hit_lists` that NCBI's prefetch counts against
 /// `PRE_FETCH_SEQS_LIMIT` (`shared::prefetch_off`): one for each HSP of a `gapped` search, one
 /// for each subject of an ungapped one (`shared::subject_seq_aligns`).

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "k13p_ni_p0",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "6g k13p_ni_p0",
+  "number-of-letters": 240,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-01T12:36:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49728,
+  "bytes-to-cache": 355,
+  "files": [
+    "k13p_ni_p0.pdb",
+    "k13p_ni_p0.phr",
+    "k13p_ni_p0.pin",
+    "k13p_ni_p0.pog",
+    "k13p_ni_p0.pos",
+    "k13p_ni_p0.pot",
+    "k13p_ni_p0.psq",
+    "k13p_ni_p0.ptf",
+    "k13p_ni_p0.pto"
+  ]
+}

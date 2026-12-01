@@ -6014,9 +6014,10 @@ fn post_process_hits_and_write(
 /// of this call's query batches `batches` of `hit_lists` (`seqid::family`, item 6g), filled in the
 /// run's `state` (the report stream's, which outlives the calls of its batches): the queries'
 /// ids (`queries`), the subjects of the hits (`parsed`, by the hit lists' `s_idx`), and against a
-/// database the prefetch of each batch (`format`, `gapped`) and, at each batch after the run's
-/// first, what the loader's `m_Ids` holds after the batches before (`BlastnDatabase::
-/// loads_after`). `None` where no id prints another type than its own.
+/// database the prefetch of each batch (`format`, `gapped`; where it is off, the hits whose rows
+/// read them, `rows`) and, at each batch after the run's first, what the loader's `m_Ids` holds
+/// after the batches before (`BlastnDatabase::loads_after`). `None` where no id prints another
+/// type than its own.
 fn blastn_family_plan(
     state: &mut crate::seqid::family::FamilyState,
     source: SubjectSource<'_>,
@@ -6026,7 +6027,11 @@ fn blastn_family_plan(
     ),
     hit_lists: &[Option<BlastnHitList>],
     batches: &[std::ops::Range<usize>],
-    (format, gapped): (crate::algorithm::common::database::PrefetchFormat, bool),
+    (format, rows, gapped): (
+        crate::algorithm::common::database::PrefetchFormat,
+        crate::report::tabular::SubjectFetch,
+        bool,
+    ),
 ) -> Option<crate::seqid::family::FamilyPlan> {
     use crate::seqid::family::BatchFill;
     let one = [0..hit_lists.len()];
@@ -6041,9 +6046,11 @@ fn blastn_family_plan(
             .and_then(FastaRecord::believed)
             .map(|believed| believed.ids.as_slice())
     };
+    // Each list's subject, and whether one of its rows reads it (`rows`).
     let subject = |hsp_list: &BlastnHspList| {
         let first = hsp_list.hsps.first()?;
-        parsed.get(first.s_idx as usize)?.as_deref()
+        let reads = hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident));
+        Some((parsed.get(first.s_idx as usize)?.as_deref()?, reads))
     };
     match source {
         // `-subject`: the records are the scope's from the start, never reset.
@@ -9419,14 +9426,8 @@ fn run_in_pool(
             // `taxdb.bti`.
             let taxdb_found = database.taxdb_found();
             // Which rows of the first format read the subjects' Bioseqs where a batch's prefetch
-            // is off (`TabularSpec::subject_fetch`; every row of a format that is not a field
-            // list): what the reports of such a batch load (`shared::batch_loads`).
-            let first_rows = match output_formats.first() {
-                Some(BlastnOutputFormat::CustomTabular(spec)) => {
-                    spec.subject_fetch(crate::blastinput::app::Program::Blastn)
-                }
-                _ => crate::report::tabular::SubjectFetch::Every,
-            };
+            // is off: what the reports of such a batch load (`shared::batch_loads`).
+            let first_rows = database::first_rows(&output_formats);
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, as `query_scopes` above).
@@ -10415,7 +10416,11 @@ fn write_reports_untimed(
                 ),
                 &hit_lists,
                 results.batches,
-                (database::prefetch_format(output_formats), !args.ungapped),
+                (
+                    database::prefetch_format(output_formats),
+                    database::first_rows(output_formats),
+                    !args.ungapped,
+                ),
             )
         })
         .flatten();

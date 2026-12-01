@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "d12_2q",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "6g d12_2q",
+  "number-of-letters": 728,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-01T12:36:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50233,
+  "bytes-to-cache": 835,
+  "files": [
+    "d12_2q.pdb",
+    "d12_2q.phr",
+    "d12_2q.pin",
+    "d12_2q.pog",
+    "d12_2q.pos",
+    "d12_2q.pot",
+    "d12_2q.psq",
+    "d12_2q.ptf",
+    "d12_2q.pto"
+  ]
+}

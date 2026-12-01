@@ -187,9 +187,12 @@ impl FamilyRun {
 pub(crate) struct BatchFill<'a> {
     /// The batch's query indexes (in the call).
     pub queries: std::ops::Range<usize>,
-    /// The subjects of the batch's Seq-aligns in row order (a subject once per row; none for a
-    /// `-subject` run, whose records are in the scope already).
-    pub hits: Vec<&'a ParsedSubject>,
+    /// The subjects of the batch's Seq-aligns in row order (a subject once per hit list; none for
+    /// a `-subject` run, whose records are in the scope already), each with whether one of its
+    /// rows reads it where the prefetch is off (`report::tabular::SubjectFetch::reads`: a row that
+    /// reads no subject makes no handle of its Seq-align id and loads nothing; unread where the
+    /// prefetch runs, which loads every one).
+    pub hits: Vec<(&'a ParsedSubject, bool)>,
     /// Whether the batch's prefetch ran ([`crate::algorithm::common::database::prefetch_off`]
     /// not): its Seq-align ids are loaded in `CompareOrdered` order, else each row loads its
     /// subject.
@@ -223,9 +226,9 @@ impl FamilyState {
     /// `held`: whether the loader's `m_Ids` holds a handle of one of the Seq-ids after the
     /// batches before batch `i` of `batches`), the batch's queries, then the prefetch's handles
     /// of the Seq-align ids in `CompareOrdered` order and its loads in that order, or, where the
-    /// prefetch is off, each row's Seq-align id and load. `None` where no record retypes an id
-    /// (every id prints as its own); a batch that meets no GenBank, EMBL or DDBJ id while the
-    /// record is empty builds nothing.
+    /// prefetch is off, the Seq-align id and load of each row that reads its subject. `None`
+    /// where no record retypes an id (every id prints as its own); a batch that meets no
+    /// GenBank, EMBL or DDBJ id while the record is empty builds nothing.
     fn plan<'a>(
         &mut self,
         query_ids: &dyn Fn(usize) -> Option<&'a [ParsedSeqId]>,
@@ -242,8 +245,10 @@ impl FamilyState {
             for ids in batch.queries.clone().filter_map(query_ids) {
                 met = met.with(Kinds::of_all(ids));
             }
-            for hit in &batch.hits {
-                met = met.with(Kinds::of_all(hit.load_ids()));
+            for &(hit, reads) in &batch.hits {
+                if batch.prefetch || reads {
+                    met = met.with(Kinds::of_all(hit.load_ids()));
+                }
             }
             if let (Some(records), true) = (records, first_batch) {
                 for subject in records {
@@ -272,7 +277,7 @@ impl FamilyState {
                 let mut ordered: Vec<&ParsedSubject> = batch
                     .hits
                     .iter()
-                    .copied()
+                    .map(|&(hit, _)| hit)
                     .filter(|hit| seen.insert(*hit as *const ParsedSubject))
                     .collect();
                 ordered.sort_by(|a, b| {
@@ -286,7 +291,10 @@ impl FamilyState {
                     self.record.load(hit.load_ids());
                 }
             } else {
-                for hit in &batch.hits {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-840
+                // Only a row that reads its subject asks the scope for its Bioseq by the
+                // Seq-align id (`slen` reads the length alone, which keeps no handle).
+                for &(hit, _) in batch.hits.iter().filter(|(_, reads)| *reads) {
                     self.record.make_handle(hit.alignment_id());
                     self.record.load(hit.load_ids());
                 }
@@ -374,7 +382,12 @@ impl FamilyState {
                     fills[..at]
                         .iter()
                         .enumerate()
-                        .flat_map(|(batch, fill)| fill.hits.iter().map(move |hit| (batch, *hit)))
+                        .flat_map(|(batch, fill)| {
+                            fill.hits
+                                .iter()
+                                .filter(|(_, reads)| fill.prefetch || *reads)
+                                .map(move |&(hit, _)| (batch, hit))
+                        })
                         .collect(),
                 );
                 before = Some((at, loads));

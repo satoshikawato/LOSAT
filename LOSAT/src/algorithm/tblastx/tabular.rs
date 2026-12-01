@@ -108,10 +108,11 @@ pub(super) struct TblastxTabular<'a, 'r> {
 /// hold for the rows of `tab.hits` (`seqid::family`, item 6g), in a record of the call's own (the
 /// custom tabular reports are one call of every batch, `report_stream::Off::CustomTabular`): the
 /// queries' ids, and the subjects of the batches' rows (in row order): against a database, each
-/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer),
-/// what the loader's `m_Ids` holds after the batches before (`TblastxDatabase::loads_after`);
-/// under `-subject` the subject records `records_parsed`. `None` where no id prints another type
-/// than its own.
+/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer;
+/// where it does not, the hits whose rows read them, by the rows' engine identities as the writer
+/// counts them, `TabularSpec::subject_fetch`), what the loader's `m_Ids` holds after the batches
+/// before (`TblastxDatabase::loads_after`); under `-subject` the subject records
+/// `records_parsed`. `None` where no id prints another type than its own.
 fn family_plan(
     tab: &TblastxTabular<'_, '_>,
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -138,29 +139,50 @@ fn family_plan(
             .collect();
         return state.plan_records(&query_ids, &records, spans);
     };
+    // Whether a row reads its subject where its batch's prefetch is off: by the engine's
+    // identities for `nident` alone, which the writer counts the same way.
+    let fetch = tab
+        .spec
+        .subject_fetch(crate::blastinput::app::Program::Tblastx);
+    let (query_code, db_code) = (
+        crate::utils::genetic_code::GeneticCode::from_id(run.args.query_gencode),
+        crate::utils::genetic_code::GeneticCode::from_id(run.args.db_gencode),
+    );
+    let mut window = Vec::new();
+    let mut reads = |hsp: &TblastxHsp| match fetch {
+        crate::report::tabular::SubjectFetch::WithIdentities => {
+            let query = run.queries[hsp.hit.q_idx as usize].seq();
+            let ident = run.subject_letters.engine_identities(
+                hsp,
+                query,
+                &query_code,
+                &db_code,
+                &mut window,
+            );
+            fetch.reads(ident)
+        }
+        _ => fetch.reads(0),
+    };
     let fills: Vec<crate::seqid::family::BatchFill<'_>> = spans
         .iter()
         .map(|span| {
-            let mut previous = None;
+            let prefetch = database.reported.prefetch.prefetches(span.start);
             crate::seqid::family::BatchFill {
                 queries: span.clone(),
                 hits: tab
                     .hits
-                    .iter()
-                    .filter(|hsp| span.contains(&(hsp.hit.q_idx as usize)))
-                    .filter(|hsp| {
-                        previous.replace((hsp.hit.q_idx, hsp.hit.s_idx))
-                            != Some((hsp.hit.q_idx, hsp.hit.s_idx))
-                    })
-                    .filter_map(|hsp| {
-                        database
+                    .chunk_by(|a, b| (a.hit.q_idx, a.hit.s_idx) == (b.hit.q_idx, b.hit.s_idx))
+                    .filter(|group| span.contains(&(group[0].hit.q_idx as usize)))
+                    .filter_map(|group| {
+                        let subject = database
                             .reported
                             .parsed
-                            .get(hsp.hit.s_idx as usize)?
-                            .as_deref()
+                            .get(group[0].hit.s_idx as usize)?
+                            .as_deref()?;
+                        Some((subject, !prefetch && group.iter().any(&mut reads)))
                     })
                     .collect(),
-                prefetch: database.reported.prefetch.prefetches(span.start),
+                prefetch,
             }
         })
         .collect();

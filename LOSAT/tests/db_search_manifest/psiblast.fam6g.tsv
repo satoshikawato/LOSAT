@@ -1,0 +1,3 @@
+# Rows db.fam6g.* (line RG-F3, item 6g, 2026-12-01): search programs print a GenBank/EMBL/DDBJ Seq-id in the type NCBI's scope gives its accession family first; databases tests/db_search/fam6g (makeblastdb -parse_seqids -blastdb_version 5)
+row_id	program	kind	db	query	extra_args	outfmt	rc	stdout_sha256	stdout_bytes	stderr_sha256	covers	files	side_sha256
+db.fam6g.p9_2q.6	psiblast	ncbi	tests/db_search/fam6g/p9_2q	tests/db_search/fam6g/p9_2q_q.fa	-parse_deflines	6 qseqid sseqid sallseqid	0	1e318ac89957c853f6ade6d1c8d5d9a97a2c235ffb844a750200829fa05a98f9	160		item 6g: qseqid gb and lcl, sseqid gb and sallseqid emb and dbj over two queries

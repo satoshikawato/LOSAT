@@ -148,7 +148,8 @@ pub(super) struct ReportView<'a> {
 /// own (blastp's call writes every batch of its run): the queries' ids, and the subjects of the
 /// hits of `hit_lists` (`listed_parsed` by the hits' `s_idx`): against `database`, each batch's
 /// hits and whether its prefetch runs (`format`, `seq_aligns` of a batch, as the prefetch counts
-/// them; [`crate::algorithm::common::database::prefetch_off`]), what the loader's `m_Ids` holds
+/// them; [`crate::algorithm::common::database::prefetch_off`]; where it does not, the hits whose
+/// rows read them, `rows`, `report_prep::first_rows`), what the loader's `m_Ids` holds
 /// after the batches before from the run's record (`BlastpDatabase::loads_after`); under
 /// `-subject` the subject records. `state`: the call's own record, or psiblast's record of the
 /// run, whose rounds are calls of their own (`BlastpReports::family`). `None` where no id prints
@@ -162,8 +163,9 @@ pub(super) fn family_plan(
         &[Option<Arc<ParsedSubject>>],
         Option<&database::BlastpDatabase>,
     ),
-    (format, seq_aligns): (
+    (format, rows, seq_aligns): (
         crate::algorithm::common::database::PrefetchFormat,
+        crate::report::tabular::SubjectFetch,
         &dyn Fn(Range<usize>) -> usize,
     ),
 ) -> Option<crate::seqid::family::FamilyPlan> {
@@ -187,7 +189,7 @@ pub(super) fn family_plan(
             let seq_aligns = seq_aligns(span.clone());
             crate::seqid::family::BatchFill {
                 queries: span.clone(),
-                hits: listed_hits(&hit_lists[span.clone()], listed_parsed),
+                hits: listed_hits(&hit_lists[span.clone()], listed_parsed, rows),
                 prefetch: seq_aligns != 0
                     && !crate::algorithm::common::database::prefetch_off(format, seq_aligns),
             }
@@ -197,19 +199,22 @@ pub(super) fn family_plan(
 }
 
 /// The subjects with parsed Seq-ids (`listed_parsed` by the hits' `s_idx`) of the hits of
-/// `hit_lists`, in the order of the rows that print them: what a batch's prefetch and rows load
+/// `hit_lists`, in the order of the rows that print them, each with whether one of its rows reads
+/// it (`rows`, as `ListedTitles::fetched_ranks`): what a batch's prefetch and rows load
 /// ([`crate::seqid::family::BatchFill::hits`], item 6g).
 pub(super) fn listed_hits<'p>(
     hit_lists: &[Option<BlastpHitList>],
     listed_parsed: &'p [Option<Arc<ParsedSubject>>],
-) -> Vec<&'p ParsedSubject> {
+    rows: crate::report::tabular::SubjectFetch,
+) -> Vec<(&'p ParsedSubject, bool)> {
     hit_lists
         .iter()
         .flatten()
         .flat_map(|list| &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())])
         .filter_map(|hsp_list| {
             let first = hsp_list.hsps.first()?;
-            listed_parsed.get(first.s_idx as usize)?.as_deref()
+            let reads = hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident));
+            Some((listed_parsed.get(first.s_idx as usize)?.as_deref()?, reads))
         })
         .collect()
 }

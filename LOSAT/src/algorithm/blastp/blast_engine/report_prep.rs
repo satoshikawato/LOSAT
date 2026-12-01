@@ -692,24 +692,7 @@ pub(super) fn prefetch_reported_subjects(
     let pairwise_first =
         first_report.is_some_and(|format| blastp_pairwise_view_of(format as i32).is_some());
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:677-707
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
-    // Which rows of the first format's report read the subjects' Bioseqs, which NCBI's
-    // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
-    // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
-    // Seq-annots (8, 9 and 12) and the archive (11), whose writers put the Seq-aligns as they are
-    // into the Seq-annot (`x_WrapAlignmentInSeqAnnot`, after `PruneSeqalign`, which compares the
-    // Seq-align ids) or the archive (`BlastBuildArchive`) and load no subject (review 5 of line
-    // DBID pfoff-4, M1); every row of the other formats.
-    let rows = match format_plans.first() {
-        Some(BlastpReport::CustomTabular(spec)) => {
-            spec.subject_fetch(crate::blastinput::app::Program::Blastp)
-        }
-        Some(BlastpReport::Seqalign(_) | BlastpReport::Archive) => {
-            crate::report::tabular::SubjectFetch::Never
-        }
-        _ => crate::report::tabular::SubjectFetch::Every,
-    };
+    let rows = first_rows(format_plans);
     // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
@@ -2025,6 +2008,28 @@ pub(super) struct ReportValues<'a> {
     pub(super) psi_found_before: Option<psi_round::FoundBefore>,
     pub(super) psiblast_hits_found: Option<Vec<usize>>,
     pub(super) engine_counts: EngineCounts,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
+/// Which rows of the first format's report of `format_plans` read the subjects' Bioseqs, which
+/// NCBI's formatters fetch one by one where a batch's prefetch does not run: a custom tabular
+/// report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
+/// Seq-annots (8, 9 and 12) and the archive (11), whose writers put the Seq-aligns as they are
+/// into the Seq-annot (`x_WrapAlignmentInSeqAnnot`, after `PruneSeqalign`, which compares the
+/// Seq-align ids) or the archive (`BlastBuildArchive`) and load no subject (review 5 of line
+/// DBID pfoff-4, M1); every row of the other formats. What the reports of such a batch load and
+/// what handles they make (`seqid::family`, item 6g).
+pub(super) fn first_rows(format_plans: &[BlastpReport]) -> crate::report::tabular::SubjectFetch {
+    match format_plans.first() {
+        Some(BlastpReport::CustomTabular(spec)) => {
+            spec.subject_fetch(crate::blastinput::app::Program::Blastp)
+        }
+        Some(BlastpReport::Seqalign(_) | BlastpReport::Archive) => {
+            crate::report::tabular::SubjectFetch::Never
+        }
+        _ => crate::report::tabular::SubjectFetch::Every,
+    }
 }
 
 /// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of

@@ -114,3 +114,47 @@ fn kinds_tell_the_three_types() {
     let two = Kinds::of_all([&id(b'g', "AB000011", 1), &id(b'd', "AB000013", 1)]);
     assert_eq!(two, Kinds(5));
 }
+
+fn subject(id: ParsedSeqId) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(Vec::new()),
+            ids: vec![id],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+/// Item 6g, probe k13 (NCBI 2.17.0, `PRE_FETCH_SEQS_LIMIT=0`, `BATCH_SIZE=1`): without the
+/// prefetch a row that reads no subject (`qseqid evalue`) loads nothing, so batch 2's query
+/// prints its own type; a row that reads it (`qseqid sseqid`) loads the EMBL record, which the
+/// loader holds across the reset.
+#[test]
+fn without_the_prefetch_only_reading_rows_load_their_subject() {
+    let q = [vec![], vec![id(b'g', "AB000014", 1)]];
+    let query_ids = |i: usize| q.get(i).map(Vec::as_slice);
+    let hit = subject(id(b'e', "AB000014", 1));
+    let plan = |reads: bool| {
+        let batches = [
+            BatchFill {
+                queries: 0..1,
+                hits: vec![(&hit, reads)],
+                prefetch: false,
+            },
+            BatchFill {
+                queries: 1..2,
+                hits: Vec::new(),
+                prefetch: false,
+            },
+        ];
+        FamilyState::default().plan(&query_ids, None, &batches, &mut |_, _| true)
+    };
+    assert!(plan(false).is_none());
+    assert_eq!(
+        plan(true).unwrap().query_id(1),
+        Some(&b"emb|AB000014.1|"[..])
+    );
+}

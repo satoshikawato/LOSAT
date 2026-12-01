@@ -191,12 +191,14 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 /// hold for the rows of `hitlists` (`seqid::family`, item 6g), in a record of the call's own (the
 /// call writes every batch of the run): the queries' ids, and the subjects of the batches' rows
 /// (subject index or rank of each hit list with HSPs, in row order): against a database, each
-/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer),
-/// what the loader's `m_Ids` holds after the batches before (`TblastnDatabase::loads_after`);
-/// under `-subject` the subject records. `None` where no id prints another type than its own.
+/// batch's hits and whether its prefetch runs (`ReportedSubjects::prefetch`, the one answer;
+/// where it does not, the hits whose rows read them, `rows`, `database::reads_subject`), what the
+/// loader's `m_Ids` holds after the batches before (`TblastnDatabase::loads_after`); under
+/// `-subject` the subject records. `None` where no id prints another type than its own.
 fn family_plan(
     tab: &TblastnTabular<'_>,
     hitlists: &[KappaResultHitList],
+    rows: crate::report::tabular::SubjectFetch,
 ) -> Option<crate::seqid::family::FamilyPlan> {
     let spans: Vec<std::ops::Range<usize>> = if tab.batch_starts.is_empty() {
         vec![0..hitlists.len()]
@@ -240,7 +242,10 @@ fn family_plan(
                         .flatten()
                         .flat_map(KappaResultHitList::lists)
                         .filter(|list| !list.hsps.hsps.is_empty())
-                        .filter_map(|list| reported.parsed_subject(list.oid as usize))
+                        .filter_map(|list| {
+                            let reads = super::database::reads_subject(list, rows);
+                            Some((reported.parsed_subject(list.oid as usize)?, reads))
+                        })
                         .collect(),
                     prefetch: reported.prefetch.prefetches(span.start),
                 })
@@ -283,7 +288,7 @@ pub(super) fn write_tblastn_tabular(
     // The rows' record of the GenBank, EMBL and DDBJ families (item 6g; the organism report
     // prints no Seq-id of a handle).
     let family = (spec.kind != TabularKind::TaxReport && spec.prints_handle_ids())
-        .then(|| family_plan(tab, hitlists))
+        .then(|| family_plan(tab, hitlists, fetch))
         .flatten();
     let subjects = match tab.shown {
         ShownSubjects::Fasta { parsed, .. } => TabularSubjects::Records {

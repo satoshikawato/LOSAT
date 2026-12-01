@@ -403,10 +403,12 @@ fn subject_values<'a>(
 /// `-subject` the subject records (the run's first call) and the queries; against a database
 /// after the reset of the batch's scope (what the loader's `m_Ids` holds at it,
 /// `ReportedSubjects::loads_before`) the queries, then the subjects of the batch's rows, in row
-/// order, with the batch's prefetch (`ReportedSubjects::prefetched`). `None` where no id prints
+/// order, with the batch's prefetch (`ReportedSubjects::prefetched`; where it does not run, the
+/// subjects whose rows read them, `rows`, `report::reads_list`). `None` where no id prints
 /// another type than its own.
 fn family_plan(
     state: &mut crate::seqid::family::FamilyState,
+    rows: crate::report::tabular::SubjectFetch,
     options: &ResolvedOptions,
     queries: &[FastaRecord],
     shown: &ShownSubjects<'_>,
@@ -440,7 +442,10 @@ fn family_plan(
                         .iter()
                         .any(|hsp| has_seqalign(hsp, options.gapped))
                 })
-                .filter_map(|list| reported.parsed_subject(list.oid))
+                .filter_map(|list| {
+                    let reads = super::report::reads_list(list, options.gapped, rows);
+                    Some((reported.parsed_subject(list.oid)?, reads))
+                })
                 .collect();
             let fills = [crate::seqid::family::BatchFill {
                 queries: span,
@@ -482,7 +487,16 @@ pub(super) fn write_blastx_tabular(
     // other fields reads no record and builds none).
     let family = spec
         .prints_handle_ids()
-        .then(|| family_plan(family, options, queries, shown, batches))
+        .then(|| {
+            family_plan(
+                family,
+                spec.subject_fetch(crate::blastinput::app::Program::Blastx),
+                options,
+                queries,
+                shown,
+                batches,
+            )
+        })
         .flatten();
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183

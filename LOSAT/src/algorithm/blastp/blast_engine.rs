@@ -12020,6 +12020,7 @@ fn fill_delta_batch_family<'p>(
         hits.extend(report_write::listed_hits(
             &searched.hit_lists,
             listed_parsed,
+            report_prep::first_rows(&first.requested_formats),
         ));
         seq_aligns += match prefetched.psiblast_hits_found.as_ref() {
             Some(found) => found.iter().sum(),
@@ -12351,6 +12352,7 @@ fn report_call(
                 (listed_parsed, database),
                 (
                     report_prep::prefetch_format(args.archive_after_prefetch(), format_plans),
+                    report_prep::first_rows(format_plans),
                     &seq_aligns,
                 ),
             )

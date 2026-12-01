@@ -115,6 +115,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # A sibling checker: one masking, one `cfg(test)` reader, one module walk.
 from check_program_edges import (  # noqa: E402
     SourceFile,
+    parsed,
     walk_modules,
 )
 
@@ -210,9 +211,9 @@ def read_sources(root: Path) -> tuple[dict[str, SourceFile], set[str]]:
         raise ValueError(f"{src_root}: no lib.rs (is --root the repository root?)")
     sources, contexts, existing = walk_modules(src_root)
     test_files = {rel for rel, ctx in contexts.items() if ctx.test}
-    for rel in sorted(existing - set(contexts)):  # not in the tree: read it, as code by its name
-        sources[rel] = SourceFile(rel, src_root.joinpath(rel).read_text(encoding="utf-8"))
-        if is_test_file_name(rel):
+    for rel in sorted(existing):
+        parsed(src_root, sources, rel)
+        if rel not in contexts and is_test_file_name(rel):  # not in the tree: code by its name
             test_files.add(rel)
     return sources, test_files
 

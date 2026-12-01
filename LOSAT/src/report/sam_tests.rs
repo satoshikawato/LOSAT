@@ -734,3 +734,41 @@ fn a_translated_sort_ties_by_the_first_hsps_evalue() {
         .collect();
     assert_eq!(subjects, ["Subject_2", "Subject_1"]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+// `CSAM_Headers::AddSequence` deduplicates `@SQ` lines across the run by `CSeq_id_Handle`:
+// two queries with distinct keys whose parsed Seq-ids resolve to the same handle (including
+// ASCII case differences in local ids) produce one `@SQ` line and keep every alignment record.
+#[test]
+fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+
+    let ops = [GapEditOp::Sub(10)];
+    let hsps = [hsp((0, 10), (0, 10), 1, 10, &ops)];
+    let subjects = [subject_seq(0, "Subject_1")];
+    let id_u1 = ParsedSeqId::Local(ObjectId::Str(b"u1".to_vec()));
+    let id_u2 = ParsedSeqId::Local(ObjectId::Str(b"u2".to_vec()));
+    let id_u1_upper = ParsedSeqId::Local(ObjectId::Str(b"U1".to_vec()));
+    let mut document = SamDocument::new(SamSpec::default(), crate::wording::LOSAT_VERSION, None);
+    for (index, id) in [(0, &id_u1), (1, &id_u2), (2, &id_u1_upper)] {
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(id),
+                searched_length: 60,
+                offset: 0,
+            }),
+            key: index as u64,
+            index,
+            length: 60,
+        };
+        document
+            .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)
+            .unwrap();
+    }
+    let mut out = Vec::new();
+    document.finish(&mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let sq: Vec<&str> = text.lines().filter(|l| l.starts_with("@SQ")).collect();
+    assert_eq!(sq, ["@SQ\tSN:u1\tLN:60", "@SQ\tSN:u2\tLN:60"]);
+    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 3);
+}

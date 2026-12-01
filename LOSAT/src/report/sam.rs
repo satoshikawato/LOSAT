@@ -108,6 +108,13 @@ pub enum SamId<'a> {
 }
 
 impl SamId<'_> {
+    fn id(&self) -> SeqId<'_> {
+        match self {
+            SamId::Query(query) => query.id,
+            SamId::Subject(subject) => subject.id,
+        }
+    }
+
     fn name(&self, out: &mut Vec<u8>) {
         match self {
             SamId::Query(query) => query.id.sam_name(out),
@@ -226,6 +233,9 @@ pub struct SamDocument {
     /// The `@SQ` lines, one per reference in order of first appearance.
     sq: Vec<u8>,
     seen: HashSet<u64>,
+    /// `CSeq_id_Handle` keys of parsed reference Seq-ids already listed in `@SQ`
+    /// (`CSAM_Headers::AddSequence`). Empty when references have generated local or ordinal ids.
+    seen_handles: HashSet<Vec<u8>>,
     body: ChunkedBytes,
     scratch: Scratch,
 }
@@ -244,6 +254,7 @@ impl SamDocument {
             command_line: command_line.filter(|line| !line.is_empty()),
             sq: Vec::new(),
             seen: HashSet::new(),
+            seen_handles: HashSet::new(),
             body: ChunkedBytes::default(),
             scratch: Scratch::default(),
         }
@@ -348,6 +359,18 @@ impl SamDocument {
     fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) {
         if !self.seen.insert(reference.key) {
             return;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+        // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
+        // across the whole run (for example two query records with one parsed Seq-id in one batch
+        // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
+        // ids (`BL_ORD_ID`) are already distinct per `reference.key`.
+        if let SeqId::Db(parsed) = reference.record.id() {
+            if let Ok(Some(handle)) = crate::seqid::mask_handle::mask_handle_key(parsed) {
+                if !self.seen_handles.insert(handle) {
+                    return;
+                }
+            }
         }
         name.clear();
         reference.record.name(name);
@@ -666,6 +689,7 @@ impl SamDocument {
             out.write_all(&block)?;
         }
         self.seen.clear();
+        self.seen_handles.clear();
         Ok(())
     }
 

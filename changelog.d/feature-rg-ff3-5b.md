@@ -5,7 +5,8 @@
   archives of `blastn`, `blastp` (gapped and ungapped), `psiblast`, `deltablast`, PHI-BLAST of a
   protein query and `rpsblast`, with `-num_descriptions`, `-num_alignments`, `-max_target_seqs`,
   `-parse_deflines` and `-out`, matching NCBI BLAST+ 2.17.0 bytes, messages and exit statuses
-  (apart from the LOSAT version line and error prefixes), also when the output cannot be written.
+  (apart from the LOSAT version line, error prefixes and the SAM `CL:` tag, which holds LOSAT's
+  command line), also when the output cannot be written.
   Archives of other programs get NCBI BLAST+'s own message for SAM. Still refused by name: the
   organism report of translated searches and of queries with a title on their set, and archives
   of both formats whose queries are given as locations or whose Seq-aligns take a form that

@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.41 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.42 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -111,7 +111,10 @@
   object at its end as NCBI's, its cost above dev accepted by the Owner, 2026-11-28 13:36 JST,
   verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
   line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
-  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38)
+  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38); 1.42 2026-12-01 (exception
+  13 also for `blast_formatter -outfmt 17`, whose `@PG` line takes the `CL:` tag of the search
+  programs' SAM; line RG item F3, review R-5B-1 M-4; Owner-delegated, the same standing instruction,
+  recording `docs/decisions/OWNER_DECISIONS.md` entry 7 as 1.23 did)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -794,7 +797,8 @@ BLAST+.
    place of NCBI's `BLAST ... error:`; every other byte of the search results is unchanged.
 
 13. **SAM `@PG CL:`** (version 1.23, 2026-11-20, Owner-delegated, recording the decision of
-   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7). BLASTN `-outfmt 17` writes in the
+   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7; version 1.42, 2026-12-01,
+   `blast_formatter`). BLASTN `-outfmt 17` and `blast_formatter -outfmt 17` write in the
    `CL:` tag of the `@PG` line the command line LOSAT was run with, each argument (the program
    name first) followed by one space, as NCBI's `GetCmdlineArgs` writes its own
    (`LOSAT/src/cli.rs` `command_line_bytes`); a library call, which has no command line, writes no

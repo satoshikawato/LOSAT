@@ -26,14 +26,14 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
-    BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
-    SubjectSource, Subjects,
+    formatter_matrix, load_texts_of, prefetch_reads, query_sets_taxon, read_bioseq,
+    read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
+    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
-    pairwise_database_masked, prefetch_messages, prefetch_warning_of, refuse_described_lines,
+    pairwise_database_masked, prefetch_warning_of, refuse_described_lines,
     refuse_described_records, ReportedHeader, TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
@@ -366,27 +366,19 @@ pub(super) fn print_object(
     }
 
     // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule).
-    let load_texts = match db {
-        Some(db) => prefetch_messages(
-            db,
-            inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
-                SubjectSource::Database {
-                    ordinal, header, ..
-                } => Some((
-                    *ordinal,
-                    match header {
-                        ReportedHeader::Parsed(subject) => Some(&**subject),
-                        ReportedHeader::Stored(_) => None,
-                    },
-                )),
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
-            PROGRAM,
-        )?,
-        None => Vec::new(),
-    };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
+    let load_texts = load_texts_of(
+        inputs,
+        &subjects.sources[..prefetched_subjects],
+        LoadsAt::Prefetch,
+    )?;
+    if subjects.sources.len() != prefetched_subjects
+        && !load_texts_of(
+            inputs,
+            &subjects.sources[prefetched_subjects..],
+            LoadsAt::Reads,
+        )?
+        .is_empty()
+    {
         return Err(refused(
             "texts of the taxonomy database at the loads of the subjects, which the report \
              makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \

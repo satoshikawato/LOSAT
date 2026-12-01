@@ -459,11 +459,19 @@ impl SubjectSource {
 }
 
 /// The database sequences of the subjects `sources` as NCBI loads them, in their order: each
-/// `(ordinal id, parsed Seq-ids)`.
+/// `(ordinal id, parsed Seq-ids)` ([`database_load`]).
 pub(super) fn database_loads(
     sources: &[SubjectSource],
 ) -> impl Iterator<Item = (u32, Option<&crate::report::db_subject::ParsedSubject>)> + '_ {
-    sources.iter().filter_map(|source| match source {
+    sources.iter().filter_map(database_load)
+}
+
+/// The database sequence of the subject `source` as NCBI loads it: `(ordinal id, parsed Seq-ids)`;
+/// `None` for a subject that is not in the database.
+pub(super) fn database_load(
+    source: &SubjectSource,
+) -> Option<(u32, Option<&crate::report::db_subject::ParsedSubject>)> {
+    match source {
         SubjectSource::Database {
             ordinal, header, ..
         } => Some((
@@ -474,7 +482,7 @@ pub(super) fn database_loads(
             },
         )),
         SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-    })
+    }
 }
 
 /// Where NCBI loads the database subjects of an object ([`load_texts_of`]).
@@ -509,6 +517,30 @@ pub(super) fn load_texts_of(
         ),
         LoadsAt::Reads => prefetch_messages(db, inputs.taxdb, database_loads(sources), PROGRAM),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+/// NCBI's texts of the loads of the database subjects where the prefetch is off: the report loads
+/// a subject at its first read, once per run, as the scope keeps the sequence. `reads`: the
+/// indexes in `sources` of the subjects that the report reads, in the order of its reads; each read
+/// of the result is a subject's first (`subject` its index), in that order
+/// (`common::database::subject_read_texts`; `rows`: which reads look their taxid up).
+pub(super) fn first_read_texts(
+    db: &SeqDb,
+    taxdb: &TaxdbRun,
+    reads: impl IntoIterator<Item = usize>,
+    sources: &[SubjectSource],
+    rows: crate::algorithm::common::database::RowLookups,
+) -> Result<crate::report::query_warnings::QueryReads> {
+    let mut read = vec![false; sources.len()];
+    let loads = reads.into_iter().filter_map(|subject| {
+        if std::mem::replace(read.get_mut(subject)?, true) {
+            return None;
+        }
+        let (ordinal, parsed) = database_load(&sources[subject])?;
+        Some((u32::try_from(subject).ok()?, ordinal, parsed))
+    });
+    crate::algorithm::common::database::subject_read_texts(db, taxdb, loads, rows, PROGRAM)
 }
 
 /// The object's subjects in the order of their first Seq-align, with the Seq-align subject ids
@@ -1343,34 +1375,27 @@ pub(super) fn print_object(
         None => None,
     };
     // The texts of the loads of the database subjects: at the prefetch where it loads them all,
-    // else at the rows, which LOSAT does not write.
-    let load_texts = match db {
-        Some(db) => prefetch_messages(
+    // else at the first row of each subject, before the row's lookups (`row_loads`).
+    let load_texts = load_texts_of(
+        inputs,
+        &subjects.sources[..prefetched_subjects],
+        LoadsAt::Prefetch,
+    )?;
+    let mut row_loads: HashMap<u32, Vec<u8>> = match db {
+        Some(db) if !prefetched => first_read_texts(
             db,
             inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
-                SubjectSource::Database {
-                    ordinal, header, ..
-                } => Some((
-                    *ordinal,
-                    match header {
-                        ReportedHeader::Parsed(subject) => Some(&**subject),
-                        ReportedHeader::Stored(_) => None,
-                    },
-                )),
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
-            PROGRAM,
-        )?,
-        None => Vec::new(),
+            plans
+                .iter()
+                .flat_map(|plan| plan.rows.iter().map(|row| row.subject as usize)),
+            &subjects.sources,
+            crate::algorithm::common::database::RowLookups::None,
+        )?
+        .into_iter()
+        .map(|read| (read.subject, read.text))
+        .collect(),
+        _ => HashMap::new(),
     };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
-        return Err(refused(
-            "texts of the taxonomy database at the loads of the subjects, which the rows make \
-             where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that \
-             NCBI BLAST+'s prefetch cannot read)",
-        ));
-    }
 
     let query_texts = query_load_texts(inputs.database, inputs.taxdb, &queries, plans.len())?;
 
@@ -1513,7 +1538,16 @@ pub(super) fn print_object(
             } else {
                 query_row
             };
-            // The texts of the row's lookups of the taxonomy database follow the rows before it.
+            // The texts of the load of the row's subject where the prefetch did not load it, then
+            // of the row's lookups of the taxonomy database, follow the rows before it.
+            if let Some(text) = row_loads
+                .remove(&row.subject)
+                .filter(|text| !text.is_empty())
+            {
+                sink.write(&out)?;
+                out.clear();
+                sink.post(&text);
+            }
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).

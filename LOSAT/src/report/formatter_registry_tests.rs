@@ -104,7 +104,8 @@ fn the_local_id_url_and_call_posts_are_ncbis() {
     // (`call_posts`, which the report's writer asks at each id URL in the report's order; line RG
     // T4a2 fix round 2, review c C3: formats 0 and 0).
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
-    let with_post = InitConfig::of(Some("blastp"), Some((".ncbirc".into(), repeated.to_vec()))).unwrap();
+    let with_post =
+        InitConfig::of(Some("blastp"), Some((".ncbirc".into(), repeated.to_vec()))).unwrap();
     let warning = b"Warning: (110.8) [blastp] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3\n".to_vec();
     assert_eq!(with_post.call_posts(0), warning);
     assert!(
@@ -241,7 +242,8 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
             b"https://x"
         );
         assert_eq!(config.call_posts(0), Vec::<u8>::new());
-        let ncbirc = FormatterNcbirc::of_read(Some("blastp"), read_stream(&path("noperm"))).unwrap();
+        let ncbirc =
+            FormatterNcbirc::of_read(Some("blastp"), read_stream(&path("noperm"))).unwrap();
         assert!(ncbirc.posts().is_empty());
     }
     std::fs::set_permissions(path("noperm"), std::fs::Permissions::from_mode(0o600)).unwrap();

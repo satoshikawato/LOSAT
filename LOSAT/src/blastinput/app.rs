@@ -956,8 +956,12 @@ fn html_links_with(
     engine: RequestKind,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(Option<&str>) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(Option<&str>) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     html_links_named_with(
         html,
@@ -977,8 +981,12 @@ fn html_links_named_with(
     nucleotide: bool,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(Option<&str>) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(Option<&str>) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     if !html || !formats_link_ids(formats) {
         return Ok(None);

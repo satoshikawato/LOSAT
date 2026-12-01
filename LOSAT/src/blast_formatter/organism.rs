@@ -14,13 +14,14 @@ use anyhow::Result;
 use super::pairwise::{PostOut, SinkCell, StreamOut};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
-    prefetch_reads, query_sets_taxon, refused_in, set_titles, BioseqRecords, ObjectInputs,
-    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    first_read_texts, load_texts_of, prefetch_reads, query_sets_taxon, refused_in, set_titles,
+    BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource,
+    Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
-    check_reported_title, prefetch_messages, prefetch_warning_of, subject_taxonomy, tabular_names,
-    ReportedHeader, TaxdbSetting, TitleReads,
+    check_reported_title, prefetch_warning_of, subject_taxonomy, tabular_names, ReportedHeader,
+    RowLookups, TaxdbRun, TaxdbSetting, TitleReads,
 };
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
@@ -28,7 +29,7 @@ use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{joined_in_reports, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::NcbiOstream;
-use crate::report::query_warnings::QueryWarnings;
+use crate::report::query_warnings::{QueryReads, QueryWarnings};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, ReadStop};
 use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
@@ -162,28 +163,31 @@ fn check_skips(
     Ok(())
 }
 
-/// The texts of the loads of the database subjects `sources` (`common::database::prefetch_messages`).
-fn load_texts_of(inputs: &ObjectInputs<'_>, sources: &[SubjectSource]) -> Result<Vec<u8>> {
-    let Some((_, db)) = inputs.database else {
-        return Ok(Vec::new());
-    };
-    prefetch_messages(
-        db,
-        inputs.taxdb,
-        sources.iter().filter_map(|source| match source {
-            SubjectSource::Database {
-                ordinal, header, ..
-            } => Some((
-                *ordinal,
-                match header {
-                    ReportedHeader::Parsed(subject) => Some(&**subject),
-                    ReportedHeader::Stored(_) => None,
-                },
-            )),
-            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-        }),
-        PROGRAM,
-    )
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+/// The texts of the loads of the database subjects of `planned` (each query's HSPs) where the
+/// prefetch is off, by query (`QueryWarnings::with_subject_reads`): NCBI's report loads a subject
+/// where it first reads it (`GetBioseqHandle` in `x_InitTaxInfoMap`, after the query's
+/// `Length=`), once per run, as its scope keeps the sequence; so each database subject is read in
+/// the report of the query whose HSPs reach it first, in their order
+/// (`common::database::subject_read_texts`, whose lookups look every row's taxid up).
+fn read_texts_by_query(
+    db: &crate::seqdb::SeqDb,
+    taxdb: &TaxdbRun,
+    planned: &[Vec<TaxHsp>],
+    sources: &[SubjectSource],
+) -> Result<Vec<QueryReads>> {
+    let reads = planned.iter().flatten().map(|hsp| hsp.subject);
+    let mut query_of: HashMap<usize, usize> = HashMap::new();
+    for (q, hsps) in planned.iter().enumerate() {
+        for hsp in hsps {
+            query_of.entry(hsp.subject).or_insert(q);
+        }
+    }
+    let mut by_query: Vec<QueryReads> = vec![Vec::new(); planned.len()];
+    for read in first_read_texts(db, taxdb, reads, sources, RowLookups::Every)? {
+        by_query[query_of[&(read.subject as usize)]].push(read);
+    }
+    Ok(by_query)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1455-1467
@@ -256,9 +260,8 @@ pub(super) fn print_object(
             }
         }
     }
-    let prefetched_subjects = subjects.sources.len();
     // The texts of the loads of the database subjects at the prefetch.
-    let load_texts = load_texts_of(inputs, &subjects.sources)?;
+    let load_texts = load_texts_of(inputs, &subjects.sources, LoadsAt::Prefetch)?;
     // The round of the first result set (`GetPsiNumberOfIterations`, `archive::psi_round`): a
     // `Web_StepNumber` that is no integer throws after the prefetch, before any byte.
     if let Err(error) = super::archive::psi_round(inputs.iteration, sets.len()) {
@@ -383,15 +386,15 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    if (!prefetched || subjects.sources.len() != prefetched_subjects)
-        && !load_texts_of(inputs, &subjects.sources)?.is_empty()
-    {
-        return Err(refused(
-            "texts of the taxonomy database at the loads of the subjects, which the report \
-             makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
-             that NCBI BLAST+'s prefetch cannot read)",
-        ));
-    }
+    // Where the prefetch is off (`PRE_FETCH_SEQS_LIMIT`, or Seq-aligns that NCBI BLAST+'s
+    // prefetch cannot read), the report loads the subjects at its reads; made before the
+    // report's lookups, which follow the first read.
+    let subject_reads = match db {
+        Some(db) if !prefetched => {
+            read_texts_by_query(db, inputs.taxdb, &planned, &subjects.sources)?
+        }
+        _ => Vec::new(),
+    };
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
     // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
@@ -492,7 +495,8 @@ pub(super) fn print_object(
     }
     cell.post(&load_texts);
     let mut posts = PostOut(&cell);
-    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
+    let mut warnings =
+        QueryWarnings::of_posts(&[], None, &mut posts).with_subject_reads(&subject_reads);
     let mut out = NcbiOstream::formatter(StreamOut(&cell));
     let written = write_report(&mut out, Some(&mut warnings), &tax_queries, &report);
     let Err(error) = written else {

@@ -1833,11 +1833,8 @@ impl BlastnDatabase {
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
         let read = read_titles(self, hit_lists, earlier, titles);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
-        let warning = shared::Utf8Read::post_of(
-            first,
-            &self.db,
-            self.taxdb.prefix("blastn").as_deref(),
-        );
+        let warning =
+            shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
         if let Some(warning) = &warning {
             posts.append(warning);
         }

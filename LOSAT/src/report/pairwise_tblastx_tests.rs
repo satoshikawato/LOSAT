@@ -1902,8 +1902,11 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {
         let links = Arc::new(HtmlLinks {
-            registry: InitConfig::of(Some("psiblast"), Some((".ncbirc".into(), repeated.to_vec())))
-                .unwrap(),
+            registry: InitConfig::of(
+                Some("psiblast"),
+                Some((".ncbirc".into(), repeated.to_vec())),
+            )
+            .unwrap(),
             db_name: b"db".to_vec(),
             nucleotide: false,
             ncbirc: FormatterNcbirc::of(Some("psiblast"), Some(repeated.to_vec())).unwrap(),

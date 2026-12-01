@@ -991,8 +991,7 @@ impl Utf8Read {
     ) -> Option<crate::report::diag_log::Posts> {
         db.take_utf8_post().then(|| {
             crate::report::diag_log::Posts::of_lines(crate::seqid::ber::utf8_string_warning(
-                program,
-                &self.path,
+                program, &self.path,
             ))
         })
     }

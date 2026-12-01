@@ -1208,7 +1208,9 @@
   the texts of opening once per run, at its first such load, the offset error at a lookup of the
   last entry's taxid that the volume's cache does not hold, or any lookup of it in a volume where
   another taxid can take its cache slot, a file that throws; a later batch whose loads write none,
-  as in rows `db.tchar.*.h1.later.6t`, `h1.off.6t` and `h1.null.6t`, is written; reviews 2 and 3), a query
+  as in rows `db.tchar.*.h1.later.6t`, `h1.off.6t` and `h1.null.6t`, is written, and so is a batch whose
+  lookups read no record of an empty `taxdb.btd`, as in rows `db.tchar.*.h3t.null.6t` and `h3e.eq.6t`; reviews
+  2, 3 and 8), a query
   batch whose reads also give NCBI's warning of a UTF8String header, and searches restricted by a
   list or an OID mask; line RG-KB item 9b-2, Owner-delegated, standing instruction
   2026-09-29, restated 2026-10-07; `OBJMGR_*` settings are no longer refused here since

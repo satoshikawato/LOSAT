@@ -13,22 +13,22 @@
 // such files first (renamed-names.json keeps the names), so the upload keeps every test's evidence.
 //
 // A test that runs out of its time, or fails with a page that does not answer a call, also fails saying whether each
-// of its pages answers and what the browser's threads do (browser-threads.ts, describeStalledTest), read before its
-// pages close. A stall of a page's call, as press-stays.spec.ts:180's on CI (line WQA's D47), otherwise said only "Test
-// timeout of 120000ms exceeded". It is thrown, not attached: the reporters cut an attachment's text at 300 characters.
+// of its pages answers and what the browser's threads do (`stalledTest`, browser-threads.ts's watchStalledTest): every
+// test, whichever fixtures it uses (`page`, `context`, `browser`, support/profile.ts's `profile`, or a browser that it
+// launches itself), with the pages of all of them, read before the first of them closes. Not read: the pages that a
+// test closes itself in a `finally` when it fails other than by running out of its time (watchStalledTest names
+// them). A stall of a page's call, as press-stays.spec.ts:180's on CI (line WQA's D47), otherwise said only "Test
+// timeout of 120000ms exceeded".
 import { test as base } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
-import { describeStalledTest } from './browser-threads';
+import { watchStalledTest } from './browser-threads';
 
-export const test = base.extend<{ uploadableOutputs: void }>({
-  context: async ({ context, browserName }, use, testInfo) => {
+export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>({
+  context: async ({ context, browserName }, use) => {
     if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
     await use(context);
-    // The pages of every context of the test's browser: some tests open contexts of their own.
-    const pages = (context.browser()?.contexts() ?? [context]).flatMap((each) => each.pages());
-    const stall = await describeStalledTest(testInfo, pages);
-    if (stall !== undefined) throw new Error(stall);
   },
+  stalledTest: [async ({ playwright }, use, testInfo) => watchStalledTest(playwright, () => use(), testInfo), { auto: true }],
   uploadableOutputs: [
     async ({}, use, testInfo) => {
       await use();

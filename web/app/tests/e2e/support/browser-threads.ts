@@ -10,9 +10,10 @@
 // 1/2, 2026-12-01, line WQA's D47) the page of press-stays.spec.ts:180 stopped answering the test's calls right after a
 // viewport resize, and the test failed at its time limit saying only "Test timeout of 120000ms exceeded"; the test
 // passed in about 4,700 runs since, 3,161 of them in CI's own container. The main thread of each of the browser's
-// processes (the one that runs a page's JavaScript in a renderer) is now named with its state whether it works or
-// waits, and a test that runs out of time, or fails with a page that does not answer, says this and whether each of
-// its pages answers a call (describeStalledTest, support/test.ts).
+// processes (the one that runs a page's JavaScript in a renderer) is now named with its process id and its state
+// whether it works or waits, and a test that runs out of time, or fails with a page that does not answer, says this
+// and whether each of its pages answers a call (watchStalledTest, the `stalledTest` fixture of support/test.ts, which
+// every test of every spec has; the pages that a failing test closes itself before it ends are not read: see there).
 import type { Page, TestInfo } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 
@@ -25,10 +26,19 @@ interface Thread {
   /** User and system CPU time, in clock ticks. */
   readonly ticks: number;
   /**
-   * The process's first thread (its id is the process's), with what the process is: Chromium's `--type` (renderer,
-   * gpu-process, utility, zygote), as Chromium leaves the program's name on that thread; undefined for other threads.
+   * On the process's first thread (its id is the process's), what the process is and its id: the thread's name, then
+   * Chromium's `--type` (renderer, gpu-process, utility, zygote) and a utility's `--utility-sub-type` (the service it
+   * runs), as Chromium leaves the program's name on that thread, then `(pid <id>)`: two renderers, or a Firefox's two
+   * `Web Content`, differ by it. Undefined for other threads.
    */
   readonly process?: string;
+}
+
+/** The value of `--<flag>=` in a command line read from /proc/<pid>/cmdline, or ''. */
+function flag(cmdline: string, name: string): string {
+  // Chromium writes its command line over its arguments as one string, with spaces between them (its process title),
+  // so an argument ends at a space as well as at a NUL.
+  return new RegExp(`(?:^|[\\0 ])--${name}=([^\\0 ]*)`).exec(cmdline)?.[1] ?? '';
 }
 
 /** Each thread of the browser's processes, by "pid/tid". */
@@ -58,12 +68,11 @@ function browserThreads(): Map<string, Thread> {
   const threads = new Map<string, Thread>();
   for (const pid of ours) {
     let tids: string[];
-    let type = '';
+    let role: string[];
     try {
       tids = readdirSync(`/proc/${pid}/task`);
-      // Chromium writes its command line over its arguments as one string, with spaces between them (its process
-      // title), so an argument ends at a space as well as at a NUL.
-      type = /(?:^|[\0 ])--type=([^\0 ]*)/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))?.[1] ?? '';
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+      role = [flag(cmdline, 'type'), flag(cmdline, 'utility-sub-type')].filter((value) => value !== '');
     } catch {
       continue;
     }
@@ -83,7 +92,7 @@ function browserThreads(): Map<string, Thread> {
           state: fields[0] ?? '?',
           wchan: wchan === '0' ? '' : wchan,
           ticks: Number(fields[11]) + Number(fields[12]),
-          ...(tid === String(pid) ? { process: type === '' ? name : `${name} ${type}` } : {}),
+          ...(tid === String(pid) ? { process: `${[name, ...role].join(' ')} (pid ${pid})` } : {}),
         });
       } catch {
         // The thread ended meanwhile.
@@ -173,7 +182,7 @@ export async function describePages(pages: readonly Pick<Page, 'evaluate'>[], ms
 /**
  * For a test that ended otherwise than expected, by running out of its time or by failing with a page that does not
  * answer a call: whether each of its `pages` answers, and what the browser's threads do. Undefined for any other test.
- * The `context` fixture's teardown calls it before the pages close (support/test.ts).
+ * watchStalledTest calls it before the pages close.
  */
 export async function describeStalledTest(
   testInfo: Pick<TestInfo, 'status' | 'expectedStatus'>,
@@ -189,4 +198,61 @@ export async function describeStalledTest(
     `The test ${status === 'timedOut' ? 'ran out of its time' : 'failed'}. ${answers.text}` +
     (threads === undefined ? '' : `\n\n${threads}`)
   );
+}
+
+/**
+ * What watchStalledTest needs of Playwright (the `playwright` fixture): the pages of every browser that it started, and
+ * a call before any of their contexts closes. Its public API has neither; its own test runner uses these two for a
+ * failed test's screenshots and page snapshot (`_setupArtifacts` and ArtifactsRecorder, playwright/lib/index.js 1.65.1).
+ */
+export interface PlaywrightPages {
+  _allPages(): readonly Pick<Page, 'evaluate'>[];
+  readonly _instrumentation: {
+    addListener(listener: { runBeforeCloseBrowserContext(): Promise<void> }): void;
+    removeListener(listener: object): void;
+  };
+}
+
+/**
+ * The `stalledTest` fixture of support/test.ts, around the test (`use`): a test that ran out of its time, or failed with
+ * a page that does not answer a call, fails with describeStalledTest's text on every open page of every browser that
+ * the worker's Playwright started (the `context` fixture's, support/profile.ts's, and the browsers and contexts that a
+ * test opens itself). The pages are read once, after the test has ended and before the first context closes (the
+ * `context` and `profile` fixtures close theirs after it), or at the end when no context closes (a browser of the test's
+ * own, left open when its time ran out). Not read: the pages that the test closes itself before it ends. A test that
+ * fails, other than by running out of its time, runs its own `finally` first, so the pages that it closes there are
+ * gone (private-window.spec.ts's own Firefox browsers and its window of a normal profile, results.spec.ts's dot plot
+ * test in a Chromium of its own, window-masker-save.spec.ts's second page, the random walks' context of
+ * walk/runner.ts, guard-measure.spec.ts's page); when its time runs out, that `finally` has not run and they are read.
+ * Thrown, not attached: the reporters cut an attachment's text at 300 characters. Without Playwright's two calls
+ * (PlaywrightPages) it fails every test, so an update of Playwright that drops them shows at once.
+ */
+export async function watchStalledTest(
+  playwright: object,
+  use: () => Promise<void>,
+  testInfo: Pick<TestInfo, 'status' | 'expectedStatus'>,
+  ms = 2_000,
+): Promise<void> {
+  const { _allPages: allPages, _instrumentation: instrumentation } = playwright as Partial<PlaywrightPages>;
+  if (typeof allPages !== 'function' || typeof instrumentation?.addListener !== 'function') {
+    throw new Error(
+      "Playwright no longer lists the pages of its browsers (_allPages) or calls before a context closes (_instrumentation), which the e2e tests' stall diagnostic reads (support/browser-threads.ts, watchStalledTest)",
+    );
+  }
+  let stall: Promise<string | undefined> | undefined;
+  const read = () => (stall ??= describeStalledTest(testInfo, allPages.call(playwright), ms));
+  const listener = {
+    // A context that closes while the test runs (status 'passed' until it ends) is not the test's end.
+    runBeforeCloseBrowserContext: async () => {
+      if (testInfo.status === 'timedOut' || testInfo.status === 'failed') await read().catch(() => undefined);
+    },
+  };
+  instrumentation.addListener(listener);
+  try {
+    await use();
+  } finally {
+    instrumentation.removeListener(listener);
+  }
+  const text = await read();
+  if (text !== undefined) throw new Error(text);
 }

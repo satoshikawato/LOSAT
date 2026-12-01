@@ -12256,9 +12256,11 @@ fn report_call(
             };
             // psiblast's record of the run (its rounds and queries are calls of their own; the run
             // resets it after each query's rounds, `FamilyState::reset_scope`), else the call's.
-            let mut run_state = reports
-                .family
-                .map(|state| state.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            let mut run_state = reports.family.map(|state| {
+                state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             let mut call_state = crate::seqid::family::FamilyState::default();
             let state = match run_state.as_deref_mut() {
                 Some(state) => {

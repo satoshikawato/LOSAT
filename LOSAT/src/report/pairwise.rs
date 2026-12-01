@@ -904,22 +904,18 @@ pub fn write_subject_header<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2385-2388,2461-2471,340-359
     // `s_WrapOutputLine` counts and writes bytes (`str[i]`, `isspace` of `str[i]` cast to
     // `unsigned char`), so a line can end inside a UTF-8 sequence.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3621-3632
+    // The heading is the string of `x_PrintDefLine`, one insertion with `Length=`
+    // (`write_heading_end`).
     let mut title = subject_id.to_vec();
     if let Some(subject_title) = subject_title.filter(|title| !title.is_empty()) {
         title.push(b' ');
         title.extend_from_slice(subject_title);
     }
-    writer.write_all(b"> ")?;
-    write_wrapped(writer, &title)?;
-    writeln!(writer)?;
-
-    // Length line
-    if let Some(len) = subject_length {
-        writeln!(writer, "Length={}", len)?;
-    }
-
-    writeln!(writer)?;
-    Ok(())
+    let mut heading = b"> ".to_vec();
+    write_wrapped(&mut heading, &title)?;
+    heading.push(b'\n');
+    write_heading_end(writer, &mut heading, subject_length)
 }
 
 /// The alignments of one subject in outfmt 0: NCBI's `x_DisplayAlnvecInfo` for each HSP,
@@ -3515,10 +3511,16 @@ fn write_epilog_database_counts<W: Write + ?Sized>(
     insert(writer, date.as_bytes())?;
     insert(writer, b"\n")?;
     insert(writer, b"  Number of letters in database: ")?;
-    insert(writer, crate::ncbi_str::int8_with_commas(total_letters).as_bytes())?;
+    insert(
+        writer,
+        crate::ncbi_str::int8_with_commas(total_letters).as_bytes(),
+    )?;
     insert(writer, b"\n")?;
     insert(writer, b"  Number of sequences in database:  ")?;
-    insert(writer, crate::ncbi_str::int_with_commas(num_sequences).as_bytes())?;
+    insert(
+        writer,
+        crate::ncbi_str::int_with_commas(num_sequences).as_bytes(),
+    )?;
     insert(writer, b"\n")?;
     insert(writer, b"\n")
 }

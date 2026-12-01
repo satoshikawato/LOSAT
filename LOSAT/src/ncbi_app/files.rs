@@ -611,7 +611,9 @@ impl ReportWrite for OutputFile<'_> {
     fn ncbi_put(&mut self, byte: u8) -> std::io::Result<()> {
         match self {
             OutputFile::Stream(stream) => ReportWrite::ncbi_put(stream, byte),
-            OutputFile::Caller(_) | OutputFile::Refused(_) => std::io::Write::write_all(self, &[byte]),
+            OutputFile::Caller(_) | OutputFile::Refused(_) => {
+                std::io::Write::write_all(self, &[byte])
+            }
         }
     }
 

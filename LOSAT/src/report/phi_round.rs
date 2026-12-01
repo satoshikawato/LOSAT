@@ -12,9 +12,8 @@
 
 use super::super::{
     cpp_default_double, write_description_header, write_description_table, write_no_hits_found,
-    write_query_footer, write_query_preamble, Ancillary, BlastpPairwiseQuery,
-    BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration,
-    SectionHeading,
+    write_query_footer, write_query_preamble, Ancillary, BlastpPairwiseQuery, BlastpPairwiseReport,
+    PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration, SectionHeading,
 };
 use super::{ReportRound, RoundSections, RoundWriter};
 use crate::api::local_blast::{FormatProbe, HspIndex};

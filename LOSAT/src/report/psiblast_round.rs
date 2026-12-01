@@ -14,11 +14,10 @@
 
 use super::{
     alignment_id_local, database_description_label, shown_hsp, table_scores,
-    write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_description_header, write_no_hits_found, write_query_footer, write_query_preamble,
-    Ancillary, BlastpPairwiseQuery, BlastpPairwiseReport,
-    HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
-    RowDecoration,
+    write_blastp_subject_part, write_description_header, write_description_row_start,
+    write_description_table, write_no_hits_found, write_query_footer, write_query_preamble,
+    Ancillary, BlastpPairwiseQuery, BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig,
+    PairwiseDatabase, PairwiseHit, PairwiseView, RowDecoration,
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;

@@ -236,7 +236,7 @@ fn write_failure() -> std::io::Error {
     })
 }
 
-fn caught_failure() -> std::io::Error {
+pub(crate) fn caught_failure() -> std::io::Error {
     std::io::Error::other(ReportWriteFailure {
         kind: FailureKind::Caught,
     })

@@ -1173,7 +1173,7 @@ fn the_standard_output_names_are_the_engines() {
         assert_eq!(to_stdout, kind == "stdout", "{name}");
         rows += 1;
     }
-    assert_eq!(rows, 24);
+    assert_eq!(rows, 35);
 }
 
 /// Tool runs and tool validation read `-logfile` against the run's real files (line WQA D19):
@@ -1700,18 +1700,20 @@ fn taken(folder: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>
     files
 }
 
-/// The report of a makeblastdb run without what changes from one run to the next: the seconds of
-/// its time ("Building a new DB, current time: ...") and the time it took ("added N sequences in
-/// T seconds.").
+/// The report of a makeblastdb run without what changes from one run to the next: the digits of
+/// its time ("Building a new DB, current time: 12/01/2026 03:19:35", whose second or minute two
+/// runs can straddle) and the time it took ("added N sequences in T seconds.").
 fn report_masked(report: &[u8]) -> String {
+    const TIME: &str = "Building a new DB, current time: ";
     let text = String::from_utf8_lossy(report);
     let mut masked = String::new();
     for line in text.split_inclusive('\n') {
-        if line.starts_with("Building a new DB, current time: ") {
-            let end = line.trim_end_matches('\n');
-            masked.push_str(&end[..end.len().saturating_sub(2)]);
-            masked.push_str("##");
-            masked.push_str(&line[end.len()..]);
+        if let Some(time) = line.strip_prefix(TIME) {
+            masked.push_str(TIME);
+            masked.extend(
+                time.chars()
+                    .map(|c| if c.is_ascii_digit() { '#' } else { c }),
+            );
         } else if let (Some(at), Some(to)) = (line.find(" sequences in "), line.rfind(" seconds."))
         {
             masked.push_str(&line[..at + " sequences in ".len()]);
@@ -1722,6 +1724,23 @@ fn report_masked(report: &[u8]) -> String {
         }
     }
     masked
+}
+
+/// Two reports a second apart (PR #1824's red Web run, 2026-12-01: 03:19:35 and 03:19:36), here
+/// across a minute, compare equal masked, and a different word on the time's line still shows.
+#[test]
+fn a_masked_report_hides_the_build_s_time_and_nothing_else() {
+    let at = |time: &str| format!("Building a new DB, current time: {time}\nNew DB name: db\n");
+    let first = report_masked(at("12/01/2026 03:19:59").as_bytes());
+    assert_eq!(first, report_masked(at("12/01/2026 03:20:00").as_bytes()));
+    assert_eq!(
+        first,
+        "Building a new DB, current time: ##/##/#### ##:##:##\nNew DB name: db\n"
+    );
+    assert_ne!(
+        first,
+        report_masked(at("12/01/2026 03:19:59 PM").as_bytes())
+    );
 }
 
 /// The minute of makeblastdb's report (`Building a new DB, current time: 11/27/2026 13:55:02`),
@@ -1887,7 +1906,8 @@ fn a_makeblastdb_run_builds_the_command_line_s_database() {
 /// `-xmlhelp` on stream 11 with the exit status 0, the version, an argument error of NCBI's reader
 /// (no `-dbtype`: its usage and error on stream 3, the exit status 1), an input that is missing
 /// and mask data that is not mask data (an options error, 1; observed with the command line,
-/// 2026-11-27), as the library's run of the same words writes them.
+/// 2026-11-27), as the library's run of the same words writes them (but the digits of the
+/// build's time, `report_masked`).
 #[test]
 fn a_makeblastdb_run_prints_and_fails_as_the_command_line() {
     emitted();
@@ -1934,8 +1954,18 @@ fn a_makeblastdb_run_prints_and_fails_as_the_command_line() {
             "{words:?}: {}",
             String::from_utf8_lossy(&stderr)
         );
-        assert_eq!(joined(&calls, STREAM_PRINTED), stdout, "{words:?}");
-        assert_eq!(joined(&calls, STREAM_DIAGNOSTICS), stderr, "{words:?}");
+        // The -mask_data case prints the build's time before it fails; the two runs can be a
+        // second apart.
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_PRINTED)),
+            report_masked(&stdout),
+            "{words:?}"
+        );
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_DIAGNOSTICS)),
+            report_masked(&stderr),
+            "{words:?}"
+        );
         let _ = taken(&folder);
         std::fs::write(folder.join("garbage.asnb"), b"not mask data\n").unwrap();
     }
@@ -2784,6 +2814,9 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
     let bn = format!("{bf_dir}/in/bn.asn");
     let batch = format!("{bf_dir}/in/batch.asn");
+    // A BLASTX archive: the structured formats (5, 13 to 16) of a translated search stay refused
+    // until PR 5c of line RG-F3, so this row keeps asserting a refusal after PRs 4c and 5b.
+    let bx = format!("{bf_dir}/in/bx.asn");
 
     for (label, words) in [
         (
@@ -2815,8 +2848,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "unsupported outfmt 5",
-            vec!["-archive", &bn, "-outfmt", "5"],
+            "structured outfmt 5 of a translated search",
+            vec!["-archive", &bx, "-outfmt", "5"],
         ),
         (
             "missing archive",

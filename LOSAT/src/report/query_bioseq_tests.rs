@@ -1007,3 +1007,53 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
     };
     assert!(delta_rounds.needs_found_letters(1));
 }
+
+#[test]
+fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastp,
+        )
+        .unwrap()
+    };
+    let reads = |program, writers| {
+        FoundWriters {
+            program,
+            writers,
+            search_reads: SearchReads::None,
+        }
+        .reads_aligned_rows()
+    };
+    let (pident, qseq, slen) = (spec("6 pident"), spec("6 qseq"), spec("6 qseqid slen"));
+    // NCBI's BLASTN tables do not fetch the sequences: only the strings' fields read them.
+    assert!(!reads(Program::Blastn, vec![FoundWriter::Table(None)]));
+    assert!(!reads(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&pident))]
+    ));
+    assert!(reads(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&qseq))]
+    ));
+    // The default fields of the other programs read them (`pident`, `mismatch`).
+    assert!(reads(Program::Tblastn, vec![FoundWriter::Table(None)]));
+    assert!(reads(
+        Program::Tblastx,
+        vec![FoundWriter::Table(Some(&pident))]
+    ));
+    assert!(!reads(
+        Program::Tblastn,
+        vec![FoundWriter::Table(Some(&slen))]
+    ));
+    assert!(reads(Program::Blastn, vec![FoundWriter::Pairwise]));
+    assert!(!reads(
+        Program::Tblastn,
+        vec![FoundWriter::Annots, FoundWriter::TaxReport]
+    ));
+    let sam = |target_letters| vec![FoundWriter::Sam { target_letters }];
+    assert!(reads(Program::Blastn, sam(true)) && !reads(Program::Blastn, sam(false)));
+}

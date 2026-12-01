@@ -2609,7 +2609,12 @@ pub(crate) fn write_query_to(
         written => written?,
     }
     if let Some(thrown) = thrown {
-        post_thrown(&thrown, Some(app), writer, diagnostics)?;
+        post_thrown(
+            &thrown,
+            crate::ncbi_exception::program_prefix(app),
+            writer,
+            diagnostics,
+        )?;
         return Err(crate::report::blast_xml::writer::run_ending_exception(
             &thrown.exception(),
         ));

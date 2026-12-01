@@ -2032,10 +2032,12 @@ refuses inputs that NCBI reads or reads inputs on which NCBI crashes.
     6,707. Every run crashed at 7,000 levels (the archive) and 20,000 (the other inputs). With no
     stack limit NCBI read every one of them, to 100,000 levels, and wrote its normal output (rpsbproc,
     for a query Bioseq-set at any depth, its `CSeq_entry::GetSeq()` exception, exit status 3); LOSAT
-    writes those bytes with 8 MiB (except for rpsbproc's Seq-align, whose `disc` segments LOSAT's
-    rpsbproc refuses at any depth, `docs/manual/src/refusals-edge-cases.md`). Until this version `losat rpsbproc` read a query's nested
-    User-objects and Bioseq-sets with a grammar of its own that recursed and overflowed its stack from
-    about 9,500 levels; it now reads every level below the first with the shared reader.
+    writes that output with 8 MiB, its messages in LOSAT's words (exception 12 of
+    `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`), except for rpsbproc's Seq-align, whose `disc` segments
+    LOSAT's rpsbproc refuses at any depth (`docs/manual/src/refusals-edge-cases.md`). Until this
+    version `losat rpsbproc` read a query's nested User-objects and Bioseq-sets with a grammar of its
+    own that recursed and overflowed its stack from about 9,500 levels; it now reads every level below
+    the first with the shared reader.
     `blast_formatter -archive` hands the bytes of a deep Seq-align on while it writes it (`-outfmt` 8,
     11 and 12), so its memory grows with the depth, not with the output's bytes (2 bytes of
     indentation a level on each line): 11 MB at 5,000 levels, where NCBI takes 85 MB, and 90 MB at

@@ -1161,10 +1161,11 @@
   exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137)
   1.142 2026-12-01 (rule 2's refusal of a sequence that NCBI's scope finds as a query, line RG-XT item X7-2b: BLASTP,
-  BLASTN, TBLASTX and psiblast's and deltablast's rounds that make no PSSM write the found query in the tables, the
-  organism report and BLASTN's SAM, as NCBI does, for the query's own, generated or weak id, RPSBLAST and psiblast's
-  `-in_pssm` for the generated id alone; what stays refused is narrowed in that item; inside the class accepted
-  2026-11-02, as 1.24, 1.28 and 1.39; decisions XT-X7-2b-1 to XT-X7-2b-17 and XT-115-4 to XT-115-6, Owner-delegated,
+  BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that make no
+  PSSM write the found query in the tables, the organism report and BLASTN's SAM, as NCBI does, for the query's own,
+  generated or weak id, RPSBLAST, psiblast's `-in_pssm` and psiblast's rounds after the first for the generated id
+  alone; what stays refused is narrowed in that item; inside the class accepted 2026-11-02, as 1.24, 1.28 and 1.39;
+  decisions XT-X7-2b-1 to XT-X7-2b-22 and XT-115-4 to XT-115-6, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
@@ -3886,7 +3887,7 @@ file would differ, and NCBI's programs still could not open the database).
   `pdb|1AB1|A` and `N/A`), and since decision KB-12-1 (2026-11-25) so does LOSAT, from one owner
   of the run's query Bioseqs (`report::query_bioseq`) that the tables and the organism report
   read, for every sequence with the id of a query in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX
-  and a psiblast call that makes no PSSM (PD-LOSAT-DATABASE-SEARCH): the query's ids,
+  and psiblast's one-round runs of a FASTA query that make no PSSM (PD-LOSAT-DATABASE-SEARCH): the query's ids,
   `stitle` `N/A`, the query's length as `slen`, no taxonomy, and the query's line in the organism
   report. The fields and formats that read the found Bioseq's letters keep the refusal.
 - makeblastdb `-mask_data` (version 1.52, 2026-11-18, line NP item M4a-1c, Owner-delegated,
@@ -5856,13 +5857,14 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
   after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
   reports, psiblast's one-round `-save_pssm_after_last_round` at its batch). Since version 1.142 (line RG-XT item X7-2b), BLASTP,
-  BLASTN, TBLASTX and psiblast's and deltablast's rounds that make no PSSM write NCBI's bytes for such a sequence in
-  the tables (outfmt 6, 7, 10 and 20), the organism report (18) and BLASTN's SAM (17), whether NCBI's scope finds the
+  BLASTN, TBLASTX, psiblast's one-round runs of a FASTA query that make no PSSM and deltablast's rounds that make no
+  PSSM write NCBI's bytes for such a sequence in the tables (outfmt 6, 7, 10 and 20), the organism report (18) and
+  BLASTN's SAM (17), whether NCBI's scope finds the
   query by its own id (without `-query_loc`), by its generated id or weakly where NCBI's rule of the pair surely takes
   it (a text id without an accession found by its own name, too: `sp||NAME`, whose id has a release, does not take a
   query `gb||NAME`, row `db.x72.bp.name_only.f6.reject`; `gb||NAME` takes `emb||NAME` and `sp||NAME`, rows
-  `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST and psiblast's `-in_pssm` by the
-  generated id (the PSSM query's) alone,
+  `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
+  rounds after the first by the generated id (the PSSM query's) alone,
   not where the PSSM's query has iupacaa letters in lower case, which NCBI's found Bioseq shows and counts as they are
   (row `db.x72.ps.inpssm_lower.f6.reject`): the query's ids, `N/A` for its title and taxonomy, its length, and the
   rows and counts of its letters (in TBLASTX their translation at the sequence's frame; SAM names it by `GetAccVer`

@@ -262,7 +262,6 @@ export type EngineEvent =
    * starts: the Gateway waits for that lock from then on, also during the worker's first search (line WQA's sweep, D2).
    */
   | { readonly type: 'life'; readonly generation: number; readonly held: boolean }
-  | WorkerLink
   /** A fault of the ThreadHost itself (a thread that did not start in time), which ends the runtime as a thread's does. */
   | ({ readonly generation: number } & ThreadFault)
   | { readonly type: 'phase'; readonly generation: number; readonly runId: string; readonly phase: EnginePhase }
@@ -307,8 +306,6 @@ export interface ThreadPrepare {
   readonly memory: WebAssembly.Memory;
   /** Int32Array(1) on a SharedArrayBuffer: the slot state. */
   readonly slot: SharedArrayBuffer;
-  /** The worker's link to the main thread (link.ts), on which it reports a thread that stopped (ThreadFault). */
-  readonly faults: MessagePort;
   /** The use count of the instance (instance-use.ts): a thread counts itself off when it returns. */
   readonly use: SharedArrayBuffer;
   /** The table of the descriptors of the run's working directory that the instance's threads share (run-directory.ts). */
@@ -338,7 +335,7 @@ export interface ThreadStart {
 
 export type ThreadCommand = ThreadPrepare | ThreadStart;
 
-/** Posted on a thread worker's link when its thread stops (for example, a trap). */
+/** What a thread worker tells the main thread when its thread stops (for example, a trap): signals.ts. */
 export interface ThreadFault {
   readonly type: 'fault';
   readonly tid: number;
@@ -348,53 +345,18 @@ export interface ThreadFault {
 // --- the memory keeper ------------------------------------------------------------------
 
 /**
- * From the ThreadHost to the keeper of its shared memory (memory-keeper.ts): the memory and
- * the keeper's link to the main thread (link.ts), on which the Gateway asks it to grow the memory.
+ * From the ThreadHost to the keeper of its shared memory (memory-keeper.ts): the memory, and the generation's shared
+ * buffer with the host's number, on which the Gateway asks it to grow the memory (signals.ts).
  */
 export interface KeeperCommand {
   readonly type: 'keep';
   readonly memory: WebAssembly.Memory;
   readonly maximumPages: number;
-  readonly port: MessagePort;
+  readonly signals: SharedArrayBuffer;
+  readonly host: number;
 }
 
-/**
- * From the keeper to the ThreadHost: it holds the memory, and its link carries messages (ThreadHost.prepare waits for it).
- */
+/** From the keeper to the ThreadHost: it holds the memory and waits for the Gateway's request (ThreadHost.prepare waits for it). */
 export interface KeeperReady {
   readonly type: 'ready';
 }
-
-/** From the Gateway to the keeper on its link: grow the memory to its maximum. */
-export interface KeeperGrow {
-  readonly type: 'grow';
-}
-
-/** The keeper's answer on its link, after the grow. */
-export interface KeeperGrown {
-  readonly type: 'grown';
-}
-
-// --- links ------------------------------------------------------------------------------
-
-/** Whose link a port is: a thread worker's, which reports faults, or the keeper's, which the Gateway asks to grow the memory. */
-export type LinkRole = 'thread' | 'keeper';
-
-/**
- * From the Engine worker to the main thread: the main thread's end of the link of a thread worker or the keeper (link.ts),
- * posted before the worker or the keeper gets the other end.
- */
-export interface WorkerLink {
-  readonly type: 'link';
-  readonly generation: number;
-  readonly role: LinkRole;
-  readonly port: MessagePort;
-}
-
-/** The first message of a link, from the worker's end, and the main thread's answer to it (link.ts). */
-export interface LinkHello {
-  readonly type: 'hello';
-}
-
-/** A message on a link. */
-export type LinkMessage = LinkHello | ThreadFault | KeeperGrow | KeeperGrown;

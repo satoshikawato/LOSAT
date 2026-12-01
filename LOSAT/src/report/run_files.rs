@@ -650,6 +650,20 @@ impl OpenFiles {
         self
     }
 
+    /// The side-file sink of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) when this run
+    /// writes its files to a `FileReceiver` (LOSAT Web); `None` on `Disk` (where the files are
+    /// written next to `out` on the file system).
+    pub(crate) fn side_file_sink(
+        &self,
+        out: &std::path::Path,
+    ) -> Option<crate::report::blast_xml2::SideFileSink> {
+        let table = self.table.as_ref()?;
+        Some(crate::report::blast_xml2::SideFileSink::new(
+            out,
+            table.receiver.clone(),
+        ))
+    }
+
     /// Marks the run's files as sharing standard output with `-logfile /dev/stdout`
     /// (`ToolLog::Stdout` in `ncbi_app::run_app`).
     pub(crate) fn with_tool_log_stdout(mut self) -> Self {

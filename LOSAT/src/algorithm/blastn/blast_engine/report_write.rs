@@ -498,6 +498,7 @@ pub(super) fn write_structured_xml(
             gap_extend: report.gap_extend,
             reward_penalty: Some((report.reward, report.penalty)),
             filter: &filter,
+            pattern: None,
             db_num: report.database.map_or(0, |database| database.num_sequences),
             db_len: report.database.map_or(0, |database| database.total_letters),
             db_len_overflow: report
@@ -507,7 +508,6 @@ pub(super) fn write_structured_xml(
                 .database
                 .map_or(&[], |database| database.reopen_cerr.as_slice()),
             positives: None,
-            mask_char: b'N',
         },
         queries: report.queries,
         query_records: report.query_records,

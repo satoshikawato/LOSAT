@@ -200,12 +200,12 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         gap_extend,
         reward_penalty: None,
         filter: &filter,
+        pattern: None,
         db_num,
         db_len,
         db_len_overflow,
         db_lines,
         positives: positives.as_ref(),
-        mask_char: b'X',
     };
     let queries = run.queries;
     let query_placements = &run.ranges.input.placements;
@@ -468,6 +468,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                             // where the row runs backwards.
                             query_first: if plus { query_from - 1 } else { query_to - 1 },
                             query_step: if plus { 3 } else { -3 },
+                            blastn: false,
                             alignment_identities: identities,
                         })?;
                     }

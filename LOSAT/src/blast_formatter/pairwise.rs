@@ -27,8 +27,8 @@ use anyhow::Result;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
-    BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
-    SubjectSource, Subjects,
+    BioseqRecords, LetterCache, LetterEnd, LoaderReads, ObjectInputs, QueryEntry, ReportSink,
+    ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -229,6 +229,10 @@ pub(super) fn print_object(
         Err(_) => false,
     };
     let prefetched = prefetches && prefetch_reads(sets, alignments, PAIRWISE_FORMATS)?;
+    // The bases of database nucleotides that NCBI's data loader reads (`LoaderReads`): the
+    // prefetch's (its `CanResolveRange` throws only at a Bioseq declaring 4294967295 letters,
+    // which the report's reads refuse, `read_bioseq_map`), then the rows' aligned strings.
+    let mut loader = LoaderReads::default();
     if prefetched {
         for set in sets {
             for &align in &alignments[set.clone()] {
@@ -236,6 +240,14 @@ pub(super) fn print_object(
                 subjects.index_of(inputs, &scope, id)?;
             }
         }
+        loader.prefetch(
+            sets,
+            alignments,
+            &mut subjects,
+            inputs,
+            &scope,
+            PAIRWISE_FORMATS,
+        )?;
     }
     let prefetched_subjects = subjects.sources.len();
 
@@ -411,6 +423,7 @@ pub(super) fn print_object(
         inputs,
         db,
         &mut letters,
+        &mut loader,
         &mut scratch,
         &codes,
         view,
@@ -420,6 +433,9 @@ pub(super) fn print_object(
         ungapped,
         matrix,
     )?;
+    // A read of the data loader past a subject's ambiguity data that the rows' reads of the
+    // letters do not meet (the prefetch's, the mirrored bases of a minus subject row).
+    loader.check(db, &subjects.sources)?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:90, 224
     let html = formatting.html;
@@ -931,7 +947,8 @@ fn write_query_range(
 
 /// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
 /// object's first output byte, dropping temporary buffers after each HSP/query so peak memory
-/// does not scale with the whole object's alignment rows.
+/// does not scale with the whole object's alignment rows. Each HSP's read of a database
+/// nucleotide's aligned strings is added to `loader` (`LoaderReads::add_strings`).
 #[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
@@ -943,6 +960,7 @@ fn validate_object_hits<'r>(
     inputs: &ObjectInputs<'_>,
     db: Option<&crate::seqdb::SeqDb>,
     letters: &mut LetterCache<'r>,
+    loader: &mut LoaderReads,
     scratch: &mut HspScratch,
     codes: &GeneticCodes,
     view: PairwiseView,
@@ -994,6 +1012,14 @@ fn validate_object_hits<'r>(
                                 checked_prot[source_at] = true;
                             }
                         } else {
+                            let [_, subject_plus] = pair_plus(ds.strands, ds.first_minus);
+                            loader.add_strings(
+                                Some(db),
+                                sources,
+                                source_at,
+                                (from, to),
+                                subject_plus,
+                            );
                             let covers = checked_nucl[source_at]
                                 .is_some_and(|(lo, hi)| lo <= from && to <= hi);
                             if !covers {

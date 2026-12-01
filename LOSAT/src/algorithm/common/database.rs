@@ -932,7 +932,8 @@ impl AmbiguityFault {
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:206-215
 /// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of
 /// its alignments (`add`), the one model of those reads for BLASTN, TBLASTN and TBLASTX, of the
-/// subject itself and of a holder (`check_holder_read`). A batch's prefetch reads the subject
+/// subject itself and of a holder (`check_holder_read`), and for `blast_formatter`'s database
+/// subjects (`blast_formatter::tabular::LoaderReads`). A batch's prefetch reads the subject
 /// range of each Seq-align, flipped where the Seq-align's query row is on the minus strand and its
 /// subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L` bases of the
 /// sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that reads the
@@ -1000,7 +1001,9 @@ impl LoadedParts {
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The reports' read of the letters of database nucleotide `holder`: the sequence whose letters
 /// they show for a subject of another OID (`report::shown_bioseq::Written::ordinal`; each
-/// program checks the reads of a subject's own letters with its traceback's model of them). NCBI's
+/// program checks the reads of a subject's own letters with its traceback's model of them), and
+/// the database sequence that a Seq-id of `blast_formatter`'s archive names
+/// (`blast_formatter::tabular::LoaderReads::check`). NCBI's
 /// data loader reads the holder's `parts` (`LoadedParts::to` of the holder's length) on its slices
 /// up to the one that holds the last base read, and a read past ambiguity data shorter than their
 /// count (`SeqDb::loader_read_check`) is the error of the read, for BLASTN, TBLASTN and TBLASTX

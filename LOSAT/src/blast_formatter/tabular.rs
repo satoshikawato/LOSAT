@@ -27,9 +27,9 @@ use super::formatter_options::FormatterOptions;
 use super::refusals::Refusal;
 use super::PROGRAM;
 use crate::algorithm::common::database::{
-    database_error, parsed_refusal, prefetch_messages, prefetch_warning_of, read_header_of_id,
-    subject_taxonomy, tabular_names, HeaderReader, ReportedHeader, StoredTitle, TaxdbRun,
-    TaxdbSetting,
+    check_holder_read, database_error, parsed_refusal, prefetch_messages, prefetch_warning_of,
+    read_header_of_id, subject_taxonomy, tabular_names, HeaderReader, LoadedParts, ReportedHeader,
+    StoredTitle, TaxdbRun, TaxdbSetting,
 };
 use crate::algorithm::common::tabular::{SubjectId, SubjectValues, TabularSubjects};
 use crate::blastinput::app::FormatChoice;
@@ -1160,8 +1160,12 @@ pub(super) fn print_object(
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    if prefetched {
-        prefetch_maps(sets, alignments, &mut subjects, inputs, &scope, &mut made)?;
+    // The bases of database nucleotides that NCBI's data loader reads: the prefetch's, where
+    // `CanResolveRange` reached every interval (it loads nothing after a throw), then the rows'.
+    let mut loader = LoaderReads::default();
+    if prefetched && prefetch_maps(sets, alignments, &mut subjects, inputs, &scope, &mut made)? {
+        let format = super::refusals::TABULAR_FORMATS;
+        loader.prefetch(sets, alignments, &mut subjects, inputs, &scope, format)?;
     }
     let length_throws = made.length_throws(&subjects.sources, &scope);
 
@@ -1182,6 +1186,7 @@ pub(super) fn print_object(
         buffers: RowBuffers::default(),
         made,
         length_throws: &length_throws,
+        loader,
     };
     let mut plans: Vec<QueryPlan<'_>> = Vec::with_capacity(sets.len());
     let mut stop: Option<NcbiStop> = None;
@@ -1330,6 +1335,9 @@ pub(super) fn print_object(
             None
         };
 
+    // A read of the data loader past a subject's ambiguity data, which the rows' reads of the
+    // letters do not meet where they read less than NCBI's (BLASTN's tables read none).
+    checks.loader.check(db, &subjects.sources)?;
     print_prolog(sink)?;
     if prefetches && !prefetched {
         sink.post(&prefetch_warning_of(None));
@@ -1901,6 +1909,8 @@ struct PrePass<'p, 'b, 'r> {
     made: MadeMaps,
     /// By subject index: whether its length throws in the subject block.
     length_throws: &'p [bool],
+    /// The data loader's reads of the database subjects (the prefetch's, then the rows').
+    loader: LoaderReads,
 }
 
 impl<'p> PrePass<'p, '_, '_> {
@@ -2064,6 +2074,14 @@ impl<'p> PrePass<'p, '_, '_> {
             // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                // A database subject's letters are read there (`LetterCache::row` at the row).
+                if let (1, Some(range), Some([_, subject_plus])) =
+                    (row, plan.subject_range(&ctx), plan.rows_plus())
+                {
+                    let db = self.inputs.database.map(|(_, db)| db);
+                    self.loader
+                        .add_strings(db, &subjects.sources, s_idx, range, subject_plus);
+                }
                 if let Some(Ok(length)) =
                     keys[row].and_then(|key| self.made.map_length(key, key.bioseq(self.scope)))
                 {
@@ -2317,7 +2335,8 @@ impl MadeMaps {
 /// 4294967295 letters (`SeqMap::plus_range_throws`). The maps change no length but of a Bioseq
 /// that declares 4294967295 letters (`MadeMaps::map_length`); without one nothing is read. Where
 /// one is, ranges that NCBI does not read as these intervals, and Seq-ids that NCBI orders by
-/// their addresses, are refused.
+/// their addresses, are refused. Whether the iteration reached every interval: a throw in it
+/// leaves every chunk unloaded, the database sequences' too (`LoaderReads::prefetch`).
 fn prefetch_maps<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
@@ -2325,7 +2344,7 @@ fn prefetch_maps<'db, 'r>(
     inputs: &ObjectInputs<'db>,
     scope: &ScopeBioseqs<'_, 'r>,
     made: &mut MadeMaps,
-) -> Result<()> {
+) -> Result<bool> {
     let declares_huge = |bioseq: Bioseq<'_>| bioseq.length() == Some(i64::from(u32::MAX));
     if !scope
         .queries
@@ -2333,7 +2352,7 @@ fn prefetch_maps<'db, 'r>(
         .any(|query| query.bioseq().is_some_and(declares_huge))
         && !scope.subjects.iter().copied().any(declares_huge)
     {
-        return Ok(());
+        return Ok(true);
     }
     let unread = |what: &str| {
         refused(&format!(
@@ -2345,22 +2364,9 @@ fn prefetch_maps<'db, 'r>(
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
-            let (from, to, flipped) = if align.variant() == "std" {
-                // `prefetch_reads` read this range without NCBI's exceptions.
-                let (from, to) = align.std_range(1).map_err(read_stop)?;
-                let strand = |row| align.std_strand(row).map_err(read_stop);
-                (
-                    from,
-                    to,
-                    strand(0)? == Strand::Minus && strand(1)? == Strand::Plus,
-                )
-            } else {
-                let ds = align.dense_seg(false).map_err(read_stop)?;
-                let (from, to) = subject_range(&align, &ds).ok_or_else(|| {
-                    unread("a Seq-align whose subject row's range is not one interval")
-                })?;
-                (from, to, ds.strands == [Strand::Minus, Strand::Plus])
-            };
+            let (from, to, flipped) = prefetch_range(&align)?.ok_or_else(|| {
+                unread("a Seq-align whose subject row's range is not one interval")
+            })?;
             let s_idx = subjects.index_of(inputs, scope, id)?;
             entries.push((id, s_idx, from, to, flipped));
         }
@@ -2420,12 +2426,13 @@ fn prefetch_maps<'db, 'r>(
 /// `CanResolveRange` over the prefetch's intervals (`prefetch_maps`: the Bioseq of each, `None`
 /// for a database sequence, and its first and last position): the map of each Bioseq reached
 /// made, up to the first whose constructor throws or whose iteration of the interval resolves a
-/// segment of 4294967295 letters. A map that LOSAT does not read is refused.
+/// segment of 4294967295 letters. Whether no such throw came (every interval reached). A map that
+/// LOSAT does not read is refused.
 fn resolve_maps<'r>(
     intervals: &[(Option<BioseqKey>, u32, u32)],
     bioseq_of: &dyn Fn(BioseqKey) -> Bioseq<'r>,
     made: &mut MadeMaps,
-) -> Result<()> {
+) -> Result<bool> {
     let mut current: Option<(BioseqKey, Option<SeqMap<'r>>)> = None;
     for &(key, from, to) in intervals {
         // A database sequence's map resolves its ranges.
@@ -2446,14 +2453,151 @@ fn resolve_maps<'r>(
             current = Some((key, map));
         }
         let Some((_, Some(map))) = &current else {
-            break;
+            return Ok(false);
         };
         made.make(key);
         if map.plus_range_throws(from, to + 1) {
-            break;
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:153-169
+/// The prefetch's subject range of `align` (`s_ExtractSeqidsAndRanges`, after `prefetch_reads`
+/// read it without NCBI's exceptions): `GetSeqRange` of the subject's row as `(from, to)` (a
+/// Std-seg Seq-align's `std_range`, a Dense-seg's or Dense-diags' `subject_range`) and whether
+/// the prefetch flips it, a minus query row over a plus subject row (`GetSeqStrand`; a Std-seg
+/// Seq-align's of its first Std-seg, `std_strand`). `None` where NCBI's range is not one interval.
+pub(super) fn prefetch_range(align: &ReadAlign<'_>) -> Result<Option<(u32, u32, bool)>> {
+    if align.variant() == "std" {
+        let (from, to) = align.std_range(1).map_err(read_stop)?;
+        let strand = |row| align.std_strand(row).map_err(read_stop);
+        let flipped = strand(0)? == Strand::Minus && strand(1)? == Strand::Plus;
+        return Ok(Some((from, to, flipped)));
+    }
+    let ds = align.dense_seg(false).map_err(read_stop)?;
+    let flipped = ds.strands == [Strand::Minus, Strand::Plus];
+    Ok(subject_range(align, &ds).map(|(from, to)| (from, to, flipped)))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:710-751
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:986-1117
+/// The bases of the database nucleotides that NCBI's data loader reads for an object's report
+/// (`common::database::LoadedParts`): the prefetch's subject range of every Seq-align where it
+/// loads them (`prefetch`; every format but 8, 9, 11 and 12 prefetches, BLASTN's tables too, which
+/// read no letters), and the aligned strings of each row that reads them (`add_strings`). Only
+/// the subjects whose ambiguity data hold fewer entries than their count can be read past
+/// (`NucleotideAmbiguity::loader_readable`), so only theirs are kept, and `check` refuses a read
+/// past them before the report's first byte, as the search programs do.
+#[derive(Default)]
+pub(super) struct LoaderReads {
+    /// By subject index: `None` before the subject is looked at, `Some(None)` for one that no
+    /// read can read past, else the parts read.
+    parts: Vec<Option<Option<LoadedParts>>>,
+}
+
+impl LoaderReads {
+    /// The parts of subject `s_idx` of `sources`, looked at once: `None` but for a database
+    /// nucleotide whose ambiguity data some read of the data loader reads past (an error of their
+    /// read is met by the rows' reads of the letters, as before).
+    fn parts(
+        &mut self,
+        db: Option<&SeqDb>,
+        sources: &[SubjectSource],
+        s_idx: usize,
+    ) -> Option<&mut LoadedParts> {
+        if self.parts.len() <= s_idx {
+            self.parts.resize(s_idx + 1, None);
+        }
+        self.parts[s_idx]
+            .get_or_insert_with(|| {
+                let (Some(db), SubjectSource::Database { ordinal, .. }) = (db, &sources[s_idx])
+                else {
+                    return None;
+                };
+                if db.seqtype() == SeqType::Protein {
+                    return None;
+                }
+                let ambiguity = db.nucleotide_ambiguity(*ordinal, RebuildDna::Na8).ok()?;
+                (ambiguity.loader_readable() < ambiguity.length()).then(LoadedParts::default)
+            })
+            .as_mut()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
+    /// Adds the prefetch's loads of the Seq-aligns of `sets` (`alignments`), where it loads them:
+    /// each one's subject range (`prefetch_range`) on its subject, flipped back from the
+    /// subject's length where the prefetch flips it. A range that is not one interval on such a
+    /// subject is refused (LOSAT does not read it as NCBI). The subjects are those of the
+    /// prefetch (`Subjects::index_of` of every Seq-align); none is looked at twice.
+    pub(super) fn prefetch<'db>(
+        &mut self,
+        sets: &[std::ops::Range<usize>],
+        alignments: &[V<'_>],
+        subjects: &mut Subjects<'db>,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        format: &'static str,
+    ) -> Result<()> {
+        let db = inputs.database.map(|(_, db)| db);
+        let prefetched = subjects.sources.len();
+        if !(0..prefetched).any(|s_idx| self.parts(db, &subjects.sources, s_idx).is_some()) {
+            return Ok(());
+        }
+        for set in sets {
+            for align in read_set(&alignments[set.clone()], false) {
+                let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
+                let s_idx = subjects.index_of(inputs, scope, id)?;
+                let Some(parts) = self.parts(db, &subjects.sources, s_idx) else {
+                    continue;
+                };
+                let (from, to, flipped) = prefetch_range(&align)?.ok_or_else(|| {
+                    refused_in(
+                        format,
+                        "a Seq-align whose subject row's range is not one interval on a database \
+                         sequence whose ambiguity data are shorter than their count",
+                    )
+                })?;
+                parts.add((from as usize, to as usize + 1), Some(flipped), None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the read of a row's aligned strings of subject `s_idx` of `sources`: its plus range
+    /// `[from, to]` (`RowPlan::subject_range`) and, where the row shows the subject on the minus
+    /// strand (`subject_plus` false), the mirrored bases.
+    pub(super) fn add_strings(
+        &mut self,
+        db: Option<&SeqDb>,
+        sources: &[SubjectSource],
+        s_idx: usize,
+        (from, to): (u32, u32),
+        subject_plus: bool,
+    ) {
+        if let Some(parts) = self.parts(db, sources, s_idx) {
+            parts.add((from as usize, to as usize + 1), None, Some(!subject_plus));
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+    /// The refusal of a read that NCBI's data loader makes past the ambiguity data of a subject
+    /// (`common::database::check_holder_read`, with the words of the search programs), in the
+    /// order of the subjects.
+    pub(super) fn check(&self, db: Option<&SeqDb>, sources: &[SubjectSource]) -> Result<()> {
+        let Some(db) = db else {
+            return Ok(());
+        };
+        for (source, parts) in sources.iter().zip(&self.parts) {
+            if let (SubjectSource::Database { ordinal, .. }, Some(Some(parts))) = (source, parts) {
+                check_holder_read(db, *ordinal, parts)
+                    .map_err(|error| database_error(error, PROGRAM))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:153-169

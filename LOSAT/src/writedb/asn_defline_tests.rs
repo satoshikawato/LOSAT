@@ -3048,8 +3048,8 @@ fn equal_range_features_follow_the_cfeat_ci_order() {
 
 /// Features beside the ones a gene pick reads: an `mRNA` that overlaps the CDS leaves the gene
 /// as it is; a CDS that names an `mRNA` by Feat-id gets the gene of that mRNA in NCBI BLAST+
-/// 2.17.0 (`Ga` here, not `Gb`), which LOSAT follows when the mRNA names the gene or the mRNA
-/// has the range of the CDS, else refuses (`FEAT_MRNA_REF`); no other feature is followed; a
+/// 2.17.0 (`Ga` here, not `Gb`), which LOSAT follows (the pick of the mRNA's own overlap is
+/// `the_gene_of_a_cds_follows_the_overlap_pick_of_its_mrna`); no other feature is followed; a
 /// nested `mix` with an `empty` of another Seq-id has the empty total range of `CompareSubLoc`
 /// (`t7_ne_*`), and a `mix` with a `feat` piece an order of its own that LOSAT does not model
 /// (`FEAT_LOC_REF`: both genes are picks; `t7_fs_a`..`t7_fs_d`).
@@ -3122,18 +3122,11 @@ fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
             "Gb gene product"
         );
     }
-    // A longer mRNA with no gene of its own has the gene of its own overlap, which LOSAT does
-    // not pick among two genes.
+    // A longer mRNA with no gene of its own has the gene of its own overlap, the one that holds
+    // it (`t7_mm_b`, `t7_mm_d`), not the one that is the CDS's own.
     for m in [int(0, 29), int(0, 14)] {
-        let err = title_picks_of(&npd_probe(
-            false,
-            &format!("{{ {both}, {}, {} }}", mrna(&m, ""), cds(&x(2))),
-        ))
-        .unwrap_err();
-        assert!(
-            format!("{err:?}").contains("gives a CDS a gene through a feature"),
-            "{err:?}"
-        );
+        let ftable = format!("{{ {both}, {}, {} }}", mrna(&m, ""), cds(&x(2)));
+        assert_eq!(p_title(ftable).text, "Ga gene product");
     }
     // ... and with one gene, it is that gene.
     assert_eq!(
@@ -3211,6 +3204,172 @@ fn mrna_references_empty_sub_mixes_and_feat_pieces_of_gene_picks() {
     );
     let p = p_title(format!("{{ {genes}, {} }}", cds("")));
     assert_eq!(p.pick_order, Some(FEAT_LOC_REF), "{p:?}");
+}
+
+/// The gene of a CDS that names an mRNA is the gene of the mRNA's own pick (NCBI BLAST+ 2.17.0,
+/// impl/fix7/tie4/gen `t7e_*`, P's title of each): the least overlap of the genes that hold the
+/// mRNA on its strand (a gene nested in an intron, or one on the other strand, is no pick), the
+/// gene a Gene-ref of the mRNA names among the genes of the tree (none: no gene), ahead of a gene
+/// the CDS names itself. LOSAT refuses a Gene-ref that names two genes of the tree and an mRNA
+/// on another strand than the CDS (`FEAT_MRNA_REF`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1493-1560,2106-2232,2488-2700
+/// NCBI reference (598d8ae6): c++/src/objmgr/tse_handle.cpp:890-948
+#[test]
+fn the_gene_of_a_cds_follows_the_overlap_pick_of_its_mrna() {
+    let seg = |from: u32, to: u32, strand: &str| {
+        format!("int {{ from {from}, to {to}, strand {strand}, id local str \"N\" }}")
+    };
+    let loc = |parts: &[(u32, u32)], strand: &str| {
+        let segs: Vec<String> = parts.iter().map(|p| seg(p.0, p.1, strand)).collect();
+        if let [one] = &segs[..] {
+            one.clone()
+        } else {
+            format!("mix {{ {} }}", segs.join(", "))
+        }
+    };
+    let gene = |locus: &str, id: u32, parts: &[(u32, u32)], strand: &str| {
+        format!(
+            "{{ id local id {id}, data gene {{ locus \"{locus}\" }}, location {} }}",
+            loc(parts, strand)
+        )
+    };
+    let x = |ids: &[u32]| {
+        let refs: Vec<String> = ids
+            .iter()
+            .map(|i| format!("{{ id local id {i} }}"))
+            .collect();
+        format!(", xref {{ {} }}", refs.join(", "))
+    };
+    let gref = |locus: &str| format!(", xref {{ {{ data gene {{ locus \"{locus}\" }} }} }}");
+    let mrna = |parts: &[(u32, u32)], strand: &str, xref: &str| {
+        format!(
+            "{{ id local id 2, data rna {{ type mRNA }}, location {}{xref} }}",
+            loc(parts, strand)
+        )
+    };
+    let cds = |parts: &[(u32, u32)], strand: &str, xref: &str| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {}{xref} }}",
+            loc(parts, strand)
+        )
+    };
+    let title = |feats: Vec<String>| {
+        let ftable = format!("{{ {} }}", feats.join(", "));
+        let p = title_picks_of(&npd_probe(false, &ftable))
+            .map(|mut t| t.remove(1))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(p.alternatives.is_empty(), "{p:?}");
+        p.text
+    };
+    let refused = |feats: Vec<String>| {
+        let ftable = format!("{{ {} }}", feats.join(", "));
+        let err = title_picks_of(&npd_probe(false, &ftable)).unwrap_err();
+        assert!(
+            format!("{err:?}").contains("gives a CDS a gene through a feature"),
+            "{err:?}"
+        );
+    };
+    let (ga, gb, none) = (
+        "Ga gene product",
+        "Gb gene product",
+        "unnamed protein product",
+    );
+    let (all, one, exons) = ([(0, 29)], [(5, 9)], [(0, 9), (20, 29)]);
+    let mrna_xref = x(&[2]);
+
+    // A gene nested in an intron of the mRNA (`t7e_in_*`, `t7e_inr_*`, `t7e_sp_*`).
+    for strand in ["plus", "minus"] {
+        let (a, b) = (
+            gene("Ga", 1, &all, strand),
+            gene("Gb", 3, &[(5, 22)], strand),
+        );
+        let m = mrna(&exons, strand, "");
+        let c = cds(&one, strand, &mrna_xref);
+        assert_eq!(title(vec![a.clone(), b.clone(), m.clone(), c.clone()]), ga);
+        assert_eq!(title(vec![b, a, m, c]), ga);
+        let b = gene("Gb", 3, &[(10, 19)], strand);
+        let spliced = cds(&[(5, 9), (20, 24)], strand, &mrna_xref);
+        let m = mrna(&exons, strand, "");
+        assert_eq!(title(vec![gene("Ga", 1, &all, strand), b, m, spliced]), ga);
+    }
+
+    let (a, b) = (gene("Ga", 1, &all, "plus"), gene("Gb", 3, &one, "plus"));
+    let (m, c) = (mrna(&[(0, 14)], "plus", ""), cds(&one, "plus", &mrna_xref));
+    // A gene the mRNA names that does not touch the CDS is not in the tree (`t7e_xt_*`).
+    let gc = gene("Gc", 4, &[(0, 3)], "plus");
+    let m_gc = mrna(&[(0, 14)], "plus", &x(&[4]));
+    assert_eq!(title(vec![a.clone(), b.clone(), gc, m_gc, c.clone()]), ga);
+    // The strand of the gene decides (`t7e_so_*`).
+    let minus = |name, id| gene(name, id, &all, "minus");
+    assert_eq!(
+        title(vec![a.clone(), minus("Gb", 3), m.clone(), c.clone()]),
+        ga
+    );
+    assert_eq!(
+        title(vec![minus("Gb", 3), a.clone(), m.clone(), c.clone()]),
+        ga
+    );
+    assert_eq!(
+        title(vec![minus("Ga", 1), minus("Gb", 3), m.clone(), c.clone()]),
+        none
+    );
+    assert_eq!(
+        title(vec![minus("Ga", 1), b.clone(), m.clone(), c.clone()]),
+        none
+    );
+    // The least overlap of the genes that hold the mRNA, and the order of equal ones
+    // (`t7e_sm_*`); a gene that holds the CDS only is none.
+    let gb20 = gene("Gb", 3, &[(0, 20)], "plus");
+    assert_eq!(
+        title(vec![a.clone(), gb20.clone(), m.clone(), c.clone()]),
+        gb
+    );
+    assert_eq!(
+        title(vec![gb20.clone(), a.clone(), m.clone(), c.clone()]),
+        gb
+    );
+    let gb_all = gene("Gb", 3, &all, "plus");
+    assert_eq!(
+        title(vec![a.clone(), gb_all.clone(), m.clone(), c.clone()]),
+        ga
+    );
+    assert_eq!(title(vec![gb_all, a.clone(), m.clone(), c.clone()]), ga);
+    let (gc, gd) = (
+        gene("Gc", 5, &[(2, 12)], "plus"),
+        gene("Gd", 6, &one, "plus"),
+    );
+    assert_eq!(
+        title(vec![a.clone(), gb20, gc, gd, m.clone(), c.clone()]),
+        gb
+    );
+    let gb_hold = gene("Gb", 3, &[(3, 12)], "plus");
+    assert_eq!(title(vec![a.clone(), gb_hold, m.clone(), c.clone()]), ga);
+    // The mRNA ahead of a gene the CDS names itself (`t7e_cn_*`).
+    for ids in [[2, 3], [3, 2], [1, 2]] {
+        let c = cds(&one, "plus", &x(&ids));
+        assert_eq!(title(vec![a.clone(), b.clone(), m.clone(), c]), ga);
+    }
+    // A Gene-ref of the mRNA names the gene among those of the tree, none if no gene does
+    // (`t7e_gr_*`); two genes of the tree with the locus are refused.
+    let by = |locus: &str, genes: Vec<String>| {
+        let mut feats = genes;
+        feats.push(mrna(&[(0, 14)], "plus", &gref(locus)));
+        feats.push(c.clone());
+        feats
+    };
+    assert_eq!(title(by("Gb", vec![a.clone(), b.clone()])), gb);
+    assert_eq!(title(by("Ga", vec![a.clone(), b.clone()])), ga);
+    assert_eq!(title(by("Zz", vec![a.clone(), b.clone()])), none);
+    assert_eq!(title(by("Zz", vec![a.clone()])), none);
+    let far = gene("Gc", 4, &[(20, 29)], "plus");
+    assert_eq!(title(by("Gc", vec![a.clone(), b.clone(), far])), none);
+    refused(by(
+        "Gb",
+        vec![a.clone(), b.clone(), gene("Gb", 4, &[(0, 14)], "plus")],
+    ));
+    // An mRNA on another strand than the CDS is not scanned (`t7e_ms_a`: NCBI gives `Gb`).
+    refused(vec![a, b, mrna(&[(0, 14)], "minus", ""), c]);
 }
 
 /// The first gene of the title of a segmented `NR_` Bioseq whose genes are on the raw Bioseqs it

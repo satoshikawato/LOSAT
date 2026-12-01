@@ -270,3 +270,30 @@ fn rows_show_the_masks_of_their_seq_id() {
     assert_eq!(shown.get(&(0, 1)), Some(&vec![(0, 29), (300, 319)]));
     assert_eq!(shown.get(&(0, 0)), Some(&vec![(150, 189)]));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-116
+// (cited at `subject_id_keys`)
+// A sequence whose first Seq-id is not its Seq-align id (a GI after another Seq-id) keeps its
+// masks under the first Seq-id, which its rows do not read: they show none. A sequence of another
+// database whose Seq-align id is that Seq-id reads the later of the two in the rows' order. The
+// HSPs' subject ranges `[offset, end)` (BLASTN's rows) give what the rows' 1-based ranges give.
+#[test]
+fn a_row_reads_the_masks_by_its_seq_align_id() {
+    let stored: [Vec<(u32, u32)>; 2] = [vec![(10, 40)], vec![(100, 130)]];
+    let stored_of = |rank: u32| stored.get(rank as usize).map(Vec::as_slice);
+    // Rank 0: `gb|...|gi|...` (first Seq-id gb, Seq-align id gi); rank 1: `gb|...` alone.
+    let keys = |rank: u32| match rank {
+        0 => (b"gb".to_vec(), b"gi".to_vec()),
+        _ => (b"gb".to_vec(), b"gb".to_vec()),
+    };
+    assert!(shown_db_masks([(0, 0, (0, 50))], stored_of, keys).is_empty());
+    let shown = shown_db_masks([(0, 0, (0, 50)), (0, 1, (90, 140))], stored_of, keys);
+    assert_eq!(shown.get(&(0, 0)), None);
+    assert_eq!(shown.get(&(0, 1)), Some(&vec![(100, 129)]));
+    // Rank 0 later: its masks replace rank 1's under gb, which rank 1's row reads.
+    let shown = shown_db_masks([(0, 1, (90, 140)), (0, 0, (0, 50))], stored_of, keys);
+    assert_eq!(shown.get(&(0, 0)), None);
+    assert_eq!(shown.get(&(0, 1)), Some(&vec![(10, 39)]));
+    let hits = [row(0, 1, 91, 140), row(0, 0, 1, 50)];
+    assert_eq!(shown_db_subject_masks(&hits, stored_of, keys), shown);
+}

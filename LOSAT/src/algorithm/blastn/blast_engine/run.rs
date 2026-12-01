@@ -5510,7 +5510,8 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank: the
-    // displayed rows show the letters of those that meet an HSP in lowercase (`pairwise::Rows`).
+    // displayed rows show the letters of those that meet an HSP in lowercase, by NCBI's Seq-ids
+    // (`pairwise::Rows`).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -5540,6 +5541,7 @@ fn post_process_hits_and_write(
                 database: database_masks.as_deref(),
             },
             report_write::subject_names_of(report),
+            &hit_lists,
             report.ungapped,
         )
     });

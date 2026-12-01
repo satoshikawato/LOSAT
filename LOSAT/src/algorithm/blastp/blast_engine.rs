@@ -2415,19 +2415,23 @@ impl BlastpReport {
 
     /// Which finds of a reported sequence as a query the reports of `args`' calls may write
     /// (`report::query_bioseq::WrittenFinds`): none with a pattern (`-phi_pattern`, decision
-    /// XT-X7-2b-12) or with a PSSM query whose Bioseq letters are not its record's
-    /// (`PsiSearch::bioseq_letters`: iupacaa letters with one in lower case, which NCBI's found
-    /// Bioseq shows and counts as they are while LOSAT's found query holds the capitals; review 1
-    /// A2 of line XT item X7-2b, B3, decision XT-115-6), generated ids only in rpsblast and
-    /// psiblast's `-in_pssm`, else all (blastp, psiblast, and deltablast, which always reads FASTA
-    /// queries into its scope, deltablast_app.cpp:293).
+    /// XT-X7-2b-12) or with a PSSM query (`-in_pssm`) of iupacaa letters with one in lower case
+    /// (`BioseqLetters::LowerCasePssm`, which NCBI's found Bioseq shows and counts as they are
+    /// while LOSAT's found query holds the capitals; review 1 A2 of line XT item X7-2b, B3,
+    /// decisions XT-115-6, XT-X7-2b-17; deltablast's `-query_loc` letters,
+    /// `BioseqLetters::QueryLocRecord`, are the found query's: XT-X7-2b-20), generated ids only
+    /// in rpsblast and psiblast's PSSM searches (`-in_pssm` and the later rounds), else all
+    /// (blastp, psiblast, and deltablast, which always reads FASTA queries into its scope,
+    /// deltablast_app.cpp:293; a `-query_loc` range's own ids are the caller's refusal,
+    /// `resolve_seen_queries`' `can_show`).
     fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
+        use crate::algorithm::pssm_search::BioseqLetters;
         use crate::report::query_bioseq::WrittenFinds;
-        let pssm_letters = args
+        let lower_case_pssm = args
             .psi_search
             .as_ref()
-            .is_some_and(|psi| psi.bioseq_letters.is_some());
-        if args.phi.is_some() || pssm_letters {
+            .is_some_and(|psi| matches!(psi.bioseq_letters, Some(BioseqLetters::LowerCasePssm(_))));
+        if args.phi.is_some() || lower_case_pssm {
             return WrittenFinds::Refused;
         }
         match args.app {
@@ -3425,8 +3429,9 @@ enum ShownLetters<'a> {
     /// `database::ListedSubjects::read_titles` writes the letters of its records.
     Stored(&'a [u8]),
     /// The letters of a PSSM query's Bioseq where they are not its record's
-    /// (`PsiSearch::bioseq_letters`: iupacaa letters with one in lower case), which the reports
-    /// show and compare as they are (`report::row_letters::QueryCase::Bioseq`).
+    /// (`PsiSearch::bioseq_letters`: iupacaa letters with one in lower case, or deltablast's
+    /// `-query_loc` record), which the reports show and compare as they are
+    /// (`report::row_letters::QueryCase::Bioseq`).
     Bioseq(&'a [u8]),
 }
 

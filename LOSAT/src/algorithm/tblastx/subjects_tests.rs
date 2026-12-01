@@ -222,8 +222,9 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
     for name in &names {
         let path = tests.join(name);
         let db = SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
-        let copy =
+        let (copy, faults) =
             crate::algorithm::common::database::read_nucleotide_stores(&db, "TBLASTX").unwrap();
+        assert!(faults.is_empty(), "{name}");
         ambiguous += copy
             .iter()
             .filter(|store| !store.ambiguity_runs().is_empty())

@@ -26,7 +26,7 @@ Families (key: what is counted):
   not UTF-8 in several tools). A site is a method call `.display()` or `.to_string_lossy()` with
   no arguments; key: the method. Debug lines are not sites: a site inside a block whose
   controlling `if`, `else if`, `while` or match guard names `verbose` or `debug` (a word or a
-  `_`-separated part of a name, any case, not negated by a `!` right before its path) or
+  `_`-separated part of a name, any case, not negated by a `!` or `!(` right before its path) or
   `xdiag::`, and a site inside a call, macro call, tuple or array, up to the enclosing block, that
   has a string literal starting `LOSAT_` as an argument
   (`eprintln!("LOSAT_X_DPCAPTURE: {}", p.display())`), and a site anywhere inside the arguments of
@@ -59,7 +59,7 @@ Families (key: what is counted):
   `.waitForTimeout(`, spaces and line breaks allowed around the dot; no owner), `settle-helper` (a
   function named `settle`, `settled`, `until` or `waitFor` + an upper-case letter: `function name`,
   `async function name`, or `const`/`let`/`var name =` an `async` or `function` expression or an
-  arrow function; a value of another kind is not one). Owners of `settle-helper`:
+  arrow function, also a generic one `<T,>(..) =>`; a value of another kind is not one). Owners of `settle-helper`:
   `web/app/tests/e2e/support/search.ts` (`settled`, for the end-to-end tests) and
   `web/app/tests/unit/support/wait.ts` (`settle` and `until`, for the unit tests).
 
@@ -75,7 +75,8 @@ template literals (not their `${...}` parts) and regular expression literals are
 masker here; a `/` starts a regular expression after an operator, an opening bracket, `}`, `,`,
 `;` or a keyword such as `return`, and divides anywhere else.
 
-Known limits: the matching is textual, so a name the code builds (in a macro), a `use` inside one
+Known limits: the matching is textual, a `settle-helper` that is an object property
+(`settle: async () => {}`) or a class method (`async until() {}`) is not counted, so a name the code builds (in a macro), a `use` inside one
 item (read as the whole file's), `use std::io::ErrorKind::BrokenPipe;` then a bare `BrokenPipe`, or
 another type's `File::create` can be missed or counted. `.display()` and `.to_string_lossy()` are
 counted on any type, LOSAT's own included. A file brought in by `include!` is read as the file it
@@ -523,6 +524,7 @@ def ncbi_env_sites(source: Text) -> Iterator[tuple[int, str]]:
 
 OS_TEXT_RE = re.compile(r"\.\s*(display|to_string_lossy)\s*\(\s*\)")
 DEBUG_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?:verbose|debug)(?![A-Za-z0-9])", re.I)
+NEGATED_PAREN_RE = re.compile(r"!\s*\(\s*$")
 NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*\))?\s*\.\s*)*$")
 XDIAG_RE = re.compile(r"\bxdiag\s*::")
 CONTROL_RE = re.compile(r"\b(?:if|while)\b")
@@ -547,7 +549,7 @@ def control_condition(source: Text, block: int) -> str | None:
                 break
             i = opener - 1
             continue
-        if c in ";{}([":
+        if c in ";{}([,":
             break
         i -= 1
     head = masked[i + 1 : block]
@@ -566,7 +568,7 @@ def names_debug(condition: str) -> bool:
         name = m.start()
         while name > 0 and (condition[name - 1].isalnum() or condition[name - 1] == "_"):
             name -= 1
-        if not NEGATED_RE.search(condition, 0, name):
+        if not NEGATED_RE.search(condition, 0, name) and not NEGATED_PAREN_RE.search(condition, 0, name):
             return True
     return False
 
@@ -607,7 +609,7 @@ def os_text_sites(source: Text) -> Iterator[tuple[int, str]]:
             yield m.start(1), m.group(1)
 
 
-PRINT_RE = re.compile(r"print(?:ln)?\s*!")
+PRINT_RE = re.compile(r"print(?:ln)?\s*!(?!=)")
 FILE_CREATE_RE = re.compile(r"File\s*::\s*(?:create|create_new|options)\b|OpenOptions\s*::\s*new\b")
 FS_WRITE_RE = re.compile(r"fs\s*::\s*write\b")
 CLOSED_PIPE_RE = re.compile(r"ErrorKind\s*::\s*BrokenPipe\b|ends_like_sigpipe\b")
@@ -619,7 +621,7 @@ def direct_io_sites(source: Text) -> Iterator[tuple[int, str]]:
     masked = source.masked
     for m in PRINT_RE.finditer(masked):
         at = path_start(masked, m.start())
-        if at is not None:
+        if at is not None and masked[at - 1 : at] != ".":
             yield at, "stdout"
     for m in FILE_CREATE_RE.finditer(masked):
         if name_starts(masked, m.start()) and not source.in_use(m.start()):
@@ -649,7 +651,7 @@ HELPER_NAME = r"(settle|settled|until|waitFor[A-Z][A-Za-z0-9_$]*)"
 HELPER_FUNCTION_RE = re.compile(rf"function\s*\*?\s*{HELPER_NAME}(?![\w$])")
 HELPER_BINDING_RE = re.compile(
     rf"(?:const|let|var)\s+{HELPER_NAME}\s*(?::[^;]*?)?=(?![=>])\s*"
-    r"(async\b|function\b|\(|[A-Za-z_$][\w$]*\s*=>)"
+    r"(async\b|function\b|(?:<[^>()]*>\s*)?\(|[A-Za-z_$][\w$]*\s*=>)"
 )
 ARROW_AFTER_RE = re.compile(r"\s*(?::[^;{=]*)?=>")
 
@@ -664,8 +666,8 @@ def web_wait_sites(source: Text) -> Iterator[tuple[int, str]]:
     for m in HELPER_BINDING_RE.finditer(masked):
         if not name_starts(masked, m.start()):
             continue
-        if m.group(2) == "(":  # an arrow function, not a value in brackets
-            close = source.pairs.get(m.start(2))
+        if m.group(2).endswith("("):  # an arrow function, not a value in brackets
+            close = source.pairs.get(m.end(2) - 1)
             if close is None or not ARROW_AFTER_RE.match(masked, close + 1):
                 continue
         yield m.start(1), "settle-helper"
@@ -1032,14 +1034,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     for key, found in counts.items():
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
-        instead = f"go through the owner ({family.owner_text}): {family.advice}"
+        instead = (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
+                   else f"no owner: {family.advice}")
         if found.n > row.count:
             why = (f"a new site (above the row): {instead}; or, under policy reasons, raise the "
                    f"row in {name} and name the pull request in column case (with the NCBI "
                    "reference, or why the site cannot go through the owner)")
         elif found.n > row.frozen and listed.policies[key[0]] == "shrink-only":
-            why = (f"above the frozen {row.frozen}, and {key[0]} is shrink-only (since v0.2.0's "
-                   f"cut C5, 2026-12-04 18:00 JST): {instead}")
+            why = (f"above the frozen {row.frozen}, and {key[0]} is shrink-only "
+                   f"(this family's counts may only fall): {instead}")
         elif found.n > row.frozen and not row.case:
             why = (f"above the frozen {row.frozen} with an empty case: name the pull request in "
                    f"column case of the row in {name} (with the NCBI reference, or why the site "

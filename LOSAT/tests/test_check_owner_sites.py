@@ -229,6 +229,22 @@ class OsText(Sites):
             "}\n",
             {}, "os-text")
 
+    def test_guarded_arm_does_not_hide_next_arm(self) -> None:
+        self.code(
+            "fn f(p: &Path) { match e {\n"
+            "    E::Io(e) if verbose => eprintln!(\"{e:?}\"),\n"
+            "    E::Path(p) => { eprintln!(\"cannot open {}\", p.display()); }\n"
+            "} }\n",
+            {"display": 1}, "os-text")
+
+    def test_negated_paren_is_not_debug(self) -> None:
+        self.code(
+            "fn f(p: &Path) {\n"
+            "    if !(verbose) { eprintln!(\"{}\", p.display()); }\n"
+            "    if ! ( debug ) { eprintln!(\"{}\", p.display()); }\n"
+            "}\n",
+            {"display": 2}, "os-text")
+
     def test_tagged_debug_macros(self) -> None:
         self.code(
             "fn f(p: &Path) {\n"
@@ -286,6 +302,14 @@ class DirectIo(Sites):
             "    std::io::stderr();\n    io::stderr().lock();\n"
             "}\n",
             {"stdout": 8, "stderr": 2}, "direct-io")
+
+    def test_print_field_is_not_stdout(self) -> None:
+        self.code(
+            "fn f(o: O, print: u8) {\n"
+            "    if o.print != 0 {}\n    if print != 0 {}\n    if self.print!=0 {}\n"
+            "    println!(\"a\");\n"
+            "}\n",
+            {"stdout": 1}, "direct-io")
 
     def test_not_stdout(self) -> None:
         self.code(
@@ -376,8 +400,9 @@ class WebWait(Sites):
             "const waitForIdle = (x: number): Promise<void> => x;\n"
             "let settle = function () {};\n"
             "var until = c => c;\n"
-            "export async function waitForReady(page: Page) {}\n",
-            {"settle-helper": 7})
+            "export async function waitForReady(page: Page) {}\n"
+            "const until = <T,>(c: () => T) => c();\n",
+            {"settle-helper": 8})
 
     def test_not_settle_helpers(self) -> None:
         self.web(

@@ -827,11 +827,11 @@ pub(super) fn write_xml(
 /// What the XML2 and JSON documents of blastp's, psiblast's and rpsblast's run need beyond outfmt
 /// 5's (`blast_xml2::Xml2Run`): the search's target (a `database`, else the `-subject` records
 /// `subject_records`, or the count of the set whose subjects deltablast's round 1 reports in calls
-/// of their own, `ResolvedBlastpArgs::whole_subject_set`), the gap costs of a gapped search, `cbs` when the composition-based
-/// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
-/// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped its queries
-/// (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm` or
-/// `-in_msa`; `last_of_batch`: the call's query is its batch's last).
+/// of their own, `ResolvedBlastpArgs::whole_subject_set`), the gap costs of a gapped search, `cbs`
+/// when the composition-based statistics are on (blastxml2_format.cpp:531-546), psiblast's
+/// iterative search (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's
+/// formatter dropped its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's
+/// query of `-in_pssm` or `-in_msa`; `last_of_batch`: the call's query is its batch's last).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,

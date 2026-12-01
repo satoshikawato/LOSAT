@@ -2147,11 +2147,11 @@ fn a_null_part_keeps_the_seq_id_before_it() {
     };
     let mut index = TseFeatureIndex::default();
     let a = loc_of(
-        r#"int { from 1, to 3, strand plus, id local str "A" }"#,
+        r#"Seq-loc ::= int { from 1, to 3, strand plus, id local str "A" }"#,
         &mut index.interner,
     );
     let b = loc_of(
-        r#"int { from 1, to 3, strand plus, id local str "B" }"#,
+        r#"Seq-loc ::= int { from 1, to 3, strand plus, id local str "B" }"#,
         &mut index.interner,
     );
     let (Some(ra), Some(rb)) = (a.pieces[0].id, b.pieces[0].id) else {

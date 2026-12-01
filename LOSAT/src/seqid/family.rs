@@ -206,6 +206,9 @@ pub(crate) struct FamilyState {
     record: FamilyRun,
     /// Whether a batch was filled: the next one begins after its scope's reset.
     begun: bool,
+    /// Whether the next call continues the scope of the last, whose reset the run makes itself
+    /// ([`FamilyState::continue_scope`], [`FamilyState::reset_scope`]: psiblast's rounds).
+    continues: bool,
 }
 
 impl FamilyState {
@@ -233,6 +236,7 @@ impl FamilyState {
         let mut plan = FamilyPlan::default();
         for (at, batch) in batches.iter().enumerate() {
             let first_batch = !self.begun;
+            let continues = std::mem::take(&mut self.continues);
             self.begun = true;
             let mut met = Kinds::default();
             for ids in batch.queries.clone().filter_map(query_ids) {
@@ -257,7 +261,7 @@ impl FamilyState {
                     }
                 }
                 Some(_) => {}
-                None if !first_batch => self.record.keep(|ids| held(at, ids)),
+                None if !first_batch && !continues => self.record.keep(|ids| held(at, ids)),
                 None => {}
             }
             for ids in batch.queries.clone().filter_map(query_ids) {
@@ -315,6 +319,22 @@ impl FamilyState {
             .iter()
             .any(|(_, run)| run.is_some())
             .then_some(plan)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-264
+    /// The next call's batch continues the scope of the last call's (a psiblast round of a query
+    /// after its first, or a query's first round after [`FamilyState::reset_scope`]): no reset of
+    /// the record before it.
+    pub(crate) fn continue_scope(&mut self) {
+        self.continues = true;
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+    /// The reset of the scope after a query's rounds (each round a call of its own): the record
+    /// keeps the families of which the loader's `m_Ids` holds a handle (`held`, asked now, after
+    /// the rounds' loads and before the next query's).
+    pub(crate) fn reset_scope(&mut self, held: impl FnMut(&[ParsedSeqId]) -> bool) {
+        self.record.keep(held);
     }
 
     /// [`FamilyState::plan`] of a call of a `-subject` run: the subject Bioseqs `records` (file

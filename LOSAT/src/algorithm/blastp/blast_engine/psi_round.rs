@@ -576,8 +576,9 @@ fn round_io(
 /// (`BlastpReports`): the reader's messages before its report (`reader_warnings`), the result sets
 /// formatted before it (`calls`, NCBI's `m_QueriesFormatted`: BLAST XML numbers each round's
 /// `Iteration` after them and writes its header with the first), whether its outfmt 0 report starts
-/// with the prolog (`prolog`), its round (`io`), and the query records in NCBI's scope for the
-/// batch (`scope_records`).
+/// with the prolog (`prolog`), its round (`io`), the query records in NCBI's scope for the
+/// batch (`scope_records`), and the run's record of the GenBank, EMBL and DDBJ families that its
+/// rounds fill (`family`, item 6g; `None`: the call's own).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -588,6 +589,7 @@ fn round_reports<'r>(
     query: usize,
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
+    family: Option<&'r std::sync::Mutex<crate::seqid::family::FamilyState>>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -598,6 +600,7 @@ fn round_reports<'r>(
         x_xml2_carry: None,
         last_call: false,
         psi_round: Some(io),
+        family,
         stopped_pssms: None,
         query_scopes: batches
             .query_scopes
@@ -1010,6 +1013,7 @@ impl DomainCall<'_> {
             x_xml2_carry: None,
             last_call: false,
             psi_round: None,
+            family: None,
             stopped_pssms: None,
             query_scopes: batches
                 .query_scopes
@@ -1253,6 +1257,7 @@ fn search_delta_batch(
                     query,
                     searched_queries,
                     scope_records,
+                    None,
                 ),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
@@ -1384,6 +1389,7 @@ fn search_delta_batch(
                     call.query,
                     searched_queries,
                     scope_records,
+                    None,
                 ),
             );
             match done {
@@ -1505,6 +1511,7 @@ fn search_delta_batch(
                 call.query,
                 searched_queries,
                 scope_records,
+                None,
             ),
         );
         if let Err(error) = reported {
@@ -1596,6 +1603,10 @@ fn run_queries(
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
     // The rounds formatted so far (`m_QueriesFormatted`: each round's `PrintOneResultSet`).
     let mut calls = 0usize;
+    // The run's record of the GenBank, EMBL and DDBJ families that the rounds' tabular rows read
+    // (`seqid::family`, item 6g): the rounds of a query share its batch's scope, which the run
+    // resets after them.
+    let family = std::sync::Mutex::new(crate::seqid::family::FamilyState::default());
     for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
@@ -1861,6 +1872,7 @@ fn run_queries(
                                     query,
                                     searched_queries,
                                     scope_records,
+                                    Some(&family),
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );
@@ -2002,6 +2014,12 @@ fn run_queries(
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
         if let Some(database) = subject_source.database() {
+            // What the loader's `m_Ids` holds after the batch's rounds (item 6g).
+            let held = database.loads_after(std::iter::empty());
+            family
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset_scope(|ids| held.holds_any(ids));
             database.reset_scope();
         }
     }

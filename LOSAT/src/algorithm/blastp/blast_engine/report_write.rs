@@ -150,8 +150,11 @@ pub(super) struct ReportView<'a> {
 /// hits and whether its prefetch runs (`format`, `seq_aligns` of a batch, as the prefetch counts
 /// them; [`crate::algorithm::common::database::prefetch_off`]), what the loader's `m_Ids` holds
 /// after the batches before from the run's record (`BlastpDatabase::loads_after`); under
-/// `-subject` the subject records. `None` where no id prints another type than its own.
+/// `-subject` the subject records. `state`: the call's own record, or psiblast's record of the
+/// run, whose rounds are calls of their own (`BlastpReports::family`). `None` where no id prints
+/// another type than its own.
 pub(super) fn family_plan(
+    state: &mut crate::seqid::family::FamilyState,
     query_records: &[FastaRecord],
     batches: &[Range<usize>],
     hit_lists: &[Option<BlastpHitList>],
@@ -164,7 +167,6 @@ pub(super) fn family_plan(
         &dyn Fn(Range<usize>) -> usize,
     ),
 ) -> Option<crate::seqid::family::FamilyPlan> {
-    let mut state = crate::seqid::family::FamilyState::default();
     let query_ids = |q_idx: usize| {
         query_records
             .get(q_idx)

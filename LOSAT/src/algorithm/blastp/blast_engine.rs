@@ -6947,6 +6947,7 @@ fn search(
             x_xml2_carry: None,
             last_call: true,
             psi_round: None,
+            family: None,
             stopped_pssms: Some(&stopped),
             query_scopes: batches
                 .query_scopes
@@ -7366,6 +7367,7 @@ fn search(
                                     .then_some(&x_xml2_carry),
                                 last_call: index + 1 == blocks.len(),
                                 psi_round: None,
+                                family: None,
                                 stopped_pssms: None,
                                 query_scopes: batches
                                     .query_scopes
@@ -9230,6 +9232,7 @@ fn reports_then_batch_error(
         // call (`BlastpXml::stops`: an XML2 or JSON report that NCBI holds back is not written).
         last_call: true,
         psi_round: None,
+        family: None,
         // BLASTP and psiblast's PHI-BLAST round (no PSSM): no psiblast PSSM stops here.
         stopped_pssms: None,
         query_scopes: reports.query_scopes,
@@ -9318,6 +9321,10 @@ struct BlastpReports<'a> {
     /// psiblast's round of a FASTA query (`psi_round`): the round's number and previous
     /// inclusion set for its reports, and where its outcome goes; `None` outside the rounds.
     psi_round: Option<&'a crate::algorithm::psiblast::rounds::PsiRoundIo>,
+    /// psiblast's record of the GenBank, EMBL and DDBJ families of the run (`seqid::family`, item
+    /// 6g), which its rounds, each a call of its own, fill and read; `None` elsewhere: the call's
+    /// own record (a call writes every batch of its run).
+    family: Option<&'a std::sync::Mutex<crate::seqid::family::FamilyState>>,
     /// The PSSM files and read messages of the queries up to a psiblast PSSM's stop
     /// (`psiblast::pssm::PssmStop`), for the search again of those queries (`search`): the call
     /// takes them for its own (`psiblast_pssms` makes none), so the PSSMs' reads look their taxids
@@ -9372,6 +9379,7 @@ impl<'a> BlastpReports<'a> {
             x_xml2_carry: None,
             last_call: false,
             psi_round: None,
+            family: None,
             stopped_pssms: None,
             query_scopes: None,
             all_searched_queries: None,
@@ -12246,7 +12254,21 @@ fn report_call(
                     None => blastp_seq_aligns(&hit_lists[span], gapped),
                 }
             };
+            // psiblast's record of the run (its rounds and queries are calls of their own; the run
+            // resets it after each query's rounds, `FamilyState::reset_scope`), else the call's.
+            let mut run_state = reports
+                .family
+                .map(|state| state.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            let mut call_state = crate::seqid::family::FamilyState::default();
+            let state = match run_state.as_deref_mut() {
+                Some(state) => {
+                    state.continue_scope();
+                    state
+                }
+                None => &mut call_state,
+            };
             report_write::family_plan(
+                state,
                 query_records,
                 &batch_spans(),
                 &hit_lists,

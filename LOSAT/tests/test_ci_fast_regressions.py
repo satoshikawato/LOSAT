@@ -844,6 +844,42 @@ class ThreadFreezeRuleTests(unittest.TestCase):
                 self.freeze(threads, only)
         self.assertEqual(self.n4(), kept)
 
+    @staticmethod
+    def exception(prefix: str) -> str:
+        return f'NCBI C++ Exception:\n    T0 "{prefix}src/corelib/ncbistr.cpp", line 870: Error: x\n'
+
+    def test_a_bioconda_build_path_is_written_as_the_release_tree(self):
+        # ws's NCBI is Bioconda's build, whose exception lines name /opt/conda/conda-bld/blast_<n>/work/c++/: the
+        # N-thread run equals the 1-thread freeze after `release_tree`, so no n4 file is written; a real difference
+        # is written with the release-tree prefix; a plain freeze writes the release-tree bytes too.
+        conda = "/opt/conda/conda-bld/blast_1751374548123/work/c++/"
+        release = db_fixtures.RELEASE_TREE.decode()
+        row = self.row()
+        self.spec({1: {"out": "one\n", "err": self.exception(release), "rc": 1},
+                   4: {"out": "one\n", "err": self.exception(conda), "rc": 1}})
+        self.assertIn("\trc=1\t", self.freeze())
+        self.assertEqual((self.frozen / "db.ps.n.err").read_text(), self.exception(release))
+        self.assertIn("db.ps.n\tn4 = 1-thread freeze", self.freeze(4))
+        self.assertEqual(self.n4(), {})
+        self.spec({1: {"out": "one\n", "err": self.exception(release), "rc": 1},
+                   4: {"out": "four\n", "err": self.exception(conda), "rc": 1}})
+        self.freeze(4)
+        self.assertEqual(self.n4(), {"db.ps.n.out": b"four\n", "db.ps.n.err": self.exception(release).encode(),
+                                     "db.ps.n.rc": b"1\n"})
+        self.spec({1: {"out": "one\n", "err": self.exception(conda), "rc": 1}})
+        self.freeze()
+        self.assertEqual((self.frozen / "db.ps.n.err").read_text(), self.exception(release))
+        self.assertEqual(row["stderr_sha256"], db_fixtures.sha256(self.exception(release).encode()))
+
+    def test_release_tree_changes_only_the_bioconda_prefix_before_src(self):
+        for text in (b"", b"plain\n", db_fixtures.RELEASE_TREE + b"src/a.cpp",
+                     b"/opt/conda/conda-bld/blast_x/work/c++/src/a.cpp", b"/opt/conda/conda-bld/blast_1/work/c++/other/a.cpp",
+                     b"/opt/conda/conda-bld/blast_1/work/c++/"):
+            with self.subTest(text=text):
+                self.assertEqual(db_fixtures.release_tree(text), text)
+        self.assertEqual(db_fixtures.release_tree(b'T0 "/opt/conda/conda-bld/blast_7/work/c++/src/a.cpp", T0 "/opt/conda/conda-bld/blast_8/work/c++/src/b.cpp"'),
+                         b'T0 "' + db_fixtures.RELEASE_TREE + b'src/a.cpp", T0 "' + db_fixtures.RELEASE_TREE + b'src/b.cpp"')
+
     def test_a_run_ended_by_a_signal_stops_the_freeze(self):
         self.row()
         self.spec({1: self.ONE, 4: {"out": "part", "signal": 15}})

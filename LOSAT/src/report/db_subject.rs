@@ -2252,13 +2252,22 @@ pub struct WalkOrder<'w> {
 }
 
 impl WalkOrder<'_> {
-    /// The sequence that the walk's loads of the query batch `batch` registered `handle` with
-    /// last, where the walk knows it surely; `None` where the walk is of another batch or no load
-    /// of this one used the handle.
+    /// The sequence that `m_Ids` gives for `handle` at the next batch's lookup after the walk's
+    /// loads of the query batch `batch` registered it: the walk's registrant where the walk
+    /// knows it surely and surely still holds the handle among its 1,000 most recently used
+    /// ([`LoaderIds::held`]; line DBID hr3c, finding A); `None` where the walk is of another
+    /// batch, or no load of this one used the handle (the note says the batch's loads did: the
+    /// walk and the note do not agree, and LOSAT does not know which sequence NCBI's loads
+    /// registered last; line DBID ord-hold).
     fn last(&self, batch: usize, handle: HandleKey) -> Option<DbSequence> {
         let entry = self.ids.entries.get(&handle)?;
-        (self.batch == Some(batch) && entry.registrant.sure && entry.lo > self.start)
-            .then_some(entry.registrant.sequence)
+        if self.batch != Some(batch) || entry.lo <= self.start {
+            return None;
+        }
+        match self.ids.held(handle) {
+            Held::Present(registrant) if registrant.sure => Some(registrant.sequence),
+            _ => None,
+        }
     }
 
     /// The sequence whose Bioseq the walk's load by `handle` gave in the query batch `batch`,

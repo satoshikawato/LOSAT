@@ -3754,3 +3754,75 @@ fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
     assert_eq!(hsps[1].identity, 100.0);
     assert_eq!(engine_counts.num_ident((0, 0, 1), 5), 0);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+// The holders' recount (`report_prep::HeldLetters::recounted`, line DBID hr-2) gets the HSPs in
+// the records' coordinates (`shift_hsp_to_records`) and the queries' searched letters (a
+// `-query_loc` interval, here 4-12 of a record of 12): it reads them back by the start of the
+// query's interval, as the rows do (line RG item XT-qlocrc, 2026-11-30: from the record's start
+// it read past the interval's letters, row db.hr2.bp.aHg.ql2.6). The HSP starts inside the
+// interval (record letter 5 = its second letter), so one letter off either way gives other counts.
+#[test]
+fn the_holders_recount_reads_the_query_letters_of_its_interval() {
+    use crate::blastinput::seq_range::{Placements, RecordPlacement};
+    let hsp = BlastpHsp::from_hit(Hit {
+        identity: 40.0,
+        length: 5,
+        mismatch: 3,
+        gapopen: 0,
+        q_start: 5,
+        q_end: 9,
+        s_start: 1,
+        s_end: 5,
+        e_value: 0.0,
+        bit_score: 0.0,
+        num_ident: 2,
+        query_frame: 0,
+        query_length: 12,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 30,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(vec![GapEditOp::Sub(5)]),
+        num_positives: 2,
+    });
+    let queries = vec![FastaRecord::new("q".to_string(), b"", b"MKVLAWWWW")];
+    let subjects = vec![FastaRecord::new("s".to_string(), b"", b"MKVLW")];
+    let held = report_prep::HeldLetters::of_holders(vec![(0, encode_protein_sequence(b"KVLAW"))]);
+    let query_offsets = Placements(vec![RecordPlacement {
+        offset: 3,
+        length: 12,
+    }]);
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![hsp],
+        best_evalue: 0.0,
+    });
+    let mut hit_lists = vec![Some(hit_list)];
+    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    recount_shown_identities::<false>(
+        &mut hit_lists,
+        ShownQueries {
+            records: &queries,
+            bioseq: None,
+            phi_shown: &[],
+        },
+        ShownSubjects::Records(&subjects),
+        ScoringMatrix::Blosum62,
+        (false, Some((&held, &query_offsets))),
+        &mut engine_counts,
+    );
+    let hsp = &hit_lists[0].as_ref().unwrap().hsplist_array[0].hsps[0];
+    assert_eq!(
+        (hsp.num_ident, hsp.num_positives, hsp.mismatch, hsp.identity),
+        (5, 5, 0, 100.0)
+    );
+    // The Seq-align keeps the search's counts.
+    assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+}

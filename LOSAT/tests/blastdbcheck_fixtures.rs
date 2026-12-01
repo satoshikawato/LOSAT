@@ -4108,3 +4108,80 @@ fn nonasc_alias_range_past_end_exception_parity() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:804-838
+/// RG-D2 item 6 (`pf_<shape>/`, rows `pf_rows.tsv`): nucleotide databases whose one sequence has
+/// its ambiguity runs stored with decreasing offsets (`swap.nsq`: makeblastdb's runs reversed).
+/// NCBI rebuilds each slice of its partial fetch after the preliminary stage, and each slice of
+/// 65,536 bases of its data loader, as its own region, so a slice can leave out a run that the
+/// whole sequence's rebuild writes there: blastn, tblastn and tblastx search, trace back and
+/// report those letters. LOSAT is byte-identical to NCBI's frozen results
+/// (`pf_<row>.{out,err,rc}`; NCBI's two runs of each were equal when frozen on 2026-11-30). A row
+/// at more threads than the host's CPUs is skipped (`usable_cpus`).
+///
+/// Rows `pf_q3_*` (`pf_q3_<shape>/`, databases `dmK`): the header of the first sequence's ambiguity
+/// data counts more runs than it stores. NCBI's rebuild of a region stops at the first stored run
+/// that starts at or past the region's end, so a region that ends at or before the last stored
+/// run's offset reads only stored runs: blastn on a sequence of 70,000 bases (`-outfmt` 0, 6, 8
+/// and 11), blastn on one of 8,000 bases with `-outfmt` 8 or 11 (no prefetch), and tblastn
+/// (`-comp_based_stats 2`) in the same shapes. LOSAT prints NCBI's results there and keeps its
+/// refusal where NCBI reads past the stored runs (NCBI's three runs of each row were equal).
+///
+/// Rows `pf_r15_*` to `pf_r18_*` and `pf_r22_*` (rounds 15-18 and 22 of the same item): tblastn
+/// report identities, `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm`,
+/// holders (duplicate Seq-ids) and alignments on the minus strand on the databases above, each
+/// frozen from NCBI's two equal runs. A row
+/// whose label has `_refuse_` has no NCBI results: NCBI reads past its ambiguity data there, or
+/// LOSAT refuses the holder's record as for an undamaged database, and the test asks only that
+/// LOSAT refuses with the text of `<label>.refusal`.
+#[test]
+fn descending_ambiguity_runs_parity() {
+    let base = fixtures().join("nonasc_xprog");
+    let root = scratch("pf-descend");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let table = fs::read_to_string(base.join("pf_rows.tsv")).unwrap();
+    let cpus = usable_cpus();
+    let mut threads = Vec::new();
+    let mut ran = 0;
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [label, directory, count, program, args @ ..] = fields.as_slice() else {
+            panic!("pf_rows.tsv: {line}");
+        };
+        let count: i64 = count.parse().unwrap();
+        threads.push(count);
+        // A `_refuse_` row has no NCBI results: NCBI reads past its data there (and so does
+        // nothing LOSAT could copy), or LOSAT refuses the holder's record as for an undamaged
+        // database; LOSAT refuses with the text of `<label>.refusal`.
+        let refusal = label.contains("_refuse_");
+        let ncbi = (!refusal).then(|| frozen_tail_row(label));
+        if count > cpus {
+            continue;
+        }
+        let run = root.join(directory);
+        if !run.exists() {
+            copy_tree(&base.join(directory), &run);
+        }
+        let got = run_losat_sub(&root, &run, program, args);
+        if let Some(ncbi) = &ncbi {
+            assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        } else {
+            let text_of_refusal =
+                fs::read_to_string(base.join(format!("{label}.refusal"))).unwrap();
+            assert_tail_refusal(label, &got);
+            assert!(
+                text(&got.1).contains(text_of_refusal.trim_end()),
+                "{label}: expected the refusal {text_of_refusal:?}, got stderr={:?}",
+                text(&got.1)
+            );
+        }
+        ran += 1;
+    }
+    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
+    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
+    let _ = fs::remove_dir_all(&root);
+}

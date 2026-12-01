@@ -22,21 +22,19 @@
 
 use std::collections::HashMap;
 
-use std::sync::Arc;
-
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
+use super::seqalign::SeqalignSubjects;
 use crate::algorithm::tblastx::report::DisplayCode;
-use crate::report::db_subject::ParsedSubject;
 use crate::report::query_anchored::{database_label, seq_id_label, Mask, ReportSequences};
 
 /// What the sections of a BLASTX report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
     pub(super) queries: &'a [FastaRecord],
     pub(super) subjects: &'a [FastaRecord],
-    /// A database's reported sequences by rank: their parsed Seq-ids and OIDs (`None` for
-    /// `-subject` records).
-    pub(super) database: Option<(&'a [Option<Arc<ParsedSubject>>], &'a [crate::seqdb::Oid])>,
+    /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
+    /// records, or a database's reported sequences by rank (their parsed Seq-ids and OIDs).
+    pub(super) names: SeqalignSubjects<'a>,
     pub(super) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
     pub(super) query_masks: Vec<Vec<Mask>>,
@@ -108,17 +106,25 @@ impl ReportSequences for AnchoredSequences<'_> {
     }
 
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
-        match self.database {
-            Some((parsed, oids)) => database_label(
-                parsed.get(s_idx as usize).and_then(Option::as_deref),
+        match self.names {
+            SeqalignSubjects::Database { oids, .. } => database_label(
+                self.names.parsed_subject(s_idx as usize),
                 oids[s_idx as usize],
                 out,
             ),
-            None => {
+            SeqalignSubjects::Records => {
                 let subject = &self.subjects[s_idx as usize];
                 seq_id_label(subject.believed(), subject.seq_id(), self.show_gis, out);
             }
         }
+    }
+
+    fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+        self.queries[q_idx].seq_id()
+    }
+
+    fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+        self.names.seq_id(s_idx as usize, self.subjects)
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {

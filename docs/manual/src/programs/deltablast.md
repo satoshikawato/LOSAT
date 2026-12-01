@@ -93,6 +93,7 @@ Also refused:
 - With `-use_sw_tback`, a query and subject whose Smith-Waterman alignment NCBI BLAST+ never finishes, and a query or round on which it crashes, one whose last alignment fails after the query has kept one. The results of the query batches and rounds before are written. See [Rare and pathological inputs](../refusals-edge-cases.md#deltablast).
 - A domain database of several volumes.
 - Some runs of several queries, where NCBI crashes.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.
 

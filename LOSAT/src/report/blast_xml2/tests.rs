@@ -139,11 +139,11 @@ fn run<'a>(matrix: Option<&'a FormattingMatrix>, db_name: &'static str) -> XmlRu
         gap_extend: 1,
         reward_penalty: None,
         filter: b"F",
+        pattern: None,
         db_num: 4,
         db_len: 5000,
         db_len_overflow: false,
         positives: matrix,
-        mask_char: b'X',
     }
 }
 
@@ -692,6 +692,7 @@ fn one_hsp_named(
                         ops: None,
                         query_first: 2,
                         query_step: 1,
+                        blastn: false,
                         alignment_identities: 0,
                     })
                 },
@@ -851,6 +852,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
                         ops: None,
                         query_first: 2,
                         query_step: 1,
+                        blastn: true,
                         alignment_identities: 0,
                     })
                 },
@@ -1384,6 +1386,7 @@ fn many_hits_16(
                             ops: None,
                             query_first: 2,
                             query_step: 1,
+                            blastn: false,
                             alignment_identities: 0,
                         })
                     },

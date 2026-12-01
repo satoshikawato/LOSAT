@@ -3476,6 +3476,29 @@ pub fn writing_cerr() -> bool {
     WRITING_CERR.with(std::cell::Cell::get)
 }
 
+/// No NCBI counterpart: the one writer of a text that NCBI inserts into `cerr` itself (the lines
+/// of an alias file's id list, `SeqDb::take_cerr`, also BLAST XML's per-query lines,
+/// `blast_xml::XmlRun::db_lines`) to a run's diagnostics stream `stream`
+/// (`archive::RunDiagnostics::cerr`, a document's `cerr` posts in `query_warnings::HitPosts`): on
+/// the terminal where the process's standard error is the file of `-logfile` (`terminal_cerr`),
+/// else `write` of it marked as a `cerr` text (`write_as_cerr`), after `stream` is flushed, so that
+/// the stream's own pending posts (`api::local_blast::PostsFirst`) keep their target (review
+/// R-O4-1f H2 and L1 of line RG-F3, item O-4).
+pub fn write_cerr_text<W: Write + ?Sized>(
+    stream: &mut W,
+    text: &[u8],
+    write: impl FnOnce(&mut W, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    if let Some(written) = terminal_cerr(text) {
+        return written;
+    }
+    stream.flush()?;
+    write_as_cerr(|| write(stream, text))
+}
+
 /// The command line's standard error (`cerr_post`), tied to the report's standard output
 /// (`tie_standard_output`): what standard output writes before a text is written before it where
 /// the text is made. A whole message is written with one `write_all` of the stream, which

@@ -1,0 +1,193 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s.fna
+           1 sequences; 70,000 total letters
+
+
+
+Query= qp
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 probe                                                              99.4    1e-29
+
+
+>s1 probe
+Length=70000
+
+ Score = 99.4 bits (246),  Expect = 1e-29
+ Identities = 39/40 (98%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  1     MKWLYHFCEDQNRPGIWTSVAKLMYHWFCEDLQNRPKWHY  40
+             MKWLYHFCEDQNRPGIWTSVAK+MYHWFCEDLQNRPKWHY
+Sbjct  935   MKWLYHFCEDQNRPGIWTSVAKVMYHWFCEDLQNRPKWHY  1054
+
+
+ Score = 20.0 bits (40),  Expect = 0.18
+ Identities = 6/10 (60%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -3
+
+Query  29     CEDLQNRPKW  38
+              C D  NRP W
+Sbjct  57971  CSDHSNRPAW  57942
+
+
+ Score = 18.9 bits (37),  Expect = 0.47
+ Identities = 5/7 (71%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = -3
+
+Query  12     NRPGIWT  18
+              +RPG+WT
+Sbjct  14822  SRPGLWT  14802
+
+
+ Score = 17.3 bits (33),  Expect = 1.7
+ Identities = 5/11 (45%), Positives = 8/11 (73%), Gaps = 0/11 (0%)
+ Frame = -2
+
+Query  3      WLYHFCEDQNR  13
+              WL H C+++ R
+Sbjct  53118  WLSHRCKERLR  53086
+
+
+ Score = 16.9 bits (32),  Expect = 2.4
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = -2
+
+Query  17     WTSVAKLMYH  26
+              W S+ + +YH
+Sbjct  28359  WVSLPRRLYH  28330
+
+
+ Score = 16.5 bits (31),  Expect = 3.4
+ Identities = 5/16 (31%), Positives = 7/16 (44%), Gaps = 0/16 (0%)
+ Frame = -3
+
+Query  8      CEDQNRPGIWTSVAKL  23
+              C D +    WT +  L
+Sbjct  57971  CSDHSNRPAWTCIGVL  57924
+
+
+ Score = 16.5 bits (31),  Expect = 3.4
+ Identities = 5/22 (23%), Positives = 9/22 (41%), Gaps = 0/22 (0%)
+ Frame = -2
+
+Query  8     CEDQNRPGIWTSVAKLMYHWFC  29
+             C   + P  W++  +     FC
+Sbjct  6837  CSADDIPSAWSNCIRCSAWGFC  6772
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 4/10 (40%), Positives = 7/10 (70%), Gaps = 0/10 (0%)
+ Frame = +1
+
+Query  20    VAKLMYHWFC  29
+             +  +MY +FC
+Sbjct  7810  LVNIMYKFFC  7839
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 3/12 (25%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = -1
+
+Query  16     IWTSVAKLMYHW  27
+              +WT++ +  + W
+Sbjct  42778  VWTTIDEPEHRW  42743
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 5/6 (83%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  32     LQNRPK  37
+              +QNRPK
+Sbjct  37161  MQNRPK  37178
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 6/9 (67%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = -3
+
+Query  18     TSVAKLMYH  26
+              TSV  L YH
+Sbjct  17903  TSVRSLRYH  17877
+
+
+ Score = 16.2 bits (30),  Expect = 4.7
+ Identities = 5/18 (28%), Positives = 9/18 (50%), Gaps = 0/18 (0%)
+ Frame = +3
+
+Query  22     KLMYHWFCEDLQNRPKWH  39
+              K +  ++C D  +   WH
+Sbjct  55293  KAVVVFYCTDGTDNMGWH  55346
+
+
+ Score = 15.8 bits (29),  Expect = 6.6
+ Identities = 4/12 (33%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = +1
+
+Query  27     WFCEDLQNRPKW  38
+              W C +   RP++
+Sbjct  26173  WPCHNF*TRPRY  26208
+
+
+ Score = 15.8 bits (29),  Expect = 6.6
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +2
+
+Query  28     FCEDLQ  33
+              FC DLQ
+Sbjct  41126  FCPDLQ  41143
+
+
+ Score = 15.4 bits (28),  Expect = 9.5
+ Identities = 5/10 (50%), Positives = 6/10 (60%), Gaps = 0/10 (0%)
+ Frame = -1
+
+Query  18     TSVAKLMYHW  27
+              TSV +   HW
+Sbjct  64153  TSVGQRSSHW  64124
+
+
+ Score = 15.4 bits (28),  Expect = 9.5
+ Identities = 5/23 (22%), Positives = 8/23 (35%), Gaps = 0/23 (0%)
+ Frame = +3
+
+Query  17     WTSVAKLMYHWFCEDLQNRPKWH  39
+              WT V      +   ++     WH
+Sbjct  56526  WTFVHVREQRFNINEIHRNQNWH  56594
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.141    0.580    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 582950
+
+
+  Database: s.fna
+    Posted date:  Nov 30, 2026  6:05 AM
+  Number of letters in database: 70,000
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -406,9 +406,10 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
   return found;
 }
 
-// The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `SELF`, `THREAD`,
-// `MAX_LINKS`, `WORKING_TREE`, `working_directory`, `in_working_tree`, `file_key`, `host_file_name`), for the names that
-// it opens as the run's standard output (`OutputName::Stdout`), for the run's files that an option names
+// The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,
+// `THREAD`, `INIT`, `MAX_LINKS`, `searchable`, `takes_any_length`, `procfs_folder_failure`, `folder_failure`,
+// `directory_at`, `WORKING_TREE`, `working_directory`, `in_working_tree`, `file_key`, `host_file_name`), for the names
+// that it opens as the run's standard output (`OutputName::Stdout`), for the run's files that an option names
 // (`runFileNamed`) and for the names that the engine gives them (`runFileName`).
 /**
  * The working directory's tree on LOSAT Web's Linux (`WORKING_TREE`): the run's working directory is a chain of these
@@ -420,8 +421,197 @@ const WORKING_TREE = '/\0';
 const PROC_SELF = '/proc/\0';
 /** LOSAT Web's thread in procfs (`/proc/thread-self`). */
 const PROC_THREAD = '/proc/\0/task/\0';
+/**
+ * Procfs's links to its own entries (the engine's `procfs_link`): the `l` rows of `LOSAT/src/report/procfs_fixed.txt`,
+ * which scripts/procfs_fixed_table.py makes from the measured kernels, each target read from the link's folder. This is
+ * a mirror of those rows; tests/unit/masking-tool.test.ts checks it against the file.
+ */
+export const PROCFS_LINKS: ReadonlyMap<string, string> = new Map([
+  ['/proc/mounts', '/proc/self/mounts'],
+  ['/proc/net', '/proc/self/net'],
+]);
+/** The entries of `rows`, words in pairs of a class and a path (`PROCFS_ENTRIES`). */
+function procfsRows(rows: string): ReadonlyMap<string, string> {
+  const words = rows.trim().split(/\s+/);
+  const entries = new Map<string, string>();
+  for (let at = 0; at + 1 < words.length; at += 2) entries.set(words[at + 1]!, words[at]!);
+  return entries;
+}
+/**
+ * The entries of procfs other than its plain files and links (the engine's `procfs_entry`), by the rows of
+ * `LOSAT/src/report/procfs_fixed.txt` (a process's entries below `[pid]`, a thread's below `[pid]/task/[tid]`, those of a
+ * process's network namespace below `net`) and their classes: `d` a directory, `m` a directory where another file
+ * system is mounted, `n` a link to a namespace, `w` a file that a user opens for writing, `o` one that the process's
+ * own user opens for writing. This is a mirror of those rows; tests/unit/masking-tool.test.ts checks it against the file.
+ */
+export const PROCFS_ENTRIES: ReadonlyMap<string, string> = procfsRows(
+  `d acpi d bus d bus/input d bus/pci d driver d fs d fs/ext4 d fs/jbd2 d fs/nfsd d irq d net d sys d sys/abi
+  d sys/debug d sys/dev d sys/dev/raid d sys/dev/scsi d sys/dev/tty d sys/fs m sys/fs/binfmt_misc d sys/fs/epoll
+  d sys/fs/fanotify d sys/fs/inotify d sys/fs/mqueue d sys/fs/quota d sys/kernel d sys/kernel/keys
+  w sys/kernel/ns_last_pid d sys/kernel/pty d sys/kernel/random d sys/kernel/seccomp d sys/kernel/usermodehelper
+  d sys/net d sys/net/core d sys/net/ipv4 d sys/net/ipv4/conf d sys/net/ipv4/conf/all d sys/net/ipv4/conf/default
+  d sys/net/ipv4/conf/lo d sys/net/ipv4/neigh d sys/net/ipv4/neigh/default d sys/net/ipv4/neigh/lo
+  d sys/net/ipv4/route d sys/net/ipv6 d sys/net/ipv6/conf d sys/net/ipv6/conf/all d sys/net/ipv6/conf/default
+  d sys/net/ipv6/conf/lo d sys/net/ipv6/icmp d sys/net/ipv6/neigh d sys/net/ipv6/neigh/default d sys/net/ipv6/neigh/lo
+  d sys/net/ipv6/route d sys/net/netfilter d sys/net/netfilter/nf_log d sys/net/unix d sys/user d sys/vm d sysvipc
+  d tty d tty/driver d tty/ldisc d net/dev_snmp6 d net/netfilter d net/stat d [pid] d [pid]/attr w [pid]/attr/current
+  w [pid]/attr/exec w [pid]/attr/fscreate w [pid]/attr/keycreate w [pid]/attr/sockcreate o [pid]/clear_refs
+  o [pid]/comm o [pid]/coredump_filter d [pid]/fd d [pid]/fdinfo o [pid]/gid_map o [pid]/loginuid d [pid]/map_files
+  o [pid]/mem d [pid]/net d [pid]/ns n [pid]/ns/cgroup n [pid]/ns/ipc n [pid]/ns/mnt n [pid]/ns/net n [pid]/ns/pid
+  n [pid]/ns/pid_for_children n [pid]/ns/time n [pid]/ns/time_for_children n [pid]/ns/user n [pid]/ns/uts
+  o [pid]/oom_adj o [pid]/oom_score_adj o [pid]/projid_map o [pid]/sched d [pid]/task d [pid]/task/[tid]
+  d [pid]/task/[tid]/attr w [pid]/task/[tid]/attr/current w [pid]/task/[tid]/attr/exec
+  w [pid]/task/[tid]/attr/fscreate w [pid]/task/[tid]/attr/keycreate w [pid]/task/[tid]/attr/sockcreate
+  o [pid]/task/[tid]/clear_refs o [pid]/task/[tid]/comm d [pid]/task/[tid]/fd d [pid]/task/[tid]/fdinfo
+  o [pid]/task/[tid]/gid_map o [pid]/task/[tid]/loginuid o [pid]/task/[tid]/mem d [pid]/task/[tid]/net
+  d [pid]/task/[tid]/ns n [pid]/task/[tid]/ns/cgroup n [pid]/task/[tid]/ns/ipc n [pid]/task/[tid]/ns/mnt
+  n [pid]/task/[tid]/ns/net n [pid]/task/[tid]/ns/pid n [pid]/task/[tid]/ns/pid_for_children
+  n [pid]/task/[tid]/ns/time n [pid]/task/[tid]/ns/time_for_children n [pid]/task/[tid]/ns/user
+  n [pid]/task/[tid]/ns/uts o [pid]/task/[tid]/oom_adj o [pid]/task/[tid]/oom_score_adj o [pid]/task/[tid]/projid_map
+  o [pid]/task/[tid]/sched o [pid]/task/[tid]/uid_map o [pid]/timens_offsets w [pid]/timerslack_ns o [pid]/uid_map`,
+);
+/** The process of LOSAT Web's Linux besides the run's own (the engine's `INIT`): root's init, whose thread is `/proc/1/task/1`. */
+const PROC_INIT = '1';
+/** Another process's entries in which a user looks up no name (the engine's `CLOSED_PROCESS_ENTRIES`). */
+const CLOSED_PROCESS_ENTRIES: ReadonlySet<string> = new Set(['cwd', 'exe', 'fd', 'fdinfo', 'map_files', 'root']);
+/**
+ * The directories at the root of LOSAT Web's Linux (the engine's `ROOT_DIRECTORIES`; `/bin` and the other links are
+ * `PATH_LINKS`): another name at the root is not there (`/x`).
+ */
+export const ROOT_DIRECTORIES: readonly string[] = [
+  '/bin.usr-is-merged', '/boot', '/dev', '/etc', '/home', '/lib.usr-is-merged', '/lost+found', '/media', '/mnt', '/opt',
+  '/proc', '/root', '/run', '/sbin.usr-is-merged', '/snap', '/srv', '/sys', '/tmp', '/usr', '/var',
+];
+/** The devices of LOSAT Web's Linux that a user opens for writing (the engine's `LOST_DEVICES`): files, no folders. */
+export const LOST_DEVICES: readonly string[] = [
+  '/dev/null', '/dev/full', '/dev/zero', '/dev/random', '/dev/urandom', '/dev/ptmx', '/dev/fuse', '/dev/net/tun',
+];
+/** The directories of LOSAT Web's Linux in which a user looks up no name (the engine's `CLOSED_DIRECTORIES`). */
+export const CLOSED_DIRECTORIES: readonly string[] = [
+  '/etc/credstore', '/etc/credstore.encrypted', '/etc/polkit-1/rules.d', '/etc/ssl/private', '/lost+found',
+  '/proc/tty/driver', '/root', '/run/docker', '/run/systemd/inaccessible/dir',
+  '/run/systemd/propagate/systemd-logind.service', '/run/systemd/propagate/systemd-resolved.service',
+  '/run/systemd/propagate/systemd-timesyncd.service', '/run/systemd/propagate/systemd-udevd.service',
+  ...Array.from({ length: 10 }, (_, at) => `/sys/fs/fuse/connections/${86 + at}`),
+  '/sys/kernel/debug', '/sys/kernel/tracing', '/var/cache/apt/archives/partial', '/var/cache/ldconfig',
+  '/var/cache/private', '/var/lib/apt/lists/partial', '/var/lib/docker', '/var/lib/polkit-1', '/var/lib/private',
+  '/var/lib/snapd/cache', '/var/lib/snapd/cookie', '/var/lib/ubuntu-advantage/apt-esm/var/lib/apt/lists/partial',
+  '/var/lib/update-notifier/package-data-downloads/partial', '/var/log/private', '/var/spool/cron/crontabs',
+  '/var/spool/rsyslog',
+];
+/**
+ * The file systems in procfs and sysfs whose lookups refuse a name longer than `NAME_MAX` (the engine's `in_procfs` and
+ * `takes_any_length`: the `m` and `s` rows of `LOSAT/src/report/procfs_fixed.txt`); procfs and sysfs take any length.
+ */
+export const LENGTH_LIMITED_MOUNTS: readonly string[] = ['/proc/sys/fs/binfmt_misc', '/sys/fs/fuse/connections'];
+/** The longest component that a file system other than procfs and sysfs looks up (Linux's `NAME_MAX`, in bytes). */
+const NAME_MAX = 255;
+/** The length of a path that the system refuses (Linux's `PATH_MAX`, in bytes with the closing NUL). */
+const PATH_MAX = 4096;
+
+/** The length of `text` in bytes of UTF-8, as the engine reads a name. */
+function byteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** Whether `path` is `directory` or in it, component by component (the engine's `within`). */
+function within(path: string, directory: string): boolean {
+  return directory === '/' || path === directory || path.startsWith(`${directory}/`);
+}
+
+/**
+ * Whether a user looks up names in `directory`, a path without links (the engine's `searchable`): not in
+ * `CLOSED_DIRECTORIES`, nor in init's entries of `CLOSED_PROCESS_ENTRIES` (also of its thread) or its links to its
+ * namespaces (`PROCFS_ENTRIES`'s `n`), whatever the name (`.` and `..` too).
+ */
+function searchable(directory: string): boolean {
+  if (CLOSED_DIRECTORIES.includes(directory)) return false;
+  if (!directory.startsWith(`/proc/${PROC_INIT}/`)) return true;
+  const parts = directory.slice('/proc/'.length).split('/');
+  const [, entry, tid, closed, link] = parts;
+  const thread = entry === 'task' && tid === PROC_INIT;
+  if (parts.length === 2) return !CLOSED_PROCESS_ENTRIES.has(entry!);
+  if (parts.length === 3 && entry === 'ns') return PROCFS_ENTRIES.get(`[pid]/ns/${tid!}`) !== 'n';
+  if (parts.length === 4 && thread) return !CLOSED_PROCESS_ENTRIES.has(closed!);
+  if (parts.length === 5 && thread && closed === 'ns') return PROCFS_ENTRIES.get(`[pid]/task/[tid]/ns/${link!}`) !== 'n';
+  return true;
+}
+
+/** Whether the file system that looks names up in `folder`, a path without links, takes a name of any length (`Walk::step`). */
+function takesAnyLength(folder: string): boolean {
+  return (within(folder, '/proc') || within(folder, '/sys')) && !LENGTH_LIMITED_MOUNTS.some((mount) => within(folder, mount));
+}
+
+/**
+ * The row of `PROCFS_ENTRIES` that names `path`, a path in procfs without links (the engine's `procfs_key`): its parts
+ * below `/proc`, the run's process and init as `[pid]` and a process's own thread as `[tid]`, a process's network
+ * namespace as `net`; `other` for init's. Undefined for a process or a thread that LOSAT Web's Linux does not have
+ * (`/proc/2`, `/proc/self/task/1`).
+ */
+function procfsKey(path: string): { readonly key: string; readonly other: boolean } | undefined {
+  const parts = path.slice('/proc/'.length).split('/');
+  const [pid, task, tid] = parts;
+  const process = pid === '\0' || pid === PROC_INIT;
+  let key: string[] = [];
+  let rest = parts;
+  if (process && task === 'task' && tid !== undefined) {
+    if (tid !== pid) return undefined;
+    key = ['[pid]', 'task', '[tid]'];
+    rest = parts.slice(3);
+  } else if (process) {
+    key = ['[pid]'];
+    rest = parts.slice(1);
+  } else if (/^[0-9]+$/.test(pid!)) {
+    return undefined;
+  }
+  key = key.length > 0 && rest[0] === 'net' && rest.length > 1 ? ['net', ...rest.slice(1)] : [...key, ...rest];
+  return { key: key.join('/'), other: pid === PROC_INIT };
+}
+
+/**
+ * Whether a folder that a name walks through, `path` (a path without links, as `walkedPath` gives it), is one there, as
+ * the engine looks it up after the step that reaches it. For an output file name (`rule` `output`, the engine's
+ * `output_name`), a path in procfs is `/proc` or one of the directories of `PROCFS_ENTRIES` (`procfs_folder_failure`: a
+ * file of procfs, `/proc/mounts` after its link, `/proc/self/status`, `/proc/self/fd/1`, and a name that procfs does
+ * not have, `/proc/2`, are no folder, also before a `..`; line WQA D34 review r4, L1). Any other path, and for a
+ * `-logfile` name (`log`, the engine's `log_name`, `folder_present`) every path, is no folder where the model of LOSAT
+ * Web's Linux has no directory there (`directory_at`'s `Directory::None`): a file that the model knows (the devices of
+ * `LOST_DEVICES`, `/dev/null`, a file of procfs that a user writes, `/proc/self/comm`, and the run's standard streams)
+ * and a path outside the directories at the root and the working directory's tree (`/x`; line WQA DECISIONS 81). A
+ * folder whose name is longer than `NAME_MAX` is none on any file system (`directory_at`: procfs and sysfs find no such
+ * name, `/sys/<256 bytes>/..`; line WQA DECISIONS 87, D34 review r5, M1).
+ */
+function walkFolder(path: string, rule: WalkRule): boolean {
+  if (byteLength(path.slice(path.lastIndexOf('/') + 1)) > NAME_MAX) return false;
+  if (rule === 'output' && within(path, '/proc')) {
+    if (path === '/proc') return true;
+    const entry = procfsKey(path);
+    const kind = entry === undefined ? undefined : PROCFS_ENTRIES.get(entry.key);
+    return kind === 'd' || kind === 'm';
+  }
+  if (path === '/' || within(path, WORKING_TREE)) return true;
+  if (LOST_DEVICES.includes(path) || procfsFile(path)) return false;
+  return ROOT_DIRECTORIES.some((root) => within(path, root));
+}
+
+/**
+ * Whether `path`, a path without links, is a file of procfs that a user opens for writing (the engine's
+ * `is_procfs_file`): a standard stream of the run's process or thread (`fd/0` to `fd/2`), or a `w` row of
+ * `PROCFS_ENTRIES`, or an `o` row in the run's own process.
+ */
+function procfsFile(path: string): boolean {
+  if (!within(path, '/proc')) return false;
+  if ([PROC_SELF, PROC_THREAD].some((of) => ['/fd/0', '/fd/1', '/fd/2'].some((fd) => path === `${of}${fd}`))) return true;
+  const entry = path === '/proc' ? undefined : procfsKey(path);
+  const kind = entry === undefined ? undefined : PROCFS_ENTRIES.get(entry.key);
+  return kind === 'w' || (kind === 'o' && !entry!.other);
+}
+
+/** Which of the engine's readings of a name `walkedPath` follows (`walkFolder`): an output file name's or `-logfile`'s. */
+type WalkRule = 'output' | 'log';
+
 /** The links of LOSAT Web's Linux and their targets, besides `cwd` of `PROC_SELF` and `PROC_THREAD`. */
-const PATH_LINKS: ReadonlyMap<string, string> = new Map([
+const PATH_LINKS: ReadonlyMap<string, string> = new Map<string, string>([
   ['/bin', '/usr/bin'],
   ['/lib', '/usr/lib'],
   ['/lib32', '/usr/lib32'],
@@ -437,18 +627,24 @@ const PATH_LINKS: ReadonlyMap<string, string> = new Map([
   ['/proc/thread-self', PROC_THREAD],
   [`${PROC_SELF}/root`, '/'],
   [`${PROC_THREAD}/root`, '/'],
+  ...PROCFS_LINKS,
 ]);
 /** The links that one lookup follows; one more is `ELOOP`. */
 const MAX_PATH_LINKS = 40;
 
 /**
  * The path that the system opens for `name` in the working directory `cwd`, its links followed and its `.` and `..`
- * taken (the engine's `Walk::resolve`, without the directories that a user cannot search, which fail the run's open);
- * undefined past `MAX_PATH_LINKS` links. With `folder`, each folder of the name (every part but the last) is looked up
- * as the engine's `output_name` looks it up (`folder_present` after each step): undefined where `folder` says that the
- * path walked so far is no folder.
+ * taken (the engine's `Walk::resolve`), as the engine's reading of the name (`rule`) walks it, or undefined where that
+ * walk refuses it: at a step in a directory that the user cannot search (`searchable`: `/root/..`,
+ * `/etc/ssl/private/..`), at a component longer than `NAME_MAX` where a file system other than procfs and sysfs looks
+ * it up (`takesAnyLength`), past `MAX_PATH_LINKS` links, and where a folder of the name (every part but the last) is no
+ * folder there (`walkFolder`, after the step that reaches it: `/x/..`, `/dev/null/..`, `/proc/self/status/..`). The
+ * last folder is looked up as the others: a folder of root's that the model does not list stays one (`/etc/x/m.asnb`,
+ * which the engine refuses as the system's open there would). With `folder`, each folder of the name is also looked
+ * up in the run's directory (`folderLookup`, the engine's `run_entry` in `folder_present`): undefined where `folder`
+ * says that the path walked so far is no folder.
  */
-function walkedPath(name: string, cwd: string, folder?: (path: string) => boolean): string | undefined {
+function walkedPath(name: string, cwd: string, rule: WalkRule, folder?: (path: string) => boolean): string | undefined {
   let resolved = '';
   let links = 0;
   let refused = false;
@@ -456,7 +652,13 @@ function walkedPath(name: string, cwd: string, folder?: (path: string) => boolea
     for (const part of path.split('/')) step(part);
   };
   const step = (part: string): void => {
-    if (part === '' || part === '.' || refused) return;
+    if (part === '' || refused) return;
+    const at = resolved === '' ? '/' : resolved;
+    if (!searchable(at) || (byteLength(part) > NAME_MAX && !takesAnyLength(at))) {
+      refused = true;
+      return;
+    }
+    if (part === '.') return;
     if (part === '..') {
       resolved = resolved.slice(0, Math.max(resolved.lastIndexOf('/'), 0));
       return;
@@ -478,7 +680,9 @@ function walkedPath(name: string, cwd: string, folder?: (path: string) => boolea
   for (const [index, part] of parts.entries()) {
     step(part);
     if (refused) return undefined;
-    if (folder !== undefined && index < parts.length - 1 && !folder(resolved === '' ? '/' : resolved)) return undefined;
+    if (index === parts.length - 1) continue;
+    const walked = resolved === '' ? '/' : resolved;
+    if (!walkFolder(walked, rule) || (folder !== undefined && !folder(walked))) return undefined;
   }
   return resolved === '' ? '/' : resolved;
 }
@@ -543,8 +747,8 @@ function runFolders(names: readonly string[]): ReadonlySet<string> {
  * The lookup of the folders of a name read in the working directory `cwd` (`walkedPath`'s `folder`): inside the run's
  * directory a folder of `folders`; any other path a folder (the model's, which the engine knows better: above the run's
  * directory a home's folders, `../nosub/../m.asnb` opening `../m.asnb`, and outside the working directory's tree "the
- * directories that the name gives" where a user makes files, docs/web/abi_v2.md §4, where the engine's lists of the
- * host's directories also refuse a name, `/etc/x/m.asnb`, which the app does not have). Undefined without `folders`.
+ * directories that the name gives" where a user makes files, docs/web/abi_v2.md §4, which `walkFolder` looks up in the
+ * engine's model of LOSAT Web's Linux). Undefined without `folders`.
  */
 function folderLookup(folders: RunFolders, cwd: string): ((path: string) => boolean) | undefined {
   if (folders === undefined) return undefined;
@@ -577,11 +781,12 @@ function outputFile(name: string, folders?: RunFolders): OpenedFile | undefined 
   const parts = name.split('/');
   if (name === '-' || ['', '.', '..'].includes(parts[parts.length - 1]!)) return undefined;
   const cwd = workingDirectory(name);
-  const path = walkedPath(name, cwd, folderLookup(folders, cwd));
+  if (byteLength(name) >= PATH_MAX) return undefined;
+  const path = walkedPath(name, cwd, 'output', folderLookup(folders, cwd));
   if (path === undefined || path === `${PROC_SELF}/fd/1` || path === `${PROC_THREAD}/fd/1`) return undefined;
   // A relative name stays in the working directory's tree, whose files the engine names by their place.
   const typed = lexicalPath(name);
-  return openedFile(path, name.startsWith('/') && walkedPath(typed, cwd) === path ? typed : path, cwd, folders);
+  return openedFile(path, name.startsWith('/') && walkedPath(typed, cwd, 'output') === path ? typed : path, cwd, folders);
 }
 
 /** The bytes that NCBI's `NStr::TruncateSpaces` takes off both ends of a string (C `isspace`). */
@@ -652,14 +857,14 @@ function logFile(name: string, folders?: RunFolders): OpenedFile | undefined {
   const directory = logDirectory(name);
   if (directory === '') return undefined;
   if (directory !== undefined) {
-    const walked = walkedPath(directory, cwd, folder);
+    const walked = walkedPath(directory, cwd, 'log', folder);
     if (walked === undefined || (folder !== undefined && !folder(walked))) return undefined;
   }
   const absolute = name.startsWith('/') ? name : lexicalPath(`${cwd}/${typed.startsWith('/') ? typed.slice(1) : typed}`);
   const bytes = new TextEncoder().encode(absolute);
   const kept = bytes.length > NCBI_LOG_NAME_BYTES ? new TextDecoder().decode(bytes.subarray(0, NCBI_LOG_NAME_BYTES)) : absolute;
   const opened = lexicalPath(kept);
-  const path = walkedPath(opened, cwd, folder);
+  const path = walkedPath(opened, cwd, 'log', folder);
   return path === undefined ? undefined : openedFile(path, opened, cwd, folders);
 }
 
@@ -695,10 +900,11 @@ function runFileNamed(option: '-out' | '-logfile', value: string, fileName: stri
  *
  * The model of the names is the app's (`walkedPath`), which the engine knows better (WW4h, 2026-11-28): folders outside
  * the run's directory are present (above it, a home's folders, as docs/web/abi_v2.md §4 has it: `../nosub/../m.asnb`
- * is `../m.asnb` on the engine too; outside the working directory's tree, also where the engine's lists of the host's
- * directories refuse the name, `/etc/x/m.asnb`), the devices and the files of procfs are files (`/dev/null`,
- * `/dev/stderr`: the engine loses or refuses their writes), a file of the run's directory is named (`-out input.fa`:
- * LOSAT Web refuses it), and the system's limits of a name's length are not checked.
+ * is `../m.asnb` on the engine too; outside the working directory's tree, the last folder of a name also where it is
+ * a folder of root's that the engine's model does not list, `/etc/x/m.asnb`, which the engine refuses), the devices and
+ * the files of procfs are files (`/dev/null`, `/dev/stderr`: the engine loses or refuses their writes), a file of the
+ * run's directory is named (`-out input.fa`: LOSAT Web refuses it), and a `-logfile` name is not checked against the
+ * system's `PATH_MAX`.
  */
 export function runFileName(option: '-out' | '-logfile', value: string, directory?: readonly string[]): string | undefined {
   const folders = directory === undefined ? undefined : runFolders(directory);
@@ -715,8 +921,8 @@ export function runFileName(option: '-out' | '-logfile', value: string, director
  */
 export function isStandardOutputName(name: string): boolean {
   const parts = name.split('/');
-  if (['', '.', '..'].includes(parts[parts.length - 1]!)) return false;
-  const path = walkedPath(name, workingDirectory(name));
+  if (['', '.', '..'].includes(parts[parts.length - 1]!) || byteLength(name) >= PATH_MAX) return false;
+  const path = walkedPath(name, workingDirectory(name), 'output');
   return path === `${PROC_SELF}/fd/1` || path === `${PROC_THREAD}/fd/1`;
 }
 

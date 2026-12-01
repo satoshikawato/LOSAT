@@ -4,10 +4,12 @@
 //! (and likewise `L;` / `S %d %1.1f %1.1f;` for SEG, `R;` / `R -d db;`, `W -t %d;` /
 //! `W -d db;`, `m;` for mask at hash, `F` for an empty string.)
 
-/// `kDustLevel`, `kDustWindow`, `kDustLinker` (core/blast_options.c:46-48).
-const DUST_DEFAULTS: (i32, i32, i32) = (20, 64, 1);
-/// `kSegWindow`, `kSegLocut`, `kSegHicut` (core/blast_seg.c:45-47).
-const SEG_DEFAULTS: (i32, f64, f64) = (12, 2.2, 2.5);
+/// `kDustLevel`, `kDustWindow`, `kDustLinker` (core/blast_options.c:46-48): the one owner of
+/// NCBI's DUST defaults for the reports (blast_formatter's options start from them too,
+/// `blast_formatter::formatter_options`).
+pub(crate) const DUST_DEFAULTS: (i32, i32, i32) = (20, 64, 1);
+/// `kSegWindow`, `kSegLocut`, `kSegHicut` (core/blast_seg.c:45-47), as `DUST_DEFAULTS`.
+pub(crate) const SEG_DEFAULTS: (i32, f64, f64) = (12, 2.2, 2.5);
 
 /// What the window masker option writes (`windowMaskerOptions`).
 #[derive(Clone, Copy, Debug, PartialEq)]

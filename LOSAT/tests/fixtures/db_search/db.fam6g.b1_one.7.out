@@ -1,0 +1,13 @@
+# BLASTN 2.17.0+
+# Query: AB000011.1 query
+# Database: tests/db_search/fam6g/b1_one
+# Fields: query id, subject id, subject ids
+# 1 hits found
+gb|AB000011.1|	gb|AB000014.1|	emb|AB000014.1|
+# BLASTN 2.17.0+
+# Query: AB000012.1 query
+# Database: tests/db_search/fam6g/b1_one
+# Fields: query id, subject id, subject ids
+# 1 hits found
+gb|AB000012.1|	gb|AB000015.1|	dbj|AB000015.1|
+# BLAST processed 2 queries

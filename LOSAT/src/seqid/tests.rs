@@ -2042,7 +2042,6 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
             true,
             letters,
             std::iter::empty(),
-            false,
         ))
     };
     // Whether `subject` is refused beside `query` (other records), in both orders of reading.
@@ -2205,7 +2204,6 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
                 true,
                 letters,
                 std::iter::empty(),
-                false,
             ))
         };
         scope

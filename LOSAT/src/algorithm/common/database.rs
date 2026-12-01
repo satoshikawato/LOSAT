@@ -9956,8 +9956,13 @@ impl<'a> PrefetchQueries<'a> {
     /// Whether a query of the batch's scope takes the place of the subject `ordinal` (parsed
     /// Seq-ids `parsed`) at its prefetch: the scope finds it as a query ([`PrefetchQueries::finds`])
     /// or hides it (`ParsedSubject::hidden_by_query`, of the scope that `held` keeps, made where
-    /// asked). The one answer of the subjects that the prefetch leaves out ([`prefetched_subjects`],
-    /// psiblast's `ListedTitles::prefetched_ranks`).
+    /// asked). The answer of the subjects that the prefetch leaves out before its stop is decided
+    /// ([`prefetched_subjects`], psiblast's `ListedTitles::prefetched_ranks`), so that their
+    /// lookups neither stop nor fail the batch. Not one predicate with [`batch_prefetch_reading`]'s
+    /// `taken_by_query`, which asks the same scope (`QueryIndex::surely_finds`) about the subjects
+    /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
+    /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would
+    /// write a text and its lookup neither stops nor fails (line RG item X7-2a-2).
     pub(crate) fn hides(
         &self,
         ordinal: u32,
@@ -10284,7 +10289,12 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
     // those of the list, and a stopping one that a query may take is refused
     // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
-    // such a subject asks.
+    // such a subject asks. Not one predicate with `PrefetchQueries::hides` (line RG item X7-2a-2):
+    // that one leaves out, before `stops` is decided, every find noted for the batch and the
+    // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
+    // this one acts on the subjects left (no find noted, as in the programs without
+    // `PrefetchQueries::finding`, such as BLASTX and TBLASTN), after `stops`, and only on a load
+    // that would write a text.
     let load_texts = std::cell::OnceCell::new();
     let query_scope = std::cell::OnceCell::new();
     let taken_by_query = |subject: &PrefetchSubject<'_>| {

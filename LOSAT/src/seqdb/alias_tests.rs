@@ -1535,5 +1535,12 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
     }
+    // Review r7 L1: a file that the process may write by its mode, which the system does not let
+    // it open to write: the running executable (Linux: `ETXTBSY`, where access(2) says yes). The
+    // open with no write leaves it unchanged.
+    if let Ok(exe) = std::env::current_exe() {
+        let opens = std::fs::OpenOptions::new().write(true).open(&exe).is_ok();
+        assert_eq!(super::run_creates(&exe), opens, "{}", exe.display());
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

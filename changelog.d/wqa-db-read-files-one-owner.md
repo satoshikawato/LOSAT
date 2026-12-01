@@ -22,8 +22,10 @@
   version 5 volume's index file names (`big.ndb` for `-db big.00` of a database split by
   `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names, the
   alias files that `blastdb_aliastool` writes and opens (`-dblist`, `-dblist_file`, or `-db` with a
-  list or `-oid_masks`; one that the run cannot write is read as it is on the disk), whatever their
-  lists name, the GI list that it converts a text `-gilist` to, the files of the databases that
+  list or `-oid_masks`; one that the run cannot write is read as it is on the disk, but outside Unix
+  a new one in a folder that the run cannot write is read as the run writes it), whatever their
+  lists name, the GI list that it writes when it converts a text `-gilist` (on every run that
+  converts one, also one that stops before it makes the alias file), the files of the databases that
   they name, found from their folder as the run finds them, and the volumes that `-num_volumes`
   opens (an archive read from the standard input or a pipe, and the databases of a list read from
   the standard input, a pipe or a device, are not checked), and the RPS and CDD delta files with

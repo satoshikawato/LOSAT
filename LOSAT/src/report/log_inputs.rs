@@ -64,7 +64,8 @@ pub(crate) struct RunInputs {
     pub(crate) dbtype: Option<SeqType>,
     /// What the run can open of the files of its databases ([`db_use`]).
     pub(crate) db_use: DbUse,
-    /// The alias file that `blastdb_aliastool` writes and then opens (`None`: it makes none).
+    /// The GI list that `blastdb_aliastool` converts and the alias file that it writes and then
+    /// opens (`None`: it does neither).
     new_alias: Option<NewAlias>,
 }
 
@@ -946,10 +947,13 @@ fn strategy_names(program: &str, path: &OsStr, override_subject: bool) -> Option
     strategy_reads(program, std::io::BufReader::new(file), override_subject)
 }
 
-/// The alias file that `blastdb_aliastool` makes, and the databases that it opens for it
-/// ([`NewAlias::of`]).
+/// The GI list that `blastdb_aliastool` converts, the alias file that it makes, and the databases
+/// that it opens for it ([`NewAlias::of`]).
 #[derive(Debug)]
 struct NewAlias {
+    /// The binary GI list that the run writes first, converting a text `-gilist`
+    /// (`blastdb_aliastool::AliasPlan::converted_list`).
+    converted: Option<Vec<u8>>,
     /// `-out`: the name of the alias file without its extension.
     out: Vec<u8>,
     /// The title of the alias file (`blastdb_aliastool::AliasPlan`).
@@ -958,9 +962,10 @@ struct NewAlias {
     seqtype: SeqType,
     /// `-dblist`, which the run opens before it makes the file.
     dblist: Option<Vec<u8>>,
-    /// How the run makes it (`blastdb_aliastool::alias_mode`; never `AliasMode::None`). The
-    /// names of `AliasMode::Names` are `None` for a list file of `-dblist_file` that the run
-    /// reads once ([`ListFile::ReadOnce`]), whose names the check does not know.
+    /// How the run makes it (`blastdb_aliastool::alias_mode`; `AliasMode::None` also where the
+    /// run stops before it writes the alias file, after it has converted its GI list). The names
+    /// of `AliasMode::Names` are `None` for a list file of `-dblist_file` that the run reads once
+    /// ([`ListFile::ReadOnce`]), whose names the check does not know.
     mode: AliasMode,
 }
 
@@ -970,10 +975,11 @@ impl NewAlias {
     // to `<out>.p.gil` or `<out>.n.gil`, which the alias file then names), opens `-dblist`, and
     // makes the alias file of its mode (`blastdb_aliastool::alias_mode`, the run's own reading of
     // its options); a list file of `-dblist_file` is read then.
-    /// The alias file that `blastdb_aliastool` with `words` (`-dbtype` read as `dbtype`) makes:
-    /// `None` where it makes none, and where the run fails before it reads a database (a
-    /// `-gilist` that is not a regular file or not a GI list, a list file that does not open).
-    /// The names of a list file that the run reads once are not known here ([`list_file_bytes`]).
+    /// The GI list that `blastdb_aliastool` with `words` (`-dbtype` read as `dbtype`) converts
+    /// and the alias file that it makes: `None` where it does neither, also where the run fails
+    /// before it writes or reads anything (a `-gilist` that is not a regular file or not a GI
+    /// list); a list file that does not open stops it after the conversion. The names of a list
+    /// file that the run reads once are not known here ([`list_file_bytes`]).
     fn of<S: AsRef<OsStr>>(words: &[S], dbtype: Option<SeqType>) -> Option<Self> {
         let mut options = AliasOptions::default();
         let (mut out, mut dblist_file) = (None, None);
@@ -1008,29 +1014,38 @@ impl NewAlias {
         // `-dbtype` names one type of blastdb_aliastool's databases.
         let seqtype = db_seqtypes("blastdb_aliastool", dbtype)[0];
         let out = out.unwrap_or_default();
-        let AliasPlan { title, mode, .. } = alias_mode(&options, &out, seqtype)?;
+        let plan = alias_mode(&options, &out, seqtype)?;
+        let converted = plan.converted_list().map(<[u8]>::to_vec);
+        let AliasPlan { title, mode, .. } = plan;
         let mode = match mode {
-            AliasMode::None => return None,
             AliasMode::Names {
                 names: None,
                 list,
                 filter,
             } => {
                 let read = || list_file_bytes(dblist_file.as_deref());
-                let names = match aggregate_names(None, read) {
-                    Ok(names) => Some(names),
-                    Err(ListFile::ReadOnce) => None,
-                    Err(ListFile::Fails) => return None,
-                };
-                AliasMode::Names {
-                    names,
-                    list,
-                    filter,
+                match aggregate_names(None, read) {
+                    Ok(names) => AliasMode::Names {
+                        names: Some(names),
+                        list,
+                        filter,
+                    },
+                    Err(ListFile::ReadOnce) => AliasMode::Names {
+                        names: None,
+                        list,
+                        filter,
+                    },
+                    // The run stops before it writes the alias file.
+                    Err(ListFile::Fails) => AliasMode::None,
                 }
             }
             mode => mode,
         };
+        if converted.is_none() && matches!(mode, AliasMode::None) {
+            return None;
+        }
         Some(Self {
+            converted,
             out,
             title,
             seqtype,
@@ -1039,21 +1054,30 @@ impl NewAlias {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:453-458
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:433-458
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb.cpp:394-396
-    // The run opens `-dblist` before it makes the alias file, and stops there when it does not
-    // open; it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`),
-    // and reads the GI list that the file names (`GetTotals` of `eFilteredAll`).
-    /// The files that the run reads to make the alias file, its reader looking on `search_path`
-    /// for the use `db_use` (`alias_file`'s readings, the run's own resolution, which finds the
-    /// files that the run writes as the run finds them). Where the names of the list are not
-    /// known, the reader reads the file and its GI list, and none of its databases.
+    // The run writes the converted GI list first (`ofstream`, truncated), whatever it does after.
+    // It opens `-dblist` before it makes the alias file, and stops there when it does not open;
+    // it opens the new file once it has closed it (`s_ComputeNumSequencesAndDbLength`), and reads
+    // the GI list that the file names (`GetTotals` of `eFilteredAll`), from the file's folder.
+    /// The files that the run writes or reads to make the alias file: the GI list that it
+    /// converts, then the files that its reader reads, looking on `search_path` for the use
+    /// `db_use` (`alias_file`'s readings, the run's own resolution, which finds the files that the
+    /// run writes as the run finds them). Where the names of the list are not known, the reader
+    /// reads the file and its GI list, and none of its databases.
     fn read_paths(&self, search_path: &SearchPath, db_use: DbUse) -> Vec<Vec<u8>> {
+        let mut files: Vec<Vec<u8>> = self.converted.iter().cloned().collect();
         if let Some(dblist) = &self.dblist {
             if SeqDb::open_in(dblist, self.seqtype, search_path).is_err() {
-                return Vec::new();
+                return files;
             }
         }
+        files.extend(self.reader_paths(search_path, db_use));
+        files
+    }
+
+    /// The files that the reader of the run reads for the alias file ([`NewAlias::read_paths`]).
+    fn reader_paths(&self, search_path: &SearchPath, db_use: DbUse) -> Vec<Vec<u8>> {
         let (out, seqtype, title) = (&self.out, self.seqtype, &self.title);
         match &self.mode {
             AliasMode::Names {

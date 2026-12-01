@@ -14,6 +14,21 @@ fn fresh_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// The absolute `path` named from the process's folder: `..` up to the folder that both share,
+/// then down to `path`.
+#[cfg(unix)]
+fn named_from_cwd(path: &std::path::Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    let shared = cwd
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut named: PathBuf = cwd.components().skip(shared).map(|_| "..").collect();
+    named.extend(path.components().skip(shared));
+    named
+}
+
 #[test]
 fn skips_option_values_that_look_like_input_flags() {
     let dir = fresh_dir("opt-value");
@@ -949,8 +964,10 @@ fn tools_refuse_the_database_files_that_they_read() {
         &limited,
         &["made.nal", "made.n.gil", "v.nin", "g.txt"],
     );
-    // Review r6 M1: the run reads that converted list when it opens the new alias file, whatever
-    // the databases of its list, also those of a list that it reads once (not checked).
+    // Review r6 M1, r7 M1: the run writes that converted list first, on every run that converts
+    // one, whatever it does after (it reads the list back only when it opens the new alias file,
+    // from the file's folder): also with a list whose databases it reads once (not checked), with
+    // databases or a list file that do not open, and without a list.
     let gi_list = ["-gilist", gis.to_str().unwrap()];
     let fifo = cfg!(target_os = "linux").then(|| dir.join("list.fifo"));
     for list in [std::path::PathBuf::from("-")].into_iter().chain(fifo) {
@@ -962,6 +979,45 @@ fn tools_refuse_the_database_files_that_they_read() {
         );
         assert_allowed("blastdb_aliastool", &converted, &["v.nin"]);
     }
+    let bad = dir.join("bad.txt");
+    std::fs::write(&bad, "nosuch\n").unwrap();
+    let (nosuch, none) = (dir.join("nosuch"), dir.join("none.txt"));
+    let made_gis = [&made_out[..], &gi_list].concat();
+    // An `-out` in a folder, named from the run's folder: the run writes `sub/made.n.gil` there
+    // and reads `sub/sub/made.n.gil` (the name in the alias file, from the file's folder).
+    #[cfg(unix)]
+    let in_sub = {
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let sub_made = named_from_cwd(&dir.join("sub").join("made"));
+        let sub_out = [
+            "-out",
+            sub_made.to_str().unwrap(),
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+        ];
+        let stdin = std::path::Path::new("-");
+        let in_sub = aliastool("-dblist_file", stdin, &[&sub_out[..], &gi_list].concat());
+        Some((in_sub, "sub/made.n.gil"))
+    };
+    #[cfg(not(unix))]
+    let in_sub = None;
+    let written: Vec<(Vec<OsString>, &str)> = vec![
+        (aliastool("-dblist", &nosuch, &made_gis), "made.n.gil"),
+        (aliastool("-dblist_file", &none, &made_gis), "made.n.gil"),
+        (aliastool("-dblist_file", &bad, &made_gis), "made.n.gil"),
+        (aliastool("-db", &nosuch, &made_gis), "made.n.gil"),
+        (made_gis.iter().map(OsString::from).collect(), "made.n.gil"),
+    ]
+    .into_iter()
+    .chain(in_sub)
+    .collect();
+    let allowed: Vec<_> = written
+        .iter()
+        .filter(|(argv, name)| !refused("blastdb_aliastool", argv, &dir.join(name)))
+        .collect();
+    assert!(allowed.is_empty(), "converted GI list allowed: {allowed:?}");
     // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then
     // read as one database; the alias file is written after.
     write_volume_files(&dir, "x.00", &["nin", "nhr", "nsq"]);

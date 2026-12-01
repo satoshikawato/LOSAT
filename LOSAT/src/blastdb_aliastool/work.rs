@@ -456,6 +456,14 @@ pub(crate) struct AliasPlan {
     pub(crate) mode: AliasMode,
 }
 
+impl AliasPlan {
+    /// The binary GI list that the run writes first, whatever it does after, converting the text
+    /// list of `-gilist` (`None`: no text list).
+    pub(crate) fn converted_list(&self) -> Option<&[u8]> {
+        self.gi_text.as_ref().map(|(_, gilist)| gilist.as_slice())
+    }
+}
+
 /// How the run makes its alias file ([`alias_plan`]).
 #[derive(Debug)]
 pub(crate) enum AliasMode {

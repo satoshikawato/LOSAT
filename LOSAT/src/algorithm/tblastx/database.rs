@@ -1193,8 +1193,10 @@ fn x_ranked_parts(
     for hsp in ordered {
         let hit = &hsp.hit;
         let subject_minus = hsp.subject_frame < 0;
+        // An ungapped HSP: one segment.
         ranked[hit.s_idx as usize].add(
             (hit.s_start.min(hit.s_end) - 1, hit.s_start.max(hit.s_end)),
+            std::iter::empty(),
             prefetch
                 .prefetches(hit.q_idx as usize)
                 .then_some(hit.query_frame < 0 && !subject_minus),
@@ -1436,7 +1438,8 @@ pub(crate) fn reported_subjects(
         } else {
             let ranked = ranked_parts
                 .get_or_insert_with(|| x_ranked_parts(ordered, &prefetch, strings, ordinals.len()));
-            let parts = ranked[rank];
+            // Each rank is reported once.
+            let parts = std::mem::take(&mut ranked[rank]);
             shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
                 shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), database.program)
             })?;

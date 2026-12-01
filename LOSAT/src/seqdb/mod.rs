@@ -90,7 +90,7 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
-pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
+pub use volume::{LOADER_SLICE, loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
 pub use volume::{
     AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
@@ -3648,6 +3648,26 @@ impl SeqDb {
     ) -> Result<Vec<u8>, SeqDbError> {
         let at = self.find_volume(ordinal)?;
         self.volumes[at.volume].nucleotide_iupac_range_with(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            ambiguity,
+        )
+    }
+
+    /// [`SeqDb::nucleotide_iupac_range_with`] as NCBI's search reads the stored letters
+    /// (`Volume::stored_iupac_range_with`: every run that ambiguity data shorter than their count
+    /// hold).
+    pub fn stored_iupac_range_with(
+        &self,
+        ordinal: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].stored_iupac_range_with(
             at.vol_oid,
             self.location_oid(&at),
             from,

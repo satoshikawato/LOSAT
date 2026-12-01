@@ -2243,6 +2243,22 @@ impl Volume {
         self.x_iupac_range(oid, named, from, to, ambiguity)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1424
+    /// The letters `[from, to)` of nucleotide `oid` as NCBI's search reads them from its stored
+    /// data: [`Volume::nucleotide_iupac_range_with`] with every run that the ambiguity data hold
+    /// where a rebuild of the whole sequence reads past them (`NucleotideAmbiguity::reach`), as
+    /// its traceback reads the slices before the reach.
+    pub fn stored_iupac_range_with(
+        &self,
+        oid: u32,
+        named: u32,
+        from: usize,
+        to: usize,
+        ambiguity: &NucleotideAmbiguity,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        self.x_iupac_range(oid, named, from, to, ambiguity)
+    }
+
     /// The letters `[from, to)` of `ambiguity`'s rebuild, without the test of its reach.
     fn x_iupac_range(
         &self,
@@ -2613,7 +2629,7 @@ pub struct AmbiguityRun {
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The bases of a slice of NCBI's data loader (`kSequenceSliceSize`; fixed slices, its default),
 /// `loader_slices`.
-const LOADER_SLICE: usize = 65_536;
+pub const LOADER_SLICE: usize = 65_536;
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The slices of NCBI's data loader, through which its formatters read a database nucleotide of

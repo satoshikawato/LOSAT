@@ -1521,7 +1521,7 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     // L - s + 2, mirrored by a minus subject row's strings to end at L - s.
     let read = |prefetch, strings| {
         let mut parts = LoadedParts::default();
-        parts.add((4465, 4705), prefetch, strings);
+        parts.add((4465, 4705), [], prefetch, strings);
         parts.to(70_000)
     };
     assert_eq!(LoadedParts::default().to(70_000), 0);
@@ -1531,11 +1531,91 @@ fn loaded_parts_reach_the_flipped_and_mirrored_ends() {
     assert_eq!(read(None, Some(true)), 65_535);
     // A flipped prefetch reads no plus range; the ends stay inside the sequence.
     let mut right = LoadedParts::default();
-    right.add((65_400, 65_640), Some(true), None);
+    right.add((65_400, 65_640), [], Some(true), None);
     assert_eq!(right.to(70_000), 4602);
-    right.add((0, 240), Some(true), None);
+    right.add((0, 240), [], Some(true), None);
     assert_eq!(right.to(70_000), 70_000);
     let mut merged = LoadedParts::default();
-    merged.merge(right);
+    merged.merge(right.clone());
     assert_eq!(merged, right);
+}
+
+#[test]
+fn loaded_parts_read_ahead_where_a_plus_read_ends_on_a_slice_boundary() {
+    // The strings of a plus row of [from, end), with the joints of its segments, in a sequence of
+    // `length` bases.
+    let plus = |(from, end), joints: &[usize], length| {
+        let mut parts = LoadedParts::default();
+        parts.add((from, end), joints.iter().copied(), None, Some(false));
+        parts.to(length)
+    };
+    // A read that ends on the end of the slice of its first base (the end of the bases it has
+    // scanned) loads one slice more; its
+    // controls end one base before or after it.
+    assert_eq!(plus((60_000, 65_536), &[], 140_000), 131_072);
+    assert_eq!(plus((60_000, 65_535), &[], 140_000), 65_535);
+    assert_eq!(plus((60_000, 65_537), &[], 140_000), 65_537);
+    // A read that ends at 131,072 from the first slice has scanned 131,072 bases: it loads as
+    // many more; at the sequence's end it loads none.
+    assert_eq!(plus((60_000, 131_072), &[], 270_000), 262_144);
+    assert_eq!(plus((60_000, 131_072), &[], 131_072), 131_072);
+    assert_eq!(plus((60_000, 131_072), &[], 200_000), 200_000);
+    // A gapped row reads segment by segment: a joint on the boundary reads ahead, one base off
+    // it does not.
+    assert_eq!(plus((60_000, 140_000), &[131_072], 270_000), 262_144);
+    assert_eq!(plus((60_000, 140_000), &[131_073], 270_000), 140_000);
+    assert_eq!(plus((60_000, 140_000), &[131_072, 131_080], 270_000), 262_144);
+    // From the next slice it has scanned one slice and loads one more.
+    assert_eq!(plus((70_000, 131_072), &[], 270_000), 196_608);
+    // A later read that ends inside the loaded bases does not read ahead again.
+    assert_eq!(plus((60_000, 200_000), &[131_072, 196_608], 1_000_000), 262_144);
+    assert_eq!(plus((60_000, 200_000), &[196_608], 1_000_000), 393_216);
+    // Read-ahead after read-ahead: the second read ends where the first one's loads end.
+    assert_eq!(plus((0, 131_072), &[65_536], 1_000_000), 262_144);
+    // The prefetch does not read ahead.
+    let mut prefetch = LoadedParts::default();
+    prefetch.add((60_000, 65_536), [], Some(false), None);
+    assert_eq!(prefetch.to(140_000), 65_536);
+}
+
+#[test]
+fn loaded_parts_read_ahead_where_a_minus_read_ends_on_a_slice_boundary() {
+    // The strings of a minus row of plus bases [from, end), with the joints of its segments, in
+    // a sequence of `length` bases: its reads are mirrored, `L - s` for a read from `s`.
+    let minus = |(from, end), joints: &[usize], length| {
+        let mut parts = LoadedParts::default();
+        parts.add((from, end), joints.iter().copied(), None, Some(true));
+        parts.to(length)
+    };
+    // From 65,536 (a minus read that ends on a slice boundary) it has scanned the slice above
+    // (65,536 bases) and loads as many more, mirrored down to plus base 0; one base off the
+    // boundary it reads the mirrored bases alone.
+    assert_eq!(minus((65_536, 65_776), &[], 140_000), 140_000);
+    assert_eq!(minus((65_537, 65_776), &[], 140_000), 74_463);
+    // The slice above ends at the sequence's end: it has scanned 34,464 bases.
+    assert_eq!(minus((65_536, 99_000), &[], 100_000), 100_000 - 31_072);
+    assert_eq!(minus((65_536, 99_000), &[], 200_000), 200_000);
+    // A gapped minus row: the joint at 131,072 loads the slice below it.
+    assert_eq!(minus((90_002, 160_001), &[131_072], 270_000), 204_464);
+    assert_eq!(minus((90_002, 160_001), &[131_073], 270_000), 179_998);
+    // The rows keep their reads for the length of a holder, and merge.
+    let mut row = LoadedParts::default();
+    row.add((65_536, 99_000), [], None, Some(true));
+    let mut merged = LoadedParts::default();
+    merged.add((0, 240), [], Some(false), None);
+    merged.merge(row);
+    assert_eq!(merged.to(100_000), 68_928);
+    assert_eq!(merged.to(200_000), 200_000);
+}
+
+#[test]
+fn segment_joints_follow_the_subject_through_the_edit_script() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    let ops = [Sub(10), Ins(4), Sub(5), Del(3), Sub(2)];
+    assert_eq!(
+        segment_joints(&ops, 100).collect::<Vec<_>>(),
+        [110, 110, 115, 118]
+    );
+    assert_eq!(segment_joints(&[Sub(10)], 100).count(), 0);
+    assert_eq!(segment_joints(&[], 100).count(), 0);
 }

@@ -1466,9 +1466,6 @@ pub(super) fn reported_subjects(
         super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
     let writers = super::stage_e_report::found_writers(&found_formats);
     let strings = writers.reads_aligned_rows();
-    if let SubjectLetters::Stream(stream) = stores {
-        check_loads_read(stream, hitlists, &prefetch, strings)?;
-    }
     ordinals.sort_unstable();
     ordinals.dedup();
     // How the scopes of the queries that report each subject find a query for it, read while the
@@ -1575,35 +1572,58 @@ pub(super) fn reported_subjects(
                 )
             })
         };
-        // The subject's own reads are those of `check_loads_read`; the reports read the subject's
-        // parts of a holder (another sequence; `shared::LoadedParts`), whose reads are gathered by
-        // rank at the first holder.
-        let holder_parts = if read_ordinal == ordinal {
-            None
-        } else {
-            let ranked = match ranked_parts.take() {
-                Some(ranked) => ranked,
-                None => {
-                    let mut ranked = vec![shared::LoadedParts::default(); ordinals.len()];
-                    for (prefetches, list) in x_loaded_lists(hitlists, &prefetch, strings) {
-                        let rank = usize::try_from(list.oid)?;
-                        let length = match stores {
-                            SubjectLetters::Stream(stream) => {
-                                stream.read_length(ordinals[rank] as usize)?
-                            }
-                            _ => stored(ordinals[rank])?.len(),
-                        };
-                        ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
-                    }
-                    ranked
+        // The reports read the subject's parts (`shared::LoadedParts`), whose reads are gathered
+        // by rank at the first subject that needs them: of a holder (another sequence, whose
+        // Bioseq NCBI loads for the subject: `check_holder_read`), or of the subject itself where
+        // NCBI's traceback read its ambiguity data on slices before their reach
+        // (`XDbStream::ambiguity_unread`; the others met the error there): its data loader reads
+        // the slices up to the one that holds the last base read (`seqdb::loader_end`) and a
+        // read that meets the error (`XDbStream::fetched_to`) gives the traceback's fetch's.
+        let own_unread = match stores {
+            SubjectLetters::Stream(stream) => {
+                read_ordinal == ordinal && stream.ambiguity_unread(ordinal as usize)
+            }
+            _ => false,
+        };
+        let parts = if read_ordinal != ordinal || own_unread {
+            if ranked_parts.is_none() {
+                let mut ranked = vec![shared::LoadedParts::default(); ordinals.len()];
+                for (prefetches, list) in x_loaded_lists(hitlists, &prefetch, strings) {
+                    let rank = usize::try_from(list.oid)?;
+                    let length = match stores {
+                        SubjectLetters::Stream(stream) => {
+                            stream.read_length(ordinals[rank] as usize)?
+                        }
+                        _ => stored(ordinals[rank])?.len(),
+                    };
+                    ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
                 }
-            };
-            let parts = ranked[rank];
-            ranked_parts = Some(ranked);
-            shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
-                shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
-            })?;
-            Some(parts)
+                ranked_parts = Some(ranked);
+            }
+            // Each rank is reported once.
+            ranked_parts
+                .as_mut()
+                .map(|ranked| std::mem::take(&mut ranked[rank]))
+        } else {
+            None
+        };
+        let holder_parts = match (parts, stores) {
+            (Some(parts), _) if read_ordinal != ordinal => {
+                shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
+                    shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
+                })?;
+                Some(parts)
+            }
+            (Some(parts), SubjectLetters::Stream(stream)) => {
+                let length = stream.read_length(ordinal as usize)?;
+                let to = parts.to(length);
+                if to > 0 {
+                    let end = crate::seqdb::loader_end(length, to);
+                    stream.fetched_to(ordinal as usize, end, stream.traceback_fetch())?;
+                }
+                None
+            }
+            _ => None,
         };
         lengths.push(if letters {
             let store = match stores {
@@ -1611,7 +1631,7 @@ pub(super) fn reported_subjects(
                     let store = stream.read(read_ordinal as usize)?;
                     // Data that no read can read (`AmbiguityFault::meets`) are the error of the
                     // fetch of the holder's letters.
-                    let to = holder_parts.map_or(0, |parts| parts.to(store.len()));
+                    let to = holder_parts.as_ref().map_or(0, |parts| parts.to(store.len()));
                     if to > 0 {
                         let end = crate::seqdb::loader_end(store.len(), to);
                         stream.fetched_to(read_ordinal as usize, end, stream.traceback_fetch())?;
@@ -1665,43 +1685,11 @@ pub(super) fn reported_subjects(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
-/// The reports' reads of the subjects of `hitlists` (by ordinal id) whose ambiguity data cannot be
-/// read, which NCBI's traceback read on slices before the data's reach (`AmbiguityFault::reach`;
-/// the others met the error there): a query whose batch prefetches
-/// (`BatchPrefetch::prefetches`), and every query where a report reads the aligned strings
-/// (`strings`), reads each subject's parts (`x_list_parts`) through NCBI's data loader, whose
-/// slices up to the one that holds the last base read (`seqdb::loader_end`) read the data up to
-/// their end: a read that meets the error (`XDbStream::fetched_to`) gives the traceback's fetch's.
-fn check_loads_read(
-    stream: &XDbStream<'_>,
-    hitlists: &[KappaResultHitList],
-    prefetch: &shared::BatchPrefetch,
-    strings: bool,
-) -> Result<()> {
-    for (prefetches, list) in x_loaded_lists(hitlists, prefetch, strings) {
-        let ordinal = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-        if !stream.ambiguity_unread(ordinal) {
-            continue;
-        }
-        let length = stream.read_length(ordinal)?;
-        let to = x_list_parts(list, length, prefetches, strings)?.to(length);
-        if to == 0 {
-            continue;
-        }
-        let end = crate::seqdb::loader_end(length, to);
-        stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
-    }
-    Ok(())
-}
-
 /// The lists of `hitlists` whose subjects' bases the reports read through NCBI's data loader, with
 /// whether their query's batch prefetches them (`BatchPrefetch::prefetches`): the lists of the
 /// queries whose batch prefetches and, where a report reads the aligned strings (`strings`), of
-/// every query (`check_loads_read`, and `shared::check_holder_read` of their holders in
-/// `reported_subjects`).
+/// every query (`reported_subjects`: of the subjects whose ambiguity data cannot be read, and
+/// `shared::check_holder_read` of their holders).
 fn x_loaded_lists<'h>(
     hitlists: &'h [KappaResultHitList],
     prefetch: &'h shared::BatchPrefetch,
@@ -1717,11 +1705,13 @@ fn x_loaded_lists<'h>(
         })
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:918-926
 /// The parts of the subject of `length` bases that the reports read of `list`
 /// (`shared::LoadedParts`): each HSP's aligned bases (`stage_e_report::subject_endpoints`) where
 /// its batch `prefetches` them (the Seq-align's query row is the protein's, so the prefetch never
 /// flips them), and, where a report reads the aligned strings (`strings`), those with, on a
-/// minus frame (a subject row on the minus strand), their mirrored bases.
+/// minus frame (a subject row on the minus strand), their mirrored bases, read segment by segment
+/// (the joints of the HSP's edit script, `shared::segment_joints`, on the frame's codons).
 fn x_list_parts(
     list: &KappaResultList,
     length: usize,
@@ -1730,14 +1720,31 @@ fn x_list_parts(
 ) -> Result<shared::LoadedParts> {
     let subject_len = i32::try_from(length)?;
     let mut parts = shared::LoadedParts::default();
-    for linked in &list.hsps.hsps {
-        let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, subject_len);
+    for (index, linked) in list.hsps.hsps.iter().enumerate() {
+        let hsp = &linked.hsp;
+        let (start, end) = super::stage_e_report::subject_endpoints(hsp, subject_len);
         let from = usize::try_from(start.min(end) - 1)?;
         let end = usize::try_from(start.max(end))?;
+        // The plus base where the codons of residues `at - 1` and `at` of the frame meet.
+        let frame = i64::from(hsp.frame);
+        let codon_joint = |at: usize| {
+            let at = 3 * at as i64;
+            let joint = if frame > 0 {
+                at + frame - 1
+            } else {
+                length as i64 - at + frame + 1
+            };
+            usize::try_from(joint).ok()
+        };
+        let ops = list
+            .payloads
+            .get(index)
+            .map_or(&[][..], |payload| &payload.edit_script);
         parts.add(
             (from, end),
+            shared::segment_joints(ops, usize::try_from(hsp.s_start)?).filter_map(codon_joint),
             prefetches.then_some(false),
-            strings.then_some(linked.hsp.frame < 0),
+            strings.then_some(hsp.frame < 0),
         );
     }
     Ok(parts)

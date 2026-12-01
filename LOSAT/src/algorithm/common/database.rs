@@ -929,7 +929,10 @@ impl AmbiguityFault {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1128-1131
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:199-330
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:206-215
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:234-281
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:720-754
 /// The bases of a reported database nucleotide that NCBI's data loader reads for the reports of
 /// its alignments (`add`), the one model of those reads for BLASTN, TBLASTN and TBLASTX, of the
 /// subject itself and of a holder (`check_holder_read`). A batch's prefetch reads the subject
@@ -937,31 +940,81 @@ impl AmbiguityFault {
 /// subject row on the plus strand: bases `[L - e - 1, L - s + 1]` of the `L` bases of the
 /// sequence the Seq-id names for the plus range `[s, e]`, and no others. A report that reads the
 /// aligned strings (`FoundWriters::reads_aligned_rows`) reads the plus range and, for a subject
-/// row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. Only the end of the
-/// reads decides whether they read past ambiguity data shorter than their count
-/// (`AmbiguityReach::reads_past`), so the parts keep the plus ranges' greatest end and the lowest
-/// start of the flipped and the mirrored ones; `L` is the length of the sequence read (`to`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// row on the minus strand, the mirrored bases `[L - e - 1, L - s)` too. It reads a row segment by
+/// segment (the alignment's segments meet at its `joints`), with one iterator per row, which reads
+/// ahead where a read ends on a slice boundary (`seqdb::LOADER_SLICE`) at the end of the bases it
+/// has scanned: it loads the next `min(scanned, rest, 10^7)` bases of the strand (`scanned` the
+/// bases from the start of the slice of its first base, `rest` those left to the end of the
+/// strand), mirrored on the minus strand like its other reads. Only the end of the reads decides
+/// whether they read past ambiguity data shorter than their count
+/// (`AmbiguityReach::reads_past`), so the parts keep the plus ranges' greatest end (with the
+/// plus rows' read-ahead), the lowest start of the flipped and the mirrored ones, and the minus
+/// rows that read ahead (`MinusRow`, whose reach depends on `L`); `L` is the length of the sequence
+/// read (`to`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LoadedParts {
-    /// One past the last base of the plus ranges read (0: none).
+    /// One past the last base of the plus ranges read, and of a plus row's read-ahead (0: none).
     end: usize,
     /// The lowest start `s` of the ranges that a prefetch reads flipped.
     flipped: Option<usize>,
     /// The lowest start `s` of the ranges whose mirrored bases a report's strings read.
     mirrored: Option<usize>,
+    /// The subject rows on the minus strand whose reads end on a slice boundary.
+    ahead: Vec<MinusRow>,
+}
+
+/// A subject row on the minus strand that a report's strings read segment by segment
+/// (`LoadedParts`) from its plus end `top` down to its plus start `from`, with the plus starts of
+/// its reads (the ends of the reads on the minus strand) that lie on slice boundaries
+/// (`boundaries`, descending).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MinusRow {
+    top: usize,
+    from: usize,
+    boundaries: Vec<usize>,
+}
+
+/// The most bases that NCBI's sequence iterator reads ahead at once (`LoadedParts`).
+const READ_AHEAD_MAX: usize = 10_000_000;
+
+impl MinusRow {
+    /// The lowest plus base that the read-ahead of the row's iterator reaches in the sequence of
+    /// `length` bases (the row's `from` where it reads none ahead): its scanned bases, in plus
+    /// terms, run from `low` (the start of the slice of its first base, then each read's start)
+    /// up to the end of that slice (`high`), and a read that ends at `low` on a slice boundary
+    /// loads `min(high - low, low, 10^7)` more bases below `low`.
+    fn lowest(&self, length: usize) -> usize {
+        let slice = crate::seqdb::LOADER_SLICE;
+        let first = (self.top - 1) / slice * slice;
+        let high = (first + slice).min(length);
+        let (mut low, mut lowest) = (first, self.from);
+        for &boundary in &self.boundaries {
+            low = low.min(boundary);
+            if low == boundary {
+                let ahead = high.saturating_sub(boundary).min(boundary).min(READ_AHEAD_MAX);
+                lowest = lowest.min(boundary - ahead);
+                low = boundary - ahead;
+            }
+            low = low.min(boundary - slice);
+        }
+        lowest
+    }
 }
 
 impl LoadedParts {
-    /// Adds the reads of an alignment on the plus bases `[from, end)` of the subject: `prefetch`,
-    /// where a batch prefetches it, whether the prefetch flips its range (query row minus,
-    /// subject row plus); `strings`, where a report reads its aligned strings, whether their
+    /// Adds the reads of an alignment on the plus bases `[from, end)` of the subject, whose
+    /// segments meet at the plus bases `joints` (`segment_joints`; none for an ungapped one):
+    /// `prefetch`, where a batch prefetches it, whether the prefetch flips its range (query row
+    /// minus, subject row plus); `strings`, where a report reads its aligned strings, whether their
     /// subject row is on the minus strand.
     pub(crate) fn add(
         &mut self,
         (from, end): (usize, usize),
+        joints: impl IntoIterator<Item = usize>,
         prefetch: Option<bool>,
         strings: Option<bool>,
     ) {
+        let slice = crate::seqdb::LOADER_SLICE;
         if prefetch == Some(false) || strings.is_some() {
             self.end = self.end.max(end);
         }
@@ -969,8 +1022,48 @@ impl LoadedParts {
         if prefetch == Some(true) {
             lowest(&mut self.flipped);
         }
-        if strings == Some(true) {
+        let Some(minus) = strings else {
+            return;
+        };
+        if minus {
             lowest(&mut self.mirrored);
+        }
+        // The plus bases where the row's reads meet or end that lie on slice boundaries: the
+        // reads end there on the plus strand (the joints and `end`) or on the minus strand (the
+        // joints and `from`).
+        let ends = if minus { from } else { end };
+        let mut boundaries: Vec<usize> = joints
+            .into_iter()
+            .chain(std::iter::once(ends))
+            .filter(|&at| at % slice == 0 && at > 0 && (from..=end).contains(&at))
+            .collect();
+        if boundaries.is_empty() || end <= from {
+            return;
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        if minus {
+            boundaries.reverse();
+            self.ahead.push(MinusRow {
+                top: end,
+                from,
+                boundaries,
+            });
+            return;
+        }
+        // A plus row: its scanned bases run from the start of the slice of its first base
+        // (`first`) to `high`, the end of that slice, then of each read; a read that ends at
+        // `high` on a slice boundary loads `min(high - first, 10^7)` more bases (the cap at the
+        // sequence's end is `to`'s).
+        let first = from / slice * slice;
+        let mut high = first + slice;
+        for boundary in boundaries {
+            high = high.max(boundary);
+            if high == boundary {
+                high = boundary + (boundary - first).min(READ_AHEAD_MAX);
+                self.end = self.end.max(high);
+            }
+            high = high.max(boundary + slice);
         }
     }
 
@@ -983,17 +1076,42 @@ impl LoadedParts {
         };
         self.flipped = lowest(self.flipped, other.flipped);
         self.mirrored = lowest(self.mirrored, other.mirrored);
+        self.ahead.extend(other.ahead);
     }
 
     /// One past the last base that the reads reach in the sequence of `length` bases that they
-    /// read (0: none): a flipped range ends at `L - s + 2`, a mirrored one at `L - s`.
+    /// read (0: none): a flipped range ends at `L - s + 2`, a mirrored one at `L - s`, a minus
+    /// row that reads ahead at `L` less its lowest base (`MinusRow::lowest`).
     pub(crate) fn to(&self, length: usize) -> usize {
         let flipped = self
             .flipped
             .map_or(0, |from| (length + 2).saturating_sub(from));
         let mirrored = self.mirrored.map_or(0, |from| length.saturating_sub(from));
-        self.end.max(flipped).max(mirrored).min(length)
+        let ahead = self
+            .ahead
+            .iter()
+            .map(|row| length.saturating_sub(row.lowest(length)))
+            .max()
+            .unwrap_or(0);
+        self.end.max(flipped).max(mirrored).max(ahead).min(length)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:198-244
+/// The subject positions, in the units of the edit script `ops` counted from `start`, where the
+/// segments of its alignment meet (`LoadedParts::add`; one segment per operation): after each
+/// operation but the last, where an insertion (a gap in the subject) leaves them.
+pub(crate) fn segment_joints(
+    ops: &[crate::common::GapEditOp],
+    start: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    let last = ops.len().saturating_sub(1);
+    ops[..last].iter().scan(start, |at, op| {
+        if !matches!(op, crate::common::GapEditOp::Ins(_)) {
+            *at += op.num() as usize;
+        }
+        Some(*at)
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
@@ -5516,15 +5634,18 @@ impl<'d> ShownHolders<'d> {
         None
     }
 
-    /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
-    /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`): the
-    /// same length and the same letters as NCBI's data loader gives them. Of a nucleotide whose
-    /// last slices read past ambiguity data shorter than their count, the reports read only the
-    /// bases before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of
-    /// the read, `check_holder_read`, each program's traceback), so the letters compared are
-    /// those both sequences give there.
-    pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
+    /// Whether the subject `ordinal` and its holder `holder` have the same letters (`shown`'s
+    /// refusal of a holder of other letters where a table counts the search's; TBLASTN's pairwise
+    /// reports count such a holder's identities again,
+    /// `tblastn::database::ReportedSubjects::recounted`): the same length, and the holder's
+    /// letters as NCBI's data loader gives them where the subject's search reads its own. Of a
+    /// holder whose last slices read past ambiguity data shorter than their count, the reports
+    /// read only the bases before them (`NucleotideAmbiguity::loader_readable`; a read past them
+    /// is the error of the read, `check_holder_read`), so those are compared, with the subject's
+    /// letters as its search reads them (`SeqDb::stored_iupac_range_with`, whatever its own
+    /// slices give). A holder whose first slice reads past its data has no letters that a report
+    /// reads (each such read is that error), so nothing is compared.
+    pub(crate) fn same_letters(&self, ordinal: u32, holder: u32) -> Result<bool> {
         if self.protein() {
             let letters = |ordinal: u32| {
                 self.db
@@ -5532,29 +5653,31 @@ impl<'d> ShownHolders<'d> {
                     .map(|block| block.protein(0).to_vec())
                     .map_err(|error| database_error(error, self.program))
             };
-            return Ok(letters(ordinal)? == letters(other)?);
+            return Ok(letters(ordinal)? == letters(holder)?);
         }
         let ambiguity = |ordinal: u32| {
             self.db
                 .nucleotide_ambiguity(ordinal, crate::seqdb::RebuildDna::Na8)
                 .map_err(|error| database_error(error, self.program))
         };
-        let (ambiguity, other_ambiguity) = (ambiguity(ordinal)?, ambiguity(other)?);
-        if ambiguity.length() != other_ambiguity.length() {
+        let (ambiguity, holder_ambiguity) = (ambiguity(ordinal)?, ambiguity(holder)?);
+        if ambiguity.length() != holder_ambiguity.length() {
             return Ok(false);
         }
-        let readable = ambiguity
-            .loader_readable()
-            .min(other_ambiguity.loader_readable());
+        let readable = holder_ambiguity.loader_readable();
         if readable == 0 {
             return Ok(true);
         }
-        let letters = |ordinal: u32, ambiguity| {
-            self.db
-                .loader_iupac_range_with(ordinal, 0, readable, ambiguity)
-                .map_err(|error| database_error(error, self.program))
-        };
-        Ok(letters(ordinal, &ambiguity)? == letters(other, &other_ambiguity)?)
+        let read_error = |error| database_error(error, self.program);
+        let letters = self
+            .db
+            .stored_iupac_range_with(ordinal, 0, readable, &ambiguity)
+            .map_err(read_error)?;
+        let holder_letters = self
+            .db
+            .loader_iupac_range_with(holder, 0, readable, &holder_ambiguity)
+            .map_err(read_error)?;
+        Ok(letters == holder_letters)
     }
 }
 

@@ -2582,7 +2582,6 @@ pub(super) fn reported_subjects(
     // Whether a report reads the aligned strings, which read the subjects' bases through NCBI's
     // data loader (`shared::LoadedParts`).
     let strings = writers.reads_aligned_rows();
-    check_overruns_read(database, hit_lists, &prefetch, strings)?;
     // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below).
     let recorded = database
         .written_batch
@@ -2668,7 +2667,8 @@ pub(super) fn reported_subjects(
         database.program,
         lookups,
     );
-    // The parts of the subjects, by rank, that the reports read of their holders.
+    // The parts of the subjects, by rank, that the reports read of their holders or of a damaged
+    // subject itself.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
@@ -2726,9 +2726,20 @@ pub(super) fn reported_subjects(
                 )
             }
         };
-        // The reports read the subject's parts of a holder (`shared::LoadedParts`), whose reads
-        // are gathered by rank at the first holder.
-        if read != ordinal {
+        // The reports read the subject's parts (`shared::LoadedParts`), whose reads are gathered
+        // by rank at the first subject that needs them: of a holder (another sequence, whose
+        // Bioseq NCBI loads for the subject: `shared::check_holder_read`), or of the subject
+        // itself where it is traced on slices whose ambiguity data NCBI's rebuild of the whole
+        // sequence reads past (`BlastnDatabase::overruns`; none on an undamaged database), whose
+        // reads its data loader makes on the slices up to the one that holds the last base read
+        // (`seqdb::loader_end`): a read past the data (`AmbiguityReach::reads_past`) is the error
+        // of the read (`database_error`).
+        let overrun = if read == ordinal {
+            database.overruns.get(ordinal)
+        } else {
+            None
+        };
+        if read != ordinal || overrun.is_some() {
             let parts = holder_parts.get_or_init(|| {
                 let mut parts = vec![shared::LoadedParts::default(); ordinals.len()];
                 for (rank, read) in x_shown_parts(hit_lists, &prefetch, strings) {
@@ -2736,8 +2747,19 @@ pub(super) fn reported_subjects(
                 }
                 parts
             });
-            shared::check_holder_read(db, read, &parts[rank(ordinal) as usize])
-                .map_err(|error| database_error(error, database.program))?;
+            let parts = &parts[rank(ordinal) as usize];
+            if let Some(overrun) = overrun {
+                let to = parts.to(overrun.length);
+                if overrun
+                    .reach
+                    .reads_past(crate::seqdb::loader_end(overrun.length, to))
+                {
+                    return Err(shared::database_error_of(&overrun.error, database.program));
+                }
+            } else {
+                shared::check_holder_read(db, read, parts)
+                    .map_err(|error| database_error(error, database.program))?;
+            }
         }
         let store = if letters {
             Some(reported_store(db, read, database.program)?)
@@ -2816,53 +2838,17 @@ pub(super) fn reported_subjects(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1153
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
-/// The reports' reads of the subjects traced on slices whose ambiguity data NCBI's rebuild of the
-/// whole sequence reads past (`BlastnDatabase::overruns`): a batch that prefetches
-/// (`BatchPrefetch::prefetches`), and the reports that read the aligned strings (`strings`), read
-/// each subject's parts (`x_shown_parts`) through NCBI's data loader, whose slices up to the one
-/// that holds the last base read (`seqdb::loader_end`) read the data up to their end; a read past
-/// them (`AmbiguityReach::reads_past`) is the error of the read (`database_error`).
-fn check_overruns_read(
-    database: &BlastnDatabase,
-    hit_lists: &[Option<BlastnHitList>],
-    prefetch: &shared::BatchPrefetch,
-    strings: bool,
-) -> Result<()> {
-    if !database
-        .overruns
-        .any
-        .load(std::sync::atomic::Ordering::Acquire)
-    {
-        return Ok(());
-    }
-    for (oid, parts) in x_shown_parts(hit_lists, prefetch, strings) {
-        let Some(overrun) = database.overruns.get(oid) else {
-            continue;
-        };
-        let to = parts.to(overrun.length);
-        if overrun
-            .reach
-            .reads_past(crate::seqdb::loader_end(overrun.length, to))
-        {
-            return Err(shared::database_error_of(&overrun.error, database.program));
-        }
-    }
-    Ok(())
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-956
-/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`,
-/// and `shared::check_holder_read` of their holders), as `hit_lists` names them, with the parts
-/// that each of their lists reads (`shared::LoadedParts`): of the queries whose batch prefetches
-/// (`BatchPrefetch::prefetches`), each HSP's subject range, flipped on the query's minus strand
-/// (whose Seq-align has the query row on the minus strand and the subject row on the plus
-/// strand), and, where a report reads the aligned strings (`strings`), of every query, the range
-/// with, on the minus strand, its mirrored bases (the reports reverse a minus-strand Seq-align's
-/// rows, so the subject row is on the minus strand).
+/// The subjects whose bases the reports read through NCBI's data loader (`reported_subjects`: of
+/// the subjects of `BlastnDatabase::overruns`, and `shared::check_holder_read` of their holders),
+/// as `hit_lists` names them, with the parts that each of their lists reads
+/// (`shared::LoadedParts`): of the queries whose batch prefetches (`BatchPrefetch::prefetches`),
+/// each HSP's subject range, flipped on the query's minus strand (whose Seq-align has the query
+/// row on the minus strand and the subject row on the plus strand), and, where a report reads the
+/// aligned strings (`strings`), of every query, the range with, on the minus strand, its mirrored
+/// bases (the reports reverse a minus-strand Seq-align's rows, so the subject row is on the minus
+/// strand), read segment by segment (`shared::segment_joints`).
 fn x_shown_parts<'h>(
     hit_lists: &'h [Option<BlastnHitList>],
     prefetch: &'h shared::BatchPrefetch,
@@ -2884,6 +2870,10 @@ fn x_shown_parts<'h>(
                         let minus = hsp.query_frame < 0;
                         parts.add(
                             (hsp.internal_s_offset_0, hsp.internal_s_end_0),
+                            shared::segment_joints(
+                                hsp.gap_info.as_deref().unwrap_or_default(),
+                                hsp.internal_s_offset_0,
+                            ),
                             prefetches.then_some(minus),
                             strings.then_some(minus),
                         );
@@ -2910,7 +2900,7 @@ fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucle
     let block = x_read_sequence(db, ordinal).map_err(read_error)?;
     // A sequence whose ambiguity data NCBI's rebuild of the whole sequence reads past is reported
     // only where its traceback and its reports read slices before the reach
-    // (`check_overruns_read`); the loader's slices are rebuilt from every entry the data hold.
+    // (`reported_subjects`); the loader's slices are rebuilt from every entry the data hold.
     let (length, runs, _) = block.nucleotide_stored_reach(0).map_err(read_error)?;
     let packed = block.x_into_nucleotide_packed();
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {

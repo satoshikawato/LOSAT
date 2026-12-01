@@ -271,6 +271,28 @@ class TestCodeTests(unittest.TestCase):
                 },
             )
 
+    def test_a_cfg_test_match_arm_ends_at_its_body(self) -> None:
+        text = (
+            "fn f(x: u32, s: &S, k: u32) -> bool {\n"
+            "    match x {\n"
+            "        #[cfg(test)]\n"
+            "        0 => { s.probe(k) }\n"
+            "        1 => { s.kept(k) }\n"
+            "        #[cfg(test)]\n"
+            "        2 => if k > 0 { s.probe(k) } else { s.probe(0) }\n"
+            "        3 => match k { 0 => s.kept(k), _ => false }\n"
+            "        #[cfg(test)]\n"
+            "        4 => s.probe(k),\n"
+            "        _ => s.kept(k),\n"
+            "    }\n"
+            "}\n"
+        )
+        source = ratchet.SourceFile("x.rs", text)
+        probes = [i for i in range(len(text)) if text.startswith("probe", i)]
+        kept = [i for i in range(len(text)) if text.startswith("kept", i)]
+        self.assertEqual([source.in_test(i) for i in probes], [True, True, True, True])
+        self.assertEqual([source.in_test(i) for i in kept], [False, False, False])
+
     def test_which_cfg_predicates_require_test(self) -> None:
         requires = ratchet.cfg_requires_test
         self.assertTrue(requires("test"))

@@ -109,6 +109,7 @@ FIELD_RE = re.compile(r"(?:pub\s*(?:\([^()]*\))?\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:(
 EXTERN_CRATE_RE = re.compile(r"extern\s+crate\b")
 ELSE_RE = re.compile(r"\s*else\b\s*")
 SCAN_RE = re.compile(r"[;,()\[\]{}]")
+ARM_SCAN_RE = re.compile(r"=>|[(\[{]")
 FIELD_SCAN_RE = re.compile(r"->|[;,()\[\]{}<>]")
 
 # A path that starts at the crate root or a parent module (also `self::super::`). `$crate` (macros)
@@ -437,7 +438,31 @@ class SourceFile:
             return pairs.get(i, len(masked) - 1) + 1
         if FIELD_RE.match(masked, i):
             return self._field_end(i)
-        return self._scan(i, stop_at_block=False, stop_at_comma=True)
+        end = self._scan(i, stop_at_block=False, stop_at_comma=True)
+        return self._arm_end(i, end) or end
+
+    def _arm_end(self, i: int, end: int) -> int | None:
+        """A match arm `pat => { .. }` (or `=> if ..`, `=> match ..`) needs no `,`: it ends at its
+        body's block, not at the next `,` after the arms that follow."""
+        masked, pairs = self.masked, self.pairs
+        while True:
+            m = ARM_SCAN_RE.search(masked, i, end)
+            if m is None:
+                return None
+            if m.group() != "=>":
+                close = pairs.get(m.start())
+                if close is None:
+                    return None
+                i = close + 1
+                continue
+            body = SPACE_RE.match(masked, m.end()).end()
+            if masked.startswith("{", body):
+                close = pairs.get(body)
+                return None if close is None else close + 1
+            flow = ITEM_RE.match(masked, body)
+            if flow and flow.group(1) in FLOW_ITEMS:
+                return self._extent(body)
+            return None
 
     def in_test(self, offset: int) -> bool:
         return self.whole_file_test or any(a <= offset < b for a, b in self.test_spans)

@@ -280,9 +280,23 @@ impl<'a> ReadAlign<'a> {
     /// (`pair_dense_seg`).
     pub(crate) fn dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         match self.variant() {
-            "std" => self.std_dense_seg(both_nucleotide),
+            "std" => self
+                .std_dense_seg(both_nucleotide)
+                .and_then(|ds| rows_with_letters(&ds).map(|()| ds)),
             _ => self.pair_dense_seg(),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+    /// `GetAlignmentLength` of a Std-seg Seq-align without NCBI's `kTranslation`: `GetAlnStop()
+    /// + 1` of the `CAlnMap` of its `CreateDensegFromStdseg` (`std_dense_seg`), the sum of the
+    /// segments' lengths, which `CAlnMap` reads also where a row has no letters (the Seq-align of
+    /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
+    /// throws only where the description table reads it).
+    pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
+        let ds = self.std_dense_seg(false)?;
+        Ok(ds.lens.iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1210
@@ -389,7 +403,8 @@ impl<'a> ReadAlign<'a> {
     /// segment does not decide are none where no segment decides any (the rows of equal
     /// lengths, TBLASTX's). NCBI's exceptions (`CSeqalignException::eInvalidInputAlignment`) are
     /// its own; a location of another kind, which NCBI reads through a null Seq-id, and a
-    /// Std-seg of more rows than the first, read past NCBI's vectors, are refused.
+    /// Std-seg of more rows than the first, read past NCBI's vectors, are refused. A row may have
+    /// no letters (`pair_of_rows`): `dense_seg` refuses it.
     fn std_dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         let thrown = |line: u32, message: String| -> ReadStop {
             Stop::Exception(seq_align_exception(
@@ -600,7 +615,7 @@ impl<'a> ReadAlign<'a> {
             }
             pair_widths = [widths[0], widths[1]];
         }
-        pair_of(
+        pair_of_rows(
             starts,
             lens.into_iter().map(i64::from).collect(),
             [strand(strands[0]), strand(strands[1])],
@@ -621,8 +636,33 @@ fn seq_pos(value: V<'_>) -> Result<u32, ReadStop> {
 /// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
 /// the rows' `widths`, whether it was `translated` and whether the tabular formats reverse it
 /// (`first_minus`): at least one segment, the starts from -1 to 2^31 - 1, the lengths to 2^31 - 2
-/// and letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled).
+/// and letters in each row (`rows_with_letters`; `CAlnMap`'s rows of gaps only throw in NCBI's
+/// report: not modelled).
 fn pair_of(
+    starts: Vec<i64>,
+    lens: Vec<i64>,
+    strands: [Strand; 2],
+    widths: [u32; 2],
+    translated: bool,
+    first_minus: bool,
+) -> Result<PairDenseg, ReadStop> {
+    let ds = pair_of_rows(starts, lens, strands, widths, translated, first_minus)?;
+    rows_with_letters(&ds)?;
+    Ok(ds)
+}
+
+/// That each row of `ds` has letters in a segment (`pair_of`).
+fn rows_with_letters(ds: &PairDenseg) -> Result<(), ReadStop> {
+    for row in 0..2 {
+        if !ds.starts.iter().skip(row).step_by(2).any(|&start| start >= 0) {
+            return Err(ReadStop::Unsupported("an alignment row without letters"));
+        }
+    }
+    Ok(())
+}
+
+/// `pair_of` without the check that each row has letters.
+fn pair_of_rows(
     starts: Vec<i64>,
     lens: Vec<i64>,
     strands: [Strand; 2],
@@ -653,11 +693,6 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment start outside -1 to 2^31 - 1",
         ))?;
-    for row in 0..2 {
-        if !(0..numseg).any(|seg| starts[seg * 2 + row] >= 0) {
-            return Err(ReadStop::Unsupported("an alignment row without letters"));
-        }
-    }
     Ok(PairDenseg {
         starts,
         lens,

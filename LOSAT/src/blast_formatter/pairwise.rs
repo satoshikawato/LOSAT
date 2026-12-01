@@ -426,8 +426,27 @@ pub(super) fn print_object(
                 }
             }
             if unconverted.is_none() && table_reads && align.variant() == "std" {
-                match align.dense_seg(translated == Some(Translated::Tblastx)) {
+                let converted = align.dense_seg(translated == Some(Translated::Tblastx));
+                // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
+                // The description table converts without TBLASTX's translation: without a sort,
+                // a Seq-align that only the translation fails is the alignment display's, as
+                // below (under a sort, `sorted_conversions` reads its plain conversion).
+                let display_only = converted.is_err()
+                    && !sort.sorts()
+                    && translated == Some(Translated::Tblastx)
+                    && align.std_alignment_length().is_ok();
+                match converted {
                     Ok(_) => {}
+                    Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
+                        if end.is_none()
+                            && s_idx < formatting.counts.num_alignments
+                            && !super::archive::is_serial_exception(&exception)
+                        {
+                            end = Some((aligns.len(), exception));
+                        }
+                    }
+                    Err(_) if display_only => {}
                     Err(ReadStop::Stop(stop)) if sort.sorts() => {
                         sorted_failures.push((aligns.len(), stop))
                     }
@@ -2746,12 +2765,13 @@ fn sorted_conversions(
                 // TBLASTX: where only the translation of the Dense-seg throws, `GetAlignmentLength`
                 // without `kTranslation` reads the Dense-seg's columns (NCBI BLAST+ 2.17.0, a
                 // TBLASTX archive followed by a BLASTX one under `-sorthsps 3`, line RG-F3 4C20).
+                // A gap's Std-seg of `PrepareBlastUngappedSeqalign` converts too: its row without
+                // letters throws only in the description table's `GetSeqRange` (NCBI BLAST+
+                // 2.17.0, in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
                 let plain = tblastx
-                    .then(|| align.dense_seg(false).ok())
-                    .flatten()
-                    .and_then(|ds| columns(ds).ok());
-                let length = plain.map_or(0, |(length, _, _)| length);
-                (length, range(0), range(1), true, plain.is_some())
+                    .then(|| align.std_alignment_length().ok())
+                    .flatten();
+                (plain.unwrap_or(0), range(0), range(1), true, plain.is_some())
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
                 let (length, query, subject) =
@@ -2784,13 +2804,21 @@ fn sorted_conversions(
             .ok()
             .map(|u| refused(unsupported[u].1))
     };
-    // The first Seq-align of `group` (by its place in it) that does not convert.
-    let first_unconverted = |group: &[usize]| {
-        group.iter().enumerate().find_map(|(k, &i)| {
-            failure(i)
-                .map(|f| Ok((k, f)))
-                .or_else(|| not_written(i).map(Err))
-        })
+    // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
+    // The first Seq-align of `group` (by its place in it) that does not convert; in the
+    // description table (`table`), which converts without TBLASTX's translation, one that only
+    // the translation fails (`SortValues::untranslated`) converts.
+    let first_unconverted = |group: &[usize], table: bool| {
+        group
+            .iter()
+            .enumerate()
+            .filter(|&(_, &i)| !(table && values[i].untranslated))
+            .find_map(|(k, &i)| {
+                failure(i)
+                    .map(|f| Ok((k, f)))
+                    .or_else(|| not_written(i).map(Err))
+            })
     };
     // The stop of row `row` of Seq-align `i`, or of its first row that does not read.
     let range_stop = |i: usize, row: Option<usize>| {
@@ -2821,7 +2849,7 @@ fn sorted_conversions(
         if let Some(stop) = group.iter().find_map(|&i| range_stop(i, None)) {
             return Ok(SortedConversions::Stop(stop));
         }
-        if let Some(first) = first_unconverted(group) {
+        if let Some(first) = first_unconverted(group, true) {
             return take(first?.1);
         }
     }
@@ -2839,7 +2867,7 @@ fn sorted_conversions(
         at.into_iter().map(placeholder).collect::<Vec<_>>()
     };
     for (g, group) in groups.iter().enumerate().take(num_alignments) {
-        let Some(first) = first_unconverted(group) else {
+        let Some(first) = first_unconverted(group, false) else {
             continue;
         };
         let (k, f) = first?;

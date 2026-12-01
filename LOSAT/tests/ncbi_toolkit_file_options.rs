@@ -757,7 +757,9 @@ fn losats_refusals_stay_on_the_terminal() {
 /// `WARNING:  <token> is not a valid seqid string.` is a plain `cerr`: with `-logfile` it stays
 /// on the standard error in NCBI's count and the log file gets none of it, also in tblastx,
 /// rpsblast and rpstblastn, whose run messages go to the log file (rpstblastn's FASTA reader
-/// warning here).
+/// warning here). The library gives the command line's bytes in the programs it runs
+/// (`check_library`); rpsblast and rpstblastn have no program of the library API yet
+/// (`api::Program::parse`), whose refusal is its whole answer.
 #[test]
 fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
     let dir = scratch("alias_list");
@@ -765,11 +767,41 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
     let path = |name: &str| tests.join(name).to_str().unwrap().to_owned();
     let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
     let cases: [(&str, String, String, &[&str], usize); 5] = [
-        ("rpsblast", path("idlist/dt_sqff"), path("delta/q_serpin.faa"), &["-evalue", "1e-10"], 3),
-        ("rpstblastn", path("idlist/dt_sqff"), path("idlist/dtq.fna"), &[], 3),
-        ("tblastx", path("idlist/n4_sqff"), path("idlist/lnq.fna"), &["-evalue", "1e-5"], 2),
-        ("tblastx", path("idlist/n4_sqffn"), path("idlist/lnq.fna"), &["-evalue", "1e-5"], 1),
-        ("blastp", path("idlist/g4_sqff"), path("idlist/q.faa"), &["-evalue", "1e-10"], 2),
+        (
+            "rpsblast",
+            path("idlist/dt_sqff"),
+            path("delta/q_serpin.faa"),
+            &["-evalue", "1e-10"],
+            3,
+        ),
+        (
+            "rpstblastn",
+            path("idlist/dt_sqff"),
+            path("idlist/dtq.fna"),
+            &[],
+            3,
+        ),
+        (
+            "tblastx",
+            path("idlist/n4_sqff"),
+            path("idlist/lnq.fna"),
+            &["-evalue", "1e-5"],
+            2,
+        ),
+        (
+            "tblastx",
+            path("idlist/n4_sqffn"),
+            path("idlist/lnq.fna"),
+            &["-evalue", "1e-5"],
+            1,
+        ),
+        (
+            "blastp",
+            path("idlist/g4_sqff"),
+            path("idlist/q.faa"),
+            &["-evalue", "1e-10"],
+            2,
+        ),
     ];
     for (program, db, query, extra, lines) in &cases {
         let _ = fs::remove_file(dir.join("log.txt"));
@@ -781,7 +813,24 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
         assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");
         let log = fs::read_to_string(dir.join("log.txt")).unwrap();
         assert!(!log.contains("valid seqid"), "{words:?}: {log}");
-        check_library(&dir, &words, &[], &run);
+        if matches!(*program, "rpsblast" | "rpstblastn") {
+            let library = library_in(&dir, &words, &[]);
+            assert_eq!(
+                (
+                    library.status.code(),
+                    text(&library.stdout),
+                    text(&library.stderr)
+                ),
+                (
+                    Some(1),
+                    String::new(),
+                    format!("{program} is not available through the library API\n")
+                ),
+                "{words:?}"
+            );
+        } else {
+            check_library(&dir, &words, &[], &run);
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }

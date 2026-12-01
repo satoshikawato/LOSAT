@@ -384,7 +384,9 @@ fn the_ipg_refusal_comes_after_the_alias_line() {
     let want = String::from_utf8(expected("AF06.stderr")).unwrap();
     let first = want.split_inclusive('\n').next().unwrap();
     assert!(stdout.is_empty(), "AF06: stdout");
-    let refusal = stderr.strip_prefix(first).unwrap_or_else(|| panic!("AF06: {stderr}"));
+    let refusal = stderr
+        .strip_prefix(first)
+        .unwrap_or_else(|| panic!("AF06: {stderr}"));
     assert_eq!(refusal.lines().count(), 1, "AF06: {stderr}");
     assert!(refusal.contains("LOSAT's BLASTDBCMD"), "AF06: {stderr}");
     assert_eq!(code, 1, "AF06: exit status");

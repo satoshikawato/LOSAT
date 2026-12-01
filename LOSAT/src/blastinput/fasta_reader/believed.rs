@@ -348,63 +348,6 @@ pub(crate) fn duplicate_id(
     None
 }
 
-/// With outfmt 0, LOSAT's refusal of a query that is also a subject (`BelievedIds::shared`) and has
-/// masks (`masked`, by query; with `-lcase_masking` the lower-case letters of either copy too):
-/// `CDisplaySeqalign::x_FillLocList` finds a mask's row by its id, and the two rows have one id, so
-/// it draws the mask at the other row's places (`dropin-survey-20261029/DI7/DECISIONS.md` 19).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4292-4306
-pub(crate) fn refuse_shared_masks(
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for (index, record) in queries.iter().enumerate() {
-        let Some(ids) = record.believed() else {
-            continue;
-        };
-        let Some(shared) = ids.shared else {
-            continue;
-        };
-        if masked(index) || (lcase_masking && shared.lowercase) {
-            let mut fasta = Vec::new();
-            label::fasta(&ids.best, &mut fasta);
-            anyhow::bail!(
-                "the record {} is both a query and a subject under -parse_deflines and has masks \
-                 (NCBI BLAST+ draws them at the other record's places in outfmt 0); this is not \
-                 supported by LOSAT's {program}",
-                String::from_utf8_lossy(&fasta)
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `refuse_shared_masks` as the refusal of outfmt 0 alone (`FormatRefusal::check`), in each
-/// outfmt 0 output of a call (`refusals`), before any format of the call is written: the command
-/// line's run of outfmt 0 stops with it, and a call of several formats in which outfmt 0 fails
-/// alone (LOSAT Web's outfmt 0 when the argv asks for another) writes the others, as the command
-/// line's run of each of them does (line WQA's sweep, D7, 2026-11-19). BLASTN, BLASTP and TBLASTX
-/// make it so.
-pub(crate) fn refuse_shared_masks_in<'r>(
-    refusals: impl IntoIterator<Item = &'r mut crate::api::local_blast::FormatRefusal>,
-    queries: &[super::FastaRecord],
-    masked: impl Fn(usize) -> bool,
-    lcase_masking: bool,
-    program: &str,
-) -> anyhow::Result<()> {
-    for refusal in refusals {
-        refusal.check(refuse_shared_masks(
-            queries,
-            &masked,
-            lcase_masking,
-            program,
-        ))?;
-    }
-    Ok(())
-}
-
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a
 /// protein, `None` when none does.
 ///

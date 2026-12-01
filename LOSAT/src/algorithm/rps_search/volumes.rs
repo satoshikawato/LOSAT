@@ -115,9 +115,9 @@ impl RpsUnit {
 
     /// The unit of the `-db` name with all its alias keys, the only unit of one volume
     /// (`SeqDb::statistics`).
-    fn of_name(db: &SeqDb) -> Self {
-        let statistics = db.statistics();
-        Self {
+    fn of_name(db: &SeqDb) -> std::result::Result<Self, crate::seqdb::SeqDbError> {
+        let statistics = db.statistics()?;
+        Ok(Self {
             total: statistics.gumbel_db_length,
             setup_total: statistics.setup_total,
             setup_count: statistics.setup_count,
@@ -125,7 +125,7 @@ impl RpsUnit {
             min_length: statistics.min_length,
             engine_size: i128::from(statistics.engine_db_length) + i128::from(db.ncbi_num_seqs()),
             sorts_results: statistics.sorts_results(),
-        }
+        })
     }
 
     /// The unit of a bare volume of several (`s_ModifyVolumePaths`): its own totals, no STATS
@@ -192,7 +192,9 @@ impl RpsUnits {
     pub(crate) fn of(db: &SeqDb, searchsp: i64, dbsize: i64, program: &str) -> Result<Self> {
         let volumes = RpsVolumeSet::of(db);
         let units = if volumes.order.len() <= 1 {
-            vec![RpsUnit::of_name(db)]
+            vec![RpsUnit::of_name(db).map_err(|error| {
+                crate::algorithm::common::database::database_error(error, program)
+            })?]
         } else {
             volumes
                 .order

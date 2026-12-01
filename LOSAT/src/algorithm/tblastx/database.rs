@@ -49,6 +49,10 @@ use super::subjects::SubjectSetNumbers;
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct TblastxDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// Whether the first header of some volume holds parsed Seq-ids (`shared::check_seqids`).
     parsed: bool,
@@ -150,11 +154,16 @@ impl TblastxDatabase {
             app.name(),
             app.ncbi_name(),
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, app.name()))?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_cutoffs`, `shared::check_setup_count`).
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             parsed,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -195,7 +204,7 @@ impl TblastxDatabase {
     /// total and NCBI's `Int4` count, `BlastSeqSrcGetTotLen` for the linking, the average subject
     /// length), with `-dbsize`.
     pub(crate) fn numbers(&self, dbsize: Option<i64>) -> SubjectSetNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         SubjectSetNumbers {
             total: statistics.setup_total,
             count: i64::from(statistics.setup_count),
@@ -218,7 +227,7 @@ impl TblastxDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).

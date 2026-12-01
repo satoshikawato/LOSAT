@@ -1352,6 +1352,7 @@ fn search_database(
     let stream = opened.map(|(longest, scan_count)| {
         super::x_db_stream::XStreamDb::with_scan_count_long(
             database.x_seqdb(),
+            database.statistics(),
             longest,
             scan_count,
             allow_long,

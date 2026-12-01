@@ -92,11 +92,11 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
 fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes};
-    let parsed = |names: &[&str], letters: usize| -> Vec<FastaRecord> {
+    let parsed = |names: &[&str], letters: &[u8]| -> Vec<FastaRecord> {
         let mut text = Vec::new();
         for name in names {
             text.extend_from_slice(format!(">{name}\n").as_bytes());
-            text.extend_from_slice(&record("x", letters).sequence);
+            text.extend_from_slice(letters);
             text.push(b'\n');
         }
         let config = ReaderConfig::query("BLASTX", false, false).with_parse_deflines(true);
@@ -110,14 +110,21 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         .map(|read| FastaRecord {
             title: read.title,
             source: read.source,
-            ..record("x", letters)
+            sequence: letters.to_vec(),
+            ..record("x", 0)
         })
         .collect()
     };
     let options = super::super::stage_c_tests::options();
-    let first = parsed(&["q1", "q2"], 300);
-    // The second `q1`, with a title that the documents refuse.
-    let mut second = parsed(&["q1"], 300);
+    let letters = record("x", 300).sequence;
+    let first = parsed(&["q1", "q2"], &letters);
+    // The second `q1`, with other letters (a record repeated as read is searched, line DBID U1d)
+    // and a title that the documents refuse.
+    let other: Vec<u8> = letters
+        .iter()
+        .map(|&letter| if letter == b'A' { b'C' } else { b'A' })
+        .collect();
+    let mut second = parsed(&["q1"], &other);
     second[0].title = b", ,".to_vec();
     let found = scan_queries(
         &options,
@@ -149,7 +156,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         "{refusal}"
     );
     // The second `q1` without letters: NCBI fails its batch, which adds nothing.
-    let empty = parsed(&["q1"], 0);
+    let empty = parsed(&["q1"], &[]);
     let found = scan_queries(
         &options,
         false,

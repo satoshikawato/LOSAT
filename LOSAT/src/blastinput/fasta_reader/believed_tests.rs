@@ -436,6 +436,33 @@ fn one_record_is_marked_whatever_the_case_of_either_copy() {
     }
 }
 
+// Line DBID item U1d (2026-12-01): a query reader marks each record whose ids it reads from the
+// defline, with or without the scope of both roles, by its defline as written and its letters in
+// upper case (`query_batch::QueryScope::add` tells the same record again by it); a subject reader
+// marks none outside that scope, and a record of generated ids has none.
+#[test]
+fn a_query_record_is_marked_by_its_defline_and_letters() {
+    let records = read(
+        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n>lcl|q1:1-2 t\nACGT\n",
+        false,
+    )
+    .unwrap();
+    let marks: Vec<_> = records.iter().map(|record| ids_of(record).mark).collect();
+    assert!(marks[..5].iter().all(Option::is_some), "{marks:?}");
+    assert_eq!(marks[0], marks[1]);
+    for other in &marks[2..5] {
+        assert_ne!(marks[0], *other);
+    }
+    assert_eq!(marks[5], None);
+    let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(b">lcl|q1 t\nACGT\n", config);
+    let subjects = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    assert_eq!(ids_of(&subjects[0]).mark, None);
+    let scope = std::sync::Arc::new(IdScope::default());
+    let queries = read_in(&scope, "query", "BLASTN", false, b">lcl|q1 t\nacGT\n").unwrap();
+    assert_eq!(ids_of(&queries[0]).mark, marks[0]);
+}
+
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).
 #[test]
 fn a_nucleotide_and_a_protein_reader_do_not_read_one_record() {

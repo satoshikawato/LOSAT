@@ -316,6 +316,9 @@ pub(crate) struct QueryScope {
     /// of `scope_keys`, and the letters of the whole record (`add`), by which NCBI's reader counts
     /// a later record with that id (`Meets::Repeat`).
     first_records: std::collections::HashMap<u64, (usize, usize)>,
+    /// The mark (`BelievedIds::mark`) of each record of `first_records` that `add` added, by its
+    /// number in the scope: a later record with its ids and its mark is the same record again.
+    marks: std::collections::HashMap<usize, crate::seqid::id_scope::RecordMark>,
     /// The records of the batches added to the scope before the one being added.
     records: usize,
     /// The forms of the scope's ids (`id_scope::match_form`), by which an earlier id may be one of
@@ -362,25 +365,31 @@ enum Meets {
 }
 
 impl QueryScope {
-    /// Adds the ids `ids` of a query record (`record`: its number in the scope and its letters), or
-    /// LOSAT's refusal of a record whose id another record of the scope has
-    /// (`believed::duplicate_id`). Whether an earlier id of the scope may be one of `ids` in
-    /// another form (`add_version_form`). `program` and `name` as `duplicate_id` reads them.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (each
+    // record joins the scope) and 438-463 (its Seq-loc: the best of its ids, its own interval)
+    /// Adds the ids of a query record (`believed`; `record`: its number in the scope and its
+    /// letters), or LOSAT's refusal of a record whose id another record of the scope has
+    /// (`believed::duplicate_id`), unless it is that record again (`repeats_record`). Whether an
+    /// earlier id of the scope may be one of the record's in another form (`add_version_form`).
+    /// `program` and `name` as `duplicate_id` reads them.
     fn add(
         &mut self,
-        ids: &[crate::seqid::ParsedSeqId],
+        believed: &crate::blastinput::fasta_reader::believed::BelievedIds,
         record: (usize, usize),
         program: &str,
         name: &str,
     ) -> anyhow::Result<bool> {
-        if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
-            ids,
-            &mut self.keys,
-            "query",
-            program,
-            name,
-        ) {
-            return Err(refusal);
+        let ids = believed.ids.as_slice();
+        if !self.repeats_record(believed, program) {
+            if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
+                ids,
+                &mut self.keys,
+                "query",
+                program,
+                name,
+            ) {
+                return Err(refusal);
+            }
         }
         // `duplicate_id` keeps the version's kind of two BLASTN queries only. The scope keeps the
         // `kind_keys` of every id, as `add_ids` does: by them a database sequence's id that matches
@@ -392,26 +401,67 @@ impl QueryScope {
             crate::seqid::id_scope::kind_keys(id, &mut kinds);
             self.keys.extend(kinds.iter().copied());
         }
-        self.note_first(ids, record);
+        if self.note_first(ids, record) {
+            if let Some(mark) = believed.mark {
+                self.marks.insert(record.0, mark);
+            }
+        }
         Ok(other_form)
     }
 
+    /// Whether the query record of `believed` is the earlier record of the scope that its ids find
+    /// again: its ids find that one record (`Meets::Repeat`), and its defline as written and its
+    /// letters are that record's (`BelievedIds::mark`; a lower-case mask aside, which stays each
+    /// record's own). NCBI's scope holds both records under one id; its set-up reads the repeat's
+    /// own interval in the earlier record's letters, and its formatter shows the earlier record's
+    /// title and length for it, which are the repeat's own: LOSAT searches and shows the repeat as
+    /// read (NCBI BLAST+ 2.17.0, probe of line DBID item U1d: concatenated QIIME2 representative
+    /// sequences whose md5 ids repeat with their letters, every program and format).
+    fn repeats_record(
+        &self,
+        believed: &crate::blastinput::fasta_reader::believed::BelievedIds,
+        program: &str,
+    ) -> bool {
+        let Some(mark) = believed.mark else {
+            return false;
+        };
+        match self.find(&believed.ids, program) {
+            (Meets::Repeat { first: Some(_) }, Some(first)) => {
+                self.marks.get(&first) == Some(&mark)
+            }
+            _ => false,
+        }
+    }
+
     /// Notes `record` (its number in the scope and its letters) for the keys of `ids` that no
-    /// earlier record of the scope has.
-    fn note_first(&mut self, ids: &[crate::seqid::ParsedSeqId], record: (usize, usize)) {
+    /// earlier record of the scope has; whether it noted one.
+    fn note_first(&mut self, ids: &[crate::seqid::ParsedSeqId], record: (usize, usize)) -> bool {
         let mut keys = Vec::new();
+        let mut noted = false;
         for id in ids {
             keys.clear();
             crate::seqid::defline_set::scope_keys(id, &mut keys);
             for &key in &keys {
-                self.first_records.entry(key).or_insert(record);
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.first_records.entry(key)
+                {
+                    entry.insert(record);
+                    noted = true;
+                }
             }
         }
+        noted
     }
 
     /// How the ids `ids` of a record meet those of the scope (`Meets`), by the kinds of
     /// `believed::duplicate_id`.
     fn meets(&self, ids: &[crate::seqid::ParsedSeqId], program: &str) -> Meets {
+        self.find(ids, program).0
+    }
+
+    /// `meets`, and the number in the scope of the one earlier record that the ids find, where
+    /// they find one.
+    fn find(&self, ids: &[crate::seqid::ParsedSeqId], program: &str) -> (Meets, Option<usize>) {
         let mut keys = Vec::new();
         let (mut known, mut new, mut other) = (false, false, false);
         // The earlier record of the scope that the ids find, while they find one only.
@@ -441,12 +491,15 @@ impl QueryScope {
                 && crate::seqid::id_scope::version_keys(id)
                     .is_some_and(|(_, version)| self.keys.contains(&version));
         }
-        let first = first.flatten().map(|(_, letters)| letters);
-        match (known, new, other) {
+        let first = first.flatten();
+        let meets = match (known, new, other) {
             (false, _, false) => Meets::New,
-            (true, false, false) => Meets::Repeat { first },
+            (true, false, false) => Meets::Repeat {
+                first: first.map(|(_, letters)| letters),
+            },
             _ => Meets::Other,
-        }
+        };
+        (meets, first.map(|(number, _)| number))
     }
 
     /// Adds the ids `ids` of a record (its number in the scope and its letters) whatever the scope
@@ -850,7 +903,9 @@ pub(crate) fn believed_queries(
 /// NCBI's scope finds a sequence by its id, so two queries of one scope with one id show as one
 /// (the first: its letters are searched for both), and a reported database sequence with the id
 /// of a query of its scope shows as that query (`DI7/DECISIONS.md` 8, 12 of the drop-in survey;
-/// `common::database::refuse_id_of_a_query`). LOSAT refuses both.
+/// `common::database::refuse_id_of_a_query`). LOSAT refuses both, except a query that repeats the
+/// earlier one as written, its defline and its letters: what NCBI finds again is that query's own
+/// record, which LOSAT searches and shows as read (`QueryScope::repeats_record`).
 #[derive(Debug)]
 pub(crate) struct QueryScopes {
     span: QueryScopeSpan,
@@ -1729,6 +1784,7 @@ impl QueryScopes {
             // A scope of one batch takes no more records: its first records are not needed.
             if let Some(scope) = self.scopes.last_mut() {
                 scope.first_records = Default::default();
+                scope.marks = Default::default();
             }
             self.scopes.push(QueryScope::default());
             self.starts.push(first_searched);
@@ -1775,7 +1831,7 @@ impl QueryScopes {
                 other_form = if message.is_some() {
                     scope.add_after_refusal(&believed.ids, record)
                 } else {
-                    match scope.add(&believed.ids, record, self.program, self.name) {
+                    match scope.add(believed, record, self.program, self.name) {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.

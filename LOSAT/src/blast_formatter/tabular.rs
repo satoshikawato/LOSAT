@@ -60,7 +60,7 @@ use crate::report::tabular_seqalign::{
     SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
-use crate::seqdb::{NucleotideAmbiguity, SeqDb, SeqType};
+use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, ScopeIndex};
 use crate::seqid::model::ObjectId;
@@ -1703,7 +1703,7 @@ fn database_letters(
             block.protein(0),
         ));
     }
-    let ambiguity = db.nucleotide_ambiguity(ordinal)?;
+    let ambiguity = db.nucleotide_ambiguity(ordinal, RebuildDna::Na8)?;
     let length = ambiguity.length();
     db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity)
 }
@@ -2870,7 +2870,9 @@ impl<'r> LetterCache<'r> {
                     Some((&letters[..], 0, letters.len(), true))
                 } else {
                     if self.ambiguity.as_ref().is_none_or(|(at, _)| *at != ordinal) {
-                        let ambiguity = db.nucleotide_ambiguity(ordinal).map_err(db_failed)?;
+                        let ambiguity = db
+                            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+                            .map_err(db_failed)?;
                         self.ambiguity = Some((ordinal, ambiguity));
                     }
                     let (_, ambiguity) = self.ambiguity.as_ref().expect("read above");

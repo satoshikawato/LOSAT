@@ -823,7 +823,6 @@ pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()>
         None,
         strategy,
         crate::algorithm::blastp::args::BlastpApp::Psiblast,
-        false,
     )
 }
 

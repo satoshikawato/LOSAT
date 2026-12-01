@@ -27,6 +27,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
+use crate::ncbi_exception::NcbiException;
 use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
 use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
@@ -40,7 +41,7 @@ use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    pub ends_run: Option<Box<NcbiException>>,
 }
 
 /// Which of NCBI's four document forms a run writes.
@@ -227,6 +228,7 @@ pub fn prolog_bytes(kind: Xml2Kind) -> Vec<u8> {
 #[derive(Clone, Debug, Default)]
 pub struct HeldSearches {
     pub(super) end: usize,
+    /// Number of searches (or iterations) currently in the held report.
     pub(super) count: i32,
     pub(super) id: Vec<u8>,
     pub(super) title: Vec<u8>,
@@ -348,8 +350,8 @@ impl Xml2Carries {
     /// Appends to `out` the start of the document of kind `kind` of the format at `format`
     /// (`Xml2Document::start`) unless a call wrote it, and hands the started document on: the
     /// calls after it write no start of their own. psiblast's round driver starts the documents
-    /// before what it writes into the report's stream ahead of the run's first call (a PSSM
-    /// query's search strategy request, `blastp::blast_engine::psi_round`).
+    /// before its query loop, ahead of everything that a query's rounds write
+    /// (`blastp::blast_engine::psi_round`).
     pub fn start(&self, format: usize, kind: Xml2Kind, out: &mut Vec<u8>) {
         let mut document = Xml2Document::with_files(kind, false, NoSideFiles);
         document.resume(self.take(format));

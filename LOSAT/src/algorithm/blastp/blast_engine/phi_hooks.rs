@@ -79,7 +79,7 @@ pub(super) fn phi_lookup(
     for context in &mut contexts {
         context.is_valid = true;
     }
-    let table = build_pssm_lookup_in(&QueryPssm { rows: Vec::new() }, 3, 0, &[]);
+    let table = build_pssm_lookup_in(&QueryPssm::new(Vec::new()), 3, 0, &[]);
     (BlastpRuntimeLookup::Aa(table), contexts)
 }
 
@@ -223,16 +223,33 @@ impl PhiCall {
         }
     }
 
+    /// The query whose messages each result of the batch carries (`BlastBuildSearchResultSet`
+    /// gives result `i` the messages of the search's query `i`): the batch's query `i`, `None`
+    /// for a result past the batch's last query (an occurrence after the first of a batch of one
+    /// query carries none, NCBI BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`).
+    pub(super) fn message_queries(&self, batch: &PhiBatch) -> Vec<Option<usize>> {
+        (0..self.result_queries(batch).len())
+            .map(|result| Some(batch.queries.start + result).filter(|q| batch.queries.contains(q)))
+            .collect()
+    }
+
+    /// The count of the call's results: each batch's (`result_queries`), one `Iteration` each in
+    /// BLAST XML.
+    pub(super) fn results(&self) -> usize {
+        self.batches
+            .iter()
+            .map(|batch| self.result_queries(batch).len())
+            .sum()
+    }
+
     /// The messages that the batch's report writes before it (`PrintPhiResult` writes each
-    /// result's warnings): result `i` carries the messages of the batch's query `i`, written as
+    /// result's warnings): those of the query of each result (`message_queries`), written as
     /// `per_query` holds them (`query_warnings::phi_result_warning`).
     pub(super) fn result_warnings(&self, batch: &PhiBatch, per_query: &[Vec<u8>]) -> Vec<u8> {
-        let results = self.result_queries(batch).len();
-        per_query[batch.queries.clone()]
-            .iter()
-            .take(results)
+        self.message_queries(batch)
+            .into_iter()
             .flatten()
-            .copied()
+            .flat_map(|q_idx| per_query[q_idx].iter().copied())
             .collect()
     }
 
@@ -263,15 +280,90 @@ impl PhiCall {
             .collect();
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632 (cited at
+    // `split_occurrences`)
+    /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
+    /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
+    /// (`report::phi_round`), and the occurrence of each row for the records
+    /// (`FormatObserver::phi_occurrences`).
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::type_complexity)]
+    pub(super) fn library_rows(
+        &self,
+        rows_of_lists: &dyn Fn(
+            &[Option<BlastpHitList>],
+            usize,
+        ) -> Result<Vec<crate::report::PairwiseHit>>,
+        observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
+    ) -> Result<Vec<crate::report::PairwiseHit>> {
+        let (mut rows, mut occurrences) = (Vec::new(), Vec::new());
+        for batch in self
+            .batches
+            .iter()
+            .filter(|batch| self.search_of(batch).is_some())
+        {
+            for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
+                if list.is_none() {
+                    continue;
+                }
+                let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
+                debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
+                let number = u32::try_from(occurrence + 1).unwrap_or(u32::MAX);
+                occurrences.extend(std::iter::repeat_n(number, part.len()));
+                rows.extend(part);
+            }
+        }
+        if let Some(observer) = observer {
+            observer.phi_occurrences(occurrences);
+        }
+        Ok(rows)
+    }
+
+    /// The pattern occurrences of query `q_idx` (0 for a query that is not searched).
+    pub(super) fn occurrences(&self, q_idx: usize) -> usize {
+        self.searches
+            .get(q_idx)
+            .and_then(Option::as_ref)
+            .map_or(0, |search| search.occurrences.len())
+    }
+
     /// The per-occurrence final hit lists of query `q_idx` (`split_occurrences`).
     pub(super) fn occurrence_lists(&self, q_idx: usize) -> &[Option<BlastpHitList>] {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    /// Mutable per-occurrence final hit lists of every query, for shifting into record coordinates
-    /// after `split_occurrences` and `remap_subject_past_end`.
-    pub(super) fn occurrence_lists_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
-        &mut self.occurrence_lists
+    /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
+    /// of occurrence `occurrence` (0-based) of the batch `batch`: the HSPs of the searched batches
+    /// before it, then of its occurrences before. The reports of a batch or of an occurrence
+    /// number their HSPs from there (`FormatProbe::from_hsp`).
+    pub(super) fn first_hsp(
+        &self,
+        batch: &PhiBatch,
+        occurrence: usize,
+    ) -> crate::api::local_blast::HspIndex {
+        let mut first = 0;
+        for earlier in &self.batches {
+            if self.search_of(earlier).is_none() {
+                continue;
+            }
+            let lists = self.occurrence_lists(earlier.searched);
+            if std::ptr::eq(earlier, batch) {
+                return first + lists.iter().take(occurrence).map(list_hsps).sum::<usize>();
+            }
+            first += lists.iter().map(list_hsps).sum::<usize>();
+        }
+        first
+    }
+
+    /// Every query's occurrence lists, and the letters of the queries that a report shows with its
+    /// batch's first query (`shown_gaps`, which `ShownQueries::of_shown` reads): the shift into the
+    /// records' coordinates and the holders' recount (`report_prep::HeldLetters::recounted`), after
+    /// `split_occurrences` and `remap_subject_past_end`.
+    pub(super) fn occurrences_mut(
+        &mut self,
+    ) -> (&mut [Vec<Option<BlastpHitList>>], &[Option<Box<[u8]>>]) {
+        (&mut self.occurrence_lists[..], &self.shown_gaps[..])
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
@@ -295,15 +387,7 @@ impl PhiCall {
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
     ) {
-        let bioseq = args
-            .psi_search
-            .as_deref()
-            .and_then(|psi| psi.bioseq_letters.as_deref());
-        let queries = super::ShownQueries {
-            records: query_records,
-            bioseq,
-            phi_shown: &self.shown_gaps[..],
-        };
+        let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
@@ -327,6 +411,17 @@ impl PhiCall {
     }
 }
 
+/// The HSPs of an occurrence's hit list, one row each in the reports and in the call's hit list.
+fn list_hsps(list: &Option<BlastpHitList>) -> usize {
+    list.as_ref().map_or(0, |list| {
+        list.hsplist_array
+            .iter()
+            .take(list.hsplist_count)
+            .map(|hsp_list| hsp_list.hsps.len())
+            .sum()
+    })
+}
+
 /// How the call's PHI-BLAST setup ends.
 pub(super) enum PhiStart {
     /// Every query is set up.
@@ -337,29 +432,13 @@ pub(super) enum PhiStart {
     EngineError { query: usize, text: String },
 }
 
-/// What LOSAT's limits of PHI-BLAST read besides the options (`phi_limits`): the call's formats.
-pub(super) struct PhiLimits<'a> {
-    formats: &'a [super::BlastpReport],
-}
-
-impl<'a> PhiLimits<'a> {
-    /// The limits' inputs: the call's formats.
-    pub(super) fn new(formats: &'a [super::BlastpReport]) -> Self {
-        Self { formats }
-    }
-}
-
 /// psiblast `-phi_pattern`: the run's PHI-BLAST call (`phi_start` with the table's Karlin block,
 /// `phi_karlin`), `None` without a pattern; NCBI's engine error of a query's setup is
-/// `setup_error(query, text)` (`phi_setup_error` of `run_call`). LOSAT's limits (`phi_limits`)
-/// come after NCBI's errors of the first batch's setup (the pattern's, its query's occurrences)
-/// and after the table's lookup, where NCBI would search what LOSAT does not: before an error of a
-/// later batch, whose batches before NCBI searches and reports.
+/// `setup_error(query, text)` (`phi_setup_error` of `run_call`).
 pub(super) fn phi_call(
     args: &ResolvedBlastpArgs,
     query_frames: &[Vec<QueryFrame>],
     query_batches: &[seq_range::RangedBatch],
-    limits: PhiLimits<'_>,
     db_length: i64,
     db_num_seqs: i64,
     setup_error: impl FnOnce(usize, &str) -> anyhow::Error,
@@ -368,65 +447,12 @@ pub(super) fn phi_call(
         return Ok(None);
     }
     let karlin = phi_karlin(args);
-    let searched = karlin.is_ok();
     let batches = phi_batches(query_batches, query_frames);
     let start = phi_start(args, query_frames, batches, karlin, db_length, db_num_seqs)?;
-    let first_batch_fails = match &start {
-        PhiStart::EngineError { query, .. } => query_batches
-            .iter()
-            .find(|batch| !batch.searched.is_empty())
-            .is_none_or(|first| first.searched.contains(query)),
-        PhiStart::Search(_) => false,
-    };
-    if !first_batch_fails {
-        if let Some(refusal) = phi_limits(args, &limits, searched) {
-            return Err(refusal);
-        }
-    }
     match start {
         PhiStart::Search(call) => Ok(Some(call)),
         PhiStart::EngineError { query, text } => Err(setup_error(query, &text)),
     }
-}
-
-/// LOSAT's limits of PHI-BLAST (item PS8a; their order after NCBI's errors is `phi_call`'s):
-/// outfmt 5 and 11 of the round (a later item, PS8b) and `-html` (NCBI's HTML PHI report is not
-/// ported yet), whatever is searched. Then only where the
-/// round is searched (`searched`: NCBI's table has a Karlin block for the matrix and gap costs;
-/// without it round 1 is the run's last whatever `-num_iterations` says, probe `k.pam.it3.0`):
-/// the rounds after it (PS8b). Outfmt 8, 9 and 12 are no exception: NCBI's engine error of their
-/// Seq-annot comes only where an alignment is found (`report_write::write_phi_report`;
-/// `-sum_stats true` with outfmt 8 ends with exit status 0 and no output where nothing survives
-/// the linking, probe `PS/tmp/fix8a/ncbi5/k.ss.8`).
-fn phi_limits(
-    args: &ResolvedBlastpArgs,
-    limits: &PhiLimits<'_>,
-    searched: bool,
-) -> Option<anyhow::Error> {
-    let program = args.app.name();
-    use super::BlastpReport;
-    if let Some(number) = limits.formats.iter().find_map(|format| match format {
-        BlastpReport::Xml => Some(5),
-        BlastpReport::Archive => Some(11),
-        _ => None,
-    }) {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with output format {number} is not supported by LOSAT's {program} yet"
-        ));
-    }
-    if args.html.is_some() {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with -html is not supported by LOSAT's {program} yet"
-        ));
-    }
-    if !searched {
-        return None;
-    }
-    let rounds = args.psi_rounds.as_deref()?;
-    Some(anyhow::anyhow!(
-        "-phi_pattern with -num_iterations {} is not supported by LOSAT's {program} yet",
-        rounds.num_iterations
-    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:507-532
@@ -434,8 +460,9 @@ fn phi_limits(
 /// (`report::archive::OptionsHandle::set_search_sets`): after each batch it resets the
 /// composition-based statistics to their value before the batches, which PHI-BLAST's options never
 /// set (psiblast's arguments do not set them for `phiblastp`), so the reset appends
-/// `CompositionBasedStats 0` after the batch's `EffectiveSearchSpace`: the requests of the batches
-/// after the first hold both (NCBI BLAST+ 2.17.0 `st.multi`).
+/// `CompositionBasedStats 0` after the batch's `EffectiveSearchSpace`: the search strategy's
+/// requests of the batches after the first hold both (NCBI BLAST+ 2.17.0 `st.multi`); the archives
+/// of the later rounds, written within the batch, the space alone (`OptionsHandle::pass_search`).
 #[cold]
 #[inline(never)]
 pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -> Result<()> {
@@ -1348,6 +1375,25 @@ pub(super) fn request_searched(
             0
         },
     })
+}
+
+/// PHI-BLAST's round 1 of psiblast's rounds (item PS8b): the context 0 of its one query batch as
+/// the options handle keeps it after the search (`request_searched`), for the archives of the
+/// later rounds (`RoundOutcome::phi_handle`); a query is valid where its context is
+/// (`call_setup::call_lookup`'s rule).
+#[cold]
+#[inline(never)]
+pub(super) fn round_handle(
+    phi: &PhiCall,
+    contexts: &[QueryContext],
+) -> Option<crate::report::archive::SearchedContext0> {
+    let mut query_valid = vec![true; phi.searches.len()];
+    for context in contexts {
+        if !context.is_valid {
+            query_valid[context.q_idx as usize] = false;
+        }
+    }
+    request_searched(phi, contexts, &query_valid, 0)
 }
 
 /// The footers of PHI-BLAST's outfmt 0 report: each searched query's ungapped and gapped Karlin

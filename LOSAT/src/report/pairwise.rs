@@ -1915,7 +1915,8 @@ pub fn write_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
     // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
     // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
-    // rpsblast's redo; BLASTN gives none), blast_formatter where the archive's Seq-align holds it.
+    // rpsblast's redo, and the rounds after PHI-BLAST's round 1; BLASTN gives none),
+    // blast_formatter where the archive's Seq-align holds it.
     let method = match hit.comp_adjust_method {
         Some(1) => ", Method: Composition-based stats.",
         Some(2) => ", Method: Compositional matrix adjust.",
@@ -2396,9 +2397,13 @@ pub(crate) trait RowDecoration {
     /// The first and last alignment columns of the feature on the HSP of rows `rows`, `None`
     /// where it has none there.
     fn feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
+    /// The query positions `from..=to` (0-based) of the feature, which a query-anchored section
+    /// takes to its columns (`query_anchored::write_decorated_section`); `None` without one.
+    fn query_positions(&self) -> Option<(u32, u32)>;
 }
 
 /// The rows of every report but PHI-BLAST's: no feature.
+#[derive(Clone, Copy)]
 pub(crate) struct PlainRows;
 
 impl RowDecoration for PlainRows {
@@ -2407,6 +2412,11 @@ impl RowDecoration for PlainRows {
 
     #[inline(always)]
     fn feature(&self, _rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
+        None
+    }
+
+    #[inline(always)]
+    fn query_positions(&self) -> Option<(u32, u32)> {
         None
     }
 }
@@ -4111,8 +4121,7 @@ pub(crate) fn blastp_section_frees(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block), as the other refusals of such a record
-/// (`believed::refuse_shared_masks`). Only a `-subject` search has such a subject, whose hits
+/// a block search, of the query's block). Only a `-subject` search has such a subject, whose hits
 /// `joins` never shows in another subject's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(

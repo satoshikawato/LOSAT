@@ -101,7 +101,7 @@ pub(super) fn refuse_anchored_reports(
                     |q_idx| described(*view, q_idx),
                     report.database_parsed,
                     |rank| oids.oid(ordinals[rank as usize]),
-                    |q_idx| batches.of_query(q_idx),
+                    |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
                     batches.generated(),
                     report.app.name(),
                 )?;
@@ -505,7 +505,6 @@ pub(super) fn write_structured_xml(
                 .database
                 .is_some_and(|database| database.total_letters_overflow),
             positives: None,
-            mask_char: b'N',
         },
         queries: report.queries,
         query_records: report.query_records,

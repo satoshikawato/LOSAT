@@ -81,6 +81,7 @@ fn a_round_may_make_a_pssm_only_where_a_round_follows_or_the_last_is_saved() {
             first_round_ancillary: None,
             outcome: std::sync::Mutex::new(None),
             follows_query: false,
+            phi_handle: None,
         }
     };
     assert!(!io(1, 0, false).may_make_next(), "one round");

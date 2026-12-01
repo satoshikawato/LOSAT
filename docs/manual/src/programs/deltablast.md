@@ -91,6 +91,7 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 - `-outfmt` `13` to `16` with `-db` in a few cases: a query whose report NCBI makes after it drops the query and whose id is also that of a database sequence (with `-show_domain_hits`, also that of a domain database sequence) or, with `-parse_deflines`, one that NCBI's scope matches with a query in the batch of the first later query of another id; with rounds and `-parse_deflines`, a batch whose first query has the id of the first or last query of the batch before; and a damaged taxonomy database on the search path.
 - A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
 - Some runs of several queries, where NCBI crashes.
+- With `-window_size 0` and a low `-threshold`, a one-hit alignment of negative length whose window of 11 letters passes the last position of the PSSM that a round searches. NCBI BLAST+ reads past its PSSM there and crashes. LOSAT writes the reports before it and then stops with the error.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.
 

@@ -8,7 +8,7 @@ import type { CountsUse } from '../../domain/counts.js';
 import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
 import type { ToolFrame } from '../../domain/tool-frames.js';
 import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
-import type { OutputStream } from '../../ports/run-output.js';
+import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 
@@ -118,7 +118,6 @@ export interface WorkerRun {
    * validated and released after the run; no later search of the instance reads it.
    */
   readonly conffile?: RegistryFile;
-  readonly output: MessagePort;
 }
 
 /**
@@ -185,7 +184,7 @@ export const HOLD_USE_CHANNEL = 'losat-web:test:hold-use';
 
 /** Test builds only (`__LOSAT_TEST_HOOKS__`): drives the run output writer of the worker. */
 export type WorkerTestCommand =
-  | { readonly type: 'test-open'; readonly id: number; readonly port: MessagePort }
+  | { readonly type: 'test-open'; readonly id: number }
   | { readonly type: 'test-write'; readonly id: number; readonly writer: number; readonly stream: OutputStream; readonly bytes: Uint8Array }
   | { readonly type: 'test-end'; readonly id: number; readonly writer: number }
   | { readonly type: 'test-post'; readonly id: number; readonly writer: number; readonly message: unknown };
@@ -265,6 +264,11 @@ export type EngineEvent =
   | { readonly type: 'phase'; readonly generation: number; readonly runId: string; readonly phase: EnginePhase }
   | { readonly type: 'done'; readonly generation: number; readonly runId: string; readonly ok: true; readonly result: WorkerRunResult }
   /**
+   * A message of a search's output (ports/run-output.ts), with a chunk's bytes transferred, which the Gateway gives to the
+   * run's sink (Engine.run's `output`). All of them come before the run's `done`.
+   */
+  | { readonly type: 'output'; readonly generation: number; readonly runId: string; readonly message: RunOutputMessage }
+  /**
    * A chunk of a tool's standard output or standard error, posted as the tool writes it, with its buffer transferred. The
    * events of a run reach the main thread in the order that the worker posted them: all the chunks and frames of a tool run
    * come before its `tool-done`.
@@ -286,7 +290,9 @@ export type EngineEvent =
   | { readonly type: 'tool-validate-failed'; readonly generation: number; readonly id: string; readonly error: WorkerError }
   | { readonly type: 'tool-done'; readonly generation: number; readonly runId: string; readonly result: WorkerToolResult }
   | { readonly type: 'done'; readonly generation: number; readonly runId: string; readonly ok: false; readonly error: WorkerError }
-  | { readonly type: 'test-reply'; readonly id: number; readonly ok: boolean; readonly value?: number; readonly error?: WorkerError };
+  | { readonly type: 'test-reply'; readonly id: number; readonly ok: boolean; readonly value?: number; readonly error?: WorkerError }
+  /** Test builds only: a message of a test writer (WorkerTestCommand), as `output` is of a search. */
+  | { readonly type: 'test-output'; readonly writer: number; readonly message: unknown };
 
 // --- thread workers -------------------------------------------------------------------
 

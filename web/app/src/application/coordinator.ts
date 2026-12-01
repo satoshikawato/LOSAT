@@ -1357,20 +1357,15 @@ function engineInput(input: InputSnapshot): EngineInput {
 }
 
 /**
- * The port of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
+ * The sink of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
  * end of the Data worker). A stop ends the wait at once: the Data worker may answer seconds later, behind the index scan
  * of an input, or never, and the run stayed "Preparing" until then with a Cancel that did nothing (line WQA's D30,
- * 2026-11-27). A port that comes after the stop is closed and its run dropped (`drop`), which the Data worker can do only
- * once it has staged the run; a refusal that comes after it is ignored.
+ * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; a
+ * refusal that comes after it is ignored.
  */
-function stageOutputs(open: Promise<MessagePort>, stopped: Promise<never>, drop: () => Promise<void>): Promise<MessagePort> {
+function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => Promise<void>): Promise<T> {
   return Promise.race([open, stopped]).catch((error: unknown) => {
-    void open
-      .then((port) => {
-        port.close();
-        return drop();
-      })
-      .catch(() => undefined);
+    void open.then(drop).catch(() => undefined);
     throw error;
   });
 }

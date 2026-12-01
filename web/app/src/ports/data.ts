@@ -1,10 +1,11 @@
 // Data port (plan §5.4, §5.6): sources and their record tables, the outputs of runs, and
 // the temporary storage that holds them. The implementation runs in the Data worker
-// (src/infra/data-worker), so every argument and result is structured-cloneable. The
-// outputs of a run arrive over the MessagePort that `openRun` returns
-// (losat/ports: run-output.ts), not through these methods.
+// (src/infra/data-worker), so every argument and result is structured-cloneable, but the sinks
+// of `openRun` and `openToolRun`: the outputs of a run go to the sink that `openRun` returns
+// (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
+// to the Data worker itself (data-worker/gateway.ts).
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput } from 'losat/domain';
-import type { HspRecord, InputCheck } from 'losat/ports';
+import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
@@ -117,10 +118,10 @@ export interface StoredResultsCheck {
 export interface RunStore {
   /**
    * Stages a run that writes `outputs` (`runOutputs` of its argv; the formats that every run
-   * writes always) and returns the port that its engine writes to. An output that the run
+   * writes always) and returns the sink that its engine writes to. An output that the run
    * does not write fails it at the commit.
    */
-  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<MessagePort>;
+  openRun(runId: string, outputs?: readonly RunOutput[]): Promise<RunOutputSink>;
   /**
    * Waits for the `end` of the run's output and commits it. Rejects, and discards the run,
    * if the output is incomplete or the storage ran out (the error then says so).

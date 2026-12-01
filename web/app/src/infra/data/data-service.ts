@@ -3,8 +3,8 @@
 // - the sources: File references, read with `File.slice`, never copied into storage;
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
-// - the run registry: staged runs, whose outputs arrive over a MessagePort from the
-//   engine, and committed runs. Staged and committed runs use the same blocks; the
+// - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
+//   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 import { RunOutputReceiver } from 'losat';
 import {
@@ -25,6 +25,7 @@ import {
   type InputChecker,
   type OutputStream,
   type RecordScanner,
+  type RunOutputSink,
 } from 'losat/ports';
 import { includedRecords, normalizeExclusion, recordKey, type DatasetRevision } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
@@ -289,7 +290,7 @@ export class DataService implements DataGateway {
 
   // --- runs -----------------------------------------------------------------------------
 
-  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<MessagePort> {
+  async openRun(runId: string, outputs: readonly RunOutput[] = OUTPUT_FORMATS): Promise<RunOutputSink> {
     if (this.runs.has(runId)) throw new Error(`run ${runId} already exists`);
     const token = this.deps.newToken();
     const writers = new Map<OutputStream, BlockWriter>();
@@ -300,14 +301,12 @@ export class DataService implements DataGateway {
       await this.deps.store.removeAll(runPrefix(token)).catch(() => undefined);
       throw isStorageFull(error) ? asStorageFull(error) : error;
     }
-    const channel = new MessageChannel();
     const lengths: Lengths = Object.fromEntries(streams.map((stream) => [stream, 0]));
     const run: StagedRun = {
       state: 'staged',
       token,
       writers,
       receiver: new RunOutputReceiver(
-        channel.port2,
         (stream, bytes) => this.append(run, stream, bytes),
         (stream, error) => this.clear(run, stream, error),
       ),
@@ -319,7 +318,16 @@ export class DataService implements DataGateway {
       commit: undefined,
     };
     this.runs.set(runId, run);
-    return channel.port1;
+    return run.receiver;
+  }
+
+  /**
+   * A message of the output of staged run `runId`, which the page posted to the Data worker (data-worker.ts): as if posted to
+   * the sink of `openRun`. A run that is not staged (discarded, committed) drops it.
+   */
+  postRunOutput(runId: string, message: unknown): void {
+    const run = this.runs.get(runId);
+    if (run?.state === 'staged') run.receiver.postMessage(message);
   }
 
   commitRun(runId: string): Promise<ResultSetRef> {

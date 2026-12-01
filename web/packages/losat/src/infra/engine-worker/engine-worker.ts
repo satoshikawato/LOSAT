@@ -3,7 +3,7 @@
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
 import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
-import type { OutputStream } from '../../ports/run-output.js';
+import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
 import { loadReactor } from '../reactor/instance.js';
 import { RunOutputWriter } from '../run-output/writer.js';
@@ -166,11 +166,14 @@ async function run(command: WorkerRun): Promise<void> {
   const { runId } = command;
   try {
     if (runtime === undefined) throw new Error('the Engine worker was not initialized');
-    const result = await runtime.run(command, (phase) => scope.postMessage({ type: 'phase', generation, runId, phase }));
+    // The page gives each message to the run's sink (gateway.ts, Engine.run's `output`).
+    const output: RunOutputSink = {
+      postMessage: (message, transfer) => scope.postMessage({ type: 'output', generation, runId, message }, transfer),
+    };
+    const result = await runtime.run(command, output, (phase) => scope.postMessage({ type: 'phase', generation, runId, phase }));
     scope.postMessage({ type: 'done', generation, runId, ok: true, result });
   } catch (error) {
     // A run that fails sends no `end`; the data layer discards what arrived.
-    command.output.close();
     scope.postMessage({ type: 'done', generation, runId, ok: false, error: toWorkerError(error) });
   }
 }
@@ -208,13 +211,16 @@ async function validateTool(command: WorkerToolValidate): Promise<void> {
 
 // Test builds drive the worker's run output writer directly, so that the run output
 // contract (web/app/tests/contract/run-output.contract.ts) runs with the writer in this worker.
-const testWriters = new Map<number, { readonly writer: RunOutputWriter; readonly port: MessagePort }>();
+const testWriters = new Map<number, { readonly writer: RunOutputWriter; readonly output: RunOutputSink }>();
 
 function test(command: WorkerTestCommand): void {
   try {
     if (command.type === 'test-open') {
       const id = testWriters.size + 1;
-      testWriters.set(id, { writer: new RunOutputWriter(command.port), port: command.port });
+      const output: RunOutputSink = {
+        postMessage: (message, transfer) => scope.postMessage({ type: 'test-output', writer: id, message }, transfer),
+      };
+      testWriters.set(id, { writer: new RunOutputWriter(output), output });
       scope.postMessage({ type: 'test-reply', id: command.id, ok: true, value: id });
       return;
     }
@@ -222,7 +228,7 @@ function test(command: WorkerTestCommand): void {
     if (entry === undefined) throw new Error(`unknown writer ${command.writer}`);
     if (command.type === 'test-write') entry.writer.write(command.stream as OutputStream, command.bytes);
     else if (command.type === 'test-end') entry.writer.end();
-    else entry.port.postMessage(command.message);
+    else entry.output.postMessage(command.message as RunOutputMessage, []);
     scope.postMessage({ type: 'test-reply', id: command.id, ok: true });
   } catch (error) {
     scope.postMessage({ type: 'test-reply', id: command.id, ok: false, error: toWorkerError(error) });

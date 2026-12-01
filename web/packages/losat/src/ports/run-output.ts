@@ -1,7 +1,11 @@
-// Run output channel (plan §3.1): the engine sends the outputs of one run straight to the
-// Data worker over the MessagePort that `DataGateway.openRun` returns, so the outputs do
-// not pass through the main thread. The engine side writes with RunOutputWriter
-// (src/infra/run-output/writer.ts); web/app/tests/contract/run-output.contract.ts is the contract.
+// Run output channel (plan §3.1): the engine sends the outputs of one run to the Data worker, in
+// messages that the sink of `DataGateway.openRun` takes (RunOutputSink). The engine side writes with
+// RunOutputWriter (src/infra/run-output/writer.ts), the Data worker reads with RunOutputReceiver;
+// web/app/tests/contract/run-output.contract.ts is the contract. The messages pass through the main
+// thread, which posts each one on to the Data worker with its bytes moved, not copied: the outputs
+// went around it on a MessagePort that the Data worker made and the main thread moved on to the
+// Engine worker, and WebKit could hang the page on a moved port (line WQA's D49, DECISIONS 117,
+// 2026-12-01; signals.ts in infra/engine-worker).
 import type { RunOutput } from '../domain/output-format.js';
 import type { OutputPlace } from '../domain/run-files.js';
 
@@ -42,4 +46,12 @@ export type RunOutputMessage =
 /** Whether `stream` is an output of a run (not the HSP records or the diagnostics): what a `discard` may name. */
 export function isRunOutput(stream: unknown): stream is RunOutput {
   return OUTPUT_STREAMS.includes(stream as OutputStream) && stream !== HITS_STREAM && stream !== DIAGNOSTICS_STREAM;
+}
+
+/**
+ * Where the messages of one run go, in order: `transfer` holds the buffers that move with a message (a chunk's bytes), which
+ * the sender does not use again.
+ */
+export interface RunOutputSink {
+  postMessage(message: RunOutputMessage, transfer: Transferable[]): void;
 }

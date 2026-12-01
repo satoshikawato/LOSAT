@@ -1,7 +1,7 @@
 // The Wasm EngineGateway (plan §3.1, §4.6, §4.7, §5.5): the main-thread side of the Engine
 // worker. It chooses the threads of a search, starts an Engine worker (a runtime
-// generation) when there is none, posts the search with the Data worker's output port,
-// and relays the phases. A cancel ends the Engine worker with its thread workers; the next
+// generation) when there is none, posts the search, gives the messages of its output to the
+// run's sink (the Data worker's, ports/run-output.ts) and relays the phases. A cancel ends the Engine worker with its thread workers; the next
 // search starts a new generation, whose instance registers the subject again from the run
 // snapshot's bytes (R1). Messages of an older generation are dropped. A worker that ends by
 // itself fails its search: with an error event, or by the release of the Web Lock that it holds
@@ -45,6 +45,7 @@ import {
   type ToolValidation,
   type ValidationResult,
 } from '../../ports/engine.js';
+import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
@@ -148,6 +149,8 @@ interface ActiveRun {
   /** Takes the run's `RuntimeInfo`, or a tool run's `ToolRunResult` (`tool` is set). */
   readonly resolve: (value: RuntimeInfo | ToolRunResult) => void;
   readonly reject: (error: Error) => void;
+  /** A search: where the messages of its output go (Engine.run's `output`). */
+  readonly output?: RunOutputSink;
   /** A tool run: where the worker's chunks and frames go. */
   readonly tool?: ToolOutputRouter;
   /** A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. */
@@ -182,7 +185,9 @@ const VALIDATION_ENDS = 3;
  * cross-origin isolated). Its Engine worker gets no InstanceUse and runs every search on the serial module (runtime.ts).
  */
 function pageSharesMemory(): boolean {
-  return typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
+  // The thread workers and the keeper of a threaded instance signal the page on shared memory, on which it waits without
+  // blocking (signals.ts): Atomics.waitAsync, in Chromium, Firefox and WebKit of 2026.
+  return typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false && typeof Atomics.waitAsync === 'function';
 }
 
 export class WasmEngine implements EngineGateway, ToolEngine {
@@ -222,7 +227,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return this.options.control.validate(argv, registry);
   }
 
-  run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     if (this.active !== undefined) return Promise.reject(new Error('the engine runs one search at a time'));
     // A preparation that still waits for its modules is older than this search (prepare).
     this.asks += 1;
@@ -230,14 +235,14 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const active: ActiveRun = {
         runId: request.runId,
         onPhase,
+        output,
         resolve: (info) => resolve(info as RuntimeInfo),
         reject,
         generation: undefined,
         settled: false,
       };
       this.active = active;
-      this.launch(active, request, output).catch((error: unknown) => {
-        output.close();
+      this.launch(active, request).catch((error: unknown) => {
         this.settle(active, error instanceof Error ? error : new Error(String(error)));
       });
     });
@@ -433,7 +438,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     this.settle(active, error instanceof Error ? error : new Error(String(error)));
   }
 
-  private async launch(active: ActiveRun, request: EngineRunRequest, output: MessagePort): Promise<void> {
+  private async launch(active: ActiveRun, request: EngineRunRequest): Promise<void> {
     // A run searches its subject and the files of its directory (the database of -db, the repeat database of
     // BLASTN's -filtering_db), by their size.
     const searched = (request.subject?.bytes.length ?? 0) + (request.files ?? []).reduce((total, { file }) => total + file.size, 0);
@@ -443,10 +448,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       this.options.hardwareConcurrency ?? navigator.hardwareConcurrency,
     );
     const modules = await this.modulesFor(threads);
-    if (active.settled) {
-      output.close();
-      return;
-    }
+    if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
     const generation = this.current ?? this.startGeneration(modules.serial);
     active.generation = generation;
@@ -466,9 +468,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
-      output,
     };
-    generation.worker.postMessage(command, [output]);
+    generation.worker.postMessage(command);
   }
 
   /**
@@ -622,6 +623,12 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       active.onPhase(event.phase);
       return;
     }
+    if (event.type === 'output') {
+      // On to the Data worker, with a chunk's bytes moved again (ports/run-output.ts).
+      const { message } = event;
+      active.output?.postMessage(message, message.type === 'chunk' ? [message.bytes.buffer] : []);
+      return;
+    }
     if (event.type === 'tool-chunk') {
       if (event.stream === 'stdout') active.tool?.stdout(event.bytes);
       else active.tool?.stderr(event.bytes);
@@ -713,8 +720,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * once waited before it ended the worker without the grow. Once the generation is retiring, the
    * Engine worker ends none of its thread workers and not the keeper, also after the instance
    * stopped (ThreadHost.terminate, runtime.ts dispose), and the keeper answers also when the grow
-   * fails (memory-keeper.ts). Until then the ended search may still run and write to its output
-   * port, whose Data worker side the coordinator discards. The page waits for the worker's lock until
+   * fails (memory-keeper.ts). Until then the ended search may still run and post its output, which the
+   * Gateway drops (the run has settled), as the coordinator discards what reached the Data worker. The page waits for the worker's lock until
    * the generation has ended: a worker that ends meanwhile ends it at once (lifeEnded).
    */
   private retire(endsChecks = false): void {

@@ -6,7 +6,7 @@
 // -num_threads and validate that argv (ABI v2 §7), register the query and, unless the
 // instance holds it, the subject, compare the records that the engine read with the
 // record tables (plan §5.4; a difference stops the run before any output), run, and send
-// the output streams to the Data worker's port, with the engine's signal of each output that
+// the output streams to the Data worker (through the page; ports/run-output.ts), with the engine's signal of each output that
 // failed (stream 9: the Data worker drops what it received of that output). A BLASTN search
 // with -window_masker_db also gives the engine the counts file, which the instance holds for
 // later BLASTN searches. A search with -conffile gives the engine the registry file for that
@@ -23,7 +23,7 @@
 import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
 import type { RunOutput } from '../../domain/output-format.js';
 import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -136,7 +136,7 @@ export class EngineRuntime {
 
   constructor(private readonly options: RuntimeOptions) {}
 
-  async run(request: WorkerRun, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
+  async run(request: WorkerRun, output: RunOutputSink, phase: (phase: EnginePhase) => void): Promise<WorkerRunResult> {
     phase('preparing');
     // A search of more than one thread that cannot run threaded runs on the serial module
     // with -num_threads 1 and the reason (plan §4.7).
@@ -387,7 +387,7 @@ export class EngineRuntime {
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
       const shownIds = together?.shownIds;
 
-      const writer = new RunOutputWriter(request.output);
+      const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
       // The engine's standard error of this search only, for a stop message.
       loaded.instance.wasi.clear();

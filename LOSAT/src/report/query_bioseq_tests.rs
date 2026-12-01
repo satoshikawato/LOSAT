@@ -1312,6 +1312,19 @@ fn a_query_found_weakly_is_noted() {
         by_name("sp|P0C000|NAMEA_HUMAN", "sp|P0C000|NAMEA_HUMAN"),
         (Ok(()), true)
     );
+    // A name-only text id found by its own key (the name, no type, no release) goes through the
+    // same rule (review 1 A2 of line XT item X7-2b, B2; decision XT-115-5): NCBI's scope gives the
+    // database sequence `sp||NAMEY` for `gb||NAMEY` or `tr||NAMEY`, LOSAT refuses them.
+    assert_eq!(
+        by_name("sp||NAMEY", "gb||NAMEY"),
+        (Err(NotNoted::NoHolder), false)
+    );
+    assert_eq!(
+        by_name("sp||NAMEY", "tr||NAMEY"),
+        (Err(NotNoted::NoHolder), false)
+    );
+    assert_eq!(by_name("sp||NAMEY", "sp||NAMEY"), (Ok(()), true));
+    assert_eq!(by_name("gb||NAMEY", "gb||NAMEY"), (Ok(()), true));
 }
 
 /// The writers of line RG item X7-2b: BLASTP's, BLASTN's and TBLASTX's tables (TBLASTX's without

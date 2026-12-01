@@ -2415,12 +2415,19 @@ impl BlastpReport {
 
     /// Which finds of a reported sequence as a query the reports of `args`' calls may write
     /// (`report::query_bioseq::WrittenFinds`): none with a pattern (`-phi_pattern`, decision
-    /// XT-X7-2b-12), generated ids only in rpsblast and psiblast's `-in_pssm`, else all (blastp,
-    /// psiblast, and deltablast, which always reads FASTA queries into its scope,
-    /// deltablast_app.cpp:293).
+    /// XT-X7-2b-12) or with a PSSM query whose Bioseq letters are not its record's
+    /// (`PsiSearch::bioseq_letters`: iupacaa letters with one in lower case, which NCBI's found
+    /// Bioseq shows and counts as they are while LOSAT's found query holds the capitals; review 1
+    /// A2 of line XT item X7-2b, B3, decision XT-115-6), generated ids only in rpsblast and
+    /// psiblast's `-in_pssm`, else all (blastp, psiblast, and deltablast, which always reads FASTA
+    /// queries into its scope, deltablast_app.cpp:293).
     fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
         use crate::report::query_bioseq::WrittenFinds;
-        if args.phi.is_some() {
+        let pssm_letters = args
+            .psi_search
+            .as_ref()
+            .is_some_and(|psi| psi.bioseq_letters.is_some());
+        if args.phi.is_some() || pssm_letters {
             return WrittenFinds::Refused;
         }
         match args.app {

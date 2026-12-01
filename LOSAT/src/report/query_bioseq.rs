@@ -94,8 +94,8 @@ pub struct FoundShown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotNoted {
     /// No searched query of the span holds the keys (a record that a `-query_loc` range skips,
-    /// which NCBI's scope holds too), or the one that holds them weakly is not one that NCBI's
-    /// exact rule surely takes (`relation::weak_match_holds`).
+    /// which NCBI's scope holds too), or the one that holds them weakly, or by a name-only text
+    /// id, is not one that NCBI's exact rule surely takes (`relation::weak_match_holds`).
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
@@ -206,7 +206,8 @@ impl FoundShown {
     /// searched query of the span that the scope finds by the Seq-align id itself
     /// (`QueryIndex::found`), or weakly where NCBI's exact rule of the pair takes one of the
     /// query's ids (`relation::weak_match_holds`; the weak keys are a superset of it: review 1 of
-    /// line XT item X7-2a-1, B1, decision XT-X7-2b-2). `record(h)` is
+    /// line XT item X7-2a-1, B1, decision XT-X7-2b-2), as for a find by a name-only text id
+    /// (decision XT-115-5). `record(h)` is
     /// the run's searched query `h` for each `h` of `known` (the queries the caller has; an end
     /// of `usize::MAX`: to the run's last searched query, past which it is `None`), a protein
     /// query where `protein`. `Err` where it is not noted ([`NotNoted`]): also where `known`
@@ -240,7 +241,14 @@ impl FoundShown {
         else {
             return Err(NotNoted::NoHolder);
         };
-        if weak
+        // A name-only text id (no accession) found by its own key goes through the same rule: its key
+        // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
+        // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
+        // item, decision XT-115-5): `sp||NAMEY` does not take `gb||NAMEY`, LOSAT refuses it.
+        let name_only = reported
+            .textseq()
+            .is_some_and(|text| text.accession.is_none() && text.name.is_some());
+        if (weak || name_only)
             && !record(holder).is_some_and(|found| {
                 found
                     .believed
@@ -508,12 +516,15 @@ pub(crate) enum WrittenFinds {
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
     /// RPSBLAST's (its own-id finds of a profile have no NCBI-frozen row; DESIGN §7 of X7-2 plans
     /// none) and psiblast's `-in_pssm` (whose one query is the PSSM's, found by its id through the
-    /// generated path).
+    /// generated path; `Refused` where the PSSM query's Bioseq letters are not its record's).
     GeneratedOnly,
     /// No find is written: psiblast's `-phi_pattern`, whose reports read the counts of the
     /// pattern's occurrence lists, cloned from the hit lists before `HeldLetters::recounted`
     /// counts them on the found query's letters (decision XT-X7-2b-12: refused as before X7-2b
-    /// until line DBID's item phirc recounts the occurrence lists). A find by a generated id
+    /// until line DBID's item phirc recounts the occurrence lists), and psiblast's `-in_pssm` of
+    /// a PSSM query whose Bioseq letters hold a lower-case iupacaa letter, which NCBI's found
+    /// Bioseq shows and counts as it is (decision XT-115-6: refused as before X7-2b; the PSSM's
+    /// letters in the found Bioseq are a later item). A find by a generated id
     /// then takes the comparison of [`FoundWriters::generated_effect`] (LOSAT's refusal where a
     /// report differs).
     Refused,

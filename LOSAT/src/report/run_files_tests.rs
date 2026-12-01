@@ -2486,8 +2486,7 @@ fn the_rule_of_sticky_folders_refuses_a_fifo_as_linux() {
 
 // Line WQA D40 (DECISIONS 93): the rule's folder is the one that holds the FIFO after the links of
 // the name's last part, and a FIFO of the user's own in a sticky folder everyone may write is one
-// `create` opens: `can_create` says so without opening it (the kernel's answer, `ENOTDIR` up to
-// Linux 6.3 and `EINVAL` since 6.4, both let it open).
+// `create` opens: `can_create` says so without opening it, and so does the kernel's answer.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
@@ -2517,6 +2516,108 @@ fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
         std::fs::metadata(&dir).unwrap().ino()
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D40 (review r3 L1): `kernel_sticky_answer` from its openings' results, as a second
+// user to own a FIFO is not there: `ENOTDIR` (Linux up to 6.3) and `EACCES` answer without a
+// second opening; after `EINVAL` (6.4 and later), the opening with access mode 3 where the user
+// may read and write the FIFO: `EINVAL` lets it open, `EACCES` (the rule) and the errors that
+// `create` gets too do not; where the user may not, the FIFO counts as opened.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_reads_its_openings() {
+    use rustix::io::Errno;
+    let never = || -> Option<rustix::io::Result<()>> { panic!("a second opening") };
+    assert_eq!(sticky_answer(Err(Errno::NOTDIR), never), Ok(()));
+    assert_eq!(sticky_answer(Err(Errno::ACCES), never), Err(Unopened));
+    for (asked, answer) in [
+        (None, Ok(())),
+        (Some(Err(Errno::INVAL)), Ok(())),
+        (Some(Err(Errno::ACCES)), Err(Unopened)),
+        (Some(Err(Errno::PERM)), Err(Unopened)),
+        (Some(Err(Errno::NOMEM)), Err(Unopened)),
+    ] {
+        assert_eq!(
+            sticky_answer(Err(Errno::INVAL), || asked),
+            answer,
+            "{asked:?}"
+        );
+    }
+}
+
+// Line WQA D40 (review r3 L1): the openings of `kernel_sticky_answer` on a FIFO of the user's own
+// that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
+// up to Linux 6.3, `EINVAL` since 6.4), the one with access mode 3 with `EINVAL`, the answer is
+// that `create` opens the FIFO, and the one that waits still sleeps in the same `open` (as
+// /proc shows it) until an opening for writing, or for reading, lets it go.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let dir = can_create_dir("losat-can-create-waits");
+    let fifo = dir.join("p");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    for (side, waits, lets_go) in [
+        ("reader", OFlags::RDONLY, OFlags::WRONLY | OFlags::NONBLOCK),
+        ("writer", OFlags::WRONLY, OFlags::RDONLY | OFlags::NONBLOCK),
+    ] {
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        let (task_sender, task) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            task_sender
+                .send(std::fs::read_link("/proc/thread-self").unwrap())
+                .unwrap();
+            rustix::fs::open(name.as_c_str(), waits | OFlags::CLOEXEC, Mode::empty()).map(drop)
+        });
+        let task = std::path::Path::new("/proc").join(task.recv().unwrap());
+        let start = std::time::Instant::now();
+        let call = loop {
+            if let Some(call) = sleeping_call(&task) {
+                break call;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "the {side} never waited in open"
+            );
+            std::thread::yield_now();
+        };
+        assert!(
+            matches!(
+                open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
+                Err(Errno::NOTDIR | Errno::INVAL)
+            ),
+            "{side}"
+        );
+        assert_eq!(
+            open_as_create(&fifo, OFlags::RDWR | OFlags::WRONLY),
+            Err(Errno::INVAL),
+            "{side}"
+        );
+        assert_eq!(kernel_sticky_answer(&fifo), Ok(()), "{side}");
+        assert_eq!(sleeping_call(&task), Some(call), "the {side} was let go");
+        drop(rustix::fs::open(&fifo, lets_go | OFlags::CLOEXEC, Mode::empty()).unwrap());
+        assert_eq!(waiting.join().unwrap(), Ok(()), "{side}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The line of /proc's `syscall` file of the thread `task` (a /proc/<pid>/task/<tid> folder)
+/// while it sleeps (`S` in its `stat`) in a system call, else `None`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sleeping_call(task: &std::path::Path) -> Option<String> {
+    let stat = std::fs::read_to_string(task.join("stat")).ok()?;
+    let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+    let call = std::fs::read_to_string(task.join("syscall")).ok()?;
+    let number: i64 = call.split_whitespace().next()?.parse().ok()?;
+    (state == "S" && number >= 0).then_some(call)
 }
 
 /// A fresh folder `<name>-<process id>` in the tests' temporary folder.

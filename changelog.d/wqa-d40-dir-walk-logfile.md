@@ -15,4 +15,8 @@
   or `-xmlhelp`. The run ends as it does with any other `-logfile`, as NCBI BLAST+ 2.17.0's does:
   the configuration's message appended to the `-logfile` file, exit status 255 or 2; an argument
   error's usage, its lines appended to the `-logfile` file, exit status 1; a help request's help
-  on the standard output, the file unchanged, exit status 0.
+  on the standard output, the file unchanged, exit status 0. One such FIFO still counts as one
+  that the run opens, and its `-logfile` stays refused (exit status 1, no file changed): on Linux
+  6.4 and later, a FIFO that the user may write but not read, where LOSAT cannot tell its owner
+  from the folder's or the user's (both shown as the overflow ID, as in a user namespace that
+  maps neither) or cannot read `/proc/sys/fs/protected_fifos`.

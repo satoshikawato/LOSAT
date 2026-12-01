@@ -988,17 +988,17 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// which on a file that is there makes nothing and has the kernel make all of `create`'s checks:
 /// the user's right to write, a directory, a running program, a read-only file system, the rules
 /// of sticky folders `fs.protected_regular`; line WQA D40 review r2 L1), without blocking and
-/// without becoming the controlling terminal (a FIFO, which such an opening refuses without a
-/// reader and wakes a reader that waits, while `create` waits for one: where the user may write
-/// it and, on Linux, the rule of sticky folders `fs.protected_fifos` lets `create` open it,
-/// `sticky_folder_can_create_fifo`); a missing name, after the symbolic links that point nowhere
-/// (the system makes the file that such a link names, `last_part_target`), where
-/// `missing_can_create` makes it. Every other failure of the lookup (a folder that is missing or
-/// no directory, a name too long for its file system, a loop of links, a folder the user may not
-/// search) fails `create` too.
+/// without becoming the controlling terminal (`open_as_create`; but not a FIFO, which such an
+/// opening refuses without a reader and wakes a reader that waits, while `create` waits for one:
+/// where the user may write it and, on Linux, the rule of sticky folders `fs.protected_fifos`
+/// lets `create` open it, `sticky_folder_can_create_fifo`); a missing name, after the symbolic
+/// links that point nowhere (the system makes the file that such a link names,
+/// `last_part_target`), where `missing_can_create` makes it. Every other failure of the lookup (a
+/// folder that is missing or no directory, a name too long for its file system, a loop of links,
+/// a folder the user may not search) fails `create` too.
 #[cfg(unix)]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, Mode, OFlags, CWD};
+    use rustix::fs::{Access, AtFlags, OFlags, CWD};
     use std::os::unix::fs::FileTypeExt;
     let path = std::path::Path::new(name);
     match std::fs::metadata(path) {
@@ -1009,24 +1009,27 @@ fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
             sticky_folder_can_create_fifo(path, &meta)?;
             Ok(())
         }
-        Ok(_) => {
-            let flags = OFlags::WRONLY
-                | OFlags::CREATE
-                | OFlags::NONBLOCK
-                | OFlags::NOCTTY
-                | OFlags::CLOEXEC;
-            // `create`'s mode, for a file that goes between the lookup and this opening.
-            let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
-            rustix::fs::open(path, flags, mode)
-                .map(drop)
-                .map_err(|_| Unopened)
-        }
+        Ok(_) => open_as_create(path, OFlags::WRONLY).map_err(|_| Unopened),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let target = last_part_target(path).map_err(|_| Unopened)?;
             missing_can_create(target.as_os_str())
         }
         Err(_) => Err(Unopened),
     }
+}
+
+// No NCBI counterpart (`create`'s opening of a file that is there, on unix).
+/// An opening of `path` with `access` (an access mode, with `O_DIRECTORY` where it is asked) as
+/// `create` opens a file but without emptying it (`O_CREAT` and `create`'s mode, without
+/// `O_TRUNC`), without blocking and without becoming the controlling terminal; the file that
+/// opens is closed at once.
+#[cfg(unix)]
+fn open_as_create(path: &std::path::Path, access: rustix::fs::OFlags) -> rustix::io::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = access | OFlags::CREATE | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    // `create`'s mode, for a file that goes between the lookup and this opening.
+    let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
+    rustix::fs::open(path, flags, mode).map(drop)
 }
 
 // No NCBI counterpart (the kernel's walk of the symbolic links of a name's last part).
@@ -1130,27 +1133,64 @@ fn proc_sys_number(name: &str) -> Option<u32> {
     std::fs::read_to_string(name).ok()?.trim().parse().ok()
 }
 
-// No NCBI counterpart (an opening with `O_CREAT` and `O_DIRECTORY` on Linux up to 6.3).
-/// The kernel's answer of the rule of sticky folders for the FIFO `path`, without opening it:
-/// an opening with `O_CREAT` and `O_DIRECTORY` runs the rule (`EACCES` where it refuses) and then
-/// fails with `ENOTDIR` before it opens a file that is no directory (`do_open`, fs/namei.c). Linux
-/// 6.4 and later refuse the two flags together (`EINVAL`, `build_open_flags`, fs/open.c) and have
-/// the level readable: there this is asked only for owners that `stat` cannot tell apart, and with
-/// no answer of the kernel `create` of the run answers for itself (the FIFO counts as one it
-/// opens).
+// No NCBI counterpart (openings of a FIFO that run Linux's rule of sticky folders and fail
+// before the FIFO opens).
+/// The kernel's answer of the rule of sticky folders for the FIFO `path` (one the user may
+/// write), asked without opening it or waking a reader or a writer that waits for it, from
+/// openings as `create`'s (`open_as_create`: `O_CREAT`, which on a file that is there runs the
+/// rule in `do_open`, fs/namei.c, `EACCES` where it refuses, before the file's own checks), as
+/// `sticky_answer` reads them:
+/// - with `O_DIRECTORY`, which after the rule fails with `ENOTDIR` before the FIFO opens, up to
+///   Linux 6.3; Linux 6.4 and later refuse `O_CREAT` and `O_DIRECTORY` together (`EINVAL`,
+///   `build_open_flags`, fs/open.c) before the rule;
+/// - there, where the user may read and write the FIFO (`accessat` of the two rights together,
+///   the mask that `may_open` asks of the next opening), with access mode 3, which asks for both
+///   rights and opens for neither: after the rule and `may_open`, `fifo_open` (fs/pipe.c) fails
+///   with `EINVAL` before it counts a reader or a writer or wakes one. Its other errors are ones
+///   that `create` gets too (`EPERM` of an append-only FIFO, `ENOMEM` past the pipe pages that a
+///   user may have).
+///
+/// Left without the kernel's answer: on Linux 6.4 and later, a FIFO that the user may write and
+/// not read (where that opening's `EACCES` may be the rule's or `may_open`'s). It counts as one
+/// that `create` opens; where the rule refuses it, the -logfile check refuses a -logfile that
+/// names an input of the run (exit status 1, no file changed), while NCBI ends in its argument
+/// error at reading time.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn kernel_sticky_answer(path: &std::path::Path) -> Result<(), Unopened> {
-    use rustix::fs::{Mode, OFlags};
+    use rustix::fs::{Access, AtFlags, OFlags, CWD};
+    sticky_answer(
+        open_as_create(path, OFlags::WRONLY | OFlags::DIRECTORY),
+        || {
+            rustix::fs::accessat(
+                CWD,
+                path,
+                Access::READ_OK | Access::WRITE_OK,
+                AtFlags::EACCESS,
+            )
+            .ok()
+            .map(|()| open_as_create(path, OFlags::RDWR | OFlags::WRONLY))
+        },
+    )
+}
+
+// No NCBI counterpart (`kernel_sticky_answer` from the results of its openings).
+/// `kernel_sticky_answer` from the result of its opening with `O_DIRECTORY` (`directory`) and,
+/// asked only after that opening's `EINVAL`, `asked`: the result of its opening with access mode
+/// 3, or `None` where the user may not read and write the FIFO. `ENOTDIR`, `EINVAL` of the
+/// second opening and `None` (the case left in `kernel_sticky_answer`) count the FIFO as one that
+/// `create` opens; every other result as one that it does not.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sticky_answer(
+    directory: rustix::io::Result<()>,
+    asked: impl FnOnce() -> Option<rustix::io::Result<()>>,
+) -> Result<(), Unopened> {
     use rustix::io::Errno;
-    let flags = OFlags::WRONLY
-        | OFlags::CREATE
-        | OFlags::DIRECTORY
-        | OFlags::NONBLOCK
-        | OFlags::NOCTTY
-        | OFlags::CLOEXEC;
-    let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
-    match rustix::fs::open(path, flags, mode) {
-        Err(Errno::NOTDIR | Errno::INVAL) => Ok(()),
+    match directory {
+        Err(Errno::NOTDIR) => Ok(()),
+        Err(Errno::INVAL) => match asked() {
+            None | Some(Err(Errno::INVAL)) => Ok(()),
+            Some(_) => Err(Unopened),
+        },
         _ => Err(Unopened),
     }
 }

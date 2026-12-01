@@ -1,0 +1,2 @@
+- `losat blast_formatter` now writes the structured XML and JSON output formats (`-outfmt 5`, `13`, `14`, `15` and `16`) for archives of `blastn` (including `-ungapped`), `blastp`, `psiblast` (including multi-round archives), `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`), and `rpsblast`, spanning every object of the archive in one document (including Error objects, `-out` side files for `13`/`14`, and `-subject` / `-db`).
+- LOSAT Web: the **Format Archive** tab offers `-outfmt` 5, 15 and 16 beside 0 to 4, 8, 9 and 12.

@@ -3235,3 +3235,22 @@ and `-html`); outfmt 1 to 4 write no masks and must be unchanged (the rows say s
   alignment, b: lower case at 30-50), as variants `as` (a is the stronger hit) and `bs` (b is). NCBI shows on both rows
   the masks of the sequence whose first Seq-id is `gi|1234` (a), also when it is the weaker hit or hidden by
   `-num_alignments 1`: rows `db.kb12e.blastn.xm.asab.s0`, `.asab.s1`, `.bsab.s1`.
+
+## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
+
+Rows `db.bptg.*` (`tests/db_search_manifest/blastp.bptg.tsv`). Committed under `tests/db_search/bptg/`: `gen.py`; the FASTA
+files `pa.faa` (A `gi|7001|ref|XA_000001.1|` and E `gi|7005|…`), `pb.faa` (B `gi|7002|…XB` whose second line holds A's
+ids) and `pc.faa` (C `gi|7003|…XC` whose second line holds A's ids, and D `gi|7004|…` of taxid 150); `pc.taxmap` (C and A
+99990, D 150); the queries `q1A.faa`, `q1B.faa`, `q1C.faa`; and the database files of `pa`, `pb` and `pc` (`.pdb .phr
+.pin .pjs .pnd .pni .pog .pos .pot .psq .ptf .pto`). `gen.py bptg L1` (the all-candidates survey's generator, 2026-11-29)
+wrote the `.faa` and `.taxmap` files and the queries; it writes three more kinds of file that are not kept
+(`pc_noD.faa`, `q1?.fna`, `q1?_mts.faa`). Each query file holds two queries: `q1_<X>best` hits B, A, C and D, the
+named one best (weaker E hits too), and `q2_A`, a copy of A's letters, hits A (E-value 1.8e-158) and, weakly (E-values
+0.66 to 4.1), E, B, C and D. The databases were made with `makeblastdb -dbtype prot -parse_seqids` of NCBI BLAST+ 2.17.0
+(version 5) with taxid 9606 (`pa`, `pb`) and `-taxid_map pc.taxmap` (`pc`: C 99990, D 150). With
+`BLASTDB=tests/seqdb/taxdb/offset_last_past_end` taxid 99990's lookup writes `Error: Offset error at end of taxdb file.`
+and D's 150 (= 99990 & 255) takes the same slot of `pc`'s taxonomy cache. With `BATCH_SIZE=1` and a table that reads
+nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder that its places give for A's
+`gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
+`db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
+one batch.

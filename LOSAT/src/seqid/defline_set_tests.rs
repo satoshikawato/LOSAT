@@ -463,7 +463,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         // `id_scope`'s weak keys: the accession's and the name's kind keys.
         let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
             let mut hasher = std::hash::DefaultHasher::new();
-            (label, flag, up(bytes).as_slice()).hash(&mut hasher);
+            (label, up(bytes).as_slice(), flag).hash(&mut hasher);
             hasher.finish()
         };
         let label = |l: &'static [u8]| l;
@@ -493,11 +493,11 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
+            // A `pir` accession alone finds the name of an id with nothing else (`eOnlyName`).
             let accession = t.accession.as_deref().unwrap();
-            assert_eq!(
-                weak.last(),
-                Some(&kind(label(b"name kind"), false, accession))
-            );
+            let mut hasher = std::hash::DefaultHasher::new();
+            (label(b"only name"), up(accession).as_slice()).hash(&mut hasher);
+            assert_eq!(weak.last(), Some(&hasher.finish()));
         }
     }
 }

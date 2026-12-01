@@ -3941,6 +3941,23 @@ file would differ, and NCBI's programs still could not open the database).
   The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1` at every thread count
   (row `db.sw.dl.excl.fwd.c0.6`: on that input NCBI ends with exit status 0 at 1 thread and with
   exit status 3, `Traceback failed`, at 4 threads; LOSAT gives exit status 0 at both).
+  `-evalue` NaN, +inf, -inf and DBL_MAX with `-use_sw_tback` in deltablast (PSIBLAST's paragraph of
+  1.142 applies, the redo being its code): a 100-case probe of NCBI BLAST+ 2.17.0's deltablast
+  against LOSAT (`-comp_based_stats` 0 to 3, one and two rounds, `-sum_stats true`, subject sets
+  of the endless, failing, ending and no-match kinds, NCBI's limit 90 seconds) gave 61 cases of
+  equal bytes and exit status (27 of exit status 0, 24 of `Traceback failed` with exit status 3,
+  10 of NCBI's option error with exit status 1: `-inf`, and `-phi_pattern`, which deltablast does
+  not take), 39 cases in which NCBI was still running at 90 seconds and LOSAT refuses (24 of 1.143's
+  endless redo, 15 of D12's composition-based statistics with +inf or DBL_MAX), and none that
+  differed. NaN keeps no match without `-sum_stats`; with it the redo ends, fails or never ends as
+  under +inf, as in PSIBLAST. The rows are `db.sw.dl.evnan.*`: 24 `ncbi` rows (exit status 0, 3 or
+  1) and 6 `losat-rejection` rows (the endless redo, `-sum_stats true`, and D12 with +inf and
+  DBL_MAX), the deltablast twins of the rows `db.sw.evnan.*` of 1.142; the PSIBLAST rows with no
+  deltablast case (`-in_pssm`, PSSMs whose Lambda or kappa is NaN or infinite, `-sum_stats` subject
+  sets, the long subjects of `db.sw.evnan.p.lpinf.*`) have no row here. LOSAT shares PSIBLAST's code
+  for a match whose redo keeps no alignment (the list without HSPs, 1.142), so deltablast refuses it
+  where NCBI crashes (D12); no deltablast probe case reached it, so that refusal has no deltablast
+  row.
 
 - The tabular `sacc` or `saccver` of a row whose subject lookup fails as in rule 2 above (version
   1.37, 2026-11-16, line RG item T7, Owner-delegated): outfmt 6, 7 and 10 (and 20) with them in the

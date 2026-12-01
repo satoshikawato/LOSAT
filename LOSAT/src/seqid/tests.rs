@@ -2036,14 +2036,7 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
     let swissprot = |accession: Option<&str>, version, release| {
         ParsedSeqId::Swissprot(text(accession, version, Some("NAMEA_HUMAN"), Some(release)))
     };
-    let mark = |letters: &[u8]| {
-        Some(RecordMark::new(
-            b">x",
-            true,
-            letters,
-            std::iter::empty(),
-        ))
-    };
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
     // Whether `subject` is refused beside `query` (other records), in both orders of reading.
     let refused = |query: &ParsedSeqId, subject: &ParsedSeqId| {
         let orders = [
@@ -2198,14 +2191,7 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
     };
     let refused = |query: &ParsedSeqId, subject: &ParsedSeqId, program: &str| {
         let scope = IdScope::default();
-        let mark = |letters: &[u8]| {
-            Some(RecordMark::new(
-                b">x",
-                true,
-                letters,
-                std::iter::empty(),
-            ))
-        };
+        let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
         scope
             .add_record(std::slice::from_ref(query), mark(b"MKV"), "query", program)
             .and_then(|_| {

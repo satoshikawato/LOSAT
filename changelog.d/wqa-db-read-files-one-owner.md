@@ -38,9 +38,9 @@
   now refuses the same files as the command line, from the same function, and a volume's component
   files.
 - `blastdb_aliastool` with `-gi_file_in`, or with a text `-gilist` whose binary list the run does
-  not read back, and a `-logfile` that names the binary GI list that it writes: the file now holds
-  NCBI BLAST+'s bytes, the list's last bytes over the start of the log (it held the whole list, then
-  the whole log).
+  not read back, and a `-logfile` that names the binary GI list that it writes: the list's last
+  bytes are now written over the start of the log, as NCBI BLAST+ does (the file held the whole
+  list, then the whole log).
 - `blast_formatter -archive`: an archive is read with about 23 % fewer instructions (a 10 MB
   archive, text or binary, `-outfmt 6`; 25-27 % fewer in the release build) and 13-15 % less
   peak memory (46-47 MB to 40 MB); the output does not change. With `-logfile`, the archive is read

@@ -473,7 +473,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         // `id_scope`'s weak keys: the accession's and the name's kind keys.
         let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
             let mut hasher = std::hash::DefaultHasher::new();
-            (label, flag, up(bytes).as_slice()).hash(&mut hasher);
+            (label, up(bytes).as_slice(), flag).hash(&mut hasher);
             hasher.finish()
         };
         let label = |l: &'static [u8]| l;
@@ -502,13 +502,14 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         crate::seqid::id_scope::name_held_keys(id, &mut held);
         if let Some((own, other)) = names {
             assert!(held.contains(&own) && !held.contains(&other), "{id:?}");
-            // `name_kind_key` with any release, hashed here: the release is the first variant of
-            // a derived `Hash`, which hashes its discriminant as an `isize` (0).
+            // `name_kind_key` with any release, hashed here (the label and the name, then the
+            // kind and the release): the release is the first variant of a derived `Hash`, which
+            // hashes its discriminant as an `isize` (0).
             let t = t.unwrap();
             let name_kind = |accession: bool| {
                 let mut hasher = std::hash::DefaultHasher::new();
                 let name = up(t.name.as_deref().unwrap());
-                (b"name kind", accession, name.as_slice(), 0isize).hash(&mut hasher);
+                (label(b"name kind"), name.as_slice(), accession, 0isize).hash(&mut hasher);
                 hasher.finish()
             };
             let accession = t.accession.is_some();
@@ -521,7 +522,8 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
-            // The accession alone finds that text as a name only, in any case.
+            // A `pir` accession alone finds that text, in any case, as the name of an id with
+            // nothing else (`eOnlyName`).
             let name_only = ParsedSeqId::Prf(TextseqId {
                 name: t.accession.as_deref().map(<[u8]>::to_ascii_uppercase),
                 ..TextseqId::default()

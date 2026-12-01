@@ -112,15 +112,20 @@ impl IdScope {
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (`x_GetSeqMatch`: the
     // id itself, else `GetMatchingHandles` with `eAllowWeakMatch`)
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:256-259 and 1355-1393 (GenBank,
-    // EMBL and DDBJ share one tree, whose match by name does not test the choice)
+    // EMBL and DDBJ share one tree, whose match by name does not test the choice; a `pir` or `prf`
+    // accession alone finds a name with nothing else, `eOnlyName`, 1385-1390 and 1480-1487)
     /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
     /// subject as a query and they are not the same record; else that record, if there is one. Adds
     /// the ids. NCBI looks a subject's id up among the queries first: a query with that id itself
     /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
     /// accession without a version finds its versions, a name its ids by NCBI's rule of
-    /// accessions and releases, in any of GenBank, EMBL and DDBJ). So `-subject` `emb||LOCUSY` shows
-    /// as the query `gb||LOCUSY`, and `ref|NP_1.1|` as itself beside the query `ref|NP_1|` (probe
-    /// of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is found as itself.
+    /// accessions and releases, in any of GenBank, EMBL and DDBJ, and a `pir` or `prf` accession
+    /// alone a query's name with nothing else). So `-subject` `emb||LOCUSY` shows as the query
+    /// `gb||LOCUSY`, `pir|KCPIR7|` as the query `gb||KCPIR7` (not `sp||KCPIR7`, whose release
+    /// NCBI's reader sets; line RG-XT probe x72l), and `ref|NP_1.1|` as itself beside the query
+    /// `ref|NP_1|` (probe of review 1 of line RG-X item X7-1w, P1e6, P5, N1 and S2). A query is
+    /// found as itself. The order of the readers does not change it (`pssm_search` reads the
+    /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
     /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
     /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
     /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and

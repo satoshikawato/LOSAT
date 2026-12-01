@@ -33,7 +33,7 @@ use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 pub(crate) fn name_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
-    let name = upper_part(text.name.as_ref()?, &mut buf);
+    let name = part_hasher(NAME_KIND, &upper_part(text.name.as_ref()?, &mut buf));
     let accession = text.accession.is_some();
     Some((
         name_kind_key(&name, accession, NameRelease::Any),
@@ -55,13 +55,34 @@ enum NameRelease<'a> {
     OnlyName,
 }
 
-/// The key of the name `name` (in upper case) of a text Seq-id with or without an accession, as
-/// held with the release `release` ([`name_held_keys`]) or asked for by an id that finds it
-/// ([`name_find_keys`]).
-fn name_kind_key(name: &[u8], accession: bool, release: NameRelease<'_>) -> u64 {
+/// The label of the keys of a name (`name_kind_key`).
+const NAME_KIND: &[u8] = b"name kind";
+
+/// The label of the keys of `version_keys`.
+const VERSION_KIND: &[u8] = b"version kind";
+
+/// The hasher of the part `part` (in upper case) of a text Seq-id under the label `label`
+/// (`NAME_KIND`, `VERSION_KIND`), from which `part_key` finishes each key of that part: the label
+/// and the part are hashed once for all of them.
+fn part_hasher(label: &[u8], part: &[u8]) -> DefaultHasher {
     let mut hasher = DefaultHasher::new();
-    (b"name kind", accession, name, release).hash(&mut hasher);
+    (label, part).hash(&mut hasher);
+    hasher
+}
+
+/// The key of the part of the hasher `part` (`part_hasher`) in the form `form`: its kind of
+/// version (`version_keys`), or its kind of accession and a release (`name_kind_key`).
+fn part_key(part: &DefaultHasher, form: impl Hash) -> u64 {
+    let mut hasher = part.clone();
+    form.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The key of the name of the hasher `name` (`part_hasher` of the name in upper case under
+/// `NAME_KIND`) of a text Seq-id with or without an accession, as held with the release `release`
+/// ([`name_held_keys`]) or asked for by an id that finds it ([`name_find_keys`]).
+fn name_kind_key(name: &DefaultHasher, accession: bool, release: NameRelease<'_>) -> u64 {
+    part_key(name, (accession, release))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1355-1393 (`x_FindMatchByName`;
@@ -78,7 +99,7 @@ pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         return;
     };
     let mut buf = [0; KEY_PART];
-    let name = upper_part(name, &mut buf);
+    let name = part_hasher(NAME_KIND, &upper_part(name, &mut buf));
     let accession = text.accession.is_some();
     keys.push(name_kind_key(&name, accession, NameRelease::Any));
     match (&text.release, id) {
@@ -114,7 +135,7 @@ fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         return;
     };
     let mut buf = [0; KEY_PART];
-    let name = upper_part(name, &mut buf);
+    let name = part_hasher(NAME_KIND, &upper_part(name, &mut buf));
     let kinds: &[bool] = if text.accession.is_some() {
         &[false]
     } else {
@@ -141,15 +162,20 @@ fn name_find_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
 // `x_FindMatchByAcc` takes every version of an accession without one (and the packed path at
 // 1469-1479 alike), `x_FindMatchByName` the names by their accessions and releases
-// (`name_find_keys`).
+// (`name_find_keys`); for a `pir` or `prf` accession alone (1480-1487 packed), the ids of that
+// name with no accession, version or release (`eOnlyName`, 1385-1390).
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792 (`sp|` and `tr|` set a release)
 /// Adds to `keys` the keys (`version_keys`, [`name_held_keys`]) of the text Seq-ids that NCBI's
 /// scope finds by `id` where no sequence it holds has `id` itself (`GetMatchingHandles` with
 /// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name,
 /// that name as [`name_find_keys`] takes it (with an accession, a name alone; alone, any other id
 /// of that name; with NCBI's rule of releases); for a `pir` or `prf` accession alone, that text as
-/// a name only; in any letter case and across the alternatives (`CSeq_id_Mapper::
-/// GetMatchingHandles` asks every text tree). A sequence that holds one of them has it among its
-/// `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has one for a reported
+/// the name of an id with nothing else, as NCBI's `eOnlyName` finds it (not `sp||X`, whose release
+/// NCBI's reader sets; line RG-XT probe x72l). NCBI skips that lookup for an accession that packs
+/// when its tree holds an unpacked accession of the same prefix; the key still finds the name
+/// there, so LOSAT refuses where NCBI writes, never the other way. In any letter case and across
+/// the alternatives (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that
+/// holds one of them has it among its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has one for a reported
 /// database sequence, and, where it reads the reported sequences one by one
 /// (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before (probe of line DBID N2c,
 /// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
@@ -166,7 +192,7 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         (id, &text.accession, text.version, &text.name, &text.release)
     {
         keys.push(name_kind_key(
-            &upper_part(accession, &mut [0; KEY_PART]),
+            &part_hasher(NAME_KIND, &upper_part(accession, &mut [0; KEY_PART])),
             false,
             NameRelease::OnlyName,
         ));
@@ -185,29 +211,21 @@ pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
-    let accession = upper_part(text.accession.as_ref()?, &mut buf);
+    let accession = part_hasher(
+        VERSION_KIND,
+        &upper_part(text.accession.as_ref()?, &mut buf),
+    );
     let versioned = text.version.is_some();
     Some((
-        version_kind_key(&accession, versioned),
-        version_kind_key(&accession, !versioned),
+        part_key(&accession, versioned),
+        part_key(&accession, !versioned),
     ))
 }
 
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
-    let text = id.textseq()?;
-    let mut buf = [0; KEY_PART];
-    let accession = upper_part(text.accession.as_ref()?, &mut buf);
-    Some(version_kind_key(&accession, text.version.is_some() == own))
-}
-
-/// The key of the accession `accession` (in upper case) of a text Seq-id with or without a version
-/// (`version_keys`).
-fn version_kind_key(accession: &[u8], versioned: bool) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (b"version kind", versioned, accession).hash(&mut hasher);
-    hasher.finish()
+    version_keys(id).map(|(own_kind, other_kind)| if own { own_kind } else { other_kind })
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156

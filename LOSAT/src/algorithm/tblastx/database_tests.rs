@@ -113,6 +113,16 @@ fn hit_on(ordinal: u32) -> TblastxHsp {
     }
 }
 
+// DBID hr2c3 review 1 (S1): how far the HSPs of each rank reach on its bases, in one pass over
+// the reported hits (subjects named by rank): the highest base of their places, on either strand.
+#[test]
+fn the_reach_of_each_rank_is_its_highest_base_in_one_pass() {
+    let mut minus = hit_on(0);
+    (minus.hit.s_start, minus.hit.s_end) = (40, 12);
+    let reaches = held_reaches(&[minus, hit_on(0), hit_on(2)], 3);
+    assert_eq!(reaches, [40, 0, 30]);
+}
+
 // DBID item T: a batch's prefetch looks up the sequences that its reported hits name, once
 // per volume and taxid over the batches of a run, and opens the taxonomy database at the
 // run's first lookup; nothing without `taxdb.bti`. `x16_ntaxid_99990` (two sequences of

@@ -318,10 +318,6 @@ pub(crate) enum SubjectLetters<'a> {
     Database {
         lengths: &'a [u32],
         stores: &'a [super::database::ReportedStore],
-        /// The subjects' own lengths, in which their HSPs' places are, where a holder of another
-        /// length gives some rank's letters (`database::ReportedSubjects::searched`; empty: the
-        /// stores' lengths).
-        searched: &'a [u32],
     },
 }
 
@@ -365,15 +361,9 @@ impl<'a> SubjectLetters<'a> {
         match self {
             Self::Records(records) => (records[s_idx].seq(), 0),
             Self::Stored { stores, ordinals } => {
-                let store = &stores[ordinals[s_idx] as usize];
-                stored_letters(store, store.len(), hsp, window)
+                stored_letters(&stores[ordinals[s_idx] as usize], hsp, window)
             }
-            Self::Database {
-                stores, searched, ..
-            } => {
-                let store = &stores[s_idx].shown;
-                stored_letters(store, searched_length(searched, s_idx, store), hsp, window)
-            }
+            Self::Database { stores, .. } => stored_letters(&stores[s_idx].shown, hsp, window),
         }
     }
 
@@ -385,12 +375,8 @@ impl<'a> SubjectLetters<'a> {
         'a: 'w,
     {
         match self {
-            Self::Database {
-                stores, searched, ..
-            } => {
-                let s_idx = hsp.hit.s_idx as usize;
-                let store = &stores[s_idx].engine;
-                stored_letters(store, searched_length(searched, s_idx, store), hsp, window)
+            Self::Database { stores, .. } => {
+                stored_letters(&stores[hsp.hit.s_idx as usize].engine, hsp, window)
             }
             Self::Records(_) | Self::Stored { .. } => self.letters(hsp, window),
         }
@@ -490,30 +476,16 @@ impl SubjectLetters<'_> {
     }
 }
 
-/// The number of bases in which the HSPs of rank `s_idx` have their places: its subject's own
-/// (`searched`, `database::ReportedSubjects::searched`), or its store's.
-fn searched_length(searched: &[u32], s_idx: usize, store: &PackedNucleotide) -> usize {
-    searched
-        .get(s_idx)
-        .map_or(store.len(), |&length| length as usize)
-}
-
 /// The codons of the residues of `hsp` in its subject's packed letters `store`, made into
-/// `window`, and the residue offset they start at (`codon_window`, on a subject of `length`
-/// bases: the store's, or the subject's own where the store is a holder's of another length,
-/// whose letters the rows read at the subject's places). A minus frame's window ends with up to
-/// two bases that no codon reads, which can pass a shorter holder's end (every codon ends within
-/// it, `common::database::ShownHolders::check_length`): `N` there.
+/// `window`, and the residue offset they start at (`codon_window`).
 fn stored_letters<'w>(
     store: &PackedNucleotide,
-    length: usize,
     hsp: &TblastxHsp,
     window: &'w mut Vec<u8>,
 ) -> (&'w [u8], usize) {
     let (from, to) = (hsp.hit.sort_subject_offset, hsp.hit.sort_subject_end);
-    let (start, number) = codon_window(length, hsp.subject_frame, from, to);
-    store.letters_into(start, (start + number).min(store.len()), window);
-    window.resize(number, b'N');
+    let (start, length) = codon_window(store.len(), hsp.subject_frame, from, to);
+    store.letters_into(start, start + length, window);
     (window, from)
 }
 
@@ -528,7 +500,7 @@ pub(crate) fn stored_engine_identities(
     db_code: &GeneticCode,
     window: &mut Vec<u8>,
 ) -> usize {
-    let (subject, subject_first) = stored_letters(store, store.len(), hsp, window);
+    let (subject, subject_first) = stored_letters(store, hsp, window);
     hsp_engine_counts(
         hsp,
         query,

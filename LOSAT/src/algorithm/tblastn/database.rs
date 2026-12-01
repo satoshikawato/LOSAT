@@ -890,11 +890,20 @@ pub(super) struct ReportedSubjects {
     /// The record of each rank: the id `gnl|BL_ORD_ID|n` and the stored title (a sequence with
     /// parsed Seq-ids: the title of its first definition line), no letters.
     pub(super) records: Vec<FastaRecord>,
-    /// The number of bases of each rank.
+    /// The number of bases of each rank: its subject's own, in which its HSPs' places are.
     pub(super) lengths: Vec<usize>,
-    /// The packed subject of each rank (its letters for the reports); empty when no report reads
-    /// them.
+    /// The packed subject of each rank (its letters for the reports, a holder's at the subject's
+    /// places, `PackedNucleotide::placed`); empty when no report reads them. Where the reports
+    /// read none but a recount reads some (`letters`, `recounted`), the recounted ranks' alone,
+    /// the others empty.
     pub(super) stores: Vec<PackedNucleotide>,
+    /// Whether a report reads the letters of the subjects (`stage_e_report::reads_subject_letters`).
+    pub(super) letters: bool,
+    /// The length of the record that the reports show for each rank, where a holder of another
+    /// length gives one (`shared::ShownHolders::check_length`): `slen`, `Length=`, `Hit_len` and the
+    /// frames read it (`stage_e_report::ReportRanges::subjects`), and the places, at offset 0,
+    /// are the subject's (`lengths`). Empty where every rank shows its own length.
+    pub(super) placements: crate::blastinput::seq_range::Placements,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
@@ -941,15 +950,22 @@ impl ReportedSubjects {
         )
     }
 
-    /// The subjects as the reports read them, by rank: their stores, or without stores (no report
-    /// reads their letters) their lengths.
+    /// The subjects as the reports read them, by rank: their stores, or where no report reads
+    /// their letters their lengths.
     pub(super) fn letters(&self) -> super::x_subject_store::SubjectLetters<'_> {
         use super::x_subject_store::SubjectLetters;
-        if self.stores.is_empty() {
-            SubjectLetters::Lengths(&self.lengths)
-        } else {
+        if self.letters {
             SubjectLetters::Packed(&self.stores)
+        } else {
+            SubjectLetters::Lengths(&self.lengths)
         }
+    }
+
+    /// The letters that the recount of the ranks `recounted` reads
+    /// (`stage_e_report::recount_shown_counts`), where the reports read none.
+    pub(super) fn recounted_letters(&self) -> Option<super::x_subject_store::SubjectLetters<'_>> {
+        (!self.letters && !self.recounted.is_empty())
+            .then_some(super::x_subject_store::SubjectLetters::Packed(&self.stores))
     }
 }
 
@@ -1487,6 +1503,8 @@ pub(super) fn reported_subjects(
     );
     let mut recounted = Vec::new();
     let mut read_ordinals = Vec::with_capacity(ordinals.len());
+    // How far the HSPs of each rank reach, made once where a holder of another length asks.
+    let mut reaches = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1539,7 +1557,12 @@ pub(super) fn reported_subjects(
                     holders.check_length(
                         (ordinal, subject),
                         bioseq,
-                        held_reach(database, hitlists, (rank, ordinal))?,
+                        |length| {
+                            let reaches = reaches.get_or_insert_with(|| {
+                                HeldReach::by_rank(hitlists, ordinals.len())
+                            });
+                            reaches[rank].end(length)
+                        },
                         (letters, shown.holder_tables),
                     )?;
                 }
@@ -1565,12 +1588,10 @@ pub(super) fn reported_subjects(
         read_ordinals.push(read_ordinal);
     }
     // A recount reads the letters of the holders it counts on (`recounted`).
-    let (lengths, kept) = reported_letters(
-        database,
-        stores,
-        &read_ordinals,
-        letters || !recounted.is_empty(),
-    )?;
+    let (lengths, kept, placements) =
+        reported_letters(database, stores, (&ordinals, &read_ordinals), |rank| {
+            letters || recounted.binary_search(&rank).is_ok()
+        })?;
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
             shared::refuse_joined_hits(
@@ -1594,6 +1615,8 @@ pub(super) fn reported_subjects(
         records,
         lengths,
         stores: kept,
+        letters,
+        placements,
         parsed,
         sources,
         loads,
@@ -1603,79 +1626,137 @@ pub(super) fn reported_subjects(
     })
 }
 
-/// How far the HSPs of the subject of rank `rank` (ordinal id `ordinal`) in `hitlists` reach on its
-/// bases (`shared::HeldReach`, the places of `stage_e_report::subject_endpoints` in the subject's
-/// own length), and whether one is on a minus frame, whose places TBLASTN's reports take from the
-/// length of the sequence whose letters they read.
-fn held_reach(
-    database: &TblastnDatabase,
-    hitlists: &[KappaResultHitList],
-    (rank, ordinal): (usize, u32),
-) -> Result<shared::HeldReach> {
-    let length = shared::x_nucleotide_length(&database.db, ordinal, PROGRAM)?;
-    let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
-    let mut reach = shared::HeldReach::default();
-    for list in hitlists.iter().flat_map(KappaResultHitList::lists) {
-        if usize::try_from(list.oid).ok() != Some(rank) {
-            continue;
-        }
-        for linked in &list.hsps.hsps {
-            let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, length);
-            let end = usize::try_from(start.max(end)).unwrap_or(0);
-            reach.end = reach.end.max(end);
-            reach.minus |= linked.hsp.frame < 0;
-        }
-    }
-    Ok(reach)
+/// How far the HSPs of a subject reach on its bases (`shared::ShownHolders::check_length`), in a
+/// subject of any length: the places of `stage_e_report::subject_endpoints`, whose minus frames
+/// count from the subject's end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HeldReach {
+    /// The highest base (from 1) of a plus frame's places.
+    plus: i32,
+    /// The highest base of a minus frame's places in a subject of no bases (0 or less), if an
+    /// HSP is on one.
+    minus: Option<i32>,
 }
 
-/// The lengths of the reported sequences by rank, and their packed subjects where `letters`, read
-/// from `stores` at `read_ordinals` (the ordinal id of the sequence whose letters and length the
-/// reports read for each rank: the subject's, or its holder's). The length of a sequence the
-/// reports read is its store's; of another, read from the index and its last byte
-/// (`XDbStream::read_length`, NCBI's `GetSeqLength`). Letters read from the stream raise the error
-/// of ambiguity data that cannot be read, as NCBI's traceback fetch does (`XDbStream::fetched`).
+impl HeldReach {
+    /// The reach of each rank of `hitlists` (subjects named by rank, `ranks` of them), in one pass.
+    fn by_rank(hitlists: &[KappaResultHitList], ranks: usize) -> Vec<Self> {
+        let mut reaches = vec![Self::default(); ranks];
+        for list in hitlists.iter().flat_map(KappaResultHitList::lists) {
+            let Some(reach) = usize::try_from(list.oid)
+                .ok()
+                .and_then(|rank| reaches.get_mut(rank))
+            else {
+                continue;
+            };
+            for linked in &list.hsps.hsps {
+                let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, 0);
+                if linked.hsp.frame < 0 {
+                    reach.minus = Some(
+                        reach
+                            .minus
+                            .map_or(start.max(end), |m| m.max(start.max(end))),
+                    );
+                } else {
+                    reach.plus = reach.plus.max(start.max(end));
+                }
+            }
+        }
+        reaches
+    }
+
+    /// The highest base of the places in a subject of `length` bases.
+    fn end(self, length: usize) -> Result<usize> {
+        let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
+        let end = self
+            .minus
+            .map_or(self.plus, |minus| self.plus.max(length + minus));
+        Ok(usize::try_from(end).unwrap_or(0))
+    }
+}
+
+/// The lengths of the reported sequences by rank, their packed subjects where `keep` (a rank),
+/// and the placements of the records the reports show for them (`ReportedSubjects::placements`),
+/// read from `stores` at `read_ordinals` (the ordinal id of the sequence whose letters and length
+/// the reports read for each rank: the subject's `ordinals`, or its holder's). The length of a
+/// rank is its subject's, in which its places are; a holder's letters of another length are kept
+/// at those places (`PackedNucleotide::placed`). The length of a sequence the reports read is its
+/// store's; of another, read from the index and its last byte (`XDbStream::read_length`, NCBI's
+/// `GetSeqLength`). Letters read from the stream raise the error of ambiguity data that cannot be
+/// read, as NCBI's traceback fetch does (`XDbStream::fetched`). Where some rank keeps its letters,
+/// the others keep an empty store.
 fn reported_letters(
     database: &TblastnDatabase,
     stores: super::x_subject_store::SubjectLetters<'_>,
-    read_ordinals: &[u32],
-    letters: bool,
-) -> Result<(Vec<usize>, Vec<PackedNucleotide>)> {
+    (ordinals, read_ordinals): (&[u32], &[u32]),
+    keep: impl Fn(usize) -> bool,
+) -> Result<(
+    Vec<usize>,
+    Vec<PackedNucleotide>,
+    crate::blastinput::seq_range::Placements,
+)> {
     use super::x_subject_store::SubjectLetters;
+    let keeps = (0..ordinals.len()).any(&keep);
     let mut lengths = Vec::with_capacity(read_ordinals.len());
     let mut kept = Vec::new();
-    for &read_ordinal in read_ordinals {
-        let stored = || {
+    let mut placements = Vec::with_capacity(read_ordinals.len());
+    let mut placed = false;
+    for (rank, (&ordinal, &read_ordinal)) in ordinals.iter().zip(read_ordinals).enumerate() {
+        let stored = |ordinal: u32| {
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
             };
-            stores.get(read_ordinal as usize).with_context(|| {
+            stores.get(ordinal as usize).with_context(|| {
                 format!(
                     "database sequence {} was not read",
-                    database.db.oid(read_ordinal)
+                    database.db.oid(ordinal)
                 )
             })
         };
-        lengths.push(if letters {
+        let length_of = |ordinal: u32| match stores {
+            SubjectLetters::Stream(stream) => stream.read_length(ordinal as usize),
+            _ => Ok(stored(ordinal)?.len()),
+        };
+        let (shown, store) = if keep(rank) {
             let store = match stores {
                 SubjectLetters::Stream(stream) => {
                     let store = stream.read(read_ordinal as usize)?;
                     stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
                     store
                 }
-                _ => stored()?.clone(),
+                _ => stored(read_ordinal)?.clone(),
             };
-            let length = store.len();
-            kept.push(store);
-            length
+            (store.len(), Some(store))
         } else {
-            match stores {
-                SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
-                _ => stored()?.len(),
-            }
+            (length_of(read_ordinal)?, None)
+        };
+        let length = if read_ordinal == ordinal {
+            shown
+        } else {
+            length_of(ordinal)?
+        };
+        placed |= length != shown;
+        placements.push(crate::blastinput::seq_range::RecordPlacement {
+            offset: 0,
+            length: shown,
         });
+        lengths.push(length);
+        if keeps {
+            kept.push(match store {
+                Some(store) if store.len() != length => store.placed(length),
+                Some(store) => store,
+                None => PackedNucleotide::default(),
+            });
+        }
     }
-    Ok((lengths, kept))
+    if !placed {
+        placements.clear();
+    }
+    Ok((
+        lengths,
+        kept,
+        crate::blastinput::seq_range::Placements(placements),
+    ))
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads

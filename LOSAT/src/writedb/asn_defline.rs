@@ -4055,8 +4055,8 @@ impl TseFeatureIndex {
             for &mi in self.mrna_by_feat_id.get(fid).into_iter().flatten() {
                 let m = &self.mrnas[mi];
                 let rank = !m.segment;
-                if best.is_some_and(|b| b.0 >= rank)
-                    || here.is_some_and(|h| h.0 > rank || h.1 == mi)
+                if best.is_some_and(|b| b.0 || !rank)
+                    || here.is_some_and(|h| (h.0 && !rank) || h.1 == mi)
                     || !self.cfeat_tree_collects(&cds.loc, &m.loc)?
                 {
                     continue;

@@ -176,9 +176,7 @@ impl RpsTraceback<'_> {
                 );
             }
             // The zero PSSM of the redo's copy.
-            let mut matrix = QueryPssm {
-                rows: std::mem::take(&mut scratch.pssm.rows),
-            };
+            let mut matrix = QueryPssm::new(std::mem::take(&mut scratch.pssm.rows));
             matrix.rows.clear();
             matrix.rows.resize(length, [0; 28]);
             let k = RPS_K_MULT * self.karlin_k[oid];

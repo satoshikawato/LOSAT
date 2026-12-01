@@ -1686,10 +1686,11 @@ impl AliasTotals {
 // `GetNumSeqsStats`), whose 32 bits a wrapping sum gives as any wider sum would. The
 // unsigned sums of the lengths wrap as NCBI's `Uint8` does.
 /// NCBI's walks of the counts of the alias tree `root`; `volume` gives the number of OIDs and
-/// the total length of a volume path (`GetNumOIDs`, `GetVolumeLength`). The values parse
+/// the total length of a volume path (`GetNumOIDs`, an `int`, negative for a stored count of
+/// 2^31 or more; `GetVolumeLength`). The values parse
 /// with NCBI's `NStr` functions and flags (`NSEQ`, `STATS_NSEQ`: `StringToInt8`; `LENGTH`,
 /// `STATS_TOTLEN`: `StringToUInt8`; `MIN_SEQ_LENGTH`: `StringToUInt`, read as an `int`).
-pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (u32, u64)) -> AliasTotals {
+pub(super) fn walk_totals(root: &AliasNode, volume: &dyn Fn(&[u8]) -> (i32, u64)) -> AliasTotals {
     let mut nseq: i64 = 0;
     let nseq = walk_nodes(root, "NSEQ", &mut |reached| {
         let add = match reached {

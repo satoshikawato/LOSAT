@@ -1,13 +1,13 @@
 //! The binary GI lists that NCBI BLAST+ 2.17.0 blastdb_aliastool wrote (probes G03, G13 of row
 //! RG-D2a; the fixture rows of `tests/fixtures/blastdb_aliastool` compare whole runs).
 
-use super::gi_list_words;
+use super::write_gi_list;
 use crate::seqdb::id_list::read_gi_list;
 
 /// The writes of a binary GI list of `ids`, one word each.
 fn words(ids: &[i64]) -> Vec<Vec<u8>> {
     let mut words = Vec::new();
-    gi_list_words(ids, |word| words.push(word.to_vec()));
+    write_gi_list(ids, &mut |word| words.push(word.to_vec()));
     words
 }
 

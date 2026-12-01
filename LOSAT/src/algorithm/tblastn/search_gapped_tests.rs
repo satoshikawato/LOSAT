@@ -54,7 +54,7 @@ fn x2d_pssm(dash: i32) -> crate::algorithm::pssm_search::rows::QueryPssm {
             row
         })
         .collect();
-    crate::algorithm::pssm_search::rows::QueryPssm { rows }
+    crate::algorithm::pssm_search::rows::QueryPssm::new(rows)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4250-4258,4295,
@@ -2239,10 +2239,10 @@ fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
                     .map(|(_, hsp, _)| *hsp)
                     .collect::<Vec<_>>();
                 sort_gapped_score_if_needed(&mut gapped);
-                let traceback = |subject| {
+                let traceback = |subject: SubjectNt<'_>| {
                     full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
                         query,
-                        subject,
+                        subject.into(),
                         db_gencode,
                         &gapped,
                         ScoringMatrix::Blosum62,
@@ -2466,11 +2466,11 @@ fn whole_windows_trace_as_the_whole_translation() {
                         .map(|(_, hsp, _)| *hsp)
                         .collect::<Vec<_>>();
                     sort_gapped_score_if_needed(&mut gapped);
-                    let traceback = |subject, margin| {
+                    let traceback = |subject: SubjectNt<'_>, margin| {
                         let mut events = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                         let (rows, stat_length, attempts) = x_traceback_in_windows(
                             query,
-                            subject,
+                            subject.into(),
                             db_gencode,
                             &gapped,
                             ScoringMatrix::Blosum62,
@@ -5116,7 +5116,7 @@ fn short_alignment_starting_before_chunk_uses_middle_and_refuses_ncbi_crashes() 
     for row in &mut pssm_rows[10..21] {
         row[usize::from(W)] = 11;
     }
-    let pssm = crate::algorithm::pssm_search::rows::QueryPssm { rows: pssm_rows };
+    let pssm = crate::algorithm::pssm_search::rows::QueryPssm::new(pssm_rows);
 
     struct BeforeChunkCase<'a> {
         query: &'a [u8],

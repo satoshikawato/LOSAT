@@ -2755,8 +2755,10 @@ pub fn write_side_file(
 /// An object's ASN.1 text (`MSerial_AsnText`) into a file that NCBI's `GetStream` opened for it
 /// (psiblast's and deltablast's `-out_pssm`, `algorithm::psiblast::pssm_save`): `file` is that
 /// open, `document` the object's bytes, `pieces` its object stream's writes of its buffer
-/// (`back_limit` that buffer's `m_BackLimit`). NCBI's writes of the report so far are made first
-/// (`sync_report`; what NCBI's buffer holds stays there), then the document whole. A file whose
+/// (`back_limit` that buffer's `m_BackLimit`). The caller made NCBI's writes of the report so far
+/// before the open (`sync_report`; what NCBI's buffer holds stays there): a report write that
+/// fails stops NCBI before the save, and the open's truncation follows the report's writes. The
+/// document is written whole. A file whose
 /// write fails ends as a side file's (`side_file_failure`). A file that did not open is a failed
 /// `ofstream`, which takes no byte: the object stream's first write of its buffer fails, posted
 /// at the buffer's position then, and the run ends with exit status 0 (NCBI BLAST+ 2.17.0:
@@ -2770,7 +2772,6 @@ pub fn write_object_file(
     or_else: impl FnOnce(std::io::Error) -> anyhow::Error,
 ) -> anyhow::Result<()> {
     use std::io::Write;
-    sync_report()?;
     let mut landed = 0u64;
     let opened = file.is_ok();
     let Err(error) = file.and_then(|mut file| {

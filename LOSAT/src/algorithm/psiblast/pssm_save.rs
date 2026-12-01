@@ -177,10 +177,15 @@ impl<'a> AsnText<'a> {
 }
 
 /// The ASN.1 save into `file` (the PSSM's ASN.1 text into `GetCheckpointStream`) for the program
-/// `app` (`BlastpApp::ncbi_name`): the file is opened anew and written whole; one that cannot be
-/// written ends the run as NCBI's (`write_object_file`: exit status 0 with NCBI's post, the report
-/// cut at the save). A library call, which has no stream of NCBI's, refuses it (no partial file).
+/// `app` (`BlastpApp::ncbi_name`): NCBI's writes of the report so far are made, then the file is
+/// opened anew and written whole; one that cannot be written ends the run as NCBI's
+/// (`write_object_file`: exit status 0 with NCBI's post, the report cut at the save). A library
+/// call, which has no stream of NCBI's, refuses it (no partial file).
 pub(crate) fn save_asn(file: &PssmFile, asn: AsnText<'_>, app: &'static str) -> Result<()> {
+    // NCBI's writes of the report so far come before its `GetStream`: one that fails ends the
+    // run there (`BLAST failed to write output`) with no file opened, and a report stream that
+    // is the PSSM file takes them before the open truncates it.
+    crate::report::ostream::sync_report()?;
     let opened = file.open();
     // Only a file that this save opened (and so emptied) and could not fill is removed: an
     // existing file that does not open stays as it is.

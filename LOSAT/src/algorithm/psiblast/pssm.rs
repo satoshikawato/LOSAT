@@ -1328,7 +1328,8 @@ impl PssmFile {
 enum TargetKind {
     /// A regular file, also through a symbolic link.
     Regular,
-    /// A named pipe, a block device or a symbolic link to no file: not supported.
+    /// A named pipe (a pipe other than the standard output and the standard error), a block
+    /// device or a symbolic link to no file: not supported.
     Unsupported(&'static str),
     /// No file, a character device, a directory, a socket, or a name whose directories cannot
     /// be read: the open says what NCBI's `ofstream` does with it.
@@ -1354,13 +1355,35 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
 fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
     use std::os::unix::fs::FileTypeExt;
     let file_type = metadata.file_type();
-    if file_type.is_fifo() {
+    if file_type.is_fifo() && !is_standard_stream(metadata) {
         TargetKind::Unsupported("a named pipe")
     } else if file_type.is_block_device() {
         TargetKind::Unsupported("a block device")
     } else {
         TargetKind::Other
     }
+}
+
+/// Whether the pipe `metadata` is the run's standard output or standard error (`/dev/stdout`,
+/// `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe): it is open already, so NCBI's
+/// `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`), as in
+/// a file or a character device.
+#[cfg(unix)]
+fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+    let stream = |fd: std::os::fd::BorrowedFd<'_>| {
+        fd.try_clone_to_owned()
+            .ok()
+            .and_then(|fd| std::fs::File::from(fd).metadata().ok())
+    };
+    [
+        stream(std::io::stdout().as_fd()),
+        stream(std::io::stderr().as_fd()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
@@ -1639,7 +1662,8 @@ impl PssmFileCheck {
     }
 
     /// The refusal of the file `name` of `option` (`-out_pssm` or `-out_ascii_pssm`) where it
-    /// is, for `-out_pssm`, a named pipe, a block device or a symbolic link to no file.
+    /// is, for `-out_pssm`, a named pipe (not the standard output or the standard error), a block
+    /// device or a symbolic link to no file.
     pub(crate) fn check(&self, option: &str, name: &std::path::Path) -> Result<()> {
         if option == RunFileOption::OutPssm.flag() {
             if let TargetKind::Unsupported(kind) = target_kind(name) {

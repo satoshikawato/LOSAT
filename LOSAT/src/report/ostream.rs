@@ -792,7 +792,7 @@ impl Core {
             // step (their bytes stay in the run, as those of any insertion it takes).
             let room = buffer.room();
             if room > 0 {
-                if let Some(end) = cuts.take_while_end(|cut_end| cut_end < at + room) {
+                if let Some(end) = cuts.take_ends_before(at + room) {
                     let end = end.max(at);
                     buffer.set_held(buffer.held() + (end - at));
                     at = end;
@@ -2481,16 +2481,36 @@ pub struct CutRun<'c> {
 }
 
 impl CutRun<'_> {
-    /// Takes the ends for which `take` holds, up to the first for which it does not (the ends are
-    /// in increasing order); returns the last taken.
+    /// Takes the ends before `limit` (the ends are in increasing order); returns the last taken.
+    /// Eight one-byte ends in a row (`push_end`), most of a run's, are taken in one step where the
+    /// last of them is before `limit`: their distances are summed in a word; the ends after them,
+    /// or those of a step whose last end is not before `limit`, one by one.
     #[inline]
-    pub fn take_while_end(&mut self, take: impl Fn(usize) -> bool) -> Option<usize> {
+    pub fn take_ends_before(&mut self, limit: usize) -> Option<usize> {
         let mut taken = None;
+        while let Some((eight, ends)) = self.ends.split_first_chunk::<8>() {
+            let word = u64::from_le_bytes(*eight);
+            if word & 0x8080_8080_8080_8080 != 0 {
+                break;
+            }
+            // Each byte's distance (its bits 1-6) in the low bits of its byte, then summed in
+            // pairs (16-bit lanes of at most 126) and the four lanes in the top lane (at most 504).
+            let distances = word >> 1 & 0x3F3F_3F3F_3F3F_3F3F;
+            let pairs =
+                (distances & 0x00FF_00FF_00FF_00FF) + (distances >> 8 & 0x00FF_00FF_00FF_00FF);
+            let end = self.at + (pairs.wrapping_mul(0x0001_0001_0001_0001) >> 48) as usize;
+            if end >= limit {
+                break;
+            }
+            self.ends = ends;
+            self.at = end;
+            taken = Some(end);
+        }
         while let Some((&first, ends)) = self.ends.split_first() {
             // An end in one byte (`push_end`), most of them, is read in place.
             if first & 0x80 == 0 {
                 let end = self.at + usize::from(first >> 1);
-                if !take(end) {
+                if end >= limit {
                     break;
                 }
                 self.ends = ends;
@@ -2500,7 +2520,7 @@ impl CutRun<'_> {
             }
             let mut ahead = *self;
             match ahead.next() {
-                Some((end, _)) if take(end) => {
+                Some((end, _)) if end < limit => {
                     *self = ahead;
                     taken = Some(end);
                 }
@@ -2583,7 +2603,9 @@ impl ReportWrite for CutBuffer {
         Ok(())
     }
 
-    #[inline]
+    /// Inlined where it is made (a tabular row's 24 insertions, each part of `insert_each`): out of
+    /// line, its call and its saved registers were about a third of an insertion's instructions.
+    #[inline(always)]
     fn insertion(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         self.end_open();
         CutBuffer::insertion(self, bytes);
@@ -2622,7 +2644,7 @@ impl ReportWrite for CutBuffer {
 
 impl CutBuffer {
     /// An insertion of NCBI's of `bytes` (`operator<<` of a string or a number): its end is cut.
-    #[inline]
+    #[inline(always)]
     pub fn insertion(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
         self.cuts.push(self.bytes.len(), Cut::Insertion);
@@ -2751,7 +2773,8 @@ impl CutCursor<'_> {
                 rest.ends = &[];
                 other.map_or(cuts.last, |other| other.at)
             } else {
-                rest.take_while_end(|end| end <= to).unwrap_or(self.base)
+                rest.take_ends_before(to.saturating_add(1))
+                    .unwrap_or(self.base)
             };
             let next = run_end - rest.ends.len();
             let other = other.filter(|other| next == other.ends && other.at <= to);

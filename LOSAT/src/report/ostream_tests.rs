@@ -1779,16 +1779,21 @@ fn cuts_read_back_as_pushed() {
     assert_eq!((cuts.cuts(), cuts.last_at()), (Vec::new(), 0));
 }
 
-/// `CutRun::take_while_end` takes the ends before a limit, of one byte and of more, as `next`
+/// `CutRun::take_ends_before` takes the ends before a limit, of one byte and of more, as `next`
 /// reads them, and leaves the run at the first end it does not take.
 #[test]
 fn cut_run_takes_the_ends_before_a_limit() {
     let mut cuts = Cuts::default();
     let mut ends = Vec::new();
     let mut at = 0;
-    for distance in [3usize, 0, 63, 64, 1, 8_192, 2, 2] {
+    // Runs of eight one-byte ends and more (the word step, `put`s among them), broken by longer ends.
+    let distances = [
+        3usize, 0, 63, 64, 1, 8_192, 2, 2, 5, 63, 1, 0, 7, 9, 11, 13, 2, 4, 6, 8, 10, 12, 14, 16,
+        18, 64, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ];
+    for (i, distance) in distances.into_iter().enumerate() {
         at += distance;
-        cuts.push(at, Cut::Insertion);
+        cuts.push(at, if i % 3 == 1 { Cut::Put } else { Cut::Insertion });
         ends.push(at);
     }
     for limit in 0..=at + 1 {
@@ -1797,7 +1802,7 @@ fn cut_run_takes_the_ends_before_a_limit() {
             at: 0,
         };
         let before = ends.iter().filter(|&&end| end < limit).count();
-        let taken = run.take_while_end(|end| end < limit);
+        let taken = run.take_ends_before(limit);
         assert_eq!(taken, before.checked_sub(1).map(|last| ends[last]));
         assert_eq!(run.map(|(end, _)| end).collect::<Vec<_>>(), ends[before..]);
     }

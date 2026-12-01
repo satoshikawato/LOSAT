@@ -10,7 +10,7 @@ Questions and answers for the problems people meet most. Each answer is based on
 Error: the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN
 ```
 
-The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (in `psiblast` or `tblastn -in_pssm`), see [Output formats](output-formats.md) and [`psiblast` and `tblastn -in_pssm` refuse some `-outfmt` values](#psiblast-and-tblastn--in_pssm-refuse-some--outfmt-values).
+The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (`tblastn -in_pssm -outfmt 11`), see [Output formats](output-formats.md) and [Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write](#which--outfmt-values-psiblast-deltablast-and-tblastn--in_pssm-write).
 
 **Why?** LOSAT stops with an error for each option and value it does not implement. It never ignores an option and never runs something else in its place, so a result you get is the result you asked for.
 
@@ -101,7 +101,7 @@ These apply when you run `losat.wasm` yourself. See [Platforms and WebAssembly](
 
 First check [Differences from NCBI BLAST+](differences.md). A few differences are on purpose, for example a local `tblastx` or `tblastn` subject translated with `-db_gencode`, the last digit of some full-precision values on macOS, and the `CL:` tag of SAM output. If your case is not covered there, it is a bug: please report it.
 
-## `psiblast` and `tblastn -in_pssm` refuse some `-outfmt` values
+## Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write
 
 `psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm`, `-in_msa` or `-phi_pattern`, at any `-num_iterations`, and `deltablast` writes `0` to `16`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
 

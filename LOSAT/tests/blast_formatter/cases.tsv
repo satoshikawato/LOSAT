@@ -1021,3 +1021,91 @@ kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html
 kb12d_bn_G_ap_flt_1	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 1
 kb12d_bp_G_ap_lc_0	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 0
 kb12d_bp_G_ap_lc_3	-archive in/kb12d_blastp_G_ap_lc.asn -outfmt 3
+# Rows from kbx73_bp_disp1_pd_0 on (line RG-KB item X7-3 PR-A, 2026-12-01): NCBI BLAST+ 2.17.0 (blastp, blastn, psiblast, blast_formatter: the conda build, /home/kawato/micromamba/bin, the same 2.17.0 build as ws's env_blast; run on the local machine because ws's queue was hours long), every NCBI run under unshare -rn and prlimit, by remaining-gaps-20261112/K/kb/ix73/a1/rowgen_a1.py: archives made by blastp/blastn/psiblast -db ../db_search/kbx73/kcp|kcn -query ../db_search/kbx73/q_<p>_<k>.<fa> -evalue 1e-10 -parse_deflines -num_threads 1 -outfmt 11 run in tests/blast_formatter (the archive keeps that database path; p = bp|bn|ps, k = disp1|disp2|own1). Class `disp`: the database sequence `gi|91008|lcl|kcd8` (title `kc12c disp subject`) is found as the query `lcl|kcd8 q disp pos1|2` by its display id only: NCBI's description table writes that display id and the QUERY's title (second lookup by the display id), the heading `>` and Length= stay the database sequence's; each with -parse_deflines (pd) and without (np), outfmt 0, 0 -html, 0 -show_gis, 1, 2, 3, 4. Class `own1`: 3 EQUAL controls (the query is the database sequence itself, pd, outfmt 0).
+kbx73_bp_disp1_pd_0	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0
+kbx73_bp_disp1_pd_0h	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_bp_disp1_pd_0g	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bp_disp1_pd_1	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 1
+kbx73_bp_disp1_pd_2	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 2
+kbx73_bp_disp1_pd_3	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 3
+kbx73_bp_disp1_pd_4	-archive in/kbx73_bp_disp1.asn -parse_deflines -outfmt 4
+kbx73_bp_disp1_np_0	-archive in/kbx73_bp_disp1.asn -outfmt 0
+kbx73_bp_disp1_np_0h	-archive in/kbx73_bp_disp1.asn -outfmt 0 -html
+kbx73_bp_disp1_np_0g	-archive in/kbx73_bp_disp1.asn -outfmt 0 -show_gis
+kbx73_bp_disp1_np_1	-archive in/kbx73_bp_disp1.asn -outfmt 1
+kbx73_bp_disp1_np_2	-archive in/kbx73_bp_disp1.asn -outfmt 2
+kbx73_bp_disp1_np_3	-archive in/kbx73_bp_disp1.asn -outfmt 3
+kbx73_bp_disp1_np_4	-archive in/kbx73_bp_disp1.asn -outfmt 4
+kbx73_bp_disp2_pd_0	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0
+kbx73_bp_disp2_pd_0h	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_bp_disp2_pd_0g	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bp_disp2_pd_1	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 1
+kbx73_bp_disp2_pd_2	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 2
+kbx73_bp_disp2_pd_3	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 3
+kbx73_bp_disp2_pd_4	-archive in/kbx73_bp_disp2.asn -parse_deflines -outfmt 4
+kbx73_bp_disp2_np_0	-archive in/kbx73_bp_disp2.asn -outfmt 0
+kbx73_bp_disp2_np_0h	-archive in/kbx73_bp_disp2.asn -outfmt 0 -html
+kbx73_bp_disp2_np_0g	-archive in/kbx73_bp_disp2.asn -outfmt 0 -show_gis
+kbx73_bp_disp2_np_1	-archive in/kbx73_bp_disp2.asn -outfmt 1
+kbx73_bp_disp2_np_2	-archive in/kbx73_bp_disp2.asn -outfmt 2
+kbx73_bp_disp2_np_3	-archive in/kbx73_bp_disp2.asn -outfmt 3
+kbx73_bp_disp2_np_4	-archive in/kbx73_bp_disp2.asn -outfmt 4
+kbx73_bp_own1_pd_0	-archive in/kbx73_bp_own1.asn -parse_deflines -outfmt 0
+kbx73_ps_disp1_pd_0	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0
+kbx73_ps_disp1_pd_0h	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_ps_disp1_pd_0g	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_ps_disp1_pd_1	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 1
+kbx73_ps_disp1_pd_2	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 2
+kbx73_ps_disp1_pd_3	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 3
+kbx73_ps_disp1_pd_4	-archive in/kbx73_ps_disp1.asn -parse_deflines -outfmt 4
+kbx73_ps_disp1_np_0	-archive in/kbx73_ps_disp1.asn -outfmt 0
+kbx73_ps_disp1_np_0h	-archive in/kbx73_ps_disp1.asn -outfmt 0 -html
+kbx73_ps_disp1_np_0g	-archive in/kbx73_ps_disp1.asn -outfmt 0 -show_gis
+kbx73_ps_disp1_np_1	-archive in/kbx73_ps_disp1.asn -outfmt 1
+kbx73_ps_disp1_np_2	-archive in/kbx73_ps_disp1.asn -outfmt 2
+kbx73_ps_disp1_np_3	-archive in/kbx73_ps_disp1.asn -outfmt 3
+kbx73_ps_disp1_np_4	-archive in/kbx73_ps_disp1.asn -outfmt 4
+kbx73_ps_disp2_pd_0	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0
+kbx73_ps_disp2_pd_0h	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_ps_disp2_pd_0g	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_ps_disp2_pd_1	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 1
+kbx73_ps_disp2_pd_2	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 2
+kbx73_ps_disp2_pd_3	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 3
+kbx73_ps_disp2_pd_4	-archive in/kbx73_ps_disp2.asn -parse_deflines -outfmt 4
+kbx73_ps_disp2_np_0	-archive in/kbx73_ps_disp2.asn -outfmt 0
+kbx73_ps_disp2_np_0h	-archive in/kbx73_ps_disp2.asn -outfmt 0 -html
+kbx73_ps_disp2_np_0g	-archive in/kbx73_ps_disp2.asn -outfmt 0 -show_gis
+kbx73_ps_disp2_np_1	-archive in/kbx73_ps_disp2.asn -outfmt 1
+kbx73_ps_disp2_np_2	-archive in/kbx73_ps_disp2.asn -outfmt 2
+kbx73_ps_disp2_np_3	-archive in/kbx73_ps_disp2.asn -outfmt 3
+kbx73_ps_disp2_np_4	-archive in/kbx73_ps_disp2.asn -outfmt 4
+kbx73_ps_own1_pd_0	-archive in/kbx73_ps_own1.asn -parse_deflines -outfmt 0
+kbx73_bn_disp1_pd_0	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0
+kbx73_bn_disp1_pd_0h	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0 -html
+kbx73_bn_disp1_pd_0g	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bn_disp1_pd_1	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 1
+kbx73_bn_disp1_pd_2	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 2
+kbx73_bn_disp1_pd_3	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 3
+kbx73_bn_disp1_pd_4	-archive in/kbx73_bn_disp1.asn -parse_deflines -outfmt 4
+kbx73_bn_disp1_np_0	-archive in/kbx73_bn_disp1.asn -outfmt 0
+kbx73_bn_disp1_np_0h	-archive in/kbx73_bn_disp1.asn -outfmt 0 -html
+kbx73_bn_disp1_np_0g	-archive in/kbx73_bn_disp1.asn -outfmt 0 -show_gis
+kbx73_bn_disp1_np_1	-archive in/kbx73_bn_disp1.asn -outfmt 1
+kbx73_bn_disp1_np_2	-archive in/kbx73_bn_disp1.asn -outfmt 2
+kbx73_bn_disp1_np_3	-archive in/kbx73_bn_disp1.asn -outfmt 3
+kbx73_bn_disp1_np_4	-archive in/kbx73_bn_disp1.asn -outfmt 4
+kbx73_bn_disp2_pd_0	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0
+kbx73_bn_disp2_pd_0h	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0 -html
+kbx73_bn_disp2_pd_0g	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 0 -show_gis
+kbx73_bn_disp2_pd_1	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 1
+kbx73_bn_disp2_pd_2	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 2
+kbx73_bn_disp2_pd_3	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 3
+kbx73_bn_disp2_pd_4	-archive in/kbx73_bn_disp2.asn -parse_deflines -outfmt 4
+kbx73_bn_disp2_np_0	-archive in/kbx73_bn_disp2.asn -outfmt 0
+kbx73_bn_disp2_np_0h	-archive in/kbx73_bn_disp2.asn -outfmt 0 -html
+kbx73_bn_disp2_np_0g	-archive in/kbx73_bn_disp2.asn -outfmt 0 -show_gis
+kbx73_bn_disp2_np_1	-archive in/kbx73_bn_disp2.asn -outfmt 1
+kbx73_bn_disp2_np_2	-archive in/kbx73_bn_disp2.asn -outfmt 2
+kbx73_bn_disp2_np_3	-archive in/kbx73_bn_disp2.asn -outfmt 3
+kbx73_bn_disp2_np_4	-archive in/kbx73_bn_disp2.asn -outfmt 4
+kbx73_bn_own1_pd_0	-archive in/kbx73_bn_own1.asn -parse_deflines -outfmt 0

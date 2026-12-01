@@ -1,0 +1,1845 @@
+//! blast_formatter's structured reports (`-outfmt 5, 13, 14, 15, 16`) across all objects of a
+//! BLAST archive: NCBI's `CBlastFormat` loop in `blast_formatter.cpp:452-491`, driving the search
+//! programs' existing writers (`report::blast_xml::BlastXmlWriter` and
+//! `report::blast_xml2::Xml2Writer`) through one archive adapter.
+//!
+//! One document spans the entire archive (N1-N3): object 1 decides the options, matrix, hit list
+//! size, database or `-subject` Bioseqs, and formatting warnings; later search objects format
+//! inside the open document, Error objects after object 1 emit one empty query report per query of
+//! the previous request with zero statistics, and a read failure or trailing garbage ends without
+//! closing the document.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use super::archive::{
+    check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error, Output,
+};
+use super::formatter_options::FormatterOptions;
+use super::pairwise::{pairwise_covered, subject_range};
+use super::refusals::{Refusal, STRUCTURED_FORMATS};
+use super::search_program::{formatter_program, program_type};
+use super::tabular::{
+    prefetch_object, prefetches, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
+    ObjectInputs, QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
+};
+use super::PROGRAM;
+use crate::algorithm::common::database::{
+    database_error, pairwise_database, prefetch_messages, prefetch_warning_of,
+    read_reported_taxonomy, ReportedHeader, TaxdbNotes, TaxdbRun,
+};
+use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
+use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::common::GapEditOp;
+use crate::ncbi_app::Diag;
+use crate::report::archive::bioseq::SeqLocStrand;
+use crate::report::archive::read::options::{BuiltOptions, EProgram};
+use crate::report::archive::read::queries::RenderError;
+use crate::report::archive::read::request::{Bioseq, Queries, Subject};
+use crate::report::archive::read::results::{MaskRange, Results};
+use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
+use crate::report::blast_xml::records::{
+    HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+};
+use crate::report::blast_xml::subjects::SubjectNames;
+use crate::report::blast_xml::writer::{
+    caught_post, BlastXmlWriter, DocumentPosts, HitSink, StructuredXml,
+};
+use crate::report::blast_xml::{
+    CaughtException, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST, REFERENCE_GAPPED_BLAST,
+    REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
+};
+use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
+use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
+use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
+use crate::report::pairwise::Ancillary;
+use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
+use crate::report::query_anchored::{Denseg, SeqKey};
+use crate::report::query_warnings::HitPosts;
+use crate::report::record::ProgramType;
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
+use crate::seqdb::{SeqDb, SeqType};
+use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::ParsedSeqId;
+
+/// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
+/// the whole archive as one document.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:470-475
+pub(super) fn is_structured(outfmt: i32) -> bool {
+    ReportFormat::from_number(outfmt)
+        .is_some_and(|format| format == ReportFormat::Xml || Xml2Kind::of(format).is_some())
+}
+
+/// Refusal helper for forms not yet covered by structured formats.
+fn refused(what: &str) -> anyhow::Error {
+    super::tabular::refused_in(STRUCTURED_FORMATS, what)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
+/// The checks of an object's queries before its report (`Document::object`), object 1's also
+/// before the prolog (`Document::open`): the archive's queries (`check_queries`), queries given as
+/// locations and a title on the queries' Bioseq-set are refused.
+fn check_object_queries(queries: &Queries) -> Result<()> {
+    check_queries(queries)?;
+    if matches!(queries, Queries::SeqLocList(_)) {
+        return Err(refused(
+            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
+        ));
+    }
+    if set_titles(queries) {
+        return Err(refused("a title on the Bioseq-set of the queries"));
+    }
+    Ok(())
+}
+
+/// The Bioseq of a query of the document: every query is one (`Document::object` refuses
+/// locations before it reads them).
+fn query_bioseq<'r>(query: &QueryEntry<'r>) -> Bioseq<'r> {
+    query
+        .bioseq()
+        .expect("a query Bioseq: queries given as locations are refused")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+/// How the reads of an HSP's letters end its report: NCBI's exception, which the XML report
+/// catches (`CaughtException`: no `try` around the HSP's `CAlnVec` reads), or LOSAT's refusal.
+fn letter_failure(end: LetterEnd) -> anyhow::Error {
+    match end {
+        LetterEnd::Refusal(error) => error,
+        LetterEnd::Exception(exception) => CaughtException(exception).into(),
+    }
+}
+
+/// Refusal / stop mapping for a Seq-align read failure.
+fn read_stop(stop: ReadStop) -> anyhow::Error {
+    match stop {
+        ReadStop::Stop(stop) => stop_error(stop),
+        ReadStop::Unsupported(what) => refused(what),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 745-764
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 749-765
+/// A Seq-align read made inside a query's report (`CreateDensegFromStdseg` of an HSP): NCBI's
+/// exception is the report's, which BLAST XML and the XML2 and JSON streams catch and 13 and 14
+/// do not (`CaughtException`); other ends as `read_stop`.
+fn caught_read_stop(stop: ReadStop) -> anyhow::Error {
+    match stop {
+        ReadStop::Stop(crate::report::archive::read::Stop::Exception(exception)) => {
+            CaughtException(exception).into()
+        }
+        other => read_stop(other),
+    }
+}
+
+/// The underlying structured writer of one open archive document.
+enum DocWriter {
+    Xml5(Box<BlastXmlWriter>),
+    Xml2(Box<Xml2Writer<RunSideFiles>>),
+}
+
+impl DocWriter {
+    fn is_xml2(&self) -> bool {
+        matches!(self, DocWriter::Xml2(_))
+    }
+
+    fn holds_back(&self) -> bool {
+        match self {
+            DocWriter::Xml5(_) => false,
+            DocWriter::Xml2(writer) => writer.holds_back(),
+        }
+    }
+
+    fn start(&mut self, run: Option<&XmlRun<'_>>, out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            DocWriter::Xml5(writer) => writer.start(run, out),
+            DocWriter::Xml2(writer) => writer.start(run, out),
+        }
+    }
+
+    fn query<H>(
+        &mut self,
+        run: &XmlRun<'_>,
+        query: &XmlQuery<'_>,
+        out: &mut Vec<u8>,
+        hits: H,
+    ) -> Result<()>
+    where
+        H: FnOnce(&mut HitSink<'_>) -> Result<()>,
+    {
+        match self {
+            DocWriter::Xml5(writer) => writer.query(run, query, out, hits),
+            DocWriter::Xml2(writer) => writer.query(run, query, out, hits),
+        }
+    }
+
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            DocWriter::Xml5(writer) => writer.finish(out),
+            DocWriter::Xml2(writer) => writer.finish(out),
+        }
+    }
+
+    fn unwritten(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            DocWriter::Xml5(_) => Ok(()),
+            DocWriter::Xml2(writer) => writer.unwritten(out, false),
+        }
+    }
+
+    fn take_posts(&mut self) -> DocumentPosts {
+        match self {
+            DocWriter::Xml5(writer) => writer.take_posts(),
+            DocWriter::Xml2(writer) => writer.take_posts(),
+        }
+    }
+
+    fn caught(&self, written: Result<()>) -> Result<Option<Vec<u8>>> {
+        match self {
+            DocWriter::Xml5(writer) => caught_post(written, writer.as_ref(), ""),
+            DocWriter::Xml2(writer) => caught_post(written, writer.as_ref(), ""),
+        }
+    }
+}
+
+/// Summary of one query of the previous search request, kept for formatting Error objects that
+/// follow a search object (D3: `m_Queries` is unchanged across an Error object).
+struct StaleQuery {
+    id: Vec<u8>,
+    title: Vec<u8>,
+    fasta_id: Vec<u8>,
+    len: i32,
+    seq_id: Option<ParsedSeqId>,
+}
+
+/// One subject group buffered for a held XML2/JSON query (`m_AccumulatedResults`).
+struct HeldHit {
+    names: SubjectNames,
+    slen: i32,
+    hsps: Vec<(OwnedHsp, Vec<GapEditOp>)>,
+    /// The exception that the HSP after `hsps` raised (`CaughtException`), raised again where
+    /// the report writes that HSP; the query's later hits are not made.
+    thrown: Option<crate::ncbi_exception::NcbiException>,
+    tax_note: Vec<u8>,
+}
+
+/// One iteration or `-subject` search buffered for the currently held XML2/JSON query so
+/// `CScope::AddScope` conflicts from subsequent iterations of the same query are evaluated at
+/// NCBI's flush point (`x_PrintXML2Report` / `PrintEpilog`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+struct HeldIter {
+    seq_id: Option<ParsedSeqId>,
+    id: Vec<u8>,
+    title: Vec<u8>,
+    fasta_id: Vec<u8>,
+    len: i32,
+    stats: XmlStats,
+    masks: Vec<QueryMask>,
+    hits: Vec<HeldHit>,
+}
+
+/// Static parameters captured from object 1 that stay fixed for every object of the archive
+/// document (D1, D2).
+struct DocHead {
+    program: EProgram,
+    program_name: &'static str,
+    version: String,
+    reference: &'static str,
+    nucleotide: bool,
+    protein_subjects: bool,
+    db_name: Vec<u8>,
+    db_num: i64,
+    db_len: i64,
+    db_len_overflow: bool,
+    choice: FormatChoice,
+    hitlist: u32,
+    believe: bool,
+    /// Owned `-subject` Bioseqs from object 1 (used for every later object of a `-subject` archive).
+    subjects: Option<Subject>,
+    /// Owned database name & residue type from object 1 (if database search).
+    database_key: Option<(Vec<u8>, bool)>,
+    /// Options snapshot from object 1 (matrix name may be updated by RPS `GetResultSet`).
+    formatter: FormatterOptions,
+    /// Current `GetMatrixName()` string (for `XmlRun::matrix` and `positives`).
+    matrix_name: Option<String>,
+    positives: Option<FormattingMatrix>,
+    /// A protein program's matrix name that NCBI's XML report data does not find
+    /// (`report_data`).
+    matrix_unknown: bool,
+}
+
+impl DocHead {
+    fn xml_run(&self) -> XmlRun<'_> {
+        XmlRun {
+            program: self.program_name,
+            app: "",
+            version: &self.version,
+            reference: self.reference,
+            db_name: &self.db_name,
+            matrix: self.matrix_name.as_deref(),
+            expect: self.formatter.expect,
+            gap_open: self.formatter.gap_open,
+            gap_extend: self.formatter.gap_extend,
+            reward_penalty: Some((self.formatter.reward, self.formatter.penalty)),
+            filter: &self.formatter.filter_string,
+            pattern: self.formatter.phi_pattern.as_deref(),
+            db_num: self.db_num,
+            db_len: self.db_len,
+            db_len_overflow: self.db_len_overflow,
+            positives: self.positives.as_ref(),
+        }
+    }
+
+    fn update_matrix(&mut self, matrix: &[u8]) {
+        let name = String::from_utf8_lossy(matrix).into_owned();
+        if self.matrix_name.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        (self.positives, self.matrix_unknown) = formatting_matrix(Some(&name), self.nucleotide);
+        self.matrix_name = Some(name);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:185-218
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392
+    /// NCBI makes a query's report data where it writes the query's report (BLAST XML, and the
+    /// XML2 and JSON documents that are not held), or where it writes the held reports
+    /// (`flush_held_iters`): a matrix name that the data does not find by `strcmp` stops the run
+    /// there (`unsupported_score_matrix`), after what the run wrote before it (the XML2 and JSON
+    /// headers of `PrintProlog`); `blast_xml::matrix::XmlMatrixFailure` of the search programs.
+    fn report_data(&self) -> Result<()> {
+        if self.matrix_unknown {
+            return Err(unsupported_score_matrix());
+        }
+        Ok(())
+    }
+}
+
+/// The formatting matrix of a protein program's matrix `name` (`FormattingMatrix`), and whether
+/// NCBI's XML report data does not find it (`DocHead::report_data`).
+fn formatting_matrix(name: Option<&str>, nucleotide: bool) -> (Option<FormattingMatrix>, bool) {
+    match name {
+        Some(name) if !nucleotide => {
+            let matrix = FormattingMatrix::new(name);
+            let unknown = matrix.is_none();
+            (matrix, unknown)
+        }
+        _ => (None, false),
+    }
+}
+
+/// One open structured document spanning all archive objects (outfmt 5, 13, 14, 15, 16).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:452-491
+pub(super) struct Document {
+    writer: DocWriter,
+    head: DocHead,
+    stale_queries: Vec<StaleQuery>,
+    /// Owned queries of object 1 for XML2/JSON (`CScope` priority 1: beats later `AddScope`
+    /// child scopes at priority 9; `blast_formatter.cpp:482-487`, `scope_impl.cpp:206-216`).
+    obj1_queries: Option<Queries>,
+    /// Number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id at
+    /// priority 9 (XML2/JSON only): a count >= 2 for an id absent from object 1 triggers
+    /// `CObjMgrException::eFindConflict`.
+    added_query_counts: Vec<(ParsedSeqId, usize)>,
+    /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
+    held_iters: Vec<HeldIter>,
+    buf: Vec<u8>,
+}
+
+/// Inputs to open a structured document at object 1.
+pub(super) struct OpenArgs<'a> {
+    pub(super) options: &'a BuiltOptions,
+    pub(super) formatter: &'a FormatterOptions,
+    pub(super) choice: &'a FormatChoice,
+    pub(super) queries: &'a Queries,
+    pub(super) hitlist: u32,
+    pub(super) believe: bool,
+    pub(super) out_path: &'a Path,
+    pub(super) database: Option<(&'a [u8], bool, &'a SeqDb)>,
+    pub(super) subjects: Option<Subject>,
+    pub(super) side_file_sink: Option<crate::report::blast_xml2::SideFileSink>,
+}
+
+/// Per-object inputs when formatting an object into an already-open `Document`: the run's, and
+/// the object's queries, service and results, with the result sets, Seq-aligns and masks read
+/// from them.
+pub(super) struct ObjectArgs<'a> {
+    pub(super) queries: &'a Queries,
+    pub(super) service: &'a [u8],
+    pub(super) results: &'a Results,
+    pub(super) sets: &'a [Range<usize>],
+    pub(super) alignments: &'a [V<'a>],
+    pub(super) masks: &'a [Vec<MaskRange<'a>>],
+    pub(super) settings: &'a ApplicationSettings,
+    pub(super) options: &'a BuiltOptions,
+    pub(super) database: Option<&'a SeqDb>,
+    pub(super) taxdb: &'a TaxdbRun,
+    pub(super) iteration: std::result::Result<Option<u32>, ()>,
+    /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
+    /// scope's inputs carry.
+    pub(super) subject_index: &'a std::cell::Cell<u32>,
+}
+
+/// Publication reference string by BLAST task (`s_GetBlastPublication`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:653-671
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:637-654
+fn xml_reference(program: EProgram, xml2: bool) -> &'static str {
+    match program {
+        EProgram::Megablast => REFERENCE_MEGABLAST,
+        EProgram::Mapper if !xml2 => REFERENCE_MEGABLAST,
+        EProgram::PhiBlastp | EProgram::PhiBlastn => REFERENCE_PHI_BLAST,
+        EProgram::PsiBlast => REFERENCE_COMP_BASED_STATS,
+        EProgram::DeltaBlast => REFERENCE_DELTA_BLAST,
+        _ => REFERENCE_GAPPED_BLAST,
+    }
+}
+
+/// XML2 `Target::subjects` strings from object 1's `-subject` Bioseqs (`GetSeqIdString`, believing
+/// local ids).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
+fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
+    let names: Vec<String> = subject
+        .bioseqs()
+        .into_iter()
+        .map(|bioseq| seq_id_string(bioseq))
+        .collect();
+    Arc::from(names)
+}
+
+/// `CAlignFormatUtil::GetSeqIdString` believing local ids: `WorstRank` best id as `GetBareId`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
+fn seq_id_string(bioseq: Bioseq<'_>) -> String {
+    let Some(best) = crate::seqid::rank::find_best(bioseq.ids(), crate::seqid::rank::text_score)
+    else {
+        return String::new();
+    };
+    let mut out = Vec::new();
+    crate::seqid::label::bare(best, &mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Query ID and generated title for XML5 / XML2 (`GenerateDefline` + `GetSeqIdString`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
+fn xml_query_identity(bioseq: Bioseq<'_>, protein: bool) -> Result<(Vec<u8>, Vec<u8>)> {
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    let title_raw = bioseq.title().unwrap_or_default();
+    let facts = bioseq_facts(&ids);
+    match generate_bioseq_defline(title_raw, protein, false, &facts) {
+        Ok(defline) => {
+            if defline.reads_past_end {
+                return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
+                    .error(PROGRAM, "a query title"));
+            }
+            Ok((seq_id_string(bioseq).into_bytes(), defline.text))
+        }
+        Err(_) => {
+            let mut fallback = Vec::new();
+            if let Some(best) = bioseq.best_id() {
+                crate::seqid::label::fasta(best, &mut fallback);
+            }
+            Ok((fallback, Vec::new()))
+        }
+    }
+}
+
+impl Document {
+    /// Opens a structured document on object 1: validates refusals, writes `PrintProlog`, and
+    /// prepares the writer for object 1 and all subsequent objects.
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:402-431
+    pub(super) fn open(
+        args: OpenArgs<'_>,
+        output: &mut Output<'_>,
+        diag: &mut Diag,
+    ) -> Result<Self> {
+        let program = args.options.program;
+        // The programs of one Dense-seg or Dense-diag per HSP, as the pairwise formats (the
+        // translated programs' Std-segs follow in PR 5c of line RG-F3).
+        if !pairwise_covered(program) {
+            return Err(refused(
+                "a translated search or a program other than blastn, blastp, psiblast, deltablast, \
+                 PHI-BLAST of a protein query and rpsblast",
+            ));
+        }
+        // Validate object 1 queries before `PrintProlog` so unsupported query forms (`SeqLocList`,
+        // Bioseq-set title) do not leave a partial prolog on stdout.
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
+        check_object_queries(args.queries)?;
+        // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
+        // are checked after `PrintProlog` (D14).
+        if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
+            return Err(Refusal::Prefetch(args.choice.number).into());
+        }
+        let ptype = program_type(program);
+        let nucleotide = ptype.blastn;
+        let protein_subjects = !ptype.subject_nucleotide;
+        let prog_name = formatter_program(program);
+        let version = format!(
+            "{} {}",
+            prog_name.to_ascii_uppercase(),
+            crate::wording::report_version!()
+        );
+        let report_format =
+            ReportFormat::from_number(args.choice.number).expect("checked by is_structured");
+        let xml2_kind = Xml2Kind::of(report_format);
+        let reference = xml_reference(program, xml2_kind.is_some());
+
+        let (db_name, db_num, db_len, db_len_overflow, database_key) = match args.database {
+            Some((name, protein, db)) => {
+                let info = pairwise_database(db);
+                (
+                    name.to_vec(),
+                    info.num_sequences,
+                    info.total_letters,
+                    info.total_letters_overflow,
+                    Some((name.to_vec(), protein)),
+                )
+            }
+            None => (Vec::new(), 0, 0, false, None),
+        };
+        let matrix_name = args
+            .formatter
+            .matrix_name
+            .as_deref()
+            .map(|m| String::from_utf8_lossy(m).into_owned());
+        let (positives, matrix_unknown) = formatting_matrix(matrix_name.as_deref(), nucleotide);
+
+        let mut writer = match xml2_kind {
+            None => DocWriter::Xml5(Box::new(BlastXmlWriter::new(0))),
+            Some(kind) => {
+                let (target, subject_names) = match &args.subjects {
+                    Some(subject) => {
+                        let names = xml2_subject_names(subject);
+                        (Xml2Target::Subjects(names.len()), Some(names))
+                    }
+                    None => (Xml2Target::Database, None),
+                };
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:862-872
+                let xml2_program_type = match program {
+                    EProgram::PsiBlast | EProgram::DeltaBlast => Some(ProgramType::PsiBlast),
+                    _ => None,
+                };
+                let params = Xml2Run {
+                    target,
+                    subject_names,
+                    gapped: args.formatter.gapped,
+                    cbs: args.formatter.cbs,
+                    query_gencode: None,
+                    db_gencode: None,
+                    program_type: xml2_program_type,
+                    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:398-415
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1425-1427
+                    // blast_formatter's queries stay in its scope: its loop resets no scope, and
+                    // `PrintOneResultSet` resets it only for a remote search (`-rid`, or a
+                    // database read from NCBI's servers).
+                    query_dropped: false,
+                };
+                let out_opt = (!args.out_path.as_os_str().is_empty()
+                    && args.out_path.as_os_str() != "-")
+                    .then_some(args.out_path);
+                DocWriter::Xml2(Box::new(Xml2Writer::for_run(
+                    kind,
+                    params,
+                    out_opt,
+                    args.side_file_sink.as_ref(),
+                )))
+            }
+        };
+
+        let head = DocHead {
+            program,
+            program_name: prog_name,
+            version,
+            reference,
+            nucleotide,
+            protein_subjects,
+            db_name,
+            db_num,
+            db_len,
+            db_len_overflow,
+            choice: args.choice.clone(),
+            hitlist: args.hitlist,
+            believe: args.believe,
+            subjects: args.subjects,
+            database_key,
+            formatter: args.formatter.clone(),
+            matrix_name,
+            positives,
+            matrix_unknown,
+        };
+
+        let mut buf = Vec::new();
+        {
+            let run = head.xml_run();
+            writer.start(Some(&run), &mut buf)?;
+        }
+        flush_prolog(&buf, output, diag)?;
+        buf.clear();
+
+        Ok(Document {
+            writer,
+            head,
+            stale_queries: Vec::new(),
+            obj1_queries: None,
+            added_query_counts: Vec::new(),
+            held_iters: Vec::new(),
+            buf,
+        })
+    }
+
+    /// Retains object 1's query Bioseqs for XML2/JSON cumulative `CScope::AddScope` resolution
+    /// on objects 2..N (XML5 resets `scope` per object and needs none).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+    pub(super) fn remember_obj1_queries(&mut self, queries: Queries) {
+        if self.writer.is_xml2() {
+            self.obj1_queries = Some(queries);
+        }
+    }
+
+    /// Database key `(name, protein)` from object 1 if this document is against a database.
+    pub(super) fn database_key(&self) -> Option<(&[u8], bool)> {
+        self.head
+            .database_key
+            .as_ref()
+            .map(|(name, protein)| (name.as_slice(), *protein))
+    }
+
+    /// Formats one search object inside the open document (`blast_formatter.cpp:453-489`).
+    pub(super) fn object(
+        &mut self,
+        args: &ObjectArgs<'_>,
+        output: &mut Output<'_>,
+        diag: &mut Diag,
+    ) -> Result<()> {
+        let &ObjectArgs {
+            queries: request_queries,
+            service,
+            results,
+            sets,
+            alignments,
+            masks,
+            ..
+        } = args;
+        check_object_queries(request_queries)?;
+        // RPS-BLAST search statistics can set `matrix_name` for this and later objects.
+        if let Some(matrix) = results.search_stats(service).matrix {
+            self.head.update_matrix(&matrix);
+        }
+
+        // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`).
+        let prefetch_limit = prefetch_seqs_limit()?;
+        if prefetch_limit == Some(i32::MAX) {
+            return Err(Refusal::Prefetch(self.head.choice.number).into());
+        }
+
+        // XML2/JSON objects 2..N add each object's query scope via `CScope::AddScope` at priority
+        // 9 before `PrintOneResultSet` (`blast_formatter.cpp:486`, `scope_impl.cpp:206-216`).
+        if self.obj1_queries.is_some() {
+            record_added_queries(&mut self.added_query_counts, request_queries);
+        }
+        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+        let is_xml2 = self.writer.is_xml2();
+        let queries: Vec<QueryEntry<'_>> = request_queries
+            .bioseqs()
+            .into_iter()
+            .map(|bioseq| {
+                // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs in
+                // XML2/JSON (`blast_formatter.cpp:486`).
+                let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
+                    bioseq
+                        .best_id()
+                        .and_then(|id| find_bioseq_by_id(&query_scope.obj1, id))
+                        .unwrap_or(bioseq)
+                } else {
+                    bioseq
+                };
+                QueryEntry::new(resolved, self.head.believe)
+            })
+            .collect();
+        if sets.len() > queries.len() {
+            return Err(refused("a result set without its query Bioseq"));
+        }
+        let subject_bioseqs = self
+            .head
+            .subjects
+            .as_ref()
+            .map(Subject::bioseqs)
+            .unwrap_or_default();
+        let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+        let inputs = ObjectInputs {
+            settings: args.settings,
+            options: args.options,
+            believe: self.head.believe,
+            choice: &self.head.choice,
+            formatter: &self.head.formatter,
+            matrix_name: self.head.matrix_name.as_deref().map(str::as_bytes),
+            hitlist: self.head.hitlist,
+            database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
+            taxdb: args.taxdb,
+            iteration: args.iteration,
+            subject_index: args.subject_index,
+        };
+
+        let mut subjects = Subjects::default();
+        // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
+        // (`hit_subject`): the prefetch's, then those of each HSP's rows
+        // (`LetterCache::read_rows`).
+        let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
+        let prefetches = prefetches(prefetch_limit, sets);
+        let prefetched = prefetches
+            && prefetch_object(
+                sets,
+                alignments,
+                &mut subjects,
+                &inputs,
+                &scope,
+                Some(&mut made),
+            )?;
+        let prefetched_subjects = subjects.sources.len();
+
+        // Build pruned & grouped hits per query and collect all referenced subjects.
+        // The Seq-align subject ids that NCBI's scope of an object without a database gets no
+        // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
+        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
+        let ungapped = !self.head.formatter.gapped;
+        let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut query_groups: Vec<Vec<(HitSubject, Vec<ReadAlign<'_>>)>> =
+            Vec::with_capacity(sets.len());
+        for set in sets {
+            let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
+            let pruned = prune_seqalign(&all, self.head.hitlist).map_err(stop_error)?;
+            let mut groups: Vec<(HitSubject, Vec<ReadAlign<'_>>)> = Vec::new();
+            let mut prev_id: Option<&ParsedSeqId> = None;
+            for align in pruned {
+                if align.variant() == "disc" {
+                    return Err(refused("a discontinuous (disc) Seq-align"));
+                }
+                let sid = align.seq_id(1).map_err(stop_error)?;
+                let same = prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes);
+                if same {
+                    if let Some((_, list)) = groups.last_mut() {
+                        list.push(align);
+                    }
+                } else {
+                    let subject = if inputs.database.is_none() && scope.holds_none(sid) {
+                        let mut fasta_id = Vec::new();
+                        crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let at = unscoped.iter().position(|seen| *seen == fasta_id);
+                        HitSubject::Unscoped(at.unwrap_or_else(|| {
+                            unscoped.push(fasta_id);
+                            unscoped.len() - 1
+                        }))
+                    } else {
+                        HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
+                    };
+                    groups.push((subject, vec![align]));
+                    prev_id = Some(sid);
+                }
+            }
+            query_groups.push(groups);
+        }
+        let sources = subjects.sources.len();
+        let query_groups: Vec<Vec<(usize, Vec<ReadAlign<'_>>)>> = query_groups
+            .into_iter()
+            .map(|groups| {
+                groups
+                    .into_iter()
+                    .map(|(subject, aligns)| (subject.index(sources), aligns))
+                    .collect()
+            })
+            .collect();
+
+        // Prefetch messages & taxonomy lookup (XML2/JSON).
+        let load_texts = if let Some((_, db)) = inputs.database {
+            let entries =
+                subjects.sources[..prefetched_subjects]
+                    .iter()
+                    .filter_map(|src| match src {
+                        SubjectSource::Database {
+                            ordinal, header, ..
+                        } => {
+                            let parsed = match header {
+                                ReportedHeader::Parsed(parsed) => Some(parsed.as_ref()),
+                                ReportedHeader::Stored(_) => None,
+                            };
+                            Some((*ordinal, parsed))
+                        }
+                        _ => None,
+                    });
+            prefetch_messages(db, inputs.taxdb, entries, PROGRAM)?
+        } else {
+            Vec::new()
+        };
+        if prefetches && !prefetched {
+            post_line(output, diag, &prefetch_warning_of(None));
+        }
+        post_line(output, diag, &load_texts);
+
+        // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
+        psi_round(args.iteration, sets.len())?;
+
+        // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject.
+        let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
+            &subjects.sources,
+            &scope,
+            inputs.database.map(|(_, db)| db),
+            inputs.taxdb,
+            self.head.protein_subjects,
+            is_xml2,
+        )?;
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
+        // id, `kInvalidSeqPos` as NCBI's `int`.
+        for fasta_id in unscoped {
+            subject_names.push(SubjectNames::of_unloaded(fasta_id));
+            subject_lengths.push(-1);
+        }
+
+        // Prepare query identities (and save stale queries for any following Error object, D3).
+        let query_protein = !self.head.nucleotide;
+        let mut stale = Vec::with_capacity(queries.len());
+        for query in &queries {
+            let bioseq = query_bioseq(query);
+            let (id, title) = xml_query_identity(bioseq, query_protein)?;
+            let mut fasta_id = Vec::new();
+            if let Some(best) = bioseq.best_id() {
+                crate::seqid::label::fasta(best, &mut fasta_id);
+            }
+            stale.push(StaleQuery {
+                id,
+                title,
+                fasta_id,
+                len: query.length as i32,
+                seq_id: bioseq.best_id().cloned(),
+            });
+        }
+        self.stale_queries = stale;
+
+        // Object-level statistics (D4 + R1: Ancillary::of_archive with psi_slots_read = false).
+        let psi_task = self.head.program == EProgram::PsiBlast;
+        let search_stats = results.search_stats(service);
+        let ka = results.karlin_blocks();
+        let ancillary = Ancillary::of_archive(
+            ka.ungapped,
+            ka.gapped,
+            search_stats.effective_search_space,
+            psi_task,
+            false,
+        );
+        let obj_stats = XmlStats::of_archive(&ancillary, search_stats.length_adjustment);
+
+        let mut maker = HspMaker {
+            scope: &scope,
+            inputs: &inputs,
+            codes: report_genetic_codes(inputs.options, is_xml2),
+            letters: LetterCache::new(inputs.formats()),
+            map_bufs: MapBuffers::default(),
+            made,
+        };
+        let mut tax_printer = taxdb_notes.printer();
+        let holds_back = self.writer.holds_back();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:143-150, 197-203
+        // `kIsBlastn` of the HSPs of a `Hit` (`XmlHsp::blastn`): its query and its subject are
+        // nucleotide sequences (`IsNa` of their Bioseq handles, the database's type), whatever
+        // the program (probe `c_n_eaa` of agent 5A4: a BLASTN archive's protein `-subject` Bioseq).
+        let hit_blastn = |q_idx: usize, src_idx: usize| {
+            scope.queries[q_idx].nucleotide
+                && src_idx < subjects.sources.len()
+                && subjects.nucleotide(src_idx)
+        };
+
+        for (q_idx, groups) in query_groups.iter().enumerate() {
+            let q_masks = convert_masks(masks.get(q_idx).map(Vec::as_slice).unwrap_or(&[]));
+            let q_stale = &self.stale_queries[q_idx];
+            if holds_back {
+                if !self.held_iters.is_empty()
+                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_ref(), q_stale.seq_id.as_ref())
+                {
+                    flush_held_iters(
+                        &mut self.held_iters,
+                        &mut self.writer,
+                        &self.head,
+                        &query_scope,
+                        &mut self.buf,
+                        output,
+                        diag,
+                    )?;
+                }
+                let mut held_hits = Vec::with_capacity(groups.len());
+                for (src_idx, aligns) in groups {
+                    let (thrown_names, slen) = maker.hit_subject(
+                        subject_lengths[*src_idx],
+                        subjects.sources.get(*src_idx),
+                        aligns,
+                    )?;
+                    let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
+                    let mut tax_note = Vec::new();
+                    if is_xml2 {
+                        tax_printer.at_names(names, &mut tax_note)?;
+                    }
+                    let (hsps, thrown) = maker.collect_group_hsps(
+                        aligns,
+                        q_idx,
+                        subjects
+                            .sources
+                            .get(*src_idx)
+                            .filter(|_| !names.unloaded && names.lookup_throws.is_none()),
+                        hit_blastn(q_idx, *src_idx),
+                    )?;
+                    let threw = thrown.is_some();
+                    held_hits.push(HeldHit {
+                        names: names.clone(),
+                        slen,
+                        hsps,
+                        thrown,
+                        tax_note,
+                    });
+                    if threw {
+                        break;
+                    }
+                }
+                self.held_iters.push(HeldIter {
+                    seq_id: q_stale.seq_id.clone(),
+                    id: q_stale.id.clone(),
+                    title: q_stale.title.clone(),
+                    fasta_id: q_stale.fasta_id.clone(),
+                    len: q_stale.len,
+                    stats: obj_stats,
+                    masks: q_masks,
+                    hits: held_hits,
+                });
+                continue;
+            }
+
+            let conflicted = is_xml2 && query_scope.conflicted(q_stale.seq_id.as_ref());
+            let has_hits = !groups.is_empty();
+            let xml_query = XmlQuery {
+                id: if conflicted {
+                    &q_stale.fasta_id
+                } else {
+                    &q_stale.id
+                },
+                title: if conflicted { &[] } else { &q_stale.title },
+                len: q_stale.len,
+                stats: obj_stats,
+                message: (!has_hits).then_some(b"No hits found".as_slice()),
+                searched: true,
+                masks: &q_masks,
+                joins_held: false,
+            };
+
+            self.head.report_data()?;
+            let mut hit_posts = HitPosts::default();
+            self.buf.clear();
+            let run = self.head.xml_run();
+            let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
+                for (src_idx, aligns) in groups {
+                    let (thrown_names, slen) = maker.hit_subject(
+                        subject_lengths[*src_idx],
+                        subjects.sources.get(*src_idx),
+                        aligns,
+                    )?;
+                    let names = thrown_names.as_ref().unwrap_or(&subject_names[*src_idx]);
+                    let pos = sink.position();
+                    if is_xml2 {
+                        let mut note_buf = Vec::new();
+                        tax_printer.at_names(names, &mut note_buf)?;
+                        if !note_buf.is_empty() {
+                            hit_posts.document(DocumentPosts {
+                                posts: vec![crate::report::blast_xml::writer::DocumentPost {
+                                    at: pos,
+                                    text: note_buf,
+                                }],
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    let mut hit = XmlHit::of(names, slen);
+                    if conflicted {
+                        hit.unloaded = true;
+                    }
+                    sink.hit(&hit, |hsp_sink| {
+                        maker.write_group_hsps(
+                            hsp_sink,
+                            aligns,
+                            q_idx,
+                            subjects.sources.get(*src_idx),
+                            hit_blastn(q_idx, *src_idx),
+                        )
+                    })?;
+                }
+                Ok(())
+            });
+            let caught = self.writer.caught(written)?;
+            let doc_posts = self.writer.take_posts();
+            let serial_end = doc_posts
+                .ends_run
+                .as_deref()
+                .is_some_and(|e| e.is_class("CSerialException"));
+            if let Some(post) = caught {
+                hit_posts.caught(post);
+            }
+            hit_posts.document(doc_posts);
+            flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
+        }
+        Ok(())
+    }
+
+    /// Formats an Error object that arrives after object 1 (D3): reuses `stale_queries` from the
+    /// previous request with 0 hits, `"No hits found"`, and zero statistics (or -1 for psiblast).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:457-481
+    pub(super) fn error_object(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
+        let psi_task = self.head.program == EProgram::PsiBlast;
+        let ancillary = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, psi_task, false);
+        let obj_stats = XmlStats::of_archive(&ancillary, 0);
+        let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+        let is_xml2 = self.writer.is_xml2();
+        let holds_back = self.writer.holds_back();
+
+        for q_idx in 0..self.stale_queries.len() {
+            if holds_back {
+                let seq_id = self.stale_queries[q_idx].seq_id.clone();
+                if !self.held_iters.is_empty()
+                    && !same_opt_seq_id(self.held_iters[0].seq_id.as_ref(), seq_id.as_ref())
+                {
+                    flush_held_iters(
+                        &mut self.held_iters,
+                        &mut self.writer,
+                        &self.head,
+                        &query_scope,
+                        &mut self.buf,
+                        output,
+                        diag,
+                    )?;
+                }
+                let q_stale = &self.stale_queries[q_idx];
+                self.held_iters.push(HeldIter {
+                    seq_id,
+                    id: q_stale.id.clone(),
+                    title: q_stale.title.clone(),
+                    fasta_id: q_stale.fasta_id.clone(),
+                    len: q_stale.len,
+                    stats: obj_stats,
+                    masks: Vec::new(),
+                    hits: Vec::new(),
+                });
+                continue;
+            }
+            let q_stale = &self.stale_queries[q_idx];
+            let conflicted = is_xml2 && query_scope.conflicted(q_stale.seq_id.as_ref());
+            let xml_query = XmlQuery {
+                id: if conflicted {
+                    &q_stale.fasta_id
+                } else {
+                    &q_stale.id
+                },
+                title: if conflicted { &[] } else { &q_stale.title },
+                len: q_stale.len,
+                stats: obj_stats,
+                message: Some(b"No hits found"),
+                searched: true,
+                masks: &[],
+                joins_held: false,
+            };
+            self.head.report_data()?;
+            self.buf.clear();
+            let run = self.head.xml_run();
+            let written = self
+                .writer
+                .query(&run, &xml_query, &mut self.buf, |_| Ok(()));
+            let caught = self.writer.caught(written)?;
+            let doc_posts = self.writer.take_posts();
+            let serial_end = doc_posts
+                .ends_run
+                .as_deref()
+                .is_some_and(|e| e.is_class("CSerialException"));
+            let mut hit_posts = HitPosts::default();
+            if let Some(post) = caught {
+                hit_posts.caught(post);
+            }
+            hit_posts.document(doc_posts);
+            flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
+        }
+        Ok(())
+    }
+
+    /// Closes the document on clean EOF (`PrintEpilog`, `blast_formatter.cpp:491`).
+    pub(super) fn finish(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
+        if !self.held_iters.is_empty() {
+            let query_scope = QueryScope::new(self.obj1_queries.as_ref(), &self.added_query_counts);
+            flush_held_iters(
+                &mut self.held_iters,
+                &mut self.writer,
+                &self.head,
+                &query_scope,
+                &mut self.buf,
+                output,
+                diag,
+            )?;
+        }
+        self.buf.clear();
+        let finished = self.writer.finish(&mut self.buf);
+        let caught = self.writer.caught(finished)?;
+        let mut doc_posts = self.writer.take_posts();
+        let serial_end = doc_posts
+            .ends_run
+            .as_deref()
+            .is_some_and(|e| e.is_class("CSerialException"));
+        let mut hit_posts = HitPosts::default();
+        if let Some(post) = caught {
+            if let Some(rest) = doc_posts.place_caught(post) {
+                hit_posts.caught(rest);
+            }
+        }
+        hit_posts.document(doc_posts);
+        flush_hit_posts(&self.buf, &hit_posts, 0, serial_end, output, diag)
+    }
+}
+
+/// Whether two optional query Seq-ids compare equal (`CSeq_id::Match`).
+fn same_opt_seq_id(a: Option<&ParsedSeqId>, b: Option<&ParsedSeqId>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => compare(a, b) == Sic::Yes,
+        _ => false,
+    }
+}
+
+/// Finds a Bioseq in `bioseqs` having any Seq-id equal to `id` (`CScope` priority-1 lookup).
+fn find_bioseq_by_id<'a>(bioseqs: &[Bioseq<'a>], id: &ParsedSeqId) -> Option<Bioseq<'a>> {
+    bioseqs
+        .iter()
+        .copied()
+        .find(|bioseq| bioseq.ids().any(|cand| compare(cand, id) == Sic::Yes))
+}
+
+/// Records every query Bioseq of objects 2..N added via `scope->AddScope` at priority 9.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+fn record_added_queries(counts: &mut Vec<(ParsedSeqId, usize)>, queries: &Queries) {
+    for bioseq in queries.bioseqs() {
+        let Some(best) = bioseq.best_id() else {
+            continue;
+        };
+        if let Some((_, count)) = counts
+            .iter_mut()
+            .find(|(existing, _)| compare(existing, best) == Sic::Yes)
+        {
+            *count += 1;
+        } else {
+            counts.push((best.clone(), 1));
+        }
+    }
+}
+
+/// XML2/JSON's cumulative `CScope` of the queries: object 1's query Bioseqs (priority 1) and the
+/// number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id (priority 9,
+/// `Document::added_query_counts`).
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+struct QueryScope<'a> {
+    obj1: Vec<Bioseq<'a>>,
+    added_counts: &'a [(ParsedSeqId, usize)],
+}
+
+impl<'a> QueryScope<'a> {
+    fn new(obj1_queries: Option<&'a Queries>, added_counts: &'a [(ParsedSeqId, usize)]) -> Self {
+        QueryScope {
+            obj1: obj1_queries.map(Queries::bioseqs).unwrap_or_default(),
+            added_counts,
+        }
+    }
+
+    /// Whether looking up `query_id` throws `CObjMgrException::eFindConflict`: absent from
+    /// object 1 (priority 1) and present in two or more `AddScope` child scopes (priority 9).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+    fn conflicted(&self, query_id: Option<&ParsedSeqId>) -> bool {
+        let Some(id) = query_id else {
+            return false;
+        };
+        if find_bioseq_by_id(&self.obj1, id).is_some() {
+            return false;
+        }
+        self.added_counts
+            .iter()
+            .any(|(existing, count)| *count >= 2 && compare(existing, id) == Sic::Yes)
+    }
+}
+
+/// The subject of a `Hit` while an object's Seq-aligns are grouped: one of the object's
+/// subjects (`Subjects::sources`, by index), or a Seq-align id that no Bioseq of the request
+/// holds (by index of the object's such ids, named after the subjects).
+#[derive(Clone, Copy)]
+enum HitSubject {
+    Source(usize),
+    Unscoped(usize),
+}
+
+impl HitSubject {
+    /// The index of the subject's names, of `sources` subjects first.
+    fn index(self, sources: usize) -> usize {
+        match self {
+            HitSubject::Source(at) => at,
+            HitSubject::Unscoped(at) => sources + at,
+        }
+    }
+}
+
+/// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
+fn flush_held_iters(
+    held_iters: &mut Vec<HeldIter>,
+    writer: &mut DocWriter,
+    head: &DocHead,
+    query_scope: &QueryScope<'_>,
+    buf: &mut Vec<u8>,
+    output: &mut Output<'_>,
+    diag: &mut Diag,
+) -> Result<()> {
+    let iters = std::mem::take(held_iters);
+    if iters.is_empty() {
+        return Ok(());
+    }
+    head.report_data()?;
+    let conflicted = query_scope.conflicted(iters[0].seq_id.as_ref());
+    let run = head.xml_run();
+    for (idx, iter) in iters.into_iter().enumerate() {
+        let has_hits = !iter.hits.is_empty();
+        let xml_query = XmlQuery {
+            id: if conflicted { &iter.fasta_id } else { &iter.id },
+            title: if conflicted { &[] } else { &iter.title },
+            len: iter.len,
+            stats: iter.stats,
+            message: (!has_hits).then_some(b"No hits found".as_slice()),
+            searched: true,
+            masks: &iter.masks,
+            joins_held: idx > 0,
+        };
+        let mut hit_posts = HitPosts::default();
+        buf.clear();
+        let written = writer.query(&run, &xml_query, buf, |sink| {
+            for h in &iter.hits {
+                let pos = sink.position();
+                if !h.tax_note.is_empty() {
+                    hit_posts.document(DocumentPosts {
+                        posts: vec![crate::report::blast_xml::writer::DocumentPost {
+                            at: pos,
+                            text: h.tax_note.clone(),
+                        }],
+                        ..Default::default()
+                    });
+                }
+                let mut hit = XmlHit::of(&h.names, h.slen);
+                if conflicted {
+                    hit.unloaded = true;
+                }
+                sink.hit(&hit, |hsp_sink| {
+                    for (owned, ops) in &h.hsps {
+                        hsp_sink.hsp(&owned.as_xml_hsp(ops))?;
+                    }
+                    match &h.thrown {
+                        Some(exception) => Err(CaughtException(exception.clone()).into()),
+                        None => Ok(()),
+                    }
+                })?;
+            }
+            Ok(())
+        });
+        let caught = writer.caught(written)?;
+        let doc_posts = writer.take_posts();
+        let serial_end = doc_posts
+            .ends_run
+            .as_deref()
+            .is_some_and(|e| e.is_class("CSerialException"));
+        if let Some(post) = caught {
+            hit_posts.caught(post);
+        }
+        hit_posts.document(doc_posts);
+        flush_hit_posts(buf, &hit_posts, 0, serial_end, output, diag)?;
+    }
+    buf.clear();
+    let flushed = writer.unwritten(buf);
+    let caught = writer.caught(flushed)?;
+    let mut doc_posts = writer.take_posts();
+    let serial_end = doc_posts
+        .ends_run
+        .as_deref()
+        .is_some_and(|e| e.is_class("CSerialException"));
+    let mut hit_posts = HitPosts::default();
+    if let Some(post) = caught {
+        if let Some(rest) = doc_posts.place_caught(post) {
+            hit_posts.caught(rest);
+        }
+    }
+    hit_posts.document(doc_posts);
+    flush_hit_posts(buf, &hit_posts, 0, serial_end, output, diag)
+}
+
+/// Converts archive `MaskRange` values into `QueryMask` records (`frame = 0` for Dense-seg programs).
+fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
+    masks
+        .iter()
+        .map(|mask| QueryMask {
+            from: mask.from as i32,
+            to: mask.to as i32,
+            frame: 0,
+        })
+        .collect()
+}
+
+/// Builds `SubjectNames`, lengths, and XML2 `TaxdbNotes` for every subject source referenced by
+/// the object.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:365-415
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
+fn build_subject_names(
+    sources: &[SubjectSource],
+    scope: &ScopeBioseqs<'_, '_>,
+    db: Option<&SeqDb>,
+    taxdb: &TaxdbRun,
+    protein: bool,
+    is_xml2: bool,
+) -> Result<(Vec<SubjectNames>, Vec<i32>, TaxdbNotes)> {
+    // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
+    let mut db_ordinals = Vec::new();
+    let mut db_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = Vec::new();
+    let mut db_reported = BTreeSet::new();
+    let mut db_rank_of = vec![None; sources.len()];
+    for (idx, source) in sources.iter().enumerate() {
+        if let SubjectSource::Database {
+            ordinal, header, ..
+        } = source
+        {
+            let rank = db_ordinals.len();
+            db_rank_of[idx] = Some(rank);
+            db_ordinals.push(*ordinal);
+            db_parsed.push(match header {
+                ReportedHeader::Parsed(parsed) => Some(Arc::clone(parsed)),
+                ReportedHeader::Stored(_) => None,
+            });
+            db_reported.insert(rank);
+        }
+    }
+    let (taxids, taxonomy, parsed_taxonomy, taxdb_notes) = if is_xml2 && !db_ordinals.is_empty() {
+        let db = db.expect("database subjects have a database");
+        read_reported_taxonomy(db, taxdb, &db_ordinals, &db_reported, &db_parsed, PROGRAM)?
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), TaxdbNotes::default())
+    };
+
+    let mut names_out = Vec::with_capacity(sources.len());
+    let mut lengths_out = Vec::with_capacity(sources.len());
+    for (idx, source) in sources.iter().enumerate() {
+        match source {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => {
+                let db = db.expect("a database subject");
+                let oid = db.oid(*ordinal);
+                let len = if db.seqtype() == SeqType::Protein {
+                    db.protein_length(*ordinal)
+                        .map(|l| l as i32)
+                        .map_err(|e| database_error(e, PROGRAM))?
+                } else {
+                    db.nucleotide_length(*ordinal)
+                        .map(|l| l as i32)
+                        .map_err(|e| database_error(e, PROGRAM))?
+                };
+                let rank = db_rank_of[idx].expect("database rank");
+                let names = match header {
+                    ReportedHeader::Stored(stored) => {
+                        let taxid = taxids.get(rank).copied().unwrap_or(stored.taxid);
+                        let tax = taxonomy.get(rank).cloned().unwrap_or(HitTaxonomy::Unnamed);
+                        SubjectNames::of_database_sequence(oid, &stored.title, taxid, tax)
+                    }
+                    ReportedHeader::Parsed(parsed) => {
+                        let tax = parsed_taxonomy.get(rank).map(Vec::as_slice).unwrap_or(&[]);
+                        SubjectNames::of_parsed(parsed, tax)
+                    }
+                };
+                names_out.push(names);
+                lengths_out.push(len);
+            }
+            SubjectSource::Bioseq(index) => {
+                let bioseq = scope.subjects[*index];
+                let (names, len) = bioseq_subject_names(bioseq, protein)?;
+                names_out.push(names);
+                lengths_out.push(len);
+            }
+            SubjectSource::Query(index) => {
+                let bioseq = query_bioseq(&scope.queries[*index]);
+                let (names, len) = bioseq_subject_names(bioseq, protein)?;
+                names_out.push(names);
+                lengths_out.push(len);
+            }
+        }
+    }
+    Ok((names_out, lengths_out, taxdb_notes))
+}
+
+/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
+fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNames, i32)> {
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    let title = bioseq.title().unwrap_or_default();
+    let len = bioseq.length().unwrap_or(0) as i32;
+    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
+    let mut names = SubjectNames::of_believed(&believed, title, protein)
+        .map_err(|r| r.error(PROGRAM, "a subject title"))?;
+    // A Bioseq without Blast-def-line-set (including a local-id self-hit query in a `-db`
+    // archive) emits its own `HitDescr` with no `<accession>` when its best id is local.
+    if names.descriptions.is_empty() {
+        names
+            .descriptions
+            .push(crate::report::db_subject::HitDescription {
+                id: names.id.clone(),
+                accession: Vec::new(),
+                title: Some(names.title.clone()),
+                taxid: 0,
+                taxonomy: HitTaxonomy::Unnamed,
+            });
+    }
+    Ok((names, len))
+}
+
+/// What makes the HSPs of an object's Seq-aligns (`HspMaker::group_hsp`): the object's scope and
+/// inputs, the report's genetic codes (`report_genetic_codes`), the letters that the reads of the
+/// HSPs' rows hold, their sequence maps' buffers, and the sequence maps that NCBI's scope has
+/// made (`MadeMaps`: the prefetch's, then those of each HSP's rows), which a `Hit` reads its
+/// subject's length from (`HspMaker::hit_subject`).
+struct HspMaker<'p, 'b, 'r> {
+    scope: &'p ScopeBioseqs<'b, 'r>,
+    inputs: &'p ObjectInputs<'p>,
+    codes: GeneticCodes,
+    letters: LetterCache<'r>,
+    map_bufs: MapBuffers,
+    made: MadeMaps,
+}
+
+impl<'r> HspMaker<'_, '_, 'r> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:405-417
+    // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
+    /// What the `Hit` of the subject `source` (`None`: a Seq-align id that no Bioseq holds; Seq-aligns
+    /// `aligns`) reads of its length (`GetBioseqLength`, declared `length`): where NCBI's scope has
+    /// made the sequence map of a Bioseq that declares 4294967295 letters (`MadeMaps::map_length`),
+    /// the map's length, or where that throws the names of NCBI's catch
+    /// (`SubjectNames::of_lookup_throw`, of the Seq-align id) in place of the subject's own; with the
+    /// length the `Hit` writes (probes `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
+    fn hit_subject(
+        &self,
+        length: i32,
+        source: Option<&SubjectSource>,
+        aligns: &[ReadAlign<'_>],
+    ) -> Result<(Option<SubjectNames>, i32)> {
+        let Some(key) = source.and_then(BioseqKey::of_subject) else {
+            return Ok((None, length));
+        };
+        match self.made.map_length(key, key.bioseq(self.scope)) {
+            None => Ok((None, length)),
+            // `SetLen` of the `TSeqPos` as NCBI's `int`.
+            Some(Ok(map_length)) => Ok((None, map_length as i32)),
+            Some(Err(RenderError::Exception(exception))) => {
+                let mut fasta_id = Vec::new();
+                let align = aligns.first().expect("a Hit has a Seq-align");
+                crate::seqid::label::fasta(align.seq_id(1).map_err(stop_error)?, &mut fasta_id);
+                Ok((Some(SubjectNames::of_lookup_throw(fasta_id, exception)), 0))
+            }
+            Some(Err(RenderError::Unsupported(part))) => Err(refused(&format!(
+                "a subject Bioseq declaring 4294967295 letters with {part}"
+            ))),
+            Some(Err(RenderError::Write(error))) => Err(error.into()),
+        }
+    }
+
+    /// Collects owned HSPs of one subject group for a held XML2/JSON query, up to the one whose
+    /// letters raise NCBI's exception that the report catches (`CaughtException`), returned with
+    /// them; of the subject `source`, or with `None` (a Bioseq that NCBI's scope does not get,
+    /// `SubjectNames::unloaded`) the `catch`'s HSPs.
+    fn collect_group_hsps(
+        &mut self,
+        aligns: &[ReadAlign<'r>],
+        q_idx: usize,
+        source: Option<&SubjectSource>,
+        blastn: bool,
+    ) -> Result<(
+        Vec<(OwnedHsp, Vec<GapEditOp>)>,
+        Option<crate::ncbi_exception::NcbiException>,
+    )> {
+        let mut out = Vec::with_capacity(aligns.len());
+        let Some(source) = source else {
+            for align in aligns {
+                let scores = align.scores().map_err(read_stop)?;
+                let raw_score = scores.int_score().map_err(read_stop)?;
+                out.push((
+                    OwnedHsp {
+                        score: raw_score,
+                        bit_score: scores.bit_score,
+                        evalue: scores.evalue,
+                        query_from: 0,
+                        query_to: 0,
+                        hit_from: 0,
+                        hit_to: 0,
+                        query_frame: 0,
+                        hit_frame: 0,
+                        qrow: Vec::new(),
+                        srow: Vec::new(),
+                        has_ops: false,
+                        query_first: 0,
+                        blastn: false,
+                        alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+                    },
+                    Vec::new(),
+                ));
+            }
+            return Ok((out, None));
+        };
+        for align in aligns {
+            let mut ops = Vec::new();
+            let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops);
+            match hsp {
+                Ok(hsp) => out.push((hsp, ops)),
+                Err(error) => match error.downcast::<CaughtException>() {
+                    Ok(CaughtException(exception)) => return Ok((out, Some(exception))),
+                    Err(error) => return Err(error),
+                },
+            }
+        }
+        Ok((out, None))
+    }
+
+    /// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source`, or where the sink
+    /// reads no alignment or the subject is a Seq-align id that no Bioseq holds (`None`) the
+    /// `catch`'s.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
+    fn write_group_hsps(
+        &mut self,
+        hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
+        aligns: &[ReadAlign<'r>],
+        q_idx: usize,
+        source: Option<&SubjectSource>,
+        blastn: bool,
+    ) -> Result<()> {
+        let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
+            for align in aligns {
+                let scores = align.scores().map_err(read_stop)?;
+                let raw_score = scores.int_score().map_err(read_stop)?;
+                let hsp = XmlHsp::unaligned(
+                    raw_score,
+                    scores.bit_score,
+                    scores.evalue,
+                    scores.int_num_ident().map_err(read_stop)?,
+                );
+                hsp_sink.hsp(&hsp)?;
+            }
+            return Ok(());
+        };
+        let mut ops = Vec::new();
+        for align in aligns {
+            let hsp = self.group_hsp(align, q_idx, source, blastn, &mut ops)?;
+            hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:213-241
+    /// The HSP of the Seq-align `align` of the query `q_idx` and the subject `source`
+    /// (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
+    /// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
+    /// report (`letter_failure`).
+    fn group_hsp(
+        &mut self,
+        align: &ReadAlign<'r>,
+        q_idx: usize,
+        source: &SubjectSource,
+        both_na: bool,
+        ops: &mut Vec<GapEditOp>,
+    ) -> Result<OwnedHsp> {
+        let scores = align.scores().map_err(read_stop)?;
+        let raw_score = scores.int_score().map_err(read_stop)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180, 205-206
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:158-168, 193-194
+        // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
+        // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
+        let translated = align.variant() == "std";
+        let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            &ds.starts,
+            &ds.lens,
+            ds.strands,
+            ds.widths,
+            ds.first_minus,
+        );
+        let aln = AlnMap::new_in(&denseg, &mut self.map_bufs).map_err(refused)?;
+        self.letters
+            .read_rows(&aln, self.scope, q_idx, source, &mut self.made)
+            .map_err(letter_failure)?;
+        let span = subject_range(&ds);
+        let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
+        let row_letters = self
+            .letters
+            .letters(
+                span,
+                Some(plus),
+                &self.codes,
+                self.scope,
+                self.inputs,
+                source,
+                q_idx,
+            )
+            .map_err(letter_failure)?;
+        let scores = HspScores {
+            score: raw_score,
+            bit_score: scores.bit_score,
+            evalue: scores.evalue,
+            alignment_identities: scores.int_num_ident().map_err(read_stop)?,
+        };
+        ops.clear();
+        let hsp = build_xml_hsp(
+            &ds,
+            &aln,
+            scores,
+            both_na && !translated,
+            &row_letters,
+            &self.codes,
+            (align.variant() != "dendiag").then_some(ops),
+        )?;
+        if translated {
+            // A translated HSP whose rows translate (a code for each translated row): its frames,
+            // positions and counts are those of the translated programs' reports (PR 5c).
+            return Err(refused(
+                "a translated (Std-seg) Seq-align whose rows translate",
+            ));
+        }
+        Ok(hsp)
+    }
+}
+
+/// Owned row buffers + scalar fields of one `XmlHsp`.
+struct OwnedHsp {
+    score: i32,
+    bit_score: f64,
+    evalue: f64,
+    query_from: i32,
+    query_to: i32,
+    hit_from: i32,
+    hit_to: i32,
+    query_frame: i32,
+    hit_frame: i32,
+    qrow: Vec<u8>,
+    srow: Vec<u8>,
+    has_ops: bool,
+    query_first: i32,
+    blastn: bool,
+    alignment_identities: i32,
+}
+
+impl OwnedHsp {
+    fn as_xml_hsp<'a>(&'a self, ops: &'a [GapEditOp]) -> XmlHsp<'a> {
+        XmlHsp {
+            score: self.score,
+            bit_score: self.bit_score,
+            evalue: self.evalue,
+            query_from: self.query_from,
+            query_to: self.query_to,
+            hit_from: self.hit_from,
+            hit_to: self.hit_to,
+            query_frame: self.query_frame,
+            hit_frame: self.hit_frame,
+            qrow: &self.qrow,
+            srow: &self.srow,
+            ops: self.has_ops.then_some(ops),
+            query_first: self.query_first,
+            query_step: 1,
+            blastn: self.blastn,
+            alignment_identities: self.alignment_identities,
+        }
+    }
+}
+
+/// The scores of one HSP as NCBI's XML reports write them (`int` score and identities).
+#[derive(Clone, Copy)]
+struct HspScores {
+    score: i32,
+    bit_score: f64,
+    evalue: f64,
+    alignment_identities: i32,
+}
+
+/// Builds one `OwnedHsp` from `PairDenseg`, applying NCBI's XML reverse rule (`first_minus`);
+/// with `ops` (an empty buffer; `None` for a Dense-diag, which writes no edit operations) the
+/// Dense-seg's edit operations.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:213-241
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:198-235
+fn build_xml_hsp(
+    ds: &PairDenseg,
+    aln: &AlnMap<'_>,
+    scores: HspScores,
+    blastn: bool,
+    letters: &RowLetters<'_>,
+    codes: &GeneticCodes,
+    ops: Option<&mut Vec<GapEditOp>>,
+) -> Result<OwnedHsp> {
+    let HspScores {
+        score,
+        bit_score,
+        evalue,
+        alignment_identities,
+    } = scores;
+    let qrow = aln
+        .whole_aln_seq_string(0, 0, letters)
+        .map(|s| s.buffer)
+        .map_err(|error| row_string_end(&error, 0, codes))?;
+    let srow = aln
+        .whole_aln_seq_string(1, 0, letters)
+        .map(|s| s.buffer)
+        .map_err(|error| row_string_end(&error, 1, codes))?;
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:216-247
+    // `GetSeqStart` / `GetSeqStop` of the Dense-seg (`AlnMap::seq_start` / `seq_stop`: a row's
+    // positions do not change with the order of its segments) plus one, as NCBI's unsigned
+    // `TSeqPos` stored in an `int`: wrapping, where a row ends at 2^31 or past (AGENTS.md).
+    let one_based = |pos: u32| pos.wrapping_add(1) as i32;
+    let query_from = one_based(aln.seq_start(0));
+    let query_to = one_based(aln.seq_stop(0));
+    let mut hit_from = one_based(aln.seq_start(1));
+    let mut hit_to = one_based(aln.seq_stop(1));
+    // Frames 1 and the minus subject's range reversed for a `kIsBlastn` HSP (`blastn`), else 0.
+    let (query_frame, hit_frame) = if blastn {
+        if ds.first_minus {
+            std::mem::swap(&mut hit_from, &mut hit_to);
+            (1, -1)
+        } else {
+            (1, 1)
+        }
+    } else {
+        (0, 0)
+    };
+
+    let has_ops = ops.is_some();
+    if let Some(ops) = ops {
+        let segs = ds.lens.len();
+        for idx in 0..segs {
+            let seg = if ds.first_minus { segs - 1 - idx } else { idx };
+            let len = ds.lens[seg];
+            let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
+                (true, true) => GapEditOp::Sub(len),
+                (false, true) => GapEditOp::Del(len),
+                (true, false) => GapEditOp::Ins(len),
+                (false, false) => {
+                    return Err(refused("a Dense-seg segment without letters in either row"));
+                }
+            };
+            ops.push(op);
+        }
+    }
+
+    Ok(OwnedHsp {
+        score,
+        bit_score,
+        evalue,
+        query_from,
+        query_to,
+        hit_from,
+        hit_to,
+        query_frame,
+        hit_frame,
+        qrow,
+        srow,
+        has_ops,
+        query_first: aln.seq_start(0) as i32,
+        blastn,
+        alignment_identities,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:554-557
+/// How `GetWholeAlnSeqStrings` of the row `row` ends the HSP (it ends only where it translates
+/// a row, with the report's `codes`): NCBI's exception (`translation_failure`: TBLASTX's
+/// Seq-align of a BLASTN archive, whose database code is 0, and every translated row of the
+/// XML2 and JSON reports of a program that translates neither side), which the XML report
+/// catches (`CaughtException`).
+fn row_string_end(error: &std::io::Error, row: usize, codes: &GeneticCodes) -> anyhow::Error {
+    match crate::report::tabular_seqalign::translation_failure(error, row, codes)
+        .or_else(|| crate::ncbi_exception::NcbiException::of_io_error(error).cloned())
+    {
+        Some(exception) => CaughtException(exception).into(),
+        None => refused("an alignment row whose letters do not read"),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:233-234, 720-737
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:344-356
+/// The genetic codes that the report translates its HSPs' rows with: BLAST XML's are the
+/// formatter's (`m_QueryGenCode`, `m_DbGenCode`: `tabular::genetic_codes`); the XML2 and JSON
+/// report data's are 0 for a side that the first object's program does not translate
+/// (`Blast_QueryIsTranslated`: BLASTX, TBLASTX, RPS-TBLASTN; `Blast_SubjectIsTranslated`:
+/// TBLASTN, TBLASTX, PSI-TBLASTN).
+fn report_genetic_codes(options: &BuiltOptions, xml2: bool) -> GeneticCodes {
+    let codes = super::tabular::genetic_codes(options);
+    if !xml2 {
+        return codes;
+    }
+    let [query, db] = codes.numbers;
+    let query_translated = matches!(
+        options.program,
+        EProgram::Blastx | EProgram::Tblastx | EProgram::RpsTblastn
+    );
+    let subject_translated = matches!(
+        options.program,
+        EProgram::Tblastn | EProgram::Tblastx | EProgram::PsiTblastn
+    );
+    GeneticCodes::new(
+        if query_translated { query } else { 0 },
+        if subject_translated { db } else { 0 },
+    )
+}
+
+/// Writes the document's prolog `bytes` (`PrintProlog`) into the stream, as the search programs
+/// write theirs (one insertion, in `Site::Report`).
+fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    output.write_structured(bytes, &HitPosts::default(), 0, diag)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-524
+/// Writes `report`, a query's report or the document's end, with its posts `hit_posts`
+/// (`Output::write_structured`). The exception of a 13 or 14 side file that ends the run
+/// (`DocumentPosts::ends_run`), a `CSerialException` (`serial_end`), leaves NCBI's formatting loop
+/// through its `catch` of serial exceptions: `Invalid input format for BLAST Archive.`, exit
+/// status 1. A failure of the stream is the stream's (`Output::end_object`).
+fn flush_hit_posts(
+    report: &[u8],
+    hit_posts: &HitPosts,
+    query: usize,
+    serial_end: bool,
+    output: &mut Output<'_>,
+    diag: &mut Diag,
+) -> Result<()> {
+    let written = output.write_structured(report, hit_posts, query, diag);
+    match written {
+        Err(error) if serial_end && error.downcast_ref::<io::Error>().is_none() => {
+            Err(invalid_archive())
+        }
+        written => written,
+    }
+}
+
+#[cfg(test)]
+#[path = "structured_tests.rs"]
+mod tests;

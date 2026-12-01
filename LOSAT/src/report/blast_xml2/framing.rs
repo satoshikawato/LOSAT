@@ -27,6 +27,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
+use crate::ncbi_exception::NcbiException;
 use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
 use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
@@ -40,7 +41,7 @@ use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    pub ends_run: Option<Box<NcbiException>>,
 }
 
 /// Which of NCBI's four document forms a run writes.
@@ -227,6 +228,7 @@ pub fn prolog_bytes(kind: Xml2Kind) -> Vec<u8> {
 #[derive(Clone, Debug, Default)]
 pub struct HeldSearches {
     pub(super) end: usize,
+    /// Number of searches (or iterations) currently in the held report.
     pub(super) count: i32,
     pub(super) id: Vec<u8>,
     pub(super) title: Vec<u8>,

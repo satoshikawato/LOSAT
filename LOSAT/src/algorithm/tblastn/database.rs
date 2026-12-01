@@ -1008,7 +1008,7 @@ pub(super) fn prefetch_stop(
     hitlists: &[KappaResultHitList],
     batches: &[std::ops::Range<usize>],
     (prefetch, gapped, has_pssm): (RunPrefetch, bool, bool),
-    batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::QueryScope,
+    batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
 ) -> Option<(
     std::ops::Range<usize>,
     Vec<(u32, Option<Arc<ParsedSubject>>)>,
@@ -1587,8 +1587,9 @@ pub(super) fn reported_subjects(
         report_loads(database, titles, hitlists, reading, batches, has_nullb)?;
     // The reports as line RG item X7 sorts them, and whether one reads the aligned strings, which
     // read the subjects' bases through NCBI's data loader (`shared::LoadedParts`).
-    let found_formats =
-        super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
+    let found_formats = super::stage_e_report::found_formats(
+        reading.formats.all.iter().map(|format| format.outfmt),
+    );
     let writers = super::stage_e_report::found_writers(&found_formats);
     let strings = writers.reads_aligned_rows();
     if let SubjectLetters::Stream(stream) = stores {

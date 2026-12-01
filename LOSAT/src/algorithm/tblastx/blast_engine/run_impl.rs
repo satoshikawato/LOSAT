@@ -3597,7 +3597,7 @@ fn check_found_queries(
         &[FastaRecord],
         bool,
     ),
-    generated: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    generated: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3749,7 +3749,7 @@ fn refuse_tblastx_qseq_past_seen_query_len(
                     crate::algorithm::common::database::refuse_id_of_a_query(
                         subject,
                         || oid(ordinal),
-                        scopes.of_query(query),
+                        scopes.of_query(query).found(subject.reported_keys()),
                         reports.args.app().name(),
                     )?;
                 }
@@ -3912,9 +3912,7 @@ fn run_batch_loop(
     );
     let batch_scope = |input: std::ops::Range<usize>| {
         let input = if xml_scope { 0..input.end } else { input };
-        crate::blastinput::query_batch::QueryScope::of_shown_records(
-            &query_runs.input_records[input],
-        )
+        crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
     };
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).

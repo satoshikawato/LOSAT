@@ -29,6 +29,7 @@
 
 use crate::core::subject_pos::SubjectPos;
 use std::io::Write;
+use std::sync::Arc;
 
 use anyhow::Result;
 
@@ -36,18 +37,59 @@ use super::database::ReportedSubjects;
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use crate::blastinput::app::Program;
+use crate::report::db_subject::ParsedSubject;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::seqid::SeqId;
 use crate::report::serial::{write_query_to, SerialFormat};
 
 /// The subjects of a BLASTX search as the Seq-aligns name them: the records of `-subject`
-/// (`Subject_N`), or a database's reported sequences by rank with the database's title.
+/// (`Subject_N`), or a database's reported sequences by rank with the database's title, named
+/// by their Seq-align ids where they have parsed Seq-ids (`parsed`, by rank; empty without
+/// them) and by their OIDs otherwise (`oids`).
 pub(crate) enum SeqalignSubjects<'a> {
     Records,
     Database {
-        reported: &'a ReportedSubjects,
+        parsed: &'a [Option<Arc<ParsedSubject>>],
+        oids: &'a [crate::seqdb::Oid],
         title: &'a [u8],
     },
+}
+
+impl<'a> SeqalignSubjects<'a> {
+    /// The reported sequences `reported` of a database titled `title`.
+    pub(crate) fn database(reported: &'a ReportedSubjects, title: &'a [u8]) -> Self {
+        SeqalignSubjects::Database {
+            parsed: reported.parsed(),
+            oids: reported.oids(),
+            title,
+        }
+    }
+
+    /// The parsed Seq-ids of the reported database sequence `index` (`None` for a `-subject`
+    /// record and for a sequence without them).
+    pub(crate) fn parsed_subject(&self, index: usize) -> Option<&'a ParsedSubject> {
+        match *self {
+            SeqalignSubjects::Records => None,
+            SeqalignSubjects::Database { parsed, .. } => {
+                parsed.get(index).and_then(Option::as_deref)
+            }
+        }
+    }
+
+    /// The Seq-align id of the subject `index` (`subjects`, the records of the report's subjects):
+    /// a `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
+    /// (`query_anchored::database_seq_id`).
+    pub(crate) fn seq_id(&self, index: usize, subjects: &'a [FastaRecord]) -> SeqId<'a> {
+        match *self {
+            SeqalignSubjects::Records => subjects[index].seq_id(),
+            SeqalignSubjects::Database { oids, .. } => {
+                crate::report::query_anchored::database_seq_id(
+                    self.parsed_subject(index),
+                    oids[index],
+                )
+            }
+        }
+    }
 }
 
 /// Writes the documents of every query of `batches` to `writer`, each of the lists that the
@@ -129,18 +171,9 @@ pub(super) fn query_records<'a>(
         }
         let subject_index = subject_records.len() as u32;
         let subject = &subjects[list.oid];
-        let parsed = match names {
-            SeqalignSubjects::Records => None,
-            SeqalignSubjects::Database { reported, .. } => reported.parsed_subject(list.oid),
-        };
+        let parsed = names.parsed_subject(list.oid);
         subject_records.push(SubjectRecord {
-            id: match names {
-                SeqalignSubjects::Records => subject.seq_id(),
-                SeqalignSubjects::Database { reported, .. } => match parsed {
-                    Some(subject) => SeqId::Db(subject.alignment_id()),
-                    None => SeqId::BlOrdId(reported.oid(list.oid)),
-                },
-            },
+            id: names.seq_id(list.oid, subjects),
             searched_length: SubjectPos::try_from(subject.sequence.len())?,
             // `-subject_loc` (a `-db` subject is never cut).
             offset: SubjectPos::try_from(subject.placement().offset)?,

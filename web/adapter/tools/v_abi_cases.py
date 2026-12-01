@@ -170,13 +170,7 @@ def outfmt0_fixtures(every_format: bool = True) -> list[dict]:
         if any(argv[k:k + 2] == ["-num_alignments", "0"] for k in range(len(argv) - 1)):
             continue
         # -parse_deflines runs in LOSAT Web since line WQA's sweep, D7, 2026-11-19 (the host reads the
-        # inputs together, `losat_web2_register_inputs`). The pd.self rows other than outfmt 0 are a
-        # record that is both a query and a subject and has masks, whose outfmt 0 LOSAT refuses, that
-        # format's alone (`believed::refuse_shared_masks_in`): the CLI's run of outfmt 0 fails and the
-        # row's format runs, so each row is a search of its own whose argv names its format (6 and 7
-        # too), with outfmt 0 failing alone (`"fails_alone"`, web/adapter/tests/v_abi.js).
-        fails_alone = "-parse_deflines" in argv and row["fixture_id"].startswith("pd.self.") \
-            and not row["fixture_id"].endswith(".0")
+        # inputs together, `losat_web2_register_inputs`).
         assert argv[-2:] == ["-outfmt", outfmt], row["fixture_id"]
         # A row of another format, or of 6 or 7 with fields, is a search of its own, which writes
         # that output besides.
@@ -190,12 +184,10 @@ def outfmt0_fixtures(every_format: bool = True) -> list[dict]:
                 custom = sam = frozen_kept = False
             else:
                 taken[kind] = taken.get(kind, 0) + 1
-        own = custom or fails_alone
-        key = (row["program"], tuple(argv[:-2]), outfmt if own else None)
+        key = (row["program"], tuple(argv[:-2]), outfmt if custom else None)
         search = searches.setdefault(key, {"program": row["program"], "argv": [row["program"], *argv[:-2]],
                                            "cwd": str(run_oracle.ENGINE), "cases": [], "frozen": {},
-                                           **({"outfmt": outfmt} if own else {}),
-                                           **({"fails_alone": [0]} if fails_alone else {}),
+                                           **({"outfmt": outfmt} if custom else {}),
                                            **({"sam": True} if sam else {}),
                                            **({"files": True} if files and custom else {})})
         search["cases"].append(row["fixture_id"])
@@ -762,9 +754,7 @@ def failed_outputs() -> list[dict]:
     byte, and drops the other outputs (abi_v2.md §5). BLASTP with a query of two batches whose second
     has no residues (`tests/fixtures/failed_outputs`): the CLI writes the first batch's hits, then
     NCBI's `Sequence contains no data` ends the run, in outfmt 0, 6, 7, and 5 and `6 qseqid sseqid`
-    (the output of the argv's own, stream 4); and BLASTN with `-parse_deflines` on a record that is
-    both a query and a subject and has masks, whose outfmt 0 LOSAT refuses after its prolog, where the
-    CLI's outfmt 6 and 7 complete (their streams are dropped with the failed run's)."""
+    (the output of the argv's own, stream 4)."""
     batch = "web/adapter/tests/fixtures/failed_outputs"
     searches = []
     # The archives of outfmt 13 and 14: the CLI leaves `results` empty (no side file, the first batch's report
@@ -780,11 +770,6 @@ def failed_outputs() -> list[dict]:
                      "argv": ["blastn", "-query", f"{batch}/later_batch.q.fna", "-subject", f"{batch}/later_batch.s.fna"],
                      "cwd": str(REPO), "cases": ["failed_outputs.blastn.later_batch.outfmt13"], "frozen": {},
                      "expect": "failure", "outfmt": "13", "files": True})
-    searches.append({"program": "blastn",
-                     "argv": ["blastn", "-query", "tests/fasta/outfmt0/pd_self_n.fna", "-subject", "tests/fasta/outfmt0/pd_self_n.fna",
-                              "-parse_deflines", "-dust", "yes"],
-                     "cwd": str(REPO / "LOSAT"), "cases": ["failed_outputs.blastn.pd_self.outfmt0"], "frozen": {},
-                     "expect": "failure"})
     return searches
 
 

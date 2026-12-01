@@ -5478,10 +5478,10 @@ impl<'d> ShownHolders<'d> {
     /// loader (`HitLoads::loaded_for_id`; not the scope's weak match, `ShownBy::Weak`) where
     /// none of its lines holds it (`DeflineSet::bioseq_defline`: NCBI stops there; row
     /// `db.id.blastp.look.held.pdb.6.reject`, `pdb|1abc|A` for `pdb|1ABC|A`), and a line that
-    /// holds it only as an id of
-    /// another type of the same accession (`compare` across GenBank, EMBL, DDBJ and the others it
-    /// takes together: NCBI then names the Bioseq's id in the Seq-align id's form, which LOSAT does
-    /// not follow; rows `db.hr1.bp.lru*.6t`). `None` where neither holds.
+    /// holds it only as an id of another type of the same accession (`seqid::relation::matches`,
+    /// `CSeq_id::Match`, across GenBank, EMBL, DDBJ and the others it takes together: NCBI then
+    /// names the Bioseq's id in the Seq-align id's form, which LOSAT does not follow; rows
+    /// `db.hr1.bp.lru*.6t`). `None` where neither holds.
     fn holder_lines(
         &self,
         loads: &crate::report::db_subject::HitLoads,
@@ -5490,7 +5490,6 @@ impl<'d> ShownHolders<'d> {
         target: &crate::seqid::ParsedSeqId,
     ) -> Option<&'static str> {
         use crate::report::db_subject::{HitLoad, ShownBy};
-        use crate::seqid::defline_set::{compare, Sic};
         let weak = matches!(loads.load(key), HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
         // Only a holder whose blob the loader loaded by the id is read with it as the target; one
         // that the scope's places held before (review 4's `zq` family: a `ref|` line for an
@@ -5503,7 +5502,7 @@ impl<'d> ShownHolders<'d> {
         let held = |same: bool| {
             set.deflines.get(line).is_some_and(|defline| {
                 defline.ids.iter().any(|id| {
-                    compare(id, target) == Sic::Yes
+                    crate::seqid::relation::matches(id, target)
                         && (id.alternative() == target.alternative()) == same
                 })
             })

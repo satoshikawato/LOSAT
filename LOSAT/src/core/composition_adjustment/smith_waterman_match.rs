@@ -51,7 +51,7 @@ pub(crate) struct SquareWindow {
 impl Default for SquareWindow {
     fn default() -> Self {
         Self {
-            rows: QueryPssm { rows: Vec::new() },
+            rows: QueryPssm::new(Vec::new()),
             gap: PssmGapScratch::new(),
         }
     }

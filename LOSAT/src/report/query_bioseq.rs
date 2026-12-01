@@ -1194,9 +1194,9 @@ pub(crate) fn check(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
 /// The other side of a database sequence with the id of a query (module docs): the XML2 and JSON
-/// reports (outfmt 13 to 16) of psiblast's FASTA queries against a database are made after NCBI's
-/// loop has dropped each query from its scope (`blast_xml2::Xml2Run::query_dropped`), with the
-/// next query in it. A lookup of the query's Seq-id (`query_id`, the Seq-id of its Seq-loc: the
+/// reports (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database are
+/// made after NCBI's loop has dropped each query from its scope
+/// (`blast_xml2::Xml2Run::query_dropped`), with the next query in it. A lookup of the query's Seq-id (`query_id`, the Seq-id of its Seq-loc: the
 /// generated `lcl|Query_N` or the best of the ids that `-parse_deflines` read) then reaches the
 /// BLAST database data loader, which serves the database sequence that the database's lookup gives
 /// (`lookup`, `SeqidLookup::seqid_to_oid`): NCBI's report shows that sequence's id, title and
@@ -1249,10 +1249,10 @@ pub(crate) fn refuse_found_dropped_query(
         Some(Err(_)) | None => fails(),
     };
     anyhow::bail!(
-        "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes psiblast's XML2 and JSON \
-         reports (outfmt 13 to 16) of FASTA queries against a database after it drops the \
-         query from its scope, and shows that database sequence for the query; this is not \
-         supported by LOSAT's {program}"
+        "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes the XML2 and JSON reports \
+         (outfmt 13 to 16) of psiblast's and deltablast's FASTA queries against a database \
+         after it drops the query from its scope, and shows that database sequence for the \
+         query; this is not supported by LOSAT's {program}"
     )
 }
 

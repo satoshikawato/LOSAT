@@ -28,3 +28,9 @@ exception 37).
 PS13b R2 (2026-11-29) adds `deltatest_utf8` (a copy of `deltatest` whose OID 0 `.phr` title tag byte at offset 6 is
 re-encoded from ASN.1 `VisibleString` `0x1a` to `UTF8String` `0x0c`, like `../t5/phd_utf8`, to check NCBI's
 `Warning: (803.10) [deltablast]` post on domain databases).
+
+PS15b-6 (2026-12-01) adds the queries of deltablast's XML2 and JSON rows (`../../db_search_manifest/deltablast.dl15b6.tsv`):
+`q_dbone.faa` (the record `BDT63498.1` of `dbs.faa`), `q_dbfirst.faa` and `q_dblast.faa` (that record before and after
+the record of `q_serpin.faa`; with `-parse_deflines` their Seq-id is a title word of `dbs`, which has no Seq-ids),
+`q_two.faa` (the first and third records of `q_three.faa`), and `q_nzp_first.faa` and `q_nzp_last.faa` (the record of
+`../../fasta/psiblast/ps15b4_nzp_self.faa`, whose Seq-id `../nz_p` holds, before and after the record of `q_serpin.faa`).

@@ -271,7 +271,8 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 | Option or value | What happens |
 | :--- | :--- |
-| `-outfmt` 13 to 16 | Refused: not yet supported. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors, as in `psiblast`. |
+| `-outfmt` 13 to 16 with `-db`, where the database holds the id of a query whose report NCBI makes after it drops the query from its scope (`lcl\|Query_1`, or the id that `-parse_deflines` reads) | Refused before round 1's search, after the domain search. NCBI shows that database sequence for the query, as in `psiblast`. Such a query is the last of the queries read together, but with `-num_iterations 0` and several queries read together: then it is the first query, whose later rounds end the batch where its round 1 has alignments, else the last, and LOSAT refuses where the database holds the id of either one, before the search decides which (an over-refusal for the other). `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors, as in `psiblast`. |
+| `-outfmt` 13 to 16 with `-db` and a damaged taxonomy database on the search path whose lookups write messages or fail | Refused before round 1's search, as in `psiblast`. |
 | `-use_sw_tback` | Refused before round 1's search, after the domain search, as in `psiblast` (NCBI runs it). |
 | A domain database (`-rpsdb`) of several volumes | Refused at the domain search, after NCBI's errors of the domain database and `-domain_inclusion_ethresh`. NCBI searches it. |
 | `-subject` with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`) | Refused before round 1's search, after the domain search. NCBI's first search keeps only the best subjects of the whole set, which LOSAT does not do yet. |
@@ -546,11 +547,8 @@ For the inputs below, NCBI BLAST+ 2.17.0's Python script, or the Python interpre
 - `makeprofiledb -dbtype cobalt`.
 - `psiblast -phi_pattern` with more than one round, with `-html`, or with output formats other than `0`, `6`, `7`, `10`, `13` to `16` and `20`, and in
   the library and pylosat.
-- The `deltablast` output formats `13` to `16`.
 - `blast_formatter`: the output formats other than `0` to `4`, `6` to `12` and `20`, the pairwise and query-anchored formats of the translated programs' archives, and the values of an archive that it does not yet write (in the request or results of `11`, the results of `12`).
 - `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast` and `rpstblastn`, and strategy files in binary or XML form.
-
-Not yet supported in `deltablast` (see [`deltablast`](#deltablast) above): output formats `13` to `16`.
 
 ## Out of scope: they need NCBI's servers
 

@@ -380,7 +380,7 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
     assert!(
         found.starts_with(
             "the query ref|NP_100001.1| has the Seq-id of the database sequence 1: NCBI BLAST+ \
-             makes psiblast's XML2 and JSON reports"
+             makes the XML2 and JSON reports (outfmt 13 to 16) of psiblast's and deltablast's"
         ),
         "{found}"
     );

@@ -105,6 +105,8 @@ NCBI BLAST+ reads `BATCH_SIZE`, `CHUNK_SIZE`, `OVERLAP_CHUNK_SIZE` and `PRE_FETC
 
 `TMPDIR` (`TEMP` or `TMP` on Windows): where a search program inflates a `.gz`, `.bz2` or `.zst` `-query` or `-subject` when the input's own directory refuses the file or has no room (see [Differences from NCBI BLAST+](differences.md#compressed--query--subject-and--in)). The WASI command has no temporary directory: it inflates beside the input or stops with an error.
 
+`blastx` and `rpstblastn` with `-outfmt 5`, `13`, `14`, `15` or `16` read the query twice (the first time to check its titles). A query that is a pipe (`-query -` from a pipe, `-query /dev/stdin`, a named pipe, `<(...)`) is copied into an unnamed file under `TMPDIR` (`TEMP` or `TMP` on Windows) first; a regular file, including `-query - < file`, is read in place. Where the copy cannot be made (the WASI command has no temporary directory; the directory is full), the run stops before the search with `unsupported BLASTX query input for -outfmt N: use a regular file` (`RPSTBLASTN` for that program).
+
 ## Variables that LOSAT refuses
 
 Each of these makes NCBI BLAST+ do something that LOSAT does not do, so LOSAT stops instead of giving a different output.

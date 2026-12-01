@@ -9,8 +9,9 @@
 //! plain errors and the loop writes what NCBI wrote before them.
 //!
 //! The parts of a program that NCBI makes before the prolog (its options, the database or the
-//! subjects, the formatter, the batch size) are made by the caller before the loop: an error there
-//! comes before the run's first byte, as in NCBI.
+//! subjects, the formatter) are made by the caller before the loop: an error there comes before
+//! the run's first byte, as in NCBI. The size of each batch is the program's, asked before each
+//! read (`BatchProgram::next_size`): BLASTN sets its mixer's after the prolog.
 //!
 //! A program may search several batches as one unit (one lookup table, one scan of the database)
 //! and several units side by side (`UnitPlan`): the loop commits the batches strictly in the run's
@@ -102,6 +103,11 @@ impl<'e, R: ?Sized> Emit<'e, R> {
 pub(crate) struct BatchCx {
     index: usize,
     posts: Posts,
+    /// The reader's messages of the batch's records, not yet written.
+    read: Posts,
+    /// Whether the batch was read before the batch before it was committed (a later batch of its
+    /// unit or window): its search strategy request is made at its commit.
+    ahead: bool,
 }
 
 impl BatchCx {
@@ -109,6 +115,8 @@ impl BatchCx {
         BatchCx {
             index,
             posts: Posts::new(),
+            read: Posts::new(),
+            ahead: false,
         }
     }
 
@@ -151,7 +159,11 @@ pub(crate) type ReadResult<B> = std::result::Result<Option<Read<B>>, ReadFailure
 /// first without a result: a stage that searches the unit's batches together (one scan of the
 /// database) and fails gives no result (the unit's first batch fails, as NCBI's search of each
 /// batch meets the error in its first batch's scan); a stage of one batch (its traceback, its
-/// titles) gives the results of the batches before it.
+/// titles) gives the results of the batches before it. A result for every batch with an error is
+/// a search whose last step failed after its batches' results: the unit's last batch fails and
+/// its result is dropped (with one batch in the unit, NCBI's search of the batch failed and its
+/// report is not written); a program whose last step NCBI meets in an earlier batch gives the
+/// results of the batches before that one.
 pub(crate) struct Searched<F> {
     found: Vec<F>,
     error: Option<anyhow::Error>,
@@ -217,9 +229,10 @@ pub(crate) trait BatchProgram {
     /// The report sink that `Emit` lends to the program's writers.
     type Sink: ?Sized;
 
-    /// NCBI's `PrintProlog`, before the first batch is read (blastp_app.cpp:253); nothing for a
-    /// format whose head is written with the first report (the program writes it in the report
-    /// of the batch whose ordinal is 0).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:347-366
+    /// NCBI's `PrintProlog`, before the first batch is read (blastp_app.cpp:253): every byte it
+    /// writes, the heads of the XML2 and JSON reports included (outfmt 16 and 15), so that a run
+    /// that stops in its first batch has them, as NCBI's has.
     fn prolog(&mut self, out: &mut Emit<'_, Self::Sink>) -> Result<()>;
 
     /// The size of the next batch read, in letters (`CBlastInput::SetBatchSize`), asked before
@@ -228,11 +241,21 @@ pub(crate) trait BatchProgram {
     fn next_size(&mut self) -> u32;
 
     /// NCBI's `SaveSearchStrategy` of the batch (blastp_app.cpp:262): its request's posts
-    /// (`Posts::request`) go to `cx`.
+    /// (`Posts::request`) go to `cx`. It is made once every batch before is committed: before the
+    /// set-up of a window's first batch (every batch, with one batch in each unit and window); at
+    /// the commit of a batch read ahead (a later batch of its unit or window), whose request's
+    /// posts are written before its set-up's and its search's. NCBI makes each request after the
+    /// batch before is searched, which `StrategyExport::write_with` holds to (the batch before is
+    /// noted, `StrategyExport::note_searched`, and the batch itself not yet): a program that reads
+    /// batches ahead notes each batch in its report.
     fn request(&mut self, cx: &mut BatchCx, batch: &Self::Batch) -> Result<()>;
 
     /// The set-up of the batch's search (`CLocalBlast`'s construction and its checks of the batch,
-    /// blastp_app.cpp:274; local_blast.cpp:167-177), in NCBI's order.
+    /// blastp_app.cpp:274; local_blast.cpp:167-177), in NCBI's order. A batch read ahead is set
+    /// up (and searched) before the reports of the batches before it: what of the run the set-up
+    /// or the search changes (a flag of a message posted once) those reports would see out of
+    /// NCBI's order, so a program that reads batches ahead keeps it with the batch or changes it
+    /// in the report.
     fn setup(&mut self, cx: &mut BatchCx, batch: &Self::Batch) -> Result<()>;
 
     /// The search of a unit of batches (`CLocalBlast::Run`, blastp_app.cpp:276), `unit` and its
@@ -288,6 +311,72 @@ pub(crate) trait BatchProgram {
     }
 }
 
+/// A program lent to the loop (`run(&mut program, ..)`): each stage is the program's own.
+impl<P: BatchProgram + ?Sized> BatchProgram for &mut P {
+    type Batch = P::Batch;
+    type Found = P::Found;
+    type Sink = P::Sink;
+
+    fn prolog(&mut self, out: &mut Emit<'_, Self::Sink>) -> Result<()> {
+        (**self).prolog(out)
+    }
+
+    fn next_size(&mut self) -> u32 {
+        (**self).next_size()
+    }
+
+    fn request(&mut self, cx: &mut BatchCx, batch: &Self::Batch) -> Result<()> {
+        (**self).request(cx, batch)
+    }
+
+    fn setup(&mut self, cx: &mut BatchCx, batch: &Self::Batch) -> Result<()> {
+        (**self).setup(cx, batch)
+    }
+
+    fn search(
+        &self,
+        unit: &[Self::Batch],
+        cx: &mut [BatchCx],
+        pool: &SearchPool<'_>,
+    ) -> Searched<Self::Found> {
+        (**self).search(unit, cx, pool)
+    }
+
+    fn report(
+        &mut self,
+        cx: &mut BatchCx,
+        batch: &Self::Batch,
+        found: Self::Found,
+        out: &mut Emit<'_, Self::Sink>,
+    ) -> Result<()> {
+        (**self).report(cx, batch, found, out)
+    }
+
+    fn epilog(&mut self, out: &mut Emit<'_, Self::Sink>) -> Result<()> {
+        (**self).epilog(out)
+    }
+
+    fn units(&self) -> UnitPlan {
+        (**self).units()
+    }
+
+    fn unit_open(&self, unit: &[Self::Batch]) -> bool {
+        (**self).unit_open(unit)
+    }
+
+    fn joins(&self, unit: &[Self::Batch], next: &Self::Batch) -> bool {
+        (**self).joins(unit, next)
+    }
+
+    fn search_units(
+        &self,
+        units: &mut [Unit<'_, Self::Batch>],
+        pool: &SearchPool<'_>,
+    ) -> Vec<Searched<Self::Found>> {
+        (**self).search_units(units, pool)
+    }
+}
+
 /// The searches of the units `units` side by side on the threads of `pool` (one after another
 /// without a pool of threads), for `BatchProgram::search_units`; each search gets `pool`.
 pub(crate) fn side_by_side<P>(
@@ -326,59 +415,52 @@ enum Phase {
 
 /// A batch waiting for its commit, in the run's order.
 enum Entry<B, F> {
-    /// A batch searched: the reader's messages (`start`, empty once written) and its posts not
-    /// yet written, then its report.
-    Report {
-        batch: B,
-        cx: BatchCx,
-        start: Posts,
-        found: F,
-    },
+    /// A batch searched: its posts not yet written (`cx`), then its report.
+    Report { batch: B, cx: BatchCx, found: F },
     /// The batch at which the run stops: the posts NCBI made for it that are not yet written,
-    /// then the error.
+    /// then the error. `batch` is kept where its request is still to be made (a batch read
+    /// ahead); `None` for a batch requested already and for the reader's error.
     Stop {
+        batch: Option<B>,
         cx: BatchCx,
-        start: Posts,
         error: anyhow::Error,
     },
+}
+
+impl<B, F> Entry<B, F> {
+    /// The stop of the batch `batch` of the place `cx` with `error`.
+    fn stop(batch: B, cx: BatchCx, error: anyhow::Error) -> Self {
+        Entry::Stop {
+            batch: cx.ahead.then_some(batch),
+            cx,
+            error,
+        }
+    }
 }
 
 /// The batches of one unit as they are placed (read, requested, set up).
 struct Placed<B> {
     batches: Vec<B>,
     cx: Vec<BatchCx>,
-    starts: Vec<Posts>,
-}
-
-impl<B> Placed<B> {
-    fn new() -> Self {
-        Placed {
-            batches: Vec::new(),
-            cx: Vec::new(),
-            starts: Vec::new(),
-        }
-    }
 }
 
 /// What placing a batch gave: the batch, ready for its unit's search, or its stop.
 enum Placing<B, F> {
-    Placed(B, BatchCx, Posts),
+    Placed(B, BatchCx),
     Stopped(Entry<B, F>),
 }
 
-/// The batch loop of a run of `program`, reading its batches from `source` (the size of the next
-/// batch in letters, `BatchProgram::next_size`, to the batch read) and searching with `pool`: a
-/// state machine whose `step` commits one thing at a time (the command line runs it to its end,
-/// `run`; the library hands each batch's reports over as it is committed).
-pub(crate) struct BatchRun<'r, P: BatchProgram + ?Sized, S> {
-    program: &'r mut P,
+/// The batch loop of a run of `program` (owned, or lent as `&mut`), reading its batches from
+/// `source`: a state machine whose `step` commits one thing at a time (the command line runs it
+/// to its end, `run`; the library hands each batch's reports over as it is committed).
+pub(crate) struct BatchRun<P: BatchProgram, S> {
+    program: P,
     source: S,
-    pool: &'r SearchPool<'r>,
     phase: Phase,
     /// The batches searched (or the one stopped) not yet committed, in the run's order.
     queue: VecDeque<Entry<P::Batch, P::Found>>,
     /// A batch read that did not join its unit (`BatchProgram::joins`), with its ordinal: the
-    /// first batch of the next window.
+    /// first batch of the next unit.
     held: Option<(usize, Read<P::Batch>)>,
     /// The batches read so far.
     read: usize,
@@ -386,17 +468,21 @@ pub(crate) struct BatchRun<'r, P: BatchProgram + ?Sized, S> {
     source_ended: bool,
 }
 
-impl<'r, P, S> BatchRun<'r, P, S>
+impl<P, S> BatchRun<P, S>
 where
-    P: BatchProgram + ?Sized,
+    P: BatchProgram,
     S: FnMut(u32) -> ReadResult<P::Batch>,
 {
-    /// The loop of `program` over the batches of `source`, before its prolog.
-    pub(crate) fn new(program: &'r mut P, source: S, pool: &'r SearchPool<'r>) -> Self {
+    /// The loop of `program` over the batches of `source`, before its prolog. `source` reads the
+    /// next batch of the size it is given (`BatchProgram::next_size`), and makes the run's wait
+    /// before the read itself (`report::ostream::before_read`: the writes NCBI made before it,
+    /// the reports on standard output read from `-query -`). Where a unit or a window holds
+    /// several batches the loop reads a batch before the report of the batch before it is
+    /// written; NCBI's read of `-query -` there would find that report written.
+    pub(crate) fn new(program: P, source: S) -> Self {
         BatchRun {
             program,
             source,
-            pool,
             phase: Phase::Prolog,
             queue: VecDeque::new(),
             held: None,
@@ -405,19 +491,25 @@ where
         }
     }
 
-    /// Commits the next thing of the run to `out`: the prolog, a batch's posts and reports, or
-    /// the epilog after the last batch. An error ends the run there, after what NCBI wrote before
-    /// it (the reports of the batches before, the failing batch's posts) and without the epilog:
-    /// that step gives the error, as it was raised, and the next ones `None`. `None` once the run
-    /// has ended.
-    pub(crate) fn step(&mut self, out: &mut Emit<'_, P::Sink>) -> Option<Result<Committed>> {
+    /// Commits the next thing of the run to `out`, searching with the threads of `pool`: the
+    /// prolog, a batch's posts and reports, or the epilog after the last batch. An error ends the
+    /// run there, after what NCBI wrote before it (the reports of the batches before, the failing
+    /// batch's posts) and without the epilog: that step gives the error, as it was raised, and
+    /// the next ones `None`. `None` once the run has ended. A panic of a search goes out of the
+    /// step (from a pool's thread too), and the batches of its window not committed are not
+    /// written: the release build aborts on a panic (`panic = "abort"`).
+    pub(crate) fn step(
+        &mut self,
+        pool: &SearchPool<'_>,
+        out: &mut Emit<'_, P::Sink>,
+    ) -> Option<Result<Committed>> {
         let result = match self.phase {
             Phase::Ended => return None,
             Phase::Prolog => {
                 self.phase = Phase::Batches;
                 self.program.prolog(out).map(|()| Committed::Prolog)
             }
-            Phase::Batches => match self.next_entry(out) {
+            Phase::Batches => match self.next_entry(pool, out) {
                 Ok(Some(entry)) => self.commit(entry, out),
                 Ok(None) => {
                     self.phase = Phase::Ended;
@@ -438,10 +530,11 @@ where
     /// last batch. A write of the loop that fails ends the run with its error.
     fn next_entry(
         &mut self,
+        pool: &SearchPool<'_>,
         out: &mut Emit<'_, P::Sink>,
     ) -> Result<Option<Entry<P::Batch, P::Found>>> {
         if self.queue.is_empty() {
-            self.fill(out)?;
+            self.fill(pool, out)?;
         }
         Ok(self.queue.pop_front())
     }
@@ -470,9 +563,11 @@ where
             }
             Err(ReadFailure { posts, error }) => {
                 self.source_ended = true;
+                let mut cx = BatchCx::new(index);
+                cx.read = posts;
                 Some(Err(Entry::Stop {
-                    cx: BatchCx::new(index),
-                    start: posts,
+                    batch: None,
+                    cx,
                     error,
                 }))
             }
@@ -481,12 +576,15 @@ where
 
     /// Reads, places and searches the next window of units (`UnitPlan::window`) and queues its
     /// batches in the run's order, up to the first that fails.
-    fn fill(&mut self, out: &mut Emit<'_, P::Sink>) -> Result<()> {
+    fn fill(&mut self, pool: &SearchPool<'_>, out: &mut Emit<'_, P::Sink>) -> Result<()> {
         let window = self.program.units().window.max(1);
         let mut units: Vec<Placed<P::Batch>> = Vec::new();
         let mut stop = None;
         while units.len() < window && stop.is_none() {
-            let mut unit = Placed::new();
+            let mut unit = Placed {
+                batches: Vec::new(),
+                cx: Vec::new(),
+            };
             while unit.batches.is_empty() || self.program.unit_open(&unit.batches) {
                 let (index, read) = match self.next_read() {
                     None => break,
@@ -504,10 +602,9 @@ where
                 // as NCBI makes them.
                 let first = units.is_empty() && unit.batches.is_empty();
                 match self.place(index, read, first, out)? {
-                    Placing::Placed(batch, cx, start) => {
+                    Placing::Placed(batch, cx) => {
                         unit.batches.push(batch);
                         unit.cx.push(cx);
-                        unit.starts.push(start);
                     }
                     Placing::Stopped(entry) => {
                         stop = Some(entry);
@@ -524,7 +621,7 @@ where
             }
         }
         if !units.is_empty() {
-            if let Some(failed) = self.search(units) {
+            if let Some(failed) = self.search(units, pool) {
                 stop = Some(failed);
             }
         }
@@ -535,7 +632,9 @@ where
     /// The batch `read` of ordinal `index`: its search strategy request and its set-up. Where it
     /// is the window's first batch (`first`), NCBI's writes are made as NCBI makes them: the
     /// reader's messages and the request's posts before the set-up, the set-up's posts where the
-    /// run waits for the search. A write that fails is the run's error.
+    /// run waits for the search. A batch read ahead is set up only: its request is made at its
+    /// commit (`open`), after the batch before is committed. A write that fails is the run's
+    /// error.
     fn place(
         &mut self,
         index: usize,
@@ -544,30 +643,35 @@ where
         out: &mut Emit<'_, P::Sink>,
     ) -> Result<Placing<P::Batch, P::Found>> {
         let Read { batch, posts } = read;
-        let mut start = posts;
         let mut cx = BatchCx::new(index);
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
-        if let Err(error) = self.program.request(&mut cx, &batch) {
-            return Ok(Placing::Stopped(Entry::Stop { cx, start, error }));
-        }
+        cx.read = posts;
+        cx.ahead = !first;
         if first {
-            out.posts(&std::mem::take(&mut start))?;
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
+            if let Err(error) = self.program.request(&mut cx, &batch) {
+                return Ok(Placing::Stopped(Entry::stop(batch, cx, error)));
+            }
+            out.posts(&std::mem::take(&mut cx.read))?;
             out.posts(&cx.take_posts())?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:274-276
         if let Err(error) = self.program.setup(&mut cx, &batch) {
-            return Ok(Placing::Stopped(Entry::Stop { cx, start, error }));
+            return Ok(Placing::Stopped(Entry::stop(batch, cx, error)));
         }
         if first {
             out.before_wait(&cx.take_posts())?;
         }
-        Ok(Placing::Placed(batch, cx, start))
+        Ok(Placing::Placed(batch, cx))
     }
 
-    /// Searches the window's units `units` and queues their batches in the run's order: those
-    /// with a result, then the first that fails (returned, dropping the batches and units after
-    /// it).
-    fn search(&mut self, mut units: Vec<Placed<P::Batch>>) -> Option<Entry<P::Batch, P::Found>> {
+    /// Searches the window's units `units` with `pool` and queues their batches in the run's
+    /// order: those with a result, then the first that fails (returned, dropping the batches and
+    /// units after it).
+    fn search(
+        &mut self,
+        mut units: Vec<Placed<P::Batch>>,
+        pool: &SearchPool<'_>,
+    ) -> Option<Entry<P::Batch, P::Found>> {
         let searched = {
             let mut work: Vec<Unit<'_, P::Batch>> = units
                 .iter_mut()
@@ -576,13 +680,13 @@ where
                     cx: &mut unit.cx,
                 })
                 .collect();
-            self.program.search_units(&mut work, self.pool)
+            self.program.search_units(&mut work, pool)
         };
         let count = searched.len();
         let mut searched = searched.into_iter();
         for unit in units {
             let length = unit.batches.len();
-            let (found, error) = match searched.next() {
+            let (mut found, error) = match searched.next() {
                 Some(Searched { found, error }) if found.len() <= length => (found, error),
                 result => (
                     Vec::new(),
@@ -593,32 +697,29 @@ where
                     )),
                 ),
             };
-            let done = found.len();
             let error = match error {
-                None if done < length => Some(anyhow::anyhow!(
+                None if found.len() < length => Some(anyhow::anyhow!(
                     "LOSAT internal error: the search of a unit of {length} query batches gave \
-                     {done} results and no error"
+                     {} results and no error",
+                    found.len()
                 )),
-                error => error,
+                Some(error) => {
+                    // A result for every batch with the error: the search's last step failed
+                    // after them, and the unit's last batch fails (`Searched`).
+                    found.truncate(length - 1);
+                    Some(error)
+                }
+                None => None,
             };
-            let mut batches = unit.batches.into_iter();
-            let mut cxs = unit.cx.into_iter();
-            let mut starts = unit.starts.into_iter();
+            let mut placed = unit.batches.into_iter().zip(unit.cx);
             for found in found {
-                if let (Some(batch), Some(cx), Some(start)) =
-                    (batches.next(), cxs.next(), starts.next())
-                {
-                    self.queue.push_back(Entry::Report {
-                        batch,
-                        cx,
-                        start,
-                        found,
-                    });
+                if let Some((batch, cx)) = placed.next() {
+                    self.queue.push_back(Entry::Report { batch, cx, found });
                 }
             }
             if let Some(error) = error {
-                if let (Some(cx), Some(start)) = (cxs.next(), starts.next()) {
-                    return Some(Entry::Stop { cx, start, error });
+                if let Some((batch, cx)) = placed.next() {
+                    return Some(Entry::stop(batch, cx, error));
                 }
             }
         }
@@ -636,11 +737,10 @@ where
             Entry::Report {
                 batch,
                 mut cx,
-                start,
                 found,
             } => {
-                out.posts(&start)?;
-                out.posts(&cx.take_posts())?;
+                let ahead = cx.ahead.then_some(&batch);
+                self.open(&mut cx, ahead, out)?;
                 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-287
                 let reported = self.program.report(&mut cx, &batch, found, out);
                 out.posts(&cx.take_posts())?;
@@ -648,32 +748,55 @@ where
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:304
             Entry::Stop {
+                batch,
                 mut cx,
-                start,
                 error,
             } => {
-                out.posts(&start)?;
-                out.posts(&cx.take_posts())?;
+                self.open(&mut cx, batch.as_ref(), out)?;
                 Err(error)
             }
         }
     }
+
+    /// Writes the posts of the batch of `cx` that NCBI wrote before its report and are not yet
+    /// written: the reader's messages, then the request of `ahead` (the batch, where it was read
+    /// ahead: NCBI requests it after the batch before is written, before its set-up), then the
+    /// posts in `cx` (the set-up's and the search's). A request that fails is the run's error,
+    /// after its posts: NCBI made neither the set-up nor the search.
+    fn open(
+        &mut self,
+        cx: &mut BatchCx,
+        ahead: Option<&P::Batch>,
+        out: &mut Emit<'_, P::Sink>,
+    ) -> Result<()> {
+        out.posts(&std::mem::take(&mut cx.read))?;
+        if let Some(batch) = ahead {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
+            let mut request = BatchCx::new(cx.index);
+            let made = self.program.request(&mut request, batch);
+            out.posts(&request.take_posts())?;
+            made?;
+        }
+        out.posts(&cx.take_posts())?;
+        Ok(())
+    }
 }
 
-/// Runs the batch loop of `program` over `source` to its end (the command line): every step of
-/// `BatchRun::step`, stopping at the first error.
+/// Runs the batch loop of `program` (owned, or lent as `&mut`) over `source` to its end (the
+/// command line), searching with the threads of `pool`: every step of `BatchRun::step`, stopping
+/// at the first error.
 pub(crate) fn run<P, S>(
-    program: &mut P,
+    program: P,
     source: S,
     pool: &SearchPool<'_>,
     out: &mut Emit<'_, P::Sink>,
 ) -> Result<()>
 where
-    P: BatchProgram + ?Sized,
+    P: BatchProgram,
     S: FnMut(u32) -> ReadResult<P::Batch>,
 {
-    let mut batches = BatchRun::new(program, source, pool);
-    while let Some(result) = batches.step(out) {
+    let mut batches = BatchRun::new(program, source);
+    while let Some(result) = batches.step(pool, out) {
         result?;
     }
     Ok(())

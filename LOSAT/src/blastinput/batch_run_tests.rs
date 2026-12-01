@@ -1,6 +1,7 @@
 //! The batch loop (`BatchRun`) with a fake program: what a run writes when it stops in each stage
 //! of a batch, under each grouping of the searches (`UnitPlan`), by `step` and by `run`, and the
-//! table of refusal classes (`tests/fixtures/batch_run/classes.tsv`).
+//! table of refusal classes (`tests/fixtures/batch_run/classes.tsv`) of every program that runs
+//! its batches through the loop.
 
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
@@ -73,6 +74,8 @@ enum Stage {
     Report,
     /// The report's device (a closed pipe) at the batch's report.
     Write,
+    /// The report's device (a closed pipe) at the epilog.
+    Epilog,
 }
 
 impl Stage {
@@ -85,6 +88,7 @@ impl Stage {
             "search" => Stage::Search,
             "report" => Stage::Report,
             "write" => Stage::Write,
+            "epilog" => Stage::Epilog,
             _ => return None,
         })
     }
@@ -98,6 +102,7 @@ impl Stage {
             Stage::Search => "search",
             Stage::Report => "report",
             Stage::Write => "write",
+            Stage::Epilog => "epilog",
         }
     }
 }
@@ -173,6 +178,43 @@ struct Order {
     done: Condvar,
 }
 
+/// The fake's search strategy export, under the rule of `StrategyExport::write_with` and
+/// `StrategyExport::note_searched` (report/archive/strategy.rs): a batch's request follows the
+/// requests and the notes of the batches before it and comes before its own note; the notes come
+/// in the run's order.
+#[derive(Default)]
+struct Export {
+    requested: usize,
+    noted: usize,
+    /// The requests and notes, in the order they were made.
+    log: Vec<String>,
+}
+
+impl Export {
+    fn request(&mut self, batch: usize) -> Result<()> {
+        anyhow::ensure!(
+            batch == self.requested && self.noted == self.requested,
+            "the request of batch {batch} does not follow the requests ({}) and the notes ({})",
+            self.requested,
+            self.noted
+        );
+        self.requested += 1;
+        self.log.push(format!("request {batch}"));
+        Ok(())
+    }
+
+    fn note(&mut self, batch: usize) -> Result<()> {
+        anyhow::ensure!(
+            batch == self.noted,
+            "batch {batch} noted after the batches through {}",
+            self.noted
+        );
+        self.noted += 1;
+        self.log.push(format!("note {batch}"));
+        Ok(())
+    }
+}
+
 /// A program whose every write goes to the tape: the reader's post `W read k`, the request's,
 /// the set-up's and the search's posts in the batch's place, then its report's diagnostics
 /// `W query k` and its report `R report k`. A stage that fails makes its post, then returns
@@ -180,10 +222,18 @@ struct Order {
 struct Fake {
     plan: Plan,
     fail: Option<Fail>,
+    /// The report's device and the diagnostics.
+    tape: Tape,
     /// A search of a unit fails as a whole (no result for any of its batches).
     fused: bool,
+    /// A search of a unit fails after the results of all its batches.
+    late: bool,
     /// The search of batch 0 waits until the search of batch 1 is done.
     order: Option<Order>,
+    /// The search strategy export, and the stage that notes each batch (search or report).
+    export: Option<(Stage, Mutex<Export>)>,
+    /// The tape as each search starts.
+    seen: Option<Mutex<Vec<String>>>,
     reported: u32,
     setups: Vec<usize>,
 }
@@ -193,10 +243,22 @@ impl Fake {
         Fake {
             plan,
             fail,
+            tape: Tape::default(),
             fused: false,
+            late: false,
             order: None,
+            export: None,
+            seen: None,
             reported: 0,
             setups: Vec::new(),
+        }
+    }
+
+    /// Notes `batch` in the search strategy export where `stage` is the stage that notes.
+    fn note(&self, stage: Stage, batch: usize) -> Result<()> {
+        match &self.export {
+            Some((notes, export)) if *notes == stage => export.lock().unwrap().note(batch),
+            _ => Ok(()),
         }
     }
 
@@ -212,14 +274,12 @@ impl Fake {
     }
 
     fn search_unit(&self, unit: &[usize], cx: &mut [BatchCx]) -> Searched<usize> {
-        if let (true, Some(first), Some(first_cx)) = (
-            self.fused && unit.iter().any(|&batch| self.fails(Stage::Search, batch)),
-            unit.first(),
-            cx.first_mut(),
-        ) {
-            first_cx
-                .posts()
-                .lines(format!("W search {first}\n").as_bytes());
+        let first = unit.first().copied().unwrap_or_default();
+        let fails = unit.iter().any(|&batch| self.fails(Stage::Search, batch));
+        if self.fused && fails {
+            if let Some(cx) = cx.first_mut() {
+                cx.posts().lines(format!("W search {first}\n").as_bytes());
+            }
             return Searched::stopped(
                 Vec::new(),
                 anyhow!("search error in the unit from batch {first}"),
@@ -228,10 +288,22 @@ impl Fake {
         let mut found = Vec::new();
         for (&batch, cx) in unit.iter().zip(cx.iter_mut()) {
             cx.posts().lines(format!("W search {batch}\n").as_bytes());
-            if let Err(error) = self.stage(Stage::Search, batch) {
+            // A search that fails after its results fails at its unit's end.
+            let searched = if self.late {
+                Ok(())
+            } else {
+                self.stage(Stage::Search, batch)
+            };
+            if let Err(error) = searched.and_then(|()| self.note(Stage::Search, batch)) {
                 return Searched::stopped(found, error);
             }
             found.push(batch);
+        }
+        if self.late && fails {
+            return Searched::stopped(
+                found,
+                anyhow!("search error after the unit from batch {first}"),
+            );
         }
         Searched::all(found)
     }
@@ -274,7 +346,11 @@ impl BatchProgram for Fake {
 
     fn request(&mut self, cx: &mut BatchCx, batch: &usize) -> Result<()> {
         cx.posts().lines(format!("W request {batch}\n").as_bytes());
-        self.stage(Stage::Request, *batch)
+        self.stage(Stage::Request, *batch)?;
+        match &self.export {
+            Some((_, export)) => export.lock().unwrap().request(*batch),
+            None => Ok(()),
+        }
     }
 
     fn setup(&mut self, cx: &mut BatchCx, batch: &usize) -> Result<()> {
@@ -289,6 +365,9 @@ impl BatchProgram for Fake {
         cx: &mut [BatchCx],
         _pool: &SearchPool<'_>,
     ) -> Searched<usize> {
+        if let Some(seen) = &self.seen {
+            seen.lock().unwrap().push(self.tape.text());
+        }
         self.wait_turn(unit);
         let searched = self.search_unit(unit, cx);
         self.finish_turn(unit);
@@ -312,6 +391,7 @@ impl BatchProgram for Fake {
         }
         out.report()
             .write_all(format!("R report {batch}\n").as_bytes())?;
+        self.note(Stage::Report, *batch)?;
         self.reported += 1;
         Ok(())
     }
@@ -392,19 +472,27 @@ struct Ran {
     setups: Vec<usize>,
     /// The batches in the order their searches finished (`Fake::order`).
     finished: Vec<usize>,
+    /// The search strategy export's requests and notes (`Fake::export`).
+    requests: Vec<String>,
+    /// The tape as each search started (`Fake::seen`).
+    seen: Vec<String>,
 }
 
 /// The run of `program` over `batches` batches with `pool`, by `step` (`by_step`) or by `run`,
-/// writing to a report device that `program.fail` closes at its report.
+/// writing to a report device that `program.fail` closes at its report or at the epilog.
 fn ran(mut program: Fake, batches: usize, by_step: bool, pool: &SearchPool<'_>) -> Ran {
     let limit = match program.fail {
         Some(Fail {
             stage: Stage::Write,
             batch,
         }) => Some(reports_before(batch).len()),
+        Some(Fail {
+            stage: Stage::Epilog,
+            ..
+        }) => Some(reports_before(batches).len()),
         _ => None,
     };
-    let tape = Tape::default();
+    let tape = program.tape.clone();
     let device = Device {
         tape: tape.clone(),
         written: 0,
@@ -417,9 +505,9 @@ fn ran(mut program: Fake, batches: usize, by_step: bool, pool: &SearchPool<'_>) 
     let mut committed = Vec::new();
     let fail = program.fail;
     let error = if by_step {
-        let mut batch_run = BatchRun::new(&mut program, source(batches, fail, &mut sizes), pool);
+        let mut batch_run = BatchRun::new(&mut program, source(batches, fail, &mut sizes));
         let mut error = None;
-        while let Some(result) = batch_run.step(&mut out) {
+        while let Some(result) = batch_run.step(pool, &mut out) {
             assert!(error.is_none(), "a step after the run's error");
             match result {
                 Ok(step) => committed.push(step),
@@ -445,6 +533,14 @@ fn ran(mut program: Fake, batches: usize, by_step: bool, pool: &SearchPool<'_>) 
         finished: program
             .order
             .map(|order| order.finished.into_inner().unwrap())
+            .unwrap_or_default(),
+        requests: program
+            .export
+            .map(|(_, export)| export.into_inner().unwrap().log)
+            .unwrap_or_default(),
+        seen: program
+            .seen
+            .map(|seen| seen.into_inner().unwrap())
             .unwrap_or_default(),
     }
 }
@@ -476,7 +572,7 @@ fn partial(batch: usize, stage: Stage) -> String {
         format!("W query {batch}\n"),
     ];
     let reached = match stage {
-        Stage::Prolog => 0,
+        Stage::Prolog | Stage::Epilog => 0,
         Stage::Read => 1,
         Stage::Request => 2,
         Stage::Setup => 3,
@@ -490,36 +586,33 @@ fn partial(batch: usize, stage: Stage) -> String {
     text
 }
 
-/// What a run whose batch `fail.batch` stops at `fail.stage` writes, its steps, and the number of
-/// reads NCBI makes (one for each batch through the failing one).
+/// What a run whose batch `fail.batch` stops at `fail.stage` (or whose epilog fails) writes, its
+/// steps, and the number of reads NCBI makes (one for each batch through the failing one).
 fn expected(fail: Option<Fail>, batches: usize) -> (String, Vec<Committed>, usize) {
-    match fail {
-        None => {
-            let mut tape = String::from("R prolog\n");
-            let mut committed = vec![Committed::Prolog];
-            for batch in 0..batches {
-                tape += &full(batch);
-                committed.push(Committed::Batch(batch));
-            }
-            tape += "R epilog\n";
-            committed.push(Committed::Epilog);
-            (tape, committed, batches + 1)
-        }
+    let stop = match fail {
         Some(Fail {
             stage: Stage::Prolog,
             ..
-        }) => (String::new(), Vec::new(), 0),
-        Some(Fail { stage, batch }) => {
-            let mut tape = String::from("R prolog\n");
-            let mut committed = vec![Committed::Prolog];
-            for before in 0..batch {
-                tape += &full(before);
-                committed.push(Committed::Batch(before));
-            }
-            tape += &partial(batch, stage);
-            (tape, committed, batch + 1)
-        }
+        }) => return (String::new(), Vec::new(), 0),
+        Some(Fail { stage, batch }) if stage != Stage::Epilog => Some((batch, stage)),
+        _ => None,
+    };
+    let reported = stop.map_or(batches, |(batch, _)| batch);
+    let mut tape = String::from("R prolog\n");
+    let mut committed = vec![Committed::Prolog];
+    for batch in 0..reported {
+        tape += &full(batch);
+        committed.push(Committed::Batch(batch));
     }
+    match stop {
+        Some((batch, stage)) => tape += &partial(batch, stage),
+        None if fail.is_none() => {
+            tape += "R epilog\n";
+            committed.push(Committed::Epilog);
+        }
+        None => {}
+    }
+    (tape, committed, reported + 1)
 }
 
 /// Checks the run of the class `fail` over `batches` batches under every plan, by `step` and by
@@ -539,7 +632,7 @@ fn check_class(what: &str, fail: Option<Fail>, batches: usize) {
                 (None, None) => {}
                 (
                     Some(Fail {
-                        stage: Stage::Write,
+                        stage: Stage::Write | Stage::Epilog,
                         ..
                     }),
                     Some(error),
@@ -573,9 +666,49 @@ fn rows() -> Vec<[&'static str; 5]> {
         .collect()
 }
 
+/// The types under `src` that run their batches through the loop, by name: every
+/// `impl BatchProgram for <type>` (not the loop's own for a program lent as `&mut`).
+fn programs_on_the_loop() -> Vec<String> {
+    let mut programs = Vec::new();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            for line in text.lines().map(str::trim_start) {
+                let Some((_, program)) = line
+                    .strip_prefix("impl")
+                    .and_then(|line| line.split_once(" BatchProgram for "))
+                else {
+                    continue;
+                };
+                let name: String = program
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    programs.push(name);
+                }
+            }
+        }
+    }
+    programs.sort_unstable();
+    programs.dedup();
+    programs
+}
+
 #[test]
-fn every_program_of_the_table_has_every_class() {
+fn every_program_on_the_loop_has_every_class() {
     let rows = rows();
+    let programs = programs_on_the_loop();
     let classes = |program: &str| {
         let mut classes: Vec<&str> = rows
             .iter()
@@ -585,11 +718,27 @@ fn every_program_of_the_table_has_every_class() {
         classes.sort_unstable();
         classes
     };
-    let fake = classes("fake");
-    assert!(fake.len() >= 15, "{fake:?}");
+    let fake = classes("Fake");
+    assert!(fake.len() >= 16, "{fake:?}");
     assert!(fake.windows(2).all(|pair| pair[0] != pair[1]), "{fake:?}");
+    assert!(
+        programs.iter().any(|program| program == "Fake"),
+        "{programs:?}"
+    );
+    for program in &programs {
+        assert_eq!(
+            classes(program),
+            fake,
+            "the rows of {program} (`impl BatchProgram for {program}`) in \
+             tests/fixtures/batch_run/classes.tsv"
+        );
+    }
     for row in &rows {
-        assert_eq!(classes(row[0]), fake, "the classes of {}", row[0]);
+        assert!(
+            programs.iter().any(|program| program == row[0]),
+            "{}: a program of the table that does not run its batches through the loop",
+            row[0]
+        );
     }
 }
 
@@ -597,7 +746,7 @@ fn every_program_of_the_table_has_every_class() {
 fn each_class_writes_what_ncbi_writes_before_the_error() {
     let mut checked = 0;
     for [program, class, stage, batch, _] in rows() {
-        if program != "fake" {
+        if program != "Fake" {
             continue;
         }
         let batch: usize = batch.parse().unwrap();
@@ -612,7 +761,52 @@ fn each_class_writes_what_ncbi_writes_before_the_error() {
         check_class(class, fail, batches);
         checked += 1;
     }
-    assert!(checked >= 15);
+    assert!(checked >= 16);
+}
+
+#[test]
+fn a_stop_in_the_first_batch_comes_after_the_prolog() {
+    let pool = SearchPool::x_serial();
+    for stage in [
+        Stage::Read,
+        Stage::Request,
+        Stage::Setup,
+        Stage::Search,
+        Stage::Report,
+        Stage::Write,
+    ] {
+        for plan in PLANS {
+            let fail = Fail { stage, batch: 0 };
+            let ran = ran(Fake::new(plan, Some(fail)), BATCHES, false, &pool);
+            let case = format!("{} in batch 0, {}", stage.name(), plan.name);
+            assert!(ran.error.is_some(), "{case}");
+            // Every byte of the prolog (the head of outfmt 15 and 16 too) is on the report,
+            // before the batch's first post.
+            assert!(
+                ran.tape.starts_with("R prolog\nW read 0\n"),
+                "{case}: {:?}",
+                ran.tape
+            );
+        }
+    }
+}
+
+#[test]
+fn the_first_batch_of_a_window_is_written_before_its_search() {
+    let pool = SearchPool::x_serial();
+    let mut program = Fake::new(PLANS[0], None);
+    program.seen = Some(Mutex::default());
+    let ran = ran(program, BATCHES, true, &pool);
+    assert!(ran.error.is_none(), "{:?}", ran.error);
+    let mut before = String::from("R prolog\n");
+    let mut seen = Vec::new();
+    for batch in 0..BATCHES {
+        seen.push(format!(
+            "{before}W read {batch}\nW request {batch}\nW setup {batch}\n"
+        ));
+        before += &full(batch);
+    }
+    assert_eq!(ran.seen, seen);
 }
 
 #[test]
@@ -634,30 +828,107 @@ fn a_closed_pipe_stops_before_the_next_batch_is_read() {
 }
 
 #[test]
-fn a_fused_search_error_falls_on_the_units_first_batch() {
+fn a_fused_search_error_falls_on_the_first_batch_of_its_unit() {
     let fail = Fail {
         stage: Stage::Search,
         batch: 3,
     };
     let pool = SearchPool::x_serial();
-    for by_step in [true, false] {
-        let mut program = Fake::new(PLANS[3], Some(fail));
-        program.fused = true;
-        let ran = ran(program, BATCHES, by_step, &pool);
-        assert_eq!(
-            ran.error.map(|error| error.to_string()).as_deref(),
-            Some("search error in the unit from batch 2")
-        );
-        assert_eq!(
-            ran.tape,
-            format!(
-                "R prolog\n{}{}{}",
-                full(0),
-                full(1),
-                partial(2, Stage::Search)
-            )
-        );
+    // Units of 2 ([0, 1], [2, 3], [4]), and units of 3 that batch 2 starts ([0, 1], [2, 3, 4]).
+    for plan in [PLANS[3], PLANS[5]] {
+        for by_step in [true, false] {
+            let mut program = Fake::new(plan, Some(fail));
+            program.fused = true;
+            let ran = ran(program, BATCHES, by_step, &pool);
+            let case = format!("{}, by step: {by_step}", plan.name);
+            assert_eq!(
+                ran.error.map(|error| error.to_string()).as_deref(),
+                Some("search error in the unit from batch 2"),
+                "{case}"
+            );
+            assert_eq!(
+                ran.tape,
+                format!(
+                    "R prolog\n{}{}{}",
+                    full(0),
+                    full(1),
+                    partial(2, Stage::Search)
+                ),
+                "{case}"
+            );
+        }
     }
+}
+
+#[test]
+fn a_search_that_fails_after_its_results_stops_at_the_last_batch_of_its_unit() {
+    let fail = Fail {
+        stage: Stage::Search,
+        batch: 2,
+    };
+    let pool = SearchPool::x_serial();
+    // One batch at a time: batch 2's search fails after its result. Units of 2 ([0, 1], [2, 3],
+    // [4]): the search of the unit from batch 2 fails after the results of batches 2 and 3.
+    for (plan, stops) in [(PLANS[0], 2), (PLANS[3], 3)] {
+        for by_step in [true, false] {
+            let mut program = Fake::new(plan, Some(fail));
+            program.late = true;
+            let ran = ran(program, BATCHES, by_step, &pool);
+            let case = format!("{}, by step: {by_step}", plan.name);
+            assert_eq!(
+                ran.error.map(|error| error.to_string()).as_deref(),
+                Some("search error after the unit from batch 2"),
+                "{case}"
+            );
+            let stop = Fail {
+                stage: Stage::Search,
+                batch: stops,
+            };
+            assert_eq!(ran.tape, expected(Some(stop), BATCHES).0, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_batch_read_ahead_is_requested_after_the_batch_before_is_noted() {
+    let pool = SearchPool::x_serial();
+    let order: Vec<String> = (0..BATCHES)
+        .flat_map(|batch| [format!("request {batch}"), format!("note {batch}")])
+        .collect();
+    // A program that reads batches ahead notes each in its report; with one batch at a time a
+    // program may note in its search.
+    for (notes, plans) in [(Stage::Report, &PLANS[..]), (Stage::Search, &PLANS[..1])] {
+        for &plan in plans {
+            for by_step in [true, false] {
+                let mut program = Fake::new(plan, None);
+                program.export = Some((notes, Mutex::default()));
+                let ran = ran(program, BATCHES, by_step, &pool);
+                let case = format!(
+                    "notes in the {}, {}, by step: {by_step}",
+                    notes.name(),
+                    plan.name
+                );
+                assert!(ran.error.is_none(), "{case}: {:?}", ran.error);
+                assert_eq!(ran.requests, order, "{case}");
+                assert_eq!(ran.tape, expected(None, BATCHES).0, "{case}");
+            }
+        }
+    }
+    // A run that stops at batch 1's search, in a window that read batches 0 to 4: the batches
+    // read after it are never requested.
+    let fail = Fail {
+        stage: Stage::Search,
+        batch: 1,
+    };
+    let mut program = Fake::new(PLANS[4], Some(fail));
+    program.export = Some((Stage::Report, Mutex::default()));
+    let ran = ran(program, BATCHES, true, &pool);
+    assert_eq!(
+        ran.error.map(|error| error.to_string()).as_deref(),
+        Some("search error in batch 1")
+    );
+    assert_eq!(ran.requests, ["request 0", "note 0", "request 1"]);
+    assert_eq!(ran.tape, expected(Some(fail), BATCHES).0);
 }
 
 #[test]

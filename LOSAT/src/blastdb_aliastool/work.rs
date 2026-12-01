@@ -16,7 +16,8 @@ use crate::seqdb::{id_list, seqidlist, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::wording::{DATABASE_ERROR, QUERY_OPTIONS_ERROR, USER_MANUAL_FOOTER};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};
-use crate::writedb::binary_list::gi_list_bytes;
+use crate::writedb::binary_list::gi_list_words;
+use crate::writedb::ofstream::OfStream;
 use crate::writedb::seqidlist_writer::{seqidlist_bytes, SeqidlistError};
 use crate::writedb::time::LocalTime;
 
@@ -146,21 +147,30 @@ fn gi_ids(bytes: &[u8]) -> Vec<i64> {
         .collect()
 }
 
-// The output (`CNcbiOfstream` in binary mode, whose failure is not reported) is made, or emptied,
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:345-384
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:446-450
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:644-648
+// The output (an `ofstream` in binary mode, whose failure is not reported) is made, or emptied,
 // after the input is opened and before it is read: an output that is the input leaves nothing to
-// read.
-/// `ConvertGiFile` of the opened input `input` into the binary GI list file `output`; the number
-/// of GIs.
-fn convert_gi_list(mut input: impl Read, output: &Path) -> usize {
-    let mut file = std::fs::File::create(output).ok();
+// read. The list goes to the stream a word at a time, and `ConvertGiFile` posts its line before
+// the stream closes at the end of its caller's block: the bytes that the stream's buffer still
+// holds reach the file after the line (over its start where `-logfile` names the list).
+/// `ConvertGiFile` of the opened input `input` into the binary GI list file `output`: the list
+/// written, then the line `line` of the number of GIs posted to `diag`, then the file closed.
+fn convert_gi_list(
+    mut input: impl Read,
+    output: &Path,
+    diag: &mut Diag,
+    line: impl FnOnce(usize) -> Vec<u8>,
+) {
+    let mut stream = OfStream::create(output);
     let mut bytes = Vec::new();
     // NCBI's loop ends at the stream's failure: the bytes read before it are the input.
     let _ = input.read_to_end(&mut bytes);
     let ids = gi_ids(&bytes);
-    if let Some(file) = &mut file {
-        let _ = file.write_all(&gi_list_bytes(&ids));
-    }
-    ids.len()
+    gi_list_words(&ids, |word| stream.write(word));
+    diag.post_bytes(&line(ids.len()));
+    drop(stream);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:634-651
@@ -174,8 +184,9 @@ fn convert_gi_file(args: &Args, stdin: &mut Cin<'_>, diag: &mut Diag) -> Result<
         Some(name) => PathBuf::from(name),
         None => path_from_bytes([&*os_str_bytes(gi_file_in), b".bgl"].concat()),
     };
-    let count = convert_gi_list(input, &gi_file_out);
-    diag.post(&format!("Converted {count} GIs into binary GI file"));
+    convert_gi_list(input, &gi_file_out, diag, |count| {
+        format!("Converted {count} GIs into binary GI file").into_bytes()
+    });
     if !gi_file_out.is_file() {
         return Err(Failure::SeqDb(
             [&*path_bytes(&gi_file_out), b" not written"].concat(),
@@ -277,15 +288,16 @@ fn create_alias_file(
         // An input that does not open reads as empty (`ifstream`).
         let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
             .unwrap_or_else(|_| Box::new(std::io::empty()));
-        let count = convert_gi_list(input, &path_of_bytes(&gilist));
-        let converted = format!("Converted {count} GIs from ");
-        let line = [
-            converted.as_bytes(),
-            ifname.as_slice(),
-            b" to binary format in ",
-            gilist.as_slice(),
-        ];
-        diag.post_bytes(&line.concat());
+        convert_gi_list(input, &path_of_bytes(&gilist), diag, |count| {
+            let converted = format!("Converted {count} GIs from ");
+            let line = [
+                converted.as_bytes(),
+                ifname.as_slice(),
+                b" to binary format in ",
+                gilist.as_slice(),
+            ];
+            line.concat()
+        });
     }
     if let Some(dblist) = args.bytes("dblist") {
         SeqDb::open_in(&dblist, seqtype, &search_path(settings)).map_err(Failure::Reader)?;
@@ -454,14 +466,6 @@ pub(crate) struct AliasPlan {
     /// Its title ([`AliasOptions::title`]).
     pub(crate) title: Vec<u8>,
     pub(crate) mode: AliasMode,
-}
-
-impl AliasPlan {
-    /// The binary GI list that the run writes first, whatever it does after, converting the text
-    /// list of `-gilist` (`None`: no text list).
-    pub(crate) fn converted_list(&self) -> Option<&[u8]> {
-        self.gi_text.as_ref().map(|(_, gilist)| gilist.as_slice())
-    }
 }
 
 /// How the run makes its alias file ([`alias_plan`]).

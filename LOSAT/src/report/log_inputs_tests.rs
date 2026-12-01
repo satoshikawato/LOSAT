@@ -964,10 +964,8 @@ fn tools_refuse_the_database_files_that_they_read() {
         &limited,
         &["made.nal", "made.n.gil", "v.nin", "g.txt"],
     );
-    // Review r6 M1, r7 M1: the run writes that converted list first, on every run that converts
-    // one, whatever it does after (it reads the list back only when it opens the new alias file,
-    // from the file's folder): also with a list whose databases it reads once (not checked), with
-    // databases or a list file that do not open, and without a list.
+    // Review r6 M1: the run reads that converted list back when it opens the new alias file,
+    // whatever the databases of its list, also those of a list that it reads once (not checked).
     let gi_list = ["-gilist", gis.to_str().unwrap()];
     let fifo = cfg!(target_os = "linux").then(|| dir.join("list.fifo"));
     for list in [std::path::PathBuf::from("-")].into_iter().chain(fifo) {
@@ -979,6 +977,40 @@ fn tools_refuse_the_database_files_that_they_read() {
         );
         assert_allowed("blastdb_aliastool", &converted, &["v.nin"]);
     }
+    // Review r8 M1 (WQA DECISIONS 111): every other spelling of the list that the run reads back
+    // is refused too: through a symbolic link, an `-out` through `.`, a hard link.
+    let made_gil = dir.join("made.n.gil");
+    let dotted = dir.join(".").join("made");
+    let dotted_out = [
+        "-out",
+        dotted.to_str().unwrap(),
+        "-dbtype",
+        "nucl",
+        "-title",
+        "t",
+    ];
+    let dotted_gis = [&dotted_out[..], &gi_list].concat();
+    let dotted_limited = aliastool("-db", &dir.join("v"), &dotted_gis);
+    assert!(refused("blastdb_aliastool", &dotted_limited, &made_gil));
+    #[cfg(unix)]
+    {
+        let symlink = dir.join("lg");
+        std::os::unix::fs::symlink(&made_gil, &symlink).unwrap();
+        assert!(refused("blastdb_aliastool", &limited, &symlink));
+        std::fs::write(&made_gil, b"").unwrap();
+        let hard_link = dir.join("hl");
+        std::fs::hard_link(&made_gil, &hard_link).unwrap();
+        assert!(refused("blastdb_aliastool", &limited, &hard_link));
+        for path in [&symlink, &hard_link, &made_gil] {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    // Review r7 M1, r8 M1 (WQA DECISIONS 111): the run writes the converted list first, whatever
+    // it does after, and reads it back only when it opens the new alias file, from the file's
+    // folder. A run that only writes it is not refused (its `-logfile` gets NCBI's bytes, the
+    // run's line posted before the list's stream closes): with databases or a list file that do
+    // not open, without a list, and with an `-out` in a folder, whose list the run reads back
+    // from that folder (another file).
     let bad = dir.join("bad.txt");
     std::fs::write(&bad, "nosuch\n").unwrap();
     let (nosuch, none) = (dir.join("nosuch"), dir.join("none.txt"));
@@ -1008,7 +1040,6 @@ fn tools_refuse_the_database_files_that_they_read() {
     };
     #[cfg(not(unix))]
     let in_sub = None;
-    let made_gil = dir.join("made.n.gil");
     let written: Vec<(Vec<OsString>, PathBuf)> = [
         aliastool("-dblist", &nosuch, &made_gis),
         aliastool("-dblist_file", &none, &made_gis),
@@ -1020,11 +1051,14 @@ fn tools_refuse_the_database_files_that_they_read() {
     .map(|argv| (argv, made_gil.clone()))
     .chain(in_sub)
     .collect();
-    let allowed: Vec<_> = written
+    let refused_rows: Vec<_> = written
         .iter()
-        .filter(|(argv, gil)| !refused("blastdb_aliastool", argv, gil))
+        .filter(|(argv, gil)| refused("blastdb_aliastool", argv, gil))
         .collect();
-    assert!(allowed.is_empty(), "converted GI list allowed: {allowed:?}");
+    assert!(
+        refused_rows.is_empty(),
+        "converted GI list that the run does not read refused: {refused_rows:?}"
+    );
     // (b) `-num_volumes`: the volumes `<out>.NN` are looked up, up to the first missing one, then
     // read as one database; the alias file is written after.
     write_volume_files(&dir, "x.00", &["nin", "nhr", "nsq"]);

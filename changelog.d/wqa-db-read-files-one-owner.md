@@ -24,9 +24,8 @@
   alias files that `blastdb_aliastool` writes and opens (`-dblist`, `-dblist_file`, or `-db` with a
   list or `-oid_masks`; one that the run cannot write is read as it is on the disk, but outside Unix
   a new one in a folder that the run cannot write is read as the run writes it), whatever their
-  lists name, the GI list that it writes when it converts a text `-gilist` (on every run that
-  converts one, also one that stops before it makes the alias file), the files of the databases that
-  they name, found from their folder as the run finds them, and the volumes that `-num_volumes`
+  lists name, the GI list that it converts a text `-gilist` to where the run reads it back, the
+  files of the databases that they name, found from their folder as the run finds them, and the volumes that `-num_volumes`
   opens (an archive read from the standard input or a pipe, and the databases of a list read from
   the standard input, a pipe or a device, are not checked), and the RPS and CDD delta files with
   `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
@@ -38,6 +37,9 @@
   formats that show them and the masks and taxonomy files that the archive's options ask for. LOSAT Web
   now refuses the same files as the command line, from the same function, and a volume's component
   files.
+- `blastdb_aliastool` with `-gi_file_in`, or with a text `-gilist`, and a `-logfile` that names the
+  binary GI list that it writes: the file now holds NCBI BLAST+'s bytes, the list's last bytes over
+  the start of the log (it held the whole list, then the whole log).
 - `blast_formatter -archive`: an archive is read with about 23 % fewer instructions (a 10 MB
   archive, text or binary, `-outfmt 6`; 25-27 % fewer in the release build) and 13-15 % less
   peak memory (46-47 MB to 40 MB); the output does not change. With `-logfile`, the archive is read

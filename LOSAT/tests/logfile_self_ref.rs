@@ -1596,3 +1596,191 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The file that blastdb_aliastool leaves where `-logfile` names the GI list `list` that it
+/// converts a text list to and does not read back, `log` being the run's log (its first line the
+/// conversion's): the list goes to its stream four or eight bytes a write, and the stream's file
+/// buffer writes 8192 bytes at a time once 8191 are held; the run posts its line while the stream
+/// still holds the rest, then the stream closes and writes the rest at its place, over the start
+/// of the line, and the run's later lines go to the end of the file. NCBI BLAST+ 2.17.0 does this
+/// (WQA D26 review r8 M1, L1; probes fix-d26/r8 and r9 of line WQA, with 1 and 2047 GIs).
+fn list_over_log(list: &[u8], log: &[u8]) -> Vec<u8> {
+    const BUFSIZ: usize = 8192;
+    let (flushed, held) = list.split_at(list.len() - list.len() % BUFSIZ);
+    let line_end = log
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map_or(log.len(), |at| at + 1);
+    let (line, rest) = log.split_at(line_end);
+    let mut over = line.to_vec();
+    if over.len() < held.len() {
+        over.resize(held.len(), 0);
+    }
+    over[..held.len()].copy_from_slice(held);
+    [flushed, &over, rest].concat()
+}
+
+#[test]
+fn a_logfile_naming_the_converted_gi_list_gets_ncbis_bytes() {
+    // WQA D26 review r8 M1, L1 (WQA DECISIONS 111): a run that writes the GI list that it converts
+    // and does not read it back (its databases or list file do not open, it has none, or it reads
+    // the list back from the folder of an `-out` in a folder: `sub/sub/made.n.gil`) is not refused;
+    // the `-logfile` that names the list gets NCBI's bytes. Each row runs twice in the same folder:
+    // with `other.log`, which gives the list and the log, then with `-logfile` naming the list.
+    let base = fresh_dir("d26-converted-inputs");
+    fs::write(
+        base.join("db.fa"),
+        b">gi|1001|gb|AB000001.1| t\nACGTACGTACGTAAACCCGGGTTTACGTACGTAC\n",
+    )
+    .unwrap();
+    let made = run_in(
+        &base,
+        &[
+            "makeblastdb",
+            "-in",
+            "db.fa",
+            "-dbtype",
+            "nucl",
+            "-parse_seqids",
+            "-out",
+            "v",
+        ],
+        &[],
+    );
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    fs::write(base.join("g.txt"), b"1001\n").unwrap();
+    let many: String = (1..=2047).map(|gi| format!("{gi}\n")).collect();
+    fs::write(base.join("g2047.txt"), many).unwrap();
+    fs::write(base.join("bad.txt"), b"nosuch\n").unwrap();
+    fs::write(base.join("empty.txt"), b"").unwrap();
+    let inputs: Vec<PathBuf> = fs::read_dir(&base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let alias = ["-dbtype", "nucl", "-title", "t", "-out", "made"];
+    let rows: Vec<(&str, Vec<&str>, &str)> = vec![
+        (
+            "r1",
+            [&["-dblist", "nosuch", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r2",
+            [&["-dblist_file", "bad.txt", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r3",
+            [&["-db", "nosuch", "-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r4",
+            [
+                &["-dblist_file", "none.txt", "-gilist", "g.txt"][..],
+                &alias,
+            ]
+            .concat(),
+            "made.n.gil",
+        ),
+        (
+            "r5",
+            [
+                &["-dblist_file", "empty.txt", "-gilist", "g.txt"][..],
+                &alias,
+            ]
+            .concat(),
+            "made.n.gil",
+        ),
+        (
+            "r6",
+            [&["-gilist", "g.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+        (
+            "r7",
+            vec![
+                "-dblist", "v", "-gilist", "g.txt", "-dbtype", "nucl", "-title", "t", "-out",
+                "sub/made",
+            ],
+            "sub/made.n.gil",
+        ),
+        (
+            "n5p",
+            vec!["-gilist", "g.txt", "-out", "made"],
+            "made.p.gil",
+        ),
+        (
+            "n7",
+            vec!["-gi_file_in", "g.txt", "-gi_file_out", "o.gil"],
+            "o.gil",
+        ),
+        ("n8", vec!["-gi_file_in", "g.txt"], "g.txt.bgl"),
+        (
+            "b1",
+            vec!["-gi_file_in", "g2047.txt", "-gi_file_out", "o.gil"],
+            "o.gil",
+        ),
+        (
+            "b2",
+            [&["-dblist", "nosuch", "-gilist", "g2047.txt"][..], &alias].concat(),
+            "made.n.gil",
+        ),
+    ];
+    let mut files = Vec::new();
+    for (row, words, list) in &rows {
+        let dir =
+            std::env::temp_dir().join(format!("losat-d26-converted-{row}-{}", std::process::id()));
+        let fresh = || {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            for input in &inputs {
+                fs::copy(input, dir.join(input.file_name().unwrap())).unwrap();
+            }
+        };
+        let run = |log: &str| {
+            let args = [
+                &["blastdb_aliastool"][..],
+                &words[..],
+                &["-logfile", log][..],
+            ]
+            .concat();
+            run_in(&dir, &args, &[])
+        };
+        fresh();
+        let apart = run("other.log");
+        let (written, log) = (
+            fs::read(dir.join(list)).unwrap(),
+            fs::read(dir.join("other.log")).unwrap(),
+        );
+        fresh();
+        let over = run(list);
+        let label = format!("{row} {words:?}");
+        let stderr = String::from_utf8_lossy(&over.stderr);
+        assert_eq!(over.status.code(), apart.status.code(), "{label}: {stderr}");
+        assert!(!stderr.contains("-logfile file"), "{label}: {stderr}");
+        let file = fs::read(dir.join(list)).unwrap();
+        assert_eq!(file, list_over_log(&written, &log), "{label}");
+        files.push((*row, file));
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // NCBI 2.17.0 (probe cases n5p, n7 of fix-d26/r8): the 12 bytes of the list over
+    // "Converted 1 ", the rest of the line after them.
+    let list = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 1, 0, 0, 0x03, 0xE9];
+    let ncbi = |rest: &[u8]| [&list[..], rest].concat();
+    for (row, file) in &files {
+        match *row {
+            "n5p" => assert_eq!(
+                file,
+                &ncbi(b"GIs from g.txt to binary format in made.p.gil\n")
+            ),
+            "n7" | "n8" => assert_eq!(file, &ncbi(b"GIs into binary GI file\n"), "{row}"),
+            "b1" => assert_eq!(
+                file.len(),
+                8192 + "Converted 2047 GIs into binary GI file\n".len()
+            ),
+            _ => {}
+        }
+    }
+    let _ = fs::remove_dir_all(&base);
+}

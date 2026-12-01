@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{name_held_keys, name_keys, version_keys, SharedRecord};
+use crate::seqid::id_scope::{kind_keys, name_keys, version_keys, SharedRecord};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -240,11 +240,12 @@ pub(crate) fn refused_id(
 }
 
 /// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
-/// reader, the queries of a scope (`query_batch::QueryScope`, whose key store holds more kinds of
-/// keys than these, apart by their labels).
+/// reader, the queries of a scope (`query_batch::QueryScope`): the keys of `scope_keys` and
+/// `kind_keys`, as the scope's one key store ([`crate::seqid::relation::QueryIndex`]) holds them.
 pub(crate) trait SeenIds {
-    /// Whether an id read before has the key `key`: of its `scope_keys`, its `name_held_keys`
-    /// (which include the own kind of `name_keys`) or the own kind of its `version_keys`.
+    /// Whether an id read before has the key `key`: of its `scope_keys` or its `kind_keys` (the
+    /// own kind of its `version_keys` and its `name_held_keys`, which include the own kind of
+    /// `name_keys`).
     fn holds(&self, key: u64) -> bool;
 
     /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
@@ -259,10 +260,7 @@ impl SeenIds for HashSet<u64> {
 
     fn add_id(&mut self, id: &ParsedSeqId, scope_keys: &[u64]) {
         self.extend(scope_keys.iter().copied());
-        let mut held = Vec::new();
-        name_held_keys(id, &mut held);
-        self.extend(held);
-        self.extend(version_keys(id).map(|(own, _)| own));
+        kind_keys(id, self);
     }
 }
 

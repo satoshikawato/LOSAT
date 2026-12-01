@@ -499,7 +499,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             "{id:?}"
         );
         let mut held = Vec::new();
-        crate::seqid::id_scope::name_held_keys(id, &mut held);
+        crate::seqid::relation::name_held_keys(id, &mut held);
         if let Some((own, other)) = names {
             assert!(held.contains(&own) && !held.contains(&other), "{id:?}");
             // `name_kind_key` with any release, hashed here (the label and the name, then the
@@ -529,7 +529,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                 ..TextseqId::default()
             });
             held.clear();
-            crate::seqid::id_scope::name_held_keys(&name_only, &mut held);
+            crate::seqid::relation::name_held_keys(&name_only, &mut held);
             assert!(held.contains(weak.last().unwrap()), "{id:?}");
         }
     }

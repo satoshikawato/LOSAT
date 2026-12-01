@@ -117,10 +117,10 @@ impl RowPairs {
 /// and the key of the other kind, whatever the release: the two ids of two records that hold them
 /// in turn have one name with and without an accession, which LOSAT's checks of two records of
 /// one role refuse (`fasta_reader::believed`, `query_batch::QueryScope`; a query and a subject,
-/// `id_scope`'s `add_record`, by [`weak_keys`]). NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though `scope_keys`
-/// tells them apart and `gb|AAA00008.1|NAMEA` is another sequence (probe of the review of
-/// DECISIONS 15, 2026-11-02). The first is also the id's key of any release among its
-/// [`name_held_keys`].
+/// `id_scope`'s `add_record`, by [`weak_keys`]). NCBI's scope finds `gb|AAA00007.1|NAMEA` by
+/// `gb||NAMEA`, though `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another
+/// sequence (probe of the review of DECISIONS 15, 2026-11-02). The first is also the id's key of
+/// any release among its [`name_held_keys`].
 pub(crate) fn name_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
     let mut buf = [0; KEY_PART];
@@ -182,7 +182,7 @@ fn name_kind_key(name: &DefaultHasher, accession: bool, release: NameRelease<'_>
 /// ([`name_find_keys`]): its name and kind of accession with any release and with its own release
 /// (none, in the Swiss-Prot tree), and, for a name alone (no accession, version or release), as a
 /// name only.
-pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     let Some(text) = id.textseq() else {
         return;
     };
@@ -192,22 +192,22 @@ pub(crate) fn name_held_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     let mut buf = [0; KEY_PART];
     let name = part_hasher(NAME_KIND, &upper_part(name, &mut buf));
     let accession = text.accession.is_some();
-    keys.push(name_kind_key(&name, accession, NameRelease::Any));
+    keys.extend([name_kind_key(&name, accession, NameRelease::Any)]);
     match (&text.release, id) {
-        (Some(release), _) => keys.push(name_kind_key(
+        (Some(release), _) => keys.extend([name_kind_key(
             &name,
             accession,
             NameRelease::Is(release.as_slice()),
-        )),
-        (None, ParsedSeqId::Swissprot(_)) => keys.push(name_kind_key(
+        )]),
+        (None, ParsedSeqId::Swissprot(_)) => keys.extend([name_kind_key(
             &name,
             accession,
             NameRelease::SwissprotWithout,
-        )),
+        )]),
         (None, _) => {}
     }
     if !accession && text.version.is_none() && text.release.is_none() {
-        keys.push(name_kind_key(&name, false, NameRelease::OnlyName));
+        keys.extend([name_kind_key(&name, false, NameRelease::OnlyName)]);
     }
 }
 
@@ -291,7 +291,7 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
-pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
+pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut impl Extend<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));
     name_held_keys(id, keys);
 }
@@ -367,14 +367,14 @@ pub(crate) enum Finds {
 /// an earlier record has a key ([`ScopeIndex::holds`]) instead of a set of its own.
 ///
 /// The own and the weak keys share the store: their hash inputs differ from the first word on
-/// (`scope_keys` hashes a slice of 2 to 4 parts; `part_keys` and `only_name_key` a label of 9
-/// or 12 letters first), so an own key finds only own keys and a weak key only weak ones, as
-/// exactly as the 64-bit keys tell ids apart at all (fix 4 of line XT item X7-2a-1: one table a
-/// scope instead of two). Each key is in one of two parts: those added since the store was last
-/// settled (`open`, which a reader asks while it adds a batch), and those before, sorted with what
-/// each holds in `width` bytes (`sorted`, `held`), which take ~10 bytes a key where a hash table
-/// takes 17-39 (review 2 of line XT item X7-2a-1, S1: a scope of 100,000 `-parse_deflines` queries
-/// kept 6.8 MB more than a set of the keys alone).
+/// (`scope_keys` hashes a slice of 2 to 4 parts; `part_key` a label of 9 or 12 letters first), so
+/// an own key finds only own keys and a weak key only weak ones, as exactly as the 64-bit keys
+/// tell ids apart at all (fix 4 of line XT item X7-2a-1: one table a scope instead of two). Each
+/// key is in one of two parts: those added since the store was last settled (`open`, which a
+/// reader asks while it adds a batch), and those before, sorted with what each holds in `width`
+/// bytes (`sorted`, `held`), which take ~10 bytes a key where a hash table takes 17-39 (review 2
+/// of line XT item X7-2a-1, S1: a scope of 100,000 `-parse_deflines` queries kept 6.8 MB more than
+/// a set of the keys alone).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeIndex {
     open: HashMap<u64, Held>,
@@ -970,13 +970,13 @@ impl QueryIndex {
     /// Whether the scope surely finds a query for a reported sequence with the keys `keys` by its
     /// Seq-align id: a query of these by an id that it takes for the reported one, not a later
     /// batch's ([`Found::Later`]: at a batch's prefetch NCBI's scope does not hold it yet; review 2
-    /// of line XT item X7-2a-1, N1). A weak
-    /// find is not sure: the weak keys are a superset of NCBI's weak match ([`weak_keys`]: the
-    /// release of a name, the lookup that NCBI skips for an accession that packs), so the readers
-    /// that act on the answer instead of refusing ask this one: a subject that NCBI's prefetch
-    /// then neither looks up nor loads (`ParsedSubject::hidden_by_query`,
-    /// `common::database::batch_prefetch_reading`; review 1 of line XT item X7-2a-1, B1:
-    /// `sp|P0C000|NAMEA_HUMAN` does not find a query `gb||NAMEA_HUMAN`, whose id has no release).
+    /// of line XT item X7-2a-1, N1). A weak find is not sure: the weak keys are a superset of
+    /// NCBI's weak match where NCBI skips the lookup for an accession that packs
+    /// ([`weak_keys`]; its release rule is NCBI's: `sp|P0C000|NAMEA_HUMAN` finds no query
+    /// `gb||NAMEA_HUMAN`, whose id has no release), so the readers that act on the answer instead
+    /// of refusing ask this one: a subject that NCBI's prefetch then neither looks up nor loads
+    /// (`ParsedSubject::hidden_by_query`, `common::database::batch_prefetch_reading`; review 1 of
+    /// line XT item X7-2a-1, B1).
     pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
         matches!(
             self.found(keys),

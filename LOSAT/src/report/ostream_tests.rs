@@ -1473,11 +1473,12 @@ fn a_full_buffers_write_is_one_write_and_an_insertion_past_the_file_buffer_one_w
     }
 }
 
-/// A report written to LOSAT's buffer before the stream (`ReportChunks`) in writes of any sizes
-/// makes the same write calls of the device: the buffer's insertions depend on the report's
-/// bytes and NCBI's flushes alone.
+/// A report written to LOSAT's buffer before the stream (`ReportChunks`) makes the write calls
+/// of the device that the same insertions and `put`s make written into the stream itself, in any
+/// split of the report into insertions: the buffer passes NCBI's insertions on, wherever its runs
+/// end.
 #[test]
-fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
+fn lossats_buffer_before_the_stream_makes_the_streams_writes_in_any_split() {
     let report: Vec<u8> = (0..40_000u32)
         .map(|i| {
             if i % 61 == 60 {
@@ -1489,55 +1490,90 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
         .collect();
     // NCBI flushes after the report's first 30,000 bytes.
     let flush_at = 30_000;
-    let splits: [&[usize]; 6] = [
+    let splits: [&[usize]; 7] = [
         &[usize::MAX],
         &[1],
         &[7, 100, 3_000],
         &[8_191, 8_192, 8_193],
         &[20_000],
         &[4_096],
+        &[234],
     ];
-    for stream in [STANDARD_OUTPUT, NcbiStdio::File] {
-        let mut seen = Vec::new();
-        for split in splits {
-            let (mut report_stream, kinds) = report_over_kinds(stream);
-            {
-                let mut chunks = ReportChunks::new(&mut report_stream);
-                let mut at = 0;
-                for &size in split.iter().cycle() {
-                    if at == report.len() {
-                        break;
-                    }
-                    let limit = if at < flush_at {
-                        flush_at
-                    } else {
-                        report.len()
-                    };
-                    let end = limit.min(at.saturating_add(size));
-                    std::io::Write::write_all(&mut chunks, &report[at..end]).unwrap();
-                    if end == flush_at {
-                        chunks.ncbi_flush().unwrap();
-                    }
-                    at = end;
+    // Each line feed of the report is a `put` (`operator<<` of a `char`) when `puts` is set.
+    let write = |out: &mut dyn ReportWrite, split: &[usize], puts: bool| {
+        let mut at = 0;
+        for &size in split.iter().cycle() {
+            if at == report.len() {
+                break;
+            }
+            let limit = if at < flush_at {
+                flush_at
+            } else {
+                report.len()
+            };
+            let end = limit.min(at.saturating_add(size));
+            let mut from = at;
+            if puts {
+                for line_end in (at..end).filter(|&k| report[k] == b'\n') {
+                    out.write_all(&report[from..line_end]).unwrap();
+                    out.ncbi_put(b'\n').unwrap();
+                    from = line_end + 1;
                 }
             }
-            drop(report_stream);
-            let calls = lock(&kinds.0).clone();
-            assert_eq!(
-                calls.iter().map(|&(_, size)| size).sum::<usize>(),
-                report.len(),
-                "{stream:?}"
-            );
-            if stream == STANDARD_OUTPUT {
-                assert!(calls.iter().all(|&(gathered, _)| !gathered), "{calls:?}");
+            out.write_all(&report[from..end]).unwrap();
+            if end == flush_at {
+                out.ncbi_flush().unwrap();
             }
-            seen.push(calls);
+            at = end;
         }
-        assert!(
-            seen.windows(2).all(|pair| pair[0] == pair[1]),
-            "{stream:?}: {seen:?}"
-        );
+    };
+    for stream in [STANDARD_OUTPUT, NcbiStdio::File] {
+        for split in splits {
+            for puts in [false, true] {
+                let (mut direct, direct_kinds) = report_over_kinds(stream);
+                write(&mut direct, split, puts);
+                drop(direct);
+                let (mut report_stream, kinds) = report_over_kinds(stream);
+                {
+                    let mut chunks = ReportChunks::new(&mut report_stream);
+                    write(&mut chunks, split, puts);
+                }
+                drop(report_stream);
+                let calls = lock(&kinds.0).clone();
+                assert_eq!(
+                    calls.iter().map(|&(_, size)| size).sum::<usize>(),
+                    report.len(),
+                    "{stream:?}"
+                );
+                assert_eq!(
+                    calls,
+                    *lock(&direct_kinds.0),
+                    "{stream:?} {split:?} puts {puts}"
+                );
+            }
+        }
     }
+}
+
+/// Insertions of 234 bytes through LOSAT's buffer before the `-out` file's stream are written as
+/// NCBI's file buffer writes them: it holds 35 (8,190 bytes) and writes them with the 36th in one
+/// gathered write of 8,424 bytes (the run of a pairwise report's line blocks of NCBI 2.17.0
+/// `blastn -outfmt 0 -out`, T/t8e/fix3 `ncbi.bn.0.ins`), not in writes of 8,192 bytes.
+#[test]
+fn line_blocks_through_lossats_buffer_reach_the_file_as_ncbis_insertions() {
+    let (mut report_stream, kinds) = report_over_kinds(NcbiStdio::File);
+    {
+        let mut chunks = ReportChunks::new(&mut report_stream);
+        for _ in 0..72 {
+            std::io::Write::write_all(&mut chunks, &[b'a'; 234]).unwrap();
+        }
+    }
+    drop(report_stream);
+    assert_eq!(
+        *lock(&kinds.0),
+        [(true, 8_424), (true, 8_424)],
+        "two runs of 35 held insertions and the 36th"
+    );
 }
 
 /// A side file's document (`write_side_file`) is written as the `-out` file's stream writes the

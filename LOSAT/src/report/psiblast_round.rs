@@ -15,7 +15,7 @@
 use super::{
     alignment_id_local, database_description_label, shown_hsp, table_scores,
     write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
+    write_description_header, write_no_hits_found, write_query_footer, write_query_preamble,
     write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
     HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
     RowDecoration,
@@ -42,6 +42,20 @@ impl ReportWrite for RoundWriter<'_> {
 
     fn ncbi_flush(&mut self) -> io::Result<()> {
         self.0.ncbi_flush()
+    }
+
+    fn ncbi_put(&mut self, byte: u8) -> io::Result<()> {
+        self.0.ncbi_put(byte)
+    }
+
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, crate::report::ostream::Cut)],
+        to: usize,
+    ) -> io::Result<()> {
+        self.0.insert_cut_run(report, from, cuts, to)
     }
 }
 
@@ -274,23 +288,19 @@ impl<'a> RoundSections<'a> {
                 max_total = max_total.max(total_len);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:844-850
+        // Each line and its line feed are two insertions.
         if repeat_pass {
-            write_spaces(writer, 70)?;
-            writeln!(writer, "{:<max_score$}    E", "Score")?;
-            write!(
-                writer,
-                "{:<69}",
-                "Sequences producing significant alignments:"
-            )?;
-            writeln!(writer, "{:<max_score$}  Value", super::ncbi_k_bits())?;
-            writeln!(writer, "Sequences used in model and found again:")?;
+            write_description_header(writer, (max_score, 0, max_evalue), false, false)?;
+            crate::cli::insert(writer, b"Sequences used in model and found again:")?;
         } else {
-            writeln!(
+            crate::cli::insert(
                 writer,
-                "Sequences not found previously or not previously below threshold:"
+                b"Sequences not found previously or not previously below threshold:",
             )?;
         }
-        writeln!(writer)?;
+        crate::cli::insert(writer, b"\n")?;
+        crate::cli::insert(writer, b"\n")?;
         let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
         for (index, (s_idx, best, _)) in rows.iter().enumerate() {
             // Each line loads its subject (`write_description_table`).

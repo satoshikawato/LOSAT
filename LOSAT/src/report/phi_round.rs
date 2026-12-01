@@ -11,8 +11,8 @@
 //! (`RoundSections`), so that no default report's instance is shared.
 
 use super::super::{
-    cpp_default_double, write_description_table, write_no_hits_found, write_query_preamble,
-    write_spaces, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
+    cpp_default_double, write_description_header, write_description_table, write_no_hits_found,
+    write_query_preamble, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
     BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration,
     SectionHeading,
 };
@@ -291,19 +291,11 @@ fn write_phi_info<W: Write>(writer: &mut W, info: &PhiQueryInfo<'_>) -> io::Resu
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:605-613
 fn write_empty_table<W: Write>(writer: &mut W, num_descriptions: usize) -> io::Result<()> {
     if num_descriptions > 0 {
-        let bits = super::super::ncbi_k_bits();
-        let width = bits.len();
-        write_spaces(writer, 70)?;
-        writeln!(writer, "{:<width$}    E", "Score")?;
-        write!(
-            writer,
-            "{:<69}",
-            "Sequences producing significant alignments:"
-        )?;
-        writeln!(writer, "{bits:<width$}  Value")?;
-        writeln!(writer)?;
+        let width = super::super::ncbi_k_bits().len();
+        write_description_header(writer, (width, 0, "Value".len()), false, false)?;
+        crate::cli::insert(writer, b"\n")?;
     }
-    writeln!(writer)
+    crate::cli::insert(writer, b"\n")
 }
 
 #[cfg(test)]

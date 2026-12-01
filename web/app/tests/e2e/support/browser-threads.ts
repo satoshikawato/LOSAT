@@ -5,6 +5,15 @@
 // A failure that says only "running" cannot tell a slow search (threads that run) from a stalled one (threads that
 // wait, and where). The browser is a child of the test's worker process, so its threads are read from /proc (Linux
 // only; elsewhere nothing is read).
+//
+// A thread that waits is idle, so only its state and where it waits can name it. On CI (Web run 46435707428, Chromium
+// 1/2, 2026-12-01, line WQA's D47) the page of press-stays.spec.ts:180 stopped answering the test's calls right after a
+// viewport resize, and the test failed at its time limit saying only "Test timeout of 120000ms exceeded"; the test
+// passed in about 4,700 runs since, 3,161 of them in CI's own container. The main thread of each of the browser's
+// processes (the one that runs a page's JavaScript in a renderer) is now named with its state whether it works or
+// waits, and a test that runs out of time, or fails with a page that does not answer, says this and whether each of
+// its pages answers a call (describeStalledTest, support/test.ts).
+import type { Page, TestInfo } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 
 interface Thread {
@@ -15,6 +24,11 @@ interface Thread {
   readonly wchan: string;
   /** User and system CPU time, in clock ticks. */
   readonly ticks: number;
+  /**
+   * The process's first thread (its id is the process's), with what the process is: Chromium's `--type` (renderer,
+   * gpu-process, utility, zygote), as Chromium leaves the program's name on that thread; undefined for other threads.
+   */
+  readonly process?: string;
 }
 
 /** Each thread of the browser's processes, by "pid/tid". */
@@ -44,8 +58,10 @@ function browserThreads(): Map<string, Thread> {
   const threads = new Map<string, Thread>();
   for (const pid of ours) {
     let tids: string[];
+    let type = '';
     try {
       tids = readdirSync(`/proc/${pid}/task`);
+      type = /(?:^|\0)--type=([^\0]*)/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))?.[1] ?? '';
     } catch {
       continue;
     }
@@ -59,11 +75,13 @@ function browserThreads(): Map<string, Thread> {
         } catch {
           // Not readable here.
         }
+        const name = stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
         threads.set(`${pid}/${tid}`, {
-          name: stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')),
+          name,
           state: fields[0] ?? '?',
           wchan: wchan === '0' ? '' : wchan,
           ticks: Number(fields[11]) + Number(fields[12]),
+          ...(tid === String(pid) ? { process: type === '' ? name : `${name} ${type}` } : {}),
         });
       } catch {
         // The thread ended meanwhile.
@@ -77,9 +95,9 @@ function browserThreads(): Map<string, Thread> {
 const WORKER_THREAD = /DedicatedWorker|DOM Worker|WebCore: Worker/;
 
 /**
- * The threads of the test's browser over `ms`: those that used more than a tenth of a CPU, with their share, the
- * workers' threads with their state and where they wait, and how many others there are. Undefined where /proc cannot
- * be read.
+ * The threads of the test's browser over `ms`: the main thread of each process with its share of a CPU, its state and
+ * where it waits; the other threads that used more than a tenth of a CPU, with their share; the workers' threads with
+ * their state and where they wait; and how many others there are. Undefined where /proc cannot be read.
  */
 export async function describeBrowserThreads(ms = 2_000): Promise<string | undefined> {
   let before: Map<string, Thread>;
@@ -92,6 +110,7 @@ export async function describeBrowserThreads(ms = 2_000): Promise<string | undef
   const after = browserThreads();
   const ticksPerSecond = 100;
   const where = (thread: Thread) => `${thread.state}${thread.wchan ? ` ${thread.wchan}` : ''}`;
+  const mains: string[] = [];
   const busy: string[] = [];
   const workers = new Map<string, number>();
   let others = 0;
@@ -99,7 +118,8 @@ export async function describeBrowserThreads(ms = 2_000): Promise<string | undef
   for (const [key, thread] of after) {
     const share = (thread.ticks - (before.get(key)?.ticks ?? thread.ticks)) / ticksPerSecond / (ms / 1000);
     total += share;
-    if (share > 0.1) busy.push(`${thread.name} ${share.toFixed(2)} (${where(thread)})`);
+    if (thread.process !== undefined) mains.push(`${thread.process} ${share.toFixed(2)} (${where(thread)})`);
+    else if (share > 0.1) busy.push(`${thread.name} ${share.toFixed(2)} (${where(thread)})`);
     else if (WORKER_THREAD.test(thread.name)) {
       const kind = `${thread.name} ${where(thread)}`;
       workers.set(kind, (workers.get(kind) ?? 0) + 1);
@@ -108,7 +128,61 @@ export async function describeBrowserThreads(ms = 2_000): Promise<string | undef
   const idleWorkers = [...workers].map(([kind, count]) => `${count} × ${kind}`);
   return (
     `The browser's ${after.size} threads over ${ms / 1000} s used ${total.toFixed(2)} CPUs. ` +
-    `Busy: ${busy.length === 0 ? 'none' : busy.join(', ')}. ` +
+    `Main thread of each process: ${mains.length === 0 ? 'none' : mains.join(', ')}. ` +
+    `Other busy threads: ${busy.length === 0 ? 'none' : busy.join(', ')}. ` +
     `Idle worker threads: ${idleWorkers.length === 0 ? 'none' : idleWorkers.join(', ')}. ${others} other idle threads.`
+  );
+}
+
+/** Whether each page answers a call (describePages). */
+export interface PageAnswers {
+  readonly text: string;
+  /** Some page did not answer within the time given. */
+  readonly silent: boolean;
+}
+
+/**
+ * Whether each of `pages` answers a call within `ms`. A page's JavaScript and the test's calls run on its renderer's
+ * main thread, so a page that does not answer has that thread stuck, working or waiting (describeBrowserThreads).
+ */
+export async function describePages(pages: readonly Pick<Page, 'evaluate'>[], ms = 2_000): Promise<PageAnswers> {
+  let silent = false;
+  const answers = await Promise.all(
+    pages.map(async (page, index) => {
+      const start = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answer = await Promise.race([
+        page.evaluate(() => true).then(
+          () => `answered a call in ${Date.now() - start} ms`,
+          (error: unknown) => `failed a call: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`,
+        ),
+        new Promise<undefined>((resolve) => (timer = setTimeout(resolve, ms))),
+      ]);
+      clearTimeout(timer);
+      if (answer === undefined) silent = true;
+      return `page ${index + 1} of ${pages.length} ${answer ?? `did not answer a call in ${ms / 1000} s`}`;
+    }),
+  );
+  return { text: answers.length === 0 ? 'The test had no open page.' : `The test's ${answers.join('; ')}.`, silent };
+}
+
+/**
+ * For a test that ended otherwise than expected, by running out of its time or by failing with a page that does not
+ * answer a call: whether each of its `pages` answers, and what the browser's threads do. Undefined for any other test.
+ * The `context` fixture's teardown calls it before the pages close (support/test.ts).
+ */
+export async function describeStalledTest(
+  testInfo: Pick<TestInfo, 'status' | 'expectedStatus'>,
+  pages: readonly Pick<Page, 'evaluate'>[],
+  ms = 2_000,
+): Promise<string | undefined> {
+  const { status, expectedStatus } = testInfo;
+  if (status === expectedStatus || (status !== 'timedOut' && status !== 'failed')) return undefined;
+  const answers = await describePages(pages, ms);
+  if (status === 'failed' && !answers.silent) return undefined;
+  const threads = await describeBrowserThreads(ms);
+  return (
+    `The test ${status === 'timedOut' ? 'ran out of its time' : 'failed'}. ${answers.text}` +
+    (threads === undefined ? '' : `\n\n${threads}`)
   );
 }

@@ -316,10 +316,7 @@ the WASI imports.
   titled `, ,` fails stream 0 alone where the argv asks for `-outfmt 6` (whose row NCBI writes).
   So does a description table of `-sorthits` whose last total is above 99999 bits where the argv
   asks for `-outfmt 6`, 5 or another format (stream 0 fails alone; the CLI writes NCBI's outfmt 6
-  and 5), an NCBI error of outfmt 0 alone, such as BLASTX's `Row is empty`, and LOSAT's refusal of
-  outfmt 0 of a record that is both a query and a subject under `-parse_deflines` and has masks
-  (BLASTN, BLASTP and TBLASTX: stream 0 fails alone where the argv asks for `-outfmt 6` or another
-  format, whose output the CLI writes; line WQA's sweep, D7, 2026-11-19). An error of the
+  and 5), and an NCBI error of outfmt 0 alone, such as BLASTX's `Row is empty`. An error of the
   argv's own format fails the run, as the CLI fails (`-outfmt 6` or `7` with such a subject: the
   CLI's exit status 1; outfmt 0 with `Row is empty`: NCBI's exception; outfmt 0, or no `-outfmt`,
   with such a record: the CLI's exit status 1).
@@ -494,7 +491,8 @@ Version 4 (line WQA's sweep, D7, 2026-11-19) adds `losat_web2_register_inputs`, 
 response and the *start* field `register_inputs`: a run of `-parse_deflines`, which version 3 refused
 (`-parse_deflines is not supported in the browser yet`), runs with the inputs that the new export reads
 for its argv, and refuses the handles of `register`; in such a run LOSAT's refusal of outfmt 0 of a
-record that is both a query and a subject and has masks fails stream 0 alone (§7). The signal of
+record that is both a query and a subject and has masks failed stream 0 alone (§7), until line RG-KB
+item 12d (2026-11-29) wrote that outfmt 0 as NCBI writes it. The signal of
 stream 9 comes for every output stream that fails, alone or with its search in a run of two
 searches, where version 3 sent it only after a chunk of the stream, and has 8 bytes, the stream and
 the place of its error (stream 3, the file of `-logfile`, or nowhere; 2026-11-20), so that a host

@@ -1710,3 +1710,29 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
         cuts
     });
 }
+
+/// The command line's process writes a side file's document in NCBI's pieces
+/// (`write_side_document`) with the search's stream (`ReportStream::of_cli`) and without it
+/// (blast_formatter's `formatter_output`: NCBI 2.17.0 `blast_formatter -outfmt 13 -out` writes
+/// each side file in 89 writes, as the search does); a library call writes it in one write.
+#[test]
+fn a_command_lines_side_file_is_written_in_pieces_with_or_without_the_searchs_stream() {
+    let document: Vec<u8> = (0..15_507u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let pieces = || -> Vec<BufferPiece> {
+        [4_096, 4_096, 4_096, 3_219]
+            .iter()
+            .map(|&n| BufferPiece::new(n, 0))
+            .collect()
+    };
+    let expected = Kinds::default();
+    write_file_pieces(&mut expected.clone(), &mut 0, &document, &pieces()).unwrap();
+    assert!(lock(&expected.0).len() > 1);
+    for program in [Some("BLASTN"), None] {
+        let side = Kinds::default();
+        write_side_document(&mut side.clone(), &document, pieces, true, program).unwrap();
+        assert_eq!(*lock(&side.0), *lock(&expected.0), "{program:?}");
+    }
+    let side = Kinds::default();
+    write_side_document(&mut side.clone(), &document, pieces, false, None).unwrap();
+    assert_eq!(*lock(&side.0), [(false, document.len())]);
+}

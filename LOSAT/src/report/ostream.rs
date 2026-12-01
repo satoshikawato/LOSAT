@@ -3022,32 +3022,57 @@ impl ReportWrite for NcbiOstream<'_> {
 /// the run at `CATCH_ALL`, which swallows that code: exit status 0, no later report and no master
 /// file (an error of exit status 0, its text posted here). Where only `Close`'s flush fails, its
 /// chain of posts ends in the destructor's 802.4 and the run goes on. Without the command line's
-/// run (a library call writes its side files without a stream of NCBI's) a failed write is the
-/// old error, `blast_xml2::framing::side_file_write_error`.
+/// run (a library call writes its side files without a stream of NCBI's) the document is one
+/// write, and a failed write is the old error, `blast_xml2::framing::side_file_write_error`.
 pub fn write_side_file(
     mut file: std::fs::File,
     document: &[u8],
     pieces: impl FnOnce() -> Vec<BufferPiece>,
 ) -> anyhow::Result<()> {
-    use std::io::Write;
     // NCBI's writes of the report before the side file are made first.
     sync_report()?;
-    let Some(program) = *lock(&RUN_PROGRAM) else {
+    let program = *lock(&RUN_PROGRAM);
+    write_side_document(
+        &mut file,
+        document,
+        pieces,
+        crate::cli::is_command_line_run(),
+        program,
+    )
+}
+
+/// `write_side_file`'s writes of `document` to `file`: the command line's process
+/// (`command_line`, `cli::is_command_line_run`) writes NCBI's pieces (`write_file_pieces`), for
+/// the run's search (`program`, `ReportStream::of_cli`) and for blast_formatter's report alike;
+/// a library call writes the document in one write.
+fn write_side_document(
+    file: &mut dyn std::io::Write,
+    document: &[u8],
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
+    command_line: bool,
+    program: Option<&str>,
+) -> anyhow::Result<()> {
+    if !command_line {
         return file
             .write_all(document)
             .and_then(|()| file.flush())
             .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
-    };
+    }
     // Where the file fails, NCBI's pieces decide where NCBI's writes failed (`side_file_failure`).
     let pieces = pieces();
     let mut landed = 0u64;
-    if write_file_pieces(&mut file, &mut landed, document, &pieces)
+    if write_file_pieces(file, &mut landed, document, &pieces)
         .and_then(|()| file.flush())
         .is_ok()
     {
         return Ok(());
     }
-    side_file_failure(program, landed, &pieces)
+    match program {
+        Some(program) => side_file_failure(program, landed, &pieces),
+        // blast_formatter's stream (`formatter_output`) is not the search's: its failed side file
+        // keeps the old error.
+        None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
+    }
 }
 
 /// NCBI's writes of `document` to a file of its own (`write_side_file`): each of `pieces` is one

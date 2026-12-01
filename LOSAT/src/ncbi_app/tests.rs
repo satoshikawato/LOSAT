@@ -254,3 +254,57 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// What LOSAT Web's start of a tool's argv says the run prints (`web_adapter::tool_prints`, line WQA
+// WSR-B2, 2026-12-01): where the run stops, as `run_app_target` and makeblastdb's start read the
+// words.
+#[test]
+fn a_tool_s_prints_are_where_its_run_stops() {
+    use crate::web_adapter::tool_prints;
+    // The version words are read before the arguments, wherever they stand.
+    assert_eq!(
+        tool_prints("windowmasker", &["-out", "-version"]),
+        Some("version")
+    );
+    assert_eq!(
+        tool_prints("windowmasker", &["-help", "-version"]),
+        Some("version")
+    );
+    assert_eq!(
+        tool_prints("convert2blastmask", &["-version-full-json"]),
+        Some("version")
+    );
+    // The reader reads the words before a help word as the run reads them: `-out -help` names
+    // the file `-help`.
+    assert_eq!(tool_prints("windowmasker", &["-out", "-help"]), None);
+    assert_eq!(
+        tool_prints("windowmasker", &["-in", "x", "-help"]),
+        Some("help")
+    );
+    assert_eq!(tool_prints("windowmasker", &["-xmlhelp"]), Some("help"));
+    assert_eq!(tool_prints("dustmasker", &["-h"]), Some("help"));
+    assert_eq!(
+        tool_prints("dustmasker", &["-dryrun", "-help"]),
+        Some("help")
+    );
+    assert_eq!(tool_prints("segmasker", &["-help-full"]), Some("help"));
+    assert_eq!(
+        tool_prints("blast_formatter", &["-archive", "x", "-help"]),
+        Some("help")
+    );
+    assert_eq!(
+        tool_prints("makeblastdb", &["-dbtype", "nucl", "-help"]),
+        Some("help")
+    );
+    // Words that run, or that the reader refuses.
+    assert_eq!(
+        tool_prints("makeblastdb", &["-in", "x.fa", "-dbtype", "nucl"]),
+        None
+    );
+    assert_eq!(
+        tool_prints("segmasker", &["-no_such_option", "-help"]),
+        None
+    );
+    // A search is no tool of the start's model (`run::prints` answers it).
+    assert_eq!(tool_prints("blastn", &["-help"]), None);
+}

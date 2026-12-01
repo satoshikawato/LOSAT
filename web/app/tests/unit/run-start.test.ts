@@ -1087,7 +1087,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       return validate(argv);
     };
     await runtime.run(database, () => undefined);
-    expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast' }], [[]]]);
+    expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast', threads: 1 }], [[]]]);
     expect(seen).toEqual(['blast']);
     // After the run, and for a run whose command sets none, the directory has no BLASTDB.
     expect(loaded.directory.blastdb).toBeUndefined();

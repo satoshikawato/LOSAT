@@ -68,7 +68,7 @@ This matters when your subject FASTA uses a non-standard code, for example a mit
 | `-evalue` | 10 | Report hits with an E-value at or below this value |
 | `-outfmt` | 0 | Output format; see [Output](#output) |
 | `-out` | standard output | Write the report to a file |
-| `-num_threads` | 1 | Number of threads. The output is the same at every thread count |
+| `-num_threads` | 1 | Number of threads. The output is the same at every thread count, except for some damaged databases and database errors (a sequence of negative length, damaged ambiguity data, a volume that cannot be read; with `-in_pssm`, also an empty database), where the result or the message can depend on the thread count (see [What LOSAT refuses](../refusals.md)) |
 | `-db_gencode` | 1 | Genetic code for the subject |
 | `-max_target_seqs` | 500 | Keep at most this many subject sequences per query |
 | `-max_hsps` | no limit | Keep at most this many alignments per subject |

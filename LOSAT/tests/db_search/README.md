@@ -3104,10 +3104,14 @@ text; `h1.later.*` and `h1.off.*` of outfmt 0, 5, 16 and 18 write the second bat
 a clean title of taxid 99990, which `tc_qh2`
 reads in `tc_h12_*` before `tc_h1_*`'s title with 0xFF (row `h1.vol.r6t`: NCBI's taxonomy cache is the volume's, so the
 second batch writes the offset error again); `tc_h3_*` holds two clean titles of the taxids 99990 and 100246 (one slot
-of that cache; the script rewrites the second taxid), which no query hits (row `h1.coll.6t`: `tc_h31_*` with
-`tc_qh1`, the other volume's slot does not change `tc_h1_*`'s; `h1y.coll.*` in outfmt 0, 5, 16 and 18), and `tc_qh3t` reads the
-one of taxid 100246 (outside the taxonomy databases' index) in `tc_h3t_*` with `tc_*`'s a5, whose title has 0xFF, in one
-batch (rows `h3t.null.6t`, with an empty `taxdb.btd`: a lookup that reads no record of it does not fault); `tc_qslotu`
+of that cache; the script rewrites the second taxid); no query hits them in `tc_h3_*` itself (row `h1.coll.6t`:
+`tc_h31_*` with `tc_qh1`, the other volume's slot does not change `tc_h1_*`'s; `h1y.coll.*` in outfmt 0, 5, 16 and 18),
+but `tc_qh3t` reads the one of taxid 100246 (outside the taxonomy databases' index) in `tc_h3t_*` with `tc_*`'s a5,
+whose title has 0xFF, in one batch (rows `h3t.null.*`, with an empty `taxdb.btd`: a lookup that reads no record of it
+does not fault; `6t` is outfmt "6 qseqid sseqid stitle", `6ts` adds sscinames and staxids, `7t` is outfmt "7 qseqid
+sseqid stitle", and `0`, `5`, `16` and `18` are those outfmts); the rows `h3e.eq.*` run `tc_tax_*` with `tc_q1` and
+`taxdb_eq_empty/` (an empty `taxdb.btd` and the `taxdb.bti` of `tests/seqdb/taxdb/offsets_equal`, where taxid 9606's
+record has size 0) in the same formats: the lookup reads no record either; `tc_qslotu`
 reads OID 258
 with OIDs 4 to 13 (11 loads), then OIDs 2 and 258 (rows `slot.r6t`; `tc_qslotu1`, its first query, is the near
 input of BLASTN's, which writes that batch's rows before it refuses).

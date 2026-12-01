@@ -38,6 +38,9 @@ NCBI BLAST+ 2.17.0's makeblastdb), the version 4 databases of `tests/db_search/t
   `tc_h31_n.nal` (`DBLIST tc_h3 tc_h1`) and `tc_h3t_p.pal` / `tc_h3t_n.nal` (`DBLIST tc_h3 tc`; the query
   `tc_qh3t`, H3's taxid 100246 then `tc`'s title with such a byte, a5: one batch whose loads look up a taxid
   outside the index of `tests/seqdb/taxdb`'s databases, which reads no record of an empty `taxdb.btd`);
+- `taxdb_eq_empty/`: a taxonomy database of an empty `taxdb.btd` with the `taxdb.bti` of
+  `tests/seqdb/taxdb/offsets_equal` (taxid 9606's record has size 0, so its lookup reads no record);
+  the rows `h3e.eq.*` run `tc_tax_*` (all titles of taxid 9606) and `tc_q1` on it;
 - the queries `tc_q200` and `tc_q201` (BIG's OIDs 0 to 197 or 198 and OID 256: 200 or 201 Seq-align ids
   with OIDs 1 and 257), `tc_q260` (BIG's OIDs 0 to 259 in one query), `tc_qslotu` (BIG's OID 258 with OIDs
   4 to 13, then OIDs 2 and 258) and `tc_qslotu1` (its first query);
@@ -60,6 +63,7 @@ Python 3 standard library only; makeblastdb is NCBI's (the comparison oracle bui
 caller's `flock` on the oracle lock).
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -297,6 +301,11 @@ def main():
             f"TITLE tc h3 h1 alias\nDBLIST tc_h3_{mol} tc_h1_{mol}\n")
         open(os.path.join(HERE, f"tc_h3t_{mol}.{mol}al"), "w").write(
             f"TITLE tc h3 tc alias\nDBLIST tc_h3_{mol} tc_{mol}\n")
+    eq = os.path.join(HERE, "taxdb_eq_empty")
+    os.makedirs(eq, exist_ok=True)
+    shutil.copyfile(os.path.join(HERE, "..", "..", "seqdb", "taxdb", "offsets_equal", "taxdb.bti"),
+                    os.path.join(eq, "taxdb.bti"))
+    open(os.path.join(eq, "taxdb.btd"), "wb").close()
 
 
 if __name__ == "__main__":

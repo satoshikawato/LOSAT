@@ -916,7 +916,8 @@ class ThreadFreezeRuleTests(unittest.TestCase):
 
     def test_a_rejection_row_with_side_files_is_refused_only_where_it_takes_ncbi_stdout(self):
         # `ncbi-stderr` alone (side files from the near row) freezes NCBI's stderr up to its exception report; a
-        # rejection row with NCBI's own stdout and side files is refused.
+        # rejection row with side files and no near row takes them from NCBI's run of its own command
+        # (`rejection_files`), which refuses one with `ncbi-stderr` before any run.
         near = self.row("db.ps.near", outfmt="13")
         report = "pre\nError: NCBI C++ Exception:\n  rest\n"
         self.spec({1: {**self.ONE, "err": report, "rc": 3}})
@@ -927,8 +928,8 @@ class ThreadFreezeRuleTests(unittest.TestCase):
         self.assertTrue(rejection["stderr_sha256"])
         own = self.row("db.ps.own", kind="losat-rejection", outfmt="13", files="xinclude", rc="3",
                        stdout_bytes="2", covers="x | ncbi-stderr")
-        with self.assertRaisesRegex(SystemExit, "db.ps.own: a rejection row with side files takes them from an "
-                                                "ncbi-near row"):
+        with self.assertRaisesRegex(SystemExit, "db.ps.own: a rejection row with files takes NCBI's files of its "
+                                                "own -db or -subject run"):
             self.freeze(only="db.ps.own")
         self.assertEqual(self.ran(), [])
         self.assertIs(own["stdout_bytes"], "2")

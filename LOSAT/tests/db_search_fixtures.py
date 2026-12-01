@@ -1419,9 +1419,8 @@ def freeze(args: argparse.Namespace) -> int:
             # NCBI's stdout of the command that LOSAT refuses after the reports NCBI writes too, or its stderr up
             # to its exception report (`ncbi_stderr`), from NCBI's run of the row as an `ncbi` row's (`ncbi_row_run`:
             # an RPS row with BLASTDB the inflated database). A rejection row with side files takes them and its
-            # stdout from a near row (`rejection_side_problems`), and one with NCBI's stdout writes no `{db_dir}`.
-            if own_stdout and xinclude.wants_files(row):
-                raise SystemExit(f"{row['row_id']}: a rejection row with side files takes them from an ncbi-near row")
+            # stdout from a near row (`rejection_side_problems`) or from NCBI's run of its own command
+            # (`rejection_files`, above), and one with NCBI's stdout writes no `{db_dir}`.
             if rps_dir_token(row):
                 raise SystemExit(f"{row['row_id']}: a rejection row with NCBI's stdout writes no {{db_dir}}")
             got = ncbi_row_run(row, command, env)

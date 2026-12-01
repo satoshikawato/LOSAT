@@ -43,7 +43,7 @@ fn the_thread_reads_ahead_while_its_unit_budget_lasts() {
         let event = receiver.recv().expect("the thread reads on its budget");
         assert!(matches!(
             reader.received(event),
-            Some(ReadEvent::Batch(batch, Some(3))) if batch.is_empty()
+            Some(ReadEvent::Batch(batch, Some(3), false)) if batch.is_empty()
         ));
         batches += 1;
     };

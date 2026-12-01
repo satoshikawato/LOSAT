@@ -243,3 +243,102 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     assert_eq!(*written.lock().unwrap(), [0, 1, 2]);
     assert_eq!(started.0.lock().unwrap().0, [0, 1, 2]);
 }
+
+/// The batch with which the reader's thread saw the input's end is searched alone (with the pool
+/// inside, as the input's last batches are), also while its `End` has not come: the reader's next
+/// read here gives the end only once the unit's search has started, so that the flow, which holds
+/// the unit for its `lookahead` followers, finds no search running and the reader below its bound
+/// (the idle rule, which spawns the held units as the others are) before the `End` can come.
+#[test]
+fn the_batch_read_with_the_inputs_end_is_searched_alone_before_its_end_comes() {
+    use std::sync::{Arc, Condvar, Mutex};
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("a pool of 2 threads");
+    // Whether the unit's search started, and how (alone or not).
+    let started = Arc::new((Mutex::new(None::<bool>), Condvar::new()));
+    // One reader batch, read with the input's end; the next read waits for the search.
+    struct LastBatch {
+        batch: Vec<FastaRecord>,
+        given: bool,
+        started: Arc<(Mutex<Option<bool>>, Condvar)>,
+    }
+    impl NextBatch<FastaRecord> for LastBatch {
+        fn next_batch(
+            &mut self,
+            _: usize,
+            _: &mut dyn FnMut(&[u8]) -> Result<()>,
+            _: Wait<'_>,
+        ) -> Result<Option<&[FastaRecord]>> {
+            if !std::mem::replace(&mut self.given, true) {
+                return Ok(Some(&self.batch));
+            }
+            let (lock, wake) = &*self.started;
+            let state = lock.lock().expect("the search's start");
+            let (state, waited) = wake
+                .wait_timeout_while(state, std::time::Duration::from_secs(60), |state| {
+                    state.is_none()
+                })
+                .expect("the search's start");
+            drop(state);
+            assert!(
+                !waited.timed_out(),
+                "the unit was not searched before the end"
+            );
+            Ok(None)
+        }
+
+        fn take_batch(&mut self) -> Vec<FastaRecord> {
+            std::mem::take(&mut self.batch)
+        }
+
+        fn ends_reading(&mut self) -> bool {
+            self.given
+        }
+    }
+    let reader = LastBatch {
+        batch: vec![record(30)],
+        given: false,
+        started: Arc::clone(&started),
+    };
+    let result = pool.install(|| {
+        let split = |queries: Vec<FastaRecord>, _: Option<usize>| {
+            vec![XUnit {
+                range: 0..queries.len(),
+                batch: std::sync::Arc::new(queries),
+                last: true,
+                places: 1,
+                prep: None,
+            }]
+        };
+        let prepare = |_: &[FastaRecord],
+                       _: Option<&std::sync::Arc<ReaderBatchShape>>|
+         -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
+        let search = |_: &XUnit, alone: bool, scan_end: &dyn Fn()| {
+            let (lock, wake) = &*started;
+            *lock.lock().expect("the search's start") = Some(alone);
+            wake.notify_all();
+            scan_end();
+            Ok(unit_results(1, false))
+        };
+        x_flow(
+            4,
+            2,
+            usize::MAX,
+            2,
+            None,
+            QueryReader::Input(Box::new(reader)),
+            1,
+            Box::new(|_| 1),
+            &mut crate::blastinput::batch_reader::no_wait,
+            &split,
+            &prepare,
+            &search,
+            &mut |_: &[FastaRecord], _, _, results: Result<Vec<BatchResults>>| results.map(drop),
+            &mut |_: &[u8]| Ok(()),
+        )
+    });
+    result.expect("the flow's run");
+    assert_eq!(*started.0.lock().unwrap(), Some(true), "searched alone");
+}

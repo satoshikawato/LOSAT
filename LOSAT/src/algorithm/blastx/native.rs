@@ -2573,13 +2573,13 @@ pub(super) fn run_query_batches(
                                 Some(ReadEvent::Panicked(panic)) => {
                                     std::panic::resume_unwind(panic)
                                 }
-                                Some(ReadEvent::Batch(queries, _)) if queries.is_empty() => {
+                                Some(ReadEvent::Batch(queries, ..)) if queries.is_empty() => {
                                     x_reader.stop();
                                     x_staged.push_back(XEvent::End(Err(engine(
                                         "Empty CBlastQueryVector",
                                     ))));
                                 }
-                                Some(ReadEvent::Batch(queries, charged)) => x_staged.extend(
+                                Some(ReadEvent::Batch(queries, charged, _)) => x_staged.extend(
                                     x_split(queries, charged).into_iter().map(XEvent::Batch),
                                 ),
                                 // Nothing came while the reader reads on: what is queued is
@@ -3087,10 +3087,11 @@ type XSearched = std::thread::Result<Result<Vec<BatchResults>>>;
 // `runtime::x_search_unit_in_pool`), `write_unit` writes one unit's reports (or ends the run at
 // its error), `write_warning` writes the bytes of one reader warning. A batch is spawned once
 // `lookahead` batches follow it and while fewer than `max_live` are spawned and not yet searched
-// (by the writing thread or by a search that ends); the batches still held when the input ends are
-// searched alone, and those held while nothing is to be written, no search runs and the reader
-// reads on below the bound (it waits on its input: no timer) are spawned as the others are, so
-// that the batches read after them still find threads. While the reader reads on below the bound
+// (by the writing thread or by a search that ends); the batches still held when the input ends (the
+// reader's end, or the batch with which the reader saw it, `ReadEvent::Batch`) are searched alone,
+// and those held while nothing is to be written, no search runs and the reader reads on below the
+// bound (it waits on its input: no timer) are spawned as the others are, so that the batches read
+// after them still find threads. While the reader reads on below the bound
 // the writing thread searches nothing: it queues each batch as it comes. `split` makes a reader
 // batch its units (the flow's batches); a reader batch of several units (in the capped flow with
 // `LOSAT_X_BXCAPFILL`, every reader batch) is prepared by `prepare` (phase 1, one task per unit)
@@ -3154,6 +3155,9 @@ fn x_flow(
         batches: VecDeque<(usize, XUnit)>,
         live: usize,
         places: usize,
+        // The input ended: at the reader's `End`, or at the batch with which the reader saw the
+        // end (`ReadEvent::Batch`), so that the last units do not wait for the `End` to be
+        // searched alone (before it, the idle rule below would spawn them as the others are).
         ended: bool,
         // Nothing is to be written, no search runs, and the reader reads on below the bound (it
         // waits on its input): the held units are spawned, until the reader's next batch. They
@@ -3331,7 +3335,7 @@ fn x_flow(
         // Queues a reader event; returns whether the reading stops there (a batch without a
         // query: NCBI's query factory refuses it).
         let queue = |state: &mut XState, event: ReadEvent| -> bool {
-            let (queries, charged) = match event {
+            let (queries, charged, last) = match event {
                 ReadEvent::Message(bytes) => {
                     state.events.push_back(XEvent::Warn(bytes));
                     return false;
@@ -3349,7 +3353,7 @@ fn x_flow(
                     release();
                     return false;
                 }
-                ReadEvent::Batch(queries, _) if queries.is_empty() => {
+                ReadEvent::Batch(queries, ..) if queries.is_empty() => {
                     state
                         .events
                         .push_back(XEvent::End(Err(engine("Empty CBlastQueryVector"))));
@@ -3357,7 +3361,7 @@ fn x_flow(
                     release();
                     return true;
                 }
-                ReadEvent::Batch(queries, charged) => (queries, charged),
+                ReadEvent::Batch(queries, charged, last) => (queries, charged, last),
             };
             // The reader batch enters the flow as its units (`XUnit::split`), each as a
             // batch of a run without `BATCH_SIZE` does; the bound counts units. A
@@ -3377,7 +3381,14 @@ fn x_flow(
                     });
                 }
             }
-            launch.held().idle = false;
+            {
+                let mut held = launch.held();
+                held.idle = false;
+                // The reader saw the input's end with this batch (its `End` comes next): its units
+                // and those held before are the last of the input, searched alone as at the `End`,
+                // whether the `End` comes before this thread next looks for an idle flow or after.
+                held.ended |= last;
+            }
             for unit in units {
                 {
                     let index = state.read;

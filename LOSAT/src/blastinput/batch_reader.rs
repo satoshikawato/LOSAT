@@ -276,6 +276,15 @@ pub(crate) trait NextBatch<T> {
     fn if_unreadable(&self) -> Option<Box<dyn NextBatch<T> + Send>> {
         None
     }
+
+    /// Whether no batch follows the batch given last, known without a read or a wait: the reading
+    /// ended with it, or its input's end was seen after it (`BatchReader::reading_ends`, the
+    /// `last` of `ReaderBatch`). `false` where that is not known before the next call (records in
+    /// memory, which their loop reads on in place at once).
+    #[cfg(feature = "parallel")]
+    fn ends_reading(&mut self) -> bool {
+        false
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
@@ -359,15 +368,19 @@ impl<R: Read, S: DerefMut<Target = FastaInputSource<R>>, T: BatchRecord> BatchRe
         let Some(failure) = self.read_batch(batch_size, warn, wait)? else {
             return Ok(None);
         };
-        // After a batch that reached its size the next read reads nothing where the input's end
-        // was seen (`read_batch`); `input_ended` first, so that `end` does not wait for a line.
-        let last =
-            matches!(self.at, ReaderAt::End) || (self.source.input_ended() && self.source.end());
+        let last = self.reading_ends();
         Ok(Some(ReaderBatch {
             records: self.cutter.take_batch(),
             failure,
             last,
         }))
+    }
+
+    /// Whether no batch follows the batch read last: the reading ended with it, or, after a batch
+    /// that reached its size, the input's end was seen, so that the next read reads nothing
+    /// (`read_batch`); `input_ended` first, so that `end` does not wait for a line.
+    fn reading_ends(&mut self) -> bool {
+        matches!(self.at, ReaderAt::End) || (self.source.input_ended() && self.source.end())
     }
 
     /// The next reader batch read into the cutter (`next_batch`): `None` once the reading has
@@ -465,6 +478,11 @@ where
             error: self.error,
             at: ReaderAt::AfterBatch,
         }))
+    }
+
+    #[cfg(feature = "parallel")]
+    fn ends_reading(&mut self) -> bool {
+        self.reading_ends()
     }
 }
 

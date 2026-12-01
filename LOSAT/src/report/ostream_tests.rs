@@ -1172,3 +1172,89 @@ fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     expected.extend_from_slice(&doc[12048..]);
     assert_eq!(out, expected);
 }
+
+/// A device that keeps the bytes it takes, and counts those it takes from the memory `from` (one
+/// insertion's own bytes: written from where they are, not from a copy).
+struct Places {
+    taken: std::sync::Arc<std::sync::Mutex<(Vec<u8>, usize)>>,
+    from: std::ops::Range<usize>,
+}
+
+impl Places {
+    fn take(&self, buf: &[u8]) {
+        let start = buf.as_ptr() as usize;
+        let mut taken = lock(&self.taken);
+        taken.0.extend_from_slice(buf);
+        if self.from.contains(&start) && start + buf.len() <= self.from.end {
+            taken.1 += buf.len();
+        }
+    }
+}
+
+impl std::io::Write for Places {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.take(buf);
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        bufs.iter().for_each(|buf| self.take(buf));
+        Ok(bufs.iter().map(|buf| buf.len()).sum())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_long_insertion_is_written_from_where_it_is() {
+    // A string of the input of a megabyte or more (rpsbproc's title of a query) after an insertion
+    // that NCBI's buffer holds: what NCBI's buffer writes of it goes to the device from the
+    // insertion's own bytes, and the stream keeps only what NCBI's buffer holds after it (fewer
+    // than `NCBI_BUFSIZ` bytes), in a tool's stream and in a report's, so the string is not held
+    // twice (line RG-KB 9a-2).
+    let long: Vec<u8> = (0..1 << 20).map(|i| b'a' + (i % 26) as u8).collect();
+    let from = long.as_ptr() as usize..long.as_ptr() as usize + long.len();
+    let lead = b"QUERY\tQuery_1\tPeptide\t1000\t";
+    for stream in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+    ] {
+        for tool in [false, true] {
+            let taken = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), 0)));
+            let places = Places {
+                taken: taken.clone(),
+                from: from.clone(),
+            };
+            let mut report = ReportStream::new(
+                Box::new(places),
+                Some(NcbiBuffer::new(stream)),
+                false,
+                "rpsbproc",
+                Site::Report,
+            );
+            if tool {
+                report.set_tool();
+            }
+            std::io::Write::write_all(&mut report, lead).unwrap();
+            std::io::Write::write_all(&mut report, &long).unwrap();
+            let held = lock(&report.0).held.capacity();
+            std::io::Write::write_all(&mut report, b"\n").unwrap();
+            drop(report);
+            let (bytes, in_place) = &*lock(&taken);
+            assert!(
+                *bytes == [&lead[..], &long, b"\n"].concat(),
+                "{stream:?} {tool}"
+            );
+            assert!(
+                *in_place + NCBI_BUFSIZ > long.len(),
+                "{stream:?} {tool}: {in_place}"
+            );
+            assert!(held <= 2 * NCBI_BUFSIZ, "{stream:?} {tool}: {held}");
+        }
+    }
+}

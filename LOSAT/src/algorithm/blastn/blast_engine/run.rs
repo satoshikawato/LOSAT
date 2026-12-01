@@ -9176,6 +9176,13 @@ fn run_in_pool(
         };
         if let Some(database) = found_check {
             let searched = batch_records.searched();
+            // The found queries' letters where a report reads them, none else (the one rule of
+            // the kept letters, `BlastnOutputFormat::reads_letters`; X7-2b P4-2): their Bioseqs
+            // then hold none (`FoundBioseq::letters`), also where the records keep theirs
+            // (`-query_loc`, `LOSAT_X_BNQPACK=0`).
+            let found_letters = output_formats
+                .iter()
+                .any(|format| format.reads_letters(true));
             let record = |query: usize| {
                 // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
                 // so read the query length from `lengths` (set before the search); its letters
@@ -9188,7 +9195,7 @@ fn run_in_pool(
                     local_id: &record.local_id,
                     title: &record.title,
                     length: *lengths.get(query)?,
-                    letters: record.seq(),
+                    letters: if found_letters { record.seq() } else { &[] },
                 })
             };
             let writers = found_writers(&output_formats);
@@ -9261,6 +9268,7 @@ fn run_in_pool(
                 let record = scope_records.get(item)?;
                 Some(crate::report::query_bioseq::QueryRecordRef {
                     length: *query_input.input_lengths.get(scope_first + item)?,
+                    letters: if found_letters { record.seq() } else { &[] },
                     ..crate::report::query_bioseq::QueryRecordRef::of(record)
                 })
             };

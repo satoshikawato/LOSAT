@@ -1231,7 +1231,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     assert_eq!(found.gi(), 0);
     assert_eq!(found.all_ids()[0].id, b"pq");
     assert_eq!(found.length(), 5);
-    assert_eq!(&**found.letters(), b"MKLVA");
+    assert_eq!(found.letters(), b"MKLVA");
     assert!(std::ptr::eq(found, seen.of(1, 8).unwrap()));
     assert!(seen.scope_finds([0], 7).every && seen.scope_finds([0], 7).generated);
     // A record without a title: no line of its own (the writer shows the local id).
@@ -1242,6 +1242,9 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
         &batch
     ));
     assert!(seen.of(0, 9).unwrap().all_ids().is_empty());
+    // `FoundBioseq::of_query` makes none of a record without its ids, which no Seq-align id finds
+    // by them: a generated id's Bioseq is `of_generated`'s alone (X7-2b P4-2).
+    assert!(FoundBioseq::of_query(records(0).unwrap(), true).is_none());
     // Without the records (another program's caller) the find is noted without a Bioseq.
     let bare = GeneratedQueries::new(&make, None);
     let mut seen = FoundShown::default();

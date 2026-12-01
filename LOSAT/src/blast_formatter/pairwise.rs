@@ -1329,7 +1329,10 @@ fn write_query_range(
             .map(|(s_idx, title)| {
                 crate::report::pairwise::database_description_label(
                     title,
-                    crate::report::pairwise::stored_source(subject_sources, s_idx as u32),
+                    crate::report::pairwise::stored_source(
+                        subject_sources,
+                        u32::try_from(s_idx).unwrap_or(u32::MAX),
+                    ),
                     run_parsed.get(s_idx).and_then(Option::as_deref),
                     true,
                     loads.describes_thrown(s_idx),
@@ -1800,6 +1803,7 @@ fn build_query_hits<'r>(
     out.clear();
     out.reserve(pq.aligns.len());
     let query_length = usize::try_from(queries[q].length).unwrap_or(0);
+    let q_idx = u32::try_from(q).unwrap_or(u32::MAX);
     for (i, (align, s_idx)) in pq.aligns.iter().enumerate() {
         let source_at = pq.runs[*s_idx as usize] as usize;
         let source = &sources[source_at];
@@ -1815,25 +1819,25 @@ fn build_query_hits<'r>(
         // The Seq-aligns that the report never converts (`PlannedQuery::never_converted`,
         // `unread_from`).
         if let Some(values) = pq.never_converted(i) {
-            out.push(unconverted_hit(q as u32, *s_idx, &context, values));
+            out.push(unconverted_hit(q_idx, *s_idx, &context, values));
             continue;
         }
         let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
             Ok(ds) => ds,
             Err(ReadStop::Stop(Stop::Exception(_))) if *s_idx as usize >= pq.unread_from => {
-                out.push(unconverted_hit(q as u32, *s_idx, &context, None));
+                out.push(unconverted_hit(q_idx, *s_idx, &context, None));
                 continue;
             }
             Err(other) => return Err(read_stop(other)),
         };
         if empty_rows(&ds, translated) {
-            out.push(empty_rows_hit(align, &ds, q as u32, *s_idx, &context).map_err(read_stop)?);
+            out.push(empty_rows_hit(align, &ds, q_idx, *s_idx, &context).map_err(read_stop)?);
             continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate: outfmt 0 skips the HSP (`untranslatable`).
         if untranslatable(ds.widths, codes) {
-            let mut hit = pairwise_hit(align, &ds, q as u32, *s_idx, &context, None, scratch)
+            let mut hit = pairwise_hit(align, &ds, q_idx, *s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
             hit.edge = PairwiseEdge::NullbSkipTranslate;
             out.push(hit);
@@ -1848,7 +1852,7 @@ fn build_query_hits<'r>(
             pairwise_hit(
                 align,
                 &ds,
-                q as u32,
+                q_idx,
                 *s_idx,
                 &context,
                 Some(&row_letters),
@@ -1856,8 +1860,7 @@ fn build_query_hits<'r>(
             )
             .map_err(read_stop)?
         } else {
-            pairwise_hit(align, &ds, q as u32, *s_idx, &context, None, scratch)
-                .map_err(read_stop)?
+            pairwise_hit(align, &ds, q_idx, *s_idx, &context, None, scratch).map_err(read_stop)?
         };
         out.push(hit);
     }
@@ -2303,7 +2306,13 @@ fn blastx_row_masks(
     use crate::algorithm::blastx::report::{lower_row_masks, masks_by_frame};
     let records: Vec<crate::report::query_anchored::Mask> = masks
         .iter()
-        .map(|&(from, to, frame)| (from.max(0) as u32, to.max(0) as u32, frame))
+        .map(|&(from, to, frame)| {
+            (
+                u32::try_from(from).unwrap_or(0),
+                u32::try_from(to).unwrap_or(0),
+                frame,
+            )
+        })
         .collect();
     let by_frame = masks_by_frame(&records);
     let mut row_masks = crate::report::query_anchored::HspMasks::default();

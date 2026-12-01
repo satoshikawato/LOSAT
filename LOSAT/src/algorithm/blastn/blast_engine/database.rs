@@ -702,9 +702,11 @@ impl BlastnDatabase {
                 &hit_list.hsplist_array[..count]
             })
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
-            // A subject that the scope finds as a query loads nothing (`HitLoads::found`).
+            // A subject that the batch's scope finds as a query loads nothing
+            // (`HitLoads::found_in` the reports of `hit_lists`).
             .filter(|hsp_list| {
-                loads.reached(hsp_list.oid as usize) && !loads.found(0, hsp_list.oid as usize)
+                let oid = hsp_list.oid as usize;
+                loads.reached(oid) && !loads.found_in(0..hit_lists.len(), oid)
             })
             .map(|hsp_list| {
                 let parsed = match titles.get(&hsp_list.oid) {
@@ -767,8 +769,8 @@ impl BlastnDatabase {
             .collect(),
         };
         let subjects = ordinals.into_iter().map(|oid| (oid, oid, parsed(oid)));
-        // The report is the only one of `loads` (`report_loads`).
-        let found = |oid: u32| loads.found(0, oid as usize);
+        // The reports of `loads` are those of `hit_lists` (`report_loads`: one).
+        let found = |oid: u32| loads.found_in(0..hit_lists.len(), oid as usize);
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,

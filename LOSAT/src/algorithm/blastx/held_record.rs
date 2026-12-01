@@ -139,12 +139,12 @@ impl HeldRecord {
 
     /// The record's source as `RepeatQuery::set_up_source_of` reads it: its defline and Seq-ids;
     /// `None` for a record that the reader gave none.
-    pub(crate) fn source(&self) -> Option<(&[u8], &Option<Arc<BelievedIds>>)> {
+    pub(crate) fn source(&self) -> Option<(&[u8], Option<&Arc<BelievedIds>>)> {
         (self.flags & HAS_SOURCE != 0).then(|| {
             let from = self.title as usize;
             (
                 &self.block[from..from + self.defline as usize],
-                &self.believed,
+                self.believed.as_ref(),
             )
         })
     }
@@ -219,7 +219,11 @@ impl HeldRecord {
             return data[at];
         }
         let byte = data[at / 2];
-        LETTERS[usize::from(if at % 2 == 0 { byte >> 4 } else { byte & 15 })]
+        LETTERS[usize::from(if at.is_multiple_of(2) {
+            byte >> 4
+        } else {
+            byte & 15
+        })]
     }
 
     fn data(&self) -> &[u8] {

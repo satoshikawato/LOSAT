@@ -1069,7 +1069,7 @@ impl RepeatQuery {
     ) {
         Self::set_up_source_of(
             source,
-            first.map(|first| (first.defline.as_slice(), &first.believed)),
+            first.map(|first| (first.defline.as_slice(), first.believed.as_ref())),
             || std::borrow::Cow::Borrowed(first_letters),
             own_runs,
         );
@@ -1082,7 +1082,7 @@ impl RepeatQuery {
         source: Option<&mut crate::blastinput::fasta_reader::RecordSource>,
         first: Option<(
             &[u8],
-            &Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
+            Option<&std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
         )>,
         first_letters: impl FnOnce() -> std::borrow::Cow<'l, [u8]>,
         own_runs: Vec<(i32, i32)>,
@@ -1091,7 +1091,7 @@ impl RepeatQuery {
             return;
         };
         defline.clone_into(&mut source.defline);
-        source.believed.clone_from(believed);
+        source.believed = believed.cloned();
         if !defline.is_empty() {
             source.uncut = Some(first_letters().into_owned());
             source.own_runs = Some(std::sync::Arc::new(own_runs));

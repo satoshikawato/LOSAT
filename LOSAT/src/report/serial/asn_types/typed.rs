@@ -514,13 +514,14 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         result
     }
 
-    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`).
+    /// An INTEGER of the type `ty`, read as the C++ storage of its member (`ReadStd`; the typed
+    /// readers read no position of a Seq-align's subject row, `read::PositionRows`).
     #[inline(always)]
     pub(crate) fn integer(&mut self, ty: u16) -> R<i64> {
         let Kind::Integer(storage) = resolved(ty).kind else {
             unreachable!("{} is an INTEGER", type_info(ty).name())
         };
-        in_names!(self, ty, self.read_integer(storage))
+        in_names!(self, ty, self.read_integer(storage, false))
     }
 
     /// An ENUMERATED (or INTEGER with named values) of the type `ty`

@@ -580,10 +580,15 @@ pub(crate) trait Input {
     fn read_i32(&mut self) -> R<i32>;
     fn read_i64(&mut self) -> R<i64>;
     fn read_u32(&mut self) -> R<u32>;
-    /// A BLAST archive's subject position of `TSeqPos` (`Storage::UnsignedPosition`): `ReadUint4`
-    /// (no `-`) to 2^63 - 1 instead of 2^32 - 1 (an unsigned number in an `Int8`; every number
-    /// that `read_u32` takes reads the same).
+    /// A subject-row position of `TSeqPos` (`Storage::UnsignedPosition`) of a Seq-align in a BLAST
+    /// archive's results (`read::PositionRows`): `ReadUint4` (no `-`) to 2^63 - 1 instead of
+    /// 2^32 - 1 (an unsigned number in an `Int8`; every number that `read_u32` takes reads the
+    /// same, and a binary INTEGER that is not a wider number throws as `ReadUint4`'s does).
     fn read_unsigned_position(&mut self) -> R<i64>;
+    /// A subject-row start of a Dense-seg (`Storage::Position`) of a Seq-align in a BLAST
+    /// archive's results (`read::PositionRows`): `ReadInt4`, where a non-negative number reads to
+    /// 2^63 - 1 instead of 2^31 - 1 (an `Int8`); a negative one reads, or throws, as `ReadInt4`'s.
+    fn read_signed_position(&mut self) -> R<i64>;
     /// `SkipSNumber` (`signed`) / `SkipUNumber`.
     fn skip_number(&mut self, signed: bool) -> R<()>;
     fn read_bool(&mut self) -> R<bool>;
@@ -958,6 +963,10 @@ impl<S: AsnSource> Input for TextInput<S> {
 
     fn read_unsigned_position(&mut self) -> R<i64> {
         self.r.unsigned_position().map_err(|e| self.fail(e))
+    }
+
+    fn read_signed_position(&mut self) -> R<i64> {
+        self.r.signed_position().map_err(|e| self.fail(e))
     }
 
     /// `SkipSNumber` (`signed`) and `SkipUNumber`: an optional sign (`+` only for the unsigned)

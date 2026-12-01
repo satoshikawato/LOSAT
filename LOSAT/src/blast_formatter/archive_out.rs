@@ -216,8 +216,8 @@ impl ResultsSource for &ResultsOut<'_> {
 
     fn write_mask<E: Encoder>(&self, enc: &mut E, index: usize) {
         let mask = &self.masks[index];
-        // The positions of `TSeqPos` (`Uint4`): the archive reader refuses a query mask's
-        // position of 2^32 or more (`Stop::PositionOverflow`).
+        // The positions of `TSeqPos` (`Uint4`): the archive reader reads a query mask's
+        // position as NCBI's `Uint4` and throws NCBI's overflow past it.
         write_blast4_mask(
             enc,
             mask.frame,
@@ -609,7 +609,7 @@ fn located_endpoint<'a>(
         query_load_texts(located.database, located.taxdb, &entries, entries.len())?.concat();
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
     // NCBI's conversion to `int` of the `TSeqPos` positions (below 2^32: the archive reader
-    // refuses a query position of 2^32 or more, `Stop::PositionOverflow`) and length; the
+    // reads a query position as NCBI's `Uint4` and throws NCBI's overflow past it) and length; the
     // range's length (one more than the stop less the start) taken without the overflow of
     // NCBI's `int`.
     let required = match locs[0].choice() {

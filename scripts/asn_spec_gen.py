@@ -37,9 +37,9 @@ What the table holds, per type (named, or anonymous at its place of use):
 The storage of an INTEGER is NCBI's C++ type, from the `.def` files: `TSeqPos` and `unsigned` are
 Uint4, `TSignedSeqPos` and `int` Int4, `TGi`, `TEntrezId`, `TIntId` and `Int8` Int8 (NCBI_INT8_GI,
 corelib/ncbimisc.hpp:981-982), `Int2` Int2; datatool's `BigInt` is an INTEGER of Int8 storage;
-LOSAT's own widenings (`WIDENED`: Dense-seg starts `Position`, an Int8 in a BLAST archive, and
-Seq-interval from and to and Dense-diag starts `UnsignedPosition`, an unsigned Int8 there, for
-subjects of 2^31 letters or more).
+LOSAT's own widenings (`WIDENED`: Dense-seg starts `Position`, a non-negative Int8 in a subject
+row of a Seq-align of a BLAST archive's results, and Seq-interval from and to and Dense-diag starts
+`UnsignedPosition`, an unsigned Int8 there, for subjects of 2^31 letters or more).
 """
 from __future__ import annotations
 
@@ -433,12 +433,13 @@ STORAGE = {
 # sequence of 2^31 letters or more (Owner 2026-11-30 Q-LS-OUT=A: ASN.1 outfmt 8/9/11 and the
 # archive carry the true integers; NCBI's blast_formatter cannot read such an archive) and its
 # blast_formatter reads back; NCBI's `TSignedSeqPos` reader throws its overflow exception there
-# (PD exception 40). `Position` reads an Int8 in a BLAST archive (`Blast4-archive`) and an Int4
-# in every other document (a PSSM's or makeblastdb's Seq-entry, as NCBI); every Int4 value reads
-# and writes as before (an INTEGER's bytes do not depend on its storage). `UnsignedPosition` is
-# its `TSeqPos` counterpart (a Std-seg's Seq-interval, a Dense-diag's start: one rule, a subject
-# position never wraps): an unsigned Int8 (no `-`, to 2^63 - 1) in a BLAST archive and a Uint4
-# in every other document.
+# (PD exception 40). `Position` reads a non-negative Int8 in a subject row of a Seq-align of a
+# BLAST archive's results (`Blast4-archive`'s, `read::PositionRows`) and an Int4 everywhere else
+# (a query row, a query location or mask, a PSSM's or makeblastdb's Seq-entry, as NCBI); every
+# Int4 value reads and writes as before (an INTEGER's bytes do not depend on its storage).
+# `UnsignedPosition` is its `TSeqPos` counterpart (a Std-seg's Seq-interval, a Dense-diag's
+# start: one rule, a subject position never wraps): an unsigned Int8 (no `-`, to 2^63 - 1) in
+# such a subject row and a Uint4 everywhere else.
 WIDENED = {
     ("Dense-seg", "starts.E"): ("Int4", "Position"),
     ("Dense-diag", "starts.E"): ("Uint4", "UnsignedPosition"),

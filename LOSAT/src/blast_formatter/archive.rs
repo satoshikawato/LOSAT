@@ -1502,9 +1502,8 @@ fn read_error(error: ReadError) -> anyhow::Error {
 
 /// Where NCBI's code stops on the archive (`Stop`), as the run ends there: the serial exceptions
 /// of a CHOICE or an unset member are `invalid_archive` (the loop's `catch`); an exception is
-/// `exception_error`'s; a null pointer (an element stated as `NULL` in a list too), an `abort`,
-/// a read of memory the input does not decide and a position past NCBI's storage outside a
-/// subject row (where NCBI's reader throws) are refused.
+/// `exception_error`'s; a null pointer (an element stated as `NULL` in a list too), an `abort`
+/// and a read of memory the input does not decide are refused.
 pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
     match stop {
         Stop::Exception(exception) => exception_error(&exception),
@@ -1513,7 +1512,6 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
             Refusal::Undecided(what).into()
         }
         Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list").into(),
-        Stop::PositionOverflow => Refusal::PositionOverflow.into(),
     }
 }
 

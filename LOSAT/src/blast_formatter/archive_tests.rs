@@ -102,12 +102,6 @@ fn exceptions_end_the_run_as_catch_all_s_branches() {
         stop_error(Stop::NullElement).downcast_ref::<Refusal>(),
         Some(&Refusal::Undecided("an element stated as NULL in a list"))
     );
-    // A position past NCBI's storage outside a subject row, where NCBI's reader throws
-    // (`read::Stop::PositionOverflow`).
-    assert_eq!(
-        stop_error(Stop::PositionOverflow).downcast_ref::<Refusal>(),
-        Some(&Refusal::PositionOverflow)
-    );
 }
 
 /// The run of `losat blast_formatter` with `words` over the fixture archive on the standard input.

@@ -435,8 +435,15 @@ impl<'a> ReadAlign<'a> {
                     "int" => {
                         let from = seq_pos(value.field(member::seq_interval::FROM))?;
                         let to = seq_pos(value.field(member::seq_interval::TO))?;
-                        // A `from` of 2^31 or more is a subject's of 2^31 letters or more, its
-                        // true value (Owner 2026-11-30 Q-LS-OUT=A; below 2^63, `seq_pos`).
+                        // The query's row (0) is NCBI's `TSeqPos` (the reader's `Uint4`), whose
+                        // start past 2^31 - 1 is refused as before; in another row a `from` of
+                        // 2^31 or more is a subject's of 2^31 letters or more, its true value
+                        // (Owner 2026-11-30 Q-LS-OUT=A; below 2^63, `seq_pos`).
+                        if row == 0 && from > i32::MAX as u64 {
+                            return Err(ReadStop::Unsupported(
+                                "a Std-seg interval that starts past 2^31 - 1",
+                            ));
+                        }
                         starts.push(from as i64);
                         // NCBI's `TSeqPos` length (`to - from + 1` with its wrap, the low 32 bits
                         // of the same sum in 64 bits): a segment's letters below 2^32.
@@ -612,9 +619,10 @@ impl<'a> ReadAlign<'a> {
 }
 
 /// A `TSeqPos` of a Seq-loc (an interval's `from` and `to`, a point's `point`): an INTEGER of
-/// the `Uint4` range, which NCBI's reader takes, or in a BLAST archive an interval's position to
-/// 2^63 - 1 (`Storage::UnsignedPosition`: a subject's position of 2^32 or more, its true value;
-/// Owner 2026-11-30 Q-LS-OUT=A). The reader takes no `-`.
+/// the `Uint4` range, which NCBI's reader takes, or in a subject row of a Seq-align of a BLAST
+/// archive's results an interval's position to 2^63 - 1 (`Storage::UnsignedPosition`,
+/// `read::PositionRows`: a subject's position of 2^32 or more, its true value; Owner 2026-11-30
+/// Q-LS-OUT=A). The reader takes no `-`.
 fn seq_pos(value: V<'_>) -> Result<u64, ReadStop> {
     u64::try_from(value.int())
         .map_err(|_| ReadStop::Unsupported("a Seq-loc position outside 0 to 2^63 - 1"))
@@ -622,10 +630,12 @@ fn seq_pos(value: V<'_>) -> Result<u64, ReadStop> {
 
 /// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
 /// the rows' `widths`, whether it was `translated` and whether the tabular formats reverse it
-/// (`first_minus`): at least one segment, the starts from -1 (a start of 2^31 or more is a long
-/// subject's true position, which a BLAST archive holds: `Storage::Position`) with each segment's
+/// (`first_minus`): at least one segment, the query row's (0) starts from -1 to 2^31 - 1 (NCBI's
+/// `TSignedSeqPos`), the subject row's from -1 (a start of 2^31 or more is a long subject's true
+/// position, which a BLAST archive's subject row holds: `Storage::Position`) with each segment's
 /// letters ending below 2^63, the lengths to 2^31 - 2 and letters in each row (`CAlnMap`'s rows
-/// of gaps only throw in NCBI's report: not modelled).
+/// of gaps only throw in NCBI's report: not modelled). The first start outside its row's range
+/// names the refusal.
 fn pair_of(
     starts: Vec<i64>,
     lens: Vec<i64>,
@@ -650,18 +660,19 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ))?;
-    let ends_below_2_63 = |index: usize, start: SubjectPos| {
-        let letters = i64::from(lens[index / 2]) * i64::from(widths[index % 2].max(1));
+    let start_in_row = |index: usize, start: SubjectPos| {
+        if index % 2 == 0 {
+            return (-1..=i64::from(i32::MAX)).contains(&start);
+        }
+        let letters = i64::from(lens[index / 2]) * i64::from(widths[1].max(1));
         start >= -1 && start.checked_add(letters).is_some()
     };
-    if !starts
-        .iter()
-        .enumerate()
-        .all(|(index, &start)| ends_below_2_63(index, start))
-    {
-        return Err(ReadStop::Unsupported(
-            "a segment start below -1 or whose letters end past 2^63 - 1",
-        ));
+    if let Some(index) = (0..starts.len()).find(|&index| !start_in_row(index, starts[index])) {
+        return Err(ReadStop::Unsupported(if index % 2 == 0 {
+            "a segment start outside -1 to 2^31 - 1"
+        } else {
+            "a segment start below -1 or whose letters end past 2^63 - 1"
+        }));
     }
     for row in 0..2 {
         if !(0..numseg).any(|seg| starts[seg * 2 + row] >= 0) {
@@ -788,10 +799,9 @@ pub(crate) fn gi_of_name(name: &[u8]) -> Option<i64> {
 /// `TSeqPos`: on a minus row (the first segment's strand) the start of its last segment with
 /// letters and the end of its first, else the start of its first and the end of its last.
 /// `ds` comes from a Dense-seg Seq-align; a Dense-diag Seq-align combines its diagonals' ranges
-/// (`ReadAlign::seq_range`). The positions are 64-bit (a long subject's never wrap, Owner
-/// 2026-11-30 Q-LS-OUT=A); below 2^32 their low 32 bits are NCBI's `TSeqPos` (a stop of 0 less 1
-/// is 2^64 - 1, whose `TSeqPos` is NCBI's 2^32 - 1, and its range's end past it wraps to 0 as
-/// NCBI's).
+/// (`ReadAlign::seq_range`). The positions are 64-bit: a subject row's never wrap (Owner
+/// 2026-11-30 Q-LS-OUT=A), the query row's (0) are NCBI's `TSeqPos` (`row_pos`: a stop of 0 less
+/// 1 is NCBI's 2^32 - 1); a subject row's below 2^32 have NCBI's `TSeqPos` as their low 32 bits.
 fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
     let numseg = ds.lens.len();
     let with_letters = |seg: &usize| ds.starts[seg * 2 + row] >= 0;
@@ -810,7 +820,18 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
     let stop = (ds.starts[stop_seg * 2 + row] as u64)
         .wrapping_add(u64::from(ds.lens[stop_seg]))
         .wrapping_sub(1);
-    (start, stop)
+    (start, row_pos(row, stop))
+}
+
+/// A position of `row` computed in 64 bits, as NCBI's `TSeqPos` holds it in the query's row (0):
+/// its low 32 bits (NCBI's wrap); a subject row's is its true value (Owner 2026-11-30
+/// Q-LS-OUT=A).
+fn row_pos(row: usize, pos: u64) -> u64 {
+    if row == 0 {
+        pos & u64::from(u32::MAX)
+    } else {
+        pos
+    }
 }
 
 impl ReadAlign<'_> {
@@ -879,8 +900,9 @@ impl ReadAlign<'_> {
                                  determine range.",
                             ));
                         }
-                        // (`to` is below 2^63, `seq_pos`.)
-                        let to_open = to + 1;
+                        // (`to` is below 2^63, `seq_pos`; the query row's end wraps in its
+                        // `TSeqPos`, a `to` of 2^32 - 1 there giving NCBI's empty range.)
+                        let to_open = row_pos(row, to + 1);
                         if to_open > from {
                             range = Some(match range {
                                 Some((low, high)) => (low.min(from), high.max(to_open)),
@@ -959,7 +981,7 @@ impl ReadAlign<'_> {
         for (seg, &len) in ds.lens.iter().enumerate() {
             // (A Dense-diag's starts are from 0: `Storage::UnsignedPosition`.)
             let from = ds.starts[seg * 2 + row] as u64;
-            let to_open = from.wrapping_add(u64::from(len));
+            let to_open = row_pos(row, from.wrapping_add(u64::from(len)));
             if to_open <= from {
                 continue;
             }

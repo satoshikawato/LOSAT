@@ -1551,6 +1551,17 @@ impl<S: AsnSource> Reader<S> {
         self.get_number(i64::MAX as u64, false)
     }
 
+    /// `ReadInt4`'s form to 2^63 - 1 for a non-negative number ([`get_number`](Self::get_number)):
+    /// a BLAST archive's subject-row start (`Input::read_signed_position`). A negative number
+    /// below `Int4`'s is `ReadInt4`'s overflow, on the number's line.
+    pub(crate) fn signed_position(&mut self) -> Result<i64> {
+        let n = self.get_number(i64::MAX as u64, true)?;
+        if n < i64::from(i32::MIN) {
+            return Err(self.number_overflow());
+        }
+        Ok(n)
+    }
+
     // NCBI reference (598d8ae6): c++/src/serial/objistrasn.cpp:739-764
     pub(crate) fn boolean(&mut self) -> Result<bool> {
         let c = self.skip_white_space()?;

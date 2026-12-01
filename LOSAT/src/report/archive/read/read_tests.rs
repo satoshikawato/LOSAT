@@ -1310,8 +1310,7 @@ fn the_stored_messages_are_read_by_their_code() {
         }]
     );
 
-    // (`true`: the archive's NULL elements are looked for, as when the reader kept one; no
-    // position past NCBI's storage was read.)
+    // (`true`: the archive's NULL elements are looked for, as when the reader kept one.)
     let archive = |body: &str, messages: &str| {
         Archive::from_value(
             value(
@@ -1321,7 +1320,6 @@ fn the_stored_messages_are_read_by_their_code() {
                 ),
             ),
             true,
-            0,
         )
     };
     let error = "get-request-info { request-id \"Error\" }";
@@ -1713,25 +1711,21 @@ fn a_dense_diag_start_past_uint4_is_read_from_an_archive() {
 
 /// A position past NCBI's storage outside the subject rows of the Seq-aligns (a query row's
 /// Dense-seg start of 2^31 or more, a query row's Std-seg interval or a query mask's interval
-/// of 2^32 or more, a subject row's Dense-seg start below -2^31): the archive reader refuses the
-/// object before its messages (`Stop::PositionOverflow`), where NCBI's reader throws its
-/// overflow exception. NCBI's largest positions there read, and so does a subject row's past
-/// them beside them.
+/// of 2^32 or more, a subject row's Dense-seg start below -2^31) ends the read in NCBI's
+/// overflow exception, as NCBI's reader throws it there (`TypedReader::read_integer`). NCBI's
+/// largest positions there read, and so does a subject row's past them beside them.
 #[test]
-fn a_position_past_ncbi_outside_a_subject_row_is_refused() {
+fn a_position_past_ncbi_outside_a_subject_row_ends_the_read() {
     let read = |edited: &str, label: &str| {
         let (read, error) = archives(edited.as_bytes());
         assert_eq!(error, None, "{label}");
         read.into_iter().next().expect("an archive")
     };
     let refused = |edited: &str, label: &str| {
-        let archive = read(edited, label);
-        assert!(archive.messages.is_empty(), "{label}");
-        assert!(
-            matches!(archive.search, Err(Stop::PositionOverflow)),
-            "{label}: {:?}",
-            archive.search.as_ref().err()
-        );
+        let (read, error) = archives(edited.as_bytes());
+        assert!(read.is_empty(), "{label}");
+        let error = format!("{:?}", error.expect(label));
+        assert!(error.contains("overflow"), "{label}: {error}");
     };
     let taken = |edited: &str, label: &str| {
         let archive = read(edited, label);

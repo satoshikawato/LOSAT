@@ -738,10 +738,9 @@ pub(crate) fn subject_scores(
     Ok(out)
 }
 
-/// `GetSeqRange` of the query's row (0) of `align` in NCBI's `TSeqPos`: the low 32 bits of
-/// `row_range`'s 64-bit positions, NCBI's own (`denseg_range`). The archive reader refuses a
-/// query row's start of 2^32 or more (`report::archive::read::Stop::PositionOverflow`); a range
-/// that ends past 2^32 - 1 wraps as NCBI's.
+/// `GetSeqRange` of the query's row (0) of `align` in NCBI's `TSeqPos`: the archive reader reads
+/// the query row's positions as NCBI's `Uint4` / `Int4` (`TypedReader::read_integer`) and
+/// `seqalign_read` keeps row 0's range in `TSeqPos` (`row_pos`), so the `as u32` is exact.
 fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
     let (from, to) = align.row_range(0)?;
     Ok((from as u32, to as u32))

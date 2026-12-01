@@ -1213,6 +1213,15 @@ impl<S: AsnSource> Input for XmlInput<S> {
         step!(self, self.number(i64::MAX as u64, false))
     }
 
+    fn read_signed_position(&mut self) -> R<i64> {
+        step!(self, {
+            match self.number(i64::MAX as u64, true) {
+                Ok(n) if n < i64::from(i32::MIN) => Err(self.number_error(NumberStop::Overflow)),
+                read => read,
+            }
+        })
+    }
+
     fn skip_number(&mut self, signed: bool) -> R<()> {
         step!(self, self.skip_digits(signed))
     }

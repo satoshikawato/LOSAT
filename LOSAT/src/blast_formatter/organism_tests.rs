@@ -1,4 +1,5 @@
 use super::*;
+use crate::blast_formatter::refusals::Refusal;
 
 fn id(text: &[u8]) -> ParsedSeqId {
     crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).unwrap()[0]
@@ -14,20 +15,11 @@ fn not_covered(error: &anyhow::Error) -> Option<(super::super::refusals::Formats
 }
 
 #[test]
-fn a_tabular_refusal_of_the_shared_readers_is_the_organism_reports() {
-    let error = in_family(refused_in(
-        super::super::refusals::TABULAR_FORMATS,
-        "a form",
-    ));
-    assert_eq!(not_covered(&error), Some((ORGANISM_FORMAT, "a form")));
-    // Another refusal and any other error stay as they are.
-    let error = in_family(Refusal::Prefetch.into());
-    assert!(matches!(
-        error.downcast_ref::<Refusal>(),
-        Some(Refusal::Prefetch)
-    ));
-    let error = in_family(anyhow::anyhow!("an error"));
-    assert_eq!(error.to_string(), "an error");
+fn the_shared_readers_refuse_in_the_organism_report_s_name() {
+    use super::super::refusals::{formats_of, SAM_FORMAT};
+    use crate::blastinput::app::output_format;
+    assert_eq!(formats_of(output_format::TAX_FORMAT), ORGANISM_FORMAT);
+    assert_eq!(formats_of(output_format::SAM), SAM_FORMAT);
 }
 
 #[test]

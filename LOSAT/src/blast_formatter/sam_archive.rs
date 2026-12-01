@@ -10,13 +10,13 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, prefetch_reads, read_bioseq, refused_in, LetterEnd, LoadsAt, ObjectInputs,
-    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    load_texts_of, prefetch_object, prefetches, read_bioseq, refused_in, LetterEnd, LoadsAt,
+    ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
-use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::archive::read::Stop;
 use crate::report::db_subject::forced_accession;
 use crate::report::record::{QueryRecord, SubjectRecord};
 use crate::report::sam::{
@@ -115,21 +115,9 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match prefetch_limit {
-        None | Some(i32::MAX) => true,
-        Some(0) => false,
-        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-    };
-    let prefetched = prefetches && prefetch_reads(sets, alignments, SAM_FORMAT)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
-            }
-        }
-    }
+    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetched =
+        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
     let prefetched_subjects = subjects.sources.len();
 
     let spec = SamSpec::parse(&inputs.choice.spec);

@@ -12,11 +12,11 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::pairwise::{PostOut, SinkCell, StreamOut};
-use super::refusals::{Refusal, ORGANISM_FORMAT};
+use super::refusals::ORGANISM_FORMAT;
 use super::tabular::{
-    first_read_texts, load_texts_of, prefetch_reads, query_sets_taxon, refused_in, set_titles,
-    BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs, SubjectSource,
-    Subjects,
+    first_read_texts, load_texts_of, prefetch_object, prefetches, query_sets_taxon, refused_in,
+    set_titles, BioseqRecords, LoadsAt, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -25,7 +25,7 @@ use crate::algorithm::common::database::{
 };
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
-use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::archive::read::Stop;
 use crate::report::db_subject::{joined_in_reports, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::NcbiOstream;
@@ -42,17 +42,6 @@ use crate::seqid::ParsedSeqId;
 /// The refusal of a form that the organism report does not write yet.
 fn refused(what: &str) -> anyhow::Error {
     refused_in(ORGANISM_FORMAT, what)
-}
-
-/// `error` of a reader that the organism report shares with the tabular formats
-/// (`Subjects::index_of`, `BioseqRecords::of`) as the report's own: a form the reader refuses in
-/// the tabular formats' name is refused in the organism report's; any other error is kept.
-fn in_family(error: anyhow::Error) -> anyhow::Error {
-    match error.downcast::<Refusal>() {
-        Ok(Refusal::NotCovered { what, .. }) => refused(&what),
-        Ok(other) => other.into(),
-        Err(error) => error,
-    }
 }
 
 /// The programs whose Seq-aligns the organism report reads: those of one Dense-seg or Dense-diag
@@ -248,21 +237,9 @@ pub(super) fn print_object(
     // `PRE_FETCH_SEQS_LIMIT` that is no integer ends the run here, before any byte (format 18 has
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match prefetch_limit {
-        None | Some(i32::MAX) => true,
-        Some(0) => false,
-        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-    };
-    let prefetched = prefetches && prefetch_reads(sets, alignments, ORGANISM_FORMAT)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id).map_err(in_family)?;
-            }
-        }
-    }
+    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetched =
+        prefetches && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None)?;
     // The texts of the loads of the database subjects at the prefetch.
     let load_texts = load_texts_of(inputs, &subjects.sources, LoadsAt::Prefetch)?;
     // The round of the first result set (`GetPsiNumberOfIterations`, `archive::psi_round`): a
@@ -317,7 +294,7 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let subject = subjects.index_of(inputs, &scope, id).map_err(in_family)?;
+            let subject = subjects.index_of(inputs, &scope, id)?;
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores
@@ -381,8 +358,8 @@ pub(super) fn print_object(
         db.is_some(),
         true,
         query_sets_taxon(&request.queries),
-    )
-    .map_err(in_family)?;
+        inputs.formats(),
+    )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {
         match source {

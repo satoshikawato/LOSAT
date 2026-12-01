@@ -83,7 +83,9 @@ LOSAT/src/algorithm/tblastx/report.rs	lookup	1	-
 LOSAT/src/api/batches.rs	lookup	4	-
 LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	-
 LOSAT/src/blast_formatter/pairwise.rs	lookup	1	-
-LOSAT/src/blast_formatter/tabular.rs	lookup	10	-
+LOSAT/src/blast_formatter/structured.rs	lookup	4	-
+LOSAT/src/blast_formatter/structured.rs	query_index_new	5	-
+LOSAT/src/blast_formatter/tabular.rs	lookup	12	-
 LOSAT/src/blast_formatter/tabular.rs	scope_index	7	-
 LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	-
 LOSAT/src/blastinput/query_batch.rs	lookup	7	-

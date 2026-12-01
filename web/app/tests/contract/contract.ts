@@ -5,27 +5,50 @@
 
 export interface ContractCase<Env> {
   readonly name: string;
+  /**
+   * What the case needs of its environment besides the port: `quota`, an `exhaust` that makes the storage refuse
+   * more data (a page that can set the origin's quota, which Chromium does through the DevTools Protocol, or a
+   * memory store's capacity).
+   */
+  readonly needs?: Need;
   run(env: Env): Promise<void>;
 }
 
+export type Need = 'quota';
+
 export interface CaseResult {
   readonly name: string;
+  /** Whether the case ran and passed: false for a case that failed or did not run (`skipped`). */
   readonly ok: boolean;
   readonly error?: string;
+  /** Why the case did not run: the environment cannot give what it needs (`unavailable`). */
+  readonly skipped?: string;
 }
 
 /**
  * Runs the cases one after another, each with a fresh environment. A case that does not
- * finish within `timeoutMs` fails, and the next case runs.
+ * finish within `timeoutMs` fails, and the next case runs. A case that needs what the
+ * environment cannot give (`unavailable`, with the reason) does not run: its result says
+ * why.
  */
 export async function runCases<Env>(
   cases: readonly ContractCase<Env>[],
   makeEnv: () => Promise<Env> | Env,
-  options: { readonly timeoutMs?: number; readonly onResult?: (result: CaseResult) => void } = {},
+  options: {
+    readonly timeoutMs?: number;
+    readonly onResult?: (result: CaseResult) => void;
+    readonly unavailable?: Partial<Readonly<Record<Need, string>>>;
+  } = {},
 ): Promise<CaseResult[]> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const results: CaseResult[] = [];
   for (const contractCase of cases) {
+    const skipped = contractCase.needs === undefined ? undefined : options.unavailable?.[contractCase.needs];
+    if (skipped !== undefined) {
+      results.push({ name: contractCase.name, ok: false, skipped });
+      options.onResult?.(results[results.length - 1]!);
+      continue;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new ContractError(`the case did not finish within ${timeoutMs} ms`)), timeoutMs);
@@ -41,6 +64,22 @@ export async function runCases<Env>(
     options.onResult?.(results[results.length - 1]!);
   }
   return results;
+}
+
+/** The line that a harness prints for a result: `pass`, `FAIL` with the error, or `skip` with the reason. */
+export function resultLine(label: string, result: CaseResult): string {
+  if (result.skipped !== undefined) return `skip [${label}] ${result.name}: ${result.skipped}`;
+  return `${result.ok ? 'pass' : 'FAIL'} [${label}] ${result.name}${result.error ? `: ${result.error}` : ''}`;
+}
+
+/** Each result as its name and `pass`, `skip` or its error: a comparison of these shows what failed and why. */
+export function outcomes(results: readonly CaseResult[]): [string, string][] {
+  return results.map((result) => [result.name, result.ok ? 'pass' : result.skipped !== undefined ? 'skip' : (result.error ?? 'FAIL')]);
+}
+
+/** The `outcomes` of the cases when every case passes but those that need what the environment lacks, which are skipped. */
+export function expectedOutcomes<Env>(cases: readonly ContractCase<Env>[], lacks: readonly Need[] = []): [string, string][] {
+  return cases.map((contractCase) => [contractCase.name, contractCase.needs !== undefined && lacks.includes(contractCase.needs) ? 'skip' : 'pass']);
 }
 
 export class ContractError extends Error {

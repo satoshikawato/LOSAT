@@ -4118,8 +4118,7 @@ pub(crate) fn blastp_section_frees(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block), as the other refusals of such a record
-/// (`believed::refuse_shared_masks`). Only a `-subject` search has such a subject, whose hits
+/// a block search, of the query's block). Only a `-subject` search has such a subject, whose hits
 /// `joins` never shows in another subject's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(

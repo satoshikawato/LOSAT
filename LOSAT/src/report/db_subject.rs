@@ -7295,8 +7295,10 @@ pub struct HitLoads {
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
     /// What each batch's prefetch gave for each subject of its prefetch set, by key
-    /// ([`HitLoads::prefetched`]).
-    prefetched: std::collections::HashMap<usize, HitLoad>,
+    /// ([`HitLoads::prefetched`]). Looked up for every reported subject of a batch (its checks and
+    /// writes), by a hasher of the integer key rather than SipHash (~150 instructions a lookup);
+    /// nothing reads it in its iteration order.
+    prefetched: rustc_hash::FxHashMap<usize, HitLoad>,
     /// The batch whose prefetch gave another sequence for each subject that the walk's last
     /// answer of `prefetched` gives one for, by its number (`ReportRead::batch`), or that the walk
     /// prefetched again after such an answer ([`HitLoads::prefetched_batch`]): `None` where LOSAT

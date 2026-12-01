@@ -482,11 +482,11 @@ impl PreparedXml {
             gap_extend: self.gap_extend,
             reward_penalty: None,
             filter: &self.filter,
+            pattern: None,
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
             positives: Some(positives),
-            mask_char: b'X',
         });
         // The document's start (`StructuredXml::start`), before the first query's warnings, after
         // the refusal of the database counts that the written reports would print, also for a run
@@ -788,6 +788,7 @@ impl PreparedXml {
                                     ops: Some(&payload.edit_script),
                                     query_first: q_start - 1,
                                     query_step: 1,
+                                    blastn: false,
                                     alignment_identities: if invalidated {
                                         -1
                                     } else {

@@ -2319,32 +2319,6 @@ fn write_tblastx_outputs(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    // Outfmt 0's refusal, each such output's (`refuse_shared_masks_in`; formats 1 to 4 write a
-    // query's own record in its section, `query_anchored::aln_mix`, and end with NCBI's exception
-    // where NCBI's merge throws, `query_anchored::write_section`).
-    if args.parse_deflines {
-        crate::blastinput::fasta_reader::believed::refuse_shared_masks_in(
-            outputs
-                .formats
-                .iter_mut()
-                .zip(&output_formats)
-                .filter(|(_, output_format)| {
-                    **output_format
-                        == report::TblastxOutputFormat::Pairwise(
-                            crate::report::pairwise::PairwiseView::Pairwise,
-                        )
-                })
-                .map(|(format, _)| &mut format.refusal),
-            run.queries,
-            |query| {
-                run.query_stats
-                    .get(query)
-                    .is_some_and(|stats| stats.seg_masks.iter().any(|(_, masks)| !masks.is_empty()))
-            },
-            args.lcase_masking,
-            args.app().name(),
-        )?;
-    }
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
     let records_parsed = if args.parse_deflines && run.database.is_none() {
         crate::report::db_subject::parsed_records(
@@ -2485,7 +2459,7 @@ fn write_tblastx_outputs(
             subjects: run.subjects,
             subject_letters: run.subject_letters,
             subject_placements: run.ranges.subject_placements,
-            database: run.database,
+            names: seqalign_subjects(run),
             show_gis: args.show_gis,
             query_masks: run
                 .query_stats
@@ -2737,6 +2711,7 @@ fn write_tblastx_outputs(
                                 &db_code,
                                 &run.ranges.input.placements,
                                 run.ranges.subject_placements,
+                                || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
                             // lists come in query order (`HitCollector::finish`, `culled_hit_order`)
@@ -3172,6 +3147,7 @@ fn report_counts<S: TbxScore>(
                     db_code,
                     &run.ranges.input.placements,
                     run.ranges.subject_placements,
+                    || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
                 pairwise_masks.as_mut(),
             ),
@@ -3186,6 +3162,7 @@ fn report_counts<S: TbxScore>(
                 db_code,
                 &run.ranges.input.placements,
                 run.ranges.subject_placements,
+                || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
             ),
         });
@@ -4085,9 +4062,11 @@ fn run_batch_loop(
         // batch's checks before its set-up (the query splitter's environment, queries without
         // letters, the matrix name), where the set-up of the batch's records that are first in the
         // scope gives NCBI's error of the subjects or the refusal comes, before the search. The
-        // stop is written as the Owner's decision Q-X2c of 2026-11-16 writes TBLASTX's refusals of
-        // the search: after the reports of the batches before (for the first batch, the prologs)
-        // and the messages of the batch's records. (Round 4 refused after the search, and wrote the
+        // stop is written in the form the Owner chose for TBLASTX's X2c refusal (Q-X2c,
+        // 2026-11-16; here by drop-in survey DECISIONS 44, the Owner's 2026-11-03 (b): no check
+        // before the search, extended to TBLASTX, Owner-delegated, by line RG series D's D-SO-5):
+        // after the reports of the batches before (for the first batch, the prologs) and the
+        // messages of the batch's records. (Round 4 refused after the search, and wrote the
         // batch's request.)
         let mut scope_refusal = None;
         if let Some(scopes) = query_scopes.borrow_mut().as_mut() {

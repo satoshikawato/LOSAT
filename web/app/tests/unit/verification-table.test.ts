@@ -237,8 +237,16 @@ describe('verification table', () => {
       expect(badge.label, argv.join(' ')).toBe(SUPPORTED_LABEL);
     }
 
+    // An output format that the table holds no option set for (the formats of blast_formatter are 0 to 18; the formats
+    // that the tool writes grow with the line's PRs, so the refused ones are read from the table, not named here), and
+    // an option the table never compares: each is Not yet supported. When every format has an option set, the
+    // `-line_length` run is the one refused run.
+    const refusedFormats = Array.from({ length: 19 }, (_, outfmt) => String(outfmt)).filter((outfmt) => {
+      const key = toolOptionKey(['blast_formatter', '-archive', 'bn.asn', '-outfmt', outfmt], bfGrammar);
+      return key !== undefined && !bf!.optionSets.includes(key);
+    });
     for (const argv of [
-      ['blast_formatter', '-archive', 'bn.asn', '-outfmt', '5'],
+      ...refusedFormats.map((outfmt) => ['blast_formatter', '-archive', 'bn.asn', '-outfmt', outfmt]),
       ['blast_formatter', '-archive', 'bn.asn', '-outfmt', '8', '-line_length', '40'],
     ]) {
       const badge = bfBadge(argv);

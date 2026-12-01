@@ -1,0 +1,216 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "tblastn",
+          data int 4
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "ab",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 367
+        },
+        {
+          id str "blast_score",
+          value int 367
+        },
+        {
+          id str "e_value",
+          value real { 690881760845705, 10, -59 }
+        },
+        {
+          id str "bit_score",
+          value real { 145976476641713, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 75
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 75
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NM_999999",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 0,
+              to 79,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 1000,
+              to 1239,
+              strand plus,
+              id other {
+                accession "NM_999999",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 38
+        },
+        {
+          id str "blast_score",
+          value int 38
+        },
+        {
+          id str "e_value",
+          value real { 294168689627053, 10, -14 }
+        },
+        {
+          id str "bit_score",
+          value real { 192458161649034, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 12
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 18
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 4675, 10, -2 }
+        }
+      },
+      segs std {
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NM_999999",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 7,
+              to 26,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 40930,
+              to 40989,
+              strand plus,
+              id other {
+                accession "NM_999999",
+                version 1
+              }
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NM_999999",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 27,
+              to 31,
+              strand unknown,
+              id local str "Query_1"
+            },
+            empty other {
+              accession "NM_999999",
+              version 1
+            }
+          }
+        },
+        {
+          dim 2,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NM_999999",
+              version 1
+            }
+          },
+          loc {
+            int {
+              from 32,
+              to 43,
+              strand unknown,
+              id local str "Query_1"
+            },
+            int {
+              from 40990,
+              to 41025,
+              strand plus,
+              id other {
+                accession "NM_999999",
+                version 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -3905,7 +3905,8 @@ fn run_batch_loop(
     // with the query warnings: the first format is outfmt 0, 5, 6 or 7, or with
     // `PRE_FETCH_SEQS_LIMIT=2147483647` 8, 9 or 12 (`TblastxOutputFormat::prefetches_subjects`;
     // see the batch's prefetch below).
-    // The run's `PRE_FETCH_SEQS_LIMIT`, read once (`BatchReports::prefetch_limit`).
+    // The run's `PRE_FETCH_SEQS_LIMIT` as `BatchReports::prefetch_limit` holds it, read once for
+    // the run; the batch's `BatchPrefetch::of` and `prefetch_off` still read it per batch, as dev.
     let prefetch_limit = reports.prefetch_limit;
     let prefetches = outputs.formats.first().is_some_and(|format| {
         report::output_format(format.outfmt).prefetches_subjects(prefetch_limit)
@@ -4958,7 +4959,9 @@ struct BatchReports<'a> {
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
     /// The run's `PRE_FETCH_SEQS_LIMIT` (`common::database::prefetch_seqs_limit`), read once for
-    /// the batches and their reports (review 3 of line RG-KB item 9b-2, R3-L2; review 4, R4-N1).
+    /// the run: the loaded-before record and the reports take it (review 3 of line RG-KB item
+    /// 9b-2, R3-L2; review 4, R4-N1). The readers that run at each batch (`BatchPrefetch::of`,
+    /// `prefetch_off`) still read the environment per batch, as dev does.
     prefetch_limit: Option<i32>,
 }
 

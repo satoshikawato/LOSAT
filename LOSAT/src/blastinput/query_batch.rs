@@ -346,8 +346,8 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
         self.index.holds(key)
     }
 
-    fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, _scope_keys: &[u64]) {
-        self.index.add(self.record, id);
+    fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
+        self.index.add_keys(self.record, scope_keys, id);
     }
 }
 
@@ -793,7 +793,14 @@ pub(crate) struct QueryScopes {
     /// The name in LOSAT's refusals: `program`, or the running application's where it runs
     /// another program's strategy with `program`'s engine (`named`).
     name: &'static str,
-    scopes: Vec<QueryScope>,
+    /// The scopes of one batch (`QueryScopeSpan::Batch`) whose batch was added, each kept as the
+    /// keys of its ids alone (`QueryIndex::finish`): their readers ask only whether a scope finds
+    /// a query for a reported sequence and whether weakly (`of_query`; fix 4 of line XT item
+    /// X7-2a-1, `remaining-gaps-20261112/X/xt/x7/x72a/fix4/CONSUMERS.md`).
+    finished: Vec<crate::seqid::relation::ScopeKeySet>,
+    /// The scope that the batches add their records to: with `QueryScopeSpan::Run` the run's one
+    /// scope, else empty between the batches.
+    adding: QueryScope,
     /// The first searched query of each scope.
     starts: Vec<usize>,
     /// The ids of every query of the run, for the reported database sequences where they come
@@ -1422,7 +1429,8 @@ impl QueryScopes {
             span,
             program,
             name: program,
-            scopes: Vec::new(),
+            finished: Vec::new(),
+            adding: QueryScope::default(),
             starts: Vec::new(),
             whole_run: None,
             read_ahead: false,
@@ -1660,17 +1668,11 @@ impl QueryScopes {
         if self.read_ahead {
             return Ok(());
         }
-        if self.scopes.is_empty() || self.span == QueryScopeSpan::Batch {
-            // A scope of one batch takes no more records: only its `index` is asked after it
-            // (`of_query`), so its records' letters are let go (review 1 of line XT item X7-2a-1,
-            // S2).
-            if let Some(scope) = self.scopes.last_mut() {
-                scope.letters = Vec::new();
-            }
-            self.scopes.push(QueryScope::default());
+        if self.starts.is_empty() || self.span == QueryScopeSpan::Batch {
+            // `adding` is empty: the run's first batch, or the last batch's scope finished.
             self.starts.push(first_searched);
         }
-        let scope = self.scopes.last_mut().expect("pushed above");
+        let scope = &mut self.adding;
         let before = scope.records;
         let mut message: Option<String> = None;
         // By record of the batch, how NCBI's set-up reads it (`SetUpRead`), while every searched
@@ -1689,6 +1691,10 @@ impl QueryScopes {
         let mut lead: BatchLead<'r> = None;
         let records = records.into_iter();
         let batch_records = records.clone();
+        // The letters of the batch's records: in one block of their number for a new scope (of one
+        // batch), by doubling for the run's (review 3 of line XT item X7-2a-1, N3).
+        let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
+        scope.letters.reserve(letters);
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
             let meets = believed.map(|believed| scope.meets(&believed.ids, self.program));
@@ -1738,7 +1744,16 @@ impl QueryScopes {
             }
         }
         scope.records += records_read;
-        scope.index.settle();
+        match self.span {
+            QueryScopeSpan::Run => scope.index.settle(),
+            // A scope of one batch takes no more records: its keys alone stay for `of_query`, and
+            // its records' letters go before the batch's search (review 1 of line XT item X7-2a-1,
+            // S2; fix 4).
+            QueryScopeSpan::Batch => {
+                let finished = std::mem::take(&mut self.adding).index.finish();
+                self.finished.push(finished);
+            }
+        }
         if let Some((query, id)) = lead {
             self.held.lead = Some((query, id.cloned()));
         }
@@ -1790,12 +1805,16 @@ impl QueryScopes {
 
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
     /// NCBI's scope finds its queries for a reported sequence.
-    pub(crate) fn of_query(&self, query: usize) -> &crate::seqid::relation::QueryIndex {
+    pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
+        use crate::seqid::relation::QueryFinds;
         if let Some(whole_run) = &self.whole_run {
-            return whole_run;
+            return QueryFinds::Index(whole_run);
+        }
+        if self.span == QueryScopeSpan::Run {
+            return QueryFinds::Index(&self.adding.index);
         }
         let after = self.starts.partition_point(|&start| start <= query);
-        &self.scopes[after.saturating_sub(1)].index
+        QueryFinds::Keys(&self.finished[after.saturating_sub(1)])
     }
 
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
@@ -1834,7 +1853,7 @@ pub(crate) struct QueryScopesFrom<'a> {
 
 impl<'a> QueryScopesFrom<'a> {
     /// The scope of the call's query `query`.
-    pub(crate) fn of_query(&self, query: usize) -> &'a crate::seqid::relation::QueryIndex {
+    pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'a> {
         self.scopes.of_query(self.first + query)
     }
 

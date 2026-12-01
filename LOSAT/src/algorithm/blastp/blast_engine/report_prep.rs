@@ -1337,11 +1337,13 @@ pub(super) fn refuse_unreportable(
                 // The scope is made where the check first asks for it (a sequence with a local
                 // display id), as the Seq-align check makes it, not for every batch (XT-X7-1y).
                 let none = crate::seqid::relation::QueryIndex::default();
-                let batch_scope = |_: usize| match queries {
-                    crate::blastinput::query_batch::BatchQueries::Generated(generated) => {
-                        generated.scope()
-                    }
-                    crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                let batch_scope = |_: usize| {
+                    crate::seqid::relation::QueryFinds::Index(match queries {
+                        crate::blastinput::query_batch::BatchQueries::Generated(generated) => {
+                            generated.scope()
+                        }
+                        crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                    })
                 };
                 check.titles.refuse_display_ids(
                     hit_lists,

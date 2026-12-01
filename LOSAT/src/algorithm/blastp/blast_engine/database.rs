@@ -2218,7 +2218,7 @@ impl ListedTitles<'_> {
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
-        scope_of: impl Fn(usize) -> &'s crate::seqid::relation::QueryIndex,
+        scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
         generated: bool,
         mut described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {

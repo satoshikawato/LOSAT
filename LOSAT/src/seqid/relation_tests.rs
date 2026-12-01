@@ -265,18 +265,26 @@ fn settled_keys_keep_every_answer() {
         "sp|P0C001|NAMEC_HUMAN",
     ];
     let answers = |index: &ScopeIndex| probes.map(|text| index.finds(&id(text)));
+    // Every key with what it holds, sorted (review 3 of line XT item X7-2a-1, N2: a settle that
+    // drops the sorted keys after the last open one changes them, whatever the probes ask).
+    let entries = |index: &ScopeIndex| {
+        let mut entries: Vec<_> = index.entries().collect();
+        entries.sort_unstable();
+        entries
+    };
     let mut index = ScopeIndex::default();
     for (item, id) in ids.iter().enumerate().take(100) {
         index.add(item, id);
     }
     index.add(5, &id("gb|AAQ00001.1|NAMEA"));
     index.add(7, &id("lcl|dup"));
-    let open = answers(&index);
+    let (open, before) = (answers(&index), entries(&index));
     index.settle();
     // Held numbers below 256 (Bioseqs below 128) take one byte.
-    assert!(index.own.open.is_empty() && index.weak.open.is_empty());
-    assert_eq!(index.own.width, 1);
+    assert!(index.open.is_empty());
+    assert_eq!(index.width, 1);
     assert_eq!(answers(&index), open);
+    assert_eq!(entries(&index), before);
     // A sorted key that a later Bioseq has holds several; its first stays.
     index.add(100, &id("lcl|DUP"));
     assert_eq!(index.finds(&id("lcl|dup")), Some(Finds::Several));
@@ -297,17 +305,21 @@ fn settled_keys_keep_every_answer() {
             None
         ]
     );
+    let before = entries(&index);
     index.settle();
-    assert!(index.own.open.is_empty() && index.weak.open.is_empty());
-    assert_eq!(index.own.width, 2);
+    assert!(index.open.is_empty());
+    assert_eq!(index.width, 2);
     assert_eq!(answers(&index), open);
+    assert_eq!(entries(&index), before);
     assert_eq!(index.first_holder(own_key("lcl|dup")), Some(7));
     assert!(index.holds(own_key("lcl|q299")));
     // Fewer open keys than an eighth of the sorted ones stay open.
     index.add(300, &ids[300]);
     index.add(301, &ids[0]);
+    let before = entries(&index);
     index.settle();
-    assert!(!index.own.open.is_empty());
+    assert!(!index.open.is_empty());
+    assert_eq!(entries(&index), before);
     assert_eq!(index.finds(&id("lcl|q300")), Some(Finds::One(300)));
     assert_eq!(index.finds(&id("lcl|q0")), Some(Finds::Several));
     assert_eq!(index.first_holder(own_key("lcl|q0")), Some(0));
@@ -327,6 +339,8 @@ fn settled_keys_keep_every_answer() {
         Some(Finds::Several),
     ];
     assert_eq!(found(&both), expected);
+    let before = entries(&both);
     both.settle();
     assert_eq!(found(&both), expected);
+    assert_eq!(entries(&both), before);
 }

@@ -1150,9 +1150,7 @@ fn make_pssms(
     Ok(refusal)
 }
 
-/// Refuse, before any format of the call is written, what LOSAT does not report as NCBI does
-/// (with outfmt 0 and `-parse_deflines`, a query that is also a subject and has masks: outfmt 0's
-/// refusal alone, which `run_call` makes after this one and puts first, `refuse_shared_masks_in`):
+/// Refuse, before any format of the call is written, what LOSAT does not report as NCBI does:
 /// with outfmt 1 to 4 of a `-subject` search, a query whose own record is one of the subjects and
 /// whose query-anchored section NCBI aborts on (the error is that abort's); and with outfmt 1 to
 /// 4 of a database search, or outfmt 0 to 4 with the queries' ids, a reported sequence that shows
@@ -1184,8 +1182,7 @@ pub(super) fn refuse_unreportable(
     // (`-parse_deflines`) and whose query-anchored section NCBI BLAST+ aborts on is refused
     // before any format of the call is written (`pairwise::blastp_section_aborts`; line RG T3a,
     // PD-LOSAT-NCBI-DEFECTS rule 3): in a block search (`x_query_block_plan`), the call of the
-    // query's block, after the bytes of the blocks before, as outfmt 0's refusal of the masks of
-    // such a record (`run_call`, `believed::refuse_shared_masks_in`; NCBI's own bytes before its
+    // query's block, after the bytes of the blocks before (`run_call`; NCBI's own bytes before its
     // abort depend on its buffers, so no prefix is NCBI's). The formats 1 to 4 merge one section (their views differ in the letters they
     // show).
     let anchored_view = format_plans.iter().find_map(|outfmt| match outfmt {
@@ -1556,7 +1553,10 @@ fn recount_of_call(
         ShownSubjects<'_>,
         crate::config::ScoringMatrix,
     ),
-    counted: (bool, Option<&HeldLetters>),
+    counted: (
+        bool,
+        Option<(&HeldLetters, &crate::blastinput::seq_range::Placements)>,
+    ),
     engine_counts: &mut EngineCounts,
 ) {
     if phi {
@@ -1598,12 +1598,14 @@ pub(super) struct HeldLetters {
 
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
-    /// with the HSPs of those subjects in `hit_lists` counted again on them
+    /// with the HSPs of those subjects in `hit_lists` (in the records' coordinates;
+    /// `query_offsets`: the starts of the queries' `-query_loc` intervals) counted again on them
     /// (`recount_shown_identities`; `letters`: the queries' and subjects' letters that the reports
     /// read, and the matrix; `phi`: the call is PHI-BLAST's), after the checks of the reports and
     /// before any of their rows.
     pub(super) fn recounted(
         shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        query_offsets: &crate::blastinput::seq_range::Placements,
         database: Option<&database::BlastpDatabase>,
         (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
         letters: (
@@ -1663,8 +1665,22 @@ impl HeldLetters {
             holder.aa_seq = aa_seq;
         }
         let held = Self { held };
-        recount_of_call(phi, hit_lists, letters, (false, Some(&held)), engine_counts);
+        recount_of_call(
+            phi,
+            hit_lists,
+            letters,
+            (false, Some((&held, query_offsets))),
+            engine_counts,
+        );
         Ok(held)
+    }
+
+    /// The holders' letters `held` (by rank, ascending: the residues between two sentinels, as
+    /// `encode_protein_sequence` gives them, and the length) as `recounted` keeps them: the unit
+    /// tests of the recount.
+    #[cfg(test)]
+    pub(super) fn of_holders(held: Vec<(u32, EncodedProtein)>) -> Self {
+        Self { held }
     }
 
     /// The holder's residues (between two sentinels) and length that the reports read for the

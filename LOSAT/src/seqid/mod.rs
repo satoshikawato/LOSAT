@@ -24,8 +24,8 @@
 //! - `family`: the record of a GenBank/EMBL/DDBJ family that handles hold, whose first type the
 //!   search programs print for the ids of the family.
 //! - `id_scope`: the ids of the queries and subjects of one search under `-parse_deflines`.
-//! - `relation`: how two Seq-ids relate (the scope's finding of an id, by the id itself or
-//!   weakly): the one owner of that question.
+//! - `relation`: how two Seq-ids relate (`CSeq_id::Match`, an alignment row's id and a mask's, the
+//!   scope's finding by an id itself or weakly): the one owner of those questions.
 //!
 //! A format chooses and prints a database sequence's ids only through these functions; it
 //! keeps only its own joins and escaping. The search programs (psiblast too) take the ids of a

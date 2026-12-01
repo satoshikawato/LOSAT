@@ -391,7 +391,10 @@ fn a_document_started_before_the_first_call_is_not_started_again() {
 fn queries_are_dropped_for_the_fasta_queries_of_an_iterative_database_search() {
     assert!(queries_dropped(false, true, true, true));
     assert!(!queries_dropped(true, true, true, true), "-subject");
-    assert!(!queries_dropped(false, true, false, true), "-in_pssm, -in_msa");
+    assert!(
+        !queries_dropped(false, true, false, true),
+        "-in_pssm, -in_msa"
+    );
     assert!(!queries_dropped(false, false, true, true), "blastp");
     assert!(
         !queries_dropped(false, true, true, false),

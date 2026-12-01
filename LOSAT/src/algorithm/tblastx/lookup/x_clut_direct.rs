@@ -2600,7 +2600,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
                 assert!(cursors.len() > buckets);
                 // Local copy of the task (the loop's closure would otherwise reload it from the
                 // task's captures at each append: the raw write to `hits` may alias those).
-                let out = out;
+                let out_ptr = out;
                 for &(query_offset, appends) in per_offset.iter().rev() {
                     debug_assert!((query_offset as u32) < 1 << (u32::BITS - X_BUCKET_SHIFT));
                     let high = (query_offset as u32) << X_BUCKET_SHIFT;
@@ -2618,7 +2618,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
                         // stays within the run's slots of the bucket, below `bucket_starts[b + 1] <=
                         // total = hits.len()`; the runs' slots are disjoint, and `hits` is not
                         // touched otherwise until the pass ends.
-                        unsafe { out.write(*cursor as usize, (high | (index & MASK)) as i32) };
+                        unsafe { out_ptr.write(*cursor as usize, (high | (index & MASK)) as i32) };
                     });
                 }
                 drop(per_offset);

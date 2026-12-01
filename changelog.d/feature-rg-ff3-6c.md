@@ -55,3 +55,10 @@
   first query location). NCBI BLAST+ prints the type of the first such id it meets, which can
   differ from the definition line's or the sequence's own; before, LOSAT printed that own type
   there.
+- `losat blast_formatter -outfmt 6`, `7`, `10` and `20` of an archive with more than one object
+  now give the rows and headers of a later object the database sequences that the loads of the
+  earlier objects left for an id, as NCBI BLAST+ 2.17.0 does (an accession that two sequences of
+  the database list hold, a version that an earlier object loaded). Where LOSAT cannot tell
+  which sequence NCBI BLAST+ gives, because the run has loaded more than 1000 sequences of that
+  database and NCBI BLAST+ may have dropped the first ones from its map, it refuses the archive,
+  naming the case. Before, the later object read the database as if no earlier object had.

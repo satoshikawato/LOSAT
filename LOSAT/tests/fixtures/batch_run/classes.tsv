@@ -1,0 +1,22 @@
+# The refusal classes of the batch loop (LOSAT/src/blastinput/batch_run.rs): what a run writes when it stops in a stage of a batch.
+# NCBI's loop (598d8ae6 c++/src/app/blast/blastp_app.cpp:253-304): the reports of the batches before, the failing batch's posts, no epilog.
+# columns: program; class; stage that fails (none: the run ends without an error); batch that fails, counted from 1 (0: none);
+#   case: for `fake` (batch_run_tests.rs) what the class is, for a program its frozen case.
+# A program adds one row of every class when its batches run through the loop: batch_run_tests.rs checks that every program
+# has every class of `fake`, and runs the `fake` rows under every grouping of the searches.
+program	class	stage	batch	case
+fake	prolog	prolog	0	error before the first batch: nothing written, no batch read
+fake	empty	none	0	no batch: the prolog and the epilog
+fake	whole	none	0	every batch reported: the prolog, the reports, the epilog
+fake	read-first	read	1	the reader's error in batch 1 after the prolog
+fake	request-first	request	1	the search strategy request's error in batch 1 after the prolog
+fake	setup-first	setup	1	the set-up's error in batch 1 after the prolog
+fake	search-first	search	1	the search's error in batch 1 after the prolog
+fake	report-first	report	1	the report's error in batch 1 after the prolog
+fake	write-first	write	1	the report's device closed in batch 1 after the prolog
+fake	read-later	read	2	the reader's error in batch 2 after a good batch 1
+fake	request-later	request	2	the search strategy request's error in batch 2 after a good batch 1
+fake	setup-later	setup	2	the set-up's error in batch 2 after a good batch 1
+fake	search-later	search	2	the search's error in batch 2 after a good batch 1
+fake	report-later	report	2	the report's error in batch 2 after a good batch 1
+fake	write-later	write	2	the report's device closed in batch 2 after a good batch 1

@@ -2245,7 +2245,7 @@ pub(super) fn run_query_batches(
                 };
                 // A reader batch becomes its units; a batch of several is prepared first (phase
                 // 1, `reader_batch.rs`): by the waves at once, on the pool, by the flow as tasks.
-                let x_split = |queries: Vec<super::input::FastaRecord>, charged: Option<usize>| {
+                let x_split = |queries: &[super::input::FastaRecord], charged: Option<usize>| {
                     let units = XUnit::split(queries, options, search_subjects, false, charged);
                     XUnit::prepare_now(&units, &|batch, ranges| {
                         prepare_reader_batch(batch, ranges, options, search_subjects, pool)
@@ -2268,9 +2268,9 @@ pub(super) fn run_query_batches(
                 // are threads, and this thread (worker 0 of the pool) writes the queued warnings
                 // and reports in the reader's order as the results come in. The last batches of
                 // the input (at most one per thread, the waves' tail) are each searched with the
-                // pool inside, as the waves search their tail, but side by side; the batches held
-                // while nothing is written, no search runs and the reader waits on its input are
-                // spawned as the others are. The reader's thread reads ahead while fewer than
+                // pool inside, as the waves search their tail, but side by side, and so are the
+                // batches held while nothing is written, no search runs and the reader reads on (it
+                // may wait on its input). The reader's thread reads ahead while fewer than
                 // `x_wave` batches are read and not yet written (`ReadAhead`); while it reads on
                 // below that bound this thread waits for its next event (a batch read or a
                 // result), and at the bound and after the input's end it runs pending tasks.
@@ -2309,7 +2309,7 @@ pub(super) fn run_query_batches(
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
                     // its search, outside the K searched at a time (blastx/x_bx_mem.rs).
-                    &|queries: Vec<super::input::FastaRecord>, charged: Option<usize>| {
+                    &|queries: &[super::input::FastaRecord], charged: Option<usize>| {
                         XUnit::split(queries, options, search_subjects, x_ahead, charged)
                     },
                     &|queries: &[super::input::FastaRecord],
@@ -2580,7 +2580,7 @@ pub(super) fn run_query_batches(
                                     ))));
                                 }
                                 Some(ReadEvent::Batch(queries, charged, _)) => x_staged.extend(
-                                    x_split(queries, charged).into_iter().map(XEvent::Batch),
+                                    x_split(&queries, charged).into_iter().map(XEvent::Batch),
                                 ),
                                 // Nothing came while the reader reads on: what is queued is
                                 // searched and written (or the event came from a reading that
@@ -2896,14 +2896,19 @@ impl XUnit {
     /// bounded by letters, not only by the flow's count of unwritten batches. `charged`: the units
     /// the reader's thread charged to its budget for the batch (`ReadEvent::Batch`), which must be
     /// the units made here (checked in a debug build; see `ReadEvent::Batch` for a release build).
+    /// The units share a copy of `queries` made on the caller's thread, the writing thread, which
+    /// drops the reader's batch at once: the reader's thread then reuses its batch's memory for the
+    /// batch it reads next, and the batches that wait for their searches and reports are held in
+    /// the writing thread's memory, which its searches and reports reuse, as when it read them
+    /// itself (memory freed by a thread is reused first by that thread).
     fn split(
-        queries: Vec<FastaRecord>,
+        queries: &[FastaRecord],
         options: &super::args::ResolvedOptions,
         subjects: Subjects<'_>,
         ahead: bool,
         charged: Option<usize>,
     ) -> Vec<XUnit> {
-        let batch = std::sync::Arc::new(queries);
+        let batch = std::sync::Arc::new(queries.to_vec());
         let db = subjects.seqdb();
         let whole = super::query_setup::searches_batch_whole(options, db);
         let ranges = super::query_setup::unit_ranges(&batch, whole);
@@ -3089,10 +3094,11 @@ type XSearched = std::thread::Result<Result<Vec<BatchResults>>>;
 // `lookahead` batches follow it and while fewer than `max_live` are spawned and not yet searched
 // (by the writing thread or by a search that ends); the batches still held when the input ends (the
 // reader's end, or the batch with which the reader saw it, `ReadEvent::Batch`) are searched alone,
-// and those held while nothing is to be written, no search runs and the reader reads on below the
-// bound (it waits on its input: no timer) are spawned as the others are, so that the batches read
-// after them still find threads. While the reader reads on below the bound
-// the writing thread searches nothing: it queues each batch as it comes. `split` makes a reader
+// and so are those held while nothing is to be written, no search runs and the reader reads on
+// below the bound (it may wait on its input: no timer), whatever comes after them: the units read
+// after them are spawned as they come and take the pool's threads beside them. While the reader
+// reads on below the bound the writing thread searches nothing: it queues each batch as it comes.
+// `split` makes a reader
 // batch its units (the flow's batches); a reader batch of several units (in the capped flow with
 // `LOSAT_X_BXCAPFILL`, every reader batch) is prepared by `prepare` (phase 1, one task per unit)
 // before any of its units is searched. Returns the reader's error, if any, once every batch before
@@ -3112,7 +3118,7 @@ fn x_flow(
     batch_size: usize,
     units: super::read_ahead::Units,
     wait: Wait<'_>,
-    split: &dyn Fn(Vec<FastaRecord>, Option<usize>) -> Vec<XUnit>,
+    split: &dyn Fn(&[FastaRecord], Option<usize>) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
           + Sync),
     search: &(dyn Fn(&XUnit, bool, &dyn Fn()) -> Result<Vec<BatchResults>> + Sync),
@@ -3157,12 +3163,17 @@ fn x_flow(
         places: usize,
         // The input ended: at the reader's `End`, or at the batch with which the reader saw the
         // end (`ReadEvent::Batch`), so that the last units do not wait for the `End` to be
-        // searched alone (before it, the idle rule below would spawn them as the others are).
+        // searched alone.
         ended: bool,
         // Nothing is to be written, no search runs, and the reader reads on below the bound (it
-        // waits on its input): the held units are spawned, until the reader's next batch. They
-        // are searched as the others are (one thread each), not alone: the reader's next batches
-        // may come at once (the read did not wait), and they then find the other threads free.
+        // may wait on its input): the held units are searched alone, as at the end of the input,
+        // until the reader's next batch. Whether more units follow them is not known (a read
+        // that waits on its input and one that has not yet ended look alike, and no timer tells
+        // them apart): searched alone, they take the threads that would otherwise idle, as the
+        // input's last units do, and the units read after them are spawned as they come (by the
+        // newest `lookahead`, at the end, or at the next idle flow) and take the pool's threads
+        // beside them; a unit spawned for one thread would leave the other threads idle when no
+        // more units come.
         idle: bool,
         // The writing ended (at the end, at an error, or at a panic it raises again): spawn no more.
         stopped: bool,
@@ -3185,7 +3196,7 @@ fn x_flow(
         }
 
         // Spawns the held units beyond the newest `lookahead` (all of them at the end of the
-        // input, then searched alone, and while the flow is idle) while fewer than `max_live` are
+        // input and while the flow is idle, then searched alone) while fewer than `max_live` are
         // spawned and unsearched,
         // and a unit of several places (`XUnit::places`) while its places and those of the
         // spawned units still scanning are at most `max_places`, or none is scanning: a reader
@@ -3218,7 +3229,7 @@ fn x_flow(
                         held.live += 1;
                         let places = held.batches.front().map_or(1, |(_, unit)| unit.places);
                         held.places += places;
-                        let alone = held.ended;
+                        let alone = held.ended || held.idle;
                         held.batches
                             .pop_front()
                             .map(|(index, unit)| (index, unit, alone))
@@ -3363,14 +3374,16 @@ fn x_flow(
                 }
                 ReadEvent::Batch(queries, charged, last) => (queries, charged, last),
             };
-            // The reader batch enters the flow as its units (`XUnit::split`), each as a
+            // The reader batch enters the flow as its units (`XUnit::split`, which copies its
+            // records: the reader's are dropped here at once), each as a
             // batch of a run without `BATCH_SIZE` does; the bound counts units. A
             // reader batch of several units (in the capped flow with LOSAT_X_BXCAPFILL, every
             // reader batch) is prepared first (phase 1) by one task per unit,
             // beside the searches of the batches before it, while this thread reads on: the
             // last task ends phase 1 and starts the searches that were due before it ended
             // (no thread waits for phase 1).
-            let units = split(queries, charged);
+            let units = split(&queries, charged);
+            drop(queries);
             if units.first().is_some_and(|unit| unit.prep.is_some()) {
                 for unit in &units {
                     let (unit, sender, launch) = (unit.clone(), sender.clone(), &launch);
@@ -3481,8 +3494,8 @@ fn x_flow(
             reader.written(written);
             // Nothing is to be written while the first unit to write is held, no search runs, and
             // the reader reads on below the bound (it may wait on its input: no timer): the held
-            // units are spawned. Then a search runs, or none is held, and this thread sleeps below
-            // until its next event.
+            // units are searched alone. Then a search runs, or none is held, and this thread sleeps
+            // below until its next event.
             if reader.pending(state.unwritten) {
                 let front = match state.events.front() {
                     Some(XEvent::Batch(index, _)) => Some(*index),

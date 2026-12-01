@@ -45,7 +45,7 @@ fn a_reader_batch_is_split_into_units_of_10002_letters() {
         .to_vec();
     let options = super::super::stage_c_tests::options();
     let subjects: Subjects<'_> = (&batch[..1]).into();
-    let units = XUnit::split(batch.clone(), &options, subjects, false, None);
+    let units = XUnit::split(&batch, &options, subjects, false, None);
     let ranges: Vec<_> = units.iter().map(|unit| unit.range.clone()).collect();
     // 4000 + 4000 + 4000 reaches 10002 at the third record; 100 + 10002 at the fifth;
     // 5 + 20000 at the seventh; the rest is the last unit.
@@ -57,7 +57,7 @@ fn a_reader_batch_is_split_into_units_of_10002_letters() {
     assert_eq!(units[1].queries().len(), 2);
     // A reader batch whose last query is the first to bring it to 10002 letters (the default,
     // or a smaller `BATCH_SIZE`) is one unit.
-    let small = XUnit::split(batch[..3].to_vec(), &options, subjects, false, None);
+    let small = XUnit::split(&batch[..3], &options, subjects, false, None);
     assert_eq!(small.len(), 1);
     assert!(small[0].last);
     assert!(units.iter().chain(&small).all(|unit| unit.places == 1));
@@ -74,12 +74,12 @@ fn a_reader_batch_searched_whole_takes_the_places_of_its_units() {
     let mut options = super::super::stage_c_tests::options();
     options.use_sw_tback = true;
     let subjects: Subjects<'_> = (&batch[..1]).into();
-    let whole = XUnit::split(batch.clone(), &options, subjects, false, None);
+    let whole = XUnit::split(&batch, &options, subjects, false, None);
     assert_eq!(whole.len(), 1);
     assert_eq!(whole[0].range, 0..8);
     assert!(whole[0].last);
     assert_eq!(whole[0].places, 4);
-    let small = XUnit::split(batch[..3].to_vec(), &options, subjects, false, None);
+    let small = XUnit::split(&batch[..3], &options, subjects, false, None);
     assert_eq!((small.len(), small[0].places), (1, 1));
 }
 
@@ -96,7 +96,7 @@ fn a_unit_without_its_phase_1_fails_as_its_reader_batch() {
         .collect();
     let options = super::super::stage_c_tests::options();
     let subjects: Subjects<'_> = (&batch[1..2]).into();
-    let units = XUnit::split(batch.clone(), &options, subjects, false, None);
+    let units = XUnit::split(&batch, &options, subjects, false, None);
     assert_eq!(units.len(), 2);
     for unit in &units {
         let error = unit
@@ -154,10 +154,10 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
     let started = (Mutex::new((Vec::<usize>::new(), 0usize)), Condvar::new());
     let written = Mutex::new(Vec::<usize>::new());
     let result = pool.install(|| {
-        let split = |queries: Vec<FastaRecord>, _: Option<usize>| {
+        let split = |queries: &[FastaRecord], _: Option<usize>| {
             vec![XUnit {
+                batch: std::sync::Arc::new(queries.to_vec()),
                 range: 0..queries.len(),
-                batch: std::sync::Arc::new(queries),
                 last: true,
                 places: 4,
                 prep: None,
@@ -303,10 +303,10 @@ fn the_batch_read_with_the_inputs_end_is_searched_alone_before_its_end_comes() {
         started: Arc::clone(&started),
     };
     let result = pool.install(|| {
-        let split = |queries: Vec<FastaRecord>, _: Option<usize>| {
+        let split = |queries: &[FastaRecord], _: Option<usize>| {
             vec![XUnit {
+                batch: std::sync::Arc::new(queries.to_vec()),
                 range: 0..queries.len(),
-                batch: std::sync::Arc::new(queries),
                 last: true,
                 places: 1,
                 prep: None,
@@ -341,4 +341,123 @@ fn the_batch_read_with_the_inputs_end_is_searched_alone_before_its_end_comes() {
     });
     result.expect("the flow's run");
     assert_eq!(*started.0.lock().unwrap(), Some(true), "searched alone");
+}
+
+/// The units spawned while the flow is idle (nothing to write, no search running, the reader
+/// reading on below its bound) are searched alone, with the pool inside, as the input's last units
+/// are: the reader's second read here gives the input's last batch only once a search has started,
+/// so that the first batch's unit, held for its `lookahead` followers, is spawned by the idle rule
+/// before its follower is read. Both units of this input of fewer batches than threads are
+/// searched alone (the tail), not the first on one thread while the other threads idle.
+#[test]
+fn a_unit_spawned_before_its_followers_are_read_is_searched_alone() {
+    use std::sync::{Arc, Condvar, Mutex};
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .expect("a pool of 2 threads");
+    // The units' searches as they started: the unit's query id, and whether it was searched alone.
+    let started = Arc::new((Mutex::new(Vec::<(String, bool)>::new()), Condvar::new()));
+    // Two reader batches; the read of the second (the input's last) waits for a search's start.
+    struct TwoBatches {
+        batches: std::vec::IntoIter<Vec<FastaRecord>>,
+        batch: Vec<FastaRecord>,
+        reads: usize,
+        started: Arc<(Mutex<Vec<(String, bool)>>, Condvar)>,
+    }
+    impl NextBatch<FastaRecord> for TwoBatches {
+        fn next_batch(
+            &mut self,
+            _: usize,
+            _: &mut dyn FnMut(&[u8]) -> Result<()>,
+            _: Wait<'_>,
+        ) -> Result<Option<&[FastaRecord]>> {
+            self.reads += 1;
+            if self.reads == 2 {
+                let (lock, wake) = &*self.started;
+                let state = lock.lock().expect("the searches' starts");
+                let (state, waited) = wake
+                    .wait_timeout_while(state, std::time::Duration::from_secs(60), |state| {
+                        state.is_empty()
+                    })
+                    .expect("the searches' starts");
+                drop(state);
+                assert!(
+                    !waited.timed_out(),
+                    "no unit was searched before its follower was read"
+                );
+            }
+            Ok(self.batches.next().map(|batch| {
+                self.batch = batch;
+                &self.batch[..]
+            }))
+        }
+
+        fn take_batch(&mut self) -> Vec<FastaRecord> {
+            std::mem::take(&mut self.batch)
+        }
+
+        fn ends_reading(&mut self) -> bool {
+            self.reads == 2
+        }
+    }
+    let batches: Vec<Vec<FastaRecord>> = (0..2)
+        .map(|index| {
+            let mut query = record(30);
+            query.internal_id = index.to_string();
+            vec![query]
+        })
+        .collect();
+    let reader = TwoBatches {
+        batches: batches.into_iter(),
+        batch: Vec::new(),
+        reads: 0,
+        started: Arc::clone(&started),
+    };
+    let result = pool.install(|| {
+        let split = |queries: &[FastaRecord], _: Option<usize>| {
+            vec![XUnit {
+                batch: std::sync::Arc::new(queries.to_vec()),
+                range: 0..queries.len(),
+                last: true,
+                places: 1,
+                prep: None,
+            }]
+        };
+        let prepare = |_: &[FastaRecord],
+                       _: Option<&std::sync::Arc<ReaderBatchShape>>|
+         -> Result<UnitPrep> { unreachable!("no unit is prepared ahead") };
+        let search = |unit: &XUnit, alone: bool, scan_end: &dyn Fn()| {
+            let (lock, wake) = &*started;
+            let id = unit.queries()[0].internal_id.clone();
+            lock.lock().expect("the searches' starts").push((id, alone));
+            wake.notify_all();
+            scan_end();
+            Ok(unit_results(1, false))
+        };
+        x_flow(
+            4,
+            2,
+            usize::MAX,
+            2,
+            None,
+            QueryReader::Input(Box::new(reader)),
+            1,
+            Box::new(|_| 1),
+            &mut crate::blastinput::batch_reader::no_wait,
+            &split,
+            &prepare,
+            &search,
+            &mut |_: &[FastaRecord], _, _, results: Result<Vec<BatchResults>>| results.map(drop),
+            &mut |_: &[u8]| Ok(()),
+        )
+    });
+    result.expect("the flow's run");
+    let mut started = started.0.lock().unwrap().clone();
+    started.sort();
+    assert_eq!(
+        started,
+        [("0".to_string(), true), ("1".to_string(), true)],
+        "both units searched alone"
+    );
 }

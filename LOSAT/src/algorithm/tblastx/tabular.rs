@@ -261,7 +261,7 @@ pub(super) fn write_tblastx_tabular(
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Tblastx);
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
-    let mut buf: Vec<u8> = Vec::new();
+    let mut buf = crate::report::ostream::CutBuffer::of_writes(0);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     let (mut window, mut qrow, mut srow): (Vec<u8>, Vec<u8>, Vec<u8>) =
         (Vec::new(), Vec::new(), Vec::new());
@@ -295,8 +295,7 @@ pub(super) fn write_tblastx_tabular(
             tab.database,
             (!tab.unsearched[q_idx]).then_some(query_hits.len()),
         )?;
-        writer.write_all(&buf)?;
-        buf.clear();
+        buf.write_to(&mut *writer)?;
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
         let mut first = 0usize;
@@ -391,11 +390,16 @@ pub(super) fn write_tblastx_tabular(
                     crate::blastinput::app::Program::Tblastx,
                     engine_ident,
                 ) {
-                    return Err(crate::report::tabular::run_end(writer, &buf, end, || {
-                        if let Some(warnings) = warnings.as_deref_mut() {
-                            warnings.end_run();
-                        }
-                    }));
+                    return Err(crate::report::tabular::run_end(
+                        writer,
+                        &buf.bytes,
+                        end,
+                        || {
+                            if let Some(warnings) = warnings.as_deref_mut() {
+                                warnings.end_run();
+                            }
+                        },
+                    ));
                 }
                 // The texts of the row's lookups of the taxonomy database (`x_SetTaxInfoAll`,
                 // `x_SetTaxInfo`) follow the rows before it.
@@ -488,7 +492,7 @@ pub(super) fn write_tblastx_tabular(
                 ) {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &buf,
+                        &mut buf,
                         stop,
                         subjects.stopped_subject(stop.subject, stop.lineless),
                         program,
@@ -499,8 +503,7 @@ pub(super) fn write_tblastx_tabular(
                         },
                     ));
                 }
-                writer.write_all(&buf)?;
-                buf.clear();
+                buf.write_to(&mut *writer)?;
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);

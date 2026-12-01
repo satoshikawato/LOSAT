@@ -861,7 +861,7 @@ fn default_rows_stop_at_saccver() {
     };
     assert_eq!(rows.default_stop(b"q1", None, 0), None);
     let (written, stop) = rows.default_stop(b"q1", Some(failed), 3).unwrap();
-    assert_eq!(written, b"q1\t");
+    assert_eq!(written, [&b"q1"[..], b"\t"]);
     assert_eq!(stop.subject, 3);
     assert_eq!(stop.reason, FAILED_LOOKUP_NULL_POINTER);
     assert!(rows
@@ -908,7 +908,7 @@ fn row_stop_end_writes_the_bytes_before_and_refuses() {
     let mut ended = false;
     let error = row_stop_end(
         &mut out,
-        b"q1\t",
+        &mut b"q1\t".to_vec(),
         RowStop {
             subject: 1,
             reason: FAILED_LOOKUP_NULL_POINTER,
@@ -1471,7 +1471,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
     let mut out = Vec::new();
     let error = row_stop_end(
         &mut out,
-        &buf,
+        &mut buf.clone(),
         stop.unwrap(),
         failed_database_subject(1, None, None, true),
         "BLASTP",

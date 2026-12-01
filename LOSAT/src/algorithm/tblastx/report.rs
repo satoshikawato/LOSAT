@@ -1285,7 +1285,9 @@ pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
                 ),
                 hsp.hit.s_idx as usize,
             ) {
-                writer.write_all(&written)?;
+                for piece in written {
+                    writer.write_all(piece)?;
+                }
                 return Ok(Some(stop));
             }
             // One printed row is one HSP; the probe marks it without changing it.

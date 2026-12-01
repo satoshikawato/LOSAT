@@ -2836,7 +2836,7 @@ fn write_blastp_tabular_hit_lists(
                 {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &written,
+                        &mut crate::report::ostream::CutBuffer::of_insertions(&written),
                         stop,
                         stopped(stop.subject),
                         application,
@@ -2926,7 +2926,10 @@ fn write_blastp_tabular_hit_lists(
     // formatted (NCBI's `m_QueriesFormatted`): EXPERIMENT (LOSAT_X_BPQBLOCK) the last block of
     // the block search adds the queries of the blocks before it (`queries_before`).
     if outfmt == OutputFormat::TabularWithComments && epilog {
-        crate::report::tabular::write_outfmt7_epilog(&mut *writer, queries_before + query_titles.len())?;
+        crate::report::tabular::write_outfmt7_epilog(
+            &mut *writer,
+            queries_before + query_titles.len(),
+        )?;
         // The epilog's `CBlastTabularInfo` flushes the stream in its destructor.
         writer.ncbi_flush()?;
     }

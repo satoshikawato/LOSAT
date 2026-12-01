@@ -1221,7 +1221,7 @@ pub struct RowStop {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
 /// The end of the run at a row where NCBI has no result (`RowStop`): the report's bytes before
 /// the stop, `written` (the rows before it and the row's fields before its stop, NCBI's bytes),
-/// are written to `writer` and flushed (`ncbi_flush` for NCBI's destructor flush on the report
+/// are inserted into `writer` as NCBI inserts them (`RowOut::insert_into`) and flushed (`ncbi_flush` for NCBI's destructor flush on the report
 /// stream, `flush` for a library writer), the reads end (`end_reads`, as `run_end`: NCBI loads
 /// nothing after it), and LOSAT's refusal, which names the row's subject (`describe`, from
 /// `failed_record_title` or `failed_database_subject`) and the program, is the run's error.
@@ -1230,14 +1230,14 @@ pub struct RowStop {
 /// (PD-LOSAT-NCBI-DEFECTS rule 3), so the output is NCBI's up to them.
 pub fn row_stop_end(
     writer: &mut dyn crate::report::ostream::ReportWrite,
-    written: &[u8],
+    written: &mut dyn RowOut,
     stop: RowStop,
     describe: String,
     program: &str,
     end_reads: impl FnOnce(),
 ) -> anyhow::Error {
-    if let Err(error) = writer
-        .write_all(written)
+    if let Err(error) = written
+        .insert_into(&mut *writer)
         .and_then(|()| writer.ncbi_flush())
         .and_then(|()| writer.flush())
     {
@@ -1852,8 +1852,9 @@ pub struct TabularRows {
     /// `TabularSubject::index` of the subject of the last row that found its subject.
     last_found: Option<usize>,
     /// `sallseqid`, `sallgi`, `sallacc` as the rows whose lookup failed since the last row that
-    /// found its subject printed them; `None`: that row's own (its subject's ids).
-    failed_ids: Option<[Vec<u8>; 3]>,
+    /// found its subject printed them, with the ends of NCBI's insertions (each list and `;`);
+    /// `None`: that row's own (its subject's ids).
+    failed_ids: Option<[crate::report::ostream::CutBuffer; 3]>,
     /// Whether a row since that one emptied `m_SubjectId` (`FailedStage::SubjectId`), which a
     /// row whose load throws (`FailedStage::Bioseq`) then prints as it is.
     subject_id_emptied: bool,
@@ -1888,19 +1889,19 @@ impl TabularRows {
     /// `common::tabular::default_failure` for a `-subject` record's or database sequence's failed
     /// id or empty handle, or `LookupFailure::thrown` for a load that throws) reads the null
     /// `m_SubjectId` at `saccver`
-    /// (`failed_lookup_stop`, `None` for the default fields): the bytes of the row before it,
-    /// `qaccver` and a tab, and the stop (`row_stop_end`). `None`: the row is written. The one
-    /// check of every program's default fields.
-    pub fn default_stop(
+    /// (`failed_lookup_stop`, `None` for the default fields): the row's insertions before it,
+    /// `qaccver` and the tab (`Print`, each its own insertion), and the stop (`row_stop_end`).
+    /// `None`: the row is written. The one check of every program's default fields.
+    pub fn default_stop<'q>(
         &self,
-        query_id: &[u8],
+        query_id: &'q [u8],
         failure: Option<LookupFailure>,
         subject: usize,
-    ) -> Option<(Vec<u8>, RowStop)> {
+    ) -> Option<([&'q [u8]; 2], RowStop)> {
         let (at, reason) = row_stop_field(None, failure?, !self.started)?;
         debug_assert_eq!(at, 1);
         Some((
-            [query_id, b"\t"].concat(),
+            [query_id, b"\t"],
             RowStop {
                 subject,
                 reason,
@@ -2229,6 +2230,12 @@ pub trait RowOut {
     /// The end of one insertion of NCBI's, of the bytes added since the last end (nothing where
     /// none were added, `CutBuffer::end_open_insertion`).
     fn end_insertion(&mut self);
+    /// Inserts the bytes into `writer` as NCBI inserts them and empties `self`: a `Vec`'s bytes
+    /// as one insertion, a `CutBuffer`'s by its cuts (`CutBuffer::write_to`).
+    fn insert_into(
+        &mut self,
+        writer: &mut dyn crate::report::ostream::ReportWrite,
+    ) -> io::Result<()>;
 }
 
 impl RowOut for Vec<u8> {
@@ -2239,6 +2246,15 @@ impl RowOut for Vec<u8> {
 
     #[inline]
     fn end_insertion(&mut self) {}
+
+    fn insert_into(
+        &mut self,
+        writer: &mut dyn crate::report::ostream::ReportWrite,
+    ) -> io::Result<()> {
+        writer.write_all(self)?;
+        self.clear();
+        Ok(())
+    }
 }
 
 impl RowOut for crate::report::ostream::CutBuffer {
@@ -2250,6 +2266,13 @@ impl RowOut for crate::report::ostream::CutBuffer {
     #[inline]
     fn end_insertion(&mut self) {
         self.end_open_insertion();
+    }
+
+    fn insert_into(
+        &mut self,
+        writer: &mut dyn crate::report::ostream::ReportWrite,
+    ) -> io::Result<()> {
+        self.write_to(writer)
     }
 }
 
@@ -2294,21 +2317,23 @@ impl<'a> TabularWriter<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1238-1261
     /// outfmt 20's line of the field names (`PrintProlog` → `PrintFieldSpecs`; the programs write
-    /// it before the search, `write_field_names`).
+    /// it before the search, `write_field_names`): the delimiter before each name but the first,
+    /// each name and the line feed, each one insertion into `out`, as NCBI inserts them (its
+    /// field list has no repeats, `x_AddFieldToShow`, so its test against the first field is one
+    /// against the first place).
     pub fn prolog(&self, out: &mut dyn Write) -> io::Result<()> {
         if self.spec.kind != TabularKind::CsvWithHeader {
             return Ok(());
         }
-        let mut line = Vec::new();
         for (i, field) in self.spec.fields.iter().enumerate() {
             if i > 0 {
-                line.extend_from_slice(&self.spec.delimiter);
+                out.write_all(&self.spec.delimiter)?;
             }
-            line.extend_from_slice(field.name().as_bytes());
+            out.write_all(field.name().as_bytes())?;
         }
-        line.push(b'\n');
-        out.write_all(&line)
+        out.write_all(b"\n")
     }
 
     /// outfmt 7's lines before a query's rows (`PrintHeader`): the program, the query's title,
@@ -2520,7 +2545,7 @@ impl<'a> TabularWriter<'a> {
             // `m_SubjectIds` as the last row left it: the kept subject's lists, or those of the
             // failed rows since.
             let lists = rows.failed_ids.get_or_insert_with(|| {
-                let mut lists: [Vec<u8>; 3] = Default::default();
+                let mut lists: [crate::report::ostream::CutBuffer; 3] = Default::default();
                 if let Some(kept) = kept {
                     for (list, field) in lists.iter_mut().zip([
                         SubjectAllSeqIds,
@@ -2536,28 +2561,30 @@ impl<'a> TabularWriter<'a> {
             // before the one that throws; `SetSubjectId` of `list` in the catch pushes the Seq-align id
             // (tabular.cpp:1374-1378).
             if stage == FailedStage::SubjectIds {
-                lists.iter_mut().for_each(Vec::clear);
+                lists
+                    .iter_mut()
+                    .for_each(crate::report::ostream::CutBuffer::clear);
                 for line in lines.unwrap_or_default() {
                     for (list, field) in lists.iter_mut().zip([
                         SubjectAllSeqIds,
                         SubjectAllGis,
                         SubjectAllAccessions,
                     ]) {
-                        if !list.is_empty() {
-                            list.push(b';');
+                        if !list.bytes.is_empty() {
+                            push_separator(list, b";");
                         }
-                        push_defline_id(list, field, line);
+                        push_defline_id(&mut list.bytes, field, line);
                     }
                 }
             }
             for (n, list) in lists.iter_mut().enumerate() {
-                if !list.is_empty() {
-                    list.push(b';');
+                if !list.bytes.is_empty() {
+                    push_separator(list, b";");
                 }
                 match n {
-                    0 => list.extend_from_slice(pushed[0]),
-                    1 => push_num(list, pushed_gi),
-                    _ => list.extend_from_slice(pushed[1]),
+                    0 => list.bytes.extend_from_slice(pushed[0]),
+                    1 => push_num(&mut list.bytes, pushed_gi),
+                    _ => list.bytes.extend_from_slice(pushed[1]),
                 }
             }
         }
@@ -2581,7 +2608,6 @@ impl<'a> TabularWriter<'a> {
                 out.bytes().extend_from_slice(&spec.delimiter);
                 out.end_insertion();
             }
-            let out = out.bytes();
             if let Some((_, reason)) = stop.filter(|&(at, _)| at == i) {
                 return Some(RowStop {
                     subject: subject.index,
@@ -2602,14 +2628,62 @@ impl<'a> TabularWriter<'a> {
                                 SubjectSciNames | SubjectCommonNames | SubjectBlastNames
                             );
                         if quoted {
-                            write_quoted(out, NA);
+                            write_quoted(out.bytes(), NA);
                         } else {
-                            out.extend_from_slice(NA);
+                            out.bytes().extend_from_slice(NA);
                         }
                     }
                 }
                 continue;
             }
+            // The fields of several insertions (`x_PrintFrames`; `x_PrintSubjectAll*`: each
+            // list and `;`), written with their cuts (`RowOut`).
+            let lists = rows.failed_ids.as_ref();
+            match field {
+                // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:445-448
+                Frames => {
+                    push_num(out.bytes(), 0);
+                    push_separator(out, b"/");
+                    push_num(out.bytes(), 0);
+                    continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
+                // Where `x_SetSubjectIds` pushed a definition line without a Seq-id before the
+                // line that threw, `x_PrintSubjectAllAccessions` stops there with the same null
+                // pointer after the earlier lines' accessions and `;`.
+                SubjectAllAccessions
+                    if subject_set
+                        && lines.unwrap_or_default().iter().any(|line| line.lineless) =>
+                {
+                    for (n, line) in lines.unwrap_or_default().iter().enumerate() {
+                        if n > 0 {
+                            push_separator(out, b";");
+                        }
+                        if line.lineless {
+                            return Some(RowStop {
+                                subject: subject.index,
+                                reason: LINELESS_ACCESSION_NULL_POINTER,
+                                lineless: true,
+                            });
+                        }
+                        out.bytes().extend_from_slice(&line.accession);
+                    }
+                    continue;
+                }
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
+                    let n = match field {
+                        SubjectAllSeqIds => 0,
+                        SubjectAllGis => 1,
+                        _ => 2,
+                    };
+                    if let Some(lists) = lists {
+                        push_pieces(out, &lists[n]);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let out = out.bytes();
             if let Some(kept) = kept_id {
                 match field {
                     SubjectSeqId => out.extend_from_slice(kept.id),
@@ -2625,8 +2699,6 @@ impl<'a> TabularWriter<'a> {
                     continue;
                 }
             }
-            let lists = rows.failed_ids.as_ref();
-            let list = |n: usize| lists.map_or(&[][..], |lists| lists[n].as_slice());
             match field {
                 QuerySeqId => out.extend_from_slice(query.id),
                 QueryAccession => out.extend_from_slice(query.accession),
@@ -2642,31 +2714,8 @@ impl<'a> TabularWriter<'a> {
                 SubjectSeqId => out.extend_from_slice(b"Unknown"),
                 SubjectGi => push_num(out, 0),
                 SubjectAccession | SubjectAccessionVersion => {}
-                SubjectAllSeqIds => out.extend_from_slice(list(0)),
-                SubjectAllGis => out.extend_from_slice(list(1)),
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
-                // Where `x_SetSubjectIds` pushed a definition line without a Seq-id before the
-                // line that threw, `x_PrintSubjectAllAccessions` stops there with the same null
-                // pointer after the earlier lines' accessions and `;`.
-                SubjectAllAccessions
-                    if subject_set
-                        && lines.unwrap_or_default().iter().any(|line| line.lineless) =>
-                {
-                    for (n, line) in lines.unwrap_or_default().iter().enumerate() {
-                        if n > 0 {
-                            out.push(b';');
-                        }
-                        if line.lineless {
-                            return Some(RowStop {
-                                subject: subject.index,
-                                reason: LINELESS_ACCESSION_NULL_POINTER,
-                                lineless: true,
-                            });
-                        }
-                        out.extend_from_slice(&line.accession);
-                    }
-                }
-                SubjectAllAccessions => out.extend_from_slice(list(2)),
+                // Written above, with their insertions.
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions | Frames => {}
                 SubjectLength => push_num(out, if subject_set { subject.length } else { 0 }),
                 Evalue => {
                     write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
@@ -2677,7 +2726,6 @@ impl<'a> TabularWriter<'a> {
                 Score => push_num(out, hsp.score),
                 PercentIdentical => out.extend_from_slice(b"0.000"),
                 PercentPositives => out.extend_from_slice(b"0.00"),
-                Frames => out.extend_from_slice(b"0/0"),
                 QuerySeq | SubjectSeq | Btop => {}
                 SubjectStrand => out.extend_from_slice(NA),
                 QueryCovSubject => push_coverage(out, subject.qcovs),
@@ -2756,11 +2804,46 @@ impl<'a> TabularWriter<'a> {
             if *field == Frames {
                 let (q_frame, s_frame) = frames(hsp);
                 push_num(out.bytes(), q_frame);
-                out.end_insertion();
-                out.bytes().push(b'/');
-                out.end_insertion();
+                push_separator(out, b"/");
                 push_num(out.bytes(), s_frame);
                 continue;
+            }
+            // The other fields of several insertions (`x_PrintSubjectAll*`, `staxids`,
+            // `sskingdoms`, `salltitles`: each item and its separator), with their cuts.
+            match field {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
+                // `x_PrintSubjectAllAccessions`: writes `;` and each earlier line's accession
+                // before `s_GetSeqIdListString` throws on a definition line without a Seq-id.
+                SubjectAllAccessions if !subject.all_ids.is_empty() => {
+                    for (n, ids) in subject.all_ids.iter().enumerate() {
+                        if n > 0 {
+                            push_separator(out, b";");
+                        }
+                        if ids.lineless {
+                            return Some(RowStop {
+                                subject: subject.index,
+                                reason: LINELESS_ACCESSION_NULL_POINTER,
+                                lineless: true,
+                            });
+                        }
+                        out.bytes().extend_from_slice(&ids.accession);
+                    }
+                    continue;
+                }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-231
+                // `x_PrintSubjectAllGis` and `x_PrintSubjectAllAccessions` (tabular.cpp:238-264)
+                // are the same loop with `eGi` and `eAccession`.
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
+                    push_all_ids(out, *field, subject);
+                    continue;
+                }
+                SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
+                | SubjectBlastName | SubjectSuperKingdom | SubjectSciNames | SubjectCommonNames
+                | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
+                    self.subject_field(out, *field, subject, &names);
+                    continue;
+                }
+                _ => {}
             }
             let out = out.bytes();
             match field {
@@ -2773,30 +2856,8 @@ impl<'a> TabularWriter<'a> {
                 SubjectAccession => out.extend_from_slice(subject.accession),
                 SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
                 SubjectGi => push_num(out, subject.gi),
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
-                // `x_PrintSubjectAllAccessions`: writes `;` and each earlier line's accession
-                // before `s_GetSeqIdListString` throws on a definition line without a Seq-id.
-                SubjectAllAccessions if !subject.all_ids.is_empty() => {
-                    for (n, ids) in subject.all_ids.iter().enumerate() {
-                        if n > 0 {
-                            out.push(b';');
-                        }
-                        if ids.lineless {
-                            return Some(RowStop {
-                                subject: subject.index,
-                                reason: LINELESS_ACCESSION_NULL_POINTER,
-                                lineless: true,
-                            });
-                        }
-                        out.extend_from_slice(&ids.accession);
-                    }
-                }
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-231
-                // `x_PrintSubjectAllGis` and `x_PrintSubjectAllAccessions` (tabular.cpp:238-264)
-                // are the same loop with `eGi` and `eAccession`.
-                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
-                    push_all_ids(out, *field, subject)
-                }
+                // Written above, with their insertions.
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {}
                 SubjectLength => push_num(out, subject.length),
                 QueryStart => push_num(out, hsp.q_start),
                 QueryEnd => push_num(out, hsp.q_end),
@@ -2845,9 +2906,7 @@ impl<'a> TabularWriter<'a> {
                 }
                 SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
                 | SubjectBlastName | SubjectSuperKingdom | SubjectSciNames | SubjectCommonNames
-                | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
-                    self.subject_field(out, *field, subject, &names)
-                }
+                | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {}
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1063-1070
                 SubjectStrand => out.extend_from_slice(if !subject.nucleotide {
                     NA
@@ -2869,32 +2928,67 @@ impl<'a> TabularWriter<'a> {
     }
 
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its
-    /// subject (`kept_by_failed_row`: the taxonomy and the titles), with the row's names `names`.
+    /// subject (`kept_by_failed_row`: the taxonomy and the titles), with the row's names `names`,
+    /// in NCBI's insertions (`staxids`, `sskingdoms`, `salltitles`: each item and separator).
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:266-413
     #[inline(always)]
-    fn subject_field(
+    fn subject_field<O: RowOut + ?Sized>(
         &self,
-        out: &mut Vec<u8>,
+        row: &mut O,
         field: TabularField,
         subject: &TabularSubject<'_>,
         names: &RowNames<'_>,
     ) {
         let csv = self.spec.is_csv();
         match field {
+            SubjectTaxIds => {
+                if subject.taxonomy.taxids.is_empty() {
+                    row.bytes().extend_from_slice(NA);
+                }
+                for (n, taxid) in subject.taxonomy.taxids.iter().enumerate() {
+                    if n > 0 {
+                        push_separator(row, b";");
+                    }
+                    push_num(row.bytes(), *taxid);
+                }
+                return;
+            }
+            SubjectSuperKingdoms if !names.kingdoms.is_empty() => {
+                for (n, kingdom) in names.kingdoms.iter().enumerate() {
+                    if n > 0 {
+                        push_separator(row, b";");
+                    }
+                    row.bytes().extend_from_slice(kingdom);
+                }
+                return;
+            }
+            SubjectAllTitles => {
+                match subject.titles.filter(|titles| !titles.is_empty()) {
+                    Some(titles) => {
+                        for (n, title) in titles.iter().enumerate() {
+                            if n > 0 {
+                                push_separator(row, b"<>");
+                            }
+                            row.bytes().extend_from_slice(if title.is_empty() {
+                                NA
+                            } else {
+                                title
+                            });
+                        }
+                    }
+                    None => row.bytes().extend_from_slice(NA),
+                }
+                return;
+            }
+            _ => {}
+        }
+        // The fields of one insertion.
+        let out = row.bytes();
+        match field {
             SubjectTaxId => match subject.taxonomy.taxid {
                 0 => out.extend_from_slice(NA),
                 taxid => push_num(out, taxid),
             },
-            SubjectTaxIds => {
-                if subject.taxonomy.taxids.is_empty() {
-                    out.extend_from_slice(NA);
-                }
-                for (n, taxid) in subject.taxonomy.taxids.iter().enumerate() {
-                    if n > 0 {
-                        out.push(b';');
-                    }
-                    push_num(out, *taxid);
-                }
-            }
             // The names of `RowNames`: an empty singular name is `N/A`, an empty list of
             // plural names `N/A`; the scientific, common and blast names are quoted in a CSV
             // (`NStr::Quote`, so `N/A` too and an empty name not), the super kingdoms never.
@@ -2940,27 +3034,22 @@ impl<'a> TabularWriter<'a> {
                 Some(title) if !title.is_empty() => out.extend_from_slice(title),
                 _ => out.extend_from_slice(NA),
             },
-            SubjectAllTitles => match subject.titles.filter(|titles| !titles.is_empty()) {
-                Some(titles) => {
-                    for (n, title) in titles.iter().enumerate() {
-                        if n > 0 {
-                            out.extend_from_slice(b"<>");
-                        }
-                        out.extend_from_slice(if title.is_empty() { NA } else { title });
-                    }
-                }
-                None => out.extend_from_slice(NA),
-            },
             _ => unreachable!("not a field that a failed row keeps"),
         }
     }
 }
 
 /// `sallseqid`, `sallgi` or `sallacc` (`field`) of `subject` as its row prints them: the ids of
-/// its definition lines joined by `;`, or a subject's own ids where it has none.
+/// its definition lines joined by `;`, or a subject's own ids where it has none; each list and
+/// each `;` one insertion of NCBI's (`push_separator`).
 #[inline(always)]
-fn push_all_ids(out: &mut Vec<u8>, field: TabularField, subject: &TabularSubject<'_>) {
+fn push_all_ids<O: RowOut + ?Sized>(
+    out: &mut O,
+    field: TabularField,
+    subject: &TabularSubject<'_>,
+) {
     if subject.all_ids.is_empty() {
+        let out = out.bytes();
         match field {
             SubjectAllSeqIds => out.extend_from_slice(subject.id),
             SubjectAllGis => push_num(out, subject.gi),
@@ -2969,10 +3058,31 @@ fn push_all_ids(out: &mut Vec<u8>, field: TabularField, subject: &TabularSubject
     }
     for (n, ids) in subject.all_ids.iter().enumerate() {
         if n > 0 {
-            out.push(b';');
+            push_separator(out, b";");
         }
-        push_defline_id(out, field, ids);
+        push_defline_id(out.bytes(), field, ids);
     }
+}
+
+/// A separator inside a field (`;`, `<>`, the `/` of `frames`): NCBI inserts it on its own, after
+/// the item before it and before the item after it, each its own insertion.
+#[inline(always)]
+fn push_separator<O: RowOut + ?Sized>(out: &mut O, separator: &[u8]) {
+    out.end_insertion();
+    out.bytes().extend_from_slice(separator);
+    out.end_insertion();
+}
+
+/// The bytes of `pieces` with their insertions (`CutBuffer::insertion_ends`; the bytes after the
+/// last end open the field's last insertion).
+fn push_pieces<O: RowOut + ?Sized>(out: &mut O, pieces: &crate::report::ostream::CutBuffer) {
+    let mut at = 0;
+    for end in pieces.insertion_ends() {
+        out.bytes().extend_from_slice(&pieces.bytes[at..end]);
+        out.end_insertion();
+        at = end;
+    }
+    out.bytes().extend_from_slice(&pieces.bytes[at..]);
 }
 
 /// The id of one definition line that `sallseqid`, `sallgi` or `sallacc` (`field`) prints.

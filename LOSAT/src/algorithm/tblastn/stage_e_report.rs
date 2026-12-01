@@ -1233,7 +1233,7 @@ fn write_tabular(
                 if let Some((written, stop)) = rows.default_stop(query.shown_id(), failure, oid) {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &written,
+                        &mut crate::report::ostream::CutBuffer::of_insertions(&written),
                         stop,
                         stopped_subject(shown, subject_records, stop.subject),
                         "TBLASTN",

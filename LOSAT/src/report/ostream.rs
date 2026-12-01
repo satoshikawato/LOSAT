@@ -2461,6 +2461,16 @@ impl CutBuffer {
         }
     }
 
+    /// A buffer of `pieces`, each one insertion of NCBI's (`insertion`; an empty piece inserts
+    /// nothing).
+    pub fn of_insertions(pieces: &[&[u8]]) -> Self {
+        let mut buf = Self::of_writes(pieces.iter().map(|piece| piece.len()).sum());
+        for piece in pieces.iter().filter(|piece| !piece.is_empty()) {
+            buf.insertion(piece);
+        }
+        buf
+    }
+
     /// An insertion of NCBI's of `bytes` (`operator<<` of a string or a number): its end is cut.
     #[inline]
     pub fn insertion(&mut self, bytes: &[u8]) {
@@ -2505,6 +2515,15 @@ impl CutBuffer {
             .write(writer, &self.bytes, 0, self.bytes.len());
         self.clear();
         result
+    }
+
+    /// Where the buffer's insertions end (its `Cut::Insertion`s), in order.
+    pub fn insertion_ends(&self) -> impl Iterator<Item = usize> + '_ {
+        self.cuts
+            .0
+            .iter()
+            .filter(|(_, cut)| matches!(cut, Cut::Insertion))
+            .map(|&(at, _)| at)
     }
 
     /// Empties the buffer (its bytes and cuts).

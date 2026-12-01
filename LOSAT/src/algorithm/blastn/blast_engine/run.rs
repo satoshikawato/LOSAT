@@ -5951,7 +5951,7 @@ fn post_process_hits_and_write(
                     // A row where NCBI has no result ends the run after the bytes before its stop.
                     return Err(crate::report::tabular::row_stop_end(
                         &mut writer,
-                        &[],
+                        &mut Vec::<u8>::new(),
                         stop,
                         stopped_subject(report, stop.subject),
                         report.app.name(),

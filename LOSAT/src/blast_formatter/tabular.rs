@@ -71,6 +71,13 @@ use crate::seqid::ParsedSeqId;
 pub(super) trait ReportSink {
     /// Writes `bytes` to the stream.
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    /// Inserts `part` into the stream as NCBI inserts it (`CutBuffer::write_to`; by default its
+    /// bytes as one write) and empties it.
+    fn insert(&mut self, part: &mut crate::report::ostream::CutBuffer) -> Result<()> {
+        let written = self.write(&part.bytes);
+        part.clear();
+        written
+    }
     /// NCBI's `put` of `byte` into the stream (`report::ostream::ReportWrite::ncbi_put`).
     fn put(&mut self, byte: u8) -> Result<()> {
         self.write(&[byte])
@@ -1101,9 +1108,9 @@ pub(super) fn print_object(
     let print_prolog = |sink: &mut dyn ReportSink| -> Result<()> {
         if spec.kind == TabularKind::CsvWithHeader {
             post_warning(sink);
-            let mut line = Vec::new();
+            let mut line = crate::report::ostream::CutBuffer::of_writes(0);
             writer.prolog(&mut line)?;
-            sink.write(&line)?;
+            sink.insert(&mut line)?;
             sink.flush()?;
         }
         Ok(())
@@ -1372,7 +1379,9 @@ pub(super) fn print_object(
                 }
             },
         };
-        let mut out = Vec::new();
+        // The query's report as NCBI inserts it (`CutBuffer::of_writes`: each piece of the
+        // header, `TabularWriter::row`'s cuts).
+        let mut out = crate::report::ostream::CutBuffer::of_writes(0);
         writer.header_of(
             &mut out,
             iteration,
@@ -1405,7 +1414,7 @@ pub(super) fn print_object(
                     q_idx,
                 ) {
                     Ok(sequences) => sequences,
-                    Err(end) => return Err(end_at_row(sink, &out, end)),
+                    Err(end) => return Err(end_at_row(sink, &mut out, end)),
                 };
                 if let Some(length) = row.frame_lengths[0] {
                     ctx.query_length = i64::from(length);
@@ -1483,7 +1492,7 @@ pub(super) fn print_object(
                 kept.as_ref(),
                 &hsp,
             ) {
-                sink.write(&out)?;
+                sink.insert(&mut out)?;
                 sink.flush()?;
                 let describe = match &subjects.sources[stop.subject] {
                     SubjectSource::Database { oid, .. } => {
@@ -1507,20 +1516,20 @@ pub(super) fn print_object(
                     post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &shown)?;
                 }
                 // `CBlastTabularInfo`'s destructor flushes the rows before the exception.
-                sink.write(&out)?;
+                sink.insert(&mut out)?;
                 sink.flush()?;
                 return Err(error);
             }
         }
-        sink.write(&out)?;
+        sink.insert(&mut out)?;
         sink.flush()?;
     }
     // `PrintEpilog`: outfmt 7's count of the queries formatted.
     if commented {
         post_warning(sink);
-        let mut line = Vec::new();
+        let mut line = crate::report::ostream::CutBuffer::of_writes(0);
         writer.epilog(&mut line, plans.len())?;
-        sink.write(&line)?;
+        sink.insert(&mut line)?;
         sink.flush()?;
     }
     Ok(())
@@ -1767,7 +1776,7 @@ fn entry_of<'e, 'd>(entries: &'e [Option<SubjectEntry<'d>>], s_idx: usize) -> &'
 /// the rows before it (`out`, written first).
 fn post_row_texts(
     sink: &mut dyn ReportSink,
-    out: &mut Vec<u8>,
+    out: &mut crate::report::ostream::CutBuffer,
     names: Option<&TabularNames>,
     spec: &TabularSpec,
     writer: &TabularWriter,
@@ -1776,8 +1785,7 @@ fn post_row_texts(
     if let (Some(names), true) = (names, writer.sets_subject(subject)) {
         let text = names.row_messages(spec, subject.taxonomy);
         if !text.is_empty() {
-            sink.write(out)?;
-            out.clear();
+            sink.insert(out)?;
             sink.post(&text);
         }
     }
@@ -2160,10 +2168,14 @@ pub(super) enum LetterEnd {
 
 /// The end of the run at a row whose letters do not read: the rows before it (`before`) are
 /// written and flushed, then NCBI's exception (exit status 255); a refusal writes nothing.
-fn end_at_row(sink: &mut dyn ReportSink, before: &[u8], end: LetterEnd) -> anyhow::Error {
+fn end_at_row(
+    sink: &mut dyn ReportSink,
+    before: &mut crate::report::ostream::CutBuffer,
+    end: LetterEnd,
+) -> anyhow::Error {
     match end {
         LetterEnd::Exception(exception) => {
-            if let Err(error) = sink.write(before).and_then(|()| sink.flush()) {
+            if let Err(error) = sink.insert(before).and_then(|()| sink.flush()) {
                 return error;
             }
             crate::cli::NativeError::exception(&exception).into()

@@ -1125,7 +1125,9 @@ pub(crate) fn write_query_rows<W: Write>(
                 if let Some((written, stop)) =
                     rows.default_stop(query_id, failure, hsp.s_idx as usize)
                 {
-                    writer.write_all(&written)?;
+                    for piece in written {
+                        writer.write_all(piece)?;
+                    }
                     return Ok(Some(stop));
                 }
                 if let Some(probe) = probe.as_mut() {
@@ -1156,7 +1158,9 @@ pub(crate) fn write_query_rows<W: Write>(
             .get(first.q_idx as usize)
             .map_or(&b"unknown"[..], |id| id.as_ref());
         if let Some((written, stop)) = rows.default_stop(query_id, failure, first.s_idx as usize) {
-            writer.write_all(&written)?;
+            for piece in written {
+                writer.write_all(piece)?;
+            }
             return Ok(Some(stop));
         }
         rows.found(first.s_idx as usize);

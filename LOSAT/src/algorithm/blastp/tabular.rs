@@ -778,7 +778,7 @@ fn write_tabular_rows<const RPS: bool>(
     };
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
-    let mut buf: Vec<u8> = Vec::new();
+    let mut buf = crate::report::ostream::CutBuffer::of_writes(0);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     // The index of the next HSP in the final hit lists (the probe's HSP number).
     let mut hsp_index: HspIndex = 0;
@@ -818,8 +818,7 @@ fn write_tabular_rows<const RPS: bool>(
             tab.database,
             num_hits,
         )?;
-        writer.write_all(&buf)?;
-        buf.clear();
+        buf.write_to(&mut *writer)?;
         let Some(hit_list) = hit_list else {
             // `~CBlastTabularInfo` of the query's report flushes the stream.
             writer.ncbi_flush()?;
@@ -880,7 +879,7 @@ fn write_tabular_rows<const RPS: bool>(
             for (index_in_list, hsp) in hsp_list.hsps.iter().enumerate() {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
                     return Err(crate::report::tabular::query_sequence_end(
-                        writer, &buf, coding,
+                        writer, &buf.bytes, coding,
                     ));
                 }
                 // The Seq-align's `num_ident` (the engine's count where the reports' recount
@@ -907,7 +906,7 @@ fn write_tabular_rows<const RPS: bool>(
                 ) {
                     return Err(crate::report::tabular::run_end(
                         writer,
-                        &buf,
+                        &buf.bytes,
                         exception,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
@@ -961,7 +960,7 @@ fn write_tabular_rows<const RPS: bool>(
                 ) {
                     return Err(crate::report::tabular::row_stop_end(
                         writer,
-                        &buf,
+                        &mut buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
                         tab.app.name(),
@@ -972,8 +971,7 @@ fn write_tabular_rows<const RPS: bool>(
                         },
                     ));
                 }
-                writer.write_all(&buf)?;
-                buf.clear();
+                buf.write_to(&mut *writer)?;
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
                     probe.end(hsp_index);

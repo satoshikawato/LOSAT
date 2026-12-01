@@ -1130,3 +1130,79 @@ fn subject_starts_past_int4_merge_as_their_values() {
         [0, far, near + 7, 3, far + 3, -1, 4, far + 4, near + 10]
     );
 }
+
+/// `Probe`'s sequences with its subjects' letters moved to start at `base` (a subject of more
+/// than `base` letters whose records the probe holds from there on).
+struct FarProbe<'p> {
+    probe: &'p Probe,
+    base: u64,
+}
+
+impl Sequences for FarProbe<'_> {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        self.probe.rows_match(a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        let base = if seq == SeqKey::Query { 0 } else { self.base };
+        self.probe.letters(seq, from - base, to - base, out);
+    }
+
+    fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        self.probe.label(seq, out);
+    }
+
+    fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
+        self.probe.masks(seq, out);
+    }
+}
+
+// The subject's coordinates of a section (outfmt 1-4) are their values past 2^31 (`TSeqPos` in
+// NCBI's `CDisplaySeqalign`; line RG-D2 item ls widens a subject's positions for subjects of
+// 2^31 letters or more, Owner 2026-11-30 Q-LS-OUT=A): an ungapped HSP of 12 letters whose subject
+// row starts at 2^31, 2^32 - 1, 2^32 and 2^33 + 5 (1-based), written as the digits of those
+// starts and of their ends, 11 letters on, in the columns of a 10-digit position.
+#[test]
+fn subject_coordinates_past_int4_are_their_values() {
+    let probe = probe("q100", 1, &["s100"]);
+    for first in [1u64 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
+        let base = first - 1;
+        let mut hsps = Hsps::default();
+        hsps.push_dense_seg(0, &[0, 0], &[12], 0, base, HspStrands::default());
+        let far = FarProbe {
+            probe: &probe,
+            base,
+        };
+        for format in 1..=4u8 {
+            let view = View {
+                identity: matches!(format, 1 | 3),
+                anchored: matches!(format, 1 | 2),
+                html: false,
+            };
+            let mut out = Vec::new();
+            write_section(&mut out, view, 60, &hsps, &far).expect("the section");
+            let row = if view.identity {
+                "............"
+            } else {
+                "MFPCDVENWCTH"
+            };
+            assert_eq!(
+                String::from_utf8(out).expect("ASCII"),
+                format!(
+                    "\nQuery_1    1           MFPCDVENWCTH  12\nSubject_1  {first}  {row}  {}\n\n",
+                    first + 11
+                ),
+                "format {format}, first {first}"
+            );
+        }
+    }
+}
+
+// The size of one match of a section's merge (`aln_mix::MixMatch`, one per segment of the
+// section's HSPs) with its starts widened to 64 bits (line RG-D2 item ls; the table of the
+// widened types: core/subject_pos_tests.rs): 48 bytes on dev 31bf4cd43e, 56 here.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn widened_mix_match_has_the_measured_size() {
+    assert_eq!(std::mem::size_of::<super::aln_mix::MixMatch>(), 56);
+}

@@ -1185,7 +1185,7 @@ fn held_reach(ordered: &[TblastxHsp], rank: usize) -> shared::HeldReach {
         .filter(|hsp| hsp.hit.s_idx as usize == rank)
         .map(|hsp| hsp.hit.s_start.max(hsp.hit.s_end))
         .max()
-        .map_or(0, |end| usize::try_from(end).unwrap_or(0));
+        .unwrap_or(0);
     shared::HeldReach { end, minus: false }
 }
 

@@ -2315,8 +2315,9 @@ impl CutMark {
 
 /// An end at `distance` bytes after the cut before, a `put`'s or an insertion's: the distance's
 /// low 6 bits and `put` in a byte (its high bit set where more bytes follow), the rest in bytes of
-/// 7 bits, low first, each with its high bit set but the last (LEB128).
-#[inline]
+/// 7 bits, low first, each with its high bit set but the last (LEB128). An end within 63 bytes
+/// of the cut before, most of them, is pushed in place (`Cuts::push`).
+#[inline(never)]
 fn push_end(ends: &mut Vec<u8>, distance: usize, put: bool) {
     let first = u8::from(put) | ((distance & 0x3F) as u8) << 1;
     let mut rest = distance >> 6;
@@ -2337,15 +2338,28 @@ impl Cuts {
     #[inline]
     pub fn push(&mut self, at: usize, cut: Cut) {
         debug_assert!(self.last <= at);
-        match cut {
-            Cut::Insertion => push_end(&mut self.ends, at - self.last, false),
-            Cut::Put => push_end(&mut self.ends, at - self.last, true),
-            Cut::Site(_) | Cut::Flush => self.others.push(OtherCut {
-                ends: self.ends.len(),
-                at,
-                cut,
-            }),
+        let put = match cut {
+            Cut::Insertion => false,
+            Cut::Put => true,
+            Cut::Site(_) | Cut::Flush => return self.push_other(at, cut),
+        };
+        let distance = at - self.last;
+        if distance < 0x40 {
+            self.ends.push(u8::from(put) | (distance as u8) << 1);
+        } else {
+            push_end(&mut self.ends, distance, put);
         }
+        self.last = at;
+    }
+
+    /// A region or a flush at `at` (`Cuts::push`), after the ends so far.
+    #[inline(never)]
+    fn push_other(&mut self, at: usize, cut: Cut) {
+        self.others.push(OtherCut {
+            ends: self.ends.len(),
+            at,
+            cut,
+        });
         self.last = at;
     }
 
@@ -2472,16 +2486,28 @@ impl CutRun<'_> {
     #[inline]
     pub fn take_while_end(&mut self, take: impl Fn(usize) -> bool) -> Option<usize> {
         let mut taken = None;
-        loop {
+        while let Some((&first, ends)) = self.ends.split_first() {
+            // An end in one byte (`push_end`), most of them, is read in place.
+            if first & 0x80 == 0 {
+                let end = self.at + usize::from(first >> 1);
+                if !take(end) {
+                    break;
+                }
+                self.ends = ends;
+                self.at = end;
+                taken = Some(end);
+                continue;
+            }
             let mut ahead = *self;
             match ahead.next() {
                 Some((end, _)) if take(end) => {
                     *self = ahead;
                     taken = Some(end);
                 }
-                _ => return taken,
+                _ => break,
             }
         }
+        taken
     }
 
     /// The bytes of an end's distance after its first (`push_end`).

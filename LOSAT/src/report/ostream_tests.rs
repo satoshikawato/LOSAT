@@ -1779,6 +1779,30 @@ fn cuts_read_back_as_pushed() {
     assert_eq!((cuts.cuts(), cuts.last_at()), (Vec::new(), 0));
 }
 
+/// `CutRun::take_while_end` takes the ends before a limit, of one byte and of more, as `next`
+/// reads them, and leaves the run at the first end it does not take.
+#[test]
+fn cut_run_takes_the_ends_before_a_limit() {
+    let mut cuts = Cuts::default();
+    let mut ends = Vec::new();
+    let mut at = 0;
+    for distance in [3usize, 0, 63, 64, 1, 8_192, 2, 2] {
+        at += distance;
+        cuts.push(at, Cut::Insertion);
+        ends.push(at);
+    }
+    for limit in 0..=at + 1 {
+        let mut run = CutRun {
+            ends: &cuts.ends,
+            at: 0,
+        };
+        let before = ends.iter().filter(|&&end| end < limit).count();
+        let taken = run.take_while_end(|end| end < limit);
+        assert_eq!(taken, before.checked_sub(1).map(|last| ends[last]));
+        assert_eq!(run.map(|(end, _)| end).collect::<Vec<_>>(), ends[before..]);
+    }
+}
+
 /// `Cuts::extend` keeps the regions and flushes of the cuts it appends, at their new indexes,
 /// and the distance of their first end from the last cut before: the cuts are those pushed one
 /// by one.

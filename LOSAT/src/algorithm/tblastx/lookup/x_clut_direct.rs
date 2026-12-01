@@ -2419,7 +2419,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
     let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
-    let mask = (1u32 << X_BUCKET_SHIFT) - 1;
+    const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
     let pooled = fill.pooled;
 
     // The vectors in the count-and-fill builder's order: the starts (its counts) first, the hits
@@ -2597,14 +2597,20 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
                     .unwrap_or_else(PoisonError::into_inner)
                     .take()
                     .expect("each run taken once");
-                // Locals of the task (copies; the loop's closure would otherwise reload them from the
+                assert!(cursors.len() > buckets);
+                // Local copy of the task (the loop's closure would otherwise reload it from the
                 // task's captures at each append: the raw write to `hits` may alias those).
-                let (out, mask) = (out, mask);
+                let out = out;
                 for &(query_offset, appends) in per_offset.iter().rev() {
                     debug_assert!((query_offset as u32) < 1 << (u32::BITS - X_BUCKET_SHIFT));
                     let high = (query_offset as u32) << X_BUCKET_SHIFT;
                     targets.pop_back(appends as usize, |index| {
-                        let cursor = &mut cursors[(index >> X_BUCKET_SHIFT) as usize];
+                        // SAFETY: `x_bucket_starts` already indexed `0..buckets` with
+                        // `(index >> X_BUCKET_SHIFT)` for every entry in `targets`, and
+                        // `cursors.len() > buckets`.
+                        let cursor = unsafe {
+                            cursors.get_unchecked_mut((index >> X_BUCKET_SHIFT) as usize)
+                        };
                         *cursor -= 1;
                         // SAFETY: the offsets' appends are the run's record in order, and the run's
                         // cursor in bucket b starts at the end of its slots there and moves back
@@ -2612,7 +2618,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
                         // stays within the run's slots of the bucket, below `bucket_starts[b + 1] <=
                         // total = hits.len()`; the runs' slots are disjoint, and `hits` is not
                         // touched otherwise until the pass ends.
-                        unsafe { out.write(*cursor as usize, (high | (index & mask)) as i32) };
+                        unsafe { out.write(*cursor as usize, (high | (index & MASK)) as i32) };
                     });
                 }
                 drop(per_offset);
@@ -2773,13 +2779,14 @@ fn x_record_bucket(
     let out = hits.as_mut_ptr();
     for &packed in part {
         let at = &mut slots[(packed & MASK) as usize];
+        let slot = *at;
+        *at = slot + 1;
         // SAFETY: a cell's cursor starts at its start and moves on once per append to the cell,
         // which the counts counted, so it stays within the bucket's slots of the range's `hits`.
         unsafe {
-            out.add(*at as usize)
+            out.add(slot as usize)
                 .write((packed >> X_BUCKET_SHIFT) as i32)
         };
-        *at += 1;
     }
     // A cursor ends at the cell's end.
     for &cell in overflowed.iter() {

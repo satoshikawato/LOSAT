@@ -61,7 +61,9 @@ function browserThreads(): Map<string, Thread> {
     let type = '';
     try {
       tids = readdirSync(`/proc/${pid}/task`);
-      type = /(?:^|\0)--type=([^\0]*)/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))?.[1] ?? '';
+      // Chromium writes its command line over its arguments as one string, with spaces between them (its process
+      // title), so an argument ends at a space as well as at a NUL.
+      type = /(?:^|[\0 ])--type=([^\0 ]*)/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))?.[1] ?? '';
     } catch {
       continue;
     }
@@ -150,15 +152,17 @@ export async function describePages(pages: readonly Pick<Page, 'evaluate'>[], ms
   const answers = await Promise.all(
     pages.map(async (page, index) => {
       const start = Date.now();
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const call = page.evaluate(() => true).then(
+        () => `answered a call in ${Date.now() - start} ms`,
+        (error: unknown) => `failed a call: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`,
+      );
       const answer = await Promise.race([
-        page.evaluate(() => true).then(
-          () => `answered a call in ${Date.now() - start} ms`,
-          (error: unknown) => `failed a call: ${String(error instanceof Error ? error.message : error).split('\n')[0]}`,
-        ),
-        new Promise<undefined>((resolve) => (timer = setTimeout(resolve, ms))),
+        call,
+        new Promise<undefined>((resolve) => {
+          const timer = setTimeout(resolve, ms);
+          void call.then(() => clearTimeout(timer));
+        }),
       ]);
-      clearTimeout(timer);
       if (answer === undefined) silent = true;
       return `page ${index + 1} of ${pages.length} ${answer ?? `did not answer a call in ${ms / 1000} s`}`;
     }),

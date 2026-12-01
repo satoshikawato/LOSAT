@@ -18,10 +18,12 @@ afterEach(() => {
 
 /**
  * A child process that stands in for a Chromium renderer: `sh` with `--type=renderer` on its command line, running
- * `script` with shell built-ins only (so `sh` itself is the process that waits or works).
+ * `script` with shell built-ins only (so `sh` itself is the process that waits or works). `title`: the arguments as one
+ * string with spaces, as Chromium's process title leaves them in /proc/<pid>/cmdline.
  */
-function renderer(script: string): void {
-  children.push(spawn('sh', ['-c', script, '--type=renderer'], { stdio: ['pipe', 'ignore', 'ignore'] }));
+function renderer(script: string, title = false): void {
+  const type = title ? 'chrome --type=renderer --lang=en-US' : '--type=renderer';
+  children.push(spawn('sh', ['-c', script, type], { stdio: ['pipe', 'ignore', 'ignore'] }));
 }
 
 /** The list that follows `label` in describeBrowserThreads' text. */
@@ -44,8 +46,8 @@ describe.skipIf(!PROC)('describeBrowserThreads: the main thread of each process'
     expect(mains).toMatch(/(?:^|, )sh renderer \d+\.\d\d \(S[ )]/);
   });
 
-  it('names one that works, with its share of a CPU', async () => {
-    renderer('while :; do :; done');
+  it('names one that works, with its share of a CPU (its command line as Chromium titles it)', async () => {
+    renderer('while :; do :; done', true);
     const mains = list(await describeBrowserThreads(1_000), 'Main thread of each process');
     const share = /(?:^|, )sh renderer (\d+\.\d\d) \(R[ )]/.exec(mains);
     expect(share, mains).not.toBeNull();

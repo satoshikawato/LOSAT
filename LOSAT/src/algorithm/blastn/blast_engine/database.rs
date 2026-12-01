@@ -1084,8 +1084,8 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:121-133
     /// The stored masks of database sequence `ordinal` for the algorithm `algo_id`, in the order
     /// they are stored (`[start, end)`), which the reports of a masked search show in lowercase
-    /// where they meet an HSP (`db_mask_search::shown_db_subject_masks`); `masks` is the
-    /// reports' block buffer.
+    /// where they meet an HSP (read by `db_mask_search::DbRowMasks`, which wraps
+    /// `shown_db_subject_masks`); `masks` is the reports' block buffer.
     pub(super) fn display_masks(
         &self,
         ordinal: u32,

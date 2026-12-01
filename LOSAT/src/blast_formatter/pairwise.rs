@@ -627,13 +627,7 @@ pub(super) fn print_object(
     let codes = super::tabular::genetic_codes(options);
     // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the Std-seg
     // conversion stay the program's (`translated`).
-    let rows = object_rows(
-        &planned,
-        &queries,
-        translated,
-        nucleotide || psi_task,
-        &codes,
-    );
+    let rows = object_rows(&planned, &queries, translated, nucleotide, psi_task);
     validate_object_hits(
         &planned,
         &queries,
@@ -1395,36 +1389,49 @@ fn write_query_range(
 /// (`program`: the prolog, the epilog, the genetic codes `codes` and the Std-seg conversion) and
 /// shows each Seq-align by its own rows' widths (NCBI BLAST+ 2.17.0, two archives in one file,
 /// review R-4C-1 of line RG-F3). An object is one search, whose Seq-aligns share their widths:
-/// the first that converts decides (a Std-seg of rows without widths decides nothing; rows of
-/// width 1 decide for a protein query). The program's writer stays for TBLASTX, the nucleotide
-/// programs and psiblast (`keep`), and where the rows need a genetic code of 0.
+/// the first that converts decides (a Std-seg of rows without widths decides nothing). The
+/// program's writer stays for TBLASTX, psiblast (`keep`), rows of width 1 of a nucleotide query,
+/// and rows of a translated query under a nucleotide program. Rows of a translated subject whose
+/// genetic code is 0 (a TBLASTN object under BLASTX, BLASTP or BLASTN) get TBLASTN's writer, whose
+/// display of each HSP stops at that code (`untranslatable`).
 fn object_rows(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'_>],
     program: Option<Translated>,
+    nucleotide: bool,
     keep: bool,
-    codes: &GeneticCodes,
 ) -> Option<Translated> {
     if keep || program == Some(Translated::Tblastx) {
         return program;
     }
-    let rows = planned.iter().enumerate().find_map(|(q, pq)| {
-        pq.aligns.iter().find_map(|(align, _)| {
-            let ds = align.dense_seg(false).ok()?;
-            match ds.widths {
-                [1, 1] if !ds.translated && !queries[q].nucleotide() => Some(None),
-                [3, 1] => Some(Some(Translated::Blastx)),
-                [1, 3] => Some(Some(Translated::Tblastn)),
-                _ => None,
-            }
+    planned
+        .iter()
+        .enumerate()
+        .find_map(|(q, pq)| {
+            pq.aligns.iter().find_map(|(align, _)| {
+                let ds = align.dense_seg(false).ok()?;
+                match ds.widths {
+                    [1, 1] if ds.translated => None,
+                    [1, 1] if queries[q].nucleotide() => Some(program),
+                    [1, 1] => Some(None),
+                    [3, 1] if nucleotide => Some(program),
+                    [3, 1] => Some(Some(Translated::Blastx)),
+                    [1, 3] => Some(Some(Translated::Tblastn)),
+                    _ => None,
+                }
+            })
         })
-    });
-    match rows {
-        Some(Some(Translated::Blastx)) if codes.numbers[0] == 0 => program,
-        Some(Some(Translated::Tblastn)) if codes.numbers[1] == 0 => program,
-        Some(rows) => rows,
-        None => program,
-    }
+        .unwrap_or(program)
+}
+
+/// Whether NCBI's display cannot translate a row of the widths `widths`: a row of width 3 whose
+/// genetic code names no table (`GeneticCodes::display`; the database's 0 under BLASTX, BLASTP
+/// and BLASTN, whose objects' TBLASTN rows a file of two archives gives, review R-4C-1 of line
+/// RG-F3). Outfmt 0 then skips each HSP in its own `try` (`PairwiseEdge::NullbSkipTranslate`), and
+/// the query-anchored section stops at the same code (`aln_vec::UnknownGeneticCode`); the
+/// description table and the sorts read the Seq-align's scores and ranges alone.
+fn untranslatable(widths: [u32; 2], codes: &GeneticCodes) -> bool {
+    (0..2).any(|row| widths[row] == 3 && codes.display(row).is_none())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2288
@@ -1570,7 +1577,10 @@ fn validate_object_hits<'r>(
             ];
             let core = hsp_core(align, &ds, nucleotide, translated, lengths, scratch)
                 .map_err(read_stop)?;
-            if core.aln.width(0) == 3 || core.aln.width(1) == 3 {
+            // A row that the display cannot translate is not read (`untranslatable`).
+            if (core.aln.width(0) == 3 || core.aln.width(1) == 3)
+                && !untranslatable(ds.widths, codes)
+            {
                 let plus = pair_plus(ds.strands, ds.first_minus);
                 let row_letters = letters
                     .letters(range, Some(plus), codes, scope, inputs, source, q)
@@ -1696,6 +1706,15 @@ fn build_query_hits<'r>(
         };
         if empty_rows(&ds, translated) {
             out.push(empty_rows_hit(align, &ds, q as u32, *s_idx, &context).map_err(read_stop)?);
+            continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+        // A row that the display cannot translate: outfmt 0 skips the HSP (`untranslatable`).
+        if untranslatable(ds.widths, codes) {
+            let mut hit = pairwise_hit(align, &ds, q as u32, *s_idx, &context, None, scratch)
+                .map_err(read_stop)?;
+            hit.edge = PairwiseEdge::NullbSkipTranslate;
+            out.push(hit);
             continue;
         }
         let hit = if with_rows {

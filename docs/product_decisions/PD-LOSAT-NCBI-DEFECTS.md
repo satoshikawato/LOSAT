@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.142
+- Version: 1.143
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1196,7 +1196,11 @@
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
-  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142)
+  on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
+  1.143 2026-12-01 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
+  makes the OIDs of a later volume overlap those of an earlier one; every other layout of such a volume beside
+  volumes that hold sequences read as NCBI reads it; line RG item T8m-MIX, decided by the Owner on 2026-12-01 at
+  16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed Q-T8m-MIX: A; numbered after dev's 1.142)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5947,9 +5951,9 @@ or need NCBI's object manager to reproduce. LOSAT refuses them instead (line DBI
 `DECISIONS.md` 9, 20 and 21, line DI-7 for the query's id), under the maintainer's standing
 delegation, which the maintainer accepted on 2026-11-02 with version 1.10. Each is a row of the table
 in [`PD-LOSAT-DATABASE-SEARCH`](PD-LOSAT-DATABASE-SEARCH.md), which also lists refusals that rule 4
-would port. The last five entries are not of these. The last (version 1.102, psiblast line item PS10e), the one
-before it (version 1.81, line NP item M4c-1), the one before that (version 1.60, line RG item D5a)
-and the one before those (version 1.54, line RG item X5) say so themselves. The one before them (version 1.45, line RG item D3-1) is not either: it concerns a PSSM
+would port. The last six entries are not of these. The last five of them (version 1.143, line RG item T8m-MIX;
+version 1.102, psiblast line item PS10e; version 1.81, line NP item M4c-1; version 1.60, line RG item D5a; and
+version 1.54, line RG item X5) say so themselves. The one before them (version 1.45, line RG item D3-1) is not either: it concerns a PSSM
 query's Seq-ids, not a database; it is Owner-delegated (standing instruction 2026-09-29, restated
 2026-10-07), not under the acceptance of 2026-11-02; and it has no row in PD-LOSAT-DATABASE-SEARCH.
 Version 1.45's rejection of well-formed BitMagic data was removed in version 1.58: line RG item
@@ -6127,6 +6131,34 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   stays refused, at read E. LOSAT's gapped traceback already skips the extension to the right as
   NCBI's does. This list is what reading the code found; no such HSP has been run through LOSAT's
   later stages (the e-values and bit scores, the order of the hits, the reports).
+
+- A version 4 database whose volume of 2^31 sequences or more (a negative `int` count to NCBI) lies
+  between volumes that hold sequences so that the OIDs of a later volume overlap those of an
+  earlier one (version 1.143, 2026-12-01, line RG item T8m-MIX, the Owner's decision; not of the
+  database class above). NCBI gives each volume the OIDs `[start, start + count)` of its `int`
+  count, `start` the sum of the counts before it (`seqdbvolset.hpp:97-101`), so a negative count
+  in the middle starts the next volume inside the range of the one before it. `FindVol`
+  (`seqdbvolset.hpp:245-275`) answers an OID of both volumes from `m_RecentVol`, one cache per
+  process that the threads share (`:639`), else from the first volume in list order. At one
+  thread `blastdbcmd -entry all`, makeblastdb and the maskers read the earlier volume, an
+  accession of the later volume prints the earlier volume's sequence, BLASTP and BLASTX hits show
+  the later volume's, and BLASTN and TBLASTX end with exit status 2 ("region beyond sequence
+  range", `seqdbvol.cpp:1561`); at more than one thread (`x_FillSeqBuffer`,
+  `seqdbimpl.cpp:684-713`) the hits and the exit statuses vary from run to run (12 of the line's
+  56 search rows of such layouts over 20 runs; a BLASTP hit of 65.5 bits in one run, 42.4 in
+  another). The one-thread results are deterministic (rule 2) but follow the cache's call
+  history; the threaded ones are not (rule 3). LOSAT refuses such a database in every program
+  when it opens it, naming the later volume: "unsupported database: a volume of 2^31 sequences or
+  more before it makes its OIDs overlap those of an earlier volume" (exit 1;
+  `VolumeRange::partition` of `LOSAT/src/seqdb/mod.rs`: two ranges that share an OID inside
+  `[0, the sum of the counts)`). Every layout without such an overlap (a count of 2^31 anywhere,
+  2^32 - 1 in the first or the last volume) is read as NCBI reads it. The Owner answered
+  「推奨通り」 on 2026-12-01 at 16:36 JST to the batch that listed question Q-T8m-MIX with its
+  option A, this rejection; option B, to reproduce the cache in NCBI's call order at every read
+  and refuse only the threaded searches, and option C, to reproduce only the sequential reads,
+  were not taken. Tests
+  `seqdb::damaged_files_tests::an_index_count_2_32_minus_1_that_makes_two_volumes_overlap_is_refused`
+  and `LOSAT/tests/index_count_2p31_mixed.rs` (`--test common`).
 
 ## Ported (rule 4)
 

@@ -9,7 +9,8 @@ lets `-logfile` append into an input (line WQA D19b, D40, D41), and a prediction
 run never opens refuses a command NCBI runs (D26, D35).
 
 For each row of readset_guard_rows.tsv, in a fresh copy of a corpus that the binary itself builds
-(databases, lists, counts, an index, a taxdb, a strategy, an archive), the row runs once under
+(databases with hash indexes, an alias, lists, counts, a PSSM, a strategy, an archive) and copies of
+test data (a taxdb, a domain database, profiles, an rpsblast archive and CDD data), the row runs once under
 `strace -f -y -e trace=open,openat,openat2`; the files of the corpus it opened without O_WRONLY,
 O_DIRECTORY or O_PATH are its reads. Then the row runs once per regular file F of the corpus with
 `-logfile F` added, and F counts as predicted when the run is refused for it. A read not predicted
@@ -41,6 +42,9 @@ TESTS = Path(__file__).resolve().parent
 ROWS = TESTS / "readset_guard_rows.tsv"
 ALLOW = TESTS / "readset_guard_allow.tsv"
 TAXDB = TESTS / "seqdb/taxdb/good"
+DELTA = TESTS / "db_search/delta"
+PROFILES = TESTS / "fixtures/makeprofiledb/in"
+RPSBPROC = TESTS / "fixtures/rpsbproc"
 REFUSED = b"that is also an input file read by this run"
 OPEN_RE = re.compile(r"^(?:\d+ +)?(?:open|openat|openat2)\((.*)\) += (\d+)<(.*)>$")
 UNFINISHED = " <unfinished ...>"
@@ -87,6 +91,14 @@ def write_inputs(root: Path) -> None:
         (root / name).write_text(text)
     for name in ("taxdb.bti", "taxdb.btd"):
         shutil.copyfile(TAXDB / name, root / name)
+    # NCBI 2.17.0's unit-test domain database (README.md there), for deltablast and the RPS searches.
+    for path in sorted(DELTA.glob("deltatest.*")):
+        shutil.copyfile(path, root / path.name)
+    (root / "in").mkdir()
+    for name in ("l_p3.lst", "pc.smp", "pe.smp", "pf.smp"):
+        shutil.copyfile(PROFILES / name, root / "in" / name)
+    shutil.copytree(RPSBPROC / "data", root / "data")
+    shutil.copyfile(RPSBPROC / "arch/three.asn", root / "three.asn")
 
 
 def env_for(root: Path) -> dict[str, str]:

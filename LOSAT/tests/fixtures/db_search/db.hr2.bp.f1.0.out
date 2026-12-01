@@ -1,0 +1,116 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: pa.faa; pb.faa; pc.faa
+           3 sequences; 240 total letters
+
+
+
+Query= qH
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 167     7e-61
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 167 bits (422),  Expect = 7e-61, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+
+Query  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+           KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW
+Sbjct  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+
+Query  61  SVIWIHNFDQRPAQCIFSRK  80
+           SVIWIHNFDQRPAQCIFSRK
+Sbjct  61  SVIWIHNFDQRPAQCIFSRK  80
+
+
+
+Lambda      K        H        a         alpha
+   0.330    0.142    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+Query= qX
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in H                                               169     5e-62
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 169 bits (429),  Expect = 5e-62, Method: Compositional matrix adjust.
+ Identities = 2/80 (3%), Positives = 9/80 (11%), Gaps = 0/80 (0%)
+
+Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+           ++        +  + +     R                                      
+Sbjct  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+
+Query  61  ELPDAAHHCSPPQDWHKMDL  80
+            +    +    P        
+Sbjct  61  SVIWIHNFDQRPAQCIFSRK  80
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.510    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: pa.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: pb.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: pc.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

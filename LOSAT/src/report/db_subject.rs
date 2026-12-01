@@ -87,25 +87,10 @@ pub struct ParsedSubject {
     use_this_seqid: Vec<Vec<u8>>,
     /// `tabular_saccver`, kept for the reports of later query batches.
     saccver: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
-    /// `query_scope_keys`, made at the first report that asks.
-    query_scope_keys: std::sync::OnceLock<QueryScopeKeys>,
+    /// `reported_keys`, made at the first report that asks.
+    reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
-}
-
-/// The keys by which NCBI's scope finds a query for the Seq-align id of a reported database
-/// sequence (`ParsedSubject::query_scope_keys`; `common::database::refuse_id_of_a_query`), and
-/// for its display id, by which the description table looks its title up again
-/// (`common::database::refuse_display_id_of_a_query`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryScopeKeys {
-    /// Its own keys (`defline_set::scope_keys`).
-    pub own: Vec<u64>,
-    /// The keys of the ids that it matches weakly (`id_scope::weak_keys`).
-    pub weak: Vec<u64>,
-    /// The keys of the display id (`ParsedSubject::display_id`) and of the ids that it matches
-    /// weakly, as `own` and `weak` of the Seq-align id: the same lookup of NCBI's scope.
-    pub display: Vec<u64>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4117,7 +4102,7 @@ impl ParsedSubject {
             local_record: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         })
     }
@@ -4158,7 +4143,7 @@ impl ParsedSubject {
             local_record: false,
             use_this_seqid: holder.use_this_seqid.clone(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         })
     }
@@ -4237,7 +4222,7 @@ impl ParsedSubject {
             local_record: ids.subject_local(),
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         }
     }
@@ -5186,24 +5171,27 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-    /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's
-    /// prefetch, made where asked) for this subject's Seq-align id before it calls the BLAST
-    /// database data loader, where that changes what NCBI does: a query holds the id
-    /// (`QueryScopeKeys::own`; `-parse_deflines`) and the data loader's load of it gives no Bioseq
-    /// or throws at the build of one (`scope_finds_none`, `load_throws`,
-    /// `GivenBuild::Throws`; line RG-KB item 12, line DBID pfoff-9). Such a subject is
-    /// neither loaded nor looked up at the prefetch: it stops nothing, and nothing of it is read
-    /// there. The one rule of a query that hides a subject at the prefetch (the stop,
-    /// `common::database::batch_stops`; the loads, `common::database::batch_prefetch`;
-    /// psiblast's traceback lists, BLASTX's reported subjects). Another subject whose id a query
-    /// holds is refused before (`common::database::refuse_id_of_a_query`), and a stopping lookup
-    /// that a query may take is `common::database::stop_lookup_unsure`'s.
-    pub fn hidden_by_query<'s>(
+    /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's prefetch,
+    /// made where asked) for this subject's Seq-align id before it calls the BLAST database data
+    /// loader, where that changes what NCBI does: the scope surely finds a query for the id, by the
+    /// id itself (`seqid::relation::QueryIndex::surely_finds`, of the one answer that the record
+    /// writers ask too; a weak find is not sure, and a stopping lookup that it may take is
+    /// `common::database::stop_lookup_unsure`'s refusal: review 1 of line XT item X7-2a-1, B1) and
+    /// the data loader's load of it gives no Bioseq or throws at the build of one
+    /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
+    /// pfoff-9). Such a subject is neither loaded nor looked up at the prefetch: it stops nothing,
+    /// and nothing of it is read there. The one rule of a query that hides a subject at the
+    /// prefetch (the stop, `common::database::batch_stops`; the loads,
+    /// `common::database::batch_prefetch`; psiblast's traceback lists, BLASTX's reported subjects).
+    /// Another subject whose id a query holds is refused before
+    /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is
+    /// `common::database::stop_lookup_unsure`'s.
+    pub(crate) fn hidden_by_query<'s>(
         &self,
-        scope: impl FnOnce() -> &'s crate::blastinput::query_batch::QueryScope,
+        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
     ) -> bool {
         (self.load_throws || self.scope_finds_none || self.bioseq_load_throws())
-            && scope().has_key(&self.query_scope_keys().own)
+            && scope().surely_finds(self.reported_keys())
     }
 
     /// Whether LOSAT's load of this subject writes a text that NCBI's does not make where its
@@ -5558,20 +5546,11 @@ impl ParsedSubject {
         self.alignment_id.gi().unwrap_or(0)
     }
 
-    /// The keys of the ids of queries that NCBI's scope would show for this sequence
-    /// (`QueryScopeKeys`), made once.
-    pub fn query_scope_keys(&self) -> &QueryScopeKeys {
-        self.query_scope_keys.get_or_init(|| {
-            let mut own = Vec::new();
-            scope_keys(self, &mut own);
-            let mut weak = Vec::new();
-            crate::seqid::id_scope::weak_keys(&self.alignment_id, &mut weak);
-            let mut display = Vec::new();
-            if let Some(id) = self.display_id() {
-                crate::seqid::defline_set::scope_keys(id, &mut display);
-                crate::seqid::id_scope::weak_keys(id, &mut display);
-            }
-            QueryScopeKeys { own, weak, display }
+    /// The keys by which NCBI's scope looks this sequence up among the queries of its scope
+    /// (`seqid::relation::ReportedKeys` of the Seq-align id and the display id), made once.
+    pub(crate) fn reported_keys(&self) -> &crate::seqid::relation::ReportedKeys {
+        self.reported_keys.get_or_init(|| {
+            crate::seqid::relation::ReportedKeys::of(&self.alignment_id, self.display_id())
         })
     }
 
@@ -7285,9 +7264,14 @@ pub struct HitLoads {
     /// The number of the reports given that NCBI's run reaches, where a report's load ended it
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
+    /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
+    /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]).
+    ended_at_arrival: bool,
     /// What each batch's prefetch gave for each subject of its prefetch set, by key
-    /// ([`HitLoads::prefetched`]).
-    prefetched: std::collections::HashMap<usize, HitLoad>,
+    /// ([`HitLoads::prefetched`]). Looked up for every reported subject of a batch (its checks and
+    /// writes), by a hasher of the integer key rather than SipHash (~150 instructions a lookup);
+    /// nothing reads it in its iteration order.
+    prefetched: rustc_hash::FxHashMap<usize, HitLoad>,
     /// The batch whose prefetch gave another sequence for each subject that the walk's last
     /// answer of `prefetched` gives one for, by its number (`ReportRead::batch`), or that the walk
     /// prefetched again after such an answer ([`HitLoads::prefetched_batch`]): `None` where LOSAT
@@ -7340,12 +7324,15 @@ pub struct HitLoads {
 /// report, in the order of the reads (psiblast's PSSM of the query, read after its report and
 /// before the next one, `ListedTitles::pssm_holds`); and `stop`, the prefetch of the batch
 /// after the reports whose lookup stops the run (`common::database::batch_prefetch`): its query
-/// batch and subjects. Empty for a call that loads nothing else.
+/// batch and subjects. Empty for a call that loads nothing else. `held`: the call's reports are
+/// held until the next report arrives (psiblast's XML2 and JSON documents,
+/// `blast_xml2::reports_held`), so a report whose `Hit` throws ends the run there.
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
     pub after: Vec<Vec<usize>>,
     pub stop: Option<(Option<usize>, Vec<usize>)>,
+    pub held: bool,
 }
 
 impl CallReads {
@@ -7555,6 +7542,12 @@ impl HitLoads {
         let mut given = 0;
         // The batch whose prefetch ran last (`ScopeWalk::bulk`), by the index of its first report.
         let mut prefetched = None;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2399
+        // The end of the run that a held report's `Hit` makes (`CallReads::held`, an `EndsRun`
+        // format): NCBI makes that report at the next query's first result, after the prefetch of
+        // its batch, or at the epilog, so the run ends there (`ended_at_arrival`); the prefetch of
+        // a stopping batch after the reports comes first, and the held report is never made.
+        let mut held_end = false;
         for (report, (read, keys)) in reports.iter().enumerate() {
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
@@ -7643,8 +7636,10 @@ impl HitLoads {
                     loads.note_batch_answers(keys, &loaded);
                     loaded.extend(keys.keys());
                 }
+                loads.end_at_arrival(&mut held_end, ended, report);
                 continue;
             }
+            loads.end_at_arrival(&mut held_end, ended, report);
             let Some(run) = run else {
                 // No format reads the subjects: a report that reads one by one loads nothing.
                 continue;
@@ -7744,7 +7739,9 @@ impl HitLoads {
                 if thrown {
                     loads.stops_report.insert(first);
                 }
-                if ends_run {
+                if ends_run && call.held {
+                    held_end = true;
+                } else if ends_run {
                     ended.set(true);
                 }
                 passed.extend(keys.filter(|&key| key != first));
@@ -7763,6 +7760,10 @@ impl HitLoads {
             for (key, answer) in answers {
                 loads.note_prefetched(*batch, key, answer);
             }
+        } else {
+            // The epilog (or a later call: psiblast's next round or query) makes the held report,
+            // which ends the run after the reads after the last report (its PSSM).
+            loads.end_at_arrival(&mut held_end, ended, given);
         }
         // The stopping prefetch's loads: NCBI writes no report of its batch, and the run's record
         // keeps the loads before the stop alone.
@@ -7878,6 +7879,23 @@ impl HitLoads {
             }
         }
         keys
+    }
+
+    /// The arrival of report `report` (after its batch's prefetch, before its `Hit`s; for the
+    /// number of the reports, the epilog after the reads after the last) where the held report
+    /// before it threw (`held_end`, taken): the run ends here, and no report from `report` on is
+    /// reached, though its batch was prefetched ([`HitLoads::prefetches`]).
+    fn end_at_arrival(
+        &mut self,
+        held_end: &mut bool,
+        ended: &std::cell::Cell<bool>,
+        report: usize,
+    ) {
+        if std::mem::take(held_end) {
+            ended.set(true);
+            self.reached.get_or_insert(report);
+            self.ended_at_arrival = true;
+        }
     }
 
     /// The reads after report `report` (`CallReads::after`, psiblast's PSSM), in the walk `walk`
@@ -8266,6 +8284,7 @@ impl HitLoads {
             refused: self.refused,
             mixed: self.mixed.into_iter().filter_map(&key).collect(),
             reached: self.reached,
+            ended_at_arrival: self.ended_at_arrival,
             prefetched: self
                 .prefetched
                 .into_iter()
@@ -8420,6 +8439,14 @@ impl HitLoads {
     /// reach is not prefetched either (NCBI's application ends before it, `CATCH_ALL`).
     pub fn reaches(&self, report: usize) -> bool {
         self.reached.is_none_or(|reached| report < reached)
+    }
+
+    /// Whether NCBI's run reaches the prefetch of the batch of report `report` (or of the
+    /// stopping batch after the reports, numbered after them), and the reads after the report
+    /// before it: as [`HitLoads::reaches`], and also where the run ended at that report's arrival
+    /// (a held report's `Hit` that threw, `CallReads::held`), after its batch's prefetch.
+    pub fn prefetches(&self, report: usize) -> bool {
+        self.reaches(report) || (self.ended_at_arrival && self.reached == Some(report))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,

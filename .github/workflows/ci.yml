@@ -79,6 +79,16 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # No NCBI counterpart: NCBI reads, searches and reports the query batches in one loop per
+      # application (prolog, then each batch, then the epilog; an exception ends the loop). The
+      # check freezes, per source file under LOSAT/src, the constructions of ErrorAfterBatchReports,
+      # the callers of the query-batch reader and of the programs' prolog writers, and the loops
+      # over the query batches (LOSAT/tests/batch_driver_sites.tsv); a count may only fall, and
+      # none is allowed outside LOSAT/src/blastinput/batch_run.rs once the one driver is there.
+      - name: Batch-driver ratchet
+        run: python3 LOSAT/tests/check_batch_driver.py --root .
+      - name: Batch-driver ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_batch_driver.py'
       # No NCBI counterpart: LOSAT/tests/db_search_manifest/ keeps one fixture list per program; a file over
       # 512 KiB is split by row family before it reaches the 1 MB limit on committed files.
       - name: Manifest size check

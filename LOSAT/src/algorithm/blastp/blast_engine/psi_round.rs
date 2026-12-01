@@ -595,6 +595,8 @@ fn round_io(
         pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
         first_round_ancillary,
         outcome: std::sync::Mutex::new(None),
+        // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
+        follows_query: false,
     }
 }
 
@@ -1467,8 +1469,11 @@ fn search_delta_batch(
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
+    // The query of the result reported last (`PsiRoundIo::follows_query`).
+    let mut reported_query = None;
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
+            reported_query = Some(call.query);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1509,6 +1514,7 @@ fn search_delta_batch(
         };
         if domain_next {
             let (call, searched, done) = domain_sections.next().expect("a domain section");
+            reported_query = Some(call.query);
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,
@@ -1525,7 +1531,8 @@ fn search_delta_batch(
             }
             continue;
         }
-        let (call, searched, done) = rounds.next().expect("a round's call");
+        let (mut call, searched, done) = rounds.next().expect("a round's call");
+        call.io.follows_query = reported_query.replace(call.query) == Some(call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // With rounds, a batch of several queries ends with its first query's later rounds where
         // that query's round 1 has alignments (`run_queries`), whose query `scope_records` names;
@@ -1884,7 +1891,7 @@ fn run_queries(
                         let results = RoundResults::of(args, round, subject_source);
                         let mut first_outcome: Option<RoundOutcome> = None;
                         for result_index in 0..results.count {
-                            let io = round_io(
+                            let mut io = round_io(
                                 args,
                                 plan,
                                 &state,
@@ -1893,6 +1900,11 @@ fn run_queries(
                                 cdd_query.as_ref(),
                                 first_round_ancillary.filter(|_| round >= 2),
                             );
+                            // The result before is the query's round before, but round 1 of the
+                            // batch's last query before deltablast's round 2 in a batch of several.
+                            io.follows_query = result_index > 0
+                                || round > 1
+                                    && !(delta.is_some() && round == 2 && batch_queries.len() > 1);
                             // The library's records of the round (`FormatObserver::round_begin`):
                             // the call's hit list and HSP numbers are the round's.
                             if let Some(observer) = outputs.observer.as_deref_mut() {

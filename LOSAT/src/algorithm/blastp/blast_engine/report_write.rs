@@ -729,7 +729,7 @@ pub(super) fn write_xml(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
-        later_round: reports.psi_round.is_some_and(|io| io.state.number() > 1),
+        follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
     };
     // The rows of the queries' HSPs (`query_rows`), one query at a time: the document

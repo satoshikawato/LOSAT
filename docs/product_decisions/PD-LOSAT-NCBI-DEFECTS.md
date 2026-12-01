@@ -1198,8 +1198,9 @@
   than it keeps, in an order that follows the addresses of NCBI's objects; probe `K/kb/i9b2/probe`
   E1 and E3 under several allocator settings) and a subject whose title posts in the header cache's
   slot of such a subject, and where NCBI faults: a query batch whose prefetch's loads look a taxid
-  other than the last entry's up where `taxdb.btd` is mapped as a null pointer (NCBI ends on a
-  segmentation fault, exit status 139, after the batch's `Error: (803.7)` posts; review 4); LOSAT's
+  up whose lookup reads a record of a `taxdb.btd` mapped as a null pointer (NCBI ends on a
+  segmentation fault, exit status 139, after the batch's `Error: (803.7)` posts; review 4; the one
+  rule of line DBID item pcnc's holder check, `TaxdbRun::load_faults`); LOSAT's
   refusal, not rule 3, of what NCBI determines and LOSAT does not
   model yet (line RG-KB item 9b-3, review 1 of 2026-11-28): a prefetch that may be off, a database
   with parsed Seq-ids, a query batch whose prefetch's loads write a text of the
@@ -6012,7 +6013,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `PRE_FETCH_SEQS_LIMIT=2147483647`: rule 3, a subject whose blob NCBI's data source may hold or
   not from an earlier batch, or whose header cache slot such a subject takes, and a query batch
   whose prefetch's loads look a taxid up where NCBI faults (`taxdb.btd` mapped as a null pointer,
-  a taxid other than the last entry's); not modelled yet
+  a taxid whose lookup reads a record of it); not modelled yet
   (line RG-KB item 9b-3), a prefetch that may be off, a database with parsed Seq-ids, a query
   batch whose prefetch's loads write a text of the taxonomy database, a search restricted
   by a seqid, GI or taxid list, an alias

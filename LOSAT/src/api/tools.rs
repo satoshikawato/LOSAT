@@ -491,6 +491,8 @@ fn makeblastdb_started(
         }
     };
     let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
+    // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
+    diag.ignore_sigpipe();
     let read = crate::ncbi_app::read(
         tool,
         &words,

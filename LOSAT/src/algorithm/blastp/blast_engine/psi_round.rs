@@ -301,7 +301,9 @@ fn refuse_xml2_subject_set_names(
     let subjects = subject_source.fasta_records();
     let named = subject_source.database().is_none()
         && subjects.len() > 1
-        && subjects.first().is_some_and(|record| record.believed().is_some());
+        && subjects
+            .first()
+            .is_some_and(|record| record.believed().is_some());
     let xml2 = outputs
         .formats
         .iter()

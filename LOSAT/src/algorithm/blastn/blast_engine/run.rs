@@ -90,7 +90,9 @@ use crate::blastinput::fasta_reader::{
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryReading, NO_DATA_MESSAGE};
+use crate::blastinput::query_batch::{
+    BatchCount, LoopBatchSizes, QueryReading, ScopeRefusal, NO_DATA_MESSAGE,
+};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -8533,7 +8535,7 @@ fn add_batch_to_scopes<'a>(
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
-    use crate::blastinput::query_batch::{QueryScopes, ScopeRefusal};
+    use crate::blastinput::query_batch::QueryScopes;
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
@@ -9015,8 +9017,7 @@ fn run_in_pool(
         // finds them before that failure; else after the batch's checks before its set-up, where
         // the set-up of the batch's records that are first in the scope gives NCBI's error of the
         // subjects or the refusal comes, before the search. (Round 4 refused after the search, and
-        // wrote the batch's request.) Queries that NCBI's set-up reads in their earlier records
-        // leave the batch as NCBI holds it (`repeats`, by query of the batch; line RG-KB item 7d).
+        // wrote the batch's request.) The batch's repeats: `add_batch_to_scopes`.
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -9026,11 +9027,9 @@ fn run_in_pool(
             (input_start..input_end, start..end),
             args.strategy.is_some(),
         );
-        if let Some(refusal) = scope_refusal.take_if(|refusal| {
-            args.strategy.is_some()
-                && crate::blastinput::query_batch::ScopeRefusal::of(refusal)
-                    .is_none_or(|refusal| refusal.repeats().is_none())
-        }) {
+        if let Some(refusal) = scope_refusal
+            .take_if(|refusal| args.strategy.is_some() && !ScopeRefusal::keeps_repeats(refusal))
+        {
             write_reports_before!();
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);

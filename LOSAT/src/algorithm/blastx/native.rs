@@ -21,7 +21,7 @@ use super::{
 };
 use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;
-use crate::blastinput::earlier_records::{EarlierRecords, Keep};
+use crate::blastinput::earlier_records::EarlierRecords;
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
@@ -851,32 +851,15 @@ fn run_inner(
     // (a query without letters in a batch without a valid context, `Warning: Sequence contains no
     // data`; the sequence file of `-db`) has one, and the file is apart from the reports. An empty
     // batch has none: its `Empty CBlastQueryVector` comes before it. Each unit of a batch the
-    // search split takes it once (`StrategyExport::takes`). A query read past an earlier record
-    // that the batches no longer hold is read again (`reread_query_records`) from a query file
-    // that can be read again (`query_read_again`); else the delivery keeps the records.
-    let keep_defline = archive.is_some() || strategy.is_some();
-    let earlier = if batch_views::query_read_again(args) {
-        let query_settings = &query_settings;
-        let around = query_stream.around;
-        EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
-            batch_views::reread_query_records(
-                args,
-                query_settings,
-                batch_size,
-                keep_defline,
-                inputs,
-                around,
-            )
-        }))
-    } else if query_scopes
-        .borrow()
-        .as_ref()
-        .is_some_and(crate::blastinput::query_batch::QueryScopes::repeats_unknown_ahead)
-    {
-        EarlierRecords::held(Keep::Every)
-    } else {
-        EarlierRecords::held(Keep::Listed(Vec::new()))
-    };
+    // search split takes it once (`StrategyExport::takes`). The earlier records that a query read
+    // past them reads: `batch_views::run_earlier_records`.
+    let earlier = batch_views::run_earlier_records(
+        args,
+        &query_settings,
+        (batch_size, query_stream.around),
+        archive.is_some() || strategy.is_some(),
+        query_scopes.borrow().as_ref(),
+    );
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),

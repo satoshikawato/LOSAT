@@ -1785,6 +1785,12 @@ impl ScopeRefusal {
         self.repeats.as_deref()
     }
 
+    /// Whether the error `error` is a refusal that keeps its batch's repeats (`repeats`): NCBI's
+    /// set-up of the batch fails after its `-export_search_strategy` request, which holds them.
+    pub(crate) fn keeps_repeats(error: &anyhow::Error) -> bool {
+        Self::of(error).is_some_and(|refusal| refusal.repeats().is_some())
+    }
+
     /// The batch's repeats and the number of its searched queries where NCBI's set-up of the batch
     /// fails (`setup_queries_error`) after its request, which holds the views of the repeats
     /// (`repeats`); `None` for every other refusal, which comes before the request

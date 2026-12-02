@@ -12,7 +12,7 @@ use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::held_record::HeldRecord;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround, ScopePlace};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
-use crate::blastinput::earlier_records::EarlierRecords;
+use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -345,6 +345,33 @@ pub(super) fn query_read_again(args: &BlastxArgs) -> bool {
     !imported
         && args.query.as_os_str() != "-"
         && std::fs::metadata(&args.query).is_ok_and(|metadata| metadata.is_file())
+}
+
+// No NCBI counterpart: NCBI's scope holds every query record of the run, LOSAT's reader one
+// batch at a time.
+/// The earlier records of the run that its repeats read (`BatchTake::with_earlier_records`): a
+/// query read past an earlier record that the batches no longer hold is read again
+/// (`reread_query_records`, in batches of `batch_size` letters with `around` letters on each side
+/// of a `-query_loc` interval, keeping each defline line where the search keeps them,
+/// `keep_defline`) from a query file that can be read again (`query_read_again`); else the
+/// delivery keeps the records: every one where a later batch's repeat cannot be known ahead
+/// (`QueryScopes::repeats_unknown_ahead` of the run's scopes `scopes`), else those listed.
+pub(super) fn run_earlier_records<'a>(
+    args: &'a BlastxArgs,
+    settings: &'a QueryStreamSettings,
+    (batch_size, around): (usize, usize),
+    keep_defline: bool,
+    scopes: Option<&QueryScopes>,
+) -> EarlierRecords<'a, HeldRecord> {
+    if query_read_again(args) {
+        EarlierRecords::read_again(Box::new(move |inputs: &[usize]| {
+            reread_query_records(args, settings, batch_size, keep_defline, inputs, around)
+        }))
+    } else if scopes.is_some_and(QueryScopes::repeats_unknown_ahead) {
+        EarlierRecords::held(Keep::Every)
+    } else {
+        EarlierRecords::held(Keep::Listed(Vec::new()))
+    }
 }
 
 // No NCBI counterpart: NCBI's scope holds every query record of the run, LOSAT's reader one

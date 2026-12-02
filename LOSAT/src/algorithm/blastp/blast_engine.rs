@@ -7446,18 +7446,13 @@ fn search(
                 // EXPERIMENT (LOSAT_X_BPLKPAHEAD): each block's search builds the next block's lookup
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
-                // A block's part of the search's input (`x_block_input` of the plan's batches, as
-                // `PrelimOnly::Block`'s): its repeats count their earlier records' letters as the
-                // reader's batches do.
-                let x_input = |block: &std::ops::Range<usize>| {
-                    query_input.slice(x_block_input(&x_batches, block))
-                };
                 for (index, block) in blocks.iter().enumerate() {
                     let block_queries = &searched_queries[block.clone()];
-                    let x_next = blocks
-                        .get(index + 1)
-                        .map(|next| (&searched_queries[next.clone()], x_input(next)));
-                    let block_input = x_input(block);
+                    let x_next = blocks.get(index + 1).map(|next| {
+                        let next_input = x_block_query_input(&query_input, &x_batches, next);
+                        (&searched_queries[next.clone()], next_input)
+                    });
+                    let block_input = x_block_query_input(&query_input, &x_batches, block);
                     let records_before = x_records.as_ref().map_or(0, Vec::len);
                     let x_first_query =
                         u32::try_from(block.start).expect("a query index of the call fits q_idx");
@@ -7730,22 +7725,31 @@ fn search(
     if let Some((warnings, error)) = batches.stop {
         outputs.diagnostics.write_all(&warnings)?;
         write_request_posts(&args, &mut *outputs.diagnostics)?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
-        // rpsblast's batch whose set-up fails (`stop_batch`: its queries all without letters, or
-        // the query splitter's environment) opens the database for its RPS search first: its
-        // lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
-        // the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and
-        // O4-10 of line RG-F3).
-        if let Some(database) = database.filter(|database| {
-            batches.stop_batch.is_some()
-                && args.domain_formatter.is_none()
-                && database.rps_units().is_some()
-        }) {
-            crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
-                .start
-                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        }
+        let stop_batch = batches.stop_batch.is_some();
+        write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+/// rpsblast's batch whose set-up fails (`stop_batch`: `QueryBatches::stop_batch`, its queries all
+/// without letters, or the query splitter's environment) opens the database for its RPS search
+/// first: its lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
+/// the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and O4-10 of
+/// line RG-F3).
+fn write_rps_stop_posts(
+    args: &ResolvedBlastpArgs,
+    database: Option<&database::BlastpDatabase>,
+    stop_batch: bool,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    if let Some(database) = database.filter(|database| {
+        stop_batch && args.domain_formatter.is_none() && database.rps_units().is_some()
+    }) {
+        crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
+            .start
+            .write(diagnostics, args.archive.as_ref())?;
     }
     Ok(())
 }
@@ -8090,6 +8094,19 @@ fn x_block_input(
         "a block is whole batches of the call"
     );
     first.input.start..last.input.end
+}
+
+// No NCBI counterpart: a block's part of the search's input; it does not change any value NCBI
+// computes.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the part of the search's input `query_input` of `block`
+/// (`x_block_input` of the plan's batches `query_batches`, as `PrelimOnly::Block`'s): its repeats
+/// count their earlier records' letters as the reader's batches do.
+fn x_block_query_input(
+    query_input: &seq_range::QueryInput,
+    query_batches: &[seq_range::RangedBatch],
+    block: &std::ops::Range<usize>,
+) -> seq_range::QueryInput {
+    query_input.slice(x_block_input(query_batches, block))
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): whether the search of all queries passes the checks that refuse

@@ -422,10 +422,10 @@ scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
-scope	LOSAT/src/algorithm/blastx/native.rs	lookup	17	15	#1855 `scopes.numbered_from(queries_before)` in rpstblastn's rps_scope_reads (NCBI rpsblast_local.cpp:374-386): the batch's query scopes for its outfmt 5 XML cuts, numbered as the three listed calls of its reports number them, which run after these lines are written; feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	16	15	#1855 `scopes.numbered_from(queries_before)` in rpstblastn's rps_scope_reads (NCBI rpsblast_local.cpp:374-386): the batch's query scopes for its outfmt 5 XML cuts, numbered as the three listed calls of its reports number them, which run after these lines are written; feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastx/native/batch_views.rs	lookup	2	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
+scope	LOSAT/src/algorithm/blastx/native/batch_views.rs	lookup	3	0	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/report.rs	lookup	6	5	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)

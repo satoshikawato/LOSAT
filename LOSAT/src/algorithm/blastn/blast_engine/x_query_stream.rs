@@ -327,7 +327,7 @@ impl QueryFileAgain {
     /// (`x_query_drop::Store::earlier_records`, which also checks each record's length).
     pub(super) fn records(&self, wanted: &[usize]) -> Result<Vec<(usize, FastaRecord)>> {
         debug_assert!(wanted.windows(2).all(|pair| pair[0] < pair[1]));
-        let mut handle = self
+        let handle = self
             .file
             .try_clone()
             .and_then(|mut file| {

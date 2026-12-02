@@ -41,8 +41,9 @@
   not read back, and a `-logfile` that names the binary GI list that it writes: the list's last
   bytes are now written over the start of the log, as NCBI BLAST+ does (the file held the whole
   list, then the whole log).
-- `blast_formatter -archive`: an archive is read with about 23 % fewer instructions (a 10 MB
-  archive, text or binary, `-outfmt 6`; 25-27 % fewer in the release build) and 13-15 % less
-  peak memory (46-47 MB to 40 MB); the output does not change. With `-logfile`, the archive is read
-  twice, once to find the databases whose files `-logfile` must not name, which takes 20-30 % more
-  instructions than before this change.
+- `blast_formatter -archive`: an archive is read with 24-26 % fewer instructions (a 10 MB archive,
+  text or binary, `-outfmt 6`: -24.3 % text, -25.8 % binary) and slightly lower peak memory
+  (42.6 to 42.4 MB text, 42.2 to 42.1 MB binary; 1.2-2.5 % lower on large PSSM archives); the
+  output does not change. With `-logfile`, the archive is pre-scanned to find the databases whose
+  files `-logfile` must not name, which takes 4-13 % more instructions (+13.4 % text, +4.2 %
+  binary) while keeping peak memory below baseline (42.6 to 42.3 MB text, 42.2 to 42.1 MB binary).

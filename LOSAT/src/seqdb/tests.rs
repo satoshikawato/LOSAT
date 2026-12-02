@@ -1976,7 +1976,10 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     )
     .unwrap();
     assert_eq!(
-        SeqDb::open(&name, SeqType::Protein).unwrap().max_length().unwrap(),
+        SeqDb::open(&name, SeqType::Protein)
+            .unwrap()
+            .max_length()
+            .unwrap(),
         300
     );
 
@@ -2839,7 +2842,12 @@ fn full_databases_match_their_fasta() {
         }
         assert_eq!(next, db.num_seqs());
         assert_eq!(db.total_length(), letters, "{}: letters", parts[1]);
-        assert_eq!(db.max_length().unwrap() as usize, longest, "{}: longest", parts[1]);
+        assert_eq!(
+            db.max_length().unwrap() as usize,
+            longest,
+            "{}: longest",
+            parts[1]
+        );
         println!(
             "{}: {} sequences, {} letters, longest {}, {} volumes, {} blocks, {} sequences with ambiguity data, title {:?}, date {:?}: all equal to {}",
             parts[1],

@@ -564,16 +564,12 @@ impl IndexFile {
         Self::fixed_string(cursor, HeaderField::Title, len, &mut header.title)?;
         if let Some(lmdb_file) = &mut header.lmdb_file {
             let len = cursor.string_len().map_err(at(HeaderField::LmdbFile))?;
-            *lmdb_file = cursor
-                .string_body(len)
-                .map_err(at(HeaderField::LmdbFile))?;
+            *lmdb_file = cursor.string_body(len).map_err(at(HeaderField::LmdbFile))?;
         }
         let len = cursor.string_len().map_err(at(HeaderField::Date))?;
         Self::fixed_string(cursor, HeaderField::Date, len, &mut header.date)?;
         header.num_oids = cursor.be_u32().map_err(at(HeaderField::NumOids))?;
-        header.volume_length = cursor
-            .broken_u64()
-            .map_err(at(HeaderField::VolumeLength))?;
+        header.volume_length = cursor.broken_u64().map_err(at(HeaderField::VolumeLength))?;
         header.max_length = cursor.be_u32().map_err(at(HeaderField::MaxLength))?;
         Ok(())
     }

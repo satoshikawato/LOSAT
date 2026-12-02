@@ -337,7 +337,7 @@ Record: [The decision record on blastdbcmd output that NCBI gets wrong](https://
 ### `blast_formatter`: queries in a set inside the archive's set of queries
 
 - **What you see.** LOSAT writes the report of the same archive with every query at the top level of its set of queries, at every output format it writes. NCBI BLAST+ 2.17.0 crashes (exit status 139) without output.
-- **When.** `blast_formatter -archive` of an archive without masks whose set of queries holds a set of queries (more queries than entries at its top level). No BLAST+ program writes such an archive; a hand-made one can.
+- **When.** `blast_formatter -archive` of an archive whose set of queries holds a set of queries (more queries than entries at its top level) and whose query masks name no more queries than those top-level entries (including archives without masks). No BLAST+ program writes such an archive; a hand-made one can. Archives whose masks name more queries than the top-level entries are refused.
 - **Why.** NCBI counts the queries of the archive by the entries at the top level and its results by every query, and reads past the end of its list of the queries' masks, which is undefined in C++. LOSAT reads every query of the nested sets in order.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 41.
 

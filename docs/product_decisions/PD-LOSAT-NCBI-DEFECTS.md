@@ -1197,9 +1197,11 @@
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
   on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
-  1.143 2026-12-01 (approved exception 41, blast_formatter's archive without masks whose query Bioseq-set holds more
-  Bioseqs than top-level entries, on which NCBI 2.17.0 crashes: LOSAT writes the flat archive's result, as before; no code
-  change; line WQA item D51, decided by the Owner on 2026-12-01, question Q-D51, words 「Q-D51=A」)
+  1.143 2026-12-01 (approved exception 41, blast_formatter's archive whose query Bioseq-set holds more
+  Bioseqs than top-level entries and whose masks name no more queries than top-level entries, on which
+  NCBI 2.17.0 crashes: LOSAT writes the flat archive's result, as before; masks naming more queries than
+  top-level entries stay refused under rule 3; no code change; line WQA item D51, decided by the Owner on
+  2026-12-01, question Q-D51 words 「Q-D51=A」 and question Q-D51M words 「すべて推奨通り」)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5943,40 +5945,56 @@ exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). No
     60 to 65 files, with larger hot alignment records and buffers of 2 GiB or more per worker, for
     a sequence no `makeblastdb` writes).
 
-## Approved exception 41 (blast_formatter: an archive without masks whose query Bioseq-set holds more Bioseqs than top-level entries, version 1.143)
+## Approved exception 41 (blast_formatter: an archive whose query Bioseq-set holds more Bioseqs than top-level entries, with masks on no more queries than top-level entries, version 1.143)
 
 Version 1.143, line WQA item D51. Decided by the Owner on 2026-12-01 at 21:41 JST (line WQA question
 Q-D51, `web-qa-20261119/fix-d51/QUESTION.md`; `web-qa-20261119/DECISIONS.md` 115), with the words
 「Q-D51=A」, whose option text began 「マスクのない archive は今の動作を新しい承認済み例外 41 にする。」 ("for
-archives without masks, make the current behaviour the new approved exception 41"). Not taken: option B
-(refusing every such archive under rule 3, so that LOSAT would stop writing the result it writes now) and
-option C (writing the flat result for an archive with masks too).
+archives without masks, make the current behaviour the new approved exception 41"), and widened by the
+Owner on 2026-12-01 at 23:11 JST (line WQA question Q-D51M, `web-qa-20261119/fix-d51/QUESTION-M.md`,
+`qbatch-20261201/BATCH_TEXT.md` and `qbatch-20261201/ANSWERS.md`; `web-qa-20261119/DECISIONS.md` 121),
+with the words 「すべて推奨通り」 ("all as recommended", choosing option A: 「A（推奨）この形も例外 41 に
+入れる。今の dev の動作のままで、コードは変えない。断るのは、マスクの付いた query が直下の要素数より多い時だけ。」 —
+include nested archives whose masked queries are at most the top-level entries in exception 41, keeping
+current behaviour with no code change and refusing only when masked queries outnumber top-level entries).
+Not taken: option B of Q-D51 (refusing every such archive under rule 3, so that LOSAT would stop writing
+the result it writes now), option B of Q-D51M (refusing every masked nested archive), and option C of
+Q-D51 and Q-D51M (writing the flat result even where masks name more queries than top-level entries).
 
-41. **blast_formatter: an archive without masks whose query Bioseq-set holds more Bioseqs than
-    top-level entries.** No BLAST+ program writes such an archive (a `set { seq-set { .. } }` of
-    queries inside the archive's query Bioseq-set); a hand-made one does. NCBI BLAST+ 2.17.0 sizes its
-    vector of the queries' masks by the top-level entries of that set (`CBlast4_queries::GetNumQueries`,
-    NCBI reference (598d8ae6): c++/src/objects/blast/Blast4_queries.cpp:56-77, in `CRemoteBlast::GetMasks`,
-    NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:488-492), while its results hold
-    one entry for each Bioseq, counted through the nested sets; `CSearchResultSet::SetFilteredQueryRegions`
-    (NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:523-556) reads that vector for
-    each result, past its end, and NCBI ends in SIGSEGV (exit status 139) before it writes a byte, at
-    every `-outfmt` (786 of 786 such runs of the official build and bioconda's, line WQA item D51's
-    evidence, `web-qa-20261119/fix-d51/ev/`). LOSAT reads every Bioseq of the set,
-    depth first, and writes the result of the flat archive (the same Bioseqs as top-level entries), which
-    NCBI completes: LOSAT's bytes are NCBI BLAST+ 2.17.0's on the flat archive at `-outfmt` 0 to 16
-    (the formats of the Owner's question) and 20. Where the set holds no more Bioseqs than top-level
-    entries (each query in a set of its own, one set first, an empty set beside them), NCBI does not
-    crash and writes the flat archive's bytes; this exception is not about that shape. An archive
-    with masks is not covered by this exception (line WQA DECISIONS 116; question Q-D51M to the Owner).
-    No code change: LOSAT wrote this result before the exception. Fixtures: rows `nest_*` of
-    `LOSAT/tests/blast_formatter/cases.tsv` (`in/nest_db.asn`, the two queries of `in/db.asn` in one
-    set; NCBI's frozen record of each row is its crash), tested in `blast_formatter_gives_ncbis_bytes`
-    and `blast_formatter_through_the_library_gives_the_command_line_s_bytes` (the expected bytes are
-    the flat row's, `NESTED_QUERY_ROWS`) and in `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`
-    (`LOSAT/tests/masker_fixtures.rs`). Owner-delegated (standing instruction 2026-09-29, restated
-    2026-10-07): the row of `-outfmt` 20, which the question's runs (0 to 18) did not hold, pinned with
-    the others (the same input and the same flat result; rejected: leaving that format without a row).
+41. **blast_formatter: an archive whose query Bioseq-set holds more Bioseqs than top-level entries,
+    with masks on no more queries than top-level entries.** No BLAST+ program writes such an archive
+    (a `set { seq-set { .. } }` of queries inside the archive's query Bioseq-set); a hand-made one
+    does. NCBI BLAST+ 2.17.0 sizes its vector of the queries' masks by the top-level entries of that
+    set (`CBlast4_queries::GetNumQueries`, NCBI reference (598d8ae6):
+    c++/src/objects/blast/Blast4_queries.cpp:56-77, in `CRemoteBlast::GetMasks`, NCBI reference
+    (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:488-492), while its results hold one entry for
+    each Bioseq, counted through the nested sets; `CSearchResultSet::SetFilteredQueryRegions` (NCBI
+    reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:523-556) reads that vector for each
+    result, past its end, and NCBI ends in SIGSEGV (exit status 139) before it writes a byte, at every
+    `-outfmt` (786 of 786 such runs of the official build and bioconda's, line WQA item D51's evidence,
+    `web-qa-20261119/fix-d51/ev/`, and 17 of 17 runs of the partially masked `mask_n.asn` `all_d1`
+    shape at `-outfmt` 0 to 16, `web-qa-20261119/fix-d51/d/`). Where the masks name no more queries
+    than the top-level entries (including an archive without masks), LOSAT's per-query mask vector
+    matches the leading entries of the flat archive and any remaining queries carry no masks; LOSAT
+    reads every Bioseq of the set, depth first, and writes the result of the flat archive (the same
+    Bioseqs as top-level entries), which NCBI completes: LOSAT's bytes are NCBI BLAST+ 2.17.0's on the
+    flat archive at `-outfmt` 0 to 16 (the formats of the Owner's questions) and 20. Where the set
+    holds no more Bioseqs than top-level entries (each query in a set of its own, one set first, an
+    empty set beside them), NCBI does not crash and writes the flat archive's bytes; this exception is
+    not about that shape. Where the masks name more queries than the top-level entries, NCBI's
+    `GetMasks` writes past its vector of the queries and crashes; that shape is outside exception 41
+    and stays refused under rule 3 (`refused_nest_mask_n2_{0,5,6,11}`). No code change: LOSAT wrote
+    this result before the exception. Fixtures: rows `nest_*` of `LOSAT/tests/blast_formatter/cases.tsv`
+    (`in/nest_db.asn`, the two unmasked queries of `in/db.asn` in one set, and `in/nest_mask_n.asn`,
+    the two queries of `in/mask_n.asn` with a DUST mask on only the first query in one set; NCBI's
+    frozen record of each row is its crash), tested in `blast_formatter_gives_ncbis_bytes` and
+    `blast_formatter_through_the_library_gives_the_command_line_s_bytes` (the expected bytes are the
+    flat row's, `NESTED_QUERY_ROWS`) and in `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`
+    (`LOSAT/tests/masker_fixtures.rs`), alongside the refusal rows `refused_nest_mask_n2_{0,5,6,11}`
+    (`NESTED_MASKED_ROWS`, `REFUSED_ROWS`). Owner-delegated (standing instruction 2026-09-29, restated
+    2026-10-07): the rows of `-outfmt` 20, which the questions' runs (0 to 18 and 0 to 16) did not
+    hold, pinned with the others (the same inputs and the same flat results; rejected: leaving that
+    format without a row).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

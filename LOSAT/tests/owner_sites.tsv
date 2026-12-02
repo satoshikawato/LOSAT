@@ -397,8 +397,8 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	14	14
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	19	19	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	1	1	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	21	21	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastn/hsp.rs	lookup	1	1	
@@ -454,7 +454,9 @@ scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	1	
+scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	1	1	
+scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
 scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12	

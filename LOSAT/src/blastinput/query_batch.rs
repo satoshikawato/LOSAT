@@ -332,12 +332,17 @@ pub(crate) struct QueryScope {
     /// The forms of the scope's ids (`id_scope::match_form`), by which an earlier id may be one of
     /// a record's in another form (`add_version_form`).
     forms: u8,
+    /// The 2-bit name-kind presence mask (`id_scope::name_kind_bit`) of the scope's ids, by which
+    /// `ScopeAdder::has_other_name_kind` skips hashing when no record of the opposite accession
+    /// presence exists.
+    name_kinds: u8,
 }
 
 /// A query scope's key store as `believed::duplicate_id` adds the ids of the record `record` (its
 /// number in the scope) to it.
 struct ScopeAdder<'s> {
     index: &'s mut crate::seqid::relation::QueryIndex,
+    name_kinds: &'s mut u8,
     record: usize,
 }
 
@@ -346,11 +351,17 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
         self.index.holds(key)
     }
 
-    fn holds_other_name_kind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
-        self.index.holds_other_name_kind(id)
+    fn has_other_name_kind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        let bit = crate::seqid::id_scope::name_kind_bit(id);
+        if bit == 0 || *self.name_kinds & (bit ^ 0b11) == 0 {
+            return false;
+        }
+        crate::seqid::id_scope::name_other_kind_keys(id)
+            .is_some_and(|keys| keys.iter().any(|key| self.holds(*key)))
     }
 
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
+        *self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
         self.index.add_keys(self.record, scope_keys, id);
     }
 }
@@ -396,6 +407,7 @@ impl QueryScope {
     ) -> anyhow::Result<bool> {
         let mut adder = ScopeAdder {
             index: &mut self.index,
+            name_kinds: &mut self.name_kinds,
             record: record.0,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
@@ -466,6 +478,7 @@ impl QueryScope {
     ) -> bool {
         let mut other_form = false;
         for id in ids {
+            self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
             self.index.add(record.0, id);
             other_form |= self.add_version_form(id);
         }

@@ -251,7 +251,7 @@ pub(crate) trait SeenIds {
 
     /// Whether an id read before has the same name as `id` with the opposite accession presence
     /// (`!accession`), whatever its release.
-    fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool;
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool;
 
     /// Adds the keys of the id `id` that `holds` asks; `scope_keys` are its `scope_keys`, which
     /// the caller made.
@@ -271,7 +271,7 @@ impl SeenIds for SeenIdSet {
         self.keys.contains(&key)
     }
 
-    fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
         let bit = name_kind_bit(id);
         if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
             return false;
@@ -291,7 +291,7 @@ impl SeenIds for HashSet<u64> {
         self.contains(&key)
     }
 
-    fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
+    fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool {
         name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|key| self.contains(key)))
     }
 
@@ -353,7 +353,7 @@ pub(crate) fn duplicate_id(
                 fasta(id)
             ));
         }
-        if seen.holds_other_name_kind(id) {
+        if seen.has_other_name_kind(id) {
             return Some(anyhow::anyhow!(
                 "two {role} records have the name of {} with and without an accession under \
                  -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \

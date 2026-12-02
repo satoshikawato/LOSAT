@@ -350,13 +350,12 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     assert!(err_db.seqid_lookup().unwrap().seqid_to_oid(&local).is_err());
 
     let (value, posts) = read_document(
-        b"Blast4-queries ::= seq-loc-list { whole local str \"q9\" }",
-        named::BLAST4_QUERIES,
+        b"Seq-loc ::= whole local str \"q9\"",
+        named::SEQ_LOC,
         Names::STRATEGY,
     );
     assert!(posts.is_empty(), "{posts:?}");
-    let value = value.unwrap();
-    let queries = Queries::of(V::new(named::BLAST4_QUERIES, &value));
+    let queries = Queries::SeqLocList(vec![value.unwrap()]);
     let taxdb = TaxdbRun::default();
     let loaders = LoaderRun::default();
     let format = super::super::refusals::TABULAR_FORMATS;
@@ -381,7 +380,9 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
         believe: false,
         format,
     };
-    let err = located_queries(&err_inputs, &[], &queries).unwrap_err();
+    let Err(err) = located_queries(&err_inputs, &[], &queries) else {
+        panic!("located_queries should refuse lookup Err");
+    };
     assert!(
         err.to_string().contains(LOOKUP_THROWS),
         "located_queries should refuse lookup Err: {err}"

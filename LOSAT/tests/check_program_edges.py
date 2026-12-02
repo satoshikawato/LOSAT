@@ -112,6 +112,9 @@ FIELD_RE = re.compile(r"(?:pub\s*(?:\([^()]*\))?\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:(
 EXTERN_CRATE_RE = re.compile(r"extern\s+crate\b")
 ELSE_RE = re.compile(r"\s*else\b\s*")
 SCAN_RE = re.compile(r"[;,()\[\]{}]")
+ARM_SCAN_RE = re.compile(r"=>|[(\[{]")
+# What may stand before an arm's block body: a label `'a:` and `const`.
+ARM_BODY_PREFIX_RE = re.compile(r"(?:'[A-Za-z_][A-Za-z0-9_]*\s*:\s*)?(?:const\b\s*)?")
 FIELD_SCAN_RE = re.compile(r"->|[;,()\[\]{}<>]")
 
 # A path that starts at the crate root or a parent module (also `self::super::`). `$crate` (macros)
@@ -440,7 +443,32 @@ class SourceFile:
             return pairs.get(i, len(masked) - 1) + 1
         if FIELD_RE.match(masked, i):
             return self._field_end(i)
-        return self._scan(i, stop_at_block=False, stop_at_comma=True)
+        end = self._scan(i, stop_at_block=False, stop_at_comma=True)
+        return self._arm_end(i, end) or end
+
+    def _arm_end(self, i: int, end: int) -> int | None:
+        """A match arm `pat => { .. }` (or `=> if ..`, `=> match ..`, a labelled block or loop
+        `=> 'a: { .. }`, `=> const { .. }`) needs no `,`: it ends at its body's block, not at the
+        next `,` after the arms that follow."""
+        masked, pairs = self.masked, self.pairs
+        while True:
+            m = ARM_SCAN_RE.search(masked, i, end)
+            if m is None:
+                return None
+            if m.group() != "=>":
+                close = pairs.get(m.start())
+                if close is None:
+                    return None
+                i = close + 1
+                continue
+            body = ARM_BODY_PREFIX_RE.match(masked, SPACE_RE.match(masked, m.end()).end()).end()
+            if masked.startswith("{", body):
+                close = pairs.get(body)
+                return None if close is None else close + 1
+            flow = ITEM_RE.match(masked, body)
+            if flow and flow.group(1) in FLOW_ITEMS:
+                return self._extent(body)
+            return None
 
     def in_test(self, offset: int) -> bool:
         return self.whole_file_test or any(a <= offset < b for a, b in self.test_spans)
@@ -609,6 +637,15 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
     return scan(root).edges
 
 
+def read_utf8(path: Path) -> str:
+    """The text of `path`; a file that is not UTF-8 raises ValueError naming it (a bare
+    UnicodeDecodeError names no file). The checkers that walk with this module read through it."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not UTF-8 ({error.reason} at byte {error.start})") from error
+
+
 def walk_modules(
     src_root: Path,
     only_under: tuple[str, ...] | None = None,
@@ -637,7 +674,7 @@ def walk_modules(
         ctx = contexts[rel]
         source = sources.get(rel)
         if source is None:
-            text = src_root.joinpath(rel).read_text(encoding="utf-8")
+            text = read_utf8(src_root.joinpath(rel))
             if not MOD_WORD_RE.search(text):
                 continue
             source = sources[rel] = SourceFile(rel, text)
@@ -671,7 +708,7 @@ def parsed(src_root: Path, sources: dict[str, SourceFile], rel: str) -> SourceFi
     """`sources[rel]`, parsed from `src_root/rel` and kept there the first time it is asked for."""
     source = sources.get(rel)
     if source is None:
-        source = sources[rel] = SourceFile(rel, src_root.joinpath(rel).read_text(encoding="utf-8"))
+        source = sources[rel] = SourceFile(rel, read_utf8(src_root.joinpath(rel)))
     return source
 
 
@@ -734,7 +771,7 @@ def scan(root: Path) -> Graph:
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
     """The rows of the edge list: (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

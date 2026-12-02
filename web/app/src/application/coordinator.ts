@@ -185,6 +185,8 @@ export interface MadeDatabase {
    * runs, as `-db` and as `-filtering_db` of one search, never share a name in its run directory.
    */
   readonly names: readonly string[];
+  /** The number of the run that made the database (`run2` -> 2): the search's Run details name it ("made by run 2"). */
+  readonly runNumber: number;
 }
 
 /** The folder of a search's run directory that holds the database made by run `number` (`run2`). */
@@ -781,6 +783,7 @@ export class Coordinator {
         kind: primary.kind,
         files,
         names: handed.map((name) => `${folder}/${name}`),
+        runNumber: view.snapshot.number,
       }));
       this.madeDatabases.set(runId, made);
       made.catch(() => this.madeDatabases.delete(runId));

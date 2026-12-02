@@ -1,0 +1,66 @@
+# BLASTP 2.17.0+
+# Query: q0
+# Database: ../db_search/idlist/g4_sqffn
+# Fields: query id, subject ids, evalue, bit score
+# 1 hits found
+WARNING:   is not a valid seqid string.
+q0	gi|102|sp|P10102.1|	1.19e-77	214
+# BLASTP 2.17.0+
+# Query: q1
+# Database: ../db_search/idlist/g4_sqffn
+# Fields: query id, subject ids, evalue, bit score
+# 1 hits found
+q1	gi|103|ref|NP_000103.1|	1.32e-76	211
+# BLASTP 2.17.0+
+# Query: q2
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q3
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q4
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q5
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q6
+# Database: ../db_search/idlist/g4_sqffn
+# Fields: query id, subject ids, evalue, bit score
+# 1 hits found
+q6	loc7	4.70e-76	210
+# BLASTP 2.17.0+
+# Query: q7
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q8
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q9
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q10
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q11
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q12
+# Database: ../db_search/idlist/g4_sqffn
+# 0 hits found
+# BLASTP 2.17.0+
+# Query: q13
+# Database: ../db_search/idlist/g4_sqffn
+# Fields: query id, subject ids, evalue, bit score
+# 1 hits found
+q13	gi|118|ref|NP_000118.1|	6.64e-75	206
+# BLAST processed 14 queries

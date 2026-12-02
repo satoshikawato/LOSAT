@@ -159,11 +159,13 @@ impl DisplayCode {
     #[inline(always)]
     pub(crate) fn residue(&self, sequence: &[u8], frame: i8, offset: usize) -> u8 {
         let first = 3 * offset + frame.unsigned_abs() as usize - 1;
-        if frame > 0 {
-            self.codon_at(sequence, true, first)
+        let plus = frame > 0;
+        let at = if plus {
+            first
         } else {
-            self.codon_at(sequence, false, sequence.len() - first - 1)
-        }
+            sequence.len() - first - 1
+        };
+        self.codon_at(sequence, plus, at)
     }
 
     /// The displayed residue of the codon of `sequence` whose first base read is at `at` on the
@@ -244,6 +246,7 @@ fn displayed_rows(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
 /// The residues of the displayed rows of `hsp` (`displayed_rows`), query and subject, in row
 /// order, each translated as it is read.
+#[inline]
 fn displayed_residues<'r>(
     hsp: &'r TblastxHsp,
     query: &'r [u8],

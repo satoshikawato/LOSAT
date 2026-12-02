@@ -1571,3 +1571,19 @@ u1d_dl_i_5	-archive in/u1d_dl_i.asn -outfmt 5
 u1d_dl_i_6c	-archive in/u1d_dl_i.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
 u1d_dl_i3_0	-archive in/u1d_dl_i3.asn -outfmt 0
 u1d_dl_i3_6c	-archive in/u1d_dl_i3.asn -outfmt '6 qseqid qacc qlen qseq sseqid evalue bitscore qstart qend qcovs qcovhsp'
+# Rows from u1d_bn_i_db_17 on (line DBID item U1d, review R3 F2, 2026-12-02): NCBI BLAST+ 2.17.0 on ws (archives by ncbi-official-2.17.0 blastn -parse_deflines -outfmt 11, blast_formatter by env_blast, every run twice identical under unshare -rn with empty NCBI_CONFIG_PATH and BLAST_USAGE_REPORT=false): blastn archives with an exact repeated query record (../db_search/q1c/u1d_i_bn.fna and u1d_i3_bn.fna against -db ../db_search/nslice, u1d_i3_bn.fna with BATCH_SIZE=1, and both against -subject ../db_search/nslice.fna) formatted as SAM (-outfmt 17 and '17 SR') and organism report (-outfmt 18); LOSAT refused these repeat archives in outfmt 17/18 before U1d.
+u1d_bn_i_db_17	-archive in/u1d_bn_i_db.asn -outfmt 17
+u1d_bn_i_db_17_sr	-archive in/u1d_bn_i_db.asn -outfmt '17 SR'
+u1d_bn_i_db_18	-archive in/u1d_bn_i_db.asn -outfmt 18
+u1d_bn_i3_db_17	-archive in/u1d_bn_i3_db.asn -outfmt 17
+u1d_bn_i3_db_17_sr	-archive in/u1d_bn_i3_db.asn -outfmt '17 SR'
+u1d_bn_i3_db_18	-archive in/u1d_bn_i3_db.asn -outfmt 18
+u1d_bn_i3_db_b1_17	-archive in/u1d_bn_i3_db_b1.asn -outfmt 17
+u1d_bn_i3_db_b1_17_sr	-archive in/u1d_bn_i3_db_b1.asn -outfmt '17 SR'
+u1d_bn_i3_db_b1_18	-archive in/u1d_bn_i3_db_b1.asn -outfmt 18
+u1d_bn_i_subj_17	-archive in/u1d_bn_i_subj.asn -outfmt 17
+u1d_bn_i_subj_17_sr	-archive in/u1d_bn_i_subj.asn -outfmt '17 SR'
+u1d_bn_i_subj_18	-archive in/u1d_bn_i_subj.asn -outfmt 18
+u1d_bn_i3_subj_17	-archive in/u1d_bn_i3_subj.asn -outfmt 17
+u1d_bn_i3_subj_17_sr	-archive in/u1d_bn_i3_subj.asn -outfmt '17 SR'
+u1d_bn_i3_subj_18	-archive in/u1d_bn_i3_subj.asn -outfmt 18

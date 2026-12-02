@@ -10500,17 +10500,8 @@ fn prefetched_subjects<'s>(
     let mut subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
     let map = batch_map(db, &subjects);
     let query_scope = std::cell::OnceCell::new();
-    // Retain in place (no second Vec) and skip the found-query check per subject when no subject
-    // in the run is found as a query.
-    if queries.found.0.any() {
-        subjects.retain(|subject| !queries.hides(subject.ordinal, subject.parsed, &query_scope));
-    } else {
-        subjects.retain(|subject| {
-            !subject.parsed.is_some_and(|parsed| {
-                parsed.hidden_by_query(|| query_scope.get_or_init(|| (queries.scope)()))
-            })
-        });
-    }
+    // Retain in place (no second Vec); `PrefetchQueries::hides` checks `finds` first.
+    subjects.retain(|subject| !queries.hides(subject.ordinal, subject.parsed, &query_scope));
     (map, subjects)
 }
 
@@ -10868,13 +10859,11 @@ pub(crate) fn walk_prefetch<'s>(
     queries: &PrefetchQueries<'_>,
 ) -> Vec<PrefetchSubject<'s>> {
     // Each sequence once (TBLASTX gives one for each HSP); not one that the batch's scope finds
-    // as a query, which the prefetch does not load (`PrefetchQueries::finds`). Skip the per-item
-    // check when no subject in the run is found as a query.
-    let has_found = queries.found.0.any();
+    // as a query, which the prefetch does not load (`PrefetchQueries::finds`).
     let set: std::collections::BTreeMap<usize, &crate::report::db_subject::ParsedSubject> =
         subjects
             .iter()
-            .filter(|subject| !has_found || !queries.finds(subject.ordinal))
+            .filter(|subject| !queries.finds(subject.ordinal))
             .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
             .collect();
     let answers = run.prefetched(taxdb.loads_before(Some(queries.error_query)), set);

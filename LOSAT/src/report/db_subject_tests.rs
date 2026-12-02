@@ -6187,3 +6187,93 @@ fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_
     second.enter(Some(2));
     assert_eq!(second.load(&x), shown_at(5, ShownBy::Holder, 2));
 }
+
+// Line RG item X7-2a-2 (with line DBID hr2dl's `HolderLines`): a subject that the scope of its
+// batch finds as a query (`CallReads::found`) is neither loaded nor described from a database
+// holder, so the walk (`HitLoads::of_call` and `RunLoads::loads`) never reads its holder's lines
+// from the database.
+#[test]
+fn a_found_subject_does_not_read_its_holders_lines() {
+    let refseq = |accession: &str| {
+        ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let holder = DbSequence::of_unrestricted(0);
+    let mut record = lines(vec![
+        vec![ParsedSeqId::Gi(9101), refseq("YA_000001")],
+        vec![ParsedSeqId::Gi(9001), refseq("XX_000001")],
+    ]);
+    record.set.deflines[0].title = Some(b"Y protein".to_vec());
+    record.set.deflines[1].title = Some(b"X copy in Y".to_vec());
+    let record = record.in_database(holder);
+    let own = sequence(vec![ParsedSeqId::Gi(9001), refseq("XX_000001")], 2);
+    let keys = own.shown_keys(&record.set, holder);
+    let subject = own.resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(holder)),
+        gives: Some(holder),
+        gives_keys: Some(keys),
+        gives_build: GivenBuild::Bioseq,
+        ..ScopeResolution::default()
+    });
+    let parsed = |key: usize| (key == 2).then_some(&subject);
+    let holder_reads = std::cell::Cell::new(0usize);
+    let lines_of = |sequence: DbSequence| {
+        holder_reads.set(holder_reads.get() + 1);
+        (sequence == holder).then(|| std::sync::Arc::new(record.set.clone()))
+    };
+    let pairwise = Some(RunThrow::every_row(AfterThrow::EndsAtAlignment {
+        html: false,
+    }));
+    // Bulk prefetch: unfound reads the holder's lines; found loads nothing and never calls
+    // `holders`.
+    for found in [false, true] {
+        holder_reads.set(0);
+        let call = CallReads {
+            found: if found {
+                [(0, 2)].into_iter().collect()
+            } else {
+                Default::default()
+            },
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            pairwise,
+            [(false, ReportKeys::Entries(vec![Some(2)]))],
+            parsed,
+            |_, _| 0,
+            (&call, &lines_of),
+        );
+        if found {
+            assert_eq!(holder_reads.get(), 0);
+            assert_eq!(loads.described_line(2), None);
+            assert_eq!(loads.prefetched(2), None);
+            assert!(!loads.loaded(2));
+        } else {
+            assert_eq!(holder_reads.get(), 1);
+            assert_eq!(loads.described_line(2), Some(Some(Described::Line(1))));
+            assert!(loads.loaded(2));
+        }
+    }
+    // `RunLoads::loads`: passes both `found` and `holders`; found skips `holders` in both bulk
+    // prefetch and one-by-one entries.
+    for (one_by_one, answer) in [
+        (false, pairwise),
+        (true, Some(RunThrow::every_row(AfterThrow::WritesRow))),
+    ] {
+        holder_reads.set(0);
+        let run = RunLoads::new(answer);
+        let found: std::collections::HashSet<(usize, usize)> = [(0, 2)].into_iter().collect();
+        let loads = run.loads(
+            (LoadsBefore::none(), found, &lines_of),
+            [(one_by_one, ReportKeys::Entries(vec![Some(2)]))],
+            parsed,
+            |_, _| 0,
+        );
+        assert_eq!(holder_reads.get(), 0, "one_by_one={one_by_one}");
+        assert!(!loads.loaded(2), "one_by_one={one_by_one}");
+    }
+}

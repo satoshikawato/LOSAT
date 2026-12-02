@@ -9058,30 +9058,23 @@ fn batch_prefetch_set(
         (first..reports.len()).take_while(|&at| at == first || same_batch(reports, first, at));
     let mut shown = std::collections::HashSet::new();
     let mut further = Vec::new();
-    if call.found.is_empty() {
-        for report in batch {
-            shown.extend(reports[report].1.keys());
-            further.extend_from_slice(call.prefetched(report));
-        }
-        further.retain(|key| !shown.contains(key));
-    } else {
-        let mut found = std::collections::HashSet::new();
-        for report in batch {
-            for key in reports[report].1.keys() {
-                if call.found(report, key) {
-                    found.insert(key);
-                } else {
-                    shown.insert(key);
-                }
+    let any_found = !call.found.is_empty();
+    let mut found = std::collections::HashSet::new();
+    for report in batch {
+        for key in reports[report].1.keys() {
+            if any_found && call.found(report, key) {
+                found.insert(key);
+            } else {
+                shown.insert(key);
             }
-            further.extend_from_slice(call.prefetched(report));
         }
-        // Nothing to leave out where no subject of the batch is found.
-        if !found.is_empty() {
-            shown.retain(|key| !found.contains(key));
-        }
-        further.retain(|key| !shown.contains(key) && !found.contains(key));
+        further.extend_from_slice(call.prefetched(report));
     }
+    // Nothing to leave out where no subject of the batch is found (an ordinary run).
+    if !found.is_empty() {
+        shown.retain(|key| !found.contains(key));
+    }
+    further.retain(|key| !shown.contains(key) && !found.contains(key));
     further.sort_unstable();
     further.dedup();
     (shown, further)

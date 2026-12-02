@@ -268,10 +268,14 @@ impl PhiCall {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
 
-    /// Mutable per-occurrence final hit lists of every query, for shifting into record coordinates
-    /// after `split_occurrences` and `remap_subject_past_end`.
-    pub(super) fn occurrence_lists_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
-        &mut self.occurrence_lists
+    /// Every query's occurrence lists, and the letters of the queries that a report shows with its
+    /// batch's first query (`shown_gaps`, which `ShownQueries::of_shown` reads): the shift into the
+    /// records' coordinates and the holders' recount (`report_prep::HeldLetters::recounted`), after
+    /// `split_occurrences` and `remap_subject_past_end`.
+    pub(super) fn occurrences_mut(
+        &mut self,
+    ) -> (&mut [Vec<Option<BlastpHitList>>], &[Option<Box<[u8]>>]) {
+        (&mut self.occurrence_lists[..], &self.shown_gaps[..])
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
@@ -295,15 +299,7 @@ impl PhiCall {
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
     ) {
-        let bioseq = args
-            .psi_search
-            .as_deref()
-            .and_then(|psi| psi.bioseq_letters.as_deref());
-        let queries = super::ShownQueries {
-            records: query_records,
-            bioseq,
-            phi_shown: &self.shown_gaps[..],
-        };
+        let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {

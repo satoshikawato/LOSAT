@@ -160,6 +160,12 @@ FASTA files:
   NULLB-start alignments whose entire edit script lies in the trailing `Sub(k)` segment leave an empty subject row
   (`Row is empty` in pairwise/XML/XML2/JSON/prefetch and `Row 1 contains gaps only.` in tabular).
 
+- The database `dxs_n` (rows `db.dxs.blastn.d*`, line RG series D, item xml-stream, fix round 2, 2026-11-28; title
+  `dxs subjects`, `-blastdb_version 4`, NCBI BLAST+ 2.17.0 `makeblastdb -in LOSAT/tests/fasta/outfmt0/dxs_s.fna
+  -dbtype nucl`) holds `pa` (93 bases, which the query `na` of the files `dxs_*` hits) and a subject titled `, ,`
+  (which `r` of `dxs_na_r.fna` hits): a `-db` search whose XML2 or JSON report of a query titled `, ,` NCBI crashes
+  on when it makes that report, after the reports before it (remaining-gaps DECISIONS D-SO-8); NCBI writes the
+  database's title `, ,` as it is (row `db.dxs.blastn.dnar.16`).
 - The database `xs_w12w11` (rows `db.xs.*`, line RG item X-short; title `xs w12 w11 subjects`, `-blastdb_version 4`) is
   `LOSAT/tests/fasta/outfmt0/xs_w12w11_s.fna`: `w12` (`TGGTGGTGGTTT`, 12 bases) and `w11` (`TGGTGGTGGTT`, 11 bases),
   whose frame +1 is W W W, the last three letters of the query `xs_q.faa` (`MHYWWW`). NCBI BLAST+ translates a subject's
@@ -987,9 +993,12 @@ run's addresses: LOSAT writes NCBI's bytes before it (that stdout, and the texts
 NCBI's map orders them by address: LOSAT refuses where that load writes the offset error (`ids/pshare_q2.faa`,
 `-max_target_seqs 2`, one query per batch: NCBI wrote 0, 1, 1 and 0 offset errors in four heap layouts) and writes
 NCBI's bytes where the load of a packed id before the failure wrote it first (`ids/pfw_ps_q21.faa`, and
-`db.id.pfw.bp.tag.bad.6` with `bad_magic`). PSIBLAST's `-outfmt 16` and the reports of `pshare_t5` that read its
-subjects are refused for other reasons (LOSAT's PSIBLAST has no outfmt 16; `lcl|555` is held by two sequences) and have
-no row here.
+`db.id.pfw.bp.tag.bad.6` with `bad_magic`). PSIBLAST's `-outfmt 13` to `16` with these taxonomy databases are refused
+before the search (NCBI writes the texts of a held XML2 or JSON report's loads where it makes that report, at the next
+query's first result or at the end of the run), and the reports of `pshare_t5` that read its subjects because `lcl|555`
+is held by two sequences: neither has a row here. With `BLASTDB=tests/seqdb/taxdb/good`, `db.id.pfw.ps.good.q2.16`
+(`ids/pshare_q2.faa`, `-outfmt 16`) writes NCBI's prefetch warning, the lookup's error and the XML2 document without a
+report.
 
 The loads that a failed prefetch made (line NP item O4b2-10, round 2; query `ids/pordslot_q.faa`, the same
 `BLASTDB`): NCBI's data source holds the locks of a prefetch's loads until its data loader returns them to the scope,
@@ -2271,7 +2280,8 @@ survey's probes (`T/t3/scripts/gen.py`, a seeded generator, and three hand-made 
   (`db.of1.bp.qid2.e1.b1.f2`).
 - `dispid` (the database of `dispid.fa`), `dispref` (of `dispref.fa`) and the queries `dispid_q.fa` (three
   records without ids), `dispid_q2.fa` (the second of them alone) and `dispid_pq.fa` (`lcl|abc`, `lcl|def`, read
-  with `-parse_deflines`) (review 3 of T3a, D1; `T/t3/review3_t3a/`): `gi|777|lcl|Query_1` and `gi|779|lcl|abc`
+  with `-parse_deflines`) and `dispid_q2pd.fa` (`lcl|abc` and `lcl|Query_1`, read with `-parse_deflines`, with the second query's
+  letters: `db.of1.bp.dispid.pd2.s2.f1.reject`, line DBID hr2dl, merge review 2 S1) (review 3 of T3a, D1; `T/t3/review3_t3a/`): `gi|777|lcl|Query_1` and `gi|779|lcl|abc`
   (the first query's letters with a tenth changed), whose Seq-align id is the GI and whose description line
   shows the display id `lcl|Query_1` or `lcl|abc` (`GetDisplayIds`, the `WorstRank` best id); NCBI looks the
   title up again by that id and shows the query's title there (`db.of1.bp.dispid.*.reject`, `psiblast`'s
@@ -3139,7 +3149,11 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   searched with `aH2` or `llnH2` first, whose lookup gives the holder first (review hr2br's `qSX.faa`, `nS.fna`, `tS.faa`).
   `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
   pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
-  TBLASTX's second query batch a holder that only the first reported.
+  TBLASTX's second query batch a holder that only the first reported. `phQ1` (from `phQ1.fa`, `makeblastdb -dbtype prot
+  -parse_seqids`, NCBI 2.17.0: `lcl|Query_1`, `multidb/pq_1.faa`'s qp1 with every seventh letter from the first changed to
+  `A`, or `G` for an `A`, but the one in its N-G-L-S-T, and `lcl|other1`, qp1's letters) with `multidb/pq_1.faa` read without
+  `-parse_deflines` and `tests/fixtures/phi/nglst.pat` (rows `db.hr2.ps.phi.x7.*`, line DBID phirc, review 1 S1) gives
+  PHI-BLAST a subject with the query's generated id, whose table of `nident` alone NCBI writes without the query's letters.
 - `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
   no taxonomy database; `pcnc/README.md` says how they were built.

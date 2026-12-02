@@ -91,7 +91,9 @@ pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
-pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
+pub(crate) use volume::{
+    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
+};
 pub use volume::{
     AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
     VolumeHeader,
@@ -1401,9 +1403,6 @@ pub struct SeqDb {
     /// schedules of the parallel searches read it (`SeqDb::set_included_length`).
     #[cfg(any(test, feature = "parallel"))]
     included_length: OnceLock<u64>,
-    /// The length of OID 0 of the volumes, which the statistics read when their total length
-    /// is not positive (`statistics_numbers`); `None` when it is.
-    first_oid_length: Option<i64>,
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
     alias_totals: alias::AliasTotals,
@@ -2140,7 +2139,12 @@ impl SeqDb {
         let date_refs: Vec<&str> = dates.iter().map(String::as_str).collect();
         let date = date::database_date(&date_refs).map_err(|error| SeqDbError::Unsupported {
             path: path_from_bytes(name),
-            message: format!("the volumes carry different dates and {error}"),
+            // LOSAT's refusal, in LOSAT's words: NCBI's `CTime` reads as a time
+            // (`crate::wording::internal_names_text`).
+            message: format!(
+                "the volumes carry different dates and {}",
+                crate::wording::internal_names_text(&error.to_string())
+            ),
         })?;
 
         let counts = Counts {
@@ -2164,7 +2168,6 @@ impl SeqDb {
             volume_set_length: total_length,
             #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
-            first_oid_length: None,
             alias_totals: alias::AliasTotals::default(),
             all_bits_special_set: false,
             oid_list_set_up: AtomicBool::new(false),
@@ -2302,7 +2305,7 @@ impl SeqDb {
             self.filter = Some(Box::new(filter));
             self.set_included_length(None);
         }
-        self.update_first_oid_length()
+        Ok(())
     }
 
     /// NCBI's OID list of the alias tree `tree` ([`alias::alias_oids`]) under the search's
@@ -2394,25 +2397,31 @@ impl SeqDb {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938 (at
-    // `statistics_numbers`)
-    /// Reads the length of OID 0 when the statistics read it (`first_oid_length`).
-    fn update_first_oid_length(&mut self) -> Result<(), SeqDbError> {
-        self.first_oid_length = None;
+    // `statistics`)
+    // NCBI reads this length only in the searches' `BLAST_GapAlignSetUp` (blast_engine.c:1665,
+    // 1752; blast_traceback_mt_priv.c:220), never where it opens a database: so neither the open
+    // nor a program that does not search reads it (line RG T8n).
+    /// The length of OID 0 that the statistics read when their total is not positive, read now:
+    /// `None` when the total is positive or the volumes have no OID; the error of a read that
+    /// NCBI's does not complete (`index::IndexFile`'s offset arrays past the mapped page). The
+    /// read meets no failure of the search's OID list (`fail_search_reads_with_oid_list`), as
+    /// NCBI's `GetSeqLength` builds no list.
+    fn first_oid_length(&self) -> Result<Option<i64>, SeqDbError> {
         if self.statistics_total_length() > 0 {
-            return Ok(());
+            return Ok(None);
         }
         // OID 0 is the first OID of the first volume that has any.
-        if let Some(volume) = self.volumes.iter().find(|volume| volume.num_oids() > 0) {
-            self.first_oid_length = Some(match self.seqtype {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-938
-                // `BlastSeqSrcGetSeqLen` returns NCBI's signed 32-bit `GetSeqLengthProt`, or a
-                // nucleotide's `GetSeqLengthExact` (without its 32-bit overflow, approved
-                // exception 40); any negative length becomes `-1`.
-                SeqType::Protein => i64::from(volume.protein_length_i32(0)?).max(-1),
-                SeqType::Nucleotide => volume.nucleotide_length_i64(0, 0)?.max(-1),
-            });
-        }
-        Ok(())
+        let Some(volume) = self.volumes.iter().find(|volume| volume.num_oids() > 0) else {
+            return Ok(None);
+        };
+        Ok(Some(match self.seqtype {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-938
+            // `BlastSeqSrcGetSeqLen` returns NCBI's signed 32-bit `GetSeqLengthProt`, or a
+            // nucleotide's `GetSeqLengthExact` (without its 32-bit overflow, approved
+            // exception 40); any negative length becomes `-1`.
+            SeqType::Protein => i64::from(volume.protein_length_i32(0)?).max(-1),
+            SeqType::Nucleotide => volume.nucleotide_length_i64(0, 0)?.max(-1),
+        }))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:126-133
@@ -2491,7 +2500,7 @@ impl SeqDb {
     /// (`FIRST_OID`, `LAST_OID`) and a list ([`SeqDb::restrict`]) include, inside the iteration
     /// range NCBI sets for the only alias file of a `-db` (without a list); iterations and
     /// schedules count them. NCBI's `GetNumSeqs` is another number, which the statistics
-    /// ([`SeqDb::statistics_numbers`]) and the warning of [`SeqDb::filtered_empty`] read.
+    /// ([`SeqDb::statistics`]) and the warning of [`SeqDb::filtered_empty`] read.
     pub fn num_seqs(&self) -> u32 {
         self.num_seqs
     }
@@ -2651,8 +2660,11 @@ impl SeqDb {
 
     /// The numbers of the database that NCBI's statistics read, with NCBI's types
     /// (`DbStatistics`): the setup's total and count (`BLAST_GapAlignSetUp`), the Gumbel block's
-    /// length, the engine's `BlastSeqSrcGetTotLen`, the shortest and the average length.
-    pub fn statistics(&self) -> DbStatistics {
+    /// length, the engine's `BlastSeqSrcGetTotLen`, the shortest and the average length. A total
+    /// that is not positive reads the length of OID 0 here, as NCBI's setup does: its error is
+    /// that read's (`SeqDb::first_oid_length`). The searches take them where they open their
+    /// database; nothing else reads them.
+    pub fn statistics(&self) -> Result<DbStatistics, SeqDbError> {
         let total = self.statistics_total_length();
         let request_count = if self.stats_num_seqs > 0 {
             self.stats_num_seqs
@@ -2662,12 +2674,12 @@ impl SeqDb {
         let (setup_total, setup_count) = if total > 0 {
             (total, request_count)
         } else {
-            match self.first_oid_length {
+            match self.first_oid_length()? {
                 Some(length) => (length, 1),
                 None => (0, 0),
             }
         };
-        DbStatistics {
+        Ok(DbStatistics {
             setup_total,
             setup_count,
             gumbel_db_length: total,
@@ -2675,17 +2687,18 @@ impl SeqDb {
             request_count,
             min_length: self.counts.min_length,
             average: self.average_length(),
-        }
+        })
     }
 
     /// The total length and the number of sequences that the statistics of a search read
     /// (`BLAST_CalcEffLengths`, `BlastSetup_GetScoreBlock`): `DbStatistics::setup_total` and
     /// `setup_count`, NCBI's `Int8` and `Int4`. The number is 0 for an alias file's `NSEQ 0`,
     /// which NCBI's average subject length divides by (`common::database::setup_count_refused`), and
-    /// negative for a negative `NSEQ` or one of 2^31 or more.
-    pub fn statistics_numbers(&self) -> (i64, i32) {
-        let statistics = self.statistics();
-        (statistics.setup_total, statistics.setup_count)
+    /// negative for a negative `NSEQ` or one of 2^31 or more (for unit tests).
+    #[cfg(test)]
+    pub fn statistics_numbers(&self) -> Result<(i64, i32), SeqDbError> {
+        let statistics = self.statistics()?;
+        Ok((statistics.setup_total, statistics.setup_count))
     }
 
     /// Whether every OID of the volumes is included and is its own ordinal id: no alias file's OID
@@ -2700,11 +2713,11 @@ impl SeqDb {
     /// sequence, without `STATS_TOTLEN`, or of 2^63 or more): with no OID either, the first query
     /// batch's setup fails (`first_oid_read_fails`).
     pub fn statistics_length_is_empty(&self) -> bool {
-        self.statistics().gumbel_db_length <= 0
+        self.statistics_total_length() <= 0
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-936 (at
-    // `statistics_numbers`)
+    // `statistics`)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251 (at
     // `common::database::PreliminaryReadError`): the `CSeqDBException` of that read is
     // `BLAST engine error: Database memory map file error` (exit status 3; psiblast's
@@ -3451,6 +3464,17 @@ impl SeqDb {
         )
     }
 
+    /// No NCBI counterpart (only where the bytes are kept): [`SeqDb::read_sequence`] for a
+    /// transient read of one sequence (`Volume::x_read_block_mapped`): a sequence whose file range
+    /// is `utils::x_mapped::X_MAPPED_FROM` bytes or more on 64-bit glibc takes a buffer of
+    /// `utils::x_mapped::X_BYTES` (an idle one with resident pages where there is one) and returns
+    /// it when the [`XPooledBlock`] is dropped; a smaller sequence (or any sequence elsewhere) is
+    /// read into a new buffer, as `read_sequence` does. The reads, checks and errors of
+    /// `read_sequence`.
+    pub(crate) fn x_read_sequence_pooled(&self, ordinal: u32) -> Result<XPooledBlock, SeqDbError> {
+        self.x_read_sequence_mapped(ordinal).map(XPooledBlock::new)
+    }
+
     /// The number of residues of protein `ordinal`, read from the index
     /// alone (`read_sequence(ordinal)`'s `protein(0).len()`).
     pub fn protein_length(&self, ordinal: u32) -> Result<u32, SeqDbError> {
@@ -3576,8 +3600,10 @@ impl SeqDb {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_sequence` with the bytes in a buffer that glibc maps
-    /// from 1 MiB on.
+    /// No NCBI counterpart (only where the bytes are kept): `read_sequence` with the bytes in a
+    /// buffer that glibc maps and pools via `utils::x_mapped::X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on (`Volume::x_read_block_mapped`). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_sequence_mapped(&self, ordinal: u32) -> Result<SequenceBlock, SeqDbError> {
         let at = self.find_volume(ordinal)?;
         self.volumes[at.volume].x_read_block_mapped(

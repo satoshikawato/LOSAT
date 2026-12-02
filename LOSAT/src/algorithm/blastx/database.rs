@@ -55,6 +55,10 @@ const NCBISTDAA_TO_AMINOACID: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 /// (`BlastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct BlastxDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
@@ -158,8 +162,13 @@ impl BlastxDatabase {
             refusal,
             posts,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, refusal))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::running(posts),
             parsed_seqids,
@@ -169,7 +178,7 @@ impl BlastxDatabase {
     }
 
     /// The prefix of the run's posts (`shared::TaxdbRun::prefix`): the running application's name.
-    pub(crate) fn post_prefix(&self) -> String {
+    pub(crate) fn post_prefix(&self) -> Option<String> {
         self.taxdb.prefix(self.program)
     }
 
@@ -181,7 +190,7 @@ impl BlastxDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -834,12 +843,12 @@ impl ReportedSubjects {
     /// every report that NCBI cuts reads, `ResolvedOptions::shown_lists`: BLAST XML, XML2 and
     /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`).
     /// `after`: what the reports do after a subject whose lookup throws (the run's answer,
-    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of` (where `read`
+    /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_call` (where `read`
     /// is one by one, which subjects throw and which no report loads; the refusals, the names, the
     /// tables' rows, the taxonomy reads and the run's record of the loads, `note_loaded`, take that
     /// one answer), with how a pairwise report reads the subjects (`pairwise_read_order`): the
     /// batch's reports come after the loads of the record (the batches before and the calls
-    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of`). `holder_tables`:
+    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of_call`). `holder_tables`:
     /// what the tables read of a holder besides its record (`shared::HolderTables`), which
     /// decides whether the reports write the record of a holder (`shown_records`).
     #[allow(clippy::too_many_arguments)]
@@ -865,7 +874,7 @@ impl ReportedSubjects {
             Option<crate::report::pairwise::PairwiseReading>,
         ),
         holder_tables: shared::HolderTables,
-        prefetch_scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+        prefetch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> Result<Self> {
         let BatchTitles {
             listed,
@@ -979,8 +988,9 @@ impl ReportedSubjects {
             }
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
-        // The reports of one query batch, in its scope.
-        let loads = HitLoads::of(
+        // The reports of one query batch, in its scope; the lines of a holder that no report
+        // names are read from the database.
+        let loads = HitLoads::of_call(
             database.taxdb.loads_before(read.batch),
             after,
             report_lists.iter().map(|lists| {
@@ -1007,6 +1017,10 @@ impl ReportedSubjects {
                     .max()
                     .unwrap_or(0)
             },
+            (
+                &crate::report::db_subject::CallReads::default(),
+                &|holder| shared::holder_lines(&database.db, holder),
+            ),
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
@@ -1575,7 +1589,7 @@ impl ReportedSubjects {
         use crate::algorithm::common::db_mask_search as db_mask;
         let masks = self.db_masks.as_ref()?;
         Some(db_mask::shown_db_subject_masks(
-            hits,
+            db_mask::row_subject_ranges(hits),
             |rank| masks.get(rank as usize).map(Vec::as_slice),
             |rank| {
                 db_mask::subject_id_keys(

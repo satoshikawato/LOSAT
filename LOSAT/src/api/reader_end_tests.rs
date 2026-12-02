@@ -390,7 +390,7 @@ fn a_scope_holds_the_batches_that_the_reader_delivers() {
 
 /// The command line's run of `query` against `subject` with `options` in outfmt 6 rows HSPs and
 /// then fails with an error that holds `error`; the library's run and `run_batches` give the same
-/// rows and error (`name` tells the case).
+/// rows and error (`name` tells the case). Returns the command line's error.
 fn ends_as_the_command_line(
     name: &str,
     program: Program,
@@ -398,7 +398,7 @@ fn ends_as_the_command_line(
     subject: &[u8],
     options: &[&str],
     error: &str,
-) {
+) -> String {
     let (cli_report, cli_error) = command_line_with(program, query, subject, options, "6");
     let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
     assert!(cli_error.contains(error), "{name}: {cli_error}");
@@ -413,6 +413,7 @@ fn ends_as_the_command_line(
         (cli_rows, Some(cli_error.as_str())),
         "{name}: run_batches"
     );
+    cli_error
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-652 (a batch whose
@@ -560,7 +561,9 @@ fn an_error_of_ncbi_before_the_refusal_comes_first() {
     // `fix-reader-error/r4-probe` `bp_avg`, `nuc_avg`): BLASTP before the second `q1` of the next
     // batch, and BLASTX in BLAST XML, whose read before the search met the refusal first.
     // NCBI's text in LOSAT's words (line NW2).
-    let ncbi = crate::wording::losat_text("BLAST engine error: The average subject length is too short").into_owned();
+    let ncbi =
+        crate::wording::losat_text("BLAST engine error: The average subject length is too short")
+            .into_owned();
     let ncbi = ncbi.as_str();
     let options = ["-parse_deflines", "-searchsp", "1000"];
     let protein = |length| letters(b"ACDEFGHIKLMNPQRSTVWY", length, 7);
@@ -605,7 +608,9 @@ fn an_error_of_ncbi_before_the_refusal_comes_first() {
 #[test]
 fn the_batch_of_a_repeated_id_stops_at_one_point_in_every_program() {
     // NCBI's text in LOSAT's words (line NW2).
-    let ncbi = crate::wording::losat_text("BLAST engine error: The average subject length is too short").into_owned();
+    let ncbi =
+        crate::wording::losat_text("BLAST engine error: The average subject length is too short")
+            .into_owned();
     let ncbi = ncbi.as_str();
     let refusal = "two query records have the Seq-id lcl|q1";
     let options = ["-parse_deflines", "-searchsp", "1000"];
@@ -720,28 +725,47 @@ fn a_batch_read_past_its_earlier_records_stops_as_on_the_command_line() {
         &segments(&[0]),
     );
     // BLASTN: `q1` of 2600 and `q2` of 2700 letters fill the first batch (5000 letters, the
-    // mixer's first), then `q1` and `q2` of 3000 letters each pass their first's end.
-    let mut text = named("q1", &nucleotide(2600, 3));
-    text.extend_from_slice(&named("q2", &nucleotide(2700, 4)));
-    text.extend_from_slice(&named("q1", &nucleotide(3000, 5)));
-    text.extend_from_slice(&named("q2", &nucleotide(3000, 6)));
+    // mixer's first), then `q1` and `q2` of 3000 letters each pass their first's end. The size
+    // of the second batch is the mixer's from the first batch's extensions
+    // (`query_batch::BatchSizeMixer`): where only `q1` is a part of the subject, its one
+    // extension puts that size beyond `Int4` (`INT_MIN`), so the second batch is the smallest, 100
+    // letters, and holds the second `q1` alone; where `q2` is one too, the second batch holds
+    // both repeats, and DUST fails at the first of them for each, `-dust no` at each one's own
+    // position (NCBI BLAST+ 2.17.0 on these inputs, I-D50b of line WQA, 2026-12-01; this row,
+    // added by 8363bfcd78 to this file while no module declared it, had expected two messages
+    // from the one-extension input).
     let subject = named("s1", &nucleotide(5000, 3));
-    for (name, options, positions) in [
-        ("blastn DUST", &["-parse_deflines"][..], [2600, 2600]),
+    for (q2_seed, cases) in [
+        (4, [("DUST", &[2600][..]), ("-dust no", &[2600][..])]),
         (
-            "blastn -dust no",
-            &["-parse_deflines", "-dust", "no"][..],
-            [2600, 2700],
+            3,
+            [("DUST", &[2600, 2600][..]), ("-dust no", &[2600, 2700][..])],
         ),
     ] {
-        ends_as_the_command_line(
-            name,
-            Program::Blastn,
-            &text,
-            &subject,
-            options,
-            &segments(&positions),
-        );
+        let mut text = named("q1", &nucleotide(2600, 3));
+        text.extend_from_slice(&named("q2", &nucleotide(2700, q2_seed)));
+        text.extend_from_slice(&named("q1", &nucleotide(3000, 5)));
+        text.extend_from_slice(&named("q2", &nucleotide(3000, 6)));
+        for (masks, positions) in cases {
+            let options: &[&str] = match masks {
+                "DUST" => &["-parse_deflines"],
+                _ => &["-parse_deflines", "-dust", "no"],
+            };
+            let name = format!(
+                "blastn {masks}, {} record(s) in the second batch",
+                positions.len()
+            );
+            let message = segments(positions);
+            let error = ends_as_the_command_line(
+                &name,
+                Program::Blastn,
+                &text,
+                &subject,
+                options,
+                &message,
+            );
+            assert_eq!(error, message, "{name}");
+        }
     }
 }
 
@@ -764,7 +788,10 @@ fn run_batches_ends_with_the_reader_error_in_its_batch() {
     assert_eq!(first.query_indices, 0..10);
     assert!(!first.hsps.is_empty());
     let error = second.as_ref().expect_err("the batch of the record");
-    assert!(error.message().starts_with(bad_line().as_bytes()), "{error}");
+    assert!(
+        error.message().starts_with(bad_line().as_bytes()),
+        "{error}"
+    );
     let (_, cli_error) = command_line(case.program, &query, &case.subject);
     assert_eq!(
         String::from_utf8_lossy(error.message()).trim_end(),
@@ -826,7 +853,7 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
         let (cli_report, cli_error) = command_line(case.program, query, &case.subject);
         let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
         assert!(
-            cli_error.contains("Empty CBlastQueryVector"),
+            cli_error.contains("Empty sequence list"),
             "{name}: {cli_error}"
         );
         let search = validate(case.program, &[]).unwrap();

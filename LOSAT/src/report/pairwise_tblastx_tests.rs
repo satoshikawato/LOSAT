@@ -478,7 +478,7 @@ fn html_description_rows_are_ncbis() {
     .collect();
     let rows = |file: Option<&[u8]>| {
         let registry = crate::report::formatter_registry::InitConfig::of(
-            "blastp",
+            Some("blastp"),
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
         )
         .unwrap();
@@ -1275,7 +1275,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     );
     // With `-html` the row's link loads the subject again in the `catch` (`HtmlRows::end`):
     // the run ends at the second row with the load's exception, after the first row.
-    let registry = crate::report::formatter_registry::InitConfig::of("blastn", None).unwrap();
+    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
     let links = Arc::new(crate::report::html_ids::HtmlLinks {
         registry,
         db_name: Vec::new(),
@@ -1902,11 +1902,14 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {
         let links = Arc::new(HtmlLinks {
-            registry: InitConfig::of("psiblast", Some((".ncbirc".into(), repeated.to_vec())))
-                .unwrap(),
+            registry: InitConfig::of(
+                Some("psiblast"),
+                Some((".ncbirc".into(), repeated.to_vec())),
+            )
+            .unwrap(),
             db_name: b"db".to_vec(),
             nucleotide: false,
-            ncbirc: FormatterNcbirc::of("psiblast", Some(repeated.to_vec())).unwrap(),
+            ncbirc: FormatterNcbirc::of(Some("psiblast"), Some(repeated.to_vec())).unwrap(),
         });
         let config = PairwiseConfig {
             program: "psiblast".to_string(),

@@ -254,6 +254,21 @@ impl Segments {
     pub(crate) fn strands(&self) -> &[Strand] {
         &self.strands
     }
+
+    /// The segments of a Dense-seg of two rows read from a BLAST archive
+    /// (`seqalign_read::PairDenseg`): `starts` (2 per segment), `lens` (each below 2^31) and the
+    /// rows' strands in the first segment, which every segment takes (the SAM formatter reads
+    /// the first segment's).
+    pub(crate) fn set_dense_seg(&mut self, starts: &[i32], lens: &[u32], strands: [Strand; 2]) {
+        self.starts.clear();
+        self.starts.extend_from_slice(starts);
+        self.lens.clear();
+        self.lens.extend(lens.iter().map(|&len| len as i32));
+        self.strands.clear();
+        for _ in lens {
+            self.strands.extend(strands);
+        }
+    }
 }
 
 /// The Dense-seg segments of a gapped HSP of a non-translated search as the Seq-align holds
@@ -2675,15 +2690,15 @@ where
 /// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
-pub(crate) fn hand_on_thrown<E, P, D>(
-    enc: &mut Traced<E, P>,
+pub(crate) fn hand_on_thrown<E, F, D>(
+    enc: &mut Traced<E, F>,
     at: usize,
     document: &D,
     writer: &mut dyn ReportWrite,
 ) -> std::io::Result<()>
 where
     E: Encoder,
-    P: FnMut(&ReplacedChar) -> std::io::Result<()>,
+    F: FnMut(&ReplacedChar) -> std::io::Result<()>,
     D: SeqAnnotDocument,
 {
     use crate::report::ostream::is_undecided_report_write_failure;

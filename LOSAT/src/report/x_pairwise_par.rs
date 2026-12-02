@@ -332,7 +332,7 @@ impl<'h> QueryGroup<'h> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     /// What one query's pairwise report reads, for the models of the reads that are made before
-    /// the rows exist (the loads, `report::db_subject::HitLoads::of`; the texts of the reads,
+    /// the rows exist (the loads, `report::db_subject::HitLoads::of_call`; the texts of the reads,
     /// `common::database::subject_read_texts`): `hits`, each HSP of the query's hit list with its
     /// subject as the report's rows name it, in the order of the rows, are grouped as
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
@@ -1300,24 +1300,35 @@ struct Formatted {
 
 impl Formatted {
     /// Writes the piece of query `query` to `writer`, with NCBI's insertions, regions and flushes
-    /// of its buffer (`CutCursor`), and what the serial writer writes to the diagnostics at its
-    /// places, after the bytes before each (`at_place`).
+    /// of its buffer (`CutBuffer::write_to` or `CutCursor`), and what the serial writer writes to
+    /// the diagnostics at its places, after the bytes before each (`at_place`), then returns the
+    /// piece's formatting result.
     fn write<W: ReportWrite>(
-        &self,
+        self,
         query: usize,
         writer: &mut W,
         mut warnings: Option<&mut QueryWarnings<'_>>,
         links: Option<&super::html_ids::HtmlLinks>,
     ) -> io::Result<()> {
-        let report = &self.buffer.bytes;
-        let mut cuts = self.buffer.cuts.cursor();
+        let Self {
+            mut buffer,
+            places,
+            result,
+        } = self;
+        if places.is_empty() {
+            buffer.write_to(writer)?;
+            return result;
+        }
+        let (report, cuts) = buffer.into_parts();
+        let mut cuts = cuts.cursor();
         let mut written = 0;
-        for &(at, place) in &self.places {
-            cuts.write(writer, report, written, at)?;
+        for &(at, place) in &places {
+            cuts.write(writer, &report, written, at)?;
             written = at;
             at_place(warnings.as_deref_mut(), links, query, place, writer)?;
         }
-        cuts.write(writer, report, written, report.len())
+        cuts.write(writer, &report, written, report.len())?;
+        result
     }
 }
 
@@ -1436,7 +1447,6 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
                     }
                 }
                 formatted.write(piece.query, &mut *writer, warnings.as_deref_mut(), links)?;
-                formatted.result?;
             }
             chunks += 1;
             at = to;

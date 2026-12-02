@@ -1,0 +1,15 @@
+Seq-entry ::= set {
+  class genbank,
+  seq-set {
+    set {
+      class segset,
+      descr { molinfo { biomol genomic } },
+      seq-set {
+        seq { id { local str "M" }, descr { title "m", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 40, ext seg { whole local str "A", whole local str "A", whole local str "B", whole local str "C" } },
+          annot { { data ftable { { id local id 1, data gene { locus "G1" }, location mix { int { from 2, to 8, strand plus, id local str "A" }, int { from 1, to 5, strand plus, id local str "C" } } }, { id local id 2, data gene { locus "G2" }, location int { from 1, to 9, strand plus, id local str "B" } }, { id local id 3, data rna { type mRNA }, location int { from 1, to 8, strand plus, id local str "B" }, xref { { data gene { locus "G1" } } } }, { data cdregion { frame one }, product whole local str "P", location int { from 3, to 6, strand plus, id local str "B" }, xref { { id local id 3 } } } } } } },
+        set { class parts, seq-set { seq { id { local str "A" }, descr { title "a", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },seq { id { local str "C" }, descr { title "c", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } } } }
+      }
+    },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" } }
+  }
+}

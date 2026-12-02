@@ -658,6 +658,30 @@ impl ReportWrite for OutputFile<'_> {
         }
     }
 
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        match self {
+            OutputFile::Stream(stream) => stream.insert_write_ends(report, deltas),
+            OutputFile::Caller(caller) if caller.cut_aware => {
+                let mut at = 0;
+                let mut i = 0;
+                while i < deltas.len() {
+                    let delta = crate::report::ostream::decode_write_delta(deltas, &mut i);
+                    if delta > 0 {
+                        let end = at + delta;
+                        caller.write_all(&report[at..end])?;
+                        at = end;
+                    }
+                }
+                if at < report.len() {
+                    caller.write_all(&report[at..])?;
+                }
+                Ok(())
+            }
+            OutputFile::Caller(caller) => caller.write_all(report),
+            OutputFile::Refused(reason) => Err(refused_write(reason)),
+        }
+    }
+
     fn ncbi_room(&self) -> usize {
         match self {
             OutputFile::Stream(stream) => stream.ncbi_room(),

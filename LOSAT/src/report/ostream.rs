@@ -34,8 +34,8 @@ pub enum Site {
     Silent,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
-    /// blastxml_format.cpp:745-764): the exception is caught there, `Failed
-    /// s_BlastXMLAddIteration Q(0/1` (sic) is posted, and the run goes on with the next query,
+    /// blastxml_format.cpp:745-764): the exception is caught there, the failure post that names
+    /// the function and `Q(0/1` (sic) is made, and the run goes on with the next query,
     /// whose first insertion into the bad stream throws again. The error of the failed insertion
     /// is `ReportWriteFailure::caught` (`is_caught_report_write_failure`): the query's report stops
     /// there (no later `Hit` is made). On standard output the post's tie throws
@@ -784,11 +784,80 @@ impl Core {
         self.after_failure()
     }
 
+    /// Processes one insertion (`put == false`) or `put` (`put == true`) `report[at..end]` that
+    /// reaches or crosses `buffer.room()` inside a buffered run (`insert_cut_run`,
+    /// `insert_write_ends`). Returns `Ok(true)` if the stream became bad (caller stops),
+    /// `Ok(false)` to continue.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn step_cut_run(
+        &mut self,
+        buffer: &mut NcbiBuffer,
+        skipped: &mut usize,
+        report: &[u8],
+        from: usize,
+        start: u64,
+        at: usize,
+        end: usize,
+        put: bool,
+        chunk_start: &mut usize,
+    ) -> std::io::Result<bool> {
+        Self::flush_skipped(buffer, skipped);
+        let n = end - at;
+        let before = *buffer;
+        if put {
+            buffer.sputc(&report[..end]);
+        } else {
+            buffer.sputn(n, &report[..end]);
+        }
+        let kept = buffer.held();
+        if kept != before.held() + n {
+            let written = n - kept;
+            let write_end = at + written;
+            let seg_start = start + (at - from) as u64;
+            self.inserted = start + (end - from) as u64;
+            self.buffer = Some(*buffer);
+            let object = self
+                .site
+                .object()
+                .then(|| self.object_start.unwrap_or((before, seg_start)));
+            let write = self.write_here(false, object);
+            // The run's bytes since the last write are held by NCBI's buffer, not in `held`.
+            let made = if self.file_buffer() {
+                self.write_file(
+                    write,
+                    &report[*chunk_start..at],
+                    &report[at..write_end],
+                    put,
+                )
+            } else {
+                let fill = (at - *chunk_start) + fill_of(before, written);
+                self.write_through(write, fill, &report[*chunk_start..write_end])
+            };
+            if self.bad {
+                made?;
+                self.update_room();
+                return Ok(true);
+            }
+            *chunk_start = write_end;
+        }
+        Ok(false)
+    }
+
+    /// Applies deferred `room`-skipped bytes to `buffer.held` before a boundary step or loop exit.
+    #[inline]
+    fn flush_skipped(buffer: &mut NcbiBuffer, skipped: &mut usize) {
+        if *skipped > 0 {
+            buffer.set_held(buffer.held() + *skipped);
+            *skipped = 0;
+        }
+    }
+
     /// The insertions `report[from..at]` for each cut `(at, _)` of `cuts` (all of them
     /// `Cut::Insertion`, or `Cut::Put` after a byte that is a `put`) and `report[last..to]`
     /// (`ReportWrite::insert_cut_run`), each as `insert` or `put` makes it: NCBI's buffer is
-    /// followed across the run, and the bytes are copied or written only where NCBI's buffer
-    /// writes and once for the tail.
+    /// followed across the run (skipping cuts that stay within `NcbiBuffer::room`), and the bytes
+    /// are copied or written only where NCBI's buffer writes and once for the tail.
     fn insert_cut_run(
         &mut self,
         report: &[u8],
@@ -812,47 +881,38 @@ impl Core {
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
+        let mut room = buffer.room();
+        let mut skipped = 0usize;
         for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
             let end = cut_end.max(at);
             let n = end - at;
             if n == 0 {
                 continue;
             }
-            let before = buffer;
+            if n < room {
+                room -= n;
+                skipped += n;
+                at = end;
+                continue;
+            }
             let put = cut == Cut::Put && n == 1;
-            if put {
-                buffer.sputc(&report[..end]);
-            } else {
-                buffer.sputn(n, &report[..end]);
+            if self.step_cut_run(
+                &mut buffer,
+                &mut skipped,
+                report,
+                from,
+                start,
+                at,
+                end,
+                put,
+                &mut chunk_start,
+            )? {
+                return Ok(());
             }
-            let kept = buffer.held();
-            if kept != before.held() + n {
-                let written = n - kept;
-                let write_end = at + written;
-                let seg_start = start + (at - from) as u64;
-                self.inserted = start + (end - from) as u64;
-                self.buffer = Some(buffer);
-                let object = self
-                    .site
-                    .object()
-                    .then(|| self.object_start.unwrap_or((before, seg_start)));
-                let write = self.write_here(false, object);
-                // The run's bytes since the last write are held by NCBI's buffer, not in `held`.
-                let made = if self.file_buffer() {
-                    self.write_file(write, &report[chunk_start..at], &report[at..write_end], put)
-                } else {
-                    let fill = (at - chunk_start) + fill_of(before, written);
-                    self.write_through(write, fill, &report[chunk_start..write_end])
-                };
-                if self.bad {
-                    made?;
-                    self.update_room();
-                    return Ok(());
-                }
-                chunk_start = write_end;
-            }
+            room = buffer.room();
             at = end;
         }
+        Self::flush_skipped(&mut buffer, &mut skipped);
         self.inserted = start + (to - from) as u64;
         self.buffer = Some(buffer);
         if chunk_start < to {
@@ -862,8 +922,92 @@ impl Core {
         Ok(())
     }
 
+    /// The insertions of `report` whose ends are encoded as LEB128 deltas in `deltas`
+    /// (`CutBuffer::of_writes`), followed by any tail up to `report.len()`: identical to
+    /// `insert_cut_run` of those `Cut::Insertion` ends, without building a `Cuts` vector.
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
+            let mut at = 0;
+            let mut i = 0;
+            while i < deltas.len() {
+                let delta = decode_write_delta(deltas, &mut i);
+                if delta > 0 {
+                    let end = at + delta;
+                    self.insert(&report[at..end])?;
+                    at = end;
+                }
+            }
+            if at < report.len() {
+                self.insert(&report[at..])?;
+            }
+            return Ok(());
+        };
+        let start = self.inserted;
+        let mut at = 0;
+        let mut chunk_start = 0;
+        let mut room = buffer.room();
+        let mut skipped = 0usize;
+        let mut i = 0;
+        while i < deltas.len() {
+            let n = decode_write_delta(deltas, &mut i);
+            if n == 0 {
+                continue;
+            }
+            if n < room {
+                room -= n;
+                skipped += n;
+                at += n;
+                continue;
+            }
+            let end = at + n;
+            if self.step_cut_run(
+                &mut buffer,
+                &mut skipped,
+                report,
+                0,
+                start,
+                at,
+                end,
+                false,
+                &mut chunk_start,
+            )? {
+                return Ok(());
+            }
+            room = buffer.room();
+            at = end;
+        }
+        if at < report.len() {
+            let n = report.len() - at;
+            if n < room {
+                skipped += n;
+            } else if self.step_cut_run(
+                &mut buffer,
+                &mut skipped,
+                report,
+                0,
+                start,
+                at,
+                report.len(),
+                false,
+                &mut chunk_start,
+            )? {
+                return Ok(());
+            }
+        }
+        if skipped > 0 {
+            buffer.set_held(buffer.held() + skipped);
+        }
+        self.inserted = start + report.len() as u64;
+        self.buffer = Some(buffer);
+        if chunk_start < report.len() {
+            self.held.extend_from_slice(&report[chunk_start..]);
+        }
+        self.update_room();
+        Ok(())
+    }
+
     /// The bytes that NCBI's buffer has written (those the device took).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn ncbi_written(&self) -> u64 {
         self.landed
     }
@@ -1302,11 +1446,14 @@ impl Core {
     /// failed while the formatter lives, the tie throws inside the post's destructor
     /// (`std::terminate`) and the text is not written (`tie`). A report in a file is not tied:
     /// NCBI's writes before the post were made where NCBI made them.
-    /// A failed `cerr` takes no text and flushes no tie (`Cerr`).
+    /// A failed `cerr` takes no text and flushes no tie (`Cerr`). NCBI's texts that name NCBI's C++
+    /// Toolkit are written in LOSAT's words (`crate::wording::internal_names_text`,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     fn post(&mut self, text: &str) -> std::io::Result<()> {
         if text.is_empty() || self.cerr().failed() {
             return Ok(());
         }
+        let text = crate::wording::internal_names_text(text);
         if self.tied_posts() {
             self.tie()?;
         } else {
@@ -1355,6 +1502,15 @@ impl Core {
         } else {
             None
         };
+    }
+
+    /// Whether a post on the command line's standard error now flushes this stream through `cerr`'s
+    /// tie (`ReportWrite::tied_to_posts`): standard output, while `cerr` is good and the run's
+    /// messages do not follow `-logfile` (`cerr_post`, `tie_standard_output`).
+    fn tied_to_posts(&self) -> bool {
+        self.standard_output
+            && !PROCESS_CERR.failed()
+            && crate::blastinput::ncbi_environment::terminal_stderr().is_none()
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-827
@@ -1697,16 +1853,27 @@ impl ReportStream {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of a formatter (`CBlastFormat`) whose report starts in `site`: the stream
-    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before
-    /// (the application's `CATCH_ALL`: "BLAST failed to write output", exit status 6, at `finish`).
+    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before,
+    /// NCBI's writes so far made first (the SAM records of the object before, written after its
+    /// formatter's end): the application's `CATCH_ALL`, "BLAST failed to write output", exit
+    /// status 6, at `finish`. Where the post flushes standard output first (`tied_posts`), that
+    /// flush's sentry sets `failbit` on the bad `cout`, which throws on `badbit` inside the post's
+    /// destructor: `std::terminate` (NCBI BLAST+ 2.17.0 `blast_formatter -outfmt 17` of an archive
+    /// of three objects, standard output `/dev/full`: exit status 134; with `-out /dev/full`: 6).
     pub(crate) fn begin_formatter(&self, site: Site) -> std::io::Result<()> {
         let mut core = lock(&self.0);
+        core.sync()?;
         core.change_site(site);
         core.throws = true;
         if core.bad {
-            core.failure.get_or_insert(Failure::Thrown {
-                posts: String::new(),
-            });
+            let failure = if core.tied_posts() {
+                Failure::Terminate
+            } else {
+                Failure::Thrown {
+                    posts: String::new(),
+                }
+            };
+            core.failure.get_or_insert(failure);
             return Err(write_failure());
         }
         Ok(())
@@ -1875,6 +2042,10 @@ impl ReportHandle {
         lock(&self.0).badbit()
     }
 
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
+    }
+
     /// The insertions from here on are made in NCBI's region `site` (`ReportWrite::site`, for a
     /// hold that keeps the regions in order with its bytes).
     pub(crate) fn declare(&self, site: Site) -> std::io::Result<()> {
@@ -1948,6 +2119,16 @@ pub trait ReportWrite: std::io::Write {
         0
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// Whether a post of NCBI's on standard error now makes this stream write what NCBI's buffer
+    /// holds (`cerr`'s tie of `cout`: the command line's report on standard output, `cerr_post`).
+    /// A `-out` file is not tied (a post makes NCBI's writes so far, `sync_report`, and its buffer
+    /// keeps the rest), nor is a writer of a library caller or of LOSAT Web, whose posts go to the
+    /// call's diagnostics.
+    fn tied_to_posts(&self) -> bool {
+        false
+    }
+
     /// Runs `f` with a direct inserter into this stream when specialized (`ReportStream` holds
     /// its lock once for the whole record; `CutBuffer` records cuts directly). Returns `Ok(true)`
     /// if `f` was invoked, or `Ok(false)` to let [`with_stream_inserter`] fall back to wrapping
@@ -1979,6 +2160,25 @@ pub trait ReportWrite: std::io::Write {
                 self.write_all(&report[at..end])?;
             }
             at = end;
+        }
+        Ok(())
+    }
+
+    /// The insertions of `report` whose ends are encoded as LEB128 deltas in `deltas`
+    /// (`CutBuffer::of_writes`), followed by any trailing bytes up to `report.len()`.
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        let mut at = 0;
+        let mut i = 0;
+        while i < deltas.len() {
+            let delta = decode_write_delta(deltas, &mut i);
+            if delta > 0 {
+                let end = at + delta;
+                self.write_all(&report[at..end])?;
+                at = end;
+            }
+        }
+        if at < report.len() {
+            self.write_all(&report[at..])?;
         }
         Ok(())
     }
@@ -2067,7 +2267,7 @@ impl StreamInserter<'_> {
                 cb.put(byte);
                 Ok(())
             }
-            InserterTarget::Writer(writer) => writer.write_all(&[byte]),
+            InserterTarget::Writer(writer) => writer.ncbi_put(byte),
         }
     }
 
@@ -2101,6 +2301,10 @@ impl ReportWrite for ReportStream {
         lock(&self.0).insert_cut_run(report, from, cuts, to)
     }
 
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        lock(&self.0).insert_write_ends(report, deltas)
+    }
+
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         lock(&self.0).flush()
     }
@@ -2119,6 +2323,10 @@ impl ReportWrite for ReportStream {
 
     fn ncbi_room(&self) -> usize {
         lock(&self.0).room
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
     }
 
     fn try_with_inserter(
@@ -2157,6 +2365,10 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         (**self).ncbi_room()
     }
 
+    fn tied_to_posts(&self) -> bool {
+        (**self).tied_to_posts()
+    }
+
     fn try_with_inserter(
         &mut self,
         f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
@@ -2172,6 +2384,10 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         to: usize,
     ) -> std::io::Result<()> {
         (**self).insert_cut_run(report, from, cuts, to)
+    }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        (**self).insert_write_ends(report, deltas)
     }
 }
 
@@ -2279,6 +2495,10 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
         self.inner.badbit()
     }
 
+    fn tied_to_posts(&self) -> bool {
+        self.inner.tied_to_posts()
+    }
+
     /// The run's insertions, kept with their ends after what it holds.
     fn insert_cut_run(
         &mut self,
@@ -2296,6 +2516,32 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
                 self.cuts.0.push((base + (end - from), cut));
             }
             at = end;
+        }
+        self.grown()
+    }
+
+    /// The run's LEB128-encoded insertions, kept with their ends after what it holds (or
+    /// forwarded directly when empty and at least `REPORT_CHUNK` bytes).
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        if report.is_empty() {
+            return Ok(());
+        }
+        if self.held.is_empty() && report.len() >= REPORT_CHUNK {
+            return self.inner.insert_write_ends(report, deltas);
+        }
+        let base = self.held.len();
+        self.held.extend_from_slice(report);
+        let mut at = 0;
+        let mut i = 0;
+        while i < deltas.len() {
+            let delta = decode_write_delta(deltas, &mut i);
+            if delta > 0 {
+                at += delta;
+                self.cuts.0.push((base + at, Cut::Insertion));
+            }
+        }
+        if at < report.len() {
+            self.cuts.0.push((base + report.len(), Cut::Insertion));
         }
         self.grown()
     }
@@ -2360,6 +2606,22 @@ impl Cuts {
         self.0.extend(other.0);
     }
 
+    /// These cuts with a `Cut::Insertion` at each of `ends` (offsets in increasing order, `count`
+    /// of them), each before the cuts at its offset: the ends of the writes of a buffer of
+    /// `CutBuffer::of_writes`, where every other cut at a write's end was made after that write.
+    fn with_insertions(self, ends: impl Iterator<Item = usize>, count: usize) -> Cuts {
+        let mut merged = Vec::with_capacity(self.0.len() + count);
+        let mut others = self.0.into_iter().peekable();
+        for end in ends {
+            while let Some(cut) = others.next_if(|&(at, _)| at < end) {
+                merged.push(cut);
+            }
+            merged.push((end, Cut::Insertion));
+        }
+        merged.extend(others);
+        Cuts(merged)
+    }
+
     /// The ends of the insertions and `put`s, in order (tests of the writers' units).
     #[cfg(test)]
     pub(crate) fn ends(&self) -> Vec<usize> {
@@ -2389,12 +2651,90 @@ impl Cuts {
 pub struct CutBuffer {
     /// The part's bytes.
     pub bytes: Vec<u8>,
-    /// The part's regions and flushes.
+    /// The part's regions and flushes (in a buffer of `of_writes`, without the ends of its
+    /// writes: `into_parts`).
     pub cuts: Cuts,
-    /// Whether each write (`Write::write`, `write_all`, each piece of `write!`) ends one insertion
-    /// of NCBI's (`of_writes`); else a write adds its bytes to the insertion that `insertion`,
-    /// `end_insertion` or another cut ends.
-    writes_cut: bool,
+    /// In a buffer of `of_writes`, the ends of its writes (`Write::write`, `write_all`, each piece
+    /// of `write!`), each the end of one insertion of NCBI's; `None` in any other, where a write
+    /// adds its bytes to the insertion that `insertion`, `end_insertion` or another cut ends.
+    write_ends: Option<WriteEnds>,
+}
+
+/// The ends of a buffer's writes in increasing order, each as its distance from the one before
+/// (the first from 0) in LEB128, 7 bits a byte: one byte for a write of fewer than 128 bytes,
+/// where a cut of `Cuts` takes 16, so that the many small writes of a pool's formatted rows (a
+/// tabular row's fields and delimiters) hold about a quarter of their bytes more, not four times
+/// as many.
+#[derive(Debug, Default)]
+struct WriteEnds {
+    deltas: Vec<u8>,
+    last: usize,
+    count: usize,
+}
+
+/// Decodes one LEB128 write-end delta from `deltas[*i..]`, advancing `*i`.
+#[inline]
+pub(crate) fn decode_write_delta(deltas: &[u8], i: &mut usize) -> usize {
+    let byte = deltas[*i];
+    if byte < 0x80 {
+        *i += 1;
+        usize::from(byte)
+    } else {
+        decode_write_delta_slow(deltas, i)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn decode_write_delta_slow(deltas: &[u8], i: &mut usize) -> usize {
+    let mut delta = 0usize;
+    let mut shift = 0u32;
+    while let Some(&byte) = deltas.get(*i) {
+        *i += 1;
+        delta |= usize::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return delta;
+        }
+        shift += 7;
+    }
+    delta
+}
+
+impl WriteEnds {
+    #[inline]
+    fn push(&mut self, end: usize) {
+        let delta = end - self.last;
+        self.last = end;
+        self.count += 1;
+        if delta < 0x80 {
+            self.deltas.push(delta as u8);
+        } else {
+            self.push_large(delta);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_large(&mut self, mut delta: usize) {
+        while delta >= 0x80 {
+            self.deltas.push(delta as u8 | 0x80);
+            delta >>= 7;
+        }
+        self.deltas.push(delta as u8);
+    }
+
+    /// The ends, in order.
+    fn ends(&self) -> impl Iterator<Item = usize> + '_ {
+        let mut i = 0;
+        let mut end = 0;
+        std::iter::from_fn(move || {
+            if i >= self.deltas.len() {
+                return None;
+            }
+            end += decode_write_delta(&self.deltas, &mut i);
+            Some(end)
+        })
+    }
 }
 
 impl std::io::Write for CutBuffer {
@@ -2405,8 +2745,10 @@ impl std::io::Write for CutBuffer {
 
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         self.bytes.extend_from_slice(buf);
-        if self.writes_cut && !buf.is_empty() {
-            self.cuts.push(self.bytes.len(), Cut::Insertion);
+        if let Some(ends) = &mut self.write_ends {
+            if !buf.is_empty() {
+                ends.push(self.bytes.len());
+            }
         }
         Ok(())
     }
@@ -2447,17 +2789,22 @@ impl CutBuffer {
     /// non-empty `Write::write` or `write_all` (each piece of a `write!`) ends with a
     /// `Cut::Insertion`, as each write into the report's stream is one insertion there
     /// (`ReportStream`'s `Write`). A part of the report that the serial writer's own functions
-    /// format away from the stream (on a pool's thread) is then written (`CutCursor::write`,
+    /// format away from the stream (on a pool's thread) is then written (`write_to`,
     /// `query_warnings::write_marked`) in the insertions those functions make when they write into
     /// the stream, so that the stream's buffer writes where the serial writer's does. `insertion`,
     /// `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a `CutBuffer::default()`
     /// instead adds its writes to the insertion that the next cut ends (writers that cut their
-    /// insertions themselves).
+    /// insertions themselves). The ends of the writes are kept apart from `cuts`, in one byte for
+    /// most writes (`WriteEnds`), and join them in `into_parts` and `write_to`.
     pub fn of_writes(capacity: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
             cuts: Cuts::default(),
-            writes_cut: true,
+            write_ends: Some(WriteEnds {
+                // About four bytes a write (a tabular row's fields and delimiters).
+                deltas: Vec::with_capacity(capacity / 4),
+                ..WriteEnds::default()
+            }),
         }
     }
 
@@ -2471,17 +2818,44 @@ impl CutBuffer {
         buf
     }
 
+    /// The bytes and every cut: `cuts` with, in a buffer of `of_writes`, an insertion's end at
+    /// the end of each write.
+    pub fn into_parts(self) -> (Vec<u8>, Cuts) {
+        let Self {
+            bytes,
+            cuts,
+            write_ends,
+        } = self;
+        let cuts = match write_ends {
+            Some(ends) => cuts.with_insertions(ends.ends(), ends.count),
+            None => cuts,
+        };
+        (bytes, cuts)
+    }
+
     /// An insertion of NCBI's of `bytes` (`operator<<` of a string or a number): its end is cut.
     #[inline]
     pub fn insertion(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
-        self.cuts.push(self.bytes.len(), Cut::Insertion);
+        if let Some(ends) = &mut self.write_ends {
+            if !bytes.is_empty() {
+                ends.push(self.bytes.len());
+            }
+        } else {
+            self.cuts.push(self.bytes.len(), Cut::Insertion);
+        }
     }
 
     /// The end of an insertion of NCBI's whose bytes were added to `bytes` since the last cut.
     #[inline]
     pub fn end_insertion(&mut self) {
-        self.cuts.push(self.bytes.len(), Cut::Insertion);
+        if let Some(ends) = &mut self.write_ends {
+            if self.bytes.len() > ends.last {
+                ends.push(self.bytes.len());
+            }
+        } else {
+            self.cuts.push(self.bytes.len(), Cut::Insertion);
+        }
     }
 
     /// NCBI's `put` of `byte` (`operator<<` of a `char`).
@@ -2502,13 +2876,36 @@ impl CutBuffer {
     /// empty string, as an empty field's) writes nothing, as it follows another insertion.
     #[inline]
     pub fn end_open_insertion(&mut self) {
-        if self.cuts.0.last().map_or(0, |&(at, _)| at) < self.bytes.len() {
-            self.end_insertion();
+        let last = self
+            .cuts
+            .0
+            .last()
+            .map_or(0, |&(at, _)| at)
+            .max(self.write_ends.as_ref().map_or(0, |ends| ends.last));
+        if last < self.bytes.len() {
+            if let Some(ends) = &mut self.write_ends {
+                ends.push(self.bytes.len());
+            } else {
+                self.cuts.push(self.bytes.len(), Cut::Insertion);
+            }
         }
     }
 
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
+        if self.cuts.0.is_empty() {
+            if let Some(ends) = &mut self.write_ends {
+                let result = writer.insert_write_ends(&self.bytes, &ends.deltas);
+                self.bytes.clear();
+                ends.deltas.clear();
+                ends.last = 0;
+                ends.count = 0;
+                return result;
+            }
+        }
+        if let Some(ends) = self.write_ends.as_mut().map(std::mem::take) {
+            self.cuts = std::mem::take(&mut self.cuts).with_insertions(ends.ends(), ends.count);
+        }
         let result = self
             .cuts
             .cursor()
@@ -2517,19 +2914,52 @@ impl CutBuffer {
         result
     }
 
-    /// Where the buffer's insertions end (its `Cut::Insertion`s), in order.
+    /// Where the buffer's insertions end (its `Cut::Insertion`s and `of_writes` write ends), in
+    /// order.
     pub fn insertion_ends(&self) -> impl Iterator<Item = usize> + '_ {
-        self.cuts
-            .0
-            .iter()
-            .filter(|(_, cut)| matches!(cut, Cut::Insertion))
-            .map(|&(at, _)| at)
+        let deltas = self
+            .write_ends
+            .as_ref()
+            .map_or(&[][..], |ends| ends.deltas.as_slice());
+        let cuts = self.cuts.0.as_slice();
+        let (mut di, mut d_at, mut ci) = (0usize, 0usize, 0usize);
+        let mut next_d: Option<usize> = None;
+        std::iter::from_fn(move || {
+            if next_d.is_none() && di < deltas.len() {
+                d_at += decode_write_delta(deltas, &mut di);
+                next_d = Some(d_at);
+            }
+            while ci < cuts.len() && !matches!(cuts[ci].1, Cut::Insertion) {
+                ci += 1;
+            }
+            let next_c = cuts.get(ci).map(|&(at, _)| at);
+            match (next_d, next_c) {
+                (Some(d), Some(c)) if d <= c => {
+                    next_d = None;
+                    Some(d)
+                }
+                (_, Some(c)) => {
+                    ci += 1;
+                    Some(c)
+                }
+                (Some(d), None) => {
+                    next_d = None;
+                    Some(d)
+                }
+                (None, None) => None,
+            }
+        })
     }
 
     /// Empties the buffer (its bytes and cuts).
     pub fn clear(&mut self) {
         self.bytes.clear();
         self.cuts.0.clear();
+        if let Some(ends) = &mut self.write_ends {
+            ends.deltas.clear();
+            ends.last = 0;
+            ends.count = 0;
+        }
     }
 }
 
@@ -2945,6 +3375,19 @@ impl<'a> NcbiOstream<'a> {
         }
     }
 
+    /// blast_formatter's `-out` stream `stream` of one archive object (`blast_formatter`'s
+    /// `StreamOut`, the object's sink): it takes the bytes, and NCBI's regions and flushes in order
+    /// with them; its own `flush` holds (only NCBI's flushes reach the sink). No report stream of
+    /// NCBI's is behind it here: the sink is that stream.
+    pub(crate) fn formatter<H: ReportWrite + Clone + 'a>(stream: H) -> Self {
+        NcbiOstream {
+            out: Box::new(stream.clone()),
+            report: None,
+            direct: None,
+            hold: Some(Box::new(stream)),
+        }
+    }
+
     /// The command line's report stream behind this one (`report`, `sink`).
     pub(crate) fn report_handle(&self) -> Option<&ReportHandle> {
         self.report.as_ref()
@@ -3013,6 +3456,16 @@ impl ReportWrite for NcbiOstream<'_> {
         }
     }
 
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> std::io::Result<()> {
+        if let Some(hold) = &mut self.hold {
+            return hold.insert_write_ends(report, deltas);
+        }
+        match &self.direct {
+            Some(stream) => lock(&stream.0).insert_write_ends(report, deltas),
+            None => self.out.write_all(report),
+        }
+    }
+
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         if let Some(hold) = &mut self.hold {
             return hold.ncbi_flush();
@@ -3047,6 +3500,14 @@ impl ReportWrite for NcbiOstream<'_> {
             (None, None) => Err(write_failure()),
         }
     }
+
+    fn tied_to_posts(&self) -> bool {
+        match (&self.report, &self.hold) {
+            (_, Some(hold)) => hold.tied_to_posts(),
+            (Some(report), None) => report.tied_to_posts(),
+            (None, None) => false,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
@@ -3064,32 +3525,57 @@ impl ReportWrite for NcbiOstream<'_> {
 /// the run at `CATCH_ALL`, which swallows that code: exit status 0, no later report and no master
 /// file (an error of exit status 0, its text posted here). Where only `Close`'s flush fails, its
 /// chain of posts ends in the destructor's 802.4 and the run goes on. Without the command line's
-/// run (a library call writes its side files without a stream of NCBI's) a failed write is the
-/// old error, `blast_xml2::framing::side_file_write_error`.
+/// run (a library call writes its side files without a stream of NCBI's) the document is one
+/// write, and a failed write is the old error, `blast_xml2::framing::side_file_write_error`.
 pub fn write_side_file(
     mut file: std::fs::File,
     document: &[u8],
     pieces: impl FnOnce() -> Vec<BufferPiece>,
 ) -> anyhow::Result<()> {
-    use std::io::Write;
     // NCBI's writes of the report before the side file are made first.
     sync_report()?;
-    let Some(program) = *lock(&RUN_PROGRAM) else {
+    let program = *lock(&RUN_PROGRAM);
+    write_side_document(
+        &mut file,
+        document,
+        pieces,
+        crate::cli::is_command_line_run(),
+        program,
+    )
+}
+
+/// `write_side_file`'s writes of `document` to `file`: the command line's process
+/// (`command_line`, `cli::is_command_line_run`) writes NCBI's pieces (`write_file_pieces`), for
+/// the run's search (`program`, `ReportStream::of_cli`) and for blast_formatter's report alike;
+/// a library call writes the document in one write.
+fn write_side_document(
+    file: &mut dyn std::io::Write,
+    document: &[u8],
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
+    command_line: bool,
+    program: Option<&str>,
+) -> anyhow::Result<()> {
+    if !command_line {
         return file
             .write_all(document)
             .and_then(|()| file.flush())
             .map_err(|_| crate::report::blast_xml2::framing::side_file_write_error());
-    };
+    }
     // Where the file fails, NCBI's pieces decide where NCBI's writes failed (`side_file_failure`).
     let pieces = pieces();
     let mut landed = 0u64;
-    if write_file_pieces(&mut file, &mut landed, document, &pieces)
+    if write_file_pieces(file, &mut landed, document, &pieces)
         .and_then(|()| file.flush())
         .is_ok()
     {
         return Ok(());
     }
-    side_file_failure(program, landed, &pieces)
+    match program {
+        Some(program) => side_file_failure(program, landed, &pieces),
+        // blast_formatter's stream (`formatter_output`) is not the search's: its failed side file
+        // keeps the old error.
+        None => Err(crate::report::blast_xml2::framing::side_file_write_error()),
+    }
 }
 
 /// NCBI's writes of `document` to a file of its own (`write_side_file`): each of `pieces` is one

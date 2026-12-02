@@ -3590,7 +3590,7 @@ fn check_found_queries(
         &[FastaRecord],
         bool,
     ),
-    generated: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    generated: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ordered: &[super::TblastxHsp],
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
@@ -3742,7 +3742,7 @@ fn refuse_tblastx_qseq_past_seen_query_len(
                     crate::algorithm::common::database::refuse_id_of_a_query(
                         subject,
                         || oid(ordinal),
-                        scopes.of_query(query),
+                        scopes.of_query(query).found(subject.reported_keys()),
                         reports.args.app().name(),
                     )?;
                 }
@@ -3899,9 +3899,7 @@ fn run_batch_loop(
     );
     let batch_scope = |input: std::ops::Range<usize>| {
         let input = if xml_scope { 0..input.end } else { input };
-        crate::blastinput::query_batch::QueryScope::of_shown_records(
-            &query_runs.input_records[input],
-        )
+        crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
     };
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
@@ -4332,7 +4330,7 @@ fn run_batch_loop(
                     let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                         read.as_ref(),
                         &database.db,
-                        args.app().ncbi_name(),
+                        Some(args.app().ncbi_name()),
                     );
                     if let Some(posts) = &utf8 {
                         warnings[start].append(posts);
@@ -4359,7 +4357,7 @@ fn run_batch_loop(
                             let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                                 failure.utf8.as_ref(),
                                 &database.db,
-                                args.app().ncbi_name(),
+                                Some(args.app().ncbi_name()),
                             );
                             let titled = refused!(failure.title_posts(
                                 &database.db,
@@ -5138,7 +5136,7 @@ impl BatchReports<'_> {
                 .args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names(self.args.app().ncbi_name())),
+                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
         let query_scopes = self.query_scopes.borrow();
@@ -5464,7 +5462,7 @@ fn search_query_batch<S: TbxScore>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
     // An unreadable database is not empty: its first batch with a valid context fails
     // (`SubjectsUnreadable`, below). A database that a list left without sequences has
-    // statistics (`SeqDb::statistics_numbers`) and its queries are reported with them.
+    // statistics (`SeqDb::statistics`) and its queries are reported with them.
     if queries_raw.is_empty() || no_subjects(subjects, numbers) {
         return Ok(TblastxBatch {
             hits: Vec::new(),

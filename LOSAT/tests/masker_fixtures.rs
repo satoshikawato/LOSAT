@@ -1040,7 +1040,7 @@ impl RefusedRow {
                 " is not supported by LOSAT's ",
             ),
             "OutputFormat" => ("output format ", " (it writes "),
-            "NotCovered" => ("the ", " are not supported by LOSAT's "),
+            "NotCovered" => ("the ", " not supported by LOSAT's "),
             "ParsedHeader" => (
                 "database sequence ",
                 "; this is not supported by LOSAT's ",

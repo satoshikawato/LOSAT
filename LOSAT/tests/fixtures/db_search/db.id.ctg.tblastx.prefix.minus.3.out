@@ -1,0 +1,108 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nctg_0pm; nctg_m
+           2 sequences; 1,351 total letters
+
+
+
+Query= q1
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+contig_1                                                              260     3e-74  1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1   1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  180
+contig_1  450  KQT.NG.VAMV.QFTLFQCHYVGPIVTQVRLPVR*QLNGH*.LPYCGVRTHF*KTTLVT.  271
+contig_1  601  ............................................................  422
+
+Query_1   181  GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  300
+contig_1  270  PLVRAGDKSSWATLVWSRRYSLR.ERDSTHSLLTADRLGG  151
+contig_1  421  ........................................  302
+
+For reading frame +2 of query sequence:
+
+Query_1   2    LAVRPSALVIMQSS*INADIRRQPIRLTRS**PGAPQITGRPTNTLTLPYKQTANGRVAM  181
+contig_1  449  SKL.MVVWRWSR.LLSSSATT*VRL*HKYGSLY.SS*TAIELFLIVGSVLTFEKQP*LPT  270
+contig_1  600  ..............*...............**............................  421
+
+Query_1   182  VAQFTLFQCHYVGPIVTQVRLPVR*QLNGH*TLPYCGVR  298
+contig_1  269  LSSAQEINHLGQP*YGRDDTRF..NGTVRIAY*.LI.WG  153
+contig_1  420  ........................*.....*........  304
+
+For reading frame +3 of query sequence:
+
+Query_1   3    LRCDRAHWS*CSPARSMRIFVVNQSD*PDHNDLGHPRLRADPPTR*LCLTSKLRMvvwrw  182
+contig_1  448  AN.EWSCGDGRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPYSLLKNNPSY.P  269
+contig_1  599  .........*................*..................*..............  420
+
+Query_1   183  srsllsssATT*VRL*HKYGSLYGSS*TAIELFLIVGSV  299
+contig_1  268  ..PRRR*IILGNLSMVETILAS..TGQY.*PTNR*SVGG  152
+contig_1  419  ...........*...*..........*............  303
+
+For reading frame -1 of query sequence:
+
+Query_1   300  VRTPQ*GRVQWPFSCYRTGSRTCVTIGPT*WHWKRVNCATIATRPFAVCL*GKVNVLVGR  121
+contig_1  151  SPQ.IS.**AMRTVPF..KRVSSRPY*GCPR*FISCADERVGN*GCFSKVSTDPTIRKSS  330
+contig_1  302  .....*.......................*....................*.........  481
+
+Query_1   120  PVIWGAPGHYDLVNRIG*RRISALI*LDCIMTNALGRTAS  1
+contig_1  331  MAVQLL.YREPYLCYNRTYVVALEESKLRDHRHTTI.SLL  450
+contig_1  482  .................*.......*..............  601
+
+For reading frame -2 of query sequence:
+
+Query_1   299  YGPHNKEEFNGRSAATVQGAVLVLQSDLRSGTGRE*TARPSPHDHSQFACKAKSTCWWVG  120
+contig_1  152  PPNRSAVSRLCVLSRS.RSEYRLDHTKVAQDDLSPART.G.VTRVVFQK*VRTPQ*GR.Q  331
+contig_1  303  ...................................*........................  482
+
+Query_1   119  P*SGVPQVIMIWLIGLVDDEYPH*SSWTAL*PMRSVAPQ  3
+contig_1  332  WPFSCYRTGSRTCVTIGPT*WHWKRVNC.TIAT.PF.VC  448
+contig_1  483  .*.....................*......*........  599
+
+For reading frame -3 of query sequence:
+
+Query_1   298  TDPTIRKSSMAVQLLPYREPYLCYNRTYVVALEESKLRDHRHTTIRSLLVRQSQRVGGSA  119
+contig_1  153  PPTDQ.LVGY.YCPV..EASIVSTILRLPKMIYLLRG.EG.*LGLFFKSEYGPHNKEEFN  332
+contig_1  304  ............................................................  483
+
+Query_1   118  RNLGCPRSL*SG*SDWLTTNIRIDLAGLHYDQCARSHRK  2
+contig_1  333  GRSAATVQGAVLVLQSDLRSGTGRE*TARPSPHDH.QFA  449
+contig_1  484  .........*..*..........................  600
+
+
+Lambda      K        H
+   0.318    0.132    0.448 
+
+
+Effective search space used: 34528
+
+
+  Database: nctg_0pm
+    Posted date:  Dec 1, 2026  9:16 PM
+  Number of letters in database: 751
+  Number of sequences in database:  1
+
+  Database: nctg_m
+    Posted date:  Dec 1, 2026  4:30 PM
+  Number of letters in database: 600
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -654,6 +654,7 @@ fn stream_threw(
             made.posts.push(DocumentPost {
                 at,
                 text: thrown.post(program_prefix(program)),
+                cerr: false,
             });
             thrown.exception()
         }
@@ -663,6 +664,7 @@ fn stream_threw(
         made.posts.push(DocumentPost {
             at,
             text: crate::ncbi_exception::error_post_line(None, program_prefix(program), &message),
+            cerr: false,
         });
     } else {
         made.ends_run = Some(Box::new(exception));

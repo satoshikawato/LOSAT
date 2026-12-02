@@ -1,6 +1,7 @@
 // Data port (plan §5.4, §5.6): sources and their record tables, the outputs of runs, and
 // the temporary storage that holds them. The implementation runs in the Data worker
-// (src/infra/data-worker), so every argument and result is structured-cloneable. The
+// (src/infra/data-worker), so every argument and result is structured-cloneable, except the
+// callback of `indexSource`, whose calls the worker's channel sends back (rpc.ts). The
 // outputs of a run arrive over the MessagePort that `openRun` returns
 // (losat/ports: run-output.ts), not through these methods.
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput } from 'losat/domain';
@@ -42,10 +43,12 @@ export interface DatasetStore {
   addSource(file: File): Promise<SourceRef>;
   /**
    * Builds the record table of a source with the index scan of the engine's reader `reader` (its
-   * program, role and data loaders) and the SHA-256 of every record. Rejects with the reader's
-   * error, or its refusal in the CLI's words.
+   * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
+   * told, after each range of the source that the scan has taken, how many bytes it has taken and the
+   * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
+   * in the CLI's words.
    */
-  indexSource(sourceId: string, reader: FastaReader): Promise<DatasetRevision>;
+  indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision>;
   /** A new revision of the same record table that leaves out the records `excluded`. */
   reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision>;
   /**

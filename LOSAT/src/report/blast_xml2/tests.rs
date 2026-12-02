@@ -143,6 +143,7 @@ fn run<'a>(matrix: Option<&'a FormattingMatrix>, db_name: &'static str) -> XmlRu
         db_num: 4,
         db_len: 5000,
         db_len_overflow: false,
+        db_lines: &[],
         positives: matrix,
     }
 }

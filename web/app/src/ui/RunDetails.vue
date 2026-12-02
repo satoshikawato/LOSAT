@@ -119,7 +119,7 @@ const inputs = computed(() => {
               v-if="snapshot.database.taxdb || snapshot.database.sqlite"
             >,
               {{ [snapshot.database.taxdb ? 'taxdb' : '', snapshot.database.sqlite ? 'taxonomy4blast.sqlite3' : ''].filter(Boolean).join(' + ') }}</template
-            >)
+            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template>)
             <template v-if="snapshot.database.blastdbEnv">
               <br />
               <span class="muted small" data-testid="run-database-blastdb">
@@ -142,7 +142,10 @@ const inputs = computed(() => {
           <dt>Repeats database</dt>
           <dd data-testid="run-filtering-db">
             <code>{{ snapshot.filteringDb.name }}</code> ({{ formatCount(snapshot.filteringDb.fileCount) }}
-            {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }})
+            {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }}<template
+              v-if="snapshot.filteringDb.madeBy !== undefined"
+            >, made by run {{ snapshot.filteringDb.madeBy }}</template
+            >)
           </dd>
         </template>
         <template v-if="snapshot.conffile">

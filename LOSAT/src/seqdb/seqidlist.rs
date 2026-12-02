@@ -396,6 +396,19 @@ fn read_memory_si_list_into<S: SeqIdSink>(bytes: &[u8], warnings: &mut Vec<Strin
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1314-1318
+/// The lines that NCBI's text reader writes to its standard error stream for the warnings of a read
+/// (`read_memory_si_list`), each with its line feed, appended to `cerr` in their order: the
+/// command line's list (`blastinput::db_filter`) and an alias file's `SEQIDLIST`
+/// (`alias::alias_oids`).
+pub(crate) fn cerr_lines(warnings: Vec<String>, cerr: &mut Vec<Vec<u8>>) {
+    cerr.extend(warnings.into_iter().map(|warning| {
+        let mut line = warning.into_bytes();
+        line.push(b'\n');
+        line
+    }));
+}
+
 /// The tokens of a text list.
 pub(super) fn read_memory_si_list(bytes: &[u8], warnings: &mut Vec<String>) -> Vec<Vec<u8>> {
     let mut sis = Vec::new();

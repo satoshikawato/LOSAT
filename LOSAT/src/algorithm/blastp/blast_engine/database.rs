@@ -95,6 +95,10 @@ const BLOCKS_PER_THREAD: usize = 8;
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
     db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6 and 7).
@@ -223,21 +227,23 @@ impl BlastpDatabase {
             program,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            true,
         )
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`).
+    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
         program: &'static str,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+        formatter: bool,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
         // A database with parsed Seq-ids (line DBID): BLASTP (ID2a) and psiblast read it.
@@ -250,9 +256,15 @@ impl BlastpDatabase {
             settings,
             program,
             program,
+            formatter,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, program))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
@@ -302,7 +314,7 @@ impl BlastpDatabase {
 
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906
@@ -1522,7 +1534,7 @@ impl<'a> CallTitles<'a> {
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(BlastpDatabase::seqdb),
-            program,
+            Some(program),
             usize::MAX,
         )
     }
@@ -2263,77 +2275,63 @@ impl ListedTitles<'_> {
     /// (outfmt 0 to 4): `common::database::refuse_display_id_of_a_query` of the subjects whose
     /// description lines the reports show (`described`), with the scope of the query whose list
     /// reaches each (`scopes`, as `refuse_ids_of_queries`, which refuses their Seq-align ids in
-    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`).
+    /// every format; review 3 of line RG T3a, D1: `gi|779|lcl|abc` and a query `lcl|abc`), by the
+    /// display ids of the records that the reports write (`held`, as `refuse_display_ids`).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
+        held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
             |query| scopes.of_query(query),
-            false,
+            (false, held),
             described,
         )
     }
 
-    /// `common::database::refuse_display_id_of_a_query` (`generated` as there) of each subject
+    /// `common::database::refuse_display_ids_of_queries` (`generated` as there) of the subjects
     /// with parsed Seq-ids of the final hit lists `hit_lists` of the queries `queries` whose
     /// description line a report shows, with the scope `scope_of` of the query whose list reaches
-    /// it: `described(query)`
-    /// gives the subjects (by rank) of the query's description table
+    /// it: `described(query)` gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryFinds::display_found`). The scope is asked for only
-    /// where such a subject may be found in it (with `generated`, one with a local display id, as
+    /// whose display id the scope has (`QueryFinds::display_found`). The display id is that of
+    /// the record that the reports write: the holder's (`held`:
+    /// `ReportedPrefetch::shown_records`, which `show_holders` puts in the subjects' places after
+    /// these refusals) where a subject's loads give another sequence, else the subject's own (line
+    /// DBID hr2dl, review B1 and N1). The scope is asked for only where such a subject may be
+    /// found in it (with `generated`, one with a local display id, as
     /// `common::database::refuse_display_ids_of_queries`).
     pub(super) fn refuse_display_ids<'s>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
         scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
-        generated: bool,
-        mut described: impl FnMut(usize) -> Result<Vec<u32>>,
+        (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
+        described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
-        if self.parsed.is_empty() {
-            return Ok(());
-        }
-        for query in queries {
-            let Some(Some(hit_list)) = hit_lists.get(query) else {
-                continue;
-            };
-            let mut asked = None;
-            let mut shown: Option<Vec<u32>> = None;
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            for hsp_list in &hit_list.hsplist_array[..count] {
-                let rank = hsp_list.oid as usize;
-                let Some(subject) = &self.parsed[rank] else {
-                    continue;
-                };
-                if generated && !subject.display_id_is_local() {
-                    continue;
+        shared::refuse_display_ids_of_queries(
+            queries,
+            |query| match hit_lists.get(query) {
+                Some(Some(hit_list)) => {
+                    let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .map(|hsp_list| hsp_list.oid)
+                        .collect()
                 }
-                let scope = *asked.get_or_insert_with(|| scope_of(query));
-                if scope.display_found(subject.reported_keys()).is_none() {
-                    continue;
-                }
-                let shown = match &mut shown {
-                    Some(shown) => shown,
-                    None => shown.insert(described(query)?),
-                };
-                if shown.contains(&(rank as u32)) {
-                    shared::refuse_display_id_of_a_query(
-                        subject,
-                        self.oids.oid(self.listed.ordinals[rank]),
-                        scope,
-                        generated,
-                        self.program,
-                    )?;
-                }
-            }
-        }
-        Ok(())
+                _ => Vec::new(),
+            },
+            described,
+            (&self.parsed, held),
+            |rank| self.oids.oid(self.listed.ordinals[rank as usize]),
+            scope_of,
+            generated,
+            self.program,
+        )
     }
 
     /// `common::database::refuse_described_lines` of the subjects with parsed Seq-ids of the
@@ -3024,7 +3022,7 @@ impl ListedTitles<'_> {
         Ok(Some(
             database
                 .db
-                .read_sequence(ordinal)
+                .x_read_sequence_pooled(ordinal)
                 .map_err(|error| shared::database_error(error, self.program))?
                 .protein(0)
                 .to_vec(),
@@ -3711,7 +3709,7 @@ impl ListedTitles<'_> {
     }
 
     /// What the XML2 and JSON reports of the final hit lists `hit_lists` (in the order of the
-    /// reports) do at each subject's `Hit`, by rank (`HitLoads::of`, the one answer of the
+    /// reports) do at each subject's `Hit`, by rank (`HitLoads::of_call`, the one answer of the
     /// call): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
@@ -3728,7 +3726,8 @@ impl ListedTitles<'_> {
     /// batch's prefetch (psiblast's traceback hit lists beyond `-max_target_seqs`), the PSSM's
     /// reads after each query's report (`PssmReads::after_reads`) and a stopping batch's prefetch,
     /// whose answers the prefetch's checks (`prefetched_ranks`, `check_prefetched`,
-    /// `batch_prefetch`) and the PSSM's (`pssm_holds`) read.
+    /// `batch_prefetch`) and the PSSM's (`pssm_holds`) read. The lines of a holder that no report
+    /// names are read from `database` (`shared::holder_lines`).
     pub(super) fn hit_loads(
         &self,
         (database, batch_base): (Option<&BlastpDatabase>, usize),
@@ -3786,7 +3785,9 @@ impl ListedTitles<'_> {
                     .max()
                     .unwrap_or(0)
             },
-            call,
+            (call, &|holder| {
+                database.and_then(|database| shared::holder_lines(&database.db, holder))
+            }),
         )
     }
 

@@ -51,6 +51,8 @@ class Tree:
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         for path, text in {"Cargo.toml": cargo_toml(), **files}.items():
             self.write(path, text)
+        # the crate check takes the packages Git tracks (D50 review r2): the manifest is in the index
+        subprocess.run(["git", "-C", str(self.root), "add", "-f", "LOSAT/Cargo.toml"], check=True)
 
     def write(self, path: str, text: str) -> None:
         target = self.root / "LOSAT" / path

@@ -7,6 +7,7 @@ interface Service {
   channel(): Promise<MessagePort>;
   bytes(): Promise<{ readonly data: Uint8Array }>;
   hidden(): Promise<string>;
+  count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
 }
 
 class Impl implements Service {
@@ -29,6 +30,13 @@ class Impl implements Service {
   async hidden() {
     return 'secret';
   }
+  /** The function that the last `count` was given, kept to call it after the call has settled. */
+  told?: (step: number, of: number) => void;
+  async count(bytes: Uint8Array, onStep: (step: number, of: number) => void) {
+    this.told = onStep;
+    for (let step = 1; step <= bytes.length; step++) onStep(step, bytes.length);
+    return `counted ${bytes.length}`;
+  }
 }
 
 const open: MessagePort[] = [];
@@ -39,8 +47,8 @@ afterEach(() => {
 function connect(service: Service | Promise<Service> = new Impl()) {
   const channel = new MessageChannel();
   open.push(channel.port1, channel.port2);
-  serveRpc(channel.port2, service, ['add', 'fail', 'channel', 'bytes']);
-  return rpcClient<Service>(channel.port1, ['add', 'fail', 'channel', 'bytes', 'hidden']);
+  serveRpc(channel.port2, service, ['add', 'fail', 'channel', 'bytes', 'count']);
+  return rpcClient<Service>(channel.port1, ['add', 'fail', 'channel', 'bytes', 'hidden', 'count']);
 }
 
 describe('rpc', () => {
@@ -56,6 +64,26 @@ describe('rpc', () => {
       .catch((e: unknown) => e as Error);
     expect(error.name).toBe('StorageFullError');
     expect(error.message).toBe('Not enough temporary storage');
+  });
+
+  // Line WUX (2026-12-01): DataGateway.indexSource tells the page how much of a source it has read while the call runs.
+  it("calls a call's function with each update before the result, and no more once the call has settled", async () => {
+    const impl = new Impl();
+    const client = connect(impl);
+    const steps: Array<readonly [number, number]> = [];
+    const bytes = new Uint8Array([1, 2, 3]);
+    expect(await client.count(bytes, (step, of) => steps.push([step, of]))).toBe('counted 3');
+    expect(steps).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    // The arguments were copied: the caller keeps its bytes.
+    expect(bytes).toEqual(new Uint8Array([1, 2, 3]));
+    // An update after the result: a later answer on the same channel comes after it, and the function was not called.
+    impl.told!(4, 3);
+    expect(await client.add(1, 1)).toBe(2);
+    expect(steps).toHaveLength(3);
   });
 
   it('serves only the listed methods', async () => {

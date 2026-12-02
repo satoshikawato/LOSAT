@@ -14,8 +14,8 @@ pub mod subjects;
 pub mod writer;
 
 pub use records::{HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
-pub use subjects::{hit_ranges, SubjectNameCache, XmlSubjects, XmlTitles};
-pub use writer::{written_queries, BlastXmlWriter, DocumentPosts, StructuredXml};
+pub use subjects::{hit_ranges, MadeNames, SubjectNameCache, XmlSubjects, XmlTitles};
+pub use writer::{written_queries, BlastXmlWriter, BufferSizes, DocumentPosts, StructuredXml};
 
 /// An exception of NCBI's formatters raised while one query's structured report is made, which
 /// NCBI's report function catches itself (BLAST XML's `s_BlastXMLAddIteration`, the stream forms
@@ -49,7 +49,8 @@ pub const REFERENCE_MEGABLAST: &str = super::reference::Publication::MegaBlast.s
 /// (`CReference::GetString` of `eCompBasedStats`).
 pub const REFERENCE_COMP_BASED_STATS: &str = super::reference::Publication::CompBasedStats.string();
 
-/// `BlastOutput_reference` of PHI-BLAST (`CReference::GetString` of `ePhiBlast`).
+/// `BlastOutput_reference` of PHI-BLAST, psiblast's `-phi_pattern` (`CReference::GetString` of
+/// `ePhiBlast`).
 pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.string();
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:665-666

@@ -69,7 +69,7 @@ pub struct ProteinOptionsCheck<'a> {
 /// no match there and RPS-BLAST's traceback keeps every list as the redo made it
 /// (`redo1::Kept::Raw`). (psiblast's Smith-Waterman redo with `-sum_stats true` tests each
 /// alignment's score against NaN's cutoff score 0, and can then never end: refused as any such
-/// redo, PD-LOSAT-NCBI-DEFECTS 1.143.)
+/// redo, PD-LOSAT-NCBI-DEFECTS 1.144.)
 pub(crate) fn check_evalue_limit(
     evalue: f64,
     composition_redo: bool,

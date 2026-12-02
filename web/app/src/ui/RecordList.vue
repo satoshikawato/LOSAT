@@ -97,7 +97,7 @@ function toggle(index: number, event: Event): void {
           <span class="record-length">{{ formatCount(record.length) }}</span>
           <span class="record-tags">
             <span v-if="duplicates.has(record.id)" class="badge">same ID</span>
-            <span v-if="looksLikeOtherKind(record.residue_counts, kind)" class="badge warn">
+            <span v-if="looksLikeOtherKind(record.kind, kind)" class="badge warn">
               {{ kind === 'nucleotide' ? 'protein?' : 'nucleotide?' }}
             </span>
             <span v-if="refused === record.index" class="badge error" :data-testid="`${testid}-refused-tag`">refused</span>

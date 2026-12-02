@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.144
+- Version: 1.145
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1197,13 +1197,22 @@
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
   on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
-  1.143 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
+  1.143 2026-11-30 (a token of an alias file's `SEQIDLIST` that NCBI's text reader drops, of 1.85,
+  is no longer an explicit rejection: NCBI's result is deterministic, and LOSAT reproduces it,
+  rule 2, over version 4 and version 5 databases in every tool that opens such a database, with
+  NCBI's `-num_threads 1` lines at every thread count and `-mt_mode` (Owner decision DB-3,
+  2026-10-13); the rejection of 1.85 is withdrawn (the Owner's answer 「Q-D1c-R2=A」 let it stay and did not require
+  it); line RG-F3 item O-4, decision O4-18-1, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07; numbered after dev's 1.142 (line PS item PSP1) at the merge of dev 1a5cc4843f;
+  first 1.142);
+  1.144 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
   1.53 and 1.73, a Smith-Waterman redo that NCBI repeats without end and a failed round whose
   query holds a redone match, on which NCBI's clean-up crashes, extended to PSIBLAST's first round
   and PSSM rounds, rule 3, within the class of 1.30, after the reports of the queries and rounds
   before; a failed last match, the status that a subject excluded at the redo's fetch clears, and
   the OID order of the redo at `-comp_based_stats 0` reproduced, rule 2; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered 1.143 on 2026-12-01 at the merge of
+  instruction 2026-09-29, restated 2026-10-07; numbered 1.144 on 2026-12-02 at the merge of
+  dev da0d017ff2 that brought line RG-F3 item O-4's 1.143; 1.143 on 2026-12-01 at the merge of
   dev 6462272908 that brought line PS item PSP1's 1.142; 1.142 on 2026-11-30 at the merge of
   dev b970293186 that brought line RG item X7-1r's 1.141; 1.141 on 2026-11-30 at the merge of
   dev 1d39098381 that brought line RG item X-evalue-nan's 1.140; 1.140 on 2026-11-30 at the merge
@@ -1212,15 +1221,16 @@
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
   T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136);
-  1.144 2026-11-30 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
-  rejections of 1.53 and 1.143, a Smith-Waterman redo that NCBI repeats without end and a failed last
+  1.145 2026-11-30 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
+  rejections of 1.53 and 1.144, a Smith-Waterman redo that NCBI repeats without end and a failed last
   match whose query holds a redone match (each query of a batch is its own PSSM search), on which
   NCBI's clean-up crashes, extended to DELTABLAST's round 1 and later rounds, rule 3,
   within the class of 1.30, after the reports of the query batches and rounds before; `Traceback
   failed`, the lost reports of the failed batch's earlier queries, the round-1 PSSM file not
   written, the status that a subject excluded at the fetch clears, and the redo's order reproduced,
   rule 2; no new exception; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07;
-  numbered 1.144 on 2026-12-01 at the merge of PS-SW's head 3e35239312 (through DL-SW PR 1
+  numbered 1.145 on 2026-12-02 after PS-SW's 1.144 at the merge of dev da0d017ff2 that brought
+  line RG-F3 item O-4's 1.143; 1.144 on 2026-12-01 at the merge of PS-SW's head 3e35239312 (through DL-SW PR 1
   a7e7d4095e), which brought line PS item PSP1's 1.142 and moved PS-SW to 1.143; 1.143 on
   2026-12-01 after PS-SW's 1.142, which the merge of dev b970293186 moved past
   line RG item X7-1r's 1.141; 1.141 on 2026-11-30 after PS-SW's 1.140, which the merge of dev
@@ -1429,7 +1439,7 @@ Explicit rejections (rule 3):
   which. `1.7976931348623156e308` and below run and match NCBI. Without the composition-based redo
   NCBI puts an empty list into the hit list only in PSIBLAST's Smith-Waterman redo at
   `-comp_based_stats 0`, for a match whose redo keeps no alignment, where LOSAT refuses the round
-  at the redo's end if the heap still holds the list (1.143); otherwise LOSAT runs these values:
+  at the redo's end if the heap still holds the list (1.144); otherwise LOSAT runs these values:
   DBL_MAX since line O4c's review D1 (2026-11-21), an infinite value since line RG item
   X-evalue-nan (version 1.140; it was refused in every mode, BLASTX's and RPSTBLASTN's too, though
   NCBI's cutoff of it is the cutoff of any e-value that no score reaches: `BLAST_Cutoffs` keeps 1,
@@ -2932,6 +2942,41 @@ file would differ, and NCBI's programs still could not open the database).
   NCBI's output (BLASTP, PSIBLAST, BLASTX, TBLASTN; line RG item D1c-1c, rows `db.il.*.lr*`,
   `db.il.*.ls*`).
 
+- A token of an alias file's `SEQIDLIST` that NCBI's text reader drops (a token of form feeds and
+  vertical tabs alone), over a version 4 or a version 5 database: NCBI writes `WARNING:  <token>
+  is not a valid seqid string.` to its standard error with a plain `cerr`, drops the token and
+  filters by the list's other ids (`SeqDB_ReadMemorySiList`, seqdbcommon.cpp:1314-1318). It
+  writes the line each time one of its database objects builds that alias's OID list: at the
+  object's open where the alias file gives no `NSEQ` and `LENGTH`, otherwise at the object's first
+  use of the list (a search's first request of OIDs, the first read of a subject, a Seq-id
+  look-up), and not at all where the object never uses it. The lines stay out of the BLAST
+  archive's messages (`-outfmt 11`). Version 1.85 made this an explicit rejection (line RG item
+  D1c-1; rule 2, kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22 22:4x JST);
+  version 1.143 reproduces it, NCBI's lines at NCBI's places and in NCBI's count, in every tool
+  that opens such a database: the search programs at every output format (BLAST XML with `-db`
+  writes the database's lines again before each query's report), rpsblast, rpstblastn and
+  deltablast, blastdbcmd (also `-list`, `-tax_info`, `-metadata` of a version 5 database and
+  `-ipg`), blast_formatter (where its report first reads a subject: at the report's start in the
+  tabular formats, outfmt 20 after its first line, outfmt 0 after its heading, outfmt 5 before
+  the document and outfmt 15 and 16 after the document's head; with `PRE_FETCH_SEQS_LIMIT=0`
+  before the first description line or the first alignment, the tabular formats before the first
+  row that reads a subject (`slen`, or a field that reads the subject's sequence or definition
+  line), outfmt 5 before the first `Hit` and outfmt 15 and 16 before the report of the query that
+  holds it; none where its report reads no subject, as with `PRE_FETCH_SEQS_LIMIT=0` and
+  `-num_descriptions 0 -num_alignments 0` or the field list `6 qseqid evalue`),
+  blastdbcheck, blastdb_aliastool, makeblastdb `-input_type blastdb`, dustmasker, segmasker and
+  windowmasker `-infmt blastdb`, and makembindex. Like NCBI's plain `cerr`, the lines go to the
+  standard error also with `-logfile`. The count is NCBI's with `-num_threads 1`: where NCBI
+  splits a search by queries (`-mt_mode 1`, or `-mt_mode 0` when it chooses that split, at 2
+  threads or more), each part opens the database again and writes its lines again; LOSAT's output
+  is the same at every thread count and `-mt_mode`, NCBI's `-num_threads 1` output (Owner decision
+  DB-3, 2026-10-13) (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4,
+  2026-11-30; rows `db.aff.*`, blast_formatter `aff_*` (with `2>&1` streams), blastdbcmd A513 to
+  A520 and AF01 to AF06, and the `-logfile` runs of
+  `alias_list_lines_stay_on_the_terminal_with_a_logfile`). A list that two volumes or more translate,
+  with an id that a second simplification changes, is read in NCBI's order: the ids simplified
+  again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
+
 - TBLASTX, an ungapped extension that reaches the end of its query frame (version 1.40,
   2026-11-17, line RG item X2c, Owner-delegated): `s_BlastAaExtendLeft` and
   `s_BlastAaExtendRight` count the letters of the query batch, not of the frame (`n = MIN(s_off,
@@ -3882,7 +3927,7 @@ file would differ, and NCBI's programs still could not open the database).
   `-strand minus` inputs on which NCBI ends, `db.rpstbn.sw.tksm.minus.6`,
   `db.rpstbn.sw.tksw.minus.6` and `db.rpstbn.sw.s5e.minus.*`).
 
-- PSIBLAST `-use_sw_tback` (version 1.143, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
+- PSIBLAST `-use_sw_tback` (version 1.144, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and the rules of
   1.53; P2, P3: the same match body and round loop as BLASTP's,
   `core::composition_adjustment::smith_waterman_match`, and one redo loop for PSIBLAST's X-drop and
@@ -3959,9 +4004,9 @@ file would differ, and NCBI's programs still could not open the database).
   letters in which the found query is not the sequence (rows `db.sw.x7.*`, at the merge of dev
   b970293186 that brought 1.141).
 
-- DELTABLAST `-use_sw_tback` (version 1.144, 2026-11-30, item DL-SW of line PS-SW, row PS12c,
+- DELTABLAST `-use_sw_tback` (version 1.145, 2026-11-30, item DL-SW of line PS-SW, row PS12c,
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and
-  the rules of 1.53 and 1.143; P3: PSIBLAST's redo path, `pssm_search::redo1`): NCBI's deltablast
+  the rules of 1.53 and 1.144; P3: PSIBLAST's redo path, `pssm_search::redo1`): NCBI's deltablast
   runs the Smith-Waterman redo in its PSSM searches, round 1 (the PSSM built from the domain hits)
   and the later rounds, through the redo core of PSIBLAST (`Blast_RedoAlignmentCore_MT`), and never
   in its domain search, which runs with fresh RPS options and the dynamic-programming traceback
@@ -3994,23 +4039,23 @@ file would differ, and NCBI's programs still could not open the database).
   (row `db.sw.dl.excl.fwd.c0.6`: on that input NCBI ends with exit status 0 at 1 thread and with
   exit status 3, `Traceback failed`, at 4 threads; LOSAT gives exit status 0 at both).
   `-evalue` NaN, +inf, -inf and DBL_MAX with `-use_sw_tback` in deltablast (PSIBLAST's paragraph of
-  1.143 applies, the redo being its code): a 120-case probe of NCBI BLAST+ 2.17.0's deltablast
+  1.144 applies, the redo being its code): a 120-case probe of NCBI BLAST+ 2.17.0's deltablast
   against LOSAT (100 cases of `-comp_based_stats` 0 to 3, one and two rounds, `-sum_stats true`,
   subject sets of the endless, failing, ending and no-match kinds, and 20 more of `-sum_stats true`
   with five subject sets, one round with NaN, +inf and DBL_MAX and two rounds with +inf; NCBI's
   limit 90 seconds) gave 81 cases of equal bytes and exit status (39 of exit status 0, 32 of `Traceback
   failed` with exit status 3, 10 of NCBI's option error with exit status 1: `-inf`, and
   `-phi_pattern`, which deltablast does not take), 39 cases in which NCBI was still running at 90
-  seconds and LOSAT refuses (24 of 1.144's endless redo, 15 of D12's composition-based statistics
+  seconds and LOSAT refuses (24 of 1.145's endless redo, 15 of D12's composition-based statistics
   with +inf or DBL_MAX), and none that differed. NaN keeps no match without `-sum_stats`; with it
   the redo ends, fails or never ends as under +inf, as in PSIBLAST. The rows are
   `db.sw.dl.evnan.*`: 34 `ncbi` rows (exit status 0, 3 or 1) and 6 `losat-rejection` rows (the
   endless redo, `-sum_stats true`, and D12 with +inf and DBL_MAX), the deltablast twins of the
-  rows `db.sw.evnan.*` of 1.143, among them the 10 rows `db.sw.dl.evnan.s.sum.*` of
+  rows `db.sw.evnan.*` of 1.144, among them the 10 rows `db.sw.dl.evnan.s.sum.*` of
   `-sum_stats true` with subject sets; the PSIBLAST rows with no deltablast case (`-in_pssm`,
   PSSMs whose Lambda or kappa is NaN or infinite, the long subjects of `db.sw.evnan.p.lpinf.*`)
   have no row here. LOSAT shares PSIBLAST's code for a match whose redo keeps no alignment (the
-  list without HSPs, 1.143), so deltablast refuses it where NCBI crashes (D12); deltablast cannot
+  list without HSPs, 1.144), so deltablast refuses it where NCBI crashes (D12); deltablast cannot
   reach that case in NCBI, so it has no row: a PSSM that NCBI's engine builds keeps the matrix's
   gapped Lambda (`blast_psi.c:451`; `_PSIUpdateLambdaK`, `blast_psi_priv.c:2732-2755`, changes
   only K), and its ungapped Lambda is above 0 or NCBI stops (`PSIERR_POSITIVEAVGSCORE`,
@@ -4668,16 +4713,6 @@ file would differ, and NCBI's programs still could not open the database).
   allocator, not of its reader, refused as the reads past an OID list file's page above. Inside the array's last byte the
   clearing is harmless and no OID is kept (probe D1a_Q, case A237). LOSAT refuses where the list is
   first used (cases A238 and A241 of `blastdbcmd_alias_keys.rs`, `alias::OidSet::clears_outside`).
-
-- An alias file's `SEQIDLIST` over a version 4 database (version 1.85, 2026-11-22, line RG item
-  D1c-1; rule 2, the rejection kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22
-  22:4x JST), in a shape whose
-  NCBI result is deterministic but has no known use: a token of the list that NCBI warns about and
-  drops (a token of form feeds and vertical tabs alone: `WARNING:  <token> is not a valid seqid
-  string.` when NCBI reads the list, at its constructor's scan or at the search's first read under
-  `NSEQ` and `LENGTH`). LOSAT refuses (exit 1) where NCBI reads the list. A list that two volumes
-  or more translate, with an id that a second simplification changes, is read in NCBI's order:
-  the ids simplified again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
 
 - `losat blastn -use_index true` of a megablast search (version 1.65, 2026-11-21, line RG item
   D5b-1, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07), where NCBI's

@@ -386,7 +386,7 @@ formatter は、HSP の行（outfmt 6/7）や節（outfmt 0 のスコアの行�
 | オブジェクト | 内容 | 設計書からの変更 |
 |---|---|---|
 | SourceRef | File の参照、または貼り付けたテキスト | そのまま |
-| DatasetRevision | source、レコード表、選択・除外、レコードごとの SHA-256。領域は、その役割のレコードが 1 つのときだけ持つ（DW-9） | 不変。編集すると新しい revision になる |
+| DatasetRevision | source、レコード表（レコードごとの位置、ID、長さ、核酸かタンパク質かの推定）、選択・除外。領域は、その役割のレコードが 1 つのときだけ持つ（DW-9） | 不変。編集すると新しい revision になる |
 | RunSnapshot | program、正規化した argv、入力の名前・バイト・SHA-256、要求スレッド数、グループ ID | argv を中心に据えた（S01 で実装） |
 | RunRecord | 実際の経路（threaded / serial）、実スレッド数、切り替えの理由、エンジンの build、段階の時刻、エラー | そのまま（S01 で実装） |
 | ResultSet | 形式ごとのテキストのブロック参照、HSP レコード、query ごとの状態（ヒット無し、上限到達の可能性） | そのまま |

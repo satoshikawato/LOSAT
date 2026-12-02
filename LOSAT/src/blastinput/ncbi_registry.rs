@@ -55,13 +55,15 @@ pub(crate) struct RepeatedEntry {
 }
 
 /// NCBI's warning of a `RepeatedEntry`, posted while `program` runs (its diagnostics' prefix,
-/// `running_syntax_error_notice`). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
+/// `running_syntax_error_notice`; `None`: blast_formatter, which sets none, `Warning: (110.8) Found
+/// multiple [FOO] a settings; using the one from line 3`, NCBI BLAST+ 2.17.0 on 2026-12-01). NCBI BLAST+ 2.17.0 on 2026-11-12 (line NP M3c review, `d1`):
 /// `Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH settings; using
 /// the one from line 3`. `CMetaRegistry` reads a file without its path (`in_path` empty,
 /// `error_reading_post`).
-pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: &str) -> String {
+pub(crate) fn repeated_entry_post(entry: &RepeatedEntry, program: Option<&str>) -> String {
+    let prefix = program.map_or_else(String::new, |program| format!("[{program}] "));
     format!(
-        "Warning: (110.8) [{program}] Found multiple [{}] {} settings; using the one from line {}\n",
+        "Warning: (110.8) {prefix}Found multiple [{}] {} settings; using the one from line {}\n",
         entry.section, entry.name, entry.line
     )
 }

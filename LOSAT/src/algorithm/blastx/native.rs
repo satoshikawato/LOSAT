@@ -2035,17 +2035,18 @@ pub(super) fn add_batch_scope(
     if taken.replace(Some(queries_before)) == Some(queries_before) {
         return Ok(());
     }
-    // Every record read, those that the range skipped among them (`input::scope_records`).
-    let ordered = super::input::scope_records(queries);
-    let Some(scopes) = query_scopes.borrow_mut().as_mut().map(|scopes| {
-        scopes.add_batch_records(
-            ordered.iter().map(|&(record, _)| record),
-            prior,
-            queries_before,
-        )
-    }) else {
+    let mut borrowed = query_scopes.borrow_mut();
+    let Some(scopes) = borrowed.as_mut() else {
         return Ok(());
     };
+    // Every record read, those that the range skipped among them (`input::scope_records`).
+    let ordered = super::input::scope_records(queries);
+    let scopes = scopes.add_batch_records(
+        ordered.iter().map(|&(record, _)| record),
+        prior,
+        queries_before,
+    );
+    drop(borrowed);
     scopes.or_else(|refusal| {
         use crate::blastinput::query_batch::BatchSetUp;
         crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {

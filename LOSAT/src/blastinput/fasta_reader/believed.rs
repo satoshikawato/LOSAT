@@ -79,12 +79,6 @@ impl BelievedIds {
         self
     }
 
-    /// Records whether the ids were written on the record's defline (`BelievedIds::written_ids`).
-    pub(crate) fn with_written_ids(mut self, written_ids: bool) -> Self {
-        self.written_ids = written_ids;
-        self
-    }
-
     /// The ids `ids` (at least one) of a Bioseq that is the query as it is (the PSSM's of
     /// `-in_pssm`): its Seq-aligns and warnings take the first, of which NCBI makes the query's
     /// Seq-loc (psiblast_app.cpp:540, where `SetWhole().Assign` takes the first id of the PSSM's query

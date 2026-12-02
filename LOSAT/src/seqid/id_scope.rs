@@ -200,13 +200,6 @@ impl IdScope {
         for id in ids {
             keys.clear();
             scope_keys(id, &mut keys);
-            if all_matched_query
-                && !keys
-                    .iter()
-                    .all(|key| own.get(key).copied().flatten() == mark)
-            {
-                all_matched_query = false;
-            }
             let found = keys.iter().find_map(|key| other.get(key));
             let id_keys = SeqIdKeys::of(id);
             kinds.clear();
@@ -257,7 +250,20 @@ impl IdScope {
                 }
                 shared = Some(SharedRecord);
             }
-            for &key in keys.iter().chain(&kinds) {
+            for &key in &keys {
+                match own.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        if all_matched_query && *entry.get() != mark {
+                            all_matched_query = false;
+                        }
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(mark);
+                        all_matched_query = false;
+                    }
+                }
+            }
+            for &key in &kinds {
                 own.entry(key).or_insert(mark);
             }
             subjects_find.extend(finds);

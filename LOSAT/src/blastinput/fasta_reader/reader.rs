@@ -722,8 +722,7 @@ impl<R: Read> FastaReader<R> {
         }
         let mut believed =
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
-        let subject_local = believed.subject_local();
-        believed = believed.with_written_ids(written_ids && !subject_local);
+        believed.written_ids = written_ids && !believed.subject_local();
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())

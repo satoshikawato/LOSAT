@@ -1321,13 +1321,9 @@ pub(super) fn scan_queries(
             anyhow::bail!("NCBI stops the run at this batch");
         }
         if let Some(scopes) = query_scopes.as_mut() {
-            let added = scopes.add_batch_records(
-                super::input::scope_records(batch)
-                    .into_iter()
-                    .map(|(record, _)| record),
-                prior,
-                written,
-            );
+            let ordered = super::input::scope_records(batch);
+            let added =
+                scopes.add_batch_records(ordered.iter().map(|&(record, _)| record), prior, written);
             if let Err(error) = added {
                 if error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() {
                     return Err(error);

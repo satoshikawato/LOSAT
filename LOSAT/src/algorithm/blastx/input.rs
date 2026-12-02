@@ -89,51 +89,10 @@ pub(crate) fn scope_records(
     let mut ordered = Vec::with_capacity(records.len());
     for place in 0..=records.len() {
         while let Some(record) = skipped.next_if(|record| record.kept_before <= place) {
-            ordered.push((
-                ScopeRecord {
-                    believed: record.believed.as_deref(),
-                    length: record.length,
-                    is_searched: false,
-                    title: &[],
-                    defline: &[],
-                    letters: None,
-                    mark: record.mark,
-                },
-                None,
-            ));
+            ordered.push((ScopeRecord::of_blastx_skipped(record), None));
         }
         if let Some(record) = records.get(place) {
-            let placement = record.placement();
-            let defline = record
-                .source
-                .as_deref()
-                .map_or(&[][..], |source| source.defline.as_slice());
-            let (letters, mark) = if let Some(uncut) = record
-                .source
-                .as_deref()
-                .and_then(|source| source.uncut.as_deref())
-            {
-                (Some(uncut), None)
-            } else if placement.offset == 0 && placement.length == record.sequence.len() {
-                (Some(record.sequence.as_slice()), None)
-            } else {
-                (
-                    None,
-                    record.around.as_deref().and_then(|around| around.mark),
-                )
-            };
-            ordered.push((
-                ScopeRecord {
-                    believed: record.believed(),
-                    length: placement.length,
-                    is_searched: true,
-                    title: &record.title,
-                    defline,
-                    letters,
-                    mark,
-                },
-                Some(place),
-            ));
+            ordered.push((ScopeRecord::of_blastx(record), Some(place)));
         }
     }
     ordered

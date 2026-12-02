@@ -198,36 +198,8 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
-    // A record with the one id `id` (no mark: never a repeat of an earlier record as written).
-    let record = |id: &ParsedSeqId| {
-        crate::blastinput::fasta_reader::believed::BelievedIds::new(
-            vec![id.clone()],
-            crate::report::archive::bioseq::SeqLocStrand::Unknown,
-        )
-    };
     let add_id = |scope: &mut QueryScope, id: &ParsedSeqId, number: usize, program: &str| {
-        let ids = record(id);
-        let found = scope.find(&ids.ids, program);
-        let cur = super::ScopeRecord {
-            believed: Some(&ids),
-            length: 2,
-            is_searched: true,
-            title: &[],
-            defline: &[],
-            letters: None,
-            mark: None,
-        };
-        scope.add(
-            &cur,
-            (number, 2),
-            found,
-            &|_| None,
-            None,
-            false,
-            false,
-            program,
-            program,
-        )
+        scope.add(one(id), (number, 2), program, program)
     };
     // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_after_refusal`
     // after a refusal.
@@ -272,8 +244,9 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
                 scope.meets(one(&pir_accession), program),
-                Meets::Repeat { first: Some(2) }
+                Meets::Repeat { first: Some(0) }
             );
+            assert_eq!(scope.letters[0], 2);
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(scope.meets(one(&gb_name), program), Meets::Other);
             let error = add_id(&mut scope, &gb_name, 1, program);
@@ -1567,20 +1540,8 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let records = parsed_records(fasta);
     let believed = |n: usize| records[n].believed().unwrap();
     let add_one = |scope: &mut super::QueryScope, n: usize| {
-        let cur = super::ScopeRecord::of_fasta(&records[n], true);
-        let found = scope.find(&believed(n).ids, "BLASTP");
         scope
-            .add(
-                &cur,
-                (n, 3),
-                found,
-                &|_| None,
-                None,
-                false,
-                false,
-                "BLASTP",
-                "BLASTP",
-            )
+            .add(&believed(n).ids, (n, 3), "BLASTP", "BLASTP")
             .unwrap()
     };
     let mut scope = super::QueryScope::default();

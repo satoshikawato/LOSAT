@@ -96,8 +96,9 @@ pub struct SamSequence<'a> {
     pub key: u64,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
-    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched).
-    pub length: i32,
+    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched):
+    /// NCBI's `TSeqPos`, which `@SQ LN` and the clips write unsigned.
+    pub length: u32,
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -155,6 +156,52 @@ impl SamLetters for NoLetters {
     }
 }
 
+/// The scores of a Seq-align that its record's tags show (`CSAM_CIGAR_Formatter::AddRow`): the
+/// first score of each name in the Seq-align's list (`GetIntScore` of an integer, `GetFloatScore`
+/// of a real), `None` where the list has none.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:161-176, :247-279
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SamScores {
+    /// "score" (`AS`).
+    pub score: Option<i32>,
+    /// "e_value" (`EV`).
+    pub evalue: Option<f64>,
+    /// "bit_score" (`BS`).
+    pub bit_score: Option<f64>,
+    /// "num_ident" (`PI`, with the aligned length).
+    pub num_ident: Option<i32>,
+}
+
+/// One Seq-align of a BLAST archive's result set as the SAM formatter reads it
+/// ([`SamDocument::query_aligns`]): its Dense-seg of two rows (a Dense-diag Seq-align's
+/// Dense-diags joined, `CreateDensegFromDendiag`) in record coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct SamAlign<'d> {
+    /// The subject (index into the call's subjects).
+    pub subject: usize,
+    /// Two per segment (query row, subject row; `-1` for a gap).
+    pub starts: &'d [i32],
+    pub lens: &'d [u32],
+    /// The rows' strands in the first segment.
+    pub strands: [Strand; 2],
+    pub scores: SamScores,
+    /// The e-value that `GetAlnScores` reads for the sort of the default mode, `None` where it
+    /// throws.
+    pub sort_evalue: Option<f64>,
+}
+
+/// How the record coordinates are read from the segments: the range starts added to the rows
+/// (`offsets`; to every start, also a gap's, where the Seq-align is a Dense-diag one:
+/// `offset_gaps`), and whether the segments are a translated search's Std-segs (`std_segs`: the
+/// sort reads the lowest start of the query rows).
+#[derive(Clone, Copy, Debug)]
+struct SegmentRead {
+    offsets: [i32; 2],
+    offset_gaps: bool,
+    std_segs: bool,
+}
+
 /// Bytes held in blocks of one MiB, so a long document never copies what it holds.
 #[derive(Default)]
 struct ChunkedBytes {
@@ -190,10 +237,22 @@ struct Rendered {
     /// Seq-align's e-value: its last HSP's (`SortHspByMasterStartAscending`).
     start: Option<i32>,
     evalue: f64,
-    /// The bytes of the record in `Scratch::buf`.
+    /// The bytes of the record in `Scratch::buf` (never empty: a record ends with its newline),
+    /// or, empty, where NCBI's formatter throws as it makes the record
+    /// (`SamDocument::query_aligns`): its start is then the index of the exception among the
+    /// query's ([`Rendered::stop`]; no field of its own, so that the searches' records, which
+    /// never throw, take no more memory).
     bytes: std::ops::Range<usize>,
     /// The subject of the record (index into the call's subjects).
     subject: usize,
+}
+
+impl Rendered {
+    /// The index of the exception among the query's where NCBI's formatter throws as it makes
+    /// the record, or `None` for a record of bytes.
+    fn stop(&self) -> Option<usize> {
+        self.bytes.is_empty().then_some(self.bytes.start)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
@@ -289,9 +348,7 @@ impl SamDocument {
         if hsps.is_empty() {
             return Ok(0);
         }
-        let mut scratch = std::mem::take(&mut self.scratch);
-        scratch.rows.clear();
-        scratch.buf.clear();
+        let mut scratch = self.take_scratch();
         let result = (|| -> Result<usize> {
             let mut failed = 0;
             for align in seq_align_hsps(run, hsps) {
@@ -302,37 +359,113 @@ impl SamDocument {
                 }
                 scratch.rows.last_mut().expect("a row was rendered").subject = subject;
             }
-            if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
-                // `list::sort` compares every element when len >= 2; a record with an empty query
-                // row throws `CDense_seg::GetSeqStop(): Row is empty` before any record of this
-                // query is added to the document (earlier queries stay in `self.body` and are
-                // flushed by `~CSAM_Formatter`).
-                if scratch.rows.iter().any(|row| row.start.is_none()) {
-                    return Err(
-                        crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into(),
-                    );
-                }
-                // `list::sort` is stable.
-                scratch.rows.sort_by(|a, b| {
-                    a.start.cmp(&b.start).then(
-                        a.evalue
-                            .partial_cmp(&b.evalue)
-                            .unwrap_or(std::cmp::Ordering::Equal),
-                    )
-                });
-            }
-            for row in &scratch.rows {
-                let reference = if self.spec.subject_as_reference {
-                    &subjects[row.subject]
-                } else {
-                    query
-                };
-                self.list_reference(reference, &mut scratch.name);
-                self.body.push(&scratch.buf[row.bytes.clone()]);
-            }
+            self.add_rows(query, subjects, &mut scratch, Vec::new())?;
             Ok(failed)
         })();
+        self.keep_scratch(scratch);
+        result
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-82
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1210
+    /// Adds the records of one result set of a BLAST archive (`blast_formatter -outfmt 17`,
+    /// `CBlast_SAM_Formatter::Print`): `aligns` in the set's order, each a Seq-align's Dense-seg as
+    /// the formatter reads it (a Dense-diag Seq-align's Dense-diags joined into one,
+    /// `CreateDensegFromDendiag`), whose rows hold the record coordinates (no range offsets);
+    /// `subjects` indexed by `SamAlign::subject`. The default mode sorts the records as the
+    /// search's (`query`): `Ok(false)`, and nothing added, where that sort compares a Seq-align
+    /// whose scores `GetAlnScores` does not read (`SamAlign::sort_evalue` `None`) with one of the
+    /// same start, on which NCBI's comparator throws.
+    pub fn query_aligns(
+        &mut self,
+        query: &SamSequence<'_>,
+        subjects: &[SamSequence<'_>],
+        aligns: &[SamAlign<'_>],
+        letters: &mut dyn SamLetters,
+    ) -> Result<bool> {
+        if aligns.is_empty() {
+            return Ok(true);
+        }
+        let mut scratch = self.take_scratch();
+        let result = (|| -> Result<bool> {
+            let read = SegmentRead {
+                offsets: [0, 0],
+                offset_gaps: false,
+                std_segs: false,
+            };
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
+            // NCBI's exceptions as the records read their letters (`AddRow`, a Bioseq of the
+            // archive whose letters do not read): the formatter sorts first and makes the records
+            // in that order, so a record that throws is kept in its place (`Rendered::stop`).
+            let mut stops: Vec<anyhow::Error> = Vec::new();
+            for align in aligns {
+                scratch
+                    .segments
+                    .set_dense_seg(align.starts, align.lens, align.strands);
+                let begin = scratch.buf.len();
+                match self.render_segments(
+                    [query, &subjects[align.subject]],
+                    read,
+                    &align.scores,
+                    align.sort_evalue.unwrap_or(-1.0),
+                    letters,
+                    &mut scratch,
+                ) {
+                    Ok(()) => {}
+                    Err(error) if error.downcast_ref::<crate::cli::NativeError>().is_some() => {
+                        scratch.buf.truncate(begin);
+                        scratch.rows.push(Rendered {
+                            start: query_row_start(&scratch.segments, 0, true),
+                            evalue: align.sort_evalue.unwrap_or(-1.0),
+                            bytes: stops.len()..stops.len(),
+                            subject: 0,
+                        });
+                        stops.push(error);
+                    }
+                    Err(error) => return Err(error),
+                }
+                scratch.rows.last_mut().expect("a row was rendered").subject = align.subject;
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+            // The comparator reads the scores (`GetAlnScores`) of two records of the same start
+            // only; a sorted list of two or more compares each record with a neighbour of its own
+            // start where it has one.
+            if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
+                let unread = |row: &Rendered, align: &SamAlign<'_>| {
+                    align.sort_evalue.is_none()
+                        && scratch
+                            .rows
+                            .iter()
+                            .filter(|other| other.start == row.start)
+                            .count()
+                            >= 2
+                };
+                if scratch
+                    .rows
+                    .iter()
+                    .zip(aligns)
+                    .any(|(row, align)| unread(row, align))
+                {
+                    return Ok(false);
+                }
+            }
+            self.add_rows(query, subjects, &mut scratch, stops)?;
+            Ok(true)
+        })();
+        self.keep_scratch(scratch);
+        result
+    }
+
+    /// The buffers of a query's records, emptied.
+    fn take_scratch(&mut self) -> Scratch {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.rows.clear();
+        scratch.buf.clear();
+        scratch
+    }
+
+    /// Keeps the buffers of a query's records for the next query.
+    fn keep_scratch(&mut self, mut scratch: Scratch) {
         // A huge query (a chromosome against a chromosome) renders its records here before they
         // are copied into the body: its buffers do not keep that capacity for the rest of the run.
         const KEEP_BYTES: usize = 4 << 20;
@@ -350,7 +483,52 @@ impl SamDocument {
             scratch.rows.shrink_to(KEEP_ROWS / 4);
         }
         self.scratch = scratch;
-        result
+    }
+
+    /// Adds the rendered records of one query (`scratch.rows`) to the document: sorted by the
+    /// start of the query row and the e-value in the default mode (`x_Print` with `m_refRow` 1,
+    /// `SortHspByMasterStartAscending`), each record's reference listed in `@SQ` the first time it
+    /// is seen. A record that threw (`Rendered::stop`, an index into `stops`) ends the query there
+    /// with its exception, after its reference is listed (`AddRow` lists it before it reads the
+    /// letters): the records before it stay in the document.
+    fn add_rows(
+        &mut self,
+        query: &SamSequence<'_>,
+        subjects: &[SamSequence<'_>],
+        scratch: &mut Scratch,
+        mut stops: Vec<anyhow::Error>,
+    ) -> Result<()> {
+        if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+            // `list::sort` compares every element when len >= 2; a record with an empty query
+            // row throws `CDense_seg::GetSeqStop(): Row is empty` before any record of this
+            // query is added to the document (earlier queries stay in `self.body` and are
+            // flushed by `~CSAM_Formatter`).
+            if scratch.rows.iter().any(|row| row.start.is_none()) {
+                return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
+            }
+            // `list::sort` is stable.
+            scratch.rows.sort_by(|a, b| {
+                a.start.cmp(&b.start).then(
+                    a.evalue
+                        .partial_cmp(&b.evalue)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+            });
+        }
+        for row in &scratch.rows {
+            let reference = if self.spec.subject_as_reference {
+                &subjects[row.subject]
+            } else {
+                query
+            };
+            self.list_reference(reference, &mut scratch.name);
+            if let Some(stop) = row.stop() {
+                return Err(stops.swap_remove(stop));
+            }
+            self.body.push(&scratch.buf[row.bytes.clone()]);
+        }
+        Ok(())
     }
 
     /// Lists `reference` in `@SQ` the first time it is seen.
@@ -424,21 +602,74 @@ impl SamDocument {
         // an ungapped search `CreateDensegFromDendiag` joins the HSPs' score lists into the
         // Dense-seg's scores and `Print` swaps them into the Seq-align's, each list with a score,
         // an e-value, a bit score and a number of identities (a BLASTN HSP has no sum statistics).
+        // The Seq-align that `AddRow` reads holds no score where it is a translated search's (its
+        // scores are the Std-segs'): NM alone.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:71-74
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:247-279
         let hsp = &align[0];
+        let scores = if translated {
+            SamScores::default()
+        } else {
+            SamScores {
+                score: Some(hsp.score),
+                evalue: Some(seqalign_evalue(hsp.evalue)),
+                bit_score: Some(hsp.bit_score),
+                num_ident: Some(hsp.num_ident),
+            }
+        };
+        // The sort reads the last e-value of the Seq-align's scores (`GetAlnScores`), which a
+        // translated search's Seq-align (Std-segs, sorted before the conversion) holds at its
+        // first Std-seg.
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:229-270
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:815-845
+        let scored = if translated {
+            &align[0]
+        } else {
+            align.last().expect("a Seq-align holds an HSP")
+        };
+        let read = SegmentRead {
+            offsets: [query_record.offset, subject_record.offset],
+            offset_gaps: !run.gapped,
+            std_segs: translated,
+        };
+        self.render_segments(
+            [query, subject],
+            read,
+            &scores,
+            seqalign_evalue(scored.evalue),
+            letters,
+            scratch,
+        )?;
+        Ok(true)
+    }
+
+    /// Renders the record of the Dense-seg in `scratch.segments` (`CSAM_CIGAR_Formatter::AddRow`
+    /// after `CCIGAR_Formatter::x_FormatLine`) between `rows` (the query, then the subject) with
+    /// the tags of `scores`, and keeps the sort key of the default mode: the start of the query
+    /// row and `sort_evalue`.
+    #[inline]
+    fn render_segments(
+        &self,
+        rows: [&SamSequence<'_>; 2],
+        read: SegmentRead,
+        scores: &SamScores,
+        sort_evalue: f64,
+        letters: &mut dyn SamLetters,
+        scratch: &mut Scratch,
+    ) -> Result<()> {
+        let [query, subject] = rows;
         let segments = &scratch.segments;
         let starts = segments.starts();
         let lens = segments.lens();
         let strands = segments.strands();
-        let offsets = [query_record.offset, subject_record.offset];
+        let offsets = read.offsets;
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_diag.cpp:72-90
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:910-917
         // `CDense_diag::OffsetRow` adds the range offset unconditionally (unsigned `TSeqPos`),
         // whereas `CDense_seg::OffsetRow` only shifts starts >= 0.
         let start_of = |seg: usize, row: usize| -> i32 {
             let start = starts[2 * seg + row];
-            if !run.gapped || start >= 0 {
+            if read.offset_gaps || start >= 0 {
                 start.wrapping_add(offsets[row])
             } else {
                 start
@@ -611,64 +842,62 @@ impl SamDocument {
             buf.push(b'*');
         }
         buf.extend_from_slice(b"\t*");
-        // The tags: AS, EV, NM, PI, BS, in the order of the code (`AS + EV + NM + PI + BS`). The
-        // Seq-align that `AddRow` reads holds no score where it is a translated search's (its
-        // scores are the Std-segs'): NM alone.
-        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:247-253
-        if !translated {
+        // The tags: AS, EV, NM, PI, BS, in the order of the code (`AS + EV + NM + PI + BS`), each
+        // where the Seq-align's list has that score.
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:247-279
+        if let Some(score) = scores.score {
             buf.extend_from_slice(b"\tAS:i:");
-            push_int(buf, i64::from(hsp.score));
+            push_int(buf, i64::from(score));
+        }
+        if let Some(evalue) = scores.evalue {
             buf.extend_from_slice(b"\tEV:f:");
-            push_g(buf, seqalign_evalue(hsp.evalue));
+            push_g(buf, evalue);
         }
         buf.extend_from_slice(b"\tNM:i:");
         push_int(buf, i64::from(num_dif));
-        if !translated {
+        if let Some(num_ident) = scores.num_ident {
             buf.extend_from_slice(b"\tPI:f:");
             // `len`, an `int`, is `GetAlignLength` of `aln` with false: from 2^31 on the length is negative, and so is PI
             // (NCBI BLAST+ 2.17.0 writes `PI:f:-0.01` for a subject whose HSPs add up to 2152959968).
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:267-276
             let len = aligned as i32;
-            let identity = if hsp.num_ident == len {
+            let identity = if num_ident == len {
                 100.0
             } else {
-                f64::min(99.99, 100.0 * f64::from(hsp.num_ident) / f64::from(len))
+                f64::min(99.99, 100.0 * f64::from(num_ident) / f64::from(len))
             };
             push_fixed2(buf, identity);
+        }
+        if let Some(bit_score) = scores.bit_score {
             buf.extend_from_slice(b"\tBS:f:");
-            push_g(buf, hsp.bit_score);
+            push_g(buf, bit_score);
         }
         buf.push(b'\n');
         let end = buf.len();
-        // The sort reads the last e-value of the Seq-align's scores (`GetAlnScores`), which a
-        // translated search's Seq-align (Std-segs, sorted before the conversion) holds at its
-        // first Std-seg; the start of the sorted row is the lowest start of the Std-segs' query rows
-        // (`GetSeqStart` and `GetSeqStop` of a Std-seg alignment combine the rows' ranges).
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:229-270
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:815-845
+        // The start of the sorted row: a translated search's is the lowest start of the Std-segs'
+        // query rows (`GetSeqStart` and `GetSeqStop` of a Std-seg alignment combine the rows' ranges).
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
         // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:152-300
-        let (start, scored) = if translated {
-            (Some(translated_row_start(segments, offsets[0])), &align[0])
+        let start = if read.std_segs {
+            Some(translated_row_start(segments, offsets[0]))
         } else {
-            (
-                query_row_start(segments, offsets[0], run.gapped),
-                align.last().expect("a Seq-align holds an HSP"),
-            )
+            query_row_start(segments, offsets[0], !read.offset_gaps)
         };
         scratch.rows.push(Rendered {
             start,
-            evalue: seqalign_evalue(scored.evalue),
+            evalue: sort_evalue,
             bytes: begin..end,
             subject: 0,
         });
-        Ok(true)
+        Ok(())
     }
 
-    /// Writes the document and empties it: nothing when no record was added; else `@HD`, the
-    /// `@SQ` lines, `@PG` and the records. A second call writes nothing.
+    /// Writes the document and empties it: nothing when no record was added and no reference
+    /// listed; else `@HD`, the `@SQ` lines, `@PG` and the records. A second call writes nothing.
     pub fn finish(&mut self, out: &mut dyn Write) -> io::Result<()> {
-        if self.body.is_empty() {
+        // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:409
+        // A reference listed without a record (its record threw) writes the header too.
+        if self.body.is_empty() && self.sq.is_empty() {
             return Ok(());
         }
         if self.spec.subject_as_reference {

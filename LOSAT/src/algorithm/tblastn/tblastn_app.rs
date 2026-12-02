@@ -3169,7 +3169,7 @@ fn search(
             (Some(_), None) => args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names("TBLASTN")),
+                .map(|taxdb| taxdb.report_names(Some("TBLASTN"))),
             _ => None,
         };
         let tabular_inputs = super::tabular::TabularInputs {

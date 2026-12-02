@@ -12,8 +12,8 @@ use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, real_member, replaced_posts, string_member, DocumentPost, HitSink,
-    HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    count_hsp, int_member, real_member, replaced_posts, string_member, BufferSizes, DocumentPost,
+    HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::record::ProgramType;
 use crate::report::serial::encoder::{Encoder, SerialError};
@@ -852,6 +852,8 @@ pub struct Xml2Writer<F: SideFiles = NoSideFiles> {
     params: Xml2Run,
     scratch: Scratch,
     report: Vec<u8>,
+    /// The caller's output buffer between its calls (`StructuredXml::take_out`).
+    out: Vec<u8>,
 }
 
 impl Xml2Writer<NoSideFiles> {
@@ -887,6 +889,7 @@ impl<F: SideFiles> Xml2Writer<F> {
             params,
             scratch: Scratch::default(),
             report: Vec::new(),
+            out: Vec::new(),
         }
     }
 
@@ -911,6 +914,11 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         let (params, scratch) = (&self.params, &mut self.scratch);
         let kind = self.document.kind();
         if query.joins_held {
+            // The held report is refused (`Xml2Document::hold_refused`): never written, so a result
+            // that joins it adds nothing.
+            if self.document.held_refused() {
+                return Ok(());
+            }
             if let Some(held) = self.document.held_report() {
                 let report = &mut self.report;
                 return join_search(
@@ -1005,6 +1013,25 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         self.document.take_posts()
     }
 
+    fn take_out(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.out)
+    }
+
+    fn keep_out(&mut self, mut out: Vec<u8>) {
+        out.clear();
+        self.out = out;
+    }
+
+    fn buffer_sizes(&self) -> BufferSizes {
+        BufferSizes::of(&self.out, &self.scratch, self.report.capacity())
+    }
+
+    fn allocate(&mut self, sizes: BufferSizes) {
+        self.out = Vec::with_capacity(sizes.out);
+        self.report = Vec::with_capacity(sizes.report);
+        self.scratch = sizes.scratch();
+    }
+
     fn start(&mut self, reported: Option<&XmlRun<'_>>, out: &mut Vec<u8>) -> Result<()> {
         if let Some(run) = reported {
             run.check_sums(match self.document.kind() {
@@ -1032,5 +1059,18 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
 
     fn unwritten(&mut self, out: &mut Vec<u8>, joins_held: bool) -> Result<()> {
         self.document.unwritten(out, joins_held)
+    }
+
+    fn hold_refused(
+        &mut self,
+        out: &mut Vec<u8>,
+        joins_held: bool,
+        refusal: anyhow::Error,
+    ) -> Result<()> {
+        self.document.hold_refused(out, joins_held, refusal)
+    }
+
+    fn start_not_written(&mut self) {
+        self.document.start_not_written();
     }
 }

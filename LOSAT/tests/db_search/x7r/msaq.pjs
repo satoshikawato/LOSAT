@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "msaq",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "msaq",
+  "number-of-letters": 250,
+  "number-of-sequences": 3,
+  "last-updated": "2026-11-29T21:30:00",
+  "number-of-volumes": 1,
+  "bytes-total": 700,
+  "bytes-to-cache": 350,
+  "files": [
+    "msaq.phr",
+    "msaq.pin",
+    "msaq.pog",
+    "msaq.psd",
+    "msaq.psi",
+    "msaq.psq"
+  ]
+}

@@ -1918,24 +1918,38 @@ fn insert_score_line<W: ReportWrite + ?Sized>(
     evalue: &str,
     method: &str,
 ) -> io::Result<()> {
-    use crate::report::ostream::insert_each;
-    insert_each(
-        writer,
-        &[
-            &" Score = ",
-            &bits,
-            &" ",
-            &"bits (",
-            &raw_score,
-            &"),",
-            &"  ",
-            &"Expect",
-        ],
-    )?;
-    if let Some(count) = sum_n.filter(|&count| count > 0) {
-        insert_each(writer, &[&"(", &count, &")"])?;
+    let mut digits = [0u8; 21];
+    writer.insertion(b" Score = ")?;
+    if !bits.is_empty() {
+        writer.insertion(bits.as_bytes())?;
     }
-    insert_each(writer, &[&" = ", &evalue, &method, &"\n"])
+    writer.insertion(b" ")?;
+    writer.insertion(b"bits (")?;
+    writer.insertion(crate::utils::decimal::decimal_digits(
+        raw_score.unsigned_abs() as u64,
+        raw_score < 0,
+        &mut digits,
+    ))?;
+    writer.insertion(b"),")?;
+    writer.insertion(b"  ")?;
+    writer.insertion(b"Expect")?;
+    if let Some(count) = sum_n.filter(|&count| count > 0) {
+        writer.insertion(b"(")?;
+        writer.insertion(crate::utils::decimal::decimal_digits(
+            count.unsigned_abs() as u64,
+            false,
+            &mut digits,
+        ))?;
+        writer.insertion(b")")?;
+    }
+    writer.insertion(b" = ")?;
+    if !evalue.is_empty() {
+        writer.insertion(evalue.as_bytes())?;
+    }
+    if !method.is_empty() {
+        writer.insertion(method.as_bytes())?;
+    }
+    writer.insertion(b"\n")
 }
 
 /// The counts of an HSP's identities line (`insert_identity_info`).
@@ -1949,6 +1963,47 @@ struct IdentityInfo {
     gap_percent: usize,
 }
 
+#[inline(always)]
+fn insert_u64<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    value: u64,
+    digits: &mut [u8; 21],
+) -> io::Result<()> {
+    writer.insertion(crate::utils::decimal::decimal_digits(value, false, digits))
+}
+
+#[inline(always)]
+fn insert_i32<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    value: i32,
+    digits: &mut [u8; 21],
+) -> io::Result<()> {
+    writer.insertion(crate::utils::decimal::decimal_digits(
+        value.unsigned_abs() as u64,
+        value < 0,
+        digits,
+    ))
+}
+
+#[inline(always)]
+fn insert_ratio<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    label: &[u8],
+    count: usize,
+    columns: u64,
+    percent: usize,
+    digits: &mut [u8; 21],
+) -> io::Result<()> {
+    writer.insertion(label)?;
+    insert_u64(writer, count as u64, digits)?;
+    writer.insertion(b"/")?;
+    insert_u64(writer, columns, digits)?;
+    writer.insertion(b" (")?;
+    insert_u64(writer, percent as u64, digits)?;
+    writer.insertion(b"%")?;
+    writer.insertion(b")")
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
 /// NCBI's insertions of an HSP's identities line, and its strand line and frame line where
 /// given (`s_DisplayIdentityInfo`): each number, each text and each sign its own insertion (the
@@ -1960,62 +2015,55 @@ fn insert_identity_info<W: ReportWrite + ?Sized>(
     strands: Option<(&str, &str)>,
     frames: Option<(i32, Option<i32>)>,
 ) -> io::Result<()> {
-    use crate::report::ostream::insert_each;
-    let columns = info.columns;
-    insert_each(
+    let mut digits = [0u8; 21];
+    let columns = info.columns as u64;
+    insert_ratio(
         writer,
-        &[
-            &" Identities = ",
-            &info.identities,
-            &"/",
-            &columns,
-            &" (",
-            &info.identity_percent,
-            &"%",
-            &")",
-        ],
+        b" Identities = ",
+        info.identities,
+        columns,
+        info.identity_percent,
+        &mut digits,
     )?;
     if let Some((positives, percent)) = info.positives {
-        insert_each(
+        insert_ratio(
             writer,
-            &[
-                &", Positives = ",
-                &positives,
-                &"/",
-                &columns,
-                &" (",
-                &percent,
-                &"%",
-                &")",
-            ],
+            b", Positives = ",
+            positives,
+            columns,
+            percent,
+            &mut digits,
         )?;
     }
-    insert_each(
+    insert_ratio(
         writer,
-        &[
-            &", Gaps = ",
-            &info.gaps,
-            &"/",
-            &columns,
-            &" (",
-            &info.gap_percent,
-            &"%",
-            &")",
-            &"\n",
-        ],
+        b", Gaps = ",
+        info.gaps,
+        columns,
+        info.gap_percent,
+        &mut digits,
     )?;
+    writer.insertion(b"\n")?;
     if let Some((query, subject)) = strands {
-        insert_each(writer, &[&" Strand=", &query, &"/", &subject, &"\n"])?;
+        writer.insertion(b" Strand=")?;
+        if !query.is_empty() {
+            writer.insertion(query.as_bytes())?;
+        }
+        writer.insertion(b"/")?;
+        if !subject.is_empty() {
+            writer.insertion(subject.as_bytes())?;
+        }
+        writer.insertion(b"\n")?;
     }
     if let Some((first, second)) = frames {
         let sign = |frame: i32| if frame > 0 { &b"+"[..] } else { &b""[..] };
         writer.insertion(b" Frame = ")?;
         writer.insertion(sign(first))?;
-        insert_each(writer, &[&first])?;
+        insert_i32(writer, first, &mut digits)?;
         if let Some(second) = second {
             writer.insertion(b"/")?;
             writer.insertion(sign(second))?;
-            insert_each(writer, &[&second])?;
+            insert_i32(writer, second, &mut digits)?;
         }
         writer.insertion(b"\n")?;
     }

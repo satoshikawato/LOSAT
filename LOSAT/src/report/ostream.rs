@@ -851,9 +851,13 @@ impl Core {
         while !tail {
             // NCBI's buffer takes each insertion of fewer bytes than its room with no write, and
             // its room is then that many bytes less (`Core::insert`; a `put` too, `Core::put`):
-            // it takes every insertion that ends before `at` and the room, which are taken in one
-            // step (their bytes stay in the run, as those of any insertion it takes).
+            // when the whole remainder fits inside `room`, no cut in it can trigger a write;
+            // otherwise take every insertion that ends before `at` and the room in one step.
             let room = buffer.room();
+            if to - at < room {
+                buffer.set_held(buffer.held() + (to - at));
+                break;
+            }
             if room > 0 {
                 if let Some(end) = cuts.take_ends_before(at + room) {
                     let end = end.max(at);
@@ -2920,11 +2924,27 @@ impl CutBuffer {
     }
 
     /// Writes the buffer to `writer` as NCBI inserts it (`CutCursor::write`) and empties it.
+    #[inline]
     pub fn write_to(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
-        let result = self
-            .cuts
-            .cursor()
-            .write(writer, &self.bytes, 0, self.bytes.len());
+        let result = if self.cuts.others.is_empty() {
+            if self.bytes.is_empty() && self.cuts.ends.is_empty() {
+                Ok(())
+            } else {
+                writer.insert_cut_run(
+                    &self.bytes,
+                    0,
+                    CutRun {
+                        ends: &self.cuts.ends,
+                        at: 0,
+                    },
+                    self.bytes.len(),
+                )
+            }
+        } else {
+            self.cuts
+                .cursor()
+                .write(writer, &self.bytes, 0, self.bytes.len())
+        };
         self.bytes.clear();
         self.cuts.clear();
         result

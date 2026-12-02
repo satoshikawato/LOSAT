@@ -18,7 +18,7 @@ use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 use crate::report::ostream::{CutBuffer, ReportWrite};
 use crate::report::outfmt6::{
-    format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
+    percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
     write_outfmt7_epilog, write_outfmt7_header,
 };
 use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
@@ -2736,9 +2736,9 @@ impl<'a> TabularWriter<'a> {
                 }
                 Score => push_num(bytes, hsp.score),
                 AlignmentLength => push_num(bytes, hsp.length),
-                PercentIdentical => bytes.extend_from_slice(
-                    format_percent_identity_ncbi(num_ident, hsp.length, 3).as_bytes(),
-                ),
+                PercentIdentical => {
+                    let _ = write!(bytes, "{:.3}", percent_identity_ncbi(num_ident, hsp.length));
+                }
                 NumIdentical => push_num(bytes, num_ident),
                 // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478
                 Mismatches => push_num(
@@ -2748,9 +2748,9 @@ impl<'a> TabularWriter<'a> {
                 Positives => push_num(bytes, positives),
                 GapOpenings => push_num(bytes, hsp.gap_opens),
                 Gaps => push_num(bytes, hsp.gaps),
-                PercentPositives => bytes.extend_from_slice(
-                    format_percent_identity_ncbi(positives, hsp.length, 2).as_bytes(),
-                ),
+                PercentPositives => {
+                    let _ = write!(bytes, "{:.2}", percent_identity_ncbi(positives, hsp.length));
+                }
                 // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:453
                 Frames => {
                     let (q_frame, s_frame) = frames(hsp);
@@ -3048,8 +3048,38 @@ impl<'a> RowNames<'a> {
     }
 }
 
-fn push_num(out: &mut Vec<u8>, value: impl std::fmt::Display) {
-    let _ = write!(out, "{value}");
+trait DecimalInt {
+    fn decimal_parts(self) -> (u64, bool);
+}
+
+macro_rules! impl_decimal_int {
+    ($($u:ty),* ; $($s:ty),*) => {
+        $(impl DecimalInt for $u {
+            #[inline(always)]
+            fn decimal_parts(self) -> (u64, bool) {
+                (self as u64, false)
+            }
+        })*
+        $(impl DecimalInt for $s {
+            #[inline(always)]
+            fn decimal_parts(self) -> (u64, bool) {
+                (self.unsigned_abs() as u64, self < 0)
+            }
+        })*
+    };
+}
+
+impl_decimal_int!(u32, u64, usize; i32, i64);
+
+#[inline]
+fn push_num(out: &mut Vec<u8>, value: impl DecimalInt) {
+    let (magnitude, negative) = value.decimal_parts();
+    let mut digits = [0u8; 21];
+    out.extend_from_slice(crate::utils::decimal::decimal_digits(
+        magnitude,
+        negative,
+        &mut digits,
+    ));
 }
 
 fn push_coverage(out: &mut Vec<u8>, value: i32) {

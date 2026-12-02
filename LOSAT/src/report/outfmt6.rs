@@ -384,13 +384,22 @@ pub fn write_hit_fields_bytes<W: ReportWrite + ?Sized>(
     insert_written(writer, |w| {
         write!(w, "{:.prec$}", identity, prec = config.identity_decimals)
     })?;
+    let mut digits = [0u8; 21];
     for value in [length as i64, mismatch, gapopen as i64] {
         writer.insertion(delim)?;
-        insert_written(writer, |w| write!(w, "{value}"))?;
+        writer.insertion(crate::utils::decimal::decimal_digits(
+            value.unsigned_abs(),
+            value < 0,
+            &mut digits,
+        ))?;
     }
     for value in [q_start, q_end, s_start, s_end] {
         writer.insertion(delim)?;
-        insert_written(writer, |w| write!(w, "{value}"))?;
+        writer.insertion(crate::utils::decimal::decimal_digits(
+            value as u64,
+            false,
+            &mut digits,
+        ))?;
     }
     writer.insertion(delim)?;
     insert_written(writer, |w| {

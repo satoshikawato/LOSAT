@@ -18,9 +18,9 @@ pub(crate) fn push_decimal(out: &mut Vec<u8>, value: i64) {
 pub(crate) fn decimal_digits(magnitude: u64, negative: bool, digits: &mut [u8; 21]) -> &[u8] {
     let mut n = magnitude;
     let mut at = digits.len();
-    loop {
+    for slot in digits[1..].iter_mut().rev() {
         at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
+        *slot = b'0' + (n % 10) as u8;
         n /= 10;
         if n == 0 {
             break;

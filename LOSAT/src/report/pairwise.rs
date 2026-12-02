@@ -5095,8 +5095,8 @@ pub(super) fn write_description_header<W: Write + ?Sized>(
     show_sum_n: bool,
 ) -> io::Result<()> {
     use crate::cli::insert;
-    let total_pad = max_total - "Total".len();
-    let evalue_pad = max_evalue - "Value".len();
+    let total_pad = max_total.saturating_sub("Total".len());
+    let evalue_pad = max_evalue.saturating_sub("Value".len());
     add_space(writer, 68 + 2)?;
     insert(writer, b"Score")?;
     add_space(writer, max_score - "Score".len() + 2)?;

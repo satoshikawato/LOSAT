@@ -111,7 +111,10 @@
   object at its end as NCBI's, its cost above dev accepted by the Owner, 2026-11-28 13:36 JST,
   verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
   line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
-  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38);
+  item T8b's 1.38, exception 16's 1.39 and line WW's 1.40, first 1.38); 1.42 2026-12-01 (exception
+  13 also for `blast_formatter -outfmt 17`, whose `@PG` line takes the `CL:` tag of the search
+  programs' SAM; line RG item F3, review R-5B-1 M-4; Owner-delegated, the same standing instruction,
+  recording `docs/decisions/OWNER_DECISIONS.md` entry 7 as 1.23 did);
   1.43 2026-12-01 (exception 2: with `-outfmt 11`, NCBI also puts the `-subject` thread warning and
   the reduced-threads warning in the archive's `messages`, and LOSAT does not; the Owner's answers of
   2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, and 2026-12-01 23:11 JST, verbatim
@@ -803,7 +806,8 @@ BLAST+.
    place of NCBI's `BLAST ... error:`; every other byte of the search results is unchanged.
 
 13. **SAM `@PG CL:`** (version 1.23, 2026-11-20, Owner-delegated, recording the decision of
-   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7). BLASTN `-outfmt 17` writes in the
+   2026-10-19, `docs/decisions/OWNER_DECISIONS.md` entry 7; version 1.42, 2026-12-01,
+   `blast_formatter`). BLASTN `-outfmt 17` and `blast_formatter -outfmt 17` write in the
    `CL:` tag of the `@PG` line the command line LOSAT was run with, each argument (the program
    name first) followed by one space, as NCBI's `GetCmdlineArgs` writes its own
    (`LOSAT/src/cli.rs` `command_line_bytes`); a library call, which has no command line, writes no

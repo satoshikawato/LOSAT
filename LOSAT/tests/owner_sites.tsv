@@ -208,6 +208,8 @@ db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2
 db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	
 db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
 db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_defline.rs	as i32	2	0	#1675: NCBI Int4 Object-id.id truncation (c++/src/objmgr/seq_annot_info.cpp:1234-1241)
+db-u32	LOSAT/src/writedb/asn_defline.rs	as u32	7	0	#1675: NCBI Int4/TSeqPos 32-bit wrap and truncation in coverage, seq_loc_extreme, zero_frame, lagged_end (c++/src/objmgr/util/seq_loc_util.cpp:117-247, c++/src/objects/seqloc/Seq_interval.cpp:230-241, c++/src/objmgr/seq_map_ci.cpp:344-352)
 db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
 db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
 db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	

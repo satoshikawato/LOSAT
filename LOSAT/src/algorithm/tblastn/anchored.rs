@@ -60,10 +60,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
+    /// The letters of the row's Bioseq: a `-db` row reads the rank that holds the most of them
+    /// (`ShownSubjects::bioseq_rank`), as the row may hold the HSPs of its copies.
     fn subject_letters(&self, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
         let shift = self.subject_placements.offset(s_idx);
-        let subject = self.subject_letters.nt(s_idx);
+        let subject = self.subject_letters.nt(self.shown.bioseq_rank(s_idx));
         let end = (to as usize + 1 - shift).min(subject.len());
         let start = (from as usize - shift).min(end);
         let mut buffer = Vec::new();

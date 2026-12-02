@@ -1392,22 +1392,18 @@ fn a_call_of_one_query_shows_a_label_that_stands_before_it() {
         let show = call.xml_show(0);
         assert_eq!((show.label, show.before), (None, Some(1)));
         assert!(super::names_unshown_in(Some(call), 1, false, 0));
-        let shown = super::xml_shown_record(Some(call), 0, &records[2..], Some(&records[..]));
-        assert_eq!(
-            shown.map(|record| record.sequence.as_slice()),
-            Some(&b"MKVW"[..])
-        );
+        let shown_seq = |call, slice| {
+            super::xml_shown_record(Some(call), 0, slice, Some(&records[..]))
+                .map(|record| record.sequence.as_slice())
+        };
+        assert_eq!(shown_seq(call, &records[2..]), Some(&b"MKVW"[..]));
         // Without the run's queries the record is not in hand.
         assert!(super::xml_shown_record(Some(call), 0, &records[2..], None).is_none());
         // The call of the second query alone shows its own names.
         let call = scopes.numbered_from(1);
         assert_eq!(call.xml_show(0), super::XmlShow::default());
         assert!(!super::names_unshown_in(Some(call), 1, false, 0));
-        let shown = super::xml_shown_record(Some(call), 0, &records[1..2], Some(&records[..]));
-        assert_eq!(
-            shown.map(|record| record.sequence.as_slice()),
-            Some(&b"MKVW"[..])
-        );
+        assert_eq!(shown_seq(call, &records[1..2]), Some(&b"MKVW"[..]));
         // A call that holds the batch numbers the label as its own query, with nothing before.
         let call = scopes.numbered_from(0);
         let show = call.xml_show(2);
@@ -1425,8 +1421,9 @@ fn a_call_of_one_query_shows_a_label_that_stands_before_it() {
 #[test]
 fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
     use super::{QueryScopeSpan, QueryScopes};
+    let spans = [QueryScopeSpan::Batch, QueryScopeSpan::Run];
     let same = parsed_records(b">lcl|a x\nMKVL\n>b y\nMKV\n>lcl|a x\nmkVL\n>lcl|a x\nMKVL\n");
-    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+    for span in spans {
         let mut one = QueryScopes::new(span, "BLASTP");
         one.add_batch(&same, &[false; 4], 0).unwrap();
         let mut two = QueryScopes::new(span, "BLASTN");
@@ -1455,7 +1452,7 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
     ] {
         let records = parsed_records(other);
         let last = records.len() - 1;
-        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        for span in spans {
             let mut scopes = QueryScopes::new(span, "BLASTP");
             let error = scopes
                 .add_batch(&records, &vec![false; records.len()], 0)
@@ -1488,7 +1485,7 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
             .with_defline(true);
         let mut source = FastaInputSource::from_bytes(b">lcl|a x\nMKVL\n>a x\nMKVL\n", config);
         let kept = read_all(&mut source, &mut |_| Ok(())).unwrap();
-        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        for span in spans {
             let mut scopes = QueryScopes::new(span, "BLASTP");
             assert!(scopes.add_batch(&kept, &[false; 2], 0).is_err());
         }

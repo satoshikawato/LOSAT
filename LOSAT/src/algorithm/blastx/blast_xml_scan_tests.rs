@@ -327,26 +327,37 @@ fn prescan_queries_defers_marks_and_isolates_subject_id_scope() {
         )
     };
 
+    let run_prescan =
+        |path: &std::path::Path, settings: &super::super::input_source::QueryStreamSettings| {
+            let file =
+                crate::blastinput::input_files::InputFile::from(std::fs::File::open(path).unwrap());
+            prescan_queries(
+                file,
+                path,
+                settings,
+                &options,
+                false,
+                100,
+                None,
+                false,
+                true,
+                &make_scopes,
+            )
+            .unwrap()
+        };
+    let check_ok = |scan: &QueryScan, queries: usize, expect_marks: bool| {
+        assert_eq!(scan.stops_after, None);
+        assert_eq!(scan.queries, queries);
+        assert_eq!(
+            scan.query_scopes.as_ref().unwrap().has_stored_marks(),
+            expect_marks
+        );
+    };
+
     // 1. Distinct queries across batches (`-db -outfmt 5`): zero stored marks.
     let distinct = write_fasta("distinct.fna", &[("q1 a", &seq_a), ("q2 b", &seq_b)]);
-    let file =
-        crate::blastinput::input_files::InputFile::from(std::fs::File::open(&distinct).unwrap());
-    let (scan, mut file) = prescan_queries(
-        file,
-        &distinct,
-        &make_settings(None),
-        &options,
-        false,
-        100,
-        None,
-        false,
-        true,
-        &make_scopes,
-    )
-    .unwrap();
-    assert_eq!(scan.stops_after, None);
-    assert_eq!(scan.queries, 2);
-    assert!(!scan.query_scopes.as_ref().unwrap().has_stored_marks());
+    let (scan, mut file) = run_prescan(&distinct, &make_settings(None));
+    check_ok(&scan, 2, false);
     assert_eq!(file.stream_position().unwrap(), 0);
 
     // 2. Cross-batch exact repeat (`-db -outfmt 5`): retries with marks and accepts.
@@ -354,66 +365,21 @@ fn prescan_queries_defers_marks_and_isolates_subject_id_scope() {
         "repeat.fna",
         &[("q1 a", &seq_a), ("q2 b", &seq_b), ("q1 a", &seq_a)],
     );
-    let file =
-        crate::blastinput::input_files::InputFile::from(std::fs::File::open(&repeat).unwrap());
-    let (scan, mut file) = prescan_queries(
-        file,
-        &repeat,
-        &make_settings(None),
-        &options,
-        false,
-        100,
-        None,
-        false,
-        true,
-        &make_scopes,
-    )
-    .unwrap();
-    assert_eq!(scan.stops_after, None);
-    assert_eq!(scan.queries, 3);
-    assert!(scan.query_scopes.as_ref().unwrap().has_stored_marks());
-    assert_eq!(file.stream_position().unwrap(), 0);
+    let (scan, mut file) = run_prescan(&repeat, &make_settings(None));
+    check_ok(&scan, 3, true);
+    assert_eq!(file.stream_position().unwrap(), 0, "rewound after retry");
 
     // 3. Cross-batch different record with same id (`-db -outfmt 5`): retries and refuses batch 1.
     let diff = write_fasta("diff.fna", &[("q1 a", &seq_a), ("q1 a", &seq_b)]);
-    let file = crate::blastinput::input_files::InputFile::from(std::fs::File::open(&diff).unwrap());
-    let (scan, _) = prescan_queries(
-        file,
-        &diff,
-        &make_settings(None),
-        &options,
-        false,
-        100,
-        None,
-        false,
-        true,
-        &make_scopes,
-    )
-    .unwrap();
+    let (scan, _) = run_prescan(&diff, &make_settings(None));
     assert_eq!(scan.stops_after, Some(1));
 
     // 4. `-subject` with `IdScope`: prescan uses its own copy, stores no marks, accepts exact
     // repeat, and leaves the original `IdScope` untouched for the main search stream.
     let orig_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
     let settings = make_settings(Some(orig_scope.clone()));
-    let file =
-        crate::blastinput::input_files::InputFile::from(std::fs::File::open(&repeat).unwrap());
-    let (scan, file) = prescan_queries(
-        file,
-        &repeat,
-        &settings,
-        &options,
-        false,
-        100,
-        None,
-        false,
-        true,
-        &make_scopes,
-    )
-    .unwrap();
-    assert_eq!(scan.stops_after, None);
-    assert_eq!(scan.queries, 3);
-    assert!(!scan.query_scopes.as_ref().unwrap().has_stored_marks());
+    let (scan, file) = run_prescan(&repeat, &settings);
+    check_ok(&scan, 3, false);
     // Original `IdScope` has seen 0 queries until the main stream runs.
     assert!(!orig_scope.is_exact_query_repeat(2));
     assert_eq!(search_reads(&settings, file, 100).len(), 3);

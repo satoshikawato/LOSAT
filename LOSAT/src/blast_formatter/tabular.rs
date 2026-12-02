@@ -4204,7 +4204,8 @@ impl<'r> LetterCache<'r> {
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the
     /// subject's letters `range` (from the first to the last, plus strand) with its rows on the
-    /// strands `plus` (query, subject: plus where set); none where either is `None`.
+    /// strands `plus` (query, subject: plus where set; `AlnMap::seq_string` reads the strands of
+    /// its own map); none where either is `None`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn letters<'c>(
         &'c mut self,
@@ -4216,7 +4217,7 @@ impl<'r> LetterCache<'r> {
         source: &SubjectSource,
         (q_idx, query): (usize, &QueryEntry<'_>),
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
-        let (Some((from, to)), Some([query_plus, subject_plus])) = (range, plus) else {
+        let (Some((from, to)), Some(_)) = (range, plus) else {
             return Ok(RowLetters {
                 query: RowSequence::NONE,
                 subject: RowSequence::NONE,
@@ -4274,19 +4275,17 @@ impl<'r> LetterCache<'r> {
             Some((letters, offset, length, protein)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
                 size: u32::try_from(length).unwrap_or(u32::MAX),
-                minus: !subject_plus,
                 protein,
             },
-            None => map_sequence(self.maps.map(1), subject_plus),
+            None => map_sequence(self.maps.map(1)),
         };
         let query = match &self.located {
             Some((at, letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
                 size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
-                minus: !query_plus,
                 protein: !query.nucleotide,
             },
-            _ => map_sequence(self.maps.map(0), query_plus),
+            _ => map_sequence(self.maps.map(0)),
         };
         Ok(RowLetters {
             query,
@@ -4310,15 +4309,14 @@ fn row_keys(
     ]
 }
 
-/// The row's sequence of the Bioseq of `map` (`RowSequence`), on the plus strand where `plus`.
+/// The row's sequence of the Bioseq of `map` (`RowSequence`).
 /// A row that reads none of its letters (no segment) leaves its vector unmade: its size is not
 /// read.
-fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>, plus: bool) -> RowSequence<'m> {
+fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
     match map {
         Some(map) => RowSequence {
             letters: RowSource::Map(map),
             size: map.length().unwrap_or(0),
-            minus: !plus,
             protein: map.is_protein(),
         },
         None => RowSequence::NONE,

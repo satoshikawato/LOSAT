@@ -1418,7 +1418,7 @@ pub(super) fn write_pairwise(
                     ordinal,
                 )?;
                 Some(db_mask::shown_db_subject_masks(
-                    &rows,
+                    db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
                         db_mask::subject_id_keys(
@@ -1440,6 +1440,7 @@ pub(super) fn write_pairwise(
                     query_placements: &ranges.query_input.placements,
                     subjects,
                     shown_subjects,
+                    held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
                     show_gis: args.show_gis,

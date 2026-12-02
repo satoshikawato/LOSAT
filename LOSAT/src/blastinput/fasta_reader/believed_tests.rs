@@ -436,31 +436,46 @@ fn one_record_is_marked_whatever_the_case_of_either_copy() {
     }
 }
 
-// Line DBID item U1d (2026-12-01): a query reader marks each record whose ids it reads from the
-// defline, with or without the scope of both roles, by its defline as written and its letters in
-// upper case (`query_batch::QueryScope::add` tells the same record again by it); a subject reader
-// marks none outside that scope, and a record of generated ids has none.
+// Line DBID item U1d (2026-12-01; R2): `BelievedIds` keeps no per-record hash mark (zero
+// growth over dev); `written_ids` fits in the existing trailing padding, and `IdScope` tracks
+// exact query repeats only when an `IdScope` is attached (`-subject`).
 #[test]
-fn a_query_record_is_marked_by_its_defline_and_letters() {
+fn believed_ids_size_and_written_ids_flag() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    // Pin `size_of::<BelievedIds>()` to dev's size (264 bytes on 64-bit) so per-record memory
+    // under `-parse_deflines` does not grow (no `Option<RecordMark>` field on `BelievedIds`).
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<BelievedIds>(), 264);
     let records = read(
-        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n>lcl|q1:1-2 t\nACGT\n",
+        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n>lcl|q1:1-2 t\nACGT\n>\nACGT\n",
         false,
     )
     .unwrap();
-    let marks: Vec<_> = records.iter().map(|record| ids_of(record).mark).collect();
-    assert!(marks[..5].iter().all(Option::is_some), "{marks:?}");
-    assert_eq!(marks[0], marks[1]);
-    for other in &marks[2..5] {
-        assert_ne!(marks[0], *other);
-    }
-    assert_eq!(marks[5], None);
+    let written: Vec<bool> = records
+        .iter()
+        .map(|record| ids_of(record).written_ids)
+        .collect();
+    assert_eq!(written, [true, true, true, true, true, false, false]);
     let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
-    let mut source = FastaInputSource::from_bytes(b">lcl|q1 t\nACGT\n", config);
+    let mut source =
+        FastaInputSource::from_bytes(b">lcl|Subject_1 t\nACGT\n>lcl|s1 t\nACGT\n", config);
     let subjects = read_all(&mut source, &mut |_| Ok(())).unwrap();
-    assert_eq!(ids_of(&subjects[0]).mark, None);
+    assert!(!ids_of(&subjects[0]).written_ids);
+    assert!(ids_of(&subjects[1]).written_ids);
     let scope = std::sync::Arc::new(IdScope::default());
-    let queries = read_in(&scope, "query", "BLASTN", false, b">lcl|q1 t\nacGT\n").unwrap();
-    assert_eq!(ids_of(&queries[0]).mark, marks[0]);
+    let _queries = read_in(
+        &scope,
+        "query",
+        "BLASTN",
+        false,
+        b">lcl|q1 t\nACGT\n>lcl|q1 t\nacGT\n>lcl|q1 u\nACGT\n>lcl|q1 t\nACGA\n>q1 t\nACGT\n",
+    )
+    .unwrap();
+    assert!(!scope.is_exact_query_repeat(0));
+    assert!(scope.is_exact_query_repeat(1));
+    assert!(!scope.is_exact_query_repeat(2));
+    assert!(!scope.is_exact_query_repeat(3));
+    assert!(!scope.is_exact_query_repeat(4));
 }
 
 // BLASTX and TBLASTN: a nucleotide and a protein reader never read one record (DECISIONS 19).

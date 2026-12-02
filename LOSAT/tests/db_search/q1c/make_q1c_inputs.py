@@ -183,13 +183,13 @@ write('h4_bn.fna', [('q1', g2_nt[:180]), ('q2', g2_nt[180:300]), ('q1', g2_nt[30
 # Line DBID item U1d (2026-12-01, rows db.pd.u1d.*): a query record repeated as written (the same defline and letters,
 # the shape of QIIME2's rep_seqs joined over runs) in one scope: NCBI's scope finds the first record for both, whose
 # letters and title are the repeat's own, so each is searched as read. u1d_i: A, A; u1d_i3: A, B, A (B another record);
-# u1d_ilc (blastn, with -lcase_masking): A, then A with a lower-case stretch (one record to the scope, its own mask).
+# u1d_ilc (blastn, blastp, blastx, tblastn with -lcase_masking): A, then A with a lower-case stretch (one record to the scope, its own mask).
 def u1d(name, a, b):
     A = ('lcl|u1 same title', a)
     stem, ext = name.rsplit('.', 1)
     write(f'u1d_i_{stem}.{ext}', [A, A])
     write(f'u1d_i3_{stem}.{ext}', [A, ('lcl|u2 another record', b), A])
-    if stem == 'bn':
+    if stem in ('bn', 'bp', 'bx', 'tn'):
         write(f'u1d_ilc_{stem}.{ext}', [A, (A[0], a[:20] + a[20:60].lower() + a[60:])])
 
 

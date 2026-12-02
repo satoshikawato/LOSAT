@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::num::NonZeroU64;
 use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
@@ -30,11 +31,18 @@ pub(crate) use super::relation::{
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart).
-    digest: u64,
+    /// nucleotide record: NCBI's packed letters do not tell them apart). Non-zero so
+    /// `Option<RecordMark>` stays 8 bytes.
+    digest: NonZeroU64,
 }
 
 impl RecordMark {
+    fn finish(hasher: DefaultHasher) -> Self {
+        Self {
+            digest: NonZeroU64::new(hasher.finish() | 1).expect("low bit is set"),
+        }
+    }
+
     /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
     /// and `gaps` (position, length) between them.
     pub fn new(
@@ -61,9 +69,31 @@ impl RecordMark {
             }
             hasher.write(&piece[..part.len()]);
         }
-        Self {
-            digest: hasher.finish(),
+        Self::finish(hasher)
+    }
+
+    /// The mark of a query record from its parsed Seq-ids, title, optional kept defline (non-empty
+    /// when `keep_defline` is set, e.g. archive/strategy), and assembled letters (whose `U` is
+    /// already `T` and whose gaps are already `N`/`X`; lower-case mask folded to upper case).
+    pub(crate) fn of_query(
+        ids: &[ParsedSeqId],
+        title: &[u8],
+        defline: &[u8],
+        letters: &[u8],
+    ) -> Self {
+        let mut hasher = DefaultHasher::new();
+        ids.hash(&mut hasher);
+        title.hash(&mut hasher);
+        defline.hash(&mut hasher);
+        letters.len().hash(&mut hasher);
+        let mut piece = [0u8; 4096];
+        for part in letters.chunks(piece.len()) {
+            for (out, &letter) in piece.iter_mut().zip(part) {
+                *out = letter.to_ascii_uppercase();
+            }
+            hasher.write(&piece[..part.len()]);
         }
+        Self::finish(hasher)
     }
 }
 
@@ -90,6 +120,12 @@ struct Records {
     /// need no set: they are other kinds of `version_keys` and `name_keys`, which `add_record` asks
     /// of `ids` either way.
     subjects_find: HashSet<u64>,
+    /// Number of query records added via `add_record` (in reader order, 0-based).
+    query_count: usize,
+    /// Ordinals of query records whose every `scope_key` was already held by an earlier query
+    /// record with the same `Some(RecordMark)`. Empty (no heap allocation) when no query id
+    /// repeats.
+    query_repeats: HashSet<usize>,
 }
 
 impl IdScope {
@@ -104,6 +140,16 @@ impl IdScope {
         Self {
             records: Mutex::new(records.clone()),
         }
+    }
+
+    /// Whether query record `ordinal` (0-based in reader order) had every `scope_key` already
+    /// held by an earlier query record with the same `RecordMark` (`add_record`).
+    pub(crate) fn is_exact_query_repeat(&self, ordinal: usize) -> bool {
+        let records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        !records.query_repeats.is_empty() && records.query_repeats.contains(&ordinal)
     }
 
     /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when a record of the other
@@ -124,6 +170,8 @@ impl IdScope {
         let Records {
             ids: [queries, subjects],
             subjects_find,
+            query_count,
+            query_repeats,
         } = &mut *records;
         let query = role == "query";
         let (own, other) = if query {
@@ -132,10 +180,18 @@ impl IdScope {
             (subjects, queries)
         };
         let mut shared = None;
+        let mut all_matched_query = query && mark.is_some() && !ids.is_empty();
         let (mut keys, mut kinds) = (Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
             scope_keys(id, &mut keys);
+            if all_matched_query
+                && !keys
+                    .iter()
+                    .all(|key| own.get(key).copied().flatten() == mark)
+            {
+                all_matched_query = false;
+            }
             let found = keys.iter().find_map(|key| other.get(key));
             let id_keys = SeqIdKeys::of(id);
             kinds.clear();
@@ -186,8 +242,17 @@ impl IdScope {
                 }
                 shared = Some(SharedRecord);
             }
-            own.extend(keys.iter().chain(&kinds).map(|&key| (key, mark)));
+            for &key in keys.iter().chain(&kinds) {
+                own.entry(key).or_insert(mark);
+            }
             subjects_find.extend(finds);
+        }
+        if query {
+            let ordinal = *query_count;
+            *query_count += 1;
+            if all_matched_query {
+                query_repeats.insert(ordinal);
+            }
         }
         Ok(shared)
     }

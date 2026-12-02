@@ -738,10 +738,13 @@ fn a_translated_sort_ties_by_the_first_hsps_evalue() {
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
 // `CSAM_Headers::AddSequence` deduplicates `@SQ` lines across the run by `CSeq_id_Handle`:
 // two queries with distinct keys whose parsed Seq-ids resolve to the same handle (including
-// ASCII case differences in local ids) produce one `@SQ` line and keep every alignment record.
+// ASCII case differences in local ids and packed GenBank/EMBL accessions) produce one `@SQ` line
+// and keep every alignment record. A `Textseq-id` with neither accession nor name (`Ok(None)`)
+// gets a fresh handle per call in NCBI (`seq_id_tree.cpp:1187-1198`) and is not deduplicated;
+// a `giim` id (`Err(TreeHandle::Giim)`) passes through by `reference.key`.
 #[test]
 fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
-    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use crate::seqid::model::{GiimportId, ObjectId, ParsedSeqId, TextseqId};
 
     let ops = [GapEditOp::Sub(10)];
     let hsps = [hsp((0, 10), (0, 10), 1, 10, &ops)];
@@ -749,8 +752,33 @@ fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
     let id_u1 = ParsedSeqId::Local(ObjectId::Str(b"u1".to_vec()));
     let id_u2 = ParsedSeqId::Local(ObjectId::Str(b"u2".to_vec()));
     let id_u1_upper = ParsedSeqId::Local(ObjectId::Str(b"U1".to_vec()));
+    let id_gb = ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AF000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let id_emb = ParsedSeqId::Embl(TextseqId {
+        accession: Some(b"af000001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let id_empty_text = ParsedSeqId::Genbank(TextseqId::default());
+    let id_giim = ParsedSeqId::Giim(GiimportId {
+        id: 7,
+        db: None,
+        release: None,
+    });
     let mut document = SamDocument::new(SamSpec::default(), crate::wording::LOSAT_VERSION, None);
-    for (index, id) in [(0, &id_u1), (1, &id_u2), (2, &id_u1_upper)] {
+    for (index, id) in [
+        (0, &id_u1),
+        (1, &id_u2),
+        (2, &id_u1_upper),
+        (3, &id_gb),
+        (4, &id_emb),
+        (5, &id_empty_text),
+        (6, &id_empty_text),
+        (7, &id_giim),
+    ] {
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
                 id: SeqId::Db(id),
@@ -769,8 +797,18 @@ fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
     document.finish(&mut out).unwrap();
     let text = String::from_utf8(out).unwrap();
     let sq: Vec<&str> = text.lines().filter(|l| l.starts_with("@SQ")).collect();
-    assert_eq!(sq, ["@SQ\tSN:u1\tLN:60", "@SQ\tSN:u2\tLN:60"]);
-    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 3);
+    assert_eq!(
+        sq,
+        [
+            "@SQ\tSN:u1\tLN:60",
+            "@SQ\tSN:u2\tLN:60",
+            "@SQ\tSN:AF000001.1\tLN:60",
+            "@SQ\tSN:\tLN:60",
+            "@SQ\tSN:\tLN:60",
+            "@SQ\tSN:7\tLN:60",
+        ]
+    );
+    assert_eq!(text.lines().filter(|l| !l.starts_with('@')).count(), 8);
 }
 
 /// The document of `query_aligns` of one query (`Query_1`, 60 letters) and one subject

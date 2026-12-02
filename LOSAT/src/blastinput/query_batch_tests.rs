@@ -205,6 +205,29 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             crate::report::archive::bioseq::SeqLocStrand::Unknown,
         )
     };
+    let add_id = |scope: &mut QueryScope, id: &ParsedSeqId, number: usize, program: &str| {
+        let ids = record(id);
+        let found = scope.find(&ids.ids, program);
+        let cur = super::ScopeRecord {
+            believed: Some(&ids),
+            length: 2,
+            is_searched: true,
+            title: &[],
+            defline: &[],
+            letters: None,
+            mark: None,
+        };
+        scope.add(
+            &cur,
+            (number, 2),
+            found,
+            &|_| None,
+            None,
+            false,
+            program,
+            program,
+        )
+    };
     // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_after_refusal`
     // after a refusal.
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
@@ -212,7 +235,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
         if refused {
             assert!(!scope.add_after_refusal(one(held), (0, 2)));
         } else {
-            assert!(!scope.add(&record(held), (0, 2), program, program).unwrap());
+            assert!(!add_id(&mut scope, held, 0, program).unwrap());
         }
         scope
     };
@@ -243,7 +266,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                     Meets::New,
                     "{id:?} {refused}"
                 );
-                assert!(!scope.add(&record(id), (1, 2), program, program).unwrap());
+                assert!(!add_id(&mut scope, id, 1, program).unwrap());
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
@@ -252,12 +275,12 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             );
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(scope.meets(one(&gb_name), program), Meets::Other);
-            let error = scope.add(&record(&gb_name), (1, 2), program, program);
+            let error = add_id(&mut scope, &gb_name, 1, program);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
             let meets = scope.meets(one(&gb_unversioned), program);
-            let added = scope.add(&record(&gb_unversioned), (1, 2), program, program);
+            let added = add_id(&mut scope, &gb_unversioned, 1, program);
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);
                 let error = added.unwrap_err().to_string();
@@ -1426,7 +1449,7 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
     for other in [
         &b">lcl|a x\nMKVL\n>lcl|a z\nMKVL\n"[..],
         b">lcl|a x\nMKVL\n>lcl|a x\nMKVI\n",
-        b">lcl|a x\nMKVL\n>a x\nMKVL\n",
+        b">lcl|a x\nMKVL\n>lcl|A x\nMKVL\n",
         b">lcl|a x\nMKVL\n>lcl|b x\nMKVL\n>lcl|a|lcl|b x\nMKVL\n",
     ] {
         let records = parsed_records(other);
@@ -1438,7 +1461,7 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
                 .unwrap_err()
                 .to_string();
             assert!(
-                error.contains("two query records have the Seq-id lcl|a"),
+                error.contains("two query records have the Seq-id lcl|"),
                 "{error}"
             );
         }
@@ -1446,6 +1469,45 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
         run.add_batch(&records[..last], &vec![false; last], 0)
             .unwrap();
         assert!(run.add_batch(&records[last..], &[false], last).is_err());
+        // With `prior` records in hand, `QueryScope::marks` stays empty (zero per-record marks).
+        let mut run_prior = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+        run_prior
+            .add_batch_with_prior(&records[..last], &vec![false; last], Some(&[]), 0)
+            .unwrap();
+        assert!(run_prior.adding.marks.is_empty());
+        assert!(run_prior
+            .add_batch_with_prior(&records[last..], &[false], Some(&records[..last]), last)
+            .is_err());
+    }
+    // With `keep_defline` (archive / strategy), `>lcl|a x` vs `>a x` stays refused too.
+    {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true)
+            .with_defline(true);
+        let mut source = FastaInputSource::from_bytes(b">lcl|a x\nMKVL\n>a x\nMKVL\n", config);
+        let kept = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+            let mut scopes = QueryScopes::new(span, "BLASTP");
+            assert!(scopes.add_batch(&kept, &[false; 2], 0).is_err());
+        }
+    }
+    // Second batch of a `Batch` scope with an exact repeat (even if an `IdScope` is attached):
+    // batch-local ordinals never query `IdScope`'s run-global ordinals.
+    {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let id_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">b0\nACGT\n>b1\nTGCA\n>b1\nTGCA\n", config);
+        source.set_id_scope(Some(id_scope.clone()));
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let mut batch_scopes =
+            QueryScopes::new(QueryScopeSpan::Batch, "BLASTN").with_id_scope(Some(id_scope));
+        batch_scopes.add_batch(&records[..1], &[false], 0).unwrap();
+        batch_scopes
+            .add_batch(&records[1..], &[false, false], 1)
+            .unwrap();
+        assert!(batch_scopes.adding.marks.is_empty());
     }
 }
 
@@ -1459,18 +1521,32 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
     let records = parsed_records(fasta);
     let believed = |n: usize| records[n].believed().unwrap();
+    let add_one = |scope: &mut super::QueryScope, n: usize| {
+        let cur = super::ScopeRecord::of_fasta(&records[n], true);
+        let found = scope.find(&believed(n).ids, "BLASTP");
+        scope
+            .add(
+                &cur,
+                (n, 3),
+                found,
+                &|_| None,
+                None,
+                false,
+                "BLASTP",
+                "BLASTP",
+            )
+            .unwrap()
+    };
     let mut scope = super::QueryScope::default();
-    let others: Vec<bool> = (0..records.len())
-        .map(|n| scope.add(believed(n), (n, 3), "BLASTP", "BLASTP").unwrap())
-        .collect();
+    let others: Vec<bool> = (0..records.len()).map(|n| add_one(&mut scope, n)).collect();
     assert_eq!(
         others,
         [false, false, true, false, false, true, false, false]
     );
     let mut first = super::QueryScope::default();
-    assert!(!first.add(believed(2), (0, 3), "BLASTP", "BLASTP").unwrap());
+    assert!(!add_one(&mut first, 2));
     let mut first = super::QueryScope::default();
-    first.add(believed(0), (0, 3), "BLASTP", "BLASTP").unwrap();
+    add_one(&mut first, 0);
     assert!(first.add_after_refusal(&believed(2).ids, (1, 3)));
 }
 

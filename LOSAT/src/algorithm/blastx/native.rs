@@ -1964,9 +1964,8 @@ pub(super) fn add_batch_scope(
     let ordered = super::input::scope_records(queries);
     let Some(scopes) = query_scopes.borrow_mut().as_mut().map(|scopes| {
         scopes.add_batch_records(
-            ordered
-                .iter()
-                .map(|&(believed, length, place)| (believed, length, place.is_some())),
+            ordered.iter().map(|&(record, _)| record),
+            None,
             queries_before,
         )
     }) else {
@@ -1981,7 +1980,7 @@ pub(super) fn add_batch_scope(
             let records: Vec<FastaRecord> = ordered
                 .iter()
                 .zip(first)
-                .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
+                .filter_map(|(&(_, place), &first)| place.filter(|_| first))
                 .map(|place| queries[place].clone())
                 .collect();
             match super::reader_batch::set_up_error(

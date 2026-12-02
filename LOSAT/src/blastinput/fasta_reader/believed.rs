@@ -22,7 +22,7 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{name_keys, version_keys, RecordMark, SharedRecord};
+use crate::seqid::id_scope::{name_keys, version_keys, SharedRecord};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -56,11 +56,11 @@ pub struct BelievedIds {
     /// `CFastaReader::xSetSeqMol`: whether the defline's ids named protein (`Some(true)`),
     /// nucleotide (`Some(false)`), or neither (`None`) when the record was read.
     pub named_molecule: Option<bool>,
-    /// What tells the query record from another of the same ids (`RecordMark`: its defline as
-    /// written and its letters), by which a later query of the scope with these ids is the same
-    /// record again (`query_batch::QueryScope::add`); `None` for a subject and for ids that the
-    /// record does not write (generated, a range's).
-    pub mark: Option<RecordMark>,
+    /// Whether the ids were written on the record's defline (not generated for a blank or ranged
+    /// defline, not a `-subject` local id `Subject_N`, and not a PSSM Bioseq's ids): a later query
+    /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
+    /// in the existing trailing padding of `BelievedIds`.
+    pub written_ids: bool,
 }
 
 impl BelievedIds {
@@ -76,6 +76,12 @@ impl BelievedIds {
     /// (before `PostProcessIDs` replaces ranged ids with generated ones).
     pub(crate) fn with_named_molecule(mut self, named_molecule: Option<bool>) -> Self {
         self.named_molecule = named_molecule;
+        self
+    }
+
+    /// Records whether the ids were written on the record's defline (`BelievedIds::written_ids`).
+    pub(crate) fn with_written_ids(mut self, written_ids: bool) -> Self {
+        self.written_ids = written_ids;
         self
     }
 
@@ -115,7 +121,7 @@ impl BelievedIds {
             shared: None,
             shown: true,
             named_molecule: None,
-            mark: None,
+            written_ids: false,
         }
     }
 

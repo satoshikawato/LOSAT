@@ -1289,7 +1289,8 @@ pub(super) fn scan_queries(
             let added = scopes.add_batch_records(
                 super::input::scope_records(batch)
                     .into_iter()
-                    .map(|(believed, length, place)| (believed, length, place.is_some())),
+                    .map(|(record, _)| record),
+                None,
                 written,
             );
             if let Err(error) = added {

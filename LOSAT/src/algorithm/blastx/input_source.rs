@@ -177,11 +177,17 @@ impl<'r> BatchCutter<'r> {
                 // The letter before the interval is the only one outside it that a split query's
                 // chunks read (`split::x_chunk_masks`); a record keeps its whole letters for it.
                 let keep_whole = settings.keep_whole || record.lower_case_before(from);
+                let cut_mark = (!keep_whole).then(|| record.uncut_query_mark()).flatten();
                 record.keep_around(from, to + 1, settings.around);
+                record.note_cut_mark(cut_mark);
                 record.cut_in_place(from, to + 1, keep_whole);
                 self.batch.push(record);
             }
             Some(RecordInterval::Empty) => {
+                let cut_mark = (!settings.keep_whole)
+                    .then(|| record.uncut_query_mark())
+                    .flatten();
+                record.note_cut_mark(cut_mark);
                 record.cut_in_place(length, length, settings.keep_whole);
                 self.batch.push(record);
             }

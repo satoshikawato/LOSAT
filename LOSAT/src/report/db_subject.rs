@@ -6741,6 +6741,28 @@ impl ReportKeys {
             },
         }
     }
+
+    /// Upper bound on the number of keys yielded by [`ReportKeys::keys`], used to reserve
+    /// destination sets before single-loop insertion.
+    fn len_hint(&self) -> usize {
+        match self {
+            ReportKeys::Entries(entries) => entries.len(),
+            ReportKeys::Pairwise(reads) => reads.hits.iter().map(Vec::len).sum(),
+        }
+    }
+}
+
+/// Reserves capacity in `set` for `count` incoming keys, matching `HashSet::extend`'s growth
+/// heuristic (`count` when empty, `ceil(count / 2)` otherwise) so single-loop insertion avoids
+/// repeated rehashes.
+#[inline]
+fn reserve_keys(set: &mut std::collections::HashSet<usize>, count: usize) {
+    let extra = if set.is_empty() {
+        count
+    } else {
+        count.div_ceil(2)
+    };
+    set.reserve(extra);
 }
 
 impl From<Vec<Option<usize>>> for ReportKeys {
@@ -7827,6 +7849,7 @@ impl HitLoads {
                     // A found subject is neither loaded nor noted (`CallReads::found`): an
                     // earlier batch's answer for it is not this batch's, and a later batch's
                     // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`).
+                    reserve_keys(&mut loaded, keys.len_hint());
                     for key in keys.keys() {
                         if call.found(report, key) {
                             found_keys.insert(key);
@@ -9184,6 +9207,7 @@ fn batch_prefetch_set(
     let any_found = !call.found.is_empty();
     let mut found = std::collections::HashSet::new();
     for report in batch {
+        reserve_keys(&mut shown, reports[report].1.len_hint());
         for key in reports[report].1.keys() {
             if any_found && call.found(report, key) {
                 found.insert(key);

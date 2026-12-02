@@ -43,7 +43,7 @@
   list, then the whole log).
 - `blast_formatter -archive`: an archive is read with 24-26 % fewer instructions (a 10 MB archive,
   text or binary, `-outfmt 6`: -24.3 % text, -25.8 % binary) and slightly lower peak memory
-  (42.6 to 42.4 MB text, 42.2 to 42.1 MB binary; 1.2-2.5 % lower on large PSSM archives); the
+  (41.6 to 41.4 MiB text, 41.3 to 41.1 MiB binary; 1.2-2.5 % lower on large PSSM archives); the
   output does not change. With `-logfile`, the archive is pre-scanned to find the databases whose
   files `-logfile` must not name, which takes 4-13 % more instructions (+13.4 % text, +4.2 %
-  binary) while keeping peak memory below baseline (42.6 to 42.3 MB text, 42.2 to 42.1 MB binary).
+  binary) while its peak memory still falls (41.6 to 41.3 MiB text, 41.2 to 41.1 MiB binary).

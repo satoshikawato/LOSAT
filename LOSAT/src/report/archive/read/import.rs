@@ -127,6 +127,11 @@ pub struct StrategyReads {
     /// BLASTN opens as the database of that name (a new-style index) or the old-style index
     /// files of the name, unless the command line names its own (`MbIndexRequest::run_index`).
     pub mb_index: Option<String>,
+    /// Whether the strategy sets a discontiguous template (`MbTemplateType` or
+    /// `MbTemplateLength`), with which BLASTN's run reads no MegaBLAST index: the search with both
+    /// looks for none (`blast_engine::mb_index::megablast_index`), and the import refuses one
+    /// alone before the search. The import drops the command line's template.
+    pub template: bool,
 }
 
 impl StrategyReads {
@@ -197,6 +202,7 @@ impl StrategyReads {
                 .filter(|masker| masker.database.is_none())
                 .map(|masker| masker.taxid),
             window_masker_db,
+            template: collected.template_type.is_some() || collected.template_length.is_some(),
             mb_index: collected.index,
         }
     }

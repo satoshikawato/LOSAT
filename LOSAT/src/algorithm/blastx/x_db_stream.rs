@@ -112,6 +112,9 @@ fn read_error(error: crate::seqdb::SeqDbError, program: &str) -> anyhow::Error {
 /// The database of a search that reads its sequences in blocks.
 pub(crate) struct XStreamDb<'a> {
     db: &'a SeqDb,
+    /// The statistics of the database, taken where the search opened it
+    /// (`BlastxDatabase::statistics`).
+    statistics: crate::seqdb::DbStatistics,
     /// The program that LOSAT's refusals of the reads name (`database::BlastxDatabase::program`:
     /// RPSTBLASTN in RPSTBLASTN's runs).
     program: &'static str,
@@ -142,19 +145,38 @@ impl<'a> XStreamDb<'a> {
     /// (`BlastxDatabase::program`).
     pub(crate) fn with_scan_count_long(
         db: &'a SeqDb,
+        statistics: crate::seqdb::DbStatistics,
         longest: usize,
         count: usize,
         allow_long: bool,
         program: &'static str,
     ) -> Self {
-        Self::with_block_bytes_and_count(db, longest, count, BLOCK_BYTES, allow_long, program)
+        Self::with_block_bytes_and_count(
+            db,
+            statistics,
+            longest,
+            count,
+            BLOCK_BYTES,
+            allow_long,
+            program,
+        )
     }
 
     /// The database `db` with the longest of `BlastxDatabase::x_open_stream` (or of the check,
     /// `x_check_stores`), scanning all `db.num_seqs()` ordinals (for unit tests).
     #[cfg(test)]
     pub(crate) fn new(db: &'a SeqDb, longest: usize) -> Self {
-        Self::with_scan_count_long(db, longest, db.num_seqs() as usize, false, "BLASTX")
+        let statistics = db
+            .statistics()
+            .expect("the statistics of a test's database");
+        Self::with_scan_count_long(
+            db,
+            statistics,
+            longest,
+            db.num_seqs() as usize,
+            false,
+            "BLASTX",
+        )
     }
 
     /// As `new`, with blocks of `block_bytes` (the unit tests read blocks of a few sequences).
@@ -162,6 +184,8 @@ impl<'a> XStreamDb<'a> {
     fn with_block_bytes(db: &'a SeqDb, longest: usize, block_bytes: u64) -> Self {
         Self::with_block_bytes_and_count(
             db,
+            db.statistics()
+                .expect("the statistics of a test's database"),
             longest,
             db.num_seqs() as usize,
             block_bytes,
@@ -172,6 +196,7 @@ impl<'a> XStreamDb<'a> {
 
     fn with_block_bytes_and_count(
         db: &'a SeqDb,
+        statistics: crate::seqdb::DbStatistics,
         longest: usize,
         count: usize,
         block_bytes: u64,
@@ -180,6 +205,7 @@ impl<'a> XStreamDb<'a> {
     ) -> Self {
         Self {
             db,
+            statistics,
             program,
             count,
             longest,
@@ -289,7 +315,7 @@ impl<'a> XStreamDb<'a> {
 
     /// The numbers of the statistics, with NCBI's types (`SeqDb::statistics`).
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     pub(crate) fn longest(&self) -> usize {

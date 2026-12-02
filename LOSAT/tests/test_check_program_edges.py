@@ -271,6 +271,37 @@ class TestCodeTests(unittest.TestCase):
                 },
             )
 
+    def test_a_cfg_test_match_arm_ends_at_its_body(self) -> None:
+        text = (
+            "fn f(x: u32, s: &S, k: u32) -> bool {\n"
+            "    match x {\n"
+            "        #[cfg(test)]\n"
+            "        0 => { s.probe(k) }\n"
+            "        1 => { s.kept(k) }\n"
+            "        #[cfg(test)]\n"
+            "        2 => if k > 0 { s.probe(k) } else { s.probe(0) }\n"
+            "        3 => match k { 0 => s.kept(k), _ => false }\n"
+            "        #[cfg(test)]\n"
+            "        4 => s.probe(k),\n"
+            "        5 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        6 => 'a: loop { s.probe(k); break 'a false }\n"
+            "        7 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        8 => 'b: { s.probe(k) }\n"
+            "        9 => s.kept(k),\n"
+            "        #[cfg(test)]\n"
+            "        10 => const { true }\n"
+            "        _ => s.kept(k),\n"
+            "    }\n"
+            "}\n"
+        )
+        source = ratchet.SourceFile("x.rs", text)
+        probes = [i for i in range(len(text)) if text.startswith("probe", i)]
+        kept = [i for i in range(len(text)) if text.startswith("kept", i)]
+        self.assertEqual([source.in_test(i) for i in probes], [True] * 6)
+        self.assertEqual([source.in_test(i) for i in kept], [False] * 6)
+
     def test_which_cfg_predicates_require_test(self) -> None:
         requires = ratchet.cfg_requires_test
         self.assertTrue(requires("test"))
@@ -281,6 +312,80 @@ class TestCodeTests(unittest.TestCase):
         self.assertFalse(requires("not(test)"))
         self.assertFalse(requires("all()"))
         self.assertFalse(requires("unix"))
+
+
+class WalkTests(unittest.TestCase):
+    def test_crate_roots_and_the_files_parsed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "mod a;\n")
+            write(src, "a.rs", "pub fn f() {}\n")
+            write(src, "bin/tool.rs", "mod x;\n")  # a crate root: its modules sit beside it
+            write(src, "bin/x.rs", "#[cfg(test)]\nmod /* c */ t;\n")
+            write(src, "bin/x/t.rs", "")
+            sources, contexts, existing = ratchet.walk_modules(src, roots=("bin/tool.rs", "lib.rs"))
+            self.assertEqual(
+                {rel: (ctx.modpath, ctx.test) for rel, ctx in contexts.items()},
+                {
+                    "bin/tool.rs": ((), False),
+                    "bin/x.rs": (("x",), False),
+                    "bin/x/t.rs": (("x", "t"), True),
+                    "lib.rs": ((), False),
+                    "a.rs": (("a",), False),
+                },
+            )
+            self.assertEqual(existing, set(contexts))
+            # only the files with the word `mod` are parsed; `parsed` reads the others once
+            self.assertEqual(sorted(sources), ["bin/tool.rs", "bin/x.rs", "lib.rs"])
+            first = ratchet.parsed(src, sources, "a.rs")
+            self.assertIs(ratchet.parsed(src, sources, "a.rs"), first)
+            self.assertIs(sources["a.rs"], first)
+            self.assertEqual(set(ratchet.walk_modules(src)[1]), {"lib.rs", "a.rs"})
+
+
+    def test_a_file_reached_again_as_code_is_not_parsed_without_mod(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "#[cfg(test)]\nmod a;\nmod b;\n")
+            write(src, "a.rs", '#[path = "c.rs"]\nmod c;\n')
+            write(src, "b.rs", '#[path = "c.rs"]\nmod c;\n')
+            write(src, "c.rs", "fn f() {}\n")
+            sources, contexts, _ = ratchet.walk_modules(src)
+            self.assertIs(contexts["c.rs"].test, False)
+            self.assertNotIn("c.rs", sources)
+
+    def test_a_file_that_is_not_utf8_is_named(self) -> None:
+        # A bare UnicodeDecodeError names no file: the walk, `parsed` and the list name it.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            write(src, "lib.rs", "mod a;\n")
+            (src / "a.rs").write_bytes(b"fn f() {} // \xff\n")
+            (src / "b.rs").write_bytes(b"\xfe\n")
+            (src / "list.tsv").write_bytes(b"src\tdst\tscope\n\xff\n")
+            for read, name, at in ((lambda: ratchet.walk_modules(src), "a.rs", 13),
+                                   (lambda: ratchet.parsed(src, {}, "b.rs"), "b.rs", 0),
+                                   (lambda: ratchet.load_listed(src / "list.tsv"), "list.tsv", 14)):
+                with self.subTest(name), self.assertRaises(ValueError) as caught:
+                    read()
+                self.assertEqual(str(caught.exception),
+                                 f"{src / name}: not UTF-8 (invalid start byte at byte {at})")
+
+    def test_every_masked_mod_declaration_has_the_word_in_the_raw_text(self) -> None:
+        # The walk skips a file whose raw text has no MOD_WORD_RE match, which is sound only while
+        # masking never makes `mod` + space + name out of text that has no word `mod`: a blanked
+        # span neither ends in an identifier letter nor starts with one right after `mod`.
+        befores = ["", " ", "\n", "x", "_", "1", "/* c */", "// c\n", '"s"', 'r"s"', 'r#"s"#', "b'x'",
+                   'c"s"', "r#", "\u00a0", "\u2003", "\ufeff", "\u0301", "'a ", "#"]
+        afters = [" x;", "  x {", " r#x;", "/* c */ x;", "\nx;", '"s" x;', 'r"s" x;', "r x;",
+                   "\u00a0x;", "\u0301 x;", " x /* c */ ;", " // c\n x;"]
+        words = ["mod", "modr", "rmod", "mo", "MOD"]
+        for before in befores:
+            for word in words:
+                for after in afters:
+                    text = before + word + after
+                    raw = {m.start() for m in ratchet.MOD_WORD_RE.finditer(text)}
+                    for m in ratchet.MOD_RE.finditer(ratchet.mask(text)):
+                        self.assertIn(m.start(), raw, repr(text))
 
 
 class OutcomeTests(unittest.TestCase):
@@ -411,6 +516,15 @@ class OutcomeTests(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertIn("LOSAT/src/algorithm/blastn/mod.rs:", out)
                 self.assertIn(message, out)
+
+    def test_a_source_that_is_not_utf8_exits_2_and_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {})
+            (root / "LOSAT/src/algorithm/blastn/mod.rs").write_bytes(b"pub fn f() {} // \xff\n")
+            code, out = run(root, [])
+            self.assertEqual(code, 2, out)
+            self.assertIn("LOSAT/src/algorithm/blastn/mod.rs: not UTF-8 (invalid start byte", out)
 
     def test_an_unresolved_module_outside_algorithm_is_not_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

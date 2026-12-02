@@ -864,7 +864,7 @@ fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
 
         // Check LENGTH 0 OID-0 fallback clamps negative protein length to -1
         let db = SeqDb::open_search_in(b"dbh_len0", SeqType::Protein, &path).unwrap();
-        let stats = db.statistics();
+        let stats = db.statistics().unwrap();
         assert_eq!(stats.setup_total, -1);
         assert_eq!(stats.setup_count, 1);
 
@@ -1598,5 +1598,98 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     assert!(matches!(
         volume.nucleotide_length_i64(0, 0),
         Err(SeqDbError::NcbiCrashes { .. })
+    ));
+}
+
+// PS8a-3c: `SeqDb::x_read_sequence_pooled` reads what `read_sequence` reads, with its errors; on
+// 64-bit glibc, a protein whose block holds `X_MAPPED_FROM` bytes or more takes a mapped buffer of
+// `X_BYTES` that returns to the pool's idle list when dropped, while a shorter one uses a normal
+// buffer that does not enter the pool.
+#[test]
+fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+    use crate::utils::x_mapped::{
+        x_mapped_capacity, x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_FROM,
+    };
+
+    let dir = TempDir::unique("x-read-into-pool");
+    let root: &std::path::Path = &dir;
+    let long = X_MAPPED_FROM as u32 + 1000;
+    let letters: Vec<u8> = (0..long).map(|i| 1 + (i % 24) as u8).collect();
+    let short = [5u8; 40];
+    let second = 42u32;
+    let end = second + long + 1;
+    write_v4_index(
+        &root.join("lp.pin"),
+        SeqType::Protein,
+        u64::from(40 + long),
+        long,
+        &[1, second, end],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("lp.psq"),
+        u64::from(end),
+        &[(1, &short), (u64::from(second), &letters)],
+    );
+    std::fs::write(root.join("lp.phr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"lp", SeqType::Protein, &path).unwrap();
+
+    // Short protein: exact buffer, never enters `X_BYTES`.
+    let new_short = db.read_sequence(0).unwrap();
+    let pooled_short = db.x_read_sequence_pooled(0).unwrap();
+    assert_eq!(pooled_short.len(), 1);
+    assert_eq!(
+        pooled_short.protein_with_sentinels(0),
+        new_short.protein_with_sentinels(0)
+    );
+    assert_eq!(pooled_short.data.capacity(), new_short.data.capacity());
+    let short_addr = pooled_short.data.as_ptr() as usize;
+    drop(pooled_short);
+    assert!(!X_BYTES.contains_idle(short_addr));
+
+    // Long protein: matches `read_sequence`, takes mapped capacity on 64-bit glibc, and enters
+    // `X_BYTES`'s idle list when dropped (not merely freed).
+    let new_long = db.read_sequence(1).unwrap();
+    let pooled_long = db.x_read_sequence_pooled(1).unwrap();
+    assert_eq!(pooled_long.len(), 1);
+    assert_eq!(
+        pooled_long.protein_with_sentinels(0),
+        new_long.protein_with_sentinels(0)
+    );
+    // At least the capacity of a new mapped buffer: an idle buffer another test gave back may be
+    // larger.
+    let long_bytes = long as usize + 2;
+    assert!(pooled_long.data.capacity() >= x_mapped_capacity(long_bytes, 1));
+    if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= long_bytes {
+        let addr = pooled_long.data.as_ptr() as usize;
+        drop(pooled_long);
+        // Retry briefly in case a parallel test drained `X_BYTES` in between.
+        let mut entered_pool = X_BYTES.contains_idle(addr);
+        for _ in 0..3 {
+            if entered_pool {
+                break;
+            }
+            let next = db.x_read_sequence_pooled(1).unwrap();
+            let next_addr = next.data.as_ptr() as usize;
+            drop(next);
+            entered_pool = X_BYTES.contains_idle(next_addr);
+        }
+        assert!(
+            entered_pool,
+            "long pooled block must reach X_BYTES idle list"
+        );
+        let reused = db.x_read_sequence_pooled(1).unwrap();
+        assert_eq!(reused.protein(0), &letters[..]);
+    } else {
+        drop(pooled_long);
+    }
+
+    assert_eq!(db.read_sequence(1).unwrap().protein(0), &letters[..]);
+    assert!(matches!(
+        db.x_read_sequence_pooled(2),
+        Err(SeqDbError::Range(_))
     ));
 }

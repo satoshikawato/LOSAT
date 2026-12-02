@@ -21,6 +21,7 @@ function heldDraft() {
   const draft = new ToolDraft({
     engine: {
       describeTool: (tool) => fake.describeTool(tool),
+      start: (argv) => fake.start(argv),
       validateTool: (argv: readonly string[], options: { readonly directory?: readonly DirectoryFile[] } = {}) =>
         new Promise<ToolValidation>((resolve) => asked.push({ argv, names: (options.directory ?? []).map((entry) => entry.name), answer: resolve })),
     },

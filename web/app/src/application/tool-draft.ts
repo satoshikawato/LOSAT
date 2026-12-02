@@ -3,18 +3,13 @@
 // through the tool drafts' shared core (`ToolDraftCore`: files of the run, check, submit). Its
 // FASTA input (paste, files inflated into session OPFS, Combined or Separate runs, the `-in` name of
 // a BLAST database) is the one that the Masking tab reads too (`FastaToolDraft`).
-import type { DirectoryFile, PrintedKind } from 'losat/domain';
+import type { DirectoryFile } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import { countsName } from '../domain/counts';
 import type { FieldValue, FormValues } from '../domain/parameters';
 import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, runFileNames } from '../domain/tool-argv';
-import {
-  defaultCountsOutName,
-  stageOptionParameters,
-  toolPrintsKind,
-  type WindowMaskerStage,
-} from '../domain/tools';
+import { defaultCountsOutName, stageOptionParameters, type WindowMaskerStage } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
 import { EMPTY_FASTA_INPUT, FastaToolDraft, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
@@ -308,21 +303,6 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
       choice.kind === 'none' ? [] : [{ name: choice.name, file: choice.kind === 'file' ? choice.file : new Blob([]) }];
     if (state.stage === 'convert') return counts(state.convertSource);
     return [...this.fastaCheckInputs(state), ...(state.stage === 'mask' ? counts(state.ustatSource) : [])];
-  }
-
-  /**
-   * A help or version word anywhere in the argv of the stage (`toolPrintsKind`), its input names left out; of the words of
-   * Additional options alone where the argv cannot be built with them (a NUL; the check says why), as the Masking tab reads
-   * them, so that the count, the check and the press never throw here (R3 L1).
-   */
-  protected printsKindOf(state: ToolDraftState, extra: readonly string[]): PrintedKind | null {
-    let argv: readonly string[];
-    try {
-      argv = this.buildArgv(state, extra);
-    } catch {
-      argv = ['windowmasker', ...extra];
-    }
-    return toolPrintsKind(argv);
   }
 
   protected async buildRequests(state: ToolDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {

@@ -127,7 +127,10 @@ fn integers_follow_their_storage() {
         );
     }
     let gi = value(named::SEQ_ID, "Seq-id ::= gi 5000000000");
-    assert_eq!(gi, Value::SeqId(Box::new(ParsedSeqId::Gi(5000000000))));
+    assert_eq!(
+        gi,
+        Value::SeqId(std::sync::Arc::new(ParsedSeqId::Gi(5000000000)))
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1697-1704 (cited at `read::integer`):
@@ -610,7 +613,7 @@ fn a_seq_id_is_read_into_the_seq_id_model() {
     let local = value(named::SEQ_ID, "Seq-id ::= local str \"Query_1\"");
     assert_eq!(
         local,
-        Value::SeqId(Box::new(ParsedSeqId::Local(ObjectId::Str(
+        Value::SeqId(std::sync::Arc::new(ParsedSeqId::Local(ObjectId::Str(
             b"Query_1".to_vec()
         ))))
     );
@@ -728,8 +731,8 @@ fn seq_table_reserve_of_negative_rows_is_a_length_error() {
     .is_ok());
 }
 
-// A `Value` stays small: the PSSM's values are many (Seq-ids are boxed, INTEGER and REAL lists are
-// typed vectors).
+// A `Value` stays small: the PSSM's values are many (Seq-ids are on the heap, INTEGER and REAL
+// lists are typed vectors).
 #[test]
 fn a_value_is_small() {
     assert!(
@@ -737,6 +740,87 @@ fn a_value_is_small() {
         "{}",
         std::mem::size_of::<Value>()
     );
+}
+
+/// A value read holds no spare room (each SEQUENCE's members and each list's elements in a list
+/// of their number), and the segments of a Seq-align share its two Seq-ids, which the object
+/// alone holds once it is read (line RG-F3, item M-F3: a tblastx archive's Std-segs held 30 %
+/// more than NCBI's objects).
+#[test]
+fn a_read_value_holds_no_spare_room_and_shares_its_seq_ids() {
+    use std::sync::Arc;
+    fn walk(value: &Value, ids: &mut Vec<Arc<ParsedSeqId>>, seen: &mut [bool; 3]) {
+        match value {
+            Value::Sequence(members) => {
+                assert_eq!(members.capacity(), members.len(), "{value:?}");
+                members
+                    .iter()
+                    .for_each(|(_, member)| walk(member, ids, seen));
+            }
+            Value::List(elements) => {
+                assert_eq!(elements.capacity(), elements.len(), "{value:?}");
+                elements.iter().for_each(|element| walk(element, ids, seen));
+            }
+            Value::Choice(_, variant) => walk(variant, ids, seen),
+            Value::Int4s(int4s) => {
+                assert_eq!(int4s.capacity(), int4s.len(), "Int4s");
+                seen[0] = true;
+            }
+            Value::Ints(ints) => {
+                assert_eq!(ints.capacity(), ints.len(), "Ints");
+                seen[1] = true;
+            }
+            Value::Reals(reals) => {
+                assert_eq!(reals.capacity(), reals.len(), "Reals");
+                seen[2] = true;
+            }
+            Value::SeqId(id) => ids.push(Arc::clone(id)),
+            _ => {}
+        }
+    }
+    let int = |id: &str| format!("int {{ from 0, to 1, id local str \"{id}\" }}");
+    let score = "{ id str \"score\", value int 5 }";
+    let seg = format!(
+        "{{ dim 2, ids {{ local str \"q\", local str \"s\" }}, loc {{ {}, {} }}, \
+         scores {{ {score}, {score}, {score}, {score}, {score} }} }}",
+        int("q"),
+        int("s")
+    );
+    let std = value(
+        named::SEQ_ALIGN,
+        &format!("Seq-align ::= {{ type partial, dim 2, segs std {{ {seg}, {seg}, {seg} }} }}"),
+    );
+    let mut ids = Vec::new();
+    let mut seen = [false; 3];
+    walk(&std, &mut ids, &mut seen);
+    assert_eq!(ids.len(), 12);
+    assert!(!Arc::ptr_eq(&ids[0], &ids[1]));
+    for id in &ids {
+        assert!(
+            Arc::ptr_eq(id, &ids[0]) || Arc::ptr_eq(id, &ids[1]),
+            "{id:?}"
+        );
+    }
+    // The object and `ids` hold them: the reader kept none.
+    assert_eq!(Arc::strong_count(&ids[0]), 12);
+    let dense = value(
+        named::SEQ_ALIGN,
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 3, \
+         ids { local str \"q\", local str \"s\" }, starts { 0, 0, 5, 6, 9, 10 }, lens { 5, 3, 2 } } }",
+    );
+    walk(&dense, &mut Vec::new(), &mut seen);
+    let pssm = value(
+        named::PSSMWITHPARAMETERS,
+        "PssmWithParameters ::= { pssm { numRows 1, numColumns 5, \
+         intermediateData { freqRatios { { 1, 10, -1 }, { 2, 10, -1 }, { 3, 10, -1 }, { 4, 10, -1 }, { 5, 10, -1 } } }, \
+         finalData { scores { 1, 2, 3, 4, 5 }, lambda { 267, 10, -3 }, kappa { 41, 10, -3 }, h { 14, 10, -2 } } } }",
+    );
+    walk(&pssm, &mut Vec::new(), &mut seen);
+    assert_eq!(seen, [true, true, true]);
+    let Value::SeqId(ref id) = value(named::SEQ_ID, "Seq-id ::= local str \"Query_1\"") else {
+        panic!()
+    };
+    assert_eq!(Arc::strong_count(id), 1);
 }
 
 /// Every recursive type of the PSSM, along each of its paths, nests to any depth (NCBI BLAST+

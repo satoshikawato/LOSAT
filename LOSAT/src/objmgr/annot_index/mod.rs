@@ -284,6 +284,8 @@ pub(super) struct Indexer<'p> {
     caches: table::Caches,
     /// NCBI's Seq-id handles of the step (`range::LiveHandles`).
     handles: LiveHandles<'p>,
+    /// `Indexed::phase_i`.
+    phase_i: Option<(usize, bool)>,
 }
 
 /// How the object manager's step ends the run after its messages (`Indexed::end`).
@@ -332,6 +334,13 @@ pub(crate) struct Indexed {
     pub(crate) posts: Posts,
     pub(crate) muted: bool,
     pub(crate) end: Option<End>,
+    /// Where phase I starts, once the attach is done: the number of `posts` before it and whether
+    /// the stream had failed by then. `None` where the run ends before phase I. NCBI builds the
+    /// segmented-set master's `CMasterSeqSegments` there, before the first annotation's keys
+    /// (makeblastdb's `TseFeatureIndex::start_entry`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_base_info.cpp:175-182
+    pub(crate) phase_i: Option<(usize, bool)>,
 }
 
 /// The object manager's step as the TSE `tse` joins the scope of `program` (the diagnostic
@@ -351,6 +360,7 @@ fn index_tse(
         muted,
         caches: table::Caches::default(),
         handles: LiveHandles::default(),
+        phase_i: None,
     };
     let end = match ix.run(tse, ids_known) {
         Ok(()) => None,
@@ -365,6 +375,7 @@ fn index_tse(
         posts: ix.posts,
         muted: ix.muted,
         end,
+        phase_i: ix.phase_i,
     })
 }
 
@@ -377,8 +388,9 @@ pub(crate) fn index_entry(
     entry: &SeqEntry,
     ids_known: bool,
 ) -> Result<AnnotOutcome, Refusal> {
-    let Indexed { posts, muted, end } =
-        index_tse(program, &entry::Tse::of(entry), ids_known, false)?;
+    let Indexed {
+        posts, muted, end, ..
+    } = index_tse(program, &entry::Tse::of(entry), ids_known, false)?;
     let abort = match end {
         None => None,
         Some(End::Exception(e)) => Some(Abort::of(crate::cli::NativeError::exception(&e), muted)),
@@ -420,6 +432,7 @@ pub(crate) fn index_object(object: V<'_>, is_set: bool, muted: bool) -> Result<I
             posts: Posts::new(),
             muted,
             end: Some(End::NullPointer),
+            phase_i: None,
         });
     }
     index_tse("makeblastdb", &tse, true, muted)
@@ -498,6 +511,7 @@ impl<'p> Indexer<'p> {
             }
         }
         tse.attach(&ids, &self.handles, ids_known)?;
+        self.phase_i = Some((self.posts.len(), self.muted));
         for ((annot, kind), table) in annots.iter().zip(&data).zip(&tables) {
             match kind {
                 Some(("ftable", feats)) => {

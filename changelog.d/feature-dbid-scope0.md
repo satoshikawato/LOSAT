@@ -13,10 +13,15 @@
   `LOSAT/tests/owner_sites.tsv` with the other families (one list, one walk of the tree), so the
   count falls as these sites move into one scope (line DBID).
 - CI: `check_owner_sites.py --base <commit>` compares the list of a pull request into `dev` with the
-  list at its base, for every family: a family `shrink-only` at the base stays so; a row's `frozen`
-  rises only with a site that moves to another file (the family and key's total stays); a count
-  that rose further above `frozen` names its own pull request, not the base row's; an `#exempt`
-  line added or raised needs its own reason (none under `shrink-only`); and family `scope`'s rows of
-  `scope_owners.tsv` that take sites out of the count name their pull request (refused under
-  `shrink-only`). A row's `case` now starts with the pull request (`#<number>`) or the branch.
+  list at its base, for every family: a family `shrink-only` at the base stays so and a `#policy`
+  line set back from `shrink-only` to `reasons` is refused; a row with `frozen` above `count` stops
+  the check; a row's `frozen` rises only to its `count` and to the sites found, either when a site
+  moves to another file (the family and key's total of `frozen` stays; carried by hand, as `--list`
+  does not move it) or when the family flips from `reasons` to `shrink-only` (`--base` accepts it
+  only in the pull request that flips that family, and only to the count found, never above the
+  base's `count`); a count that rose further above `frozen` names its own pull request, not the
+  base row's; an `#exempt` line added or raised needs its own reason (none under `shrink-only`);
+  and family `scope`'s `scope_owners.tsv` rows that take sites out of the count (added `not-a-site`,
+  `owner` or `typed` rows) name their pull request (refused under `shrink-only`). A row's `case`
+  now starts with the pull request (`#<number>`) or a repository branch (`<prefix>/<name>`).
   No program output changes.

@@ -535,8 +535,18 @@ class Ratchet(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/a.rs\tA\tfound=2 listed=2\t", out)
                 self.assertIn("above the frozen 1 with an empty case", out)
-        code, out = run(self.root, tsv([row(2, 1, "#9999: NCBI reads it here (x.cpp:12)")]))
-        self.assertEqual(code, 0, out)
+        for bad in ("fix #1", "N/A", "I/O path", "and/or later", "c++/src/app/x.cpp"):
+            with self.subTest(bad=bad):
+                code, out = run(self.root, tsv([row(2, 1, bad)]))
+                self.assertEqual(code, 1, out)
+                self.assertIn("does not start with a pull request or branch", out)
+        for good in ("#9999: NCBI reads it here (x.cpp:12)", "#1830 NCBI Int4",
+                     "feature/rg-x7 why", "fix/y"):
+            with self.subTest(good=good):
+                code, out = run(self.root, tsv([row(2, 1, good)]))
+                self.assertEqual(code, 0, out)
+        # S4: the db-u32 advice names a case form that CASE_RE accepts.
+        self.assertIn("`#<pr> NCBI Int4`", ratchet.FAMILY_BY_NAME["db-u32"].advice)
 
     def test_new_row(self) -> None:
         write(self.root, "LOSAT/src/a.rs", SITE + "fn g() { std::env::var(\"B\"); }\n")
@@ -589,6 +599,7 @@ class Ratchet(unittest.TestCase):
             "frozen letters": tsv([row(2, "x")]),
             "frozen negative": tsv([row(2, -1)]),
             "frozen leading zero": tsv([row(2, "01")]),
+            "frozen above count": tsv([row(1, 2)]),
             "frozen missing": tsv(["ncbi-env\tLOSAT/src/a.rs\tA\t2"]),
             "seven cells": tsv([row(case="why") + "\tmore"]),
             "duplicate": tsv([row(), row()]),
@@ -1535,6 +1546,13 @@ class Base(unittest.TestCase):
     def against(self, listed: str, base: str | None = None) -> tuple[int, str]:
         return run(self.root, listed, "--base", base or self.base)
 
+    def src(self, rel: str, text: str) -> None:
+        write(self.root, f"LOSAT/src/{rel}", text)
+
+    def with_b(self, text: str = "") -> None:
+        self.src("lib.rs", LIB + "pub mod b;\n")
+        self.src("b.rs", text)
+
     def test_the_same_list_passes_and_says_its_base(self) -> None:
         code, out = self.against(tsv([row()]))
         self.assertEqual(code, 0, out)
@@ -1556,15 +1574,87 @@ class Base(unittest.TestCase):
                       "LOSAT/src/a.rs:2; LOSAT/src/a.rs:3\tfrozen rose above its 1 at the base "
                       f"{base}, and the ncbi-env A total of frozen rose from 1 to 2", out)
         # One site moves to b.rs with its frozen count: the total stays (D36).
-        write(self.root, "LOSAT/src/lib.rs", LIB + "pub mod b;\n")
-        write(self.root, "LOSAT/src/a.rs", "fn f() {\n    std::env::var(\"A\");\n}\n")
-        write(self.root, "LOSAT/src/b.rs", "fn g() {\n    std::env::var(\"A\");\n}\n")
+        one_a = "fn f() {\n    std::env::var(\"A\");\n}\n"
+        one_b = "fn g() {\n    std::env::var(\"A\");\n}\n"
+        self.src("a.rs", one_a)
+        self.with_b(one_b)
         moved = "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"
         code, out = self.against(tsv([row(1, 1), moved]))
         self.assertEqual(code, 0, out)
-        code, out = self.against(tsv([row(1, 2), moved]))  # a.rs keeps its frozen 2: total 3
+        code, out = self.against(tsv([row(2, 2), moved]))  # a.rs keeps its frozen 2: total 3
         self.assertEqual(code, 1, out)
         self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/b.rs\tA\tfrozen=1 base=0\t", out)
+        # S2: frozen above count stops the check and names family, file and key (H3, H4a).
+        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t2\t"]))
+        self.assertEqual(code, 2, out)
+        self.assertIn("ncbi-env LOSAT/src/b.rs A: frozen 2 is above count 1: lower frozen to", out)
+        # A moved frozen cannot leave STALE slack on the target row.
+        self.src("b.rs", "")
+        code, out = self.against(tsv([row(1, 1), moved]))
+        self.assertEqual(code, 1, out)
+        self.assertIn("a frozen count moved with its site raises frozen only", out)
+        self.assertIn("remove the row", out)
+
+    def test_move_advice_under_shrink_only(self) -> None:
+        # S3: after a move under shrink-only, `--list` leaves the new row at frozen 0 and the
+        # UNEXPECTED line names the hand-move route when the total of frozen has room (L1b/L1c).
+        so = {"ncbi-env": "shrink-only"}
+        self.with_b()
+        base_so = self.commit(tsv([row(2, 2)], so))
+        self.src("a.rs", "fn f() {\n    std::env::var(\"A\");\n}\n")
+        self.src("b.rs", "fn g() {\n    std::env::var(\"A\");\n}\n")
+        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], so),
+                                 base_so)
+        self.assertEqual(code, 1, out)
+        self.assertIn("lower the source row's frozen and raise this row's count and frozen to 1 "
+                      "by hand (--list does not move it)", out)
+        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], so),
+                                 base_so)
+        self.assertEqual(code, 0, out)
+        # No move route when the total of frozen has no room (a new site, not a move).
+        self.src("a.rs", SITE)
+        code, out = self.against(tsv([row(2, 2), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], so),
+                                 base_so)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("--list does not move it", out)
+
+    def test_the_flip_to_shrink_only(self) -> None:
+        # B1: a raised frozen passes in the PR that flips the family from reasons to shrink-only
+        # only when frozen == count == found and <= the base row's count (C1 passes; C2, C3, a
+        # new row, a non-flipping family, and a family already shrink-only at the base fail).
+        shrink = {"ncbi-env": "shrink-only"}
+        base = self.commit(tsv([row(2, 1, "#1: why")]))
+        # C1: flip PR sets frozen to count == found.
+        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base)
+        self.assertEqual(code, 0, out)
+        # C2: flip PR adds a site and tries to freeze it (above base count 2).
+        one_more = "fn g() {\n    std::env::var(\"A\");\n}\n"
+        self.src("a.rs", SITE + one_more)
+        code, out = self.against(tsv([row(3, 3, "#1: why")], shrink), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("above the base's count 2", out)
+        write(self.root, "LOSAT/src/a.rs", SITE)
+        # C3: flip PR freezes STALE slack (count 3, frozen 3, found 2; base count 3, frozen 1).
+        base_stale = self.commit(tsv([row(3, 1, "#1: why")]))
+        code, out = self.against(tsv([row(3, 3, "#1: why")], shrink), base_stale)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the flip of ncbi-env to shrink-only raises frozen only to the row's count "
+                      "and to the sites found here (2)", out)
+        # Lowering count and setting frozen to the count found passes.
+        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base_stale)
+        self.assertEqual(code, 0, out)
+        # Flip PR cannot freeze a row the base lacks.
+        self.with_b(one_more)
+        code, out = self.against(tsv([row(2, 2, "#1: why"),
+                                      "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], shrink), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("in a row that is not at the base", out)
+        self.with_b("")
+        # A rise in a family already shrink-only at the base fails.
+        base_so = self.commit(tsv([row(2, 1, "#1: why")], shrink))
+        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base_so)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ncbi-env is shrink-only at the base", out)
 
     def test_a_rise_needs_a_case_of_its_own(self) -> None:
         base = self.commit(tsv([row(2, 1, "#1: why")]))
@@ -1584,6 +1674,11 @@ class Base(unittest.TestCase):
 
     def test_shrink_only_at_the_base_holds(self) -> None:
         base = self.commit(tsv([row()], {"ncbi-env": "shrink-only"}))
+        # B2 (P1a): setting a shrink-only family back to reasons fails even with unchanged rows.
+        code, out = self.against(tsv([row()]), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/tests/owner_sites.tsv\t#policy reasons\t"
+                      f"base=shrink-only\t-\tncbi-env is shrink-only at the base {base}", out)
         write(self.root, "LOSAT/src/a.rs", SITE + "fn g() { std::env::var(\"A\"); }\n")
         listed = tsv([row(3, 2, "#2: why")])
         code, out = run(self.root, listed)
@@ -1672,22 +1767,63 @@ class Base(unittest.TestCase):
         code, out = self.against(listed)
         self.assertEqual(code, 1, out)
         self.assertIn(f"UNEXPECTED\tscope\t{owners}\towner Scope\tremoved, a row at the base", out)
-        # A `typed` row in place of the base's `not-a-site` row of the name takes nothing more out;
-        # a row's new reason or case is no new row.
+        # A row's new reason or case is no new row; an added `typed` row beside a base
+        # `not-a-site Owner::name` row still narrows the count (S1).
         write(self.root, owners, SCOPE_OWNERS + "not-a-site\tScope::has_key\tr\t#1840\n")
-        base = self.commit()
-        for line in ("typed\thas_key\tr\t-\n", "not-a-site\tScope::has_key\tanother reason\t-\n"):
-            with self.subTest(line=line):
-                write(self.root, owners, SCOPE_OWNERS + line)
-                code, out = self.against(tsv([row()], {"scope": "shrink-only"}), base)
-                self.assertEqual(code, 0, out)
+        base = self.commit(listed)
+        write(self.root, owners, SCOPE_OWNERS + "not-a-site\tScope::has_key\tanother reason\t-\n")
+        code, out = self.against(tsv([row()], {"scope": "shrink-only"}), base)
+        self.assertEqual(code, 0, out)
+        write(self.root, owners, SCOPE_OWNERS + "typed\thas_key\tr\t-\n")
+        for policy in ("reasons", "shrink-only"):
+            with self.subTest(s1_policy=policy):
+                code, out = self.against(tsv([row()], {"scope": policy}), base)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"UNEXPECTED\tscope\t{owners}\ttyped has_key\tadded", out)
         # The table at a base without it: a note.
         git(self.root, "rm", "-qf", owners)
-        none = self.commit()
+        none = self.commit(listed)
         write(self.root, owners, SCOPE_OWNERS)
         code, out = self.against(listed, none)
         self.assertEqual(code, 0, out)
         self.assertIn(f"NOTE\t{owners} is not at the base {none} (this pull request adds it)", out)
+
+    def test_an_added_typed_row_narrows_even_beside_not_a_site(self) -> None:
+        # S1 probe: owners Walk and Other both define `first`; base has `not-a-site Other::first`,
+        # so `w.first(2)` counts. Adding `typed first` with no case hides `w.first` and is refused.
+        owners = "LOSAT/tests/scope_owners.tsv"
+        write(self.root, "LOSAT/src/owner.rs",
+              "pub struct Walk;\nimpl Walk {\n    pub fn first(&self, r: u32) -> bool { r > 0 }\n"
+              "}\npub struct Other;\nimpl Other {\n    pub fn first(&self) -> u32 { 0 }\n}\n")
+        base_owners = (OWNERS_HEADER + "owner\tWalk\tw\t-\nowner\tOther\to\t-\n"
+                       "not-a-site\tOther::first\tgetter\t-\n")
+        a1 = "pub fn f(w: &crate::x::Wrap) -> bool {\n    w.first(2)\n}\n"
+        a2 = a1 + "pub fn g(v: &crate::x::Wrap) -> bool {\n    v.first(3)\n}\n"
+        srow = "scope\tLOSAT/src/a.rs\tlookup\t1\t1\t"
+        for policy in ("reasons", "shrink-only"):
+            with self.subTest(policy=policy):
+                write(self.root, "LOSAT/src/a.rs", a1)
+                write(self.root, owners, base_owners)
+                base = self.commit(tsv([srow], {"scope": policy}))
+                self.assertEqual(self.against(tsv([srow], {"scope": policy}), base)[0], 0)
+                write(self.root, owners, base_owners + "typed\tfirst\tstd-like\t-\n")
+                write(self.root, "LOSAT/src/a.rs", a2)
+                code, out = self.against(tsv([srow], {"scope": policy}), base)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"UNEXPECTED\tscope\t{owners}\ttyped first\tadded", out)
+
+    def test_a_non_utf8_table_at_the_base_is_named(self) -> None:
+        # N2: a non-UTF-8 table at the base exits 2 and names `<sha>:<path>`.
+        for rel in ("LOSAT/tests/owner_sites.tsv", "LOSAT/tests/scope_owners.tsv"):
+            with self.subTest(rel=rel):
+                path = self.root / rel
+                clean = path.read_bytes()
+                path.write_bytes(clean + b"# \xff\n")
+                base = self.commit()
+                path.write_bytes(clean)
+                code, out = self.against(tsv([row()]), base)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"{base}:{rel}: not UTF-8", out)
 
 
 if __name__ == "__main__":

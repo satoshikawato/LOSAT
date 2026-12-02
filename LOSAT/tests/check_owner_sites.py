@@ -139,10 +139,9 @@ Families (key: what is counted):
   `LOSAT/src/seqid/relation.rs` (`lookup` and `query_index_new`: its index types answer the
   lookups) and `LOSAT/src/blastinput/query_batch.rs` (`query_index_new`: the query index's
   builders). With `--base`, `scope_owners.tsv` is compared with its copy at the base too: an added
-  `not-a-site` or `owner` row, or an added `typed` row that is not the base's `not-a-site` row of
-  the name, takes sites out of the count, so it names its pull request or branch in its `case`
-  cell under `reasons` and is refused under `shrink-only`; a removed `owner` or `site` row is
-  refused (a row that matches nothing may stay).
+  `not-a-site`, `owner` or `typed` row takes sites out of the count, so it names its pull request
+  or branch in its `case` cell under `reasons` and is refused under `shrink-only`; a removed
+  `owner` or `site` row is refused (a row that matches nothing may stay).
 
 How sites are found. Rust: every `.rs` under `LOSAT/src`, with comments, string literals and char
 literals blanked by check_program_edges.py's masking (keys that are string literals are read from
@@ -170,15 +169,18 @@ The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per fami
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
 count allowed now (above 0), the count of 2026-12-01 (origin/dev 90bc3762c4; batch-driver's of
 origin/dev 82190b2a97, scope's at its fold into this list) and, optional, free text (a row may end
-after `frozen`). `frozen` is the number the ratchet started from and only falls, except at the flip
-to `shrink-only` (below). Its `#` header holds one policy line per family,
+after `frozen`). `frozen` is the number the ratchet started from, never above `count` (a row with
+`frozen` above `count` stops the check: lower `frozen` with the count), and only falls, except for
+a site that moves to another file and at the flip to `shrink-only` (both below). Its `#` header
+holds one policy line per family,
 `#policy<TAB><family><TAB>reasons` or `shrink-only`, and the exemptions,
 `#exempt<TAB><family><TAB><file><TAB><detail><TAB><count><TAB><reason>`: the first `count` sites
 of the family in the file (in file order, outside the owners and test code) whose detail is
 `detail` (a batch-driver loop's iterated expression; the other families' sites have none) are
 matches that are not sites, reviewed and with their reason; they are not counted. A row's `case`
-accepts real sites above `frozen` when it starts with the pull request (`#1830`) or the branch (a
-name with a `/`, `feature/x`) that raised the row, then free text; an exemption says that matches
+accepts real sites above `frozen` when it starts with the pull request (`#1830`) or the branch
+(`feature/x`: a prefix that this repository's branches use, `feature`, `fix`, `docs`, `ci`, ...,
+then `/`) that raised the row, then free text; an exemption says that matches
 are not sites. A site beyond an exemption's count is counted. Policy `reasons`: a change may add
 a site by raising the `count` of its row (or adding a row with `frozen` 0) and naming its pull
 request at the start of `case` (then the NCBI reference, or why the site cannot go through the
@@ -186,20 +188,29 @@ owner); a reviewer reads `case`. Policy `shrink-only`: no count may rise above `
 not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is `reasons`; after it a pull
 request flips the families that have an owner to `shrink-only`. That pull request runs `--list` on
 its base, which gives each row the count found there, and then sets `frozen` to `count` by hand in
-each row of the families it flips: the one time `frozen` rises (`--list` keeps a lower `frozen`, so
-that no pull request can regenerate the list past the ratchet). A row raised for a pull request
-that has not merged by then falls back to the count found. The check holds no date: it compares
-counts and reads the policy lines.
+each row of the families it flips: the one time `frozen` rises, and `--base` accepts it only in
+the pull request that flips that family, and only to the count found (never above the base's
+`count`; `--list` keeps a lower `frozen`, so that no pull request can regenerate the list past the
+ratchet). A row raised for a pull request that has not merged by then falls back to the count
+found. The check holds no date: it compares counts and reads the policy lines.
 
 `--base <commit>` compares the list with its copy at a pull request's base, read by the names of
 its header's columns (CI passes the base of a pull request into dev and fetches it first; the
 check reads it with `git show` and never fetches). Without it (a local run, a push) only `count`,
 `frozen` and `case` are checked. A list that is not at the base, or a family with no policy line
 there, is not compared, and a NOTE line says so. For each family that is compared:
-- its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself);
-- a row's `frozen` may not rise above the base's (0 for a new row) unless the family and key's
-  total of `frozen` stays at most the base's: a site that moves to another file takes its frozen
-  count with it;
+- its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself),
+  and a policy line set back from `shrink-only` to `reasons` is refused (it would open the family
+  for the next pull request);
+- a row's `frozen` may rise above the base's (0 for a new row) only to the row's `count` and to the
+  number of sites found on the pull request's tree, and only when a site moves to another file or
+  the family flips. A site that moves takes its frozen count with it: the family and key's total
+  of `frozen` stays at most the base's. `--list` does not move it (it gives a new row `frozen` 0
+  and lowers the source row's to the count found), so lower the source row's `frozen` and raise
+  the target's by the same count by hand. The pull request that flips the family from `reasons`
+  to `shrink-only` raises `frozen` to `count` in rows that are at the base, never above the base
+  row's `count` (a site added in it is not frozen). A family `shrink-only` at the base takes
+  moves only;
 - a row above `frozen` whose excess (`count` minus `frozen`) rose above the base row's needs a case
   of its own, not the base row's (an earlier pull request's case covers no further rise, nor a
   `frozen` lowered on a cased row to free counts elsewhere);
@@ -286,8 +297,8 @@ COUNT_RE = re.compile(r"[1-9][0-9]*")
 FROZEN_RE = re.compile(r"0|[1-9][0-9]*")
 SPACES_RE = re.compile(r"\s+")
 # A row above `frozen` stands only on a case that starts with the pull request (`#1830`) or the
-# branch (`feature/rg-x7`, a name with a `/`) that raised it; the owners' table of family `scope`
-# names its cases the same way.
+# branch (`feature/rg-x7`; check_scope_sites.BRANCH_PREFIXES has the prefixes) that raised it; the
+# owners' table of family `scope` names its cases the same way.
 CASE_RE = re.compile(rf"(?:{scope_sites.PULL_RE})(?![A-Za-z0-9_])")
 
 # What a family's finder yields per site: (offset, key, detail). The detail is what an `#exempt`
@@ -1149,7 +1160,8 @@ FAMILIES = (
         find=db_u32_sites,
         owner_text="none (the database readers and writers)",
         advice="read a length or position as u64 or with u32::try_from; a cast that copies "
-               "NCBI's own Int4 truncation may be listed (case: \"NCBI Int4\" and the NCBI source)",
+               "NCBI's own Int4 truncation may be listed (case: `#<pr> NCBI Int4` and the NCBI "
+               "source)",
     ),
     Family(
         name="web-wait",
@@ -1425,6 +1437,11 @@ def load_listed(path: Path) -> Listed:
             raise ValueError(f"{where}: want a .{family.language} file for {name}")
         if (name, rel, key) in rows:
             raise ValueError(f"{where}: {name} {rel} {key} is listed twice")
+        if int(cells[4]) > int(cells[3]):
+            # Slack that no STALE line would show, for the next pull request to use uncased.
+            raise ValueError(f"{where}: {name} {rel} {key}: frozen {cells[4]} is above count "
+                             f"{cells[3]}: lower frozen to the count (frozen never rises above "
+                             "it, and --list never writes it)")
         rows[(name, rel, key)] = Row(int(cells[3]), int(cells[4]), cells[5].strip())
     if not header_seen:
         raise ValueError(f"{path}: no header `{'<TAB>'.join(LIST_HEADER)}`")
@@ -1457,9 +1474,9 @@ class BaseCommit:
         self.root = root
         self.sha = sha
 
-    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def git(self, *args: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True,
-                              encoding="utf-8", check=False)
+                              check=False)
 
     def check(self) -> None:
         if self.git("cat-file", "-e", f"{self.sha}^{{commit}}").returncode != 0:
@@ -1470,10 +1487,15 @@ class BaseCommit:
         """The text of `path` (from the repository root) at the base (None: not in it)."""
         shown = self.git("show", f"{self.sha}:{path}")
         if shown.returncode == 0:
-            return shown.stdout
+            try:
+                return shown.stdout.decode("utf-8")
+            except UnicodeDecodeError as error:  # as read_utf8: name the file
+                raise ValueError(f"{self.sha}:{path}: not UTF-8 ({error.reason} at byte "
+                                 f"{error.start})") from error
         if self.git("cat-file", "-e", f"{self.sha}:{path}").returncode != 0:
             return None
-        raise ValueError(f"base {self.sha}: {path} could not be read: {shown.stderr.strip()}")
+        raise ValueError(f"base {self.sha}: {path} could not be read: "
+                         f"{shown.stderr.decode('utf-8', 'replace').strip()}")
 
     def table(self, path: str, names: Sequence[str]) -> list[dict[str, str]] | None:
         """`columns` of the table `path` at the base (None: not in it)."""
@@ -1519,26 +1541,67 @@ def policies_with(listed: Listed, base: BaseList | None) -> dict[str, str]:
             else policy for name, policy in listed.policies.items()}
 
 
-def frozen_rises(listed: Listed, base: BaseList, compared: frozenset[str]
-                 ) -> list[tuple[Key, int, int, int]]:
-    """The rows whose `frozen` is above the base's (0 for a row the base has not) while their
-    family and key's total of `frozen` is above the base's, as (row, base frozen, total at the
-    base, total now). A site that moves to another file may take its frozen count with it: the
-    total stays."""
-    totals: dict[tuple[str, str], list[int]] = {}
-    for rows, i in ((base.rows, 0), (listed.rows, 1)):
-        for (name, _, key), row in rows.items():
-            if name in compared:
-                totals.setdefault((name, key), [0, 0])[i] += row.frozen
+def frozen_totals(rows: Mapping[Key, Row], families: frozenset[str]
+                  ) -> dict[tuple[str, str], int]:
+    """The total of `frozen` per family and key, over the families given."""
+    totals: dict[tuple[str, str], int] = {}
+    for (name, _, key), row in rows.items():
+        if name in families:
+            totals[(name, key)] = totals.get((name, key), 0) + row.frozen
+    return totals
+
+
+def frozen_rises(listed: Listed, base: BaseList, compared: frozenset[str],
+                 counts: Mapping[Key, Count], flips: frozenset[str]
+                 ) -> list[tuple[Key, int, str]]:
+    """The rows whose `frozen` rose above the base's (0 for a row the base has not) against the
+    rules, as (row, base frozen, why: the text after "frozen rose above its .. at the base ..").
+    A raised `frozen` passes only when it equals the row's `count` and the number of sites found
+    on this tree (a STALE row would keep slack for the next pull request), and either the family
+    and key's total of `frozen` stays at most the base's (a site that moves to another file takes
+    its frozen count with it) or the family flips from `reasons` to `shrink-only` in this pull
+    request (`flips`) and the row is at the base with a `count` of at least the new `frozen` (a
+    site added in the flip is not frozen)."""
+    then = frozen_totals(base.rows, compared)
+    now = frozen_totals(listed.rows, compared)
     found = []
     for row_key, row in listed.rows.items():
         name, _, key = row_key
         old = base.rows.get(row_key)
         was = old.frozen if old else 0
-        if name in compared and row.frozen > was:
-            then, now = totals[(name, key)]
-            if now > then:
-                found.append((row_key, was, then, now))
+        if name not in compared or row.frozen <= was:
+            continue
+        n = counts[row_key].n if row_key in counts else 0
+        total = (then.get((name, key), 0), now.get((name, key), 0))
+        moved = total[1] <= total[0]
+        flipped = name in flips and old is not None and row.frozen <= old.count
+        if (moved or flipped) and row.frozen == row.count == n:
+            continue
+        rose = f", and the {name} {key} total of frozen rose from {total[0]} to {total[1]}"
+        moves = ("a site that moves to another file takes its frozen count with it, and the "
+                 "total stays")
+        if moved or flipped:
+            how = (f"the flip of {name} to shrink-only" if flipped and not moved
+                   else "a frozen count moved with its site")
+            fix = "remove the row" if n == 0 else f"set both to {n}"
+            why = (f": {how} raises frozen only to the row's count and to the sites found here "
+                   f"({n}), and the row has count {row.count} and frozen {row.frozen}; {fix}")
+        elif name in flips:
+            where = (f"above the base's count {old.count}" if old is not None
+                     else "in a row that is not at the base")
+            why = (f"{rose}, {where}: the pull request that flips {name} to shrink-only raises "
+                   "frozen to the count found only in the rows at its base, never above the "
+                   f"base's count (a site added in it is not frozen); set it to {was}"
+                   + ("" if old is None else f", or with its count to the count found, at most "
+                                             f"{old.count}"))
+        elif base.policies.get(name) == "shrink-only":
+            why = (f"{rose}: {name} is shrink-only at the base, and frozen only falls ({moves}); "
+                   f"set it to {was}")
+        else:
+            why = (f"{rose}: frozen only falls ({moves}), and rises to the count found only in "
+                   f"the pull request that flips {name} to shrink-only; set it to {was} and name "
+                   "the pull request in column case")
+        found.append((row_key, was, why))
     return found
 
 
@@ -1582,6 +1645,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
     sites_path = args.sites or root / "LOSAT" / "tests" / LIST_NAME
+    try:
+        list_rel = sites_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        list_rel = f"LOSAT/tests/{LIST_NAME}"
     base: BaseCommit | None = None
     base_list: BaseList | None = None
     notes: list[str] = []
@@ -1601,10 +1668,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.base:
             base = BaseCommit(root, args.base)
             base.check()
-            try:
-                list_rel = sites_path.resolve().relative_to(root).as_posix()
-            except ValueError:
-                list_rel = f"LOSAT/tests/{LIST_NAME}"
             base_list = read_base(base, list_rel)
             if base_list is None:
                 notes.append(f"{list_rel} is not at the base {base.sha} (this pull request adds "
@@ -1612,6 +1675,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         policies = policies_with(listed, base_list)
         compared = frozenset(name for name in listed.policies
                              if base_list is not None and name in base_list.policies)
+        # The families whose policy line goes from `reasons` at the base to `shrink-only` here.
+        flips = frozenset(name for name in compared if base_list is not None
+                          and base_list.policies[name] == "reasons"
+                          and listed.policies[name] == "shrink-only")
         if base_list is not None:
             notes += [f"{name} has no {POLICY_MARK} line at the base {args.base} (this pull "
                       "request adds the family): its rows are not compared with the base"
@@ -1628,6 +1695,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     name = sites_path.name
     at_base = f" at the base {args.base}"
     unexpected = stale = 0
+    totals: tuple[dict[tuple[str, str], int], dict[tuple[str, str], int]] = (
+        (frozen_totals(base_list.rows, compared), frozen_totals(listed.rows, compared))
+        if base_list is not None else ({}, {}))
     for key, found in counts.items():
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
@@ -1644,8 +1714,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             closed = "" if listed.policies[key[0]] == "shrink-only" else at_base
             why = (f"above the frozen {row.frozen}, and {key[0]} is shrink-only{closed} (its "
                    f"counts may only fall): {instead}")
+            then, now = (totals[0].get(key[::2], 0), totals[1].get(key[::2], 0))
+            if then > now:
+                why += (f"; if the site moved here from another file, its frozen count moves "
+                        f"with it (the {key[0]} {key[2]} total of frozen is {now}, {then}{at_base})"
+                        f": lower the source row's frozen and raise this row's count and frozen "
+                        f"to {found.n} by hand (--list does not move it)")
         elif found.n > row.frozen and not CASE_RE.match(row.case):
-            with_case = ("a case that does not start with a pull request or branch" if row.case
+            with_case = ("a case that does not start with a pull request or branch (`#<number>` "
+                         f"or `<prefix>/<name>`, a prefix of {scope_sites.BRANCHES})" if row.case
                          else "an empty case")
             why = f"above the frozen {row.frozen} with {with_case}: {name_it}, or {instead}"
         elif (found.n > row.frozen and old is not None and row.case == old.case
@@ -1659,15 +1736,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("UNEXPECTED\t" + "\t".join(key) + f"\tfound={found.n} listed={row.count}\t"
               f"{'; '.join(found.sites)}\t{why}; the new site is one of those listed")
     if base_list is not None:
-        for key, was, then, now in frozen_rises(listed, base_list, compared):
+        for family_name in sorted(compared):
+            if (base_list.policies[family_name] == "shrink-only"
+                    and listed.policies[family_name] == "reasons"):
+                unexpected += 1
+                print(f"UNEXPECTED\t{family_name}\t{list_rel}\t{POLICY_MARK} reasons\t"
+                      f"base=shrink-only\t-\t{family_name} is shrink-only{at_base}: a pull "
+                      "request may not set it back to reasons (the next pull request could then "
+                      f"raise its rows); keep `{POLICY_MARK}<TAB>{family_name}<TAB>shrink-only`")
+        for key, was, why in frozen_rises(listed, base_list, compared, counts, flips):
             unexpected += 1
             found = counts.get(key)
             print("UNEXPECTED\t" + "\t".join(key) + f"\tfrozen={listed.rows[key].frozen} "
                   f"base={was}\t{'; '.join(found.sites) if found else '-'}\tfrozen rose above "
-                  f"its {was}{at_base}, and the {key[0]} {key[2]} total of frozen rose from "
-                  f"{then} to {now}: frozen only falls (a site that moves to another file takes "
-                  f"its frozen count with it, and the total stays); set it to {was} and name "
-                  "the pull request in column case")
+                  f"its {was}{at_base}{why}")
         for spare, n in listed.exempt.items():
             old_spare = base_list.exempt.get(spare) if spare[0] in compared else None
             if spare[0] not in compared or n <= (old_spare[0] if old_spare else 0):

@@ -239,6 +239,8 @@ class KindTests(unittest.TestCase):
                         "remove\tlen\tr\t-\n", "typed\tq.load\tr\t-\n",
                         # A case that is not a pull request or a branch.
                         "owner\tQueryScope\tr\tfix\n", "owner\tQueryScope\tr\t#18a\n",
+                        "owner\tQueryScope\tr\tN/A\n", "owner\tQueryScope\tr\tI/O\n",
+                        "owner\tQueryScope\tr\tand/or\n",
                         # A `site` row of a name that no `typed` row names.
                         "site\tq.found\tr\t-\n",
                         # A `not-a-site` name without its owner, or of a type no `owner` row
@@ -520,15 +522,16 @@ class NarrowedTests(unittest.TestCase):
                              ("typed", "gone")})
         rows = [row("owner", "Scope", "-"), row("owner", "Other", "#1"),
                 row("not-a-site", "q.found", "-"), row("not-a-site", "Scope::len", "-"),
-                # In place of the base's `not-a-site Scope::len`: takes nothing more out.
+                # Even beside a base `not-a-site Owner::len`, `typed len` narrows other owners.
                 row("typed", "len", "-"),
                 row("typed", "load", "-")]
         self.assertEqual(ratchet.narrowed(rows, at_base, "reasons"), [
-            ("added", "not-a-site", "q.found"), ("added", "typed", "load"),
-            ("removed", "site", "r.load")])
+            ("added", "not-a-site", "q.found"), ("added", "typed", "len"),
+            ("added", "typed", "load"), ("removed", "site", "r.load")])
         self.assertEqual(ratchet.narrowed(rows, at_base, "shrink-only"), [
             ("added", "owner", "Other"), ("added", "not-a-site", "q.found"),
-            ("added", "typed", "load"), ("removed", "site", "r.load")])
+            ("added", "typed", "len"), ("added", "typed", "load"),
+            ("removed", "site", "r.load")])
 
 
 if __name__ == "__main__":

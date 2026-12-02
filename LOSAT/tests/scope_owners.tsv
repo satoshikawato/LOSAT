@@ -17,12 +17,12 @@
 # - `site<TAB>receiver.name`: a call of a `typed` name that is counted although the check cannot
 #   tell that its receiver holds an owner (none today: add one only where the receiver cannot be
 #   derived, with its reason).
-# `case` is `-`, or the pull request or branch that adds the row (`#<number>` or `<branch>`, a name
-# with a `/`). A pull request's table is compared with the table at its base, as its rows in
-# LOSAT/tests/owner_sites.tsv are (check_owner_sites.py --base): an added `not-a-site` or `owner`
-# row, or a `typed` row that is not the base's `not-a-site` row of the name, takes sites out of the
-# count, so it names its case while the family's policy is reasons and is refused once it is
-# shrink-only; a removed `owner` or `site` row is refused.
+# `case` is `-`, or the pull request or branch that adds the row (`#<number>` or
+# `<prefix>/<name>`, a prefix this repository's branches use such as `feature/` or `fix/`). A
+# pull request's table is compared with the table at its base, as its rows in
+# LOSAT/tests/owner_sites.tsv are (check_owner_sites.py --base): an added `not-a-site`, `owner`
+# or `typed` row takes sites out of the count, so it names its case while the family's policy is
+# reasons and is refused once it is shrink-only; a removed `owner` or `site` row is refused.
 # Add a row only by review, with its reason; a row that matches nothing may stay (another line's
 # branch may need it).
 entry	name	reason	case

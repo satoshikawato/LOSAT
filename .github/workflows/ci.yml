@@ -99,9 +99,12 @@ jobs:
       # reasons, and after it the code moves onto its owner instead), and a count below its row,
       # or an exemption that takes fewer loops than its count, is printed with a warning (lower the
       # row when you can). `--strict` fails on that too. The list and scope_owners.tsv of a pull
-      # request into dev are compared with those at its base commit (a frozen count, an exemption
-      # or an owners' row cannot rise with no case of its own); a promotion into main is checked
-      # against its own list only (each change was compared when it merged into dev).
+      # request into dev are compared with those at its base commit (a policy cannot return from
+      # shrink-only to reasons, a frozen count rises only with a site moving files or in the pull
+      # request that flips that family to shrink-only, and a cased excess, an exemption or an
+      # owners' row that narrows the count needs a case of its own and is refused under
+      # shrink-only); a promotion into main is checked against its own list only (each change was
+      # compared when it merged into dev).
       - name: Owner-site ratchet
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

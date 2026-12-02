@@ -35,9 +35,9 @@ them). A kind is what the site does:
   whose name std and other types use everywhere (`load`, `any`, `of`: a `typed` row) counts only as
   a method call on a receiver that holds an owner that defines it. The receiver is the identifier
   before the `.` (`name()` for a call's result); it holds an owner where the tree declares it with
-  the owner's type (`name: Owner`, `&Owner`, `&mut Owner`, `dyn Owner`, `impl Owner`, or the owner in
-  `Option`, `Box`, `Rc`, `Arc`, `Cow`, `RefCell`, `Cell`, `Mutex` or `RwLock`): a field (of a struct,
-  a union or an enum variant) or a function or method that returns one (`fn seen(&self) ->
+  the owner's type (`name: Owner`, `&Owner`, `&mut Owner`, `dyn Owner`, `impl Owner`, or the owner
+  in `Option`, `Box`, `Rc`, `Arc`, `Cow`, `RefCell`, `Cell`, `Mutex` or `RwLock`): a field (of a
+  struct, a union or an enum variant) or a function or method that returns one (`fn seen(&self) ->
   FoundFrom` gives `seen()`) anywhere, a parameter or a `let` (`let x: Owner`, `let x =
   Owner::f(..)`, `let x = Owner { .. }`) in its own file (`--names` prints them). Not counted: the
   code inside the owners' blocks (an owner's own code moves with it), the names that other kinds
@@ -105,6 +105,8 @@ that; a `not-a-site` row takes a reviewed one out. These it does not see (known 
 - a method call whose `.` is followed by a comment that holds another comment
   (`x. /* a /* b */ c */ decide()`): a file that names no owner is chosen by its raw text, which
   does not pair nested comments;
+- a method called by its raw identifier (`x.r#decide()`; `r#` is needed only for a keyword, and
+  no `fn r#..` is in LOSAT/src on 2026-12-01);
 - a call on a receiver that a `not-a-site` row names, whatever the receiver's type: the rows name
   variables, not types.
 And it counts (known over-count): a `typed` name called on a variable of another type that has the
@@ -121,11 +123,11 @@ defines no counted name. `LOSAT/tests/` and the other crates of the repository a
 items live in crate-private modules, which they cannot reach.
 
 `scope_owners.tsv` is the family's data, so `check_owner_sites.py --base <commit>` compares it with
-its copy at that commit as it compares the list (`compare`): an added `not-a-site` or `owner` row,
-or an added `typed` row that is not the base's `not-a-site` row of that name, takes sites out of
-the count, so it names its pull request or branch in its `case` cell while the family's policy is
-`reasons` and is refused once it is `shrink-only`; a removed `owner` or `site` row is refused (a
-row that matches nothing may stay).
+its copy at that commit as it compares the list (`compare`): an added `not-a-site`, `owner` or
+`typed` row takes sites out of the count (a `typed` row leaves its name counted only on the
+receivers that hold an owner), so it names its pull request or branch in its `case` cell while the
+family's policy is `reasons` and is refused once it is `shrink-only`; a removed `owner` or `site`
+row is refused (a row that matches nothing may stay).
 
 Usage: python3 LOSAT/tests/check_scope_sites.py --root . [--names]
        (prints each counted name of the owners with where it is defined and can be called, then
@@ -155,10 +157,17 @@ OWNERS_PATH = "LOSAT/tests/scope_owners.tsv"
 OWNERS_HEADER = ("entry", "name", "reason", "case")
 OWNER, TYPED, NOT_A_SITE, SITE = "owner", "typed", "not-a-site", "site"
 NO_CASE = "-"
-# The pull request (`#1830`) or the branch (`feature/rg-x7`: a name with a `/`) of a case: of a row
-# of the owners' table here, and of a row of `owner_sites.tsv` (`check_owner_sites.py` reads it).
-PULL_RE = r"(?:#[0-9]+|[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_./-]*[A-Za-z0-9_])"
+# The pull request (`#1830`) or the branch (`feature/rg-x7`) of a case: of a row of the owners'
+# table here, and of a row of `owner_sites.tsv` (`check_owner_sites.py` reads it). A branch starts
+# with a prefix that this repository's pull request branches use (every one of the 1000 pull
+# requests from 2026-11-05 to 2026-12-01), then `/`, so that free text such as `N/A`, `I/O` or
+# `and/or` is not read as a branch.
+BRANCH_PREFIXES = ("chore", "ci", "dependabot", "deps", "docs", "feat", "feature", "fix", "perf",
+                   "promote", "refactor", "sync", "test", "tests", "wip", "wqa", "ww")
+PULL_RE = (rf"(?:#[0-9]+|(?:{'|'.join(BRANCH_PREFIXES)})/[A-Za-z0-9_]"
+           r"(?:[A-Za-z0-9_./-]*[A-Za-z0-9_])?)")
 OWNER_CASE_RE = re.compile(PULL_RE)
+BRANCHES = ", ".join(f"`{prefix}/`" for prefix in BRANCH_PREFIXES)  # for the messages
 SHRINK_ONLY = "shrink-only"  # `check_owner_sites.py`'s policy that takes no added row
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -582,8 +591,8 @@ LET_BUILT_RE = re.compile(rf"let(?<![A-Za-z0-9_]let)\s+(?:mut\s+)?({IDENT})\s*=\
 FN_NAME_RE = re.compile(rf"fn(?<![A-Za-z0-9_]fn)\s+({IDENT})\s*")
 RETURNS_RE = re.compile(r"\s*->\s*")
 LIFETIME_RE = re.compile(rf"'{IDENT}\s*,?\s*")
-TYPE_PREFIX_RE = re.compile(rf"^(?:&|\*\s*(?:const|mut){NOT_IDENT_AFTER}|(?:mut|dyn|impl){NOT_IDENT_AFTER}"
-                            rf"|\s)+")
+TYPE_PREFIX_RE = re.compile(rf"^(?:&|\*\s*(?:const|mut){NOT_IDENT_AFTER}"
+                            rf"|(?:mut|dyn|impl){NOT_IDENT_AFTER}|\s)+")
 # The types that hold one value of their first argument (`Option<&HitLoads>`).
 WRAPPERS = frozenset({"Option", "Box", "Rc", "Arc", "Cow", "RefCell", "Cell", "Mutex", "RwLock"})
 STRUCT_HEADER_RE = re.compile(rf"{NOT_IDENT_BEFORE}(?:struct|union)\s+{IDENT}")
@@ -951,7 +960,7 @@ def parse_owners(text: str, where: str) -> tuple[OwnerData, list[OwnerRow]]:
                 f"`{NOT_A_SITE}<TAB>Owner::name`, `{NOT_A_SITE}<TAB>receiver.name`, "
                 f"`{NOT_A_SITE}<TAB>file.rs:Type` or `{SITE}<TAB>receiver.name`, each with a "
                 f"reason and a case (`{NO_CASE}`, or the pull request or branch that adds the "
-                f"row: `#<number>` or `<branch>`)")
+                f"row: `#<number>` or `<prefix>/<name>`, a prefix of {BRANCHES})")
         if (entry, name) in seen:
             raise ValueError(f"{where}:{number}: {entry} {name} is listed twice")
         seen.add((entry, name))
@@ -1121,17 +1130,15 @@ def bind(root: Path, code: Sequence[Code]
 def narrowed(rows: Sequence[OwnerRow], at_base: frozenset[tuple[str, str]], policy: str
              ) -> list[tuple[str, str, str]]:
     """The rows of the owners' table that take sites out of the count against its rows at the
-    base, as (`added` or `removed`, entry, name): an added `not-a-site` or `owner` row (an owner's
-    blocks are not counted), an added `typed` row (not when it replaces a `not-a-site` row of the
-    base for the name), each without a case of its own under `reasons`, any under `shrink-only`;
-    and a removed `owner` or `site` row (a row that matches nothing may stay)."""
+    base, as (`added` or `removed`, entry, name): an added `not-a-site`, `owner` (an owner's
+    blocks are not counted) or `typed` row (its name then counts only on the receivers that hold
+    an owner, even where the base's `not-a-site Owner::name` row leaves another owner's name
+    counted on every receiver), each without a case of its own under `reasons`, any under
+    `shrink-only`; and a removed `owner` or `site` row (a row that matches nothing may stay)."""
     now = {(row.entry, row.name) for row in rows}
-    base_names = {name.rsplit("::", 1)[-1] for entry, name in at_base if entry == NOT_A_SITE}
     found = []
     for row in rows:
-        if (row.entry, row.name) in at_base or not (
-                row.entry in (NOT_A_SITE, OWNER)
-                or row.entry == TYPED and row.name not in base_names):
+        if (row.entry, row.name) in at_base or row.entry not in (NOT_A_SITE, OWNER, TYPED):
             continue
         if policy == SHRINK_ONLY or row.case == NO_CASE:
             found.append(("added", row.entry, row.name))
@@ -1165,7 +1172,7 @@ def compare(root: Path, base: Base, policy: str) -> tuple[list[str], list[str]]:
         else:
             what = (f"added, not at the base {sha} (it takes sites out of the count): name the "
                     "pull request or branch that adds it in its `case` cell (`#<number>` or "
-                    "`<branch>`)")
+                    f"`<prefix>/<name>`, a prefix of {BRANCHES})")
         findings.append(f"{OWNERS_PATH}\t{entry} {name}\t{what}")
     return findings, []
 

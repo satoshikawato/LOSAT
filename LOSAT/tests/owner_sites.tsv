@@ -3,9 +3,10 @@
 # is test code). No NCBI counterpart: this lists LOSAT's own source structure.
 # Columns: family, file (from the repository root), key, count (the sites allowed now, outside the
 # owners and outside test code; above 0), frozen (the count of 2026-12-01, origin/dev 90bc3762c4,
-# batch-driver's 82190b2a97, scope's at its fold into this list; it only falls, except at the flip
-# below), case (optional free text; a row may end after frozen; a row above frozen needs a case
-# that names its pull request, `#<number>`, or its branch, a name with a `/`).
+# batch-driver's 82190b2a97, scope's at its fold into this list; never above count, and it only
+# falls, except for a site that moves to another file and at the flip below), case (optional free
+# text; a row may end after frozen; a row above frozen needs a case that starts with its pull
+# request, `#<number>`, or its branch, `<prefix>/<name>` such as `feature/...`).
 # Per family, the owner to go through and the review rule for a row that rises above frozen (its
 # case names the pull request and why, and the reviewer checks it):
 # - ncbi-env: owner LOSAT/src/blastinput/ncbi_environment.rs (LOSAT/src/utils/xdiag.rs for
@@ -21,7 +22,7 @@
 #   why none can.
 # - db-u32: no owner (the database readers and writers; preventive). Read a length or position as
 #   u64 or with u32::try_from; a cast that copies NCBI's own Int4 truncation may rise with the case
-#   "NCBI Int4" and the NCBI source.
+#   `#<pr> NCBI Int4` and the NCBI source.
 # - web-wait: owners web/app/tests/e2e/support/search.ts and web/app/tests/unit/support/wait.ts
 #   (settle-helper; none for waitForTimeout). Wait for a state, not for time (expect(...).toPass,
 #   settled(page, ...), settle/until); the case says why no state can be waited for.
@@ -48,14 +49,17 @@
 # Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is reasons; after it a pull request
 # flips the families that have an owner to shrink-only. That pull request runs --list on its base,
 # which gives each row the count found there, and then sets frozen to count by hand in each row of
-# the families it flips: the one time frozen rises (--list keeps a lower frozen, so that no pull
-# request can regenerate the list past the ratchet). A row raised for a pull request that has not
-# merged by then falls back to the count found, and that pull request goes through the owner.
+# the families it flips: the one time frozen rises, and --base accepts it only in the pull request
+# that flips that family, and only to the count found (never above the base's count; --list keeps
+# a lower frozen, so that no pull request can regenerate the list past the ratchet). A row raised
+# for a pull request that has not merged by then falls back to the count found, and that pull
+# request goes through the owner.
 # A count above its row fails CI (UNEXPECTED). A count below its row (STALE) is printed with a
 # warning and does not fail: lower the row in the same change when you can. Never edit a count by
-# hand: keep these `#` lines and put the --list output below them (a row keeps its case and its
-# frozen, lowered to the count; a new row gets frozen 0), then name the pull request in the case of
-# each new or raised row:
+# hand, except to carry a moved site's frozen (lower the source row's frozen and raise the target's
+# by the same count by hand; --list does not move it) or at the flip above: keep these `#` lines
+# and put the --list output below them (a row keeps its case and its frozen, lowered to the count;
+# a new row gets frozen 0), then name the pull request in the case of each new or raised row:
 # { grep '^#' LOSAT/tests/owner_sites.tsv; python3 LOSAT/tests/check_owner_sites.py --root . --list; } > owner_sites.new && mv owner_sites.new LOSAT/tests/owner_sites.tsv
 #policy	ncbi-env	reasons
 #policy	os-text	reasons

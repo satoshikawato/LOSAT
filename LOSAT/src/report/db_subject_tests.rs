@@ -5957,32 +5957,26 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
 // another subject is answered with it (no holder); its answer is `HitLoad::Loaded`. S2 registers
 // X (`gb|AB000001.1|`) on its second line where it is loaded, so that S3, whose own Seq-align
 // id is X, is then given S2.
-fn found_walk_fixture() -> (ParsedSubject, ParsedSubject, FormatThrow) {
+fn for_each_found_walk_case(
+    found_key: (usize, usize),
+    mut reads_for: impl FnMut(bool) -> Vec<(ReportRead, Vec<Option<usize>>)>,
+    mut check: impl FnMut(bool, bool, &str, HitLoads<usize>, Option<WalkIds>),
+) {
     let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
         .in_database(DbSequence::of_unrestricted(2));
     let s3 = sequence(vec![gb("AB000001", 1)], 3);
-    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
-    (s2, s3, run)
-}
-
-#[test]
-fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
-    let (s2, s3, run) = found_walk_fixture();
     let parsed = |key: usize| match key {
         2 => Some(&s2),
         3 => Some(&s3),
         _ => None,
     };
+    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
     for one_by_one in [true, false] {
-        let read = ReportRead {
-            one_by_one,
-            batch: Some(0),
-            prefetch_fails: false,
-        };
+        let reads = reads_for(one_by_one);
         for found in [false, true] {
             let call = CallReads {
                 found: if found {
-                    [(0, 2)].into_iter().collect()
+                    [found_key].into_iter().collect()
                 } else {
                     Default::default()
                 },
@@ -5994,12 +5988,30 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             let (loads, walk) = HitLoads::of_noted(
                 LoadsBefore::new(&record, Some(0), false),
                 run,
-                [(read, vec![Some(2)]), (read, vec![Some(3)])],
+                reads.clone(),
                 parsed,
                 |_, _| 0,
                 (&call, NO_HOLDER_LINES),
             );
             let case = format!("one by one {one_by_one}, found {found}");
+            check(one_by_one, found, &case, loads, walk);
+        }
+    }
+}
+
+#[test]
+fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
+    for_each_found_walk_case(
+        (0, 2),
+        |one_by_one| {
+            let read = ReportRead {
+                one_by_one,
+                batch: Some(0),
+                prefetch_fails: false,
+            };
+            vec![(read, vec![Some(2)]), (read, vec![Some(3)])]
+        },
+        |one_by_one, found, case, loads, walk| {
             assert_eq!(loads.load(2), HitLoad::Loaded, "{case}");
             // The found key, by its report (the record of the batch's loads leaves it out).
             assert_eq!(loads.found(0, 2), found, "{case}");
@@ -6019,8 +6031,8 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
                 assert!(s2_registers || !one_by_one, "{case}");
                 assert_eq!(loads.prefetched(2).is_some(), !one_by_one, "{case}");
             }
-        }
-    }
+        },
+    );
 }
 
 // Line RG item X7-2a-2, step 0 (rows `db.hr2.bp.gmi3.b1.*`): batch 0 loads S2, whose second line
@@ -6031,52 +6043,30 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
 // S3, as where batch 1 does not find it.
 #[test]
 fn a_subject_found_in_one_batch_gets_the_holder_that_a_later_batch_loads() {
-    let (s2, s3, run) = found_walk_fixture();
-    let parsed = |key: usize| match key {
-        2 => Some(&s2),
-        3 => Some(&s3),
-        _ => None,
-    };
-    for one_by_one in [true, false] {
-        // Batch 0 loads S2 one by one (its lines registered); batches 1 and 2 by `one_by_one`.
-        let read = |batch: usize| ReportRead {
-            one_by_one: one_by_one || batch == 0,
-            batch: Some(batch),
-            prefetch_fails: false,
-        };
-        for found in [false, true] {
-            let call = CallReads {
-                found: if found {
-                    [(1, 3)].into_iter().collect()
-                } else {
-                    Default::default()
-                },
-                ..CallReads::default()
+    for_each_found_walk_case(
+        (1, 3),
+        |one_by_one| {
+            // Batch 0 loads S2 one by one (its lines registered); batches 1 and 2 by `one_by_one`.
+            let read = |batch: usize| ReportRead {
+                one_by_one: one_by_one || batch == 0,
+                batch: Some(batch),
+                prefetch_fails: false,
             };
-            let record: SharedRecord =
-                std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
-            record.write().unwrap().set_keeps_scope(Some(false));
-            let (loads, _) = HitLoads::of_noted(
-                LoadsBefore::new(&record, Some(0), false),
-                run,
-                [
-                    (read(0), vec![Some(2)]),
-                    (read(1), vec![Some(3)]),
-                    (read(2), vec![Some(3)]),
-                ],
-                parsed,
-                |_, _| 0,
-                (&call, NO_HOLDER_LINES),
-            );
-            let case = format!("one by one {one_by_one}, found {found}");
+            vec![
+                (read(0), vec![Some(2)]),
+                (read(1), vec![Some(3)]),
+                (read(2), vec![Some(3)]),
+            ]
+        },
+        |_one_by_one, _found, case, loads, _| {
             assert!(matches!(loads.load(3), HitLoad::Shown(_)), "{case}");
             assert_eq!(
                 loads.written_holder(3).map(|(holder, _)| holder),
                 Some(DbSequence::of_unrestricted(2)),
                 "{case}"
             );
-        }
-    }
+        },
+    );
 }
 
 // Line DBID hr2c3 (survey hr2cs, class C: `mb.snH.AP.6l`, `bp.zh.a.6l`): a row that reads the

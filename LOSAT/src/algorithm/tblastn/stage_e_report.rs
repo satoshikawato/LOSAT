@@ -88,6 +88,15 @@ impl ShownSubjects<'_> {
         }
     }
 
+    /// The letters that the recount of the ranks `recounted` reads where no report reads the
+    /// subjects' letters (`database::ReportedSubjects::recounted_letters`).
+    fn recounted_letters(&self) -> Option<SubjectLetters<'_>> {
+        match self {
+            Self::Fasta { .. } => None,
+            Self::Database { reported, .. } => reported.recounted_letters(),
+        }
+    }
+
     /// Whether the search read other letters of the database sequences than the reports show
     /// (`-db_hard_mask`: `ShownSubjects::Database::hard_masked`).
     fn hard_masked(&self) -> bool {
@@ -120,6 +129,16 @@ impl ShownSubjects<'_> {
         match self {
             Self::Fasta { .. } => None,
             Self::Database { reported, oids, .. } => Some(oids.oid(reported.ordinals[rank])),
+        }
+    }
+
+    /// The subject whose letters the query-anchored rows read for subject `rank`: a `-db`
+    /// sequence's rank that holds the most of its Bioseq's letters
+    /// (`database::ReportedSubjects::bioseq_rank`), else `rank`.
+    pub(super) fn bioseq_rank(&self, rank: usize) -> usize {
+        match self {
+            Self::Fasta { .. } => rank,
+            Self::Database { reported, .. } => reported.bioseq_rank(rank),
         }
     }
 
@@ -179,6 +198,22 @@ impl<'a> ShownSubjects<'a> {
             (Some(parsed), _) => crate::report::seqid::SeqId::Db(parsed.alignment_id()),
             (None, Some(oid)) => crate::report::seqid::SeqId::BlOrdId(oid),
             (None, None) => crate::report::seqid::SeqId::Local(&records[rank].local_id),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:759-835,1411-1458
+    /// `-db`: the lengths of the records the reports show where a holder of another length gives
+    /// one (`database::ReportedSubjects::placements`), else `fasta`.
+    pub(super) fn placements<'b>(
+        &self,
+        fasta: &'b crate::blastinput::seq_range::Placements,
+    ) -> &'b crate::blastinput::seq_range::Placements
+    where
+        'a: 'b,
+    {
+        match *self {
+            Self::Database { reported, .. } => &reported.placements,
+            Self::Fasta { .. } => fasta,
         }
     }
 }
@@ -424,17 +459,20 @@ pub(super) fn render(
     let query_bioseq = pssm.and_then(|psi| psi.bioseq_letters.as_deref());
     let hard_masked = shown.hard_masked();
     let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(hitlists);
+    // A held subject's counts are counted again wherever a report prints them (its stores are
+    // kept, `database::ReportedSubjects::recounted`); the other subjects' where a report reads
+    // the subjects' letters (`reads`).
     let held = shown.recounted();
-    if (recounts_shown_counts(pssm, hard_masked) || has_nullb || !held.is_empty())
-        && reads_subject_letters(outputs, pssm, hard_masked, has_nullb)
-    {
+    let reads = reads_subject_letters(outputs, pssm, hard_masked, has_nullb);
+    if !held.is_empty() || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads {
         recount_shown_counts(
             query_records,
             query_bioseq,
-            subject_letters,
+            shown.recounted_letters().unwrap_or(subject_letters),
             hitlists,
             genetic_code,
             (hard_masked, has_nullb, held),
+            reads,
         )?;
     }
     // BLAST XML (outfmt 5, and the XML2 and JSON documents of 15 and 16): its texts are made,
@@ -2025,7 +2063,9 @@ pub(super) fn recounts_shown_counts(
 /// read other letters than its search (`QueryLetters::shows_other_letters`: a PSSM query's Bioseq
 /// letters `query_bioseq`, or its gap residue), for every query of a search with
 /// `-db_hard_mask` (`hard_masked`: the search read `B` over the masked bases, the rows read the
-/// stored bases; series NP, M4b PR 2), and for the subjects `held` (ranks, ascending) whose
+/// stored bases; series NP, M4b PR 2) and for a PSSM query's HSPs with a `nullb` report
+/// (`has_nullb`), these where a report reads the subjects' letters (`reads`,
+/// `reads_subject_letters`), and for the subjects `held` (ranks, ascending) whose
 /// holders' letters, other than the subjects', the rows read (line DBID hr-2b: NCBI's scope gives
 /// the holder's Bioseq for the Seq-align id, `database::ReportedSubjects::recounted`). Stage D
 /// counts on the searched NCBIstdaa codes;
@@ -2040,18 +2080,27 @@ fn recount_shown_counts(
     hitlists: &mut [KappaResultHitList],
     genetic_code: u8,
     (hard_masked, has_nullb, held): (bool, bool, &[usize]),
+    reads: bool,
 ) -> Result<()> {
     let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
+    let has_nullb = reads && has_nullb;
     let mut x_window = Vec::new();
     for (query, hitlist) in query_records.iter().zip(hitlists.iter_mut()) {
         let letters = QueryLetters::new(query.seq(), query_bioseq);
-        let recount_query = hard_masked || letters.shows_other_letters();
+        let recount_query = reads && (hard_masked || letters.shows_other_letters());
         if !recount_query && !has_nullb && held.is_empty() {
             continue;
         }
         for list in hitlist.lists_mut() {
             let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
             let recount_all = recount_query || held.binary_search(&oid).is_ok();
+            // A list with nothing to count again reads no letters (where no report reads them,
+            // only the held subjects' are kept).
+            let counts_again =
+                recount_all || (has_nullb && list.payloads.iter().any(|p| p.nullb.is_some()));
+            if !counts_again {
+                continue;
+            }
             let subject_seq = subject_letters.nt(oid);
             let mut translation = TargetTranslation::of(subject_seq, &code);
             for (linked, payload) in list.hsps.hsps.iter().zip(list.payloads.iter_mut()) {

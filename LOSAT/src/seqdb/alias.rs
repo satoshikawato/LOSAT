@@ -1937,7 +1937,10 @@ pub(super) struct TreeVolume<'a> {
 /// Pass 2 reads its Seq-ids and taxids ([`super::filter::DeflineRule`]), and `lmdb` the database's
 /// LMDB entries (opened only when version 5 Pass 2 reads a `SEQIDLIST` or `TAXIDLIST`). The OID
 /// list files and the id lists are read once each (`files`, [`ListSet`]), in NCBI's order
-/// ([`volume_set`], then Pass 2 [`v5_list_filters`]): the first that fails is the error.
+/// ([`volume_set`], then Pass 2 [`v5_list_filters`]): the first that fails is the error. The lines
+/// that NCBI's reader of a `SEQIDLIST` writes to its standard error stream while it reads one (a token it drops,
+/// `seqidlist::read_memory_si_list`) go to `cerr` in NCBI's order, each with its line feed, before
+/// an error too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn alias_oids(
     root: &AliasNode,
@@ -1948,6 +1951,7 @@ pub(super) fn alias_oids(
     user: UserList<'_>,
     user_rule: Option<&super::filter::DeflineRule>,
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<AliasOids, OidListError> {
     let mut words = has_filters(root).then(|| vec![0u64; (num_oids as usize).div_ceil(64)]);
     let mut all = Shape::new(0, u64::from(num_oids), Special::None);
@@ -1986,6 +1990,7 @@ pub(super) fn alias_oids(
             mask_type,
             memb_bit,
             attached,
+            cerr: &mut *cerr,
         };
         let set = volume_set(&node, frame, &mut reach)?;
         all = match all.union_with(set.shape) {
@@ -2020,6 +2025,7 @@ pub(super) fn alias_oids(
                 lmdb,
                 words,
                 &mut vol_lists,
+                cerr,
             )? {
                 all.special = Special::None;
             }
@@ -2036,7 +2042,8 @@ pub(super) fn alias_oids(
 
 /// What the walk of one volume ([`volume_set`]) reads and leaves: the OID list files read so far,
 /// the id lists, the volume's `OID_MASK_TYPE`, its `MEMB_BIT` and the id lists it attaches
-/// (indexes of `ListSet::loaded`).
+/// (indexes of `ListSet::loaded`), and the lines that the reads of its id lists write
+/// (`alias_oids`).
 struct VolumeReach<'a, 'u, 'r> {
     volume: &'r TreeVolume<'a>,
     files: &'r mut std::collections::HashMap<&'a [u8], OidListFile>,
@@ -2044,6 +2051,7 @@ struct VolumeReach<'a, 'u, 'r> {
     mask_type: &'r mut u32,
     memb_bit: &'r mut u32,
     attached: &'r mut Vec<usize>,
+    cerr: &'r mut Vec<Vec<u8>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:394-466
@@ -2210,10 +2218,16 @@ impl<'a> ListSet<'a, '_> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:86-131
     // The file is mapped as an OID list file is (`not_a_file`), then read as its kind's list
     // (`id_list`; a seqid list as text, `seqidlist::read_memory_si_list`, its ids as the file
-    // gives them, not in order). LOSAT refuses a token that NCBI's text reader reports (it writes
-    // a warning).
-    /// The index in `loaded` of the list of `kind` at `path`, read at its first use.
-    fn load(&mut self, kind: IdListKind, path: &'a [u8]) -> Result<usize, OidListError> {
+    // gives them, not in order). A token that NCBI's text reader drops is written at this read
+    // (`cerr`, `seqidlist::cerr_lines`), once per list file, and the other ids are read.
+    /// The index in `loaded` of the list of `kind` at `path`, read at its first use; the lines
+    /// of the read go to `cerr` ([`alias_oids`]).
+    fn load(
+        &mut self,
+        kind: IdListKind,
+        path: &'a [u8],
+        cerr: &mut Vec<Vec<u8>>,
+    ) -> Result<usize, OidListError> {
         if let Some(at) = self
             .loaded
             .iter()
@@ -2264,16 +2278,7 @@ impl<'a> ListSet<'a, '_> {
             IdListKind::Si => {
                 let mut warnings = Vec::new();
                 let read = super::seqidlist::read_memory_si_list(&bytes, &mut warnings);
-                if let Some(warning) = warnings.first() {
-                    return Err(OidListError::reader(SeqDbError::Unsupported {
-                        path: at.to_path_buf(),
-                        message: format!(
-                            "the seqid list of an alias file's SEQIDLIST has a token NCBI reports \
-                             (`{}`)",
-                            warning.trim()
-                        ),
-                    }));
-                }
+                super::seqidlist::cerr_lines(warnings, cerr);
                 let ids: Vec<super::isam::SiOid> =
                     read.into_iter().map(super::isam::SiOid::new).collect();
                 let count = ids.len();
@@ -2485,7 +2490,7 @@ fn volume_set<'a>(
         if !read {
             continue;
         }
-        let at = reach.lists.load(list.kind, &list.path)?;
+        let at = reach.lists.load(list.kind, &list.path, reach.cerr)?;
         let bits = reach.lists.volume_bits(at, reach.volume)?;
         reach.attached.push(at);
         filter = filter.intersect_with(OidSet::array(frame, bits), frame);
@@ -3036,6 +3041,7 @@ fn process_seqid_filters(
     entries_slot: &mut Option<Vec<super::filter::LmdbEntry>>,
     f_bits: &mut [u64],
     vol_lists: &mut [Vec<std::sync::Arc<AliasIdList>>],
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<(), OidListError> {
     if fnames.is_empty() {
         return Ok(());
@@ -3079,19 +3085,12 @@ fn process_seqid_filters(
         let file = {
             let bytes = super::seqidlist::read_memory_file(fname).map_err(OidListError::reader)?;
             let mut warnings = Vec::new();
-            let file = super::seqidlist::read_si_list_packed(&bytes, &mut warnings)
-                .map_err(|text| OidListError::reader(SeqDbError::NotFound(text.into_bytes())))?;
-            if let Some(warning) = warnings.first() {
-                return Err(OidListError::reader(SeqDbError::Unsupported {
-                    path: path_from_bytes(*fname),
-                    message: format!(
-                        "the seqid list of an alias file's SEQIDLIST has a token NCBI reports \
-                         (`{}`)",
-                        warning.trim()
-                    ),
-                }));
-            }
-            file
+            let file = super::seqidlist::read_si_list_packed(&bytes, &mut warnings);
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1314-1318
+            // The text reader writes a dropped token's line as it reads, before a binary list's
+            // error too.
+            super::seqidlist::cerr_lines(warnings, cerr);
+            file.map_err(|text| OidListError::reader(SeqDbError::NotFound(text.into_bytes())))?
         };
         let is_v4 = file.info.is_v4;
         let mut ids = file.ids;
@@ -3269,6 +3268,7 @@ fn v5_list_filters<'a>(
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
     words: &mut [u64],
     vol_lists: &mut [Vec<std::sync::Arc<AliasIdList>>],
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<bool, OidListError> {
     let mut seqid_fnames: Vec<&'a [u8]> = Vec::new();
     let mut seqid_vols: Vec<Vec<&'a [u8]>> = Vec::new();
@@ -3313,6 +3313,7 @@ fn v5_list_filters<'a>(
         &mut entries_slot,
         &mut f_bits,
         vol_lists,
+        cerr,
     )?;
     process_taxid_filters(
         &taxid_fnames,

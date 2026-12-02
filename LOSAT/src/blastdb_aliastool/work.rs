@@ -303,51 +303,20 @@ fn create_alias_file(
             return Ok(());
         }
     }
+    // Each `CSeqDB` writes the lines of the alias files' id lists it reads as it builds its OID
+    // list (`SeqDb::open_in_cerr`), before the log line or the error that follows.
     if let Some(dblist) = args.bytes("dblist") {
-        SeqDb::open_in(&dblist, seqtype, &search_path(settings)).map_err(Failure::Reader)?;
+        let mut cerr = Vec::new();
+        let opened = SeqDb::open_in_cerr(&dblist, seqtype, &search_path(settings), &mut cerr);
+        diag.cerr_lines(cerr);
+        opened.map_err(Failure::Reader)?;
     }
-    let created = match mode {
-        AliasMode::Names {
-            names,
-            list,
-            filter,
-        } => {
-            let names = match names {
-                Some(names) => names,
-                None => names_to_aggregate(args, "dblist", "dblist_file", stdin)?,
-            };
-            let names: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
-            Some(alias_file::create_alias_file(
-                &out,
-                &names,
-                seqtype,
-                &list,
-                &title,
-                filter,
-                &search_path(settings),
-            )?)
-        }
-        AliasMode::Volumes(num_volumes) => Some(alias_file::create_volumes_alias_file(
-            &out,
-            u32::try_from(num_volumes).unwrap_or_default(),
-            seqtype,
-            &title,
-            &search_path(settings),
-        )?),
-        AliasMode::OidMasks { db, mask } => {
-            alias_file::create_oid_mask_db(
-                &db,
-                &out,
-                seqtype,
-                mask,
-                &title,
-                &search_path(settings),
-            )?;
-            None
-        }
-        AliasMode::None => None,
-    };
-    if let Some(line) = created {
+    let mut cerr = Vec::new();
+    let created = create_alias_from_mode(
+        mode, args, settings, stdin, seqtype, &out, &title, &mut cerr,
+    );
+    diag.cerr_lines(cerr);
+    if let Some(line) = created? {
         diag.post_bytes(&line);
         if diag.closed() {
             return Ok(());
@@ -368,6 +337,64 @@ fn create_alias_file(
         add_vdbs(args, &filename, append, &title, stdin)?;
     }
     Ok(())
+}
+
+/// The alias file of `mode` (`-dblist`, `-dblist_file`, `-num_volumes` or `-db`); `Ok(Some)` is
+/// the log line, the lines of the reader's opens go to `cerr`.
+fn create_alias_from_mode(
+    mode: AliasMode,
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &mut Cin<'_>,
+    seqtype: SeqType,
+    out: &[u8],
+    title: &[u8],
+    cerr: &mut Vec<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(match mode {
+        AliasMode::Names {
+            names,
+            list,
+            filter,
+        } => {
+            let names = match names {
+                Some(names) => names,
+                None => names_to_aggregate(args, "dblist", "dblist_file", stdin)?,
+            };
+            let names: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+            Some(alias_file::create_alias_file(
+                out,
+                &names,
+                seqtype,
+                &list,
+                title,
+                filter,
+                &search_path(settings),
+                cerr,
+            )?)
+        }
+        AliasMode::Volumes(num_volumes) => Some(alias_file::create_volumes_alias_file(
+            out,
+            u32::try_from(num_volumes).unwrap_or_default(),
+            seqtype,
+            title,
+            &search_path(settings),
+            cerr,
+        )?),
+        AliasMode::OidMasks { db, mask } => {
+            alias_file::create_oid_mask_db(
+                &db,
+                out,
+                seqtype,
+                mask,
+                title,
+                &search_path(settings),
+                cerr,
+            )?;
+            None
+        }
+        AliasMode::None => None,
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:440-445

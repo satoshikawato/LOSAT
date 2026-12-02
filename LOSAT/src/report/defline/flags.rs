@@ -182,6 +182,13 @@ pub(crate) trait DeflineFeatures {
     fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {
         None
     }
+
+    /// For `CAutoDef::GetOneDefLine` (`create_defline.cpp:3974-3991`): returns the raw generated
+    /// AutoDef title when an `AutodefOptions` `User-object` descriptor is present on the Bioseq
+    /// or its ancestor sets.
+    fn autodef_title(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Complete borrowed inputs for `CDeflineGenerator::GenerateDefline`, populated either from a

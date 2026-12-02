@@ -111,7 +111,7 @@ Seq-entry ::= seq {
 }
 
 #[test]
-fn autodef_is_refused_only_when_entered_and_bypassed_for_tls_and_refseq_contig() {
+fn autodef_generates_title_when_entered_and_bypasses_tls_and_refseq_contig() {
     let autodef_nucl = b"\
 Seq-entry ::= seq {
   id { other { accession \"NZ_000001\" } },
@@ -122,8 +122,9 @@ Seq-entry ::= seq {
   inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" }
 }
 ";
-    let err = read_text_err(autodef_nucl);
-    assert!(matches!(err, WriteDbError::Unsupported(ref msg) if msg.contains("AutoDef")));
+    let generated = read_text_ok(autodef_nucl);
+    assert_eq!(generated.len(), 1);
+    assert_eq!(generated[0].title, b"Escherichia coli sequence");
 
     // NT_ (refseq contig -> m_IsNZ) and tech targeted (m_IsTLS) bypass AutoDef in NCBI.
     let bypassed = b"\

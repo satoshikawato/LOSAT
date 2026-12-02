@@ -1,0 +1,10 @@
+Seq-entry ::= seq {
+  id { local str "s1" },
+  descr { source { genome mitochondrion, org { taxname "Escherichia coli" } }, user { type str "AutodefOptions", data { { label str "FeatureListType", data str "Complete Genome" } } } },
+  inst {
+    repr raw,
+    mol dna,
+    length 120,
+    seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT"
+  }
+}

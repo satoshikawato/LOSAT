@@ -7,6 +7,7 @@
 
 use std::io::Read;
 
+use super::asn_autodef::descrs_have_autodef_options;
 use super::asn_defline::{generate_asn_bioseq_title, AsnTitle, HandleKey, TseFeatureIndex};
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank;
@@ -256,10 +257,16 @@ impl SeqEntrySource {
             named::SEQ_ENTRY
         };
         let phase_i = join_scope(V::new(ty, &root), is_set, warn)?;
-        let need_features = entry_needs_feature_index(&root, is_set);
+        let (need_features, has_autodef) = entry_scan_needs(&root, is_set);
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
-        let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
+        let mut features = need_features.then(|| {
+            let mut idx = Box::new(TseFeatureIndex::default());
+            if has_autodef {
+                idx.enable_autodef();
+            }
+            idx
+        });
         let segset_master = collect_tree(
             root,
             is_set,
@@ -462,17 +469,27 @@ impl SeqEntrySource {
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-930,3263-3414,3928-4107
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-821
+#[cfg(test)]
 fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
+    entry_scan_needs(root, is_set).0
+}
+
+fn entry_scan_needs(root: &Value, is_set: bool) -> (bool, bool) {
     const SEGSET: i32 = 2;
     // `(children left, whether the set or an ancestor has a source)` of each open set.
     let mut open: Vec<(std::slice::Iter<'_, Value>, bool)> = Vec::new();
     let mut next = Some((root, is_set, false));
+    let mut need_features = false;
+    let mut has_autodef = false;
     loop {
+        if need_features && has_autodef {
+            return (true, true);
+        }
         let (node, node_is_set, anc_has_source) = match next.take() {
             Some(node) => node,
             None => {
                 let Some((children, has_source)) = open.last_mut() else {
-                    return false;
+                    return (need_features, has_autodef);
                 };
                 match children.next() {
                     Some(child) => (child, false, *has_source),
@@ -488,13 +505,16 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
                 node.member(member::bioseq_set::CLASS.index()),
                 Some(Value::Enum(SEGSET))
             ) {
-                return true;
+                need_features = true;
             }
             let mut set_has_source = anc_has_source;
             if let Some(descrs) = node
                 .member(member::bioseq_set::DESCR.index())
                 .and_then(as_list)
             {
+                if !has_autodef && descrs_have_autodef_options(descrs) {
+                    has_autodef = true;
+                }
                 for desc in descrs {
                     let Some((c, inner)) = as_choice(desc) else {
                         continue;
@@ -511,7 +531,7 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
                             ))
                         )
                     {
-                        return true;
+                        need_features = true;
                     }
                 }
             }
@@ -532,8 +552,16 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
             if choice != member::seq_entry::SEQ.index() {
                 continue;
             }
-            if bioseq_needs_feature_index(inner, anc_has_source) {
-                return true;
+            if !has_autodef
+                && inner
+                    .member(member::bioseq::DESCR.index())
+                    .and_then(as_list)
+                    .is_some_and(descrs_have_autodef_options)
+            {
+                has_autodef = true;
+            }
+            if !need_features && bioseq_needs_feature_index(inner, anc_has_source) {
+                need_features = true;
             }
         }
     }
@@ -663,16 +691,17 @@ fn collect_tree(
                     let mut bio = inner;
                     let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
                     let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
+                    let bio_idx = bioseqs.len();
                     if let Some(features) = features.as_deref_mut() {
                         if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
                             features.scan_annots(annot_val);
+                            features.scan_autodef_annots(annot_val, Some(bio_idx), None);
                         }
                     }
                     let own_unver = is_unverified_descr(&descr);
                     let inst = bio
                         .take_member(member::bioseq::INST.index())
                         .unwrap_or(Value::Null);
-                    let bio_idx = bioseqs.len();
                     if chain == Chain::SegsetFirst {
                         segset_master = Some(bio_idx);
                     }
@@ -681,7 +710,17 @@ fn collect_tree(
                             Some(Value::Int(n)) => Some(*n as u64),
                             _ => None,
                         };
+                        let inst_repr = match inst.member(member::seq_inst::REPR.index()) {
+                            Some(Value::Enum(r)) => *r,
+                            _ => 0,
+                        };
                         features.record_bioseq(bio_idx, inst_len, &inst);
+                        features.record_autodef_bioseq(
+                            bio_idx,
+                            parent_set,
+                            inst_repr,
+                            inst_len.unwrap_or(0),
+                        );
                     }
                     bioseqs.push(BioseqSlot {
                         parent_set,
@@ -714,15 +753,17 @@ fn collect_tree(
                     _ => 0,
                 };
                 let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
+                let set_idx = sets.len();
                 if let Some(features) = features.as_deref_mut() {
+                    features.record_autodef_set(parent_set, class);
                     if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
                         features.scan_annots(annot_val);
+                        features.scan_autodef_annots(annot_val, None, Some(set_idx));
                     }
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).
                 let nuc_prot_unver = class == 1 && is_unverified_descr(&descr);
-                let set_idx = sets.len();
                 sets.push(SetNode {
                     parent: parent_set,
                     descr,

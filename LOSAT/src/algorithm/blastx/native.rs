@@ -391,7 +391,6 @@ fn run_inner(
                 args.db_mask.option().as_ref(),
                 &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
                 program,
-                args.app(),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -795,7 +794,7 @@ fn run_inner(
                 longest,
                 scan_count,
                 allow_long,
-                database.app.name(),
+                database.program,
             ))
         }
         _ => None,

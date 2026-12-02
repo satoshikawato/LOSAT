@@ -195,7 +195,7 @@ impl HeldRecord {
             defline: to_u32(defline.len()),
             local_id: to_u32(local_bytes.len()),
             letters: to_u32(whole.len()),
-            flags: u8::from(source.is_some()) * HAS_SOURCE | pack_flag | local_flags,
+            flags: (u8::from(source.is_some()) * HAS_SOURCE) | pack_flag | local_flags,
             extra,
             block: block.into_boxed_slice(),
         }

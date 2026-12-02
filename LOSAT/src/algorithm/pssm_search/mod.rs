@@ -386,12 +386,12 @@ impl PsiSearch {
 
     /// The query that NCBI's scope holds for the PSSM of `-in_pssm`: the PSSM's Bioseq, which
     /// psiblast and tblastn add to the scope with its Seq-ids `query_ids` before the search
-    /// (`query_batch::QueryScope::of_bioseq_ids`; psiblast_app.cpp:537, tblastn_app.cpp:226), for
+    /// (`query_batch::index_of_bioseq_ids`; psiblast_app.cpp:537, tblastn_app.cpp:226), for
     /// the stop of a batch's prefetch (`common::database::PrefetchQueries`). A later round's PSSM
     /// of a FASTA query (`from_engine`) has no ids of its own: the scope then holds the query's
     /// batch (`blastp::blast_engine::psi_round`).
-    pub(crate) fn query_scope(&self) -> crate::blastinput::query_batch::QueryScope {
-        crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&self.query_ids)
+    pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
+        crate::blastinput::query_batch::index_of_bioseq_ids(&self.query_ids)
     }
 
     /// The id of the query's Seq-loc of `-in_pssm` (`query_ids`), `None` for a FASTA query.
@@ -413,13 +413,20 @@ impl PsiSearch {
     /// query's offsets, 0 to the range's length, so the range's first letter meets the record's
     /// first row (NCBI 2.17.0 `-query_loc 20-300 -num_iterations 3`: round 2 aligns rows 19-190,
     /// round 1's alignment, as the record's letters 39-210 at 4.494 % identities; series Q, Q4a).
-    /// No row past the range is read: the kernels, the lookup table of the query's offsets and
-    /// the position-based composition-based statistics index the PSSM by the query's offset in
-    /// its range (`pssm_search::rows`), and the Karlin values are the PSSM's own (NCBI's debug
-    /// build asserts that the PSSM has the query's length in the redo, blast_kappa.c:3066; the
-    /// release build, the reference, does not). Without `-query_loc` the query is the record and
-    /// every row is read. `PsiBlastSetupScoreBlock`'s warnings look at every row
-    /// (`setup_messages`, made by the caller from the engine's PSSM).
+    /// The kernels, the lookup table of the query's offsets and the position-based
+    /// composition-based statistics index the PSSM by the query's offset in its range
+    /// (`pssm_search::rows`), and the Karlin values are the PSSM's own (NCBI's debug build
+    /// asserts that the PSSM has the query's length in the redo, blast_kappa.c:3066; the release
+    /// build, the reference, does not). NCBI's matrix still has a row for every letter of the
+    /// record (`PsiBlastSetupScoreBlock`, psiblast_aux_priv.cpp:130-144), and the search keeps
+    /// them all (`QueryPssm::of_range`): the gapped start's window of a one-hit HSP of negative
+    /// length reads the rows after the range's (`gapalign::pssm_gapped_start`), and an alignment
+    /// from a start it puts past the range reads them to its left. The redo scales only the
+    /// range's rows (its matrix has `queryInfo->max_length` rows, blast_kappa.c:2459-2461) in its
+    /// copy of the score block's matrix, which keeps the record's rows after them unscaled
+    /// (blast_kappa.c:2808-2825); the frequency ratios are the range's. Without `-query_loc` the
+    /// query is the record and the rows are the query's. `PsiBlastSetupScoreBlock`'s warnings
+    /// look at every row (`setup_messages`, made by the caller from the engine's PSSM).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:303-310
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:157-161 (`s_GetQueryBioseq`)
@@ -436,9 +443,7 @@ impl PsiSearch {
         let stat = |value: f64| (value != 0.0).then_some(value);
         let read = query.seq().len();
         Self {
-            pssm: rows::QueryPssm {
-                rows: pssm.scores[..read].to_vec(),
-            },
+            pssm: rows::QueryPssm::of_range(pssm.scores.clone(), read),
             freq_ratios: pssm
                 .diagnostics
                 .frequency_ratios

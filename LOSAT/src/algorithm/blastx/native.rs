@@ -19,7 +19,7 @@ use super::{
     runtime::BatchResults,
     subjects::{Subjects, UnreadableSubjects},
 };
-use crate::algorithm::common::database::{prefetches_subjects, PreliminaryReadError};
+use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
@@ -44,14 +44,6 @@ pub(crate) fn engine(message: impl fmt::Display) -> anyhow::Error {
     crate::blastinput::app::engine_error(message.to_string())
 }
 
-/// The error of the database's sequences (`BlastxDatabase::x_check_stores`, or a read of
-/// `x_db_stream.rs`): NCBI's engine error of a reader error, or LOSAT's refusal as it is.
-fn database_error(kept: anyhow::Error) -> anyhow::Error {
-    match kept.downcast::<PreliminaryReadError>() {
-        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
-        Err(refusal) => refusal,
-    }
-}
 /// The error of writing one batch's archive: the encoder's refusal of a byte NCBI writes as `#`
 /// (`SerialError`; a document with such a byte is written through `Traced`, `write_archive`, so
 /// only a string that its check does not see reaches it) is LOSAT's refusal, not an error of
@@ -232,7 +224,11 @@ fn run_inner(
     let list = match args.database_name() {
         Some(_) => args
             .db_filter
-            .resolve(&settings, args.app_name(), &mut stderr)
+            .resolve(
+                &settings,
+                args.app_name(),
+                &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
+            )
             .map_err(early_archive_error)?,
         None => None,
     };
@@ -631,6 +627,8 @@ fn run_inner(
             failure,
         )
     });
+    // `-query -`: `cin`, which is tied to `cout` (`ostream::before_read`).
+    let from_cin = query_file.is_standard_input();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
     let mut query_stream =
         query_settings.stream(query_file, archive.is_some() || strategy.is_some());
@@ -983,10 +981,11 @@ fn run_inner(
             .map_err(refused),
         }
     };
-    // NCBI: a batch size of 0 makes the first batch empty, and its query factory refuses it.
-    if batch_size == 0 && !query_stream.at_eof() {
-        return Err(engine("Empty CBlastQueryVector"));
-    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+    // The run waits where it reads its queries (`ostream::before_read`): before the first batch
+    // (after the prolog) and after each batch is delivered (searched and reported, or queued with
+    // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
+    // reads no more (`input_source::read_source_batches`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
@@ -996,6 +995,7 @@ fn run_inner(
             query_range.as_ref(),
             deliver,
             warn,
+            &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
     };
     let mut render = |diagnostics: &mut dyn Write,
@@ -1087,7 +1087,7 @@ pub(super) struct ReportedAsks {
     /// headers (`HeaderReader::new`).
     one_by_one: bool,
     /// What the reports do with a subject whose lookup throws where a batch's prefetch is off
-    /// (`FormatThrow::and` of the reports, for `HitLoads::of`).
+    /// (`FormatThrow::and` of the reports, for `HitLoads::of_call`).
     throw: crate::report::db_subject::FormatThrow,
     /// Whether a report writes otherwise where every load of a subject with a positive taxid
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.
@@ -1240,13 +1240,13 @@ impl ReportedAsks {
 
 /// The read error of a query batch's reported sequences as the run reports it: NCBI's reader
 /// error of a header file (`ErrorAfterBatchReports`) or of a record's residues (`XReadError`,
-/// `database_error`), or LOSAT's refusal as it is.
+/// `database::batch_read_error`), or LOSAT's refusal as it is.
 fn reported_error(error: anyhow::Error) -> anyhow::Error {
     match error.downcast::<ErrorAfterBatchReports>() {
         Ok(header) => header.error,
         // A failed read of a record's residues.
         Err(error) => match error.downcast::<super::x_db_stream::XReadError>() {
-            Ok(super::x_db_stream::XReadError(kept)) => database_error(kept),
+            Ok(super::x_db_stream::XReadError(kept)) => batch_read_error(kept),
             Err(error) => error,
         },
     }
@@ -1461,7 +1461,7 @@ impl BatchPrefetch {
 /// NCBI's scope of the query records at the prefetch of each query batch of a BLASTX run
 /// (`common::database::PrefetchQueries`), whose reader drops each batch once it is reported: the
 /// batch's records (those that the `-query_loc` range skipped included, `input::shown_ids`;
-/// `query_batch::QueryScope::of_shown`), and in outfmt 5, whose scope the formatter keeps, those
+/// `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter keeps, those
 /// of the batches before, which the run keeps as they are reported (`reported`), against a
 /// database whose prefetch can stop only (`BlastxDatabase::prefetch_can_stop`, asked at the first
 /// batch reported; review 3 of line DBID loadord, M1). `query_batch::QueryScopes`, the owner of the
@@ -1472,7 +1472,7 @@ impl BatchPrefetch {
 pub(super) struct BatchScopes<'a> {
     /// The run's database where its reports include outfmt 5.
     database: Option<&'a BlastxDatabase>,
-    before: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScope>>,
+    before: std::cell::RefCell<Option<crate::seqid::relation::QueryIndex>>,
     /// Whether the database's prefetch can stop, asked once.
     keeps: std::cell::OnceCell<bool>,
 }
@@ -1489,12 +1489,9 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The scope at the prefetch of the batch of the records `queries`.
-    pub(super) fn of_batch(
-        &self,
-        queries: &[FastaRecord],
-    ) -> crate::blastinput::query_batch::QueryScope {
+    pub(super) fn of_batch(&self, queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
         let mut scope =
-            crate::blastinput::query_batch::QueryScope::of_shown(super::input::shown_ids(queries));
+            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
         if let Some(before) = self.before.borrow().as_ref() {
             scope.extend(before);
         }
@@ -1511,7 +1508,7 @@ impl<'a> BatchScopes<'a> {
             return;
         }
         let batch =
-            crate::blastinput::query_batch::QueryScope::of_shown(super::input::shown_ids(queries));
+            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
         self.before
             .borrow_mut()
             .get_or_insert_with(Default::default)
@@ -1853,7 +1850,7 @@ pub(super) fn database_search_error(
         Ok(super::x_db_stream::XPastHead(error)) => {
             if let Some(stream) = x_stream.filter(|stream| !stream.x_checked()) {
                 if let Some(first) = stream.x_first_error() {
-                    return database_error(first);
+                    return batch_read_error(first);
                 }
             }
             error
@@ -1868,14 +1865,14 @@ pub(super) fn database_search_error(
             .borrow_mut()
             .take()
             .expect("the database's error, raised once");
-        return database_error(kept);
+        return batch_read_error(kept);
     }
     // A read or a check of the database that failed during the search, reported as the
     // check's error while the reads have not checked every sequence (the first sequence in
     // ordinal order that fails, whichever the search's threads read first; the search's own
     // where the check finds none), and as its own after that (a file changed during the run).
     match error.downcast::<super::x_db_stream::XReadError>() {
-        Ok(super::x_db_stream::XReadError(kept)) => database_error(match x_stream {
+        Ok(super::x_db_stream::XReadError(kept)) => batch_read_error(match x_stream {
             Some(stream) if !stream.x_checked() => stream.x_first_error().unwrap_or(kept),
             _ => kept,
         }),
@@ -2073,20 +2070,27 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
         )?;
-        let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) else {
-            return Ok(());
-        };
-        requests.write(
-            strategy,
-            queries_before,
-            queries,
-            queries.first().map(FastaRecord::placement),
-        )?;
-        let posts = strategy.take_all_posts();
-        if self.held.is_some_and(|held| held.push_posts(posts.clone())) {
-            return Ok(());
+        let mut posts = crate::report::diag_log::Posts::new();
+        if let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) {
+            requests.write(
+                strategy,
+                queries_before,
+                queries,
+                queries.first().map(FastaRecord::placement),
+            )?;
+            posts = strategy.take_all_posts();
+            if self.held.is_some_and(|held| held.push_posts(posts.clone())) {
+                posts = crate::report::diag_log::Posts::new();
+            }
         }
-        Ok(posts.write(diagnostics, self.archive)?)
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-279
+        // The batch's search follows: what NCBI wrote before it is made, with or without the
+        // strategy file (`ostream::before_wait`).
+        Ok(crate::report::ostream::before_wait(
+            &posts,
+            diagnostics,
+            self.archive,
+        )?)
     }
 
     /// The batch `queries` (after `queries_before` queries) is reported with the results
@@ -2253,6 +2257,7 @@ pub(super) fn run_query_batches(
                     x_lookahead,
                     x_max_live,
                     x_max_places,
+                    super::search::x_bx_mem::redo_board(pool),
                     &mut *read,
                     // Dispatch point (LOSAT_X_BXCAPFILL, in the strict set): in the capped
                     // flow a reader batch of one unit is prepared by a task of its own before
@@ -2968,6 +2973,7 @@ fn x_flow(
     lookahead: usize,
     max_live: usize,
     max_places: usize,
+    redo_board: Option<&std::sync::Arc<super::runtime::x_redo_board::XRedoBoard>>,
     read: &mut QueryBatchReader<'_>,
     split: &dyn Fn(&[FastaRecord]) -> Vec<XUnit>,
     prepare: &(dyn Fn(&[FastaRecord], Option<&std::sync::Arc<ReaderBatchShape>>) -> Result<UnitPrep>
@@ -3013,6 +3019,7 @@ fn x_flow(
         lookahead: usize,
         max_live: usize,
         max_places: usize,
+        redo_board: Option<&'f std::sync::Arc<super::runtime::x_redo_board::XRedoBoard>>,
         search: &'f (dyn Fn(&XUnit, bool, &dyn Fn()) -> Result<Vec<BatchResults>> + Sync),
     }
     impl XLaunch<'_> {
@@ -3099,7 +3106,11 @@ fn x_flow(
                 }
             }
             let sender = sender.clone();
+            // Mark this batch as waiting to start so active redo helpers yield the pool to it
+            // (`x_redo_board::XStartingBatch`); dropped as soon as a worker begins the task.
+            let starting = self.redo_board.map(|board| board.begin_starting_batch());
             scope.spawn(move |scope| {
+                drop(starting);
                 // The places are given back once: at the end of the scan, or with the search
                 // (a batch without a valid context, or an error before its batch end).
                 let given = std::cell::Cell::new(false);
@@ -3138,6 +3149,7 @@ fn x_flow(
         lookahead,
         max_live,
         max_places,
+        redo_board,
         search,
     };
     // Marks the writing ended when the scope's body returns or unwinds, before the scope waits

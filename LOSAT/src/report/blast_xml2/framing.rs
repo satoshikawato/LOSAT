@@ -27,19 +27,21 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
+use crate::ncbi_exception::NcbiException;
 use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
-use crate::report::serial::xml::{XmlThrow, XML2_ROOT_ATTRIBUTES};
+use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
 /// What a report's writer hands the framing with the report's bytes (`Xml2Document::report`):
 /// what NCBI posts while it writes the report (`DocumentPost`, at offsets of the report), and the
-/// exception of a 14 side file, which ends the run when the report is written (blastxml2_format.cpp:
-/// 768-778 has no `catch`; outfmt 16's report catches its exception and posts it,
-/// `report::blast_xml2::writer`). Dropping it loses them, so it is `must_use`.
+/// exception of a 14 or 13 side file, which ends the run when the report is written
+/// (blastxml2_format.cpp:768-778 and 859-869 have no `catch`; outfmt 16's and 15's reports catch
+/// their exceptions and post them, `report::blast_xml2::writer`). Dropping it loses them, so it is
+/// `must_use`.
 #[derive(Clone, Debug, Default)]
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<XmlThrow>>,
+    pub ends_run: Option<Box<NcbiException>>,
 }
 
 /// Which of NCBI's four document forms a run writes.
@@ -216,14 +218,18 @@ pub fn prolog_bytes(kind: Xml2Kind) -> Vec<u8> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:95-110
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-612
-/// What the held report of a `-subject` run keeps for the results that join it
-/// (`XmlQuery::joins_held`, `Xml2Writer`): where its last `Search` ends, the id, title and length
-/// that its first `Search` shows and the masks that it lists and applies (NCBI's report shows
-/// every `Search` with its query `m_Query` and the masks of its first result), and whether its
-/// stream threw (no later `Search` is written). The buffers are reused from report to report.
+/// What the held report of a `-subject` or iterative run keeps for the results that join it
+/// (`XmlQuery::joins_held`, `Xml2Writer`): where its last `Search` ends (its last `Iteration`, of
+/// an iterative database search), how many results it holds (`count`, which numbers the next
+/// `Iteration`), the id, title and length that its first `Search` shows and the masks that it
+/// lists and applies (NCBI's report shows every `Search` with its query `m_Query` and the masks
+/// of its first result), and whether its stream threw (no later `Search` is written). The
+/// buffers are reused from report to report.
 #[derive(Clone, Debug, Default)]
 pub struct HeldSearches {
     pub(super) end: usize,
+    /// Number of searches (or iterations) currently in the held report.
+    pub(super) count: i32,
     pub(super) id: Vec<u8>,
     pub(super) title: Vec<u8>,
     pub(super) len: i32,
@@ -293,8 +299,9 @@ impl Xml2Document<RunSideFiles> {
 }
 
 /// The framing state that one report call hands to the next when a run's reports are written by
-/// several calls (the BLASTP block search, `x_query_blocks.rs`): the count of reports written, whether
-/// the start of the document has been written, and the held report of a `-subject` run.
+/// several calls (psiblast's rounds, each a call of its own, `blastp::blast_engine::psi_round`; the
+/// BLASTP block search, `x_query_blocks.rs`): the count of reports written, whether the start of
+/// the document has been written, and the held report of a `-subject` or iterative run.
 #[derive(Default)]
 pub struct Xml2Carry {
     written: u32,
@@ -304,6 +311,53 @@ pub struct Xml2Carry {
     has_pending: bool,
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
     held: HeldSearches,
+}
+
+/// The framing states of a run's output formats (`Xml2Carry`, by the format's place in the run's
+/// outputs), which the run's report calls hand on: a call's document of an XML2 or JSON format
+/// takes the state of its format (`take`) and puts it back after its reports (`put`).
+#[derive(Default)]
+pub struct Xml2Carries {
+    carries: std::sync::Mutex<Vec<Xml2Carry>>,
+}
+
+impl Xml2Carries {
+    /// The state that the calls before handed on for the format at `format`, leaving a new one
+    /// (a run's first call gets a new one).
+    pub fn take(&self, format: usize) -> Xml2Carry {
+        let mut carries = self
+            .carries
+            .lock()
+            .expect("the carries of the run's formats");
+        carries
+            .get_mut(format)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Hands the state `carry` of the format at `format` on to the next call.
+    pub fn put(&self, format: usize, carry: Xml2Carry) {
+        let mut carries = self
+            .carries
+            .lock()
+            .expect("the carries of the run's formats");
+        if carries.len() <= format {
+            carries.resize_with(format + 1, Xml2Carry::default);
+        }
+        carries[format] = carry;
+    }
+
+    /// Appends to `out` the start of the document of kind `kind` of the format at `format`
+    /// (`Xml2Document::start`) unless a call wrote it, and hands the started document on: the
+    /// calls after it write no start of their own. psiblast's round driver starts the documents
+    /// before what it writes into the report's stream ahead of the run's first call (a PSSM
+    /// query's search strategy request, `blastp::blast_engine::psi_round`).
+    pub fn start(&self, format: usize, kind: Xml2Kind, out: &mut Vec<u8>) {
+        let mut document = Xml2Document::with_files(kind, false, NoSideFiles);
+        document.resume(self.take(format));
+        document.start(out);
+        self.put(format, document.take_carry());
+    }
 }
 
 impl<F: SideFiles> Xml2Document<F> {
@@ -396,6 +450,20 @@ impl<F: SideFiles> Xml2Document<F> {
         make: impl FnOnce(usize, &mut Vec<u8>) -> Result<MadeReport>,
     ) -> Result<()> {
         self.prolog(out);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+        // A held report whose making raised an exception ends a run of outfmt 13 and 14 where it
+        // is written, at the arrival of the next query's first result, which NCBI only
+        // accumulates there: the run never makes the arriving report (the walk of the loads ends
+        // the run at its arrival, `db_subject::CallReads::held`, so none of its `Hit`s loads).
+        if self.delayed && self.has_pending && self.kind.is_files() {
+            if let Some(exception) = self.pending_failure.take() {
+                self.has_pending = false;
+                self.pending.clear();
+                self.pending_made = MadeReport::default();
+                report.clear();
+                return self.failed(exception);
+            }
+        }
         // The report written now: this one, or for a `-subject` run the one held before it.
         if !self.delayed || self.has_pending {
             self.separator(out);
@@ -534,9 +602,9 @@ impl<F: SideFiles> Xml2Document<F> {
             }));
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:775-777
         // The subjects' loads (`s_FillBlastOutput`) and the posts come before the exception.
-        if let Some(thrown) = ends_run {
+        if let Some(exception) = ends_run {
             self.files.write_file(self.written, report)?;
-            self.posts.ends_run = Some(Box::new(thrown.exception()));
+            self.posts.ends_run = Some(exception);
             return Ok(());
         }
         match self.kind {

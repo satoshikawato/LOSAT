@@ -306,7 +306,8 @@ pub(crate) struct MakeblastdbEnd {
 /// makeblastdb with the words `argv` (after the program's name), as the command line runs them
 /// (`cli::main_entry`): the application start, the versions, the configuration load, NCBI's
 /// reader, `-dryrun`, LOSAT's refusals and settings and makeblastdb's checks of the environment and
-/// the registry, then the build (`makeblastdb::run_in`; not for `MakeblastdbCall::WebCheck`).
+/// the registry, then the build (`makeblastdb::run_in`; for `MakeblastdbCall::WebCheck` its steps up
+/// to and with the log's opening, `makeblastdb::Steps::Check`).
 /// `input` is the command line's standard input, `output` its standard output and `diagnostics`
 /// its standard error, which get the bytes that the command line writes there. The files of
 /// `-logfile` go to `files` (`RunFiles::Disk` for the library; for LOSAT Web a `Receiver` whose
@@ -490,6 +491,8 @@ fn makeblastdb_started(
         }
     };
     let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
+    // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
+    diag.ignore_sigpipe();
     let read = crate::ncbi_app::read(
         tool,
         &words,
@@ -544,16 +547,27 @@ fn makeblastdb_started(
     if let Err(reason) = checked {
         return (1, Err(refused(recorded, reason.as_bytes())));
     }
-    if call == MakeblastdbCall::WebCheck {
-        return (0, Ok(()));
-    }
-    let now = LocalTime::now();
+    // LOSAT Web's check takes the build's own steps up to and with the log's opening of
+    // `-logfile`, which it resolves without opening it (`makeblastdb::Steps::Check`; line NP WW4f,
+    // 2026-11-28).
+    let now;
+    let steps = match call {
+        MakeblastdbCall::WebCheck => makeblastdb::Steps::Check {
+            target: &opened.target,
+        },
+        MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
+            now = LocalTime::now();
+            makeblastdb::Steps::Build {
+                env: makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
+                now: now.as_ref(),
+                platform: Platform::host(),
+            }
+        }
+    };
     let status = makeblastdb::run_in(
         &args,
-        makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
+        steps,
         &settings,
-        now.as_ref(),
-        Platform::host(),
         (input, output, &mut recorded),
         files,
     );

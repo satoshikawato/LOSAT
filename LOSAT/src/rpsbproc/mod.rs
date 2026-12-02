@@ -941,7 +941,7 @@ fn run_sessions<R: Read>(
     loop {
         let archive = stream.next_archive();
         let report: &mut Report = stream.posts();
-        let archive = match archive {
+        let mut archive = match archive {
             Ok(Some(archive)) => archive,
             Ok(None) => break,
             Err(refusal) => return Outcome::refused(refusal.message),
@@ -963,7 +963,7 @@ fn run_sessions<R: Read>(
             }
         }
         report.progress(&format!("RPSBlast session {session} start..."));
-        let RequestBody::QueueSearch(search) = &archive.body else {
+        let RequestBody::QueueSearch(search) = &mut archive.body else {
             report
                 .post("Wrong type of request data: CBlast4_request_body::e_Queue_search expected");
             return Outcome::Exit(E_INPUT_DATA_ERROR);
@@ -1042,7 +1042,7 @@ fn run_sessions<R: Read>(
             }
         }
         report.endl();
-        let Queries::BioseqSet(entries) = &search.queries else {
+        let Queries::BioseqSet(entries) = &mut search.queries else {
             report.post("Wrong type of request data: CBlast4_queries::e_Bioseq_set expected");
             return Outcome::Exit(E_INPUT_DATA_ERROR);
         };

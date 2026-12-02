@@ -16,10 +16,11 @@
 //! batch before its reports). The outfmt 0 to 4 prolog and outfmt 20's line of the field names are
 //! the driver's, before the first batch and so before a PSSM query's request and files
 //! (`write_pairwise_prologs`); the prologs that come with the first report come with the first call
-//! (`x_prolog`); every call writes no epilog, which the driver writes after the last query (outfmt
-//! 7's count is that of the rounds). The PSSM files are written between the calls, where NCBI
-//! writes them, after the report of the round before (with `-in_pssm` the input PSSM before round
-//! 1, `algorithm::psiblast::in_pssm_files`).
+//! (`x_prolog`), except a PSSM query's start of the XML2 and JSON documents, which the driver
+//! writes before the query's request (`start_round_documents`); every call writes no epilog, which
+//! the driver writes after the last query (outfmt 7's count is that of the rounds). The PSSM files
+//! are written between the calls, where NCBI writes them, after the report of the round before
+//! (with `-in_pssm` the input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -196,6 +197,26 @@ pub(super) fn search_rounds(
         outputs.diagnostics.write_all(&warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
         return Err(error);
+    }
+    Ok(())
+}
+
+/// The start of the XML2 and JSON documents of the run's formats (`PrintProlog`, cited at
+/// `run_queries`), where the driver writes it before the first call: once, through the documents
+/// that the rounds' calls continue (`Xml2Carries::start`), so that no call writes it again; then
+/// flushed, as the first report's start is.
+fn start_round_documents(
+    outputs: &mut ReportOutputs<'_>,
+    xml2_carries: &crate::report::blast_xml2::Xml2Carries,
+) -> Result<()> {
+    for (format_index, format) in outputs.formats.iter_mut().enumerate() {
+        if let Some(kind) = super::blastp_xml2_kind(format.outfmt) {
+            let mut start = Vec::new();
+            xml2_carries.start(format_index, kind, &mut start);
+            let mut writer = format.sink.open()?;
+            writer.write_all(&start)?;
+            writer.flush()?;
+        }
     }
     Ok(())
 }
@@ -564,6 +585,7 @@ fn round_io(
             .psi_search
             .as_deref()
             .and_then(|psi| psi.query_seq_loc_id().cloned()),
+        fasta_query: args.psi_search.is_none(),
         silent: args.delta.is_some() && plan.num_iterations == 1,
         extra_result,
         pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
@@ -576,8 +598,10 @@ fn round_io(
 /// (`BlastpReports`): the reader's messages before its report (`reader_warnings`), the result sets
 /// formatted before it (`calls`, NCBI's `m_QueriesFormatted`: BLAST XML numbers each round's
 /// `Iteration` after them and writes its header with the first), whether its outfmt 0 report starts
-/// with the prolog (`prolog`), its round (`io`), and the query records in NCBI's scope for the
-/// batch (`scope_records`).
+/// with the prolog (`prolog`), its round (`io`), the query records in NCBI's scope for the
+/// batch (`scope_records`), and the XML2 and JSON documents of the run's formats that every round's
+/// call continues (`xml2_carries`, `run_queries`' one per run; `None` for deltablast's batch,
+/// whose outfmt 13 to 16 LOSAT refuses, `psiblast::args::writes_outfmt`).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -588,6 +612,7 @@ fn round_reports<'r>(
     query: usize,
     searched_queries: &'r [FastaRecord],
     scope_records: super::ScopeRecords<'r>,
+    xml2_carries: Option<&'r crate::report::blast_xml2::Xml2Carries>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -595,7 +620,7 @@ fn round_reports<'r>(
         epilog: false,
         x_prolog: prolog,
         x_queries_before: calls,
-        x_xml2_carry: None,
+        xml2_carries,
         last_call: false,
         psi_round: Some(io),
         stopped_pssms: None,
@@ -614,17 +639,19 @@ fn round_reports<'r>(
 
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
-/// reports of the rounds before (`search`'s rule for the batches): psiblast writes the outfmt 0
-/// prolog if nothing was written (`calls` 0), and the reader's messages of a batch whose first
-/// round fails (`reader_warnings`, with NCBI's posts of the bytes replaced in the query's request,
-/// which round 1's report did not place); deltablast wrote both at the start of its batch. Then
-/// NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made it
-/// before the failure (once per run: a round before posted its own).
+/// reports of the rounds before (`search`'s rule for the batches): psiblast writes the start of the
+/// XML2 and JSON documents if nothing wrote it (`prolog`: no call reported before the failed one,
+/// and the driver wrote no start before a PSSM query's request, `start_round_documents`), and the
+/// reader's messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of
+/// the bytes replaced in the query's request, which round 1's report did not place); deltablast
+/// wrote both at the start of its batch. Then NCBI's warning of its first read of a UTF8String
+/// header, where the round's Seq-aligns made it before the failure (once per run: a round before
+/// posted its own).
 #[allow(clippy::too_many_arguments)]
 fn round_call_error(
     error: anyhow::Error,
     args: &ResolvedBlastpArgs,
-    calls: usize,
+    prolog: bool,
     round: u32,
     reader_warnings: &[u8],
     subject_source: BlastpSubjectSource<'_>,
@@ -638,7 +665,8 @@ fn round_call_error(
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
     // NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made
     // it before the failure (once per run: a round before posted its own), then the posts of the
-    // titles that its Seq-aligns read before the failure. Checked before the round writes its
+    // titles that its Seq-aligns read before the failure, then those of its prefetch where it
+    // fails after it (`ErrorAfterBatchReports::prefetch_posts`). Checked before the round writes its
     // prolog or warnings so a refusal of the failed round's title posts (e.g. both 803.10 and
     // 803.7 in one round) stops cleanly when nothing has been written yet.
     let database = subject_source.database();
@@ -653,14 +681,14 @@ fn round_call_error(
         None => Default::default(),
     };
     let delta = args.delta.is_some();
-    if calls == 0 {
+    if prolog {
         write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
     }
     if round == 1 && !delta {
         outputs.diagnostics.write_all(reader_warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
     }
-    for posts in utf8.iter().chain([&titled]) {
+    for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     Ok(failure.error)
@@ -1006,7 +1034,7 @@ impl DomainCall<'_> {
             epilog: false,
             x_prolog: false,
             x_queries_before: self.formatted,
-            x_xml2_carry: None,
+            xml2_carries: None,
             last_call: false,
             psi_round: None,
             stopped_pssms: None,
@@ -1102,7 +1130,7 @@ fn search_delta_batch(
         round_call_error(
             error,
             &domain.args,
-            formatted.max(1),
+            false,
             1,
             &[],
             domain.subject_source(),
@@ -1252,6 +1280,7 @@ fn search_delta_batch(
                     query,
                     searched_queries,
                     scope_records,
+                    None,
                 ),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
@@ -1264,7 +1293,7 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls,
+                            *calls == 0,
                             1,
                             &[],
                             subject_source,
@@ -1383,6 +1412,7 @@ fn search_delta_batch(
                     call.query,
                     searched_queries,
                     scope_records,
+                    None,
                 ),
             );
             match done {
@@ -1392,7 +1422,7 @@ fn search_delta_batch(
                         return Err(round_call_error(
                             error,
                             args,
-                            *calls,
+                            *calls == 0,
                             1,
                             &[],
                             subject_source,
@@ -1504,13 +1534,14 @@ fn search_delta_batch(
                 call.query,
                 searched_queries,
                 scope_records,
+                None,
             ),
         );
         if let Err(error) = reported {
             return Err(round_call_error(
                 error,
                 args,
-                call.formatted.max(1),
+                false,
                 1,
                 &[],
                 subject_source,
@@ -1595,6 +1626,12 @@ fn run_queries(
     let mut carried_ascii: Option<Vec<(&'static str, KarlinBlk)>> = None;
     // The rounds formatted so far (`m_QueriesFormatted`: each round's `PrintOneResultSet`).
     let mut calls = 0usize;
+    // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
+    // formatter holds a query's report across its rounds (`Xml2Carries`).
+    let xml2_carries = crate::report::blast_xml2::Xml2Carries::default();
+    // Whether the driver wrote the start of those documents (`start_round_documents`, before a
+    // PSSM query's request); else the run's first call writes it with its report (`x_prolog`).
+    let mut documents_started = false;
     for (batch, &(input_start, first_query)) in batches.starts.iter().enumerate() {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
@@ -1761,31 +1798,23 @@ fn run_queries(
                                 write_round_pssm(args, &mut files, current, outputs)?
                             }
                             (None, Some(input)) if round == 1 => {
+                                // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506
+                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
+                                // the query's request (`SaveSearchStrategy`, :340), which the posts
+                                // below release into the report's stream where it is the stream of
+                                // `-export_search_strategy -` (`ostream::CoutStrategy`), and before
+                                // a file that cannot be written, or NCBI's throw in it, stops the
+                                // run here: round 1's call then writes no start of its own.
+                                start_round_documents(outputs, &xml2_carries)?;
+                                documents_started = true;
                                 // NCBI's posts of the bytes replaced in the search strategy request
                                 // (written above, before round 1) come before those of the PSSM
                                 // file that round 1 writes.
                                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
                                 write_file_posts(args, &input.posts, outputs)?;
-                                // NCBI's prolog comes before the rounds (`PrintProlog`), so before
-                                // a file that cannot be written, or NCBI's throw in it, stops the
-                                // run here.
-                                let written = files
-                                    .write(input.asn.as_deref(), input.ascii.as_deref())
-                                    .and_then(|()| match input.thrown.take() {
-                                        Some(thrown) => Err(thrown.into()),
-                                        None => Ok(()),
-                                    });
-                                if let Err(error) = written {
-                                    if calls == 0 {
-                                        write_pairwise_prologs(
-                                            args,
-                                            subject_source,
-                                            subject_label,
-                                            outputs,
-                                            false,
-                                        )?;
-                                    }
-                                    return Err(error);
+                                files.write(input.asn.as_deref(), input.ascii.as_deref())?;
+                                if let Some(thrown) = input.thrown.take() {
+                                    return Err(thrown.into());
                                 }
                                 // Only the ASCII PSSM is written again (after a round 1 without
                                 // alignments; the ASN.1 text is then made with the write-back).
@@ -1854,12 +1883,13 @@ fn run_queries(
                                 &round_reports(
                                     reader_warnings,
                                     calls,
-                                    calls == 0 && delta.is_none(),
+                                    calls == 0 && delta.is_none() && !documents_started,
                                     &io,
                                     batches,
                                     query,
                                     searched_queries,
                                     scope_records,
+                                    Some(&xml2_carries),
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );
@@ -1867,7 +1897,7 @@ fn run_queries(
                                 return Err(round_call_error(
                                     error,
                                     args,
-                                    calls,
+                                    calls == 0 && !documents_started,
                                     round,
                                     &batches.warnings[query],
                                     subject_source,
@@ -2005,7 +2035,18 @@ fn run_queries(
         }
     }
     if epilog {
-        write_round_epilogs(args, subject_source, subject_label, outputs, calls)?;
+        let ends = RoundEnds {
+            rounds: calls,
+            xml2_carries: &xml2_carries,
+            xml_fails_at_end: super::blastp_xml_failing_query(
+                args,
+                outputs,
+                subject_source.database().is_some(),
+                batches.query_scopes.as_ref(),
+            )
+            .is_some_and(|failure| failure.fails_at_end(batches.searched_done)),
+        };
+        write_round_epilogs(args, subject_source, subject_label, outputs, &ends)?;
     }
     Ok(())
 }
@@ -2203,18 +2244,33 @@ fn write_converged(outputs: &mut ReportOutputs<'_>) -> Result<()> {
     Ok(())
 }
 
+/// What the epilogs after the last round need of the rounds (`write_round_epilogs`).
+struct RoundEnds<'a> {
+    /// The rounds formatted (`m_QueriesFormatted`).
+    rounds: usize,
+    /// The XML2 and JSON documents of the run's formats, as the rounds' calls left them.
+    xml2_carries: &'a crate::report::blast_xml2::Xml2Carries,
+    /// Whether the held report of the XML2 and JSON documents fails at the end for a matrix name
+    /// that NCBI's XML does not know (`XmlFailingQuery::fails_at_end`: no query of the run made
+    /// the report fail before).
+    xml_fails_at_end: bool,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238 (cited at
 // `tabular::write_tabular_without_queries`: outfmt 7's count of the result sets formatted)
 /// The epilog of each report after the last round: outfmt 0's (also that of the query-anchored
 /// reports 1 to 4), outfmt 7's `# BLAST processed R queries` (R the rounds formatted,
-/// `m_QueriesFormatted`), BLAST XML's end, nothing for outfmt 6, 8 to 12, 18 and 20.
+/// `m_QueriesFormatted`), BLAST XML's end, the held report and end of the XML2 and JSON documents
+/// (`write_xml2_round_end`; NCBI's error there for a matrix name its XML does not know), nothing
+/// for outfmt 6, 8 to 12, 18 and 20.
 fn write_round_epilogs(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
-    rounds: usize,
+    ends: &RoundEnds<'_>,
 ) -> Result<()> {
+    let rounds = ends.rounds;
     let (num_sequences, total_letters) = subject_source.shown_totals();
     let pairwise_database = subject_source
         .database()
@@ -2223,7 +2279,7 @@ fn write_round_epilogs(
         Some(database) => database.taxdb_found(),
         None => args.subject_taxdb_found,
     };
-    for format in outputs.formats.iter_mut() {
+    for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
             super::super::tabular::write_tabular_round_epilog(
@@ -2260,6 +2316,36 @@ fn write_round_epilogs(
                 let mut writer = format.sink.open()?;
                 writeln!(writer, "# BLAST processed {rounds} queries")?;
                 writer.flush()?;
+                continue;
+            }
+            number @ 13..=16 => {
+                // A format that failed alone writes nothing more (`FormatRefusal`).
+                if format.refusal.refused() {
+                    continue;
+                }
+                let kind = crate::blastinput::app::ReportFormat::from_number(number)
+                    .and_then(crate::report::blast_xml2::Xml2Kind::of)
+                    .expect("outfmt 13 to 16 are the XML2 and JSON documents");
+                let carry = ends.xml2_carries.take(format_index);
+                let ended = if ends.xml_fails_at_end {
+                    Err(crate::report::blast_xml::matrix::unsupported_score_matrix())
+                } else {
+                    let database = subject_source.database().is_some();
+                    let params = super::report_write::blastp_xml2_run(
+                        args,
+                        database,
+                        subject_source.fasta_records(),
+                        args.psi_search.is_none(),
+                    );
+                    super::report_write::write_xml2_round_end(
+                        args,
+                        (kind, params),
+                        carry,
+                        format,
+                        &mut *outputs.diagnostics,
+                    )
+                };
+                format.refusal.check(ended)?;
                 continue;
             }
             _ => continue,
@@ -2711,9 +2797,11 @@ pub(super) struct PssmMaking<'a> {
 impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
     /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
-    /// call's error), and the round's next PSSM into its outcome (`RoundOutcome::next`, with its
-    /// read warnings, `next_warnings`), of the round `io`, with the search's `contexts`, `gapped`
-    /// Karlin-Altschul parameters and `database` (whose OIDs the listed subjects have).
+    /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
+    /// found query's letters, line RG item X7), and the round's next PSSM into its outcome
+    /// (`RoundOutcome::next`, with its read warnings, `next_warnings`), of the round `io`, with the
+    /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
+    /// listed subjects have).
     pub(super) fn make(
         &self,
         args: &ResolvedBlastpArgs,
@@ -2724,7 +2812,10 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        reads: &super::database::PssmReads,
+        (reads, found_refusal): (
+            &super::database::PssmReads,
+            &dyn Fn(usize) -> Option<anyhow::Error>,
+        ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = SubjectKeys {
@@ -2744,7 +2835,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                keys,
+                (keys, found_refusal),
             )?);
         }
         if let (Some(next), Some(io)) = (&self.next, io) {

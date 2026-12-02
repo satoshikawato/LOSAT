@@ -135,8 +135,11 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// The batch loop that meets it writes those reports (for the first batch, the prologs), then the
 /// failing batch's reader messages and search strategy posts, then NCBI's warning of `utf8` where
 /// the run has not posted it, and returns the error it holds, its message unchanged: TBLASTX's
-/// (`tblastx::blast_engine::run_impl`, the X2c form, the Owner's decision of 2026-11-16 on line
-/// RG's Q-X2c: "the results of the query batches before are written"), TBLASTN's
+/// (`tblastx::blast_engine::run_impl`; its X2c refusal's form is the Owner's decision of
+/// 2026-11-16 on line RG's Q-X2c: "the results of the query batches before are written"; its
+/// other refusals, and those of the programs below, take that form by drop-in survey
+/// DECISIONS 44, the Owner's 2026-11-03 (b): no check before the search, extended to each
+/// program, Owner-delegated), TBLASTN's
 /// (`tblastn::tblastn_app::batch_failure`), BLASTX's (`blastx::native`), BLASTN's
 /// (`blastn::blast_engine::run::run_in_pool`: its titles and prefetch, and its set-up failures
 /// and database search errors, `context_statistics::setup_failure` and `database_search_error`),
@@ -165,6 +168,11 @@ pub(crate) struct ErrorAfterBatchReports {
     /// `after_seq_aligns`), whose titles NCBI posted before the error (`title_posts`); empty for
     /// a failure elsewhere (a fetch, the prefetch).
     pub(crate) title_reads: Vec<u32>,
+    /// The posts of the failing batch's prefetch, where the failure comes after it (BLASTP's,
+    /// psiblast's and deltablast's refusal of a sequence found by a generated id at the batch's
+    /// reports, `run_call`; line RG item X7-1r), written after the posts of `title_reads`;
+    /// empty elsewhere.
+    pub(crate) prefetch_posts: crate::report::diag_log::Posts,
 }
 
 impl ErrorAfterBatchReports {
@@ -176,6 +184,7 @@ impl ErrorAfterBatchReports {
             query: None,
             utf8: None,
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
     }
 
@@ -187,6 +196,7 @@ impl ErrorAfterBatchReports {
             query: Some(query),
             utf8: None,
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
     }
 
@@ -244,6 +254,27 @@ impl ErrorAfterBatchReports {
             Ok(mut failure) => {
                 if failure.query.is_some() && failure.utf8.is_none() {
                     failure.utf8 = read.cloned();
+                }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` of a batch that fails after its prefetch, where it is the failure of a named batch
+    /// (`query`): with that batch's prefetch posts, taken out of `posts` (each batch's, by its
+    /// first query), which NCBI wrote before it.
+    pub(crate) fn after_prefetch(
+        error: anyhow::Error,
+        posts: &mut Vec<(usize, crate::report::diag_log::Posts)>,
+    ) -> anyhow::Error {
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                if let Some(at) = failure
+                    .query
+                    .and_then(|query| posts.iter().position(|(first, _)| *first == query))
+                {
+                    failure.prefetch_posts = posts.remove(at).1;
                 }
                 anyhow::Error::new(failure)
             }

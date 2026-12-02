@@ -75,7 +75,7 @@ impl RpsTraceScratch {
     pub(crate) fn new() -> Self {
         Self {
             gap: PssmGapScratch::new(),
-            pssm: QueryPssm { rows: Vec::new() },
+            pssm: QueryPssm::new(Vec::new()),
             ratios: Vec::new(),
             freq_bytes: Vec::new(),
             sw: RpsSwScratch::new(),
@@ -164,6 +164,10 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// its rows and keeps the traceback's count, which opens NCBI's alignment block for `nident`
 /// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The roles are swapped already
 /// (`swap_roles`: query offsets on the user query, subject offsets on the profile).
+/// An HSP that the engine handed back uncounted (`BlastpHsp::engine_uncounted`: a list that the
+/// redo hands back raw) keeps its counts of 0: the reports' recount counts its identities and
+/// positives on the letters and its Seq-align keeps 0
+/// (`blastp::blast_engine::recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-1007
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2140
@@ -182,6 +186,9 @@ pub(super) fn formatter_identities<'l>(
             let Some(ops) = hsp.gap_info.as_ref() else {
                 continue;
             };
+            if hsp.engine_uncounted {
+                continue;
+            }
             // The letters as read of the HSP's query context (its frame).
             let Some(nomask) = query.context(hsp.query_frame).aa_seq_nomask else {
                 continue;
@@ -453,7 +460,12 @@ impl RpsTraceback<'_> {
                 .stats(gumbel)
                 .e_value(hsp.raw_score, &scaled, m as i32, n as i32);
         }
-        hsp_list.hsps.retain(|hsp| hsp.e_value <= self.expect_value);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1976-2003
+        // NCBI drops an HSP whose e-value is above `-evalue`: a NaN e-value stays, and an
+        // `-evalue` of NaN (NCBI's option check lets it pass) keeps every HSP.
+        hsp_list
+            .hsps
+            .retain(|hsp| crate::common::evalue_not_above(hsp.e_value, self.expect_value));
         for hsp in &mut hsp_list.hsps {
             hsp.raw_score = ((f64::from(hsp.raw_score) + 0.5 * self.scale) / self.scale) as i32;
         }
@@ -464,11 +476,9 @@ impl RpsTraceback<'_> {
             hsp.bit_score =
                 (f64::from(hsp.raw_score) * karlin.lambda - log_k) / std::f64::consts::LN_2;
         }
-        hsp_list.best_evalue = hsp_list
-            .hsps
-            .iter()
-            .map(|hsp| hsp.e_value)
-            .fold(f64::MAX, f64::min);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
+        hsp_list.best_evalue =
+            crate::common::best_evalue(hsp_list.hsps.iter().map(|hsp| hsp.e_value));
     }
 }
 
@@ -557,12 +567,10 @@ pub(crate) fn filter_results(
                 }
                 pct >= query_cov_hsp_perc
             });
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2042-2044
             if hsp_list.hsps.len() != count {
-                hsp_list.best_evalue = hsp_list
-                    .hsps
-                    .iter()
-                    .map(|hsp| hsp.e_value)
-                    .fold(f64::MAX, f64::min);
+                hsp_list.best_evalue =
+                    crate::common::best_evalue(hsp_list.hsps.iter().map(|hsp| hsp.e_value));
             }
         }
     }

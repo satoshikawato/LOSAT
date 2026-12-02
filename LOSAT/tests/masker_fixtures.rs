@@ -451,22 +451,26 @@ const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 /// NCBI's stdout, stderr and exit status for the row `name` of `program`, as frozen; the standard
 /// output and error in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md rule 8:
 /// `-xmlhelp`'s version of the program, the prefixes). A row that LOSAT refuses by name has its
-/// message in `refused/<name>.err` (no standard output, exit status 1), and a row of
-/// `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes of that row stay in
-/// `ncbi/` as that record.
+/// message in `refused/<name>.err` (exit status 1; standard output: `refused/<name>.out`, else
+/// none), and a row of `REFUSED_ROWS` that says what NCBI's record of it must show; NCBI's bytes
+/// of that row stay in `ncbi/` as that record.
 fn expected_row(program: &str, name: &str) -> Streams {
-    if let Ok(err) = fs::read(
-        fixtures(program)
-            .join("refused")
-            .join(format!("{name}.err")),
-    ) {
+    let refused_file = |extension: &str| {
+        fs::read(
+            fixtures(program)
+                .join("refused")
+                .join(format!("{name}.{extension}")),
+        )
+    };
+    if let Ok(err) = refused_file("err") {
+        let out = refused_file("out").unwrap_or_default();
         let refused = refused_row(program, name);
         assert!(
-            refused.fits(&fixtures(program), &err),
-            "{program} {name}: NCBI's record or LOSAT's message is not the one of a refusal of {}",
+            refused.fits(&fixtures(program), &out, &err),
+            "{program} {name}: NCBI's record or LOSAT's bytes are not those of a refusal of {}",
             refused.kind
         );
-        return (Vec::new(), err, 1);
+        return (out, err, 1);
     }
     let file = |extension: &str| {
         fixtures(program)
@@ -559,7 +563,10 @@ fn map_output_with_files(bytes: &[u8]) -> Vec<u8> {
 /// A row that LOSAT refuses by name (`refused/<name>.err`): the kind of its refusal, the exit
 /// status and a text of NCBI's frozen record that show what NCBI's run depends on there, and a
 /// text of LOSAT's message. A row cannot move to `refused/` over a result of NCBI's that LOSAT
-/// should reproduce without a row here that says why.
+/// should reproduce without a row here that says why. A refusal that comes after LOSAT wrote a
+/// part of the report (the structured reports refuse an object after the earlier objects'
+/// reports) has that part in `refused/<name>.out`: NCBI's standard output in LOSAT's words up to
+/// the refused site.
 struct RefusedRow {
     program: &'static str,
     name: &'static str,
@@ -570,7 +577,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 31] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -590,15 +597,14 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "Note[F]",
         losat_err: "severity Fatal",
     },
-    // An output format outside what LOSAT's blast_formatter writes (0 to 4, 6 to 12 and 20): NCBI
-    // writes it.
+    // An output format outside what LOSAT's blast_formatter writes (0 to 16 and 20): NCBI writes it.
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_of5",
+        name: "refused_of18",
         kind: "OutputFormat",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "output format 5 is not supported",
+        losat_err: "output format 18 is not supported",
     },
     // Queries given as locations that neither the database nor the subjects hold (a protein
     // query's Seq-id in a nucleotide database, an accession that it lacks): NCBI asks its servers
@@ -676,6 +682,33 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "",
         losat_err: "BL2SEQ_LEGACY set",
     },
+    // The same refusal over NCBI's records of the archives of PR 5a's findings at outfmt 0: a
+    // subject id that no Bioseq holds on a minus query row (NCBI's prefetch warning, then the
+    // report), and a protein subject Bioseq on a minus row (its letters reversed).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_mf_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_c_n_eaa_mp_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_c_n_eaa_pm_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
     // `PRE_FETCH_SEQS_LIMIT=2147483647` at outfmt 0: NCBI loads every subject sequence ahead,
     // from NCBI's servers where the database lacks one (here it has them all).
     RefusedRow {
@@ -716,17 +749,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
-    },
-    // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
-    // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row
-    // real_pinf_9).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_real_12",
-        kind: "Unwritable",
-        ncbi_status: 1,
-        ncbi_err: "invalid double: not a number",
-        losat_err: "output format 12 of a BLAST archive with a NaN or an infinite real number",
     },
     // The same two refusals of the database and of a Fatal message with `-outfmt 11`.
     RefusedRow {
@@ -838,6 +860,18 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "",
         losat_err: "a query location of a local or general id that the database holds",
     },
+    // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
+    // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
+    // Seq-align whose rows translate (the translated programs' structured reports, PR 5c of line
+    // RG-F3) after the BLASTP object's report (`refused/refused_struct_mix_p_bx.out`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_struct_mix_p_bx",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated (Std-seg) Seq-align whose rows translate",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -849,9 +883,9 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 }
 
 impl RefusedRow {
-    /// Whether NCBI's frozen record of the row in `dir` and LOSAT's message `err` are those of
-    /// the refusal.
-    fn fits(&self, dir: &Path, err: &[u8]) -> bool {
+    /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
+    /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal.
+    fn fits(&self, dir: &Path, out: &[u8], err: &[u8]) -> bool {
         let ncbi = |extension: &str| {
             fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
         };
@@ -863,6 +897,7 @@ impl RefusedRow {
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
         status == self.ncbi_status
+            && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
             && err.starts_with("Error: ")
             && err.contains(self.losat_err)
@@ -881,12 +916,23 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
         let Ok(entries) = fs::read_dir(fixtures(program).join("refused")) else {
             continue;
         };
+        let refused = fixtures(program).join("refused");
         for entry in entries {
             let file = entry.unwrap().file_name().to_string_lossy().into_owned();
-            let name = file.strip_suffix(".err").expect("refused/<name>.err");
-            let err = fs::read(fixtures(program).join("refused").join(&file)).unwrap();
+            let Some(name) = file.strip_suffix(".err") else {
+                let name = file
+                    .strip_suffix(".out")
+                    .expect("refused/<name>.err or refused/<name>.out");
+                assert!(
+                    refused.join(format!("{name}.err")).is_file(),
+                    "{program} {name}: refused/{file} without its message"
+                );
+                continue;
+            };
+            let err = fs::read(refused.join(&file)).unwrap();
+            let out = fs::read(refused.join(format!("{name}.out"))).unwrap_or_default();
             let row = refused_row(program, name);
-            assert!(row.fits(&fixtures(program), &err), "{program} {name}");
+            assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }
     }
     for row in &REFUSED_ROWS {
@@ -1119,6 +1165,87 @@ fn convert2blastmask_gives_ncbis_bytes() {
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
 }
 
+/// dustmasker's `maskinfo_*` object on a standard output that is `/dev/full` (line WW item WW4f,
+/// R2 part N, probe 4, 2026-11-29: NCBI BLAST+ 2.17.0 dustmasker 1.0.0, the official build, on ws,
+/// `WW/ww4f/logs/r2n/p4/dustmasker.ncbi-stdout.jsonl`): an object that NCBI's buffer of the
+/// standard output still holds at the serial stream's `Close` (ASN.1 binary up to 4,095 bytes,
+/// ASN.1 text up to 4,096) gets the four posts of its failed flush and exit status 0; one byte
+/// more fails a write before the `Close` and NCBI aborts: LOSAT's refusal. The inputs are the
+/// probe's (`in/stdout_full_*.fa`, 49 and 19 records, `-parse_seqids`).
+#[cfg(target_os = "linux")]
+#[test]
+fn dustmasker_maskinfo_on_a_full_standard_output_gives_ncbis_results() {
+    for (input, outfmt, length, aborts) in [
+        ("stdout_full_bin_4095.fa", "maskinfo_asn1_bin", 4095, false),
+        ("stdout_full_bin_4096.fa", "maskinfo_asn1_bin", 4096, true),
+        (
+            "stdout_full_text_4096.fa",
+            "maskinfo_asn1_text",
+            4096,
+            false,
+        ),
+        ("stdout_full_text_4097.fa", "maskinfo_asn1_text", 4097, true),
+    ] {
+        let case = Case {
+            name: format!("stdout_full_{outfmt}_{length}"),
+            words: [
+                "-in",
+                &format!("in/{input}"),
+                "-parse_seqids",
+                "-outfmt",
+                outfmt,
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            stdin: None,
+            variables: Vec::new(),
+        };
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), "dustmasker", &case)
+            .stdout(Stdio::from(full))
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let expected = if aborts {
+            (
+                Some(1),
+                format!(
+                    "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
+                     reports it) is not supported by LOSAT's DUSTMASKER\n"
+                ),
+            )
+        } else {
+            // NCBI's posts, in LOSAT's words (as the rows of the table).
+            let ncbi = format!(
+                "Error: (802.5) CObjectOStream: error at byte {length}: stack is empty: \
+                 cannot close output stream\n\
+                 Error: (CIOException::eFlush) COStreamBuffer::Flush: failed\n\
+                 Error: (CSerialException::eIoError) byte {length}: cannot close output \
+                 stream\n\
+                 Error: (802.4) Cannot close serializing output stream \
+                 (CSerialException::eIoError) byte {length}: cannot close output stream\n"
+            );
+            (
+                Some(0),
+                String::from_utf8(losat::wording::losat_bytes(ncbi.as_bytes()).into_owned())
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8(output.stderr).unwrap()
+            ),
+            expected,
+            "{}",
+            case.name
+        );
+    }
+}
+
 #[test]
 fn blast_formatter_gives_ncbis_bytes() {
     let differ = rows_that_differ("blast_formatter");
@@ -1130,7 +1257,9 @@ fn blast_formatter_gives_ncbis_bytes() {
 /// through `cerr`'s tie: exit status 134 by SIGABRT, the runtime's report on the standard error,
 /// no post; probes of line RG item F3, agent C6, 2026-11-23, NCBI BLAST+ 2.17.0, the official
 /// Linux x64 release: every archive of the table with outfmt 8, 9 and 12; the tabular formats 6,
-/// 7, 10 and 20 of `bn`, `batch`, `warn`, `bad1` and `ps`, line RG item T8b merge 3, 2026-11-28).
+/// 7, 10 and 20 of `bn`, `batch`, `warn`, `bad1` and `ps`, line RG item T8b merge 3, 2026-11-28;
+/// the structured formats 5, 15 and 16 of `db`, each run twice identical, line RG item F3
+/// review R5a-1d, 2026-11-30).
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_standard_output_failure_aborts() {
@@ -1148,6 +1277,9 @@ fn blast_formatter_standard_output_failure_aborts() {
         ("batch", "7"),
         ("bn", "10"),
         ("batch", "20"),
+        ("db", "5"),
+        ("db", "15"),
+        ("db", "16"),
     ] {
         let words = format!("{archive}.asn -outfmt {outfmt}");
         let case = Case {
@@ -1190,6 +1322,53 @@ fn blast_formatter_standard_output_failure_aborts() {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+}
+
+/// blast_formatter's `-out /dev/full` on structured formats 5, 15, 16: NCBI BLAST+ 2.17.0 exits
+/// with status 6 (`BLAST failed to write output`) after the writer's caught-exception post
+/// (probes S5b.085 to S5b.087 of line RG item F3, the official Linux x64 release).
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_structured_out_dev_full_matches_ncbi() {
+    let binary = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let cases: [(&str, &[u8]); 3] = [
+        (
+            "5",
+            b"Error: Failed s_BlastXMLAddIteration Q(0/1\nBLAST failed to write output\n",
+        ),
+        (
+            "15",
+            b"Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nBLAST failed to write output\n",
+        ),
+        (
+            "16",
+            b"Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nError: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nError: XML format failed\nBLAST failed to write output\n",
+        ),
+    ];
+    for (outfmt, want_err) in cases {
+        let case = Case {
+            name: format!("of{outfmt}_dev_full"),
+            words: vec![
+                "-archive".into(),
+                "in/db.asn".into(),
+                "-outfmt".into(),
+                outfmt.into(),
+                "-out".into(),
+                "/dev/full".into(),
+            ],
+            stdin: None,
+            variables: Vec::new(),
+        };
+        let output = command(binary, "blast_formatter", &case).output().unwrap();
+        assert_eq!(output.status.code(), Some(6), "outfmt {outfmt}");
+        assert!(output.stdout.is_empty(), "outfmt {outfmt}");
+        assert_eq!(
+            output.stderr.as_slice(),
+            want_err,
+            "outfmt {outfmt}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 
@@ -1238,12 +1417,13 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
             "blast_formatter",
             &case,
         );
-        // Each row in the fixtures directory, where an abort must leave no core file (`ulimit -c 0`),
-        // under its size limit (`-`: none).
+        // Each row in the fixtures directory, where an abort must leave no core (RLIMIT_CORE of 1
+        // byte: core(5) pipes a core to a `|` core_pattern at a limit of 0 too, never at 1; `ulimit -c`
+        // counts 512-byte blocks), under its size limit (`-`: none).
         let mut run = Command::new("sh");
         run.arg("-c")
             .arg(
-                r#"trap '' XFSZ; ulimit -c 0; l=$1; shift; [ "$l" = - ] && exec "$@"; exec prlimit --fsize="$l" -- "$@""#,
+                r#"trap '' XFSZ; l=$1; shift; [ "$l" = - ] && exec prlimit --core=1 -- "$@"; exec prlimit --core=1 --fsize="$l" -- "$@""#,
             )
             .arg("sh")
             .arg(limit)

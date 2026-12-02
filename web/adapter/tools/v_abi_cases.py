@@ -48,7 +48,8 @@ inputs of line WQA's D13 and D16 (`scan_d13`: gap lines, joined lines, Seq-id fi
 `-conffile` with `[BLAST] DATA_LOADERS=none`, whose registry file the host registers as kind 2), and BLASTN
 `-filtering_db` (line RG item D4): with `-db` (`REPEAT_ROWS`, `REPEAT_FAILURE_ROWS`) and with `-subject`
 (`repeat_subject`, `"run_directory": true`: the subject is registered as for every search, and the run goes to
-the instance whose `/work` holds the repeat database).
+the instance whose `/work` holds the repeat database), and PSIBLAST runs whose `-out_pssm` the run cannot open
+(`out_pssm_names`: the CLI's error words and report, line WQA D34).
 `--group fasta_input` writes that group of the full suite alone.
 
 Both suites add the tool runs of `losat_web2_tool` and `losat_web2_validate` for `windowmasker` (`tool`; line NP
@@ -170,13 +171,7 @@ def outfmt0_fixtures(every_format: bool = True) -> list[dict]:
         if any(argv[k:k + 2] == ["-num_alignments", "0"] for k in range(len(argv) - 1)):
             continue
         # -parse_deflines runs in LOSAT Web since line WQA's sweep, D7, 2026-11-19 (the host reads the
-        # inputs together, `losat_web2_register_inputs`). The pd.self rows other than outfmt 0 are a
-        # record that is both a query and a subject and has masks, whose outfmt 0 LOSAT refuses, that
-        # format's alone (`believed::refuse_shared_masks_in`): the CLI's run of outfmt 0 fails and the
-        # row's format runs, so each row is a search of its own whose argv names its format (6 and 7
-        # too), with outfmt 0 failing alone (`"fails_alone"`, web/adapter/tests/v_abi.js).
-        fails_alone = "-parse_deflines" in argv and row["fixture_id"].startswith("pd.self.") \
-            and not row["fixture_id"].endswith(".0")
+        # inputs together, `losat_web2_register_inputs`).
         assert argv[-2:] == ["-outfmt", outfmt], row["fixture_id"]
         # A row of another format, or of 6 or 7 with fields, is a search of its own, which writes
         # that output besides.
@@ -190,12 +185,10 @@ def outfmt0_fixtures(every_format: bool = True) -> list[dict]:
                 custom = sam = frozen_kept = False
             else:
                 taken[kind] = taken.get(kind, 0) + 1
-        own = custom or fails_alone
-        key = (row["program"], tuple(argv[:-2]), outfmt if own else None)
+        key = (row["program"], tuple(argv[:-2]), outfmt if custom else None)
         search = searches.setdefault(key, {"program": row["program"], "argv": [row["program"], *argv[:-2]],
                                            "cwd": str(run_oracle.ENGINE), "cases": [], "frozen": {},
-                                           **({"outfmt": outfmt} if own else {}),
-                                           **({"fails_alone": [0]} if fails_alone else {}),
+                                           **({"outfmt": outfmt} if custom else {}),
                                            **({"sam": True} if sam else {}),
                                            **({"files": True} if files and custom else {})})
         search["cases"].append(row["fixture_id"])
@@ -762,9 +755,7 @@ def failed_outputs() -> list[dict]:
     byte, and drops the other outputs (abi_v2.md §5). BLASTP with a query of two batches whose second
     has no residues (`tests/fixtures/failed_outputs`): the CLI writes the first batch's hits, then
     NCBI's `Sequence contains no data` ends the run, in outfmt 0, 6, 7, and 5 and `6 qseqid sseqid`
-    (the output of the argv's own, stream 4); and BLASTN with `-parse_deflines` on a record that is
-    both a query and a subject and has masks, whose outfmt 0 LOSAT refuses after its prolog, where the
-    CLI's outfmt 6 and 7 complete (their streams are dropped with the failed run's)."""
+    (the output of the argv's own, stream 4)."""
     batch = "web/adapter/tests/fixtures/failed_outputs"
     searches = []
     # The archives of outfmt 13 and 14: the CLI leaves `results` empty (no side file, the first batch's report
@@ -780,11 +771,55 @@ def failed_outputs() -> list[dict]:
                      "argv": ["blastn", "-query", f"{batch}/later_batch.q.fna", "-subject", f"{batch}/later_batch.s.fna"],
                      "cwd": str(REPO), "cases": ["failed_outputs.blastn.later_batch.outfmt13"], "frozen": {},
                      "expect": "failure", "outfmt": "13", "files": True})
-    searches.append({"program": "blastn",
-                     "argv": ["blastn", "-query", "tests/fasta/outfmt0/pd_self_n.fna", "-subject", "tests/fasta/outfmt0/pd_self_n.fna",
-                              "-parse_deflines", "-dust", "yes"],
-                     "cwd": str(REPO / "LOSAT"), "cases": ["failed_outputs.blastn.pd_self.outfmt0"], "frozen": {},
-                     "expect": "failure"})
+    return searches
+
+
+# The `-out_pssm` names that a run cannot open (line WQA D34 review r1, M2, 2026-11-28), each the same on every Linux
+# host where the user is not root: missing folders, a file as a folder, a final `/`, `.` and `..`, a component or a
+# path too long, too many links, root's places, devices and procfs names that procfs does not have.
+OUT_PSSM_NAMES = [
+    "sub/x.asn", "nodir/deeper/x.asn", "<b>bold</b>.asn", "my dir/x.asn", "q1b_gi.faa/x.asn", "q1b_gi.faa/",
+    "nosuch/", "nosuch//", ".", "..", "./", "nodir/..", "q1b_gi.faa/..", "nodir/.", "a" * 256 + ".asn",
+    "x/" * 2100 + "p.asn", "/proc/self/root" * 21 + "/tmp/d34-loop.asn", "/etc/x.asn", "/etc/passwd", "/etc",
+    "/etc/passwd/", "/tmp", "/root/x.asn", "/root/x/", "/home/x.asn", "/dev/full", "/dev/null/x", "/dev/x.asn",
+    "/sys/x.asn", "/proc/self/status", "/proc/self/nonexistent", "/proc/x.asn",
+    # Review r2 (2026-11-29): folders of procfs that the user cannot search or follow, entries of procfs folders the
+    # model does not list, and components longer than NAME_MAX where a file system looks them up (or none does).
+    "/proc/1/cwd/x.asn", "/proc/1/exe/x.asn", "/proc/1/root/x.asn", "/proc/1/task/1/cwd/x.asn", "/proc/tty/driver/x.asn",
+    "/proc/sys/kernel/hostname", "/proc/net/dev", "/proc/self/net/dev", "nodir/" + "a" * 256, "a" * 256 + "/",
+    "/root/" + "a" * 256, "q1b_gi.faa/" + "a" * 256, "/proc/" + "a" * 256,
+    # Names that procfs does not have below its folders, and the namespaces of the run and of another process.
+    "/proc/sys/kernel/x.asn", "/proc/self/net/x.asn", "/proc/self/map_files/x.asn", "/proc/self/ns/net", "/proc/1/ns/net",
+    # Review r3 (2026-11-30): sysfs takes a component of any length (M-a); the run's own binary, which the user who
+    # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
+    "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
+    # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
+    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
+]
+# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
+# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
+# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
+OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
+
+
+def out_pssm_names() -> list[dict]:
+    """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
+    2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
+    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
+    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
+    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
+    searches = []
+    for mode, options in (("rounds", ["-num_iterations", "2"]),
+                          ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
+        for index, name in enumerate(OUT_PSSM_NAMES):
+            searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
+                             "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
+                                      "-out_pssm", name],
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
+                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
     return searches
 
 
@@ -1098,12 +1133,21 @@ def tool() -> list[dict]:
             # (line NP WW4c, 2026-11-28).
             ("refusal.out_dev_stderr", f"{mask} -in fa/dm2L_3k.fa -out /dev/stderr", "refusal"),
             # The masking opens -in before -out: an input that it cannot open ends the run first with NCBI's error,
-            # which the check leaves to the run; -convert reads its counts before -out, so the run refuses an -out
-            # that LOSAT Web does not write only when it reaches it, and the check leaves it to the run (review of
-            # WW4c, F1, 2026-11-28).
-            ("late_failure.in_missing.out_dev_stderr", f"{mask} -in missing.fa -out /dev/stderr", "late_failure"),
+            # at the check too, which takes the run's steps up to -out (line NP WW4f, 2026-11-28); -convert reads its
+            # counts before -out, so the run refuses an -out that LOSAT Web does not write only when it reaches it, and
+            # the check leaves it to the run (review of WW4c, F1, 2026-11-28).
+            ("in_missing.out_dev_stderr", f"{mask} -in missing.fa -out /dev/stderr", True),
+            ("in_missing", f"{mask} -in missing.fa", True),
             ("run_refusal.convert.out_dev_stderr", "-convert -in counts/u4.ascii -sformat obinary -out /dev/stderr",
-             "run_refusal")):
+             "run_refusal"),
+            # An -out that does not open (NCBI's `File is not accessible`), where the masking opens it after its
+            # input, at the check too; -mk_counts loses its counts to such an -out without an error, as NCBI's ofstream
+            # (line NP WW4f, 2026-11-28).
+            ("out_missing_directory", f"{mask} -in fa/dm2L_3k.fa -out nodir/x.txt", True),
+            ("out_missing_directory.dotdot", f"{mask} -in fa/dm2L_3k.fa -out nodir/../x.txt", True),
+            ("out_through_file", f"{mask} -in fa/dm2L_3k.fa -out fa/dm2L_3k.fa/../x.txt", True),
+            ("out_directory", f"{mask} -in fa/dm2L_3k.fa -out fa", True),
+            ("mk.out_missing_directory", "-mk_counts -in fa/dm2L_60k.fa -unit 5 -out nodir/c.counts", False)):
         add(f"validate.{case_id}", words, failure, kind="validate")
 
     # blast_formatter (`losat_web2_tool` and `losat_web2_validate`; line RG-F3p7):
@@ -1111,7 +1155,7 @@ def tool() -> list[dict]:
     # -out / -logfile / shared files, help/version, errors and LOSAT Web refusals.
     bf_tests = REPO / "LOSAT/tests/blast_formatter"
     bf_files: dict[str, str] = {}
-    for name in ("bn.asn", "db.asn", "batch.asn", "empty.asn", "cut2.asn", "garbage.asn", "warn.asn", "nodb.asn"):
+    for name in ("bn.asn", "db.asn", "batch.asn", "empty.asn", "cut2.asn", "garbage.asn", "warn.asn", "nodb.asn", "bx.asn"):
         bf_files[f"in/{name}"] = str(bf_tests / "in" / name)
     for db_file in sorted((bf_tests / "in/db").iterdir()):
         if db_file.is_file():
@@ -1143,7 +1187,8 @@ def tool() -> list[dict]:
     add_bf("error.rid_empty", "-rid ''", failure=True)
     add_bf("error.rid_refused", "-rid ABCDEFGH01R", failure=True)
     add_bf("error.rid_archive", "-rid ABCDEFGH01R -archive in/bn.asn", failure=True)
-    add_bf("error.of5_refused", "-archive in/bn.asn -outfmt 5", failure=True)
+    # The structured formats of a translated search (a BLASTX archive) stay refused until PR 5c of line RG-F3.
+    add_bf("error.of5_translated_refused", "-archive in/bx.asn -outfmt 5", failure=True)
     add_bf("error.missing_archive", "-archive in/no_such.asn -outfmt 8", failure=True)
     add_bf("error.empty_archive", "-archive in/empty.asn -outfmt 8", failure=True)
     add_bf("error.cut_archive", "-archive in/cut2.asn -outfmt 8", failure=True)
@@ -1165,7 +1210,7 @@ def tool() -> list[dict]:
             ("rid_refused", "-rid ABCDEFGH01R", True),
             ("rid_archive", "-rid X -archive in/bn.asn", True),
             ("unknown_opt", "-archive in/bn.asn -nosuchopt", True),
-            ("late_of5", "-archive in/bn.asn -outfmt 5", "late_failure"),
+            ("late_of5_translated", "-archive in/bx.asn -outfmt 5", "late_failure"),
             ("refusal.logfile_existing", "-archive in/bn.asn -outfmt 8 -logfile in/bn.asn", "refusal"),
             ("refusal.logfile_missing_archive", "-archive missing.asn -outfmt 8 -logfile missing.asn", "refusal"),
             # The run opens -out once it has read the archive's first search: an -out that LOSAT Web does not write
@@ -1286,13 +1331,21 @@ def masking() -> list[dict]:
                  "refusal"),
                 ("refusal.logfile_missing_input", base.replace(base.split()[1], "m.fa", 1) + " -logfile m.fa",
                  "refusal"),
-                ("late_failure.in_missing", f"{base.replace(base.split()[1], 'missing.fa', 1)} -out out.res",
-                 "late_failure"),
-                # An input that the run cannot open, with an -out that LOSAT Web does not write: dustmasker opens -out
-                # first and refuses it; segmasker and convert2blastmask end at the input with NCBI's error before -out,
-                # which the check leaves to the run (review of WW4c, F1, 2026-11-28).
+                # An input that the run cannot open: dustmasker opens it after -out and its writer, segmasker and
+                # convert2blastmask open it first; each ends there with NCBI's error, at the check too, which takes the
+                # run's steps up to the input's first read (line NP WW4f, 2026-11-28).
+                ("in_missing", f"{base.replace(base.split()[1], 'missing.fa', 1)} -out out.res", True),
+                ("in_directory", f"{base.replace(base.split()[1], 'dm', 1)} -out out.res", True),
+                # With an -out that LOSAT Web does not write: dustmasker opens -out first and refuses it; segmasker and
+                # convert2blastmask end at the input with NCBI's error before -out (review of WW4c, F1; WW4f).
                 ("in_missing.out_dev_stderr", f"{base.replace(base.split()[1], 'missing.fa', 1)} -out /dev/stderr",
-                 "refusal" if program == "dustmasker" else "late_failure")):
+                 "refusal" if program == "dustmasker" else True),
+                # An -out that does not open: NCBI's `File is not accessible`, as the run's (line NP WW4f).
+                ("out_missing_directory", f"{base} -out nodir/x.res", True),
+                ("out_missing_directory.dotdot", f"{base} -out nodir/../x.res", True),
+                ("out_through_file", f"{base} -out dm/nruns.fa/../x.res", True),
+                ("out_trailing_slash", f"{base} -out x.res/", True),
+                ("out_directory", f"{base} -out dm", True)):
             add(program, f"validate.{case_id}", words, failure, kind="validate")
     # dustmasker's options, its gzipped input, its database input and its error after `-out` opens.
     add("dustmasker", "options", "-in dm/long.fa -window 32 -level 15 -linker 3 -outfmt maskinfo_asn1_text")
@@ -1308,8 +1361,9 @@ def masking() -> list[dict]:
     add("dustmasker", "error.window_abc", "-in dm/basic.fa -window abc", failure=True)
     add("dustmasker", "refusal.out_missing_input", "-in m.fa -out m.fa", failure="refusal")
     add("dustmasker", "big.file", "-in big.fa -outfmt fasta -out out.fa", frames=2)
-    add("dustmasker", "validate.late_failure.hard_masking", "-in dm/basic.fa -hard_masking -out out.res",
-        "late_failure", kind="validate")
+    # The writer of -outfmt, made before -in opens: the check makes it too (line NP WW4f, 2026-11-28).
+    add("dustmasker", "validate.hard_masking_interval", "-in dm/basic.fa -hard_masking -out out.res", True,
+        kind="validate")
     add("dustmasker", "validate.window_abc", "-in dm/basic.fa -window abc", True, kind="validate")
     add("dustmasker", "validate.refusal.out_missing_input", "-in m.fa -out m.fa", "refusal", kind="validate")
     # segmasker's options and its database input.
@@ -1331,8 +1385,7 @@ def masking() -> list[dict]:
     add("dustmasker", "validate.refusal.out_blastdb_missing", "-infmt blastdb -in none -out none.nal", "refusal",
         kind="validate")
     add("segmasker", "error.out_blastdb_missing", "-infmt blastdb -in none -out none.pal", failure=True)
-    add("segmasker", "validate.late_failure.out_blastdb_missing", "-infmt blastdb -in none -out none.pal",
-        "late_failure", kind="validate")
+    add("segmasker", "validate.out_blastdb_missing", "-infmt blastdb -in none -out none.pal", True, kind="validate")
     # convert2blastmask's mandatory options, its inputs and its formats.
     add("convert2blastmask", "lc", f"-in c2b/lc.fa {c2b} -outfmt maskinfo_asn1_bin -out out.res")
     add("convert2blastmask", "prot", f"-in c2b/prot.fa {c2b} -outfmt maskinfo_xml")
@@ -1532,10 +1585,20 @@ def makeblastdb() -> list[dict]:
             ("outside.parent", "-in pq.faa -dbtype prot -out ../db", None),
             ("outside.tmp", "-in pq.faa -dbtype prot -out /tmp/<id>/db", None),
             ("no_dbtype.logfile.dev_stderr", "-in ns.fna -out db -logfile /dev/stderr", "failure"),
-            ("no_dbtype.logfile.nodir", "-in ns.fna -out db -logfile nodir/mk.log", "failure")):
+            ("no_dbtype.logfile.nodir", "-in ns.fna -out db -logfile nodir/mk.log", "failure"),
+            # The build's steps up to the log's opening, which the check takes too (line NP WW4f, 2026-11-28): a log
+            # that does not open (NCBI's `File is not accessible`), and the checks of the database's name before it.
+            ("logfile.nodir", "-in ns.fna -dbtype nucl -out db -logfile nodir/mk.log", "failure"),
+            ("logfile.nodir_dotdot", "-in ns.fna -dbtype nucl -out db -logfile nodir/../mk.log", "failure"),
+            ("logfile.through_file", "-in ns.fna -dbtype nucl -out db -logfile ns.fna/../mk.log", "failure"),
+            ("logfile.trailing_slash", "-in ns.fna -dbtype nucl -out db -logfile mk.log/", "failure"),
+            ("out_space", "-in ns.fna -dbtype nucl -out 'my db'", "failure"),
+            ("logfile.nodir.out_space", "-in ns.fna -dbtype nucl -out 'my db' -logfile nodir/mk.log", "failure")):
         add(f"validate.{case_id}", words, expect, kind="validate")
     # A `-logfile` that names a folder of the run's folder (finding 2): its messages stay on the standard error.
     add("validate.no_dbtype.logfile.folder", "-in ns.fna -out db -logfile sub", "failure", kind="validate",
+        published=with_folder)
+    add("validate.logfile.folder", "-in ns.fna -dbtype nucl -out db -logfile sub", "failure", kind="validate",
         published=with_folder)
     return rows
 
@@ -1562,6 +1625,7 @@ def main() -> int:
         searches += database()
         searches += scan_d13()
         searches += failed_outputs()
+        searches += out_pssm_names()
         searches += tool()
         searches += masking()
         searches += makeblastdb()

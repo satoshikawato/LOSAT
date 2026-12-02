@@ -139,11 +139,11 @@ fn run<'a>(matrix: Option<&'a FormattingMatrix>, db_name: &'static str) -> XmlRu
         gap_extend: 1,
         reward_penalty: None,
         filter: b"F",
+        pattern: None,
         db_num: 4,
         db_len: 5000,
         db_len_overflow: false,
         positives: matrix,
-        mask_char: b'X',
     }
 }
 
@@ -156,6 +156,7 @@ fn params(target: Xml2Target) -> Xml2Run {
         query_gencode: None,
         db_gencode: None,
         program_type: None,
+        query_dropped: false,
     }
 }
 
@@ -272,6 +273,125 @@ fn an_iterative_database_report_is_held_and_lists_its_round() {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains(round), "{kind:?}: {text}");
     }
+}
+
+// Line PS, PS15b-4: psiblast's rounds (each a report call of its own) join the held report of
+// their query, each the `Iteration` after the ones before, as the writers of the calls hand the
+// document on (`Xml2Carries`); the report is written at the epilog, once.
+#[test]
+fn the_rounds_of_an_iterative_report_are_its_iterations() {
+    let message = invalid_message();
+    let run = run(None, "");
+    let iterative = Xml2Run {
+        program_type: Some(crate::report::record::ProgramType::PsiBlast),
+        ..params(Xml2Target::Database)
+    };
+    for (kind, numbers, report) in [
+        (
+            Xml2Kind::Single16,
+            [
+                "<iter-num>1</iter-num>",
+                "<iter-num>2</iter-num>",
+                "<iter-num>3</iter-num>",
+            ],
+            "<BlastOutput2>",
+        ),
+        (
+            Xml2Kind::Single15,
+            ["\"iter_num\": 1,", "\"iter_num\": 2,", "\"iter_num\": 3,"],
+            "\"report\"",
+        ),
+    ] {
+        let carries = Xml2Carries::default();
+        let mut out = Vec::new();
+        for round in 1..=3 {
+            let mut writer = Xml2Writer::new(kind, iterative.clone());
+            writer.document_mut().resume(carries.take(1));
+            let query = XmlQuery {
+                joins_held: round > 1,
+                ..invalid_query(&message)
+            };
+            writer
+                .query(&run, &query, &mut out, |_| {
+                    panic!("a query of an unsearched batch has no hits")
+                })
+                .unwrap();
+            carries.put(1, writer.document_mut().take_carry());
+        }
+        // Held: the prolog alone so far, written once.
+        assert_eq!(out, framing::prolog_bytes(kind), "{kind:?}");
+        // The format at another place of the run's outputs has a document of its own: none
+        // of these reports.
+        let mut other = Xml2Writer::new(kind, iterative.clone());
+        other.document_mut().resume(carries.take(0));
+        let (mut empty, mut expected) = (Vec::new(), Vec::new());
+        other.finish(&mut empty).unwrap();
+        Xml2Document::new(kind, true).epilog(&mut expected).unwrap();
+        assert_eq!(empty, expected, "{kind:?}");
+        let mut writer = Xml2Writer::new(kind, iterative.clone());
+        writer.document_mut().resume(carries.take(1));
+        writer.finish(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches(report).count(), 1, "{kind:?}: {text}");
+        let places: Vec<usize> = numbers
+            .iter()
+            .map(|number| text.find(number).expect(number))
+            .collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "{kind:?}: {text}"
+        );
+    }
+}
+
+// Line PS, PS15b-4: psiblast's round driver starts the documents of a PSSM query's run before its
+// search strategy request; the start is written once, and the rounds' calls write none of their own.
+#[test]
+fn a_document_started_before_the_first_call_is_not_started_again() {
+    let message = invalid_message();
+    let run = run(None, "");
+    let iterative = Xml2Run {
+        program_type: Some(crate::report::record::ProgramType::PsiBlast),
+        ..params(Xml2Target::Database)
+    };
+    for kind in [Xml2Kind::Single15, Xml2Kind::Single16] {
+        let carries = Xml2Carries::default();
+        let mut out = Vec::new();
+        carries.start(1, kind, &mut out);
+        carries.start(1, kind, &mut out);
+        assert_eq!(out, framing::prolog_bytes(kind), "{kind:?}");
+        let start = out.len();
+        let mut writer = Xml2Writer::new(kind, iterative.clone());
+        writer.document_mut().resume(carries.take(1));
+        writer
+            .query(&run, &invalid_query(&message), &mut out, |_| {
+                panic!("a query of an unsearched batch has no hits")
+            })
+            .unwrap();
+        writer.finish(&mut out).unwrap();
+        let prolog = String::from_utf8(framing::prolog_bytes(kind)).unwrap();
+        let text = String::from_utf8(out[start..].to_vec()).unwrap();
+        assert!(!text.contains(prolog.as_str()), "{kind:?}: {text}");
+        // The format at another place of the run's outputs has a document of its own, not
+        // started: its epilog writes the start.
+        let mut other = Xml2Writer::new(kind, iterative.clone());
+        other.document_mut().resume(carries.take(0));
+        let (mut empty, mut expected) = (Vec::new(), Vec::new());
+        other.finish(&mut empty).unwrap();
+        Xml2Document::new(kind, true).epilog(&mut expected).unwrap();
+        assert_eq!(empty, expected, "{kind:?}");
+        assert!(empty.starts_with(&framing::prolog_bytes(kind)), "{kind:?}");
+    }
+}
+
+// Line PS, PS15b-4: the reports whose queries NCBI's formatter dropped from its scope are
+// psiblast's FASTA queries against a database alone.
+#[test]
+fn queries_are_dropped_for_the_fasta_queries_of_an_iterative_database_search() {
+    assert!(queries_dropped(false, true, true));
+    assert!(!queries_dropped(true, true, true), "-subject");
+    assert!(!queries_dropped(false, true, false), "-in_pssm, -in_msa");
+    assert!(!queries_dropped(false, false, true), "blastp");
 }
 
 #[test]
@@ -692,6 +812,7 @@ fn one_hsp_named(
                         ops: None,
                         query_first: 2,
                         query_step: 1,
+                        blastn: false,
                         alignment_identities: 0,
                     })
                 },
@@ -851,6 +972,7 @@ fn blastn_document(kind: Xml2Kind, minus: bool) -> String {
                         ops: None,
                         query_first: 2,
                         query_step: 1,
+                        blastn: true,
                         alignment_identities: 0,
                     })
                 },
@@ -1085,6 +1207,75 @@ fn the_files_of_a_subject_run_are_written_one_report_late_and_a_lost_report_has_
         assert!(master.is_empty());
         assert_eq!(stored.borrow().len(), files_written, "delayed {delayed}");
     }
+}
+
+// Line PS, PS15b-4: psiblast's held report of a query whose first `Hit` throws, followed by
+// another query (NCBI BLAST+ 2.17.0, `PS/ps15b4/cases_mix` m.b.u12.off.it1.13 and .14, row
+// db.ps15b4.m.b.u12.b1.it1.13: the held report's file stays empty, exit status 2).
+#[test]
+fn a_held_report_that_failed_ends_a_run_of_side_files_before_the_next_report_is_made() {
+    use crate::ncbi_exception::{NcbiException, ThrowSite};
+    // Any exception that the report function catches (`CaughtException`; here the one of
+    // `a_failed_report_keeps_its_separator_and_fails_where_it_is_written`).
+    let exception = || {
+        NcbiException::new(
+            ThrowSite {
+                file: "src/objects/seq/../seqalign/Seq_align.cpp",
+                line: 227,
+                kind: "CSeqalignException::eInvalidAlignment",
+                function: None,
+            },
+            "CSeq_align::GetSeqRange(): Row is empty",
+        )
+    };
+    for kind in [Xml2Kind::Files13, Xml2Kind::Files14] {
+        let files = MemoryFiles::default();
+        let stored = files.files.clone();
+        let mut document = Xml2Document::with_files(kind, true, files);
+        let mut master = Vec::new();
+        put(&mut document, b"q1\n", &mut master).unwrap();
+        document
+            .report(&mut Vec::new(), &mut master, |_, _| {
+                Err(crate::report::blast_xml::CaughtException(exception()).into())
+            })
+            .unwrap();
+        // The next query's report arrives: the held one is written (an empty file) and ends the
+        // run; the arriving report, whose subjects the run never loads, is not made.
+        let mut made = false;
+        document
+            .report(&mut Vec::new(), &mut master, |_, _| {
+                made = true;
+                anyhow::bail!("a report whose subjects the run does not load")
+            })
+            .unwrap();
+        assert!(!made, "{kind:?}");
+        assert!(document.take_posts().ends_run.is_some(), "{kind:?}");
+        assert_eq!(
+            *stored.borrow(),
+            vec![(1, b"q1\n".to_vec()), (2, Vec::new())],
+            "{kind:?}"
+        );
+        assert!(master.is_empty(), "{kind:?}");
+    }
+    // The stream forms catch the held report's exception and go on: the arriving report is made
+    // and held.
+    let mut document = Xml2Document::new(Xml2Kind::Single16, true);
+    let mut out = Vec::new();
+    document
+        .report(&mut Vec::new(), &mut out, |_, _| {
+            Err(crate::report::blast_xml::CaughtException(exception()).into())
+        })
+        .unwrap();
+    let mut made = false;
+    let failed = document.report(&mut Vec::new(), &mut out, |_, report| {
+        made = true;
+        report.extend_from_slice(b"q2\n");
+        Ok(crate::report::blast_xml2::framing::MadeReport::default())
+    });
+    assert!(made);
+    assert!(failed
+        .unwrap_err()
+        .is::<crate::report::blast_xml::CaughtException>());
 }
 
 #[test]
@@ -1384,6 +1575,7 @@ fn many_hits_16(
                             ops: None,
                             query_first: 2,
                             query_step: 1,
+                            blastn: false,
                             alignment_identities: 0,
                         })
                     },
@@ -1634,4 +1826,186 @@ fn a_joined_result_is_the_next_search_of_the_held_report() {
         writer.unwritten(&mut out, true).unwrap();
         assert_eq!(out, framing::prolog_bytes(kind), "{kind:?}");
     }
+}
+
+// Line PS, PS15b-4: PHI-BLAST's pattern as read is the `pattern` of `Parameters`, after `filter` in
+// blastxml2.asn's order (NCBI BLAST+ 2.17.0 `psiblast -phi_pattern ploop.pat -outfmt 16 / 15`).
+#[test]
+fn a_phi_pattern_follows_the_filter_in_the_parameters() {
+    let message = invalid_message();
+    for (kind, filter, pattern) in [
+        (
+            Xml2Kind::Single16,
+            "          <filter>F</filter>\n",
+            "          <pattern>[AG]-x(4)-G-K-[ST]&lt;</pattern>\n",
+        ),
+        (
+            Xml2Kind::Single15,
+            "        \"filter\": \"F\",\n",
+            "        \"pattern\": \"[AG]-x(4)-G-K-[ST]<\",\n",
+        ),
+    ] {
+        let run = XmlRun {
+            pattern: Some(b"[AG]-x(4)-G-K-[ST]<"),
+            ..run(None, "")
+        };
+        let mut writer = Xml2Writer::new(kind, params(Xml2Target::Subjects(2)));
+        let mut out = Vec::new();
+        writer
+            .query(&run, &invalid_query(&message), &mut out, |_| {
+                panic!("a query of an unsearched batch has no hits")
+            })
+            .unwrap();
+        writer.finish(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let plain = match kind {
+            Xml2Kind::Single16 => INVALID_ONLY_16,
+            _ => INVALID_ONLY_15,
+        };
+        assert_eq!(
+            text,
+            plain.replacen(filter, &format!("{filter}{pattern}"), 1),
+            "{kind:?}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:879-890
+#[test]
+fn a_json_report_of_a_nan_or_infinite_expect_is_cut_at_its_key_with_ncbis_two_posts() {
+    // NCBI 2.17.0 `-outfmt 15 -evalue -nan` (line RG item X-evalue-nan; rows db.evnan.*.o15.*):
+    // each report ends after `"expect": `, the next one follows its separator, the document ends,
+    // and each report posts the stream's failure (802.5) and the exception that the report
+    // function catches. +inf throws at the stream's other branch (line 216).
+    let message = invalid_message();
+    for (expect, words) in [(f64::NAN, "not a number"), (f64::INFINITY, "infinite")] {
+        let run = XmlRun {
+            expect,
+            ..run(None, "")
+        };
+        let mut writer = Xml2Writer::new(Xml2Kind::Single15, params(Xml2Target::Database));
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            writer
+                .query(&run, &invalid_query(&message), &mut out, |_| {
+                    panic!("a query of an unsearched batch has no hits")
+                })
+                .unwrap();
+        }
+        writer.finish(&mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let cut = "      \"params\": {\n        \"matrix\": \"BLOSUM62\",\n        \"expect\": ";
+        assert!(out.ends_with(&format!("{cut}]\n}}\n")), "{out}");
+        assert_eq!(out.matches(&format!("{cut},\n{{\n")).count(), 1, "{out}");
+        let posts = writer.take_posts();
+        assert!(posts.ends_run.is_none());
+        let thrown: Vec<&crate::report::blast_xml::writer::DocumentPost> = posts
+            .posts
+            .iter()
+            .filter(|post| post.text.windows(14).any(|w| w == b"invalid double"))
+            .collect();
+        let texts: Vec<String> = thrown
+            .iter()
+            .map(|post| String::from_utf8_lossy(&post.text).into_owned())
+            .collect();
+        assert_eq!(texts.len(), 4, "{texts:?}");
+        let stream = format!(
+            "Error: (802.5) [blastp] CObjectOStream: error at line 11: \
+             BlastOutput2.report.params.expect: invalid double: {words}\n"
+        );
+        assert_eq!(texts[0], stream);
+        assert_eq!(texts[2], stream);
+        let caught = &texts[1];
+        assert!(
+            caught.starts_with(&format!("Error: [blastp] line 11: invalid double: {words}"))
+                && caught.contains("( at BlastOutput2.report.params.expect)"),
+            "{caught}"
+        );
+        assert_eq!(&texts[3], caught);
+        // the posts follow the report's bytes: the first after the first report's cut
+        let first_cut = out.find(&format!("{cut},")).unwrap() + cut.len();
+        assert_eq!(thrown[0].at, first_cut);
+        assert_eq!(thrown[1].at, first_cut);
+    }
+}
+
+#[test]
+fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
+    // `GetStackTrace()` names members and elements (`.E`), `AddFrameInfo` the frames (`[]` for
+    // a container and its element), the position is the stream's line.
+    let mut out = b"before\n".to_vec();
+    let mut enc = JsonEncoder::new(&mut out);
+    enc.begin_document("Doc");
+    enc.begin_sequence("Doc");
+    enc.member("a-list", 0);
+    enc.begin_list(false);
+    enc.element();
+    enc.begin_sequence("Item");
+    enc.member("x", 0);
+    enc.real(1.5);
+    enc.end_member();
+    enc.end_sequence();
+    enc.element();
+    enc.variant("Choice", "pick", 1);
+    enc.real(f64::NEG_INFINITY);
+    enc.real(f64::NAN);
+    let thrown = enc.take_thrown().expect("the stream threw");
+    assert_eq!(thrown.trace, "Doc.a-list.E.pick");
+    assert_eq!(thrown.line, 8);
+    assert_eq!(
+        String::from_utf8(thrown.post(Some("blastp"))).unwrap(),
+        "Error: (802.5) [blastp] CObjectOStream: error at line 8: Doc.a-list.E.pick: invalid \
+         double: infinite\n"
+    );
+    let exception = thrown.exception();
+    assert_eq!(exception.get_msg(), b"line 8: invalid double: infinite");
+    assert_eq!(
+        exception.text(),
+        b"line 8: invalid double: infinite ( at Doc.a-list.[].[].pick)"
+    );
+    assert!(String::from_utf8(exception.ncbi_what())
+        .unwrap()
+        .contains("objostrjson.cpp\", line 216: Error: (CSerialException::eInvalidData) ncbi::CObjectOStreamJson::WriteDouble2() - "));
+    // the bytes before the value stay
+    assert_eq!(&out[7 + thrown.at - 8..7 + thrown.at], b"\"pick\": ");
+}
+
+#[test]
+fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
+    // The stack rebuilt from the bytes (`json::written_stack`): the members and the variant closed
+    // before the value leave no frame, a string's quote, colon and brackets open none, and nested
+    // containers give a container and an element frame each.
+    let mut out = Vec::new();
+    let mut enc = JsonEncoder::new(&mut out);
+    enc.begin_document("Doc");
+    enc.begin_sequence("Doc");
+    enc.member("done-list", 0);
+    enc.begin_list(false);
+    enc.element();
+    enc.visible_str(b"a\": [{x");
+    enc.end_list();
+    enc.end_member();
+    enc.member("done-choice", 1);
+    enc.variant("Choice", "inner", 0);
+    enc.int(1);
+    enc.end_variant();
+    enc.end_member();
+    enc.member("lists", 2);
+    enc.begin_list(false);
+    enc.element();
+    enc.int(0);
+    enc.element();
+    enc.begin_list(false);
+    enc.element();
+    enc.begin_sequence("Item");
+    enc.member("value", 0);
+    enc.real(f64::INFINITY);
+    let thrown = enc.take_thrown().expect("the stream threw");
+    assert_eq!(thrown.trace, "Doc.lists.E.E.value");
+    assert_eq!(thrown.line, 13);
+    assert_eq!(
+        thrown.exception().text(),
+        b"line 13: invalid double: infinite ( at Doc.lists.[].[].[].[].value)"
+    );
 }

@@ -316,7 +316,9 @@ fn a_stored_sequence_reads_as_ncbis_reader_reads_it() {
             for i in 0..block.len() {
                 let packed = block.nucleotide_packed(i);
                 let length = block.nucleotide_len(i).unwrap();
-                let runs = block.ambiguity_runs(i).unwrap();
+                let runs = block
+                    .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
+                    .unwrap();
                 let store = PackedNucleotide::from_stored(packed, length, &runs);
                 let blastna = block.nucleotide_blastna(i).unwrap();
                 let mut out = Vec::new();
@@ -395,6 +397,120 @@ fn stored_runs_out_of_order_are_applied_as_ncbi_applies_them() {
         let codes = ncbi_letters(&packed, letters.len(), runs);
         assert_stored_forms(&store, &packed, &codes, &format!("case {number}"));
     }
+}
+
+/// The slices of a stored sequence (`x_slices`) read inside each range the codes of NCBI's
+/// rebuild of that range alone (`seqdb::na8_slice_codes`) and outside the ranges the store's;
+/// their packed bytes are the store's and their runs in order and apart. Runs whose offsets
+/// decrease, so that a slice that ends before a run's place leaves it out.
+#[test]
+fn slices_read_each_range_as_its_own_rebuild() {
+    let letters = random_letters(3000, 11, 0);
+    let plain = PackedNucleotide::from_subject_letters(&letters).unwrap();
+    let packed = plain.packed().to_vec();
+    let run = |offset: u32, length: u32, ncbi4na: u8| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    let runs = vec![
+        run(2500, 10, 15),
+        run(100, 5, 15),
+        run(1200, 30, 10),
+        run(1210, 4, 1),
+        run(2990, 40, 6),
+        run(5, 2, 15),
+    ];
+    assert!(crate::seqdb::na8_runs_descend(&runs));
+    let store = PackedNucleotide::from_stored(&packed, letters.len(), &runs);
+    let whole = ncbi_letters(&packed, letters.len(), &runs);
+    let ranges = [(0usize, 600usize), (1100, 1205), (1220, 2600), (2980, 3000)];
+    let sliced = store.x_slices(&runs, &ranges);
+    assert_eq!(sliced.packed(), &packed[..]);
+    assert_eq!(sliced.len(), store.len());
+    assert!(sliced
+        .ambiguity_runs()
+        .windows(2)
+        .all(|pair| pair[0].offset + pair[0].length <= pair[1].offset));
+    let mut codes = Vec::new();
+    sliced.ncbi4na_into(&mut codes);
+    let mut done = 0;
+    for &(from, to) in &ranges {
+        assert_eq!(
+            codes[done..from],
+            whole[done..from],
+            "outside, before {from}"
+        );
+        let slice = crate::seqdb::na8_slice_codes(&packed, &runs, from, to);
+        assert_eq!(codes[from..to], slice[..], "range {from}..{to}");
+        done = to;
+    }
+    // The first range ends before the run at 2500, which the loop stops at: the runs at 100
+    // and 5 come after it and are left out of it.
+    assert_ne!(codes[100..105], whole[100..105]);
+    assert_eq!(codes[2500..2510], whole[2500..2510]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
+/// The store as NCBI's data loader reads it (`loader`) holds in each slice of 65,536 bases the
+/// codes of NCBI's rebuild of that slice alone (`seqdb::na8_slice_codes`), and is `None` where
+/// the loader's letters are the store's: runs whose offsets do not decrease, or one slice. The
+/// shape of the probe's `big70k` (an R at 1000 in slice 0 stored after an N at 66000 in slice 1):
+/// slice 0's rebuild stops at the N and shows the stored base at 1000.
+#[test]
+fn the_loader_store_reads_each_slice_as_its_own_rebuild() {
+    let run = |offset: u32, ncbi4na: u8| AmbiguityRun {
+        offset,
+        length: 1,
+        ncbi4na,
+    };
+    for length in [70_000usize, 140_000] {
+        let letters = random_letters(length, 7, 0);
+        let packed = PackedNucleotide::from_subject_letters(&letters)
+            .unwrap()
+            .packed()
+            .to_vec();
+        let runs = vec![
+            run(66_000, 15),
+            run(1000, 5),
+            run(131_100.min(length as u32 - 1), 10),
+        ];
+        let store = PackedNucleotide::from_stored(&packed, length, &runs);
+        let mut sorted = runs.clone();
+        sorted.sort_by_key(|run| run.offset);
+        assert!(PackedNucleotide::from_stored(&packed, length, &sorted)
+            .loader(&sorted)
+            .is_none());
+        let shown = store
+            .loader(&runs)
+            .expect("runs that descend over two slices");
+        assert_eq!(shown.packed(), &packed[..]);
+        let mut codes = Vec::new();
+        shown.ncbi4na_into(&mut codes);
+        for from in (0..length).step_by(65_536) {
+            let to = (from + 65_536).min(length);
+            let slice = crate::seqdb::na8_slice_codes(&packed, &runs, from, to);
+            assert_eq!(codes[from..to], slice[..], "{length}: slice {from}..{to}");
+        }
+        let mut row = Vec::new();
+        shown.letters_into(999, 1002, &mut row);
+        assert_eq!(
+            row[1],
+            letters[1000].to_ascii_uppercase(),
+            "{length}: the stored base"
+        );
+        shown.letters_into(66_000, 66_001, &mut row);
+        assert_eq!(row, b"N");
+    }
+    let short = random_letters(65_536, 7, 0);
+    let packed = PackedNucleotide::from_subject_letters(&short)
+        .unwrap()
+        .packed()
+        .to_vec();
+    let runs = vec![run(60_000, 15), run(1000, 5)];
+    assert!(PackedNucleotide::from_stored(&packed, short.len(), &runs)
+        .loader(&runs)
+        .is_none());
 }
 
 /// A view of stored bytes with the runs of `x_stored_runs` (a sequence of a database block,

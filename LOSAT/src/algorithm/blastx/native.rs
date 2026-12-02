@@ -2060,11 +2060,12 @@ pub(super) fn add_batch_scope(
     };
     // BLASTX's and RPSTBLASTN's searches follow every repeat of a batch that NCBI sets up
     // (`query_batch::QueryScopes::add_batch_records`), so a refusal with repeats is one whose
-    // set-up NCBI fails after the batch's request, whose error `refused_batch_error` gives also
-    // with `export` (`ScopeRefusal::viewed_failure`).
+    // set-up NCBI fails after the batch's request (and after RPSTBLASTN's batch DB open, whose
+    // alias id-list posts come before setup failure with or without `-export_search_strategy`),
+    // whose error `refused_batch_error` gives also with `export` (`ScopeRefusal::viewed_failure`).
     let viewed = ScopeRefusal::of(&refusal)
         .and_then(ScopeRefusal::repeats)
-        .filter(|_| export)
+        .filter(|_| export || options.rpstblastn.is_some())
         .map(<[_]>::to_vec);
     let error = match refused_batch_set_up(
         refusal,

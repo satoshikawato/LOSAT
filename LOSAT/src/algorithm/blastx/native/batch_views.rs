@@ -80,14 +80,19 @@ impl BatchTake<'_> {
             .set((queries_before + queries.len(), input_before + inputs));
         let views = match stop {
             None => self.views(queries, queries_before, input_before)?,
-            // The batch's request holds its repeats' views; its take then raises the error.
+            // The batch's request (with `-export_search_strategy`) holds its repeats' views; its
+            // take writes the request / RPSTBLASTN batch DB-open posts and then raises the error.
             Some(SetUpStop { error, repeats }) => {
-                let views = self.repeat_views(queries, queries_before, input_before, &repeats)?;
+                let views = if self.strategy.is_some() {
+                    Some(self.repeat_views(queries, queries_before, input_before, &repeats)?)
+                } else {
+                    None
+                };
                 self.delivered
                     .setup_error
                     .borrow_mut()
                     .insert(queries_before, error);
-                Some(views)
+                views
             }
         };
         deliver(views.as_deref().unwrap_or(queries))
@@ -146,14 +151,16 @@ impl BatchTake<'_> {
         repeats: &[(usize, RepeatQuery)],
     ) -> Result<Vec<FastaRecord>> {
         let program = self.options.program().upper;
-        let kept = self
-            .delivered
-            .earlier_records(queries, input_before, repeats, program)?;
+        let ordered = scope_records(queries);
+        let kept =
+            self.delivered
+                .earlier_records(queries, &ordered, input_before, repeats, program)?;
         let mut views = queries.to_vec();
         for &(query, repeat) in repeats {
             // The batch's own record is read as a held one is: one form for the repeat's reads.
             let in_batch;
-            let first = match earlier_in_batch(queries, input_before, repeat.first_input) {
+            let first = match earlier_in_batch(queries, &ordered, input_before, repeat.first_input)
+            {
                 Some(EarlierInBatch::Kept(record)) => {
                     in_batch = HeldRecord::of(record, self.delivered.around > 0);
                     &in_batch
@@ -200,9 +207,12 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
         (first.title(), &letters),
         true,
     );
+    let first_source = first.source();
     RepeatQuery::set_up_source_of(
         view.source.as_deref_mut(),
-        first.source(),
+        first_source
+            .as_ref()
+            .map(|(defline, believed)| (*defline, believed.as_ref())),
         || std::borrow::Cow::Owned(first.whole_letters()),
         runs,
     );
@@ -251,8 +261,9 @@ impl Delivered<'_> {
             return;
         }
         let around = self.around > 0;
+        let ordered = scope_records(queries);
         let record = |input: usize| {
-            earlier_in_batch(queries, input_before, input).map(|found| match found {
+            earlier_in_batch(queries, &ordered, input_before, input).map(|found| match found {
                 EarlierInBatch::Kept(record) => HeldRecord::of(record, around),
                 EarlierInBatch::Held(held) => held.clone(),
             })
@@ -262,7 +273,7 @@ impl Delivered<'_> {
         }
         if !earlier.keeps_named_only() {
             // Every input record of the batch, in one pass over its records (`earlier_in_batch`).
-            for (at, &(_, _, place)) in scope_records(queries).iter().enumerate() {
+            for (at, &(_, _, place)) in ordered.iter().enumerate() {
                 earlier.keep(input_before + at, false, || match place {
                     ScopePlace::Kept(place) => Some(HeldRecord::of(&queries[place], around)),
                     ScopePlace::Skipped(skipped) => skipped.held.as_deref().cloned(),
@@ -272,12 +283,17 @@ impl Delivered<'_> {
     }
 
     /// The earlier record of each repeat `repeats` of the batch `queries` (whose input records
-    /// start at `input_before`) that the batch does not hold, by input record: kept, or read again
-    /// (`EarlierRecords::records`); else LOSAT's error where the file read again no longer holds
-    /// it.
+    /// start at `input_before`, ordered as `ordered`) that the batch does not hold, by input
+    /// record: kept, or read again (`EarlierRecords::records`); else LOSAT's error where the file
+    /// read again no longer holds it.
     fn earlier_records(
         &self,
         queries: &[FastaRecord],
+        ordered: &[(
+            Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+            usize,
+            ScopePlace<'_>,
+        )],
         input_before: usize,
         repeats: &[(usize, RepeatQuery)],
         program: &str,
@@ -285,7 +301,7 @@ impl Delivered<'_> {
         let mut missing: Vec<usize> = repeats
             .iter()
             .map(|(_, repeat)| repeat.first_input)
-            .filter(|&input| earlier_in_batch(queries, input_before, input).is_none())
+            .filter(|&input| earlier_in_batch(queries, ordered, input_before, input).is_none())
             .collect();
         if missing.is_empty() {
             return Ok(BTreeMap::new());
@@ -318,16 +334,21 @@ enum EarlierInBatch<'a> {
     Held(&'a HeldRecord),
 }
 
-/// The batch's input record `input` (`input::scope_records`, the batch's from `input_before`),
-/// where the batch holds it: a kept record, or a skipped record that the reader kept whole
-/// (`QueryStream::hold_skipped`, where the query input cannot be read again).
-fn earlier_in_batch(
-    queries: &[FastaRecord],
+/// The batch's input record `input` (`ordered` from `input::scope_records`, the batch's from
+/// `input_before`), where the batch holds it: a kept record, or a skipped record that the reader
+/// kept whole (`QueryStream::hold_skipped`, where the query input cannot be read again).
+fn earlier_in_batch<'a>(
+    queries: &'a [FastaRecord],
+    ordered: &[(
+        Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+        usize,
+        ScopePlace<'a>,
+    )],
     input_before: usize,
     input: usize,
-) -> Option<EarlierInBatch<'_>> {
+) -> Option<EarlierInBatch<'a>> {
     let at = input.checked_sub(input_before)?;
-    match scope_records(queries).get(at)?.2 {
+    match ordered.get(at)?.2 {
         ScopePlace::Kept(place) => Some(EarlierInBatch::Kept(&queries[place])),
         ScopePlace::Skipped(skipped) => skipped.held.as_deref().map(EarlierInBatch::Held),
     }

@@ -16,6 +16,8 @@
 
 use super::input::FastaRecord;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
+use crate::report::archive::bioseq::SeqLocStrand;
+use crate::seqid::model::{ObjectId, ParsedSeqId};
 use crate::writedb::fasta_source::pack::{pack_common_block, LETTER_BLOCK};
 use std::borrow::Cow;
 use std::ops::Range;
@@ -23,8 +25,36 @@ use std::sync::Arc;
 
 /// The record's source is held (`HeldRecord::source`).
 const HAS_SOURCE: u8 = 1;
-/// The letters are 4 bits each (`ROWS`), else bytes.
+/// The letters are 4 bits each (`ROWS`), else 2 bits (`PACKED_2BIT`) or bytes.
 const PACKED: u8 = 2;
+/// The letters are 2 bits each (`ACGT`: `A=0, C=1, G=2, T=3`, four to a byte).
+const PACKED_2BIT: u8 = 4;
+/// A single simple local string Seq-id (`BelievedIds::new([Local(Str)], strand)`) is stored
+/// inline in `block` instead of holding an `Arc<BelievedIds>`.
+const LOCAL_BELIEVED: u8 = 8;
+/// Shift of the 2-bit `SeqLocStrand` code in `flags` when `LOCAL_BELIEVED` is set.
+const STRAND_SHIFT: u8 = 4;
+
+/// The four DNA letters for 2-bit packing (`PACKED_2BIT`).
+const ACGT: &[u8; 4] = b"ACGT";
+
+/// Flag in `ACGT_ROWS` for any byte outside `A`, `C`, `G`, `T` (either case).
+const NON_ACGT: u8 = 0x80;
+
+/// Each byte's 2-bit code (`ACGT`, either case), else `NON_ACGT`; and `LOWER` for a lower-case
+/// letter.
+const ACGT_ROWS: [u8; 256] = {
+    let mut rows = [NON_ACGT; 256];
+    rows[b'A' as usize] = 0;
+    rows[b'C' as usize] = 1;
+    rows[b'G' as usize] = 2;
+    rows[b'T' as usize] = 3;
+    rows[b'a' as usize] = LOWER;
+    rows[b'c' as usize] = 1 | LOWER;
+    rows[b'g' as usize] = 2 | LOWER;
+    rows[b't' as usize] = 3 | LOWER;
+    rows
+};
 
 /// The IUPAC nucleotide letters (`ABCDGHKMNRSTUVWY`: 16) by their 4-bit code: NCBI4na's
 /// (`pack::ncbi4na_code`: `A` 1, `C` 2, `G` 4, `T` 8, `N` 15, ...), with `U`, which NCBI4na reads
@@ -57,18 +87,20 @@ const ROWS: [u8; 256] = {
 /// The letters that `pack` reads at a time (`pack_block`).
 const BLOCK: usize = LETTER_BLOCK;
 
-/// The earlier record of a repeat, held (`HeldRecord::of`): one block of its title, defline and
-/// letters, and what is not bytes.
+/// The earlier record of a repeat, held (`HeldRecord::of`): one block of its title, defline,
+/// inline local Seq-id (when `LOCAL_BELIEVED`) and letters, and what is not bytes.
 #[derive(Clone, Debug)]
 pub(crate) struct HeldRecord {
-    /// The title, the defline and the letters (`PACKED`), one after the other.
+    /// The title, the defline, the inline local Seq-id (`LOCAL_BELIEVED`), and the letters
+    /// (`PACKED_2BIT`, `PACKED`, or bytes), one after the other.
     block: Box<[u8]>,
-    /// The Seq-ids `-parse_deflines` read (`RecordSource::believed`).
-    believed: Option<Arc<BelievedIds>>,
-    /// What a record without lower case, cut by no range, has none of.
+    /// What a record without lower case, cut by no range, and without a non-inline `BelievedIds`
+    /// has none of.
     extra: Option<Box<Extra>>,
     title: u32,
     defline: u32,
+    /// Inline local Seq-id length in `block` when `LOCAL_BELIEVED` is set; 0 otherwise.
+    local_id: u32,
     /// The letters of the whole record `whole_letters`, as its reader keeps them.
     letters: u32,
     flags: u8,
@@ -77,6 +109,9 @@ pub(crate) struct HeldRecord {
 /// The parts of a held record that most records do not have.
 #[derive(Clone, Debug, Default)]
 struct Extra {
+    /// The Seq-ids `-parse_deflines` read (`RecordSource::believed`), when not stored inline via
+    /// `LOCAL_BELIEVED`.
+    believed: Option<Arc<BelievedIds>>,
     /// The lower-case runs `[left, right]` of the whole letters.
     runs: Vec<(i32, i32)>,
     /// Where the whole letters start in the record: 0 where the record keeps its whole letters
@@ -105,12 +140,22 @@ impl HeldRecord {
     pub(crate) fn of(first: &FastaRecord, around: bool) -> Self {
         let source = first.source.as_deref();
         let defline = source.map_or(&[][..], |source| &source.defline);
+        let (inline_local, fallback_believed) = match source.and_then(|s| s.believed.as_ref()) {
+            Some(believed) => match inline_local_believed(believed) {
+                Some(inline) => (Some(inline), None),
+                None => (None, Some(Arc::clone(believed))),
+            },
+            None => (None, None),
+        };
+        let local_bytes = inline_local.map_or(&[][..], |(name, _)| name);
         let whole = whole_letters(first);
-        let mut block =
-            Vec::with_capacity(first.title.len() + defline.len() + whole.len().div_ceil(2));
+        let mut block = Vec::with_capacity(
+            first.title.len() + defline.len() + local_bytes.len() + whole.len().div_ceil(4),
+        );
         block.extend_from_slice(&first.title);
         block.extend_from_slice(defline);
-        let (packed, lower) = pack(&whole, &mut block);
+        block.extend_from_slice(local_bytes);
+        let (pack_flag, lower) = pack(&whole, &mut block);
         let runs = if lower {
             crate::algorithm::common::masks::lowercase_runs(&whole)
         } else {
@@ -131,19 +176,26 @@ impl HeldRecord {
                 .map_or_else(Vec::new, |around| around.after.clone()),
         });
         let start = if uncut { 0 } else { to_u32(offset) };
-        let extra = (!runs.is_empty() || start != 0 || around.is_some()).then(|| {
-            Box::new(Extra {
-                runs,
-                start,
-                around,
-            })
-        });
+        let extra =
+            (fallback_believed.is_some() || !runs.is_empty() || start != 0 || around.is_some())
+                .then(|| {
+                    Box::new(Extra {
+                        believed: fallback_believed,
+                        runs,
+                        start,
+                        around,
+                    })
+                });
+        let local_flags = match inline_local {
+            Some((_, strand)) => LOCAL_BELIEVED | (strand << STRAND_SHIFT),
+            None => 0,
+        };
         Self {
             title: to_u32(first.title.len()),
             defline: to_u32(defline.len()),
+            local_id: to_u32(local_bytes.len()),
             letters: to_u32(whole.len()),
-            flags: u8::from(source.is_some()) * HAS_SOURCE + u8::from(packed) * PACKED,
-            believed: source.and_then(|source| source.believed.clone()),
+            flags: u8::from(source.is_some()) * HAS_SOURCE | pack_flag | local_flags,
             extra,
             block: block.into_boxed_slice(),
         }
@@ -156,13 +208,28 @@ impl HeldRecord {
 
     /// The record's source as `RepeatQuery::set_up_source_of` reads it: its defline and Seq-ids;
     /// `None` for a record that the reader gave none.
-    pub(crate) fn source(&self) -> Option<(&[u8], Option<&Arc<BelievedIds>>)> {
+    pub(crate) fn source(&self) -> Option<(&[u8], Option<Arc<BelievedIds>>)> {
         (self.flags & HAS_SOURCE != 0).then(|| {
             let from = self.title as usize;
-            (
-                &self.block[from..from + self.defline as usize],
-                self.believed.as_ref(),
-            )
+            let defline_end = from + self.defline as usize;
+            let believed = if self.flags & LOCAL_BELIEVED != 0 {
+                let name = &self.block[defline_end..defline_end + self.local_id as usize];
+                let strand = match (self.flags >> STRAND_SHIFT) & 3 {
+                    1 => SeqLocStrand::Plus,
+                    2 => SeqLocStrand::Minus,
+                    3 => SeqLocStrand::Both,
+                    _ => SeqLocStrand::Unknown,
+                };
+                Some(Arc::new(BelievedIds::new(
+                    vec![ParsedSeqId::Local(ObjectId::Str(name.to_vec()))],
+                    strand,
+                )))
+            } else {
+                self.extra
+                    .as_deref()
+                    .and_then(|extra| extra.believed.clone())
+            };
+            (&self.block[from..defline_end], believed)
         })
     }
 
@@ -223,7 +290,7 @@ impl HeldRecord {
 
     /// The letters `range` of the whole letters, in upper case.
     fn unpack(&self, range: Range<usize>) -> Vec<u8> {
-        if self.flags & PACKED == 0 {
+        if self.flags & (PACKED | PACKED_2BIT) == 0 {
             return self.data()[range].to_vec();
         }
         range.map(|at| self.upper_at(at)).collect()
@@ -232,6 +299,10 @@ impl HeldRecord {
     /// The letter `at` of the whole letters, in upper case.
     fn upper_at(&self, at: usize) -> u8 {
         let data = self.data();
+        if self.flags & PACKED_2BIT != 0 {
+            let byte = data[at / 4];
+            return ACGT[usize::from((byte >> (6 - 2 * (at & 3))) & 3)];
+        }
         if self.flags & PACKED == 0 {
             return data[at];
         }
@@ -244,8 +315,34 @@ impl HeldRecord {
     }
 
     fn data(&self) -> &[u8] {
-        &self.block[(self.title + self.defline) as usize..]
+        &self.block[(self.title + self.defline + self.local_id) as usize..]
     }
+}
+
+/// If `believed` is a single simple local string Seq-id with default metadata (`shared == None`,
+/// `shown`, `named_molecule == None`), returns its bytes and 2-bit `SeqLocStrand` code so
+/// `HeldRecord` can store it inline without keeping `Arc<BelievedIds>` alive.
+fn inline_local_believed(believed: &BelievedIds) -> Option<(&[u8], u8)> {
+    if believed.shared.is_some()
+        || !believed.shown
+        || believed.named_molecule.is_some()
+        || believed.ids.len() != 1
+    {
+        return None;
+    }
+    let ParsedSeqId::Local(ObjectId::Str(name)) = &believed.ids[0] else {
+        return None;
+    };
+    if believed.best != believed.ids[0] {
+        return None;
+    }
+    let strand = match believed.strand {
+        SeqLocStrand::Unknown => 0,
+        SeqLocStrand::Plus => 1,
+        SeqLocStrand::Minus => 2,
+        SeqLocStrand::Both => 3,
+    };
+    Some((name.as_slice(), strand))
 }
 
 /// The record `record`'s whole letters as the shared reader holds them, lower case where the
@@ -270,11 +367,16 @@ fn apply_lowercase_runs(letters: &mut [u8], runs: &[(i32, i32)]) {
     }
 }
 
-/// Appends `letters` to `block` as 4 bits each (`ROWS`), two to a byte, the first in the high
-/// bits, where each is one of `LETTERS` in either case; else as bytes, in upper case. Returns
-/// whether they are 4 bits each, and whether a letter is in lower case.
-fn pack(letters: &[u8], block: &mut Vec<u8>) -> (bool, bool) {
+/// Appends `letters` to `block` as 2 bits each (`PACKED_2BIT`) where every letter is `A`, `C`,
+/// `G`, or `T` in either case; else as 4 bits each (`PACKED`, `ROWS`) where every letter is one of
+/// `LETTERS` in either case; else as bytes, in upper case. Returns the packing flag (`PACKED_2BIT`,
+/// `PACKED`, or `0`) and whether any letter is in lower case.
+fn pack(letters: &[u8], block: &mut Vec<u8>) -> (u8, bool) {
     let from = block.len();
+    if let Some(lower) = pack_2bit(letters, block) {
+        return (PACKED_2BIT, lower);
+    }
+    block.truncate(from);
     block.resize(from + letters.len().div_ceil(2), 0);
     let (blocks, rest) = letters.as_chunks::<BLOCK>();
     let (whole, last) = block[from..].split_at_mut(blocks.len() * (BLOCK / 2));
@@ -297,9 +399,38 @@ fn pack(letters: &[u8], block: &mut Vec<u8>) -> (bool, bool) {
     if any & NONE != 0 {
         block.truncate(from);
         block.extend(letters.iter().map(u8::to_ascii_uppercase));
-        return (false, any & LOWER != 0);
+        return (0, any & LOWER != 0);
     }
-    (true, any & LOWER != 0)
+    (PACKED, any & LOWER != 0)
+}
+
+/// Appends `letters` to `block` as 2 bits each (`ACGT_ROWS`), four to a byte, when every byte is
+/// `A`, `C`, `G`, or `T` in either case. Returns `Some(has_lower)` on success, or `None` if any
+/// letter is outside `ACGT` (leaving partial output for the caller to truncate).
+fn pack_2bit(letters: &[u8], block: &mut Vec<u8>) -> Option<bool> {
+    let from = block.len();
+    block.resize(from + letters.len().div_ceil(4), 0);
+    let (quads, rest) = letters.as_chunks::<4>();
+    let out = &mut block[from..];
+    let mut any = 0u8;
+    for (byte, quad) in out.iter_mut().zip(quads) {
+        let c0 = ACGT_ROWS[usize::from(quad[0])];
+        let c1 = ACGT_ROWS[usize::from(quad[1])];
+        let c2 = ACGT_ROWS[usize::from(quad[2])];
+        let c3 = ACGT_ROWS[usize::from(quad[3])];
+        any |= c0 | c1 | c2 | c3;
+        *byte = ((c0 & 3) << 6) | ((c1 & 3) << 4) | ((c2 & 3) << 2) | (c3 & 3);
+    }
+    if !rest.is_empty() {
+        let mut tail = 0u8;
+        for (i, &letter) in rest.iter().enumerate() {
+            let c = ACGT_ROWS[usize::from(letter)];
+            any |= c;
+            tail |= (c & 3) << (6 - 2 * i);
+        }
+        out[quads.len()] = tail;
+    }
+    (any & NON_ACGT == 0).then_some(any & LOWER != 0)
 }
 
 /// Packs the letters `letters` into `bytes` (`pack`) and returns the OR of their flags (`NONE`,

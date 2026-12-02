@@ -387,39 +387,45 @@ impl Store {
         range: std::ops::Range<usize>,
         pool: &SearchPool<'_>,
     ) -> anyhow::Result<Vec<FastaRecord>> {
-        if let Some(parts) = &self.parts {
+        let total = self.lengths().len();
+        let batch = if let Some(parts) = &self.parts {
             let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-            return parts.take(range, self.lengths().len(), pool);
-        }
-        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        let Left {
-            records,
-            packed,
-            taken,
-        } = &mut *left;
-        anyhow::ensure!(
-            range.start == *taken && range.len() <= records.len(),
-            "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
-        );
-        *taken = range.end;
-        let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
-        let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
-        while packed.front().is_some_and(|(index, _)| *index < range.end) {
-            let (index, store) = packed.pop_front().expect("a front");
-            stores.resize_with(range.len(), || None);
-            stores[index - range.start] = Some(store);
-        }
-        drop(left);
-        unpack(&mut batch, stores, pool);
+            parts.take(range.clone(), total, pool)?
+        } else {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            let Left {
+                records,
+                packed,
+                taken,
+            } = &mut *left;
+            anyhow::ensure!(
+                range.start == *taken && range.len() <= records.len(),
+                "LOSAT_X_BNQPACK: the batch of the records {range:?} after those up to {taken}"
+            );
+            *taken = range.end;
+            let mut batch: Vec<FastaRecord> = records.by_ref().take(range.len()).collect();
+            let mut stores: Vec<Option<Arc<PackedLetters>>> = Vec::new();
+            while packed.front().is_some_and(|(index, _)| *index < range.end) {
+                let (index, store) = packed.pop_front().expect("a front");
+                stores.resize_with(range.len(), || None);
+                stores[index - range.start] = Some(store);
+            }
+            drop(left);
+            unpack(&mut batch, stores, pool);
+            batch
+        };
         // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
-        // before the loop drops their letters; none in a run without repeated ids.
-        if let Some(earlier) = self
-            .earlier
-            .as_ref()
-            .filter(|earlier| !earlier.keeps_named_only())
-        {
-            for (index, record) in batch.iter().enumerate() {
-                earlier.keep(range.start + index, false, || Some(record.clone()));
+        // before the loop drops their letters; none in a run without repeated ids or on the last
+        // batch (no later batch can ask for them).
+        if range.end < total {
+            if let Some(earlier) = self
+                .earlier
+                .as_ref()
+                .filter(|earlier| !earlier.keeps_named_only())
+            {
+                for (index, record) in batch.iter().enumerate() {
+                    earlier.keep(range.start + index, false, || Some(record.clone()));
+                }
             }
         }
         Ok(batch)
@@ -758,6 +764,28 @@ fn counted_id(id: &str, id_prefix: &str, n: usize) -> bool {
             && digits.bytes().all(|byte| byte.is_ascii_digit())
             && digits.parse::<usize>() == Ok(n)
     })
+}
+
+/// Line RG-KB item 7d: the input records (from 0) across `parts` whose `-parse_deflines` ids a
+/// later record repeats (`query_batch::repeated_earlier_ids`), without unpacking any letters.
+pub(super) fn repeated_earlier_in_parts(parts: &[Part]) -> Vec<usize> {
+    let total: usize = parts.iter().map(Part::len).sum();
+    let iter = parts
+        .iter()
+        .scan(0usize, |first, part| {
+            let base = *first;
+            *first += part.len();
+            Some((base, part))
+        })
+        .flat_map(|(base, part)| {
+            part.special.iter().filter_map(move |(at, _, source)| {
+                source
+                    .as_deref()
+                    .and_then(|source| source.believed.as_deref())
+                    .map(|believed| (base + *at, believed))
+            })
+        });
+    crate::blastinput::query_batch::repeated_earlier_ids(iter, total)
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): `x_read_queries_packed` into parts of at most `PART_BYTES` bytes

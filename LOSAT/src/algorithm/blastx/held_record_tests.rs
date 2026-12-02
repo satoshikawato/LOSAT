@@ -44,7 +44,7 @@ fn assert_reads_alike(record: &FastaRecord, around: usize) {
     assert_eq!(held.source().is_some(), source.is_some());
     if let (Some((defline, believed)), Some(source)) = (held.source(), source) {
         assert_eq!(defline, source.defline.as_slice());
-        assert_eq!(believed.is_some(), source.believed.is_some());
+        assert_eq!(believed.as_deref(), source.believed.as_deref());
     }
     let total = record.placement().length + record.sequence.len() + 4;
     for from in 0..=total {
@@ -111,7 +111,10 @@ fn a_letter_that_is_no_iupac_code_keeps_the_record_as_bytes() {
     for sequence in short.into_iter().chain(late.iter().map(Vec::as_slice)) {
         let mut record = record(sequence, &[], Some(b">q"));
         assert_reads_alike(&record, 0);
-        assert_eq!(HeldRecord::of(&record, false).flags & super::PACKED, 0);
+        assert_eq!(
+            HeldRecord::of(&record, false).flags & (super::PACKED | super::PACKED_2BIT),
+            0
+        );
         record.lowercase_masks = vec![(0, 0)];
         assert_reads_alike(&record, 0);
     }
@@ -174,14 +177,21 @@ fn blocks_of_common_letters_and_of_others_pack_alike() {
             let record = record(&letters, &masks, Some(b">q"));
             assert_reads_alike(&record, 0);
             let held = HeldRecord::of(&record, false);
-            assert_ne!(held.flags & super::PACKED, 0);
-            // Two codes a byte, the first in the high bits, an odd last one with a low half 0.
-            let codes: Vec<u8> = letters.iter().map(|&l| ROWS[usize::from(l)] & 15).collect();
-            let want: Vec<u8> = codes
-                .chunks(2)
-                .map(|two| two[0] << 4 | two.get(1).copied().unwrap_or(0))
-                .collect();
-            assert_eq!(held.data(), want.as_slice(), "length {length}, {at}");
+            if letters
+                .iter()
+                .all(|b| b"ACGT".contains(&b.to_ascii_uppercase()))
+            {
+                assert_ne!(held.flags & super::PACKED_2BIT, 0);
+            } else {
+                assert_ne!(held.flags & super::PACKED, 0);
+                // Two codes a byte, the first in the high bits, an odd last one with a low half 0.
+                let codes: Vec<u8> = letters.iter().map(|&l| ROWS[usize::from(l)] & 15).collect();
+                let want: Vec<u8> = codes
+                    .chunks(2)
+                    .map(|two| two[0] << 4 | two.get(1).copied().unwrap_or(0))
+                    .collect();
+                assert_eq!(held.data(), want.as_slice(), "length {length}, {at}");
+            }
         }
     }
 }
@@ -216,7 +226,52 @@ fn the_held_form_is_one_block_and_a_small_header() {
     assert!(std::mem::size_of::<HeldRecord>() <= 48);
     let sequence = vec![b'A'; 551];
     let held = HeldRecord::of(&record(&sequence, &[], Some(b">Query_1 a title")), false);
-    // Title, defline and 4 bits a letter (an odd length is rounded up).
-    assert_eq!(held.block.len(), 7 + 16 + 276);
+    // Title, defline and 2 bits a letter for pure ACGT (rounded up).
+    assert_ne!(held.flags & super::PACKED_2BIT, 0);
+    assert_eq!(held.block.len(), 7 + 16 + 138);
     assert!(held.extra.is_none());
+    // With an ambiguity (`N`), falls back to 4 bits a letter.
+    let mut ambig = vec![b'A'; 551];
+    ambig[100] = b'N';
+    let held_4 = HeldRecord::of(&record(&ambig, &[], Some(b">Query_1 a title")), false);
+    assert_ne!(held_4.flags & super::PACKED, 0);
+    assert_eq!(held_4.block.len(), 7 + 16 + 276);
+    assert!(held_4.extra.is_none());
+}
+
+#[test]
+fn inline_local_believed_and_fallback_round_trip() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use std::sync::Arc;
+    // Simple local string id across all 4 strands: stored inline, extra stays None.
+    for strand in [
+        SeqLocStrand::Unknown,
+        SeqLocStrand::Plus,
+        SeqLocStrand::Minus,
+        SeqLocStrand::Both,
+    ] {
+        let mut rec = record(b"ACGTACGT", &[], Some(b""));
+        rec.source.as_deref_mut().unwrap().believed = Some(Arc::new(BelievedIds::new(
+            vec![ParsedSeqId::Local(ObjectId::Str(b"q42".to_vec()))],
+            strand,
+        )));
+        let held = HeldRecord::of(&rec, false);
+        assert_ne!(held.flags & super::LOCAL_BELIEVED, 0);
+        assert!(held.extra.is_none());
+        assert_reads_alike(&rec, 0);
+    }
+    // Non-local id or modified metadata falls back to Extra::believed and round-trips identically.
+    let mut rec = record(b"ACGTACGT", &[], Some(b">q"));
+    let mut complex = BelievedIds::new(
+        vec![ParsedSeqId::Local(ObjectId::Str(b"q1".to_vec()))],
+        SeqLocStrand::Both,
+    );
+    complex.shown = false;
+    rec.source.as_deref_mut().unwrap().believed = Some(Arc::new(complex));
+    let held = HeldRecord::of(&rec, false);
+    assert_eq!(held.flags & super::LOCAL_BELIEVED, 0);
+    assert!(held.extra.is_some());
+    assert_reads_alike(&rec, 0);
 }

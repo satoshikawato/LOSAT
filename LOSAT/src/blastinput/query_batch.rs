@@ -206,6 +206,8 @@ pub(crate) struct BatchCount {
     span: QueryScopeSpan,
     program: &'static str,
     scope: QueryScope,
+    /// Scratch buffer for `scope_keys` reused across `count` calls to avoid per-record allocation.
+    keys: Vec<u64>,
     /// Whether a record counted so far met the ids of an earlier record of its scope
     /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -236,6 +238,7 @@ impl BatchCount {
             span,
             program,
             scope: QueryScope::default(),
+            keys: Vec::new(),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
         }
@@ -254,7 +257,9 @@ impl BatchCount {
         let Some(believed) = believed else {
             return own;
         };
-        let meets = self.scope.meets(&believed.ids, self.program);
+        let meets = self
+            .scope
+            .meets_with_keys(&believed.ids, self.program, &mut self.keys);
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             self.met |= meets != Meets::New;
@@ -267,7 +272,12 @@ impl BatchCount {
         };
         let record = (self.scope.records, length);
         self.scope.records += 1;
-        self.scope.add_after_refusal(&believed.ids, record);
+        if believed.ids.len() == 1 {
+            self.scope
+                .add_single_with_keys(&believed.ids[0], &self.keys, record);
+        } else {
+            self.scope.add_after_refusal(&believed.ids, record);
+        }
         counted
     }
 
@@ -432,6 +442,20 @@ impl QueryScope {
         Ok(other_form)
     }
 
+    /// Adds a single id whose `scope_keys` were just computed by `meets_with_keys`, avoiding a
+    /// duplicate `scope_keys` pass for single-id records (`BatchCount::count`, `add_batch_records`).
+    fn add_single_with_keys(
+        &mut self,
+        id: &crate::seqid::ParsedSeqId,
+        keys: &[u64],
+        record: (usize, usize),
+    ) -> bool {
+        self.index.add_keys(record.0, keys, id);
+        let other_form = self.add_version_form(id);
+        self.note_letters(record);
+        other_form
+    }
+
     /// Notes the letters of `record` (its number in the scope and its letters).
     fn note_letters(&mut self, (number, letters): (usize, usize)) {
         if self.letters.len() <= number {
@@ -441,16 +465,22 @@ impl QueryScope {
     }
 
     /// How the ids `ids` of a record meet those of the scope (`Meets`), by the kinds of
-    /// `believed::duplicate_id`.
-    fn meets(&self, ids: &[crate::seqid::ParsedSeqId], program: &str) -> Meets {
-        let mut keys = Vec::new();
+    /// `believed::duplicate_id`, reusing `keys` as the scratch buffer for `scope_keys` (leaving
+    /// the last id's keys in `keys` so a single-id caller can pass `&keys` to
+    /// `add_single_with_keys`).
+    fn meets_with_keys(
+        &self,
+        ids: &[crate::seqid::ParsedSeqId],
+        program: &str,
+        keys: &mut Vec<u64>,
+    ) -> Meets {
         let (mut known, mut new, mut other) = (false, false, false);
         // The earlier record of the scope that the ids find, while they find one only.
         let mut first: Option<Option<usize>> = None;
         for id in ids {
             keys.clear();
-            crate::seqid::defline_set::scope_keys(id, &mut keys);
-            for &key in &keys {
+            crate::seqid::defline_set::scope_keys(id, keys);
+            for &key in keys.iter() {
                 let Some(found) = self.index.first_holder(key) else {
                     new = true;
                     continue;
@@ -615,34 +645,92 @@ pub(crate) fn index_of_bioseq_ids(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652 (cited at
 // `RepeatQuery`)
-/// Line RG-KB item 7d: of a run's input records `records` (read before its search, in one scope
-/// that spans the run: `QueryScopeSpan::Run`; `program` as `QueryScopes::new` takes it), those
-/// whose ids a later record repeats (`Meets::Repeat`'s earlier record), ascending and distinct:
-/// the records that a later batch's repeat reads (`RepeatQuery::first_input`), which an input that
-/// cannot be read again keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated
-/// ids. The scope of the look is dropped before the search; records that LOSAT refuses
-/// (`believed::duplicate_id`) are looked at as the others, so the list may hold a record that no
-/// searched repeat reads (the run stops at the refused batch), never miss one.
-pub(crate) fn repeated_earlier(records: &[FastaRecord], program: &'static str) -> Vec<usize> {
-    let mut scope = QueryScope::default();
+/// Line RG-KB item 7d: of a run's input records `believed` (`(input, &BelievedIds)` read before its
+/// search, in one scope that spans the run: `QueryScopeSpan::Run`), those whose ids a later record
+/// repeats (`Meets::Repeat`'s earlier record), ascending and distinct: the records that a later
+/// batch's repeat reads (`RepeatQuery::first_input`), which an input that cannot be read again
+/// keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated ids. Uses one hash map
+/// over the records' scope keys (`defline_set::scope_keys`): records that LOSAT refuses
+/// (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
+/// (never missed), and a record never lists itself.
+pub(crate) fn repeated_earlier_ids<'a>(
+    believed: impl IntoIterator<
+        Item = (
+            usize,
+            &'a crate::blastinput::fasta_reader::believed::BelievedIds,
+        ),
+    >,
+    capacity: usize,
+) -> Vec<usize> {
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use rustc_hash::{FxHashMap, FxHasher};
+    use std::collections::hash_map::Entry;
+    use std::hash::Hasher;
+    // Fast path for non-numeric `Local(ObjectId::Str)` ids (case-insensitive, matching
+    // `defline_set::match_keys`'s `tag_part` when `object_id_number` is `None`): avoids SipHash
+    // per record. Any other Seq-id (or numeric local id) falls back to `scope_keys`.
+    let mut seen_local: FxHashMap<u64, usize> =
+        FxHashMap::with_capacity_and_hasher(capacity, Default::default());
+    let mut seen_other: FxHashMap<u64, usize> = FxHashMap::default();
+    let mut keys = Vec::new();
     let mut earlier = Vec::new();
-    for (input, record) in records.iter().enumerate() {
-        let Some(believed) = record.believed() else {
-            continue;
-        };
-        if let Meets::Repeat {
-            first: Some((first, _)),
-        } = scope.meets(&believed.ids, program)
-        {
-            earlier.push(first);
+    for (input, believed) in believed {
+        for id in &believed.ids {
+            if let ParsedSeqId::Local(ObjectId::Str(name)) = id {
+                if !name
+                    .first()
+                    .is_some_and(|&c| c.is_ascii_digit() || c == b'+' || c == b'-')
+                {
+                    let mut hasher = FxHasher::default();
+                    for &byte in name {
+                        hasher.write_u8(byte.to_ascii_uppercase());
+                    }
+                    let key = hasher.finish();
+                    match seen_local.entry(key) {
+                        Entry::Occupied(entry) => {
+                            let first = *entry.get();
+                            if first < input {
+                                earlier.push(first);
+                            }
+                        }
+                        Entry::Vacant(entry) => {
+                            entry.insert(input);
+                        }
+                    }
+                    continue;
+                }
+            }
+            keys.clear();
+            crate::seqid::defline_set::scope_keys(id, &mut keys);
+            for &key in &keys {
+                match seen_other.entry(key) {
+                    Entry::Occupied(entry) => {
+                        let first = *entry.get();
+                        if first < input {
+                            earlier.push(first);
+                        }
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(input);
+                    }
+                }
+            }
         }
-        scope.add_after_refusal(&believed.ids, (input, record.seq().len()));
-        // A scope that takes more records after a lookup settles (`ScopeIndex::settle`).
-        scope.index.settle();
     }
     earlier.sort_unstable();
     earlier.dedup();
     earlier
+}
+
+/// Line RG-KB item 7d: [`repeated_earlier_ids`] over `records`.
+pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) -> Vec<usize> {
+    repeated_earlier_ids(
+        records
+            .iter()
+            .enumerate()
+            .filter_map(|(input, record)| record.believed().map(|believed| (input, believed))),
+        records.len(),
+    )
 }
 
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
@@ -2289,9 +2377,11 @@ impl QueryScopes {
         // batch), by doubling for the run's (review 3 of line XT item X7-2a-1, N3).
         let letters = (before + records.size_hint().0).saturating_sub(scope.letters.len());
         scope.letters.reserve(letters);
+        let mut keys = Vec::new();
         for (place, (believed, length, is_searched)) in records.enumerate() {
             records_read = place + 1;
-            let meets = believed.map(|believed| scope.meets(&believed.ids, self.program));
+            let meets = believed
+                .map(|believed| scope.meets_with_keys(&believed.ids, self.program, &mut keys));
             let read_meets = meets.unwrap_or(Meets::New);
             if let Some(batch_reads) = reads
                 .as_mut()
@@ -2332,6 +2422,8 @@ impl QueryScopes {
                 let record = (before + place, length);
                 other_form = if unexplained {
                     scope.add_after_refusal(&believed.ids, record)
+                } else if believed.ids.len() == 1 && meets == Some(Meets::New) {
+                    scope.add_single_with_keys(&believed.ids[0], &keys, record)
                 } else {
                     match scope.add(&believed.ids, record, self.program, self.name) {
                         Ok(other_form) => other_form,

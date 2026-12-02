@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::error::Error;
-use super::input::Inputs;
+use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
     FormatObserver, FormatOutput, HspIndex, OutputSink, ReportOutputs, ReportedSubject,
 };
@@ -466,29 +466,40 @@ impl Batches<'_> {
         }
         let mut command = self.start.command();
         let query_range = query_range_of(&command);
+        // A batch that a reader error ends is never delivered to the scope: its reader error
+        // comes first, as on the command line.
+        let batch_reader_error = matches!(inputs.query_end, Some(QueryEnd::Error(_)));
         // The batch joins the run's scope of the queries before its call (`run_scopes`).
-        let scope_refusal = match self.run_scopes.as_mut().map(|scopes| {
-            scopes.add_batch_records(
-                self.inputs.query[range.clone()]
-                    .iter()
-                    .zip(&self.skipped[range.clone()])
-                    .map(|(record, &skipped)| (record.believed(), record.seq().len(), !skipped)),
-                range.start,
-            )
-        }) {
-            Some(Err(error)) => match ScopeRefusal::of(&error) {
-                Some(refusal) => Some(refusal.clone()),
-                None => return Err(Error::search(&error)),
-            },
-            _ => None,
+        let scope_refusal = if batch_reader_error {
+            None
+        } else {
+            match self.run_scopes.as_mut().map(|scopes| {
+                scopes.add_batch_records(
+                    self.inputs.query[range.clone()]
+                        .iter()
+                        .zip(&self.skipped[range.clone()])
+                        .map(|(record, &skipped)| {
+                            (record.believed(), record.seq().len(), !skipped)
+                        }),
+                    range.start,
+                )
+            }) {
+                Some(Err(error)) => match ScopeRefusal::of(&error) {
+                    Some(refusal) => Some(refusal.clone()),
+                    None => return Err(Error::search(&error)),
+                },
+                _ => None,
+            }
         };
-        if let Some(refusal) = self.run_scopes.as_ref().and_then(|scopes| {
-            let searched = self.skipped[range.clone()]
-                .iter()
-                .filter(|&&skipped| !skipped);
-            repeat_before_call(scopes, range.clone(), searched.count())
-        }) {
-            return Err(Error::search(&refusal));
+        if !batch_reader_error {
+            if let Some(refusal) = self.run_scopes.as_ref().and_then(|scopes| {
+                let searched = self.skipped[range.clone()]
+                    .iter()
+                    .filter(|&&skipped| !skipped);
+                repeat_before_call(scopes, range.clone(), searched.count())
+            }) {
+                return Err(Error::search(&refusal));
+            }
         }
         match &mut command {
             Commands::Blastn(args) => {

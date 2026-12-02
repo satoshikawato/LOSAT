@@ -2899,7 +2899,9 @@ pub(crate) fn read_psiblast_query_batches(
 /// blastp's where no query of the batch has a valid context (every query without letters, or read
 /// past the end of the earlier record whose ids it repeats: `QueryScopes::add_batch_records`).
 /// Then the PSSM engine makes each query's profile in batch order and fails the batch at its
-/// first query without letters or read past that end (`deltablast_pssm_error`).
+/// first query without letters or read past that end (`deltablast_pssm_error`). Under
+/// `-export_search_strategy` (`strategy`), a refused batch keeps its refusal instead of writing a
+/// request whose partial-id record depends on NCBI's scope pick.
 pub(crate) fn read_deltablast_query_batches(
     input_records: &[FastaRecord],
     searched: &[FastaRecord],
@@ -2907,6 +2909,7 @@ pub(crate) fn read_deltablast_query_batches(
     reading: QueryReading,
     batch_size: u32,
     query_scopes: Option<QueryScopes>,
+    strategy: bool,
 ) -> QueryBatches {
     read_batches(
         input_records,
@@ -2919,7 +2922,13 @@ pub(crate) fn read_deltablast_query_batches(
                 .err()
                 .or_else(|| no_data_batch_error(batch))
         },
-        &deltablast_pssm_error,
+        &move |batch, first, repeats, known| {
+            if strategy && known.is_some() {
+                None
+            } else {
+                deltablast_pssm_error(batch, first, repeats, known)
+            }
+        },
         query_scopes,
     )
 }

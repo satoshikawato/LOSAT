@@ -2718,6 +2718,7 @@ fn write_tblastx_outputs(
                                 &query_code,
                                 &db_code,
                                 &run.ranges.input.placements,
+                                run.query_scopes,
                                 run.ranges.subject_placements,
                                 || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
@@ -3154,6 +3155,7 @@ fn report_counts<S: TbxScore>(
                     query_code,
                     db_code,
                     &run.ranges.input.placements,
+                    run.query_scopes,
                     run.ranges.subject_placements,
                     || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
@@ -3169,6 +3171,7 @@ fn report_counts<S: TbxScore>(
                 query_code,
                 db_code,
                 &run.ranges.input.placements,
+                run.query_scopes,
                 run.ranges.subject_placements,
                 || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),

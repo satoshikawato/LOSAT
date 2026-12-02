@@ -304,11 +304,10 @@ pub(crate) fn duplicate_id(
         if keys.iter().any(|&key| seen.holds(key)) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
-                    "NCBI BLAST+'s psiblast searches the letters of the first for both, or crashes"
+                    "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
+                     end, or its scope picks among partial or split id matches"
                 }
-                ("query", _) => {
-                    "NCBI BLAST+'s scope holds both and searches the letters of the first for both"
-                }
+                ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
                 _ => "NCBI BLAST+ shows the first for both",
             };
             return Some(anyhow::anyhow!(

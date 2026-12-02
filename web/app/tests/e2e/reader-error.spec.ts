@@ -111,7 +111,7 @@ test('under -parse_deflines an error of an earlier query batch comes before the 
   const query = names.map((name) => `>${name}\n${protein}\n`).join('');
   const subject = `>s1\n${protein.slice(0, 300)}\n`;
   const message =
-    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the letters of the first for both); this is not supported by LOSAT's BLASTP";
+    "two query records have the Seq-id lcl|q1 under -parse_deflines in one query batch, or in any with -subject or outfmt 5 (NCBI BLAST+'s scope picks among partial or split id matches); this is not supported by LOSAT's BLASTP";
   await program(page, 'blastp');
   await paste(page, 'subject', subject);
   await paste(page, 'query', query);

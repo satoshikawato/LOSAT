@@ -6854,6 +6854,7 @@ fn search(
             reading,
             batch_size,
             query_scopes,
+            args.strategy.is_some(),
         ),
     };
     // psiblast `-in_pssm`: the object manager's stop as the query joins the scope, NCBI's check of

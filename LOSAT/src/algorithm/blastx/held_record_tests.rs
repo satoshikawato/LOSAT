@@ -153,7 +153,15 @@ fn blocks_of_common_letters_and_of_others_pack_alike() {
             vec![(BLOCK + 1, BLOCK + 1), (4 * BLOCK, 4 * BLOCK + 6)],
         ),
     ] {
-        for length in [BLOCK, 3 * BLOCK, 4 * BLOCK + 3, 4 * BLOCK + 7] {
+        for length in [
+            2,
+            BLOCK,
+            3 * BLOCK,
+            4 * BLOCK + 2,
+            4 * BLOCK + 3,
+            4 * BLOCK + 4,
+            4 * BLOCK + 7,
+        ] {
             let mut letters = common[..length].to_vec();
             if at < length {
                 letters[at] = letter;

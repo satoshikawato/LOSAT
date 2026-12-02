@@ -65,6 +65,8 @@ pub(super) struct BlastpTabular<'a> {
     pub searched_lengths: &'a [usize],
     /// The length of the `-query_loc` range as given (NCBI's `m_QueryRange`), `None` without it.
     pub range_length: Option<usize>,
+    /// Under `-parse_deflines`, the run's scopes of the reported queries (`RepeatQuery::first_length`).
+    pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
     /// An ungapped search (`-ungapped`), whose Seq-aligns are Dense-diags (`qcovhsp`,
     /// `report::tabular::QueryCoveragePerHsp`).
     pub ungapped: bool,
@@ -790,8 +792,12 @@ fn write_tabular_rows<const RPS: bool>(
         }
         warn(&mut *writer, warnings.as_deref_mut())?;
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
-        let query_length = tab.range_length.unwrap_or(searched_length);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+        let query_length = tab.range_length.unwrap_or_else(|| {
+            tab.query_scopes
+                .and_then(|scopes| scopes.repeat(q_idx))
+                .map_or(searched_length, |repeat| repeat.first_length)
+        });
         let query = TabularQuery::of_ids(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),

@@ -366,7 +366,9 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         }
         let text = &texts[q_idx];
         let searched_length = query.seq().len();
-        let record_length = query_placements.length(q_idx, searched_length) as i32;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:132-135,251-253
+        // The length of the query's Bioseq (`GetBioseqLength`), which the minus frame is read in.
+        let record_length = run.query_bioseq_length(q_idx, searched_length) as i32;
         let query_start = query_hits[q_idx].start;
         let query_hits = &hits[query_hits[q_idx].clone()];
         masks.clear();

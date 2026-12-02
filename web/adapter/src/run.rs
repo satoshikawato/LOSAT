@@ -3537,8 +3537,8 @@ mod tests {
         assert_eq!(
             error("6", meets, good),
             "two query records have the Seq-id lcl|a under -parse_deflines in one query batch, or \
-             in any with -subject or outfmt 5 (NCBI BLAST+'s scope holds both and searches the \
-             letters of the first for both); this is not supported by LOSAT's BLASTN"
+             in any with -subject or outfmt 5 (NCBI BLAST+'s scope picks among partial or split id \
+             matches); this is not supported by LOSAT's BLASTN"
         );
         assert_eq!(error("6", good, dup), dup_subject);
         assert_eq!(error("6", gap, dup), dup_subject);

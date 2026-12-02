@@ -275,13 +275,12 @@ pub(super) fn write_tblastx_tabular(
         warn(&mut *writer, warnings.as_deref_mut())?;
         let query_letters = query.seq();
         let searched_length = query_letters.len();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
-        // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as given,
-        // else the nucleotide record's.
-        let query_length = run.ranges.input.range_length.unwrap_or(searched_length);
-        // The record's length, which the frames are read in (`GetFrame`).
-        let query_record_length = run.ranges.input.placements.length(q_idx, searched_length);
+        // The query Bioseq's length (`GetBioseqLength`), which the frames are read in (`GetFrame`)
+        // and which `qlen` and `qcovs` use when no `-query_loc` range is given.
+        let query_record_length = run.query_bioseq_length(q_idx, searched_length);
+        let query_length = run.ranges.input.range_length.unwrap_or(query_record_length);
         let tabular_query = TabularQuery::of_ids(
             run.queries[q_idx].believed(),
             run.query_ids[q_idx].as_ref(),

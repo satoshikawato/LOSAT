@@ -16,7 +16,7 @@
 
 use super::input::FastaRecord;
 use crate::blastinput::fasta_reader::believed::BelievedIds;
-use crate::writedb::fasta_source::pack::pair_byte;
+use crate::writedb::fasta_source::pack::{pack_common_block, LETTER_BLOCK};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
@@ -55,7 +55,7 @@ const ROWS: [u8; 256] = {
 };
 
 /// The letters that `pack` reads at a time (`pack_block`).
-const BLOCK: usize = 64;
+const BLOCK: usize = LETTER_BLOCK;
 
 /// The earlier record of a repeat, held (`HeldRecord::of`): one block of its title, defline and
 /// letters, and what is not bytes.
@@ -299,25 +299,11 @@ fn pack(letters: &[u8], block: &mut Vec<u8>) -> (bool, bool) {
 }
 
 /// Packs the letters `letters` into `bytes` (`pack`) and returns the OR of their flags (`NONE`,
-/// `LOWER`). A block of `A`, `C`, `G`, `T` and `N` only (most) by comparisons, two codes to a byte
-/// (`pack::pair_byte`), without a table and without a branch a letter, as makeblastdb's
-/// `pack::ncbi4na_block` (LOSAT's speed: rustc computes many letters at once); else by `ROWS`.
+/// `LOWER`). A block of `A`, `C`, `G`, `T` and `N` only (most) uses the shared block packer
+/// (`pack::pack_common_block`, without a table and without a branch a letter); else `ROWS`.
 #[inline(always)]
 fn pack_block(letters: &[u8; BLOCK], bytes: &mut [u8; BLOCK / 2]) -> u8 {
-    let mut codes = [0u8; BLOCK];
-    for (code, &letter) in codes.iter_mut().zip(letters) {
-        *code = common_code(letter);
-    }
-    // A fold of bytes, not of `bool`s: rustc 1.92 vectorizes only the former
-    // (`pack::ncbi4na_block`).
-    if codes
-        .iter()
-        .fold(0u8, |any, &code| any | u8::from(code == 0))
-        == 0
-    {
-        for (byte, &two) in bytes.iter_mut().zip(codes.as_chunks::<2>().0) {
-            *byte = pair_byte(two);
-        }
+    if pack_common_block(letters, bytes, common_code) {
         // Every byte of the block is a letter, whose bit 5 is its lower case.
         return letters.iter().fold(0, |any, &letter| any | letter) & LOWER;
     }

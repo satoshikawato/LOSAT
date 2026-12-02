@@ -10,7 +10,7 @@
 use super::{add_batch_scope, BatchTake, SetUpStop};
 use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::held_record::HeldRecord;
-use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround};
+use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround, ScopePlace};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
 use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
@@ -154,10 +154,11 @@ impl BatchTake<'_> {
             // The batch's own record is read as a held one is: one form for the repeat's reads.
             let in_batch;
             let first = match earlier_in_batch(queries, input_before, repeat.first_input) {
-                Some(record) => {
+                Some(EarlierInBatch::Kept(record)) => {
                     in_batch = HeldRecord::of(record, self.delivered.around > 0);
                     &in_batch
                 }
+                Some(EarlierInBatch::Held(held)) => held,
                 None => kept
                     .get(&repeat.first_input)
                     .expect("earlier_records finds every earlier record"),
@@ -251,8 +252,10 @@ impl Delivered<'_> {
         }
         let around = self.around > 0;
         let record = |input: usize| {
-            earlier_in_batch(queries, input_before, input)
-                .map(|record| HeldRecord::of(record, around))
+            earlier_in_batch(queries, input_before, input).map(|found| match found {
+                EarlierInBatch::Kept(record) => HeldRecord::of(record, around),
+                EarlierInBatch::Held(held) => held.clone(),
+            })
         };
         for (_, repeat) in later {
             earlier.keep(repeat.first_input, true, || record(repeat.first_input));
@@ -260,8 +263,9 @@ impl Delivered<'_> {
         if !earlier.keeps_named_only() {
             // Every input record of the batch, in one pass over its records (`earlier_in_batch`).
             for (at, &(_, _, place)) in scope_records(queries).iter().enumerate() {
-                earlier.keep(input_before + at, false, || {
-                    place.map(|place| HeldRecord::of(&queries[place], around))
+                earlier.keep(input_before + at, false, || match place {
+                    ScopePlace::Kept(place) => Some(HeldRecord::of(&queries[place], around)),
+                    ScopePlace::Skipped(skipped) => skipped.held.as_deref().cloned(),
                 });
             }
         }
@@ -307,17 +311,26 @@ impl Delivered<'_> {
     }
 }
 
+/// An earlier record of the current batch (`earlier_in_batch`): either one kept by the range, or
+/// one that `-query_loc` skipped whose whole record the reader kept (`SkippedRecord::held`).
+enum EarlierInBatch<'a> {
+    Kept(&'a FastaRecord),
+    Held(&'a HeldRecord),
+}
+
 /// The batch's input record `input` (`input::scope_records`, the batch's from `input_before`),
-/// where the batch holds it: a record that `-query_loc` skips keeps no letters
-/// (`input::SkippedRecord`).
+/// where the batch holds it: a kept record, or a skipped record that the reader kept whole
+/// (`QueryStream::hold_skipped`, where the query input cannot be read again).
 fn earlier_in_batch(
     queries: &[FastaRecord],
     input_before: usize,
     input: usize,
-) -> Option<&FastaRecord> {
+) -> Option<EarlierInBatch<'_>> {
     let at = input.checked_sub(input_before)?;
-    let place = scope_records(queries).get(at)?.2?;
-    Some(&queries[place])
+    match scope_records(queries).get(at)?.2 {
+        ScopePlace::Kept(place) => Some(EarlierInBatch::Kept(&queries[place])),
+        ScopePlace::Skipped(skipped) => skipped.held.as_deref().map(EarlierInBatch::Held),
+    }
 }
 
 /// Whether LOSAT reads the query input again for the earlier records of repeated ids

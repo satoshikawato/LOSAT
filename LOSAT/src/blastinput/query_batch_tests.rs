@@ -2076,6 +2076,7 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
             QueryReading::Records,
             batch_size,
             Some(QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST")),
+            false,
         )
     };
     let stop = |fasta: &[u8]| {
@@ -2108,6 +2109,7 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
         QueryReading::Records,
         10_000,
         None,
+        false,
     );
     let (_, error) = batches.stop.expect("the PSSM engine's error");
     assert!(error
@@ -2134,7 +2136,7 @@ fn deltablast_fails_a_refused_batch_where_the_queries_before_the_unknown_decide(
     use crate::blastinput::seq_range::QueryInput;
     let letters = "MKVLAAGIVGLLLAQPLSKVLAAGIVGLLLAQPLSKVLAAGIVGLLLAQPLSKVLAAGIVG";
     let part = &letters[..40];
-    let stop = |fasta: String| {
+    let stop = |fasta: String, strategy: bool| {
         let records = parsed_records(fasta.as_bytes());
         let batches = super::read_deltablast_query_batches(
             &records,
@@ -2143,6 +2145,7 @@ fn deltablast_fails_a_refused_batch_where_the_queries_before_the_unknown_decide(
             QueryReading::Records,
             10_000,
             Some(QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST")),
+            strategy,
         );
         let (_, error) = batches.stop.expect("the batch stops");
         (error, batches.scope_refusal, batches.stop_batch)
@@ -2159,30 +2162,34 @@ fn deltablast_fails_a_refused_batch_where_the_queries_before_the_unknown_decide(
         format!("{q1}{q5}{other}"),
         format!("{q1}{other}{q5}"),
     ] {
-        let (error, refusal, stop_batch) = stop(fasta);
+        let (error, refusal, stop_batch) = stop(fasta.clone(), false);
         expect_native_error(&error, bad);
         assert!(!refusal);
         assert_eq!(stop_batch, Some(0..3));
+        // Under `-export_search_strategy`, a partial-id refusal stays refused (no request written).
+        let (error, refusal, stop_batch) = stop(fasta, true);
+        assert!(refusal && stop_batch.is_none());
+        assert!(ScopeRefusal::of(&error).is_some(), "{error}");
     }
-    let (error, refusal, stop_batch) = stop(format!("{q1}{other}"));
+    let (error, refusal, stop_batch) = stop(format!("{q1}{other}"), false);
     assert!(refusal && stop_batch.is_none());
     assert!(ScopeRefusal::of(&error).is_some(), "{error}");
     // An `Other` longer than the earlier record it meets, before the query without letters.
     let longer = format!(">gi|5|lcl|q1 b\n{letters}A\n");
-    let (error, refusal, _) = stop(format!("{q1}{longer}{q5}"));
+    let (error, refusal, _) = stop(format!("{q1}{longer}{q5}"), false);
     assert!(refusal && ScopeRefusal::of(&error).is_some(), "{error}");
     // ... and after it, the empty query is known: the refusal gives way.
-    let (error, refusal, _) = stop(format!("{q1}{q5}{longer}"));
+    let (error, refusal, _) = stop(format!("{q1}{q5}{longer}"), false);
     assert!(!refusal);
     expect_native_error(&error, bad);
     // A repeat read past its earlier record's end comes before the query without letters.
     let past = format!(">q1 c\n{letters}A\n");
-    let (error, refusal, stop_batch) = stop(format!("{q1}{past}{q5}{other}"));
+    let (error, refusal, stop_batch) = stop(format!("{q1}{past}{q5}{other}"), false);
     assert!(!refusal);
     expect_native_error(&error, gap);
     assert_eq!(stop_batch, Some(0..4));
     // No valid context is known: the refusal stays.
-    let (error, refusal, _) = stop(format!(">q1 a\n{other}"));
+    let (error, refusal, _) = stop(format!(">q1 a\n{other}"), false);
     assert!(refusal && ScopeRefusal::of(&error).is_some(), "{error}");
 }
 

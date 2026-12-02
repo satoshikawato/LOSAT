@@ -506,10 +506,11 @@ pub(super) fn write_blastx_tabular(
                 let searched_length = query.sequence.len();
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
                 // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as
-                // given (even where it ends past the record), else the query's.
+                // given (even where it ends past the record), else the query's Bioseq's
+                // (`FastaRecord::bioseq_length`).
                 let query_length = options
                     .query_range
-                    .map_or(searched_length, |range| range.length());
+                    .map_or_else(|| query.bioseq_length(), |range| range.length());
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1497-1499
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1034-1043
                 // The length against which `hsp_percent_coverage` counts an HSP's residues in its

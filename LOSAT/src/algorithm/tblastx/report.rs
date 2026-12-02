@@ -873,6 +873,7 @@ pub(crate) fn pairwise_hits(
     query_code: &GeneticCode,
     db_code: &GeneticCode,
     query_placements: &Placements,
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     subject_placements: &Placements,
     pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
@@ -885,6 +886,7 @@ pub(crate) fn pairwise_hits(
         query_code,
         db_code,
         query_placements,
+        query_scopes,
         subject_placements,
         pairs,
     );
@@ -1013,6 +1015,7 @@ pub(crate) struct PairwiseRows<'a> {
     query_code: &'a GeneticCode,
     db_code: &'a GeneticCode,
     query_placements: &'a Placements,
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
     subject_placements: &'a Placements,
     /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
     /// mask).
@@ -1029,6 +1032,7 @@ impl<'a> PairwiseRows<'a> {
         query_code: &'a GeneticCode,
         db_code: &'a GeneticCode,
         query_placements: &'a Placements,
+        query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
         subject_placements: &'a Placements,
         pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
@@ -1060,6 +1064,7 @@ impl<'a> PairwiseRows<'a> {
             query_code,
             db_code,
             query_placements,
+            query_scopes,
             subject_placements,
             pairs,
         }
@@ -1098,7 +1103,16 @@ impl<'a> PairwiseRows<'a> {
         let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let mut hit = hsp.hit.clone();
         shift_hit(&mut hit, query_placements, subject_placements);
-        let query_length = query_placements.length(q_idx, query.seq().len());
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422
+        // The minus frame is read in the length of the query's Bioseq in NCBI's scope
+        // (`RepeatQuery::first_length` for a query whose ids repeat an earlier record's).
+        let query_length = self
+            .query_scopes
+            .and_then(|scopes| scopes.repeat(q_idx))
+            .map_or_else(
+                || query_placements.length(q_idx, query.seq().len()),
+                |repeat| repeat.first_length,
+            );
         let subject_length = subject_placements.length(s_idx, subject_letters.length(s_idx));
         let (low, high) = (
             hit.q_start.min(hit.q_end) as i32 - 1,

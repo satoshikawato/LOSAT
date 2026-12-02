@@ -6151,6 +6151,7 @@ fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: report.ranges.queries.range_length,
+        query_scopes: report.query_scopes,
         ungapped: report.ungapped,
         database: subject_title,
         subjects,
@@ -6748,12 +6749,12 @@ fn search_cli(
     };
     // Line RG-KB item 7d: under -parse_deflines with -subject, NCBI's scope holds every query
     // record of the run (`QueryScopeSpan::Run`), so a later record's repeat reads any of them. A
-    // query input that cannot be read again (standard input, a pipe) has its store keep those that
-    // a later record repeats (`query_batch::repeated_earlier`, below); the store of parts
-    // (EXPERIMENT LOSAT_X_BNQPARTS) cannot, and does not act there.
+    // query input that cannot be read again (standard input, a pipe) keeps the packed store on and
+    // keeps only the records that a later record repeats (`query_batch::repeated_earlier`, below),
+    // falling back from the parts store (`LOSAT_X_BNQPARTS`) to the packed store so that runs
+    // without repeated ids do not hold every record unpacked (decision KB-7d-23, review 2 A-M1).
     let x_keeps_repeated =
         x_store_acts && x_again.is_none() && args.parse_deflines && database.is_none();
-    let x_store_acts = x_store_acts && !(x_keeps_repeated && x_query_drop::parts_on());
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {
@@ -6790,7 +6791,7 @@ fn search_cli(
             args.num_threads,
         )?;
         (Vec::new(), end, store)
-    } else if x_store_acts && x_query_drop::parts_on() {
+    } else if x_store_acts && x_query_drop::parts_on() && !x_keeps_repeated {
         // EXPERIMENT (LOSAT_X_BNQPARTS): the records read into the parts of the store, on the
         // search's threads where the file can be cut into parts (each part read to its end: the
         // reading ended at the end), else by the search's reader.
@@ -6837,7 +6838,7 @@ fn search_cli(
     // its letters once it has encoded them (`x_query_drop.rs`). The reach of the switch is recorded
     // here, after the reading, for the searches that reach it.
     if !x_store.acts() && x_query_drop::on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNQPACK", x_store_rule);
+        crate::utils::xreach::x_reach!("LOSAT_X_BNQPACK", x_store_acts);
     }
     // Line RG-KB item 7d: the earlier records of repeated ids that the store's later batches read:
     // read again from a regular query file, else kept as the loop takes them (none in a run

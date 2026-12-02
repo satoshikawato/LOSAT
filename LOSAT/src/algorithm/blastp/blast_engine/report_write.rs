@@ -1455,6 +1455,7 @@ pub(super) fn write_custom_tabular(
         query_titles,
         searched_lengths: query_lengths,
         range_length: ranges.query_input.range_length,
+        query_scopes: reports.query_scopes,
         ungapped: args.ungapped,
         database: context
             .database_name
@@ -1481,10 +1482,19 @@ pub(super) fn write_custom_tabular(
     // Outfmt 18, the organism report: the `Query=` block shows the query record's
     // length, also with `-query_loc` (as outfmt 0's, `pairwise_queries`).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
         let record_lengths: Vec<usize> = query_lengths
             .iter()
             .enumerate()
-            .map(|(q_idx, &length)| ranges.query_input.placements.length(q_idx, length))
+            .map(|(q_idx, &length)| {
+                reports
+                    .query_scopes
+                    .and_then(|scopes| scopes.repeat(q_idx))
+                    .map_or_else(
+                        || ranges.query_input.placements.length(q_idx, length),
+                        |repeat| repeat.first_length,
+                    )
+            })
             .collect();
         tabular::write_blastp_tax_report(
             &tab,

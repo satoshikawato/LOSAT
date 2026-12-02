@@ -11,8 +11,10 @@
 //! metadata file. An index file of no bytes is mapped as a null pointer and NCBI's process is
 //! killed by SIGSEGV (rc -11 in the fixture), which LOSAT refuses ("NCBI crashes on it"). A header
 //! field that reaches past the file's last page reads whatever memory follows, so what NCBI does
-//! depends on its memory (it need not crash): LOSAT refuses that too, in other words, which no row
-//! of the fixture covers (it needs a field of 4 KiB; `seqdb::damaged_files_tests` has it). An alias
+//! depends on its memory (it need not crash): LOSAT refuses it where the metadata use it (the
+//! title, the date and the totals; the longest length after them is not read there), in other
+//! words, which no row of the fixture covers (it needs a field of 4 KiB;
+//! `seqdb::damaged_files_tests` has it). An alias
 //! file that is cut short names no database ("No database names were found in alias file [...]",
 //! without the file's path).
 //!

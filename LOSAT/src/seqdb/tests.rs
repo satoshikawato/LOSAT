@@ -308,6 +308,12 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
         let block = db.read_sequence(entry.ordinal).expect("read sequence");
         assert_eq!(block.len(), 1);
         check_sequence(&block, 0, &entry.seq, &what);
+        // PS8a-3c: pooled single-sequence reads match `read_sequence`.
+        let pooled = db
+            .x_read_sequence_pooled(entry.ordinal)
+            .expect("read sequence into the pool");
+        assert_eq!(pooled.len(), 1);
+        check_sequence(&pooled, 0, &entry.seq, &format!("{what}, pooled read"));
     }
     assert!(matches!(
         db.deflines(db.num_seqs()),
@@ -319,6 +325,10 @@ fn check_deflines_and_single_reads(db: &SeqDb, entries: &[Entry], name: &str) {
     ));
     assert!(matches!(
         db.read_sequence(db.num_seqs()),
+        Err(SeqDbError::Range(_))
+    ));
+    assert!(matches!(
+        db.x_read_sequence_pooled(db.num_seqs()),
         Err(SeqDbError::Range(_))
     ));
 }

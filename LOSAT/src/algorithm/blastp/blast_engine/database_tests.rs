@@ -360,12 +360,14 @@ fn the_first_header_of_each_volume_is_read_at_open() {
                 path: "Blast-def-line-set.E.title".to_string()
             }
         );
-        let posts = read.post(&database.db, "blastp").expect("the first post");
+        let posts = read
+            .post(&database.db, Some("blastp"))
+            .expect("the first post");
         assert_eq!(
             posts.text(),
             b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
         );
-        assert!(read.post(&database.db, "blastp").is_none());
+        assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
         let again = shared::HeaderReader::new(&database.db, false);
         shared::read_header(&again, 0, 0, program).unwrap();

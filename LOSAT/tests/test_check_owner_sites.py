@@ -1813,6 +1813,7 @@ class Base(unittest.TestCase):
 
     def test_a_non_utf8_table_at_the_base_is_named(self) -> None:
         # N2: a non-UTF-8 table at the base exits 2 and names `<sha>:<path>`.
+        listed = tsv([row()])
         for rel in ("LOSAT/tests/owner_sites.tsv", "LOSAT/tests/scope_owners.tsv"):
             with self.subTest(rel=rel):
                 path = self.root / rel
@@ -1820,7 +1821,7 @@ class Base(unittest.TestCase):
                 path.write_bytes(clean + b"# \xff\n")
                 base = self.commit()
                 path.write_bytes(clean)
-                code, out = self.against(tsv([row()]), base)
+                code, out = self.against(listed, base)
                 self.assertEqual(code, 2, out)
                 self.assertIn(f"{base}:{rel}: not UTF-8", out)
 

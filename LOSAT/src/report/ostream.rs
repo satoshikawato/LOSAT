@@ -33,8 +33,8 @@ pub enum Site {
     Silent,
     /// One query's `Iteration` of BLAST XML (outfmt 5), from its first insertion to its last
     /// (`s_BlastXMLAddIteration`, inside the `try` of `BlastXML_FormatReport`,
-    /// blastxml_format.cpp:745-764): the exception is caught there, `Failed
-    /// s_BlastXMLAddIteration Q(0/1` (sic) is posted, and the run goes on with the next query,
+    /// blastxml_format.cpp:745-764): the exception is caught there, the failure post that names
+    /// the function and `Q(0/1` (sic) is made, and the run goes on with the next query,
     /// whose first insertion into the bad stream throws again. The error of the failed insertion
     /// is `ReportWriteFailure::caught` (`is_caught_report_write_failure`): the query's report stops
     /// there (no later `Hit` is made). On standard output the post's tie throws
@@ -1135,11 +1135,14 @@ impl Core {
     /// (`std::terminate`) and the text is not written (`tie`). Before a post on a report in a
     /// file NCBI's writes before it are made (`sync`): where one failed, NCBI's run ended there,
     /// without the post.
-    /// A failed `cerr` takes no text and flushes no tie (`Cerr`).
+    /// A failed `cerr` takes no text and flushes no tie (`Cerr`). NCBI's texts that name NCBI's C++
+    /// Toolkit are written in LOSAT's words (`crate::wording::internal_names_text`,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     fn post(&mut self, text: &str) -> std::io::Result<()> {
         if text.is_empty() || self.cerr().failed() {
             return Ok(());
         }
+        let text = crate::wording::internal_names_text(text);
         if self.tied_posts() {
             self.tie()?;
         } else {
@@ -1205,6 +1208,15 @@ impl Core {
             }
             _ => None,
         };
+    }
+
+    /// Whether a post on the command line's standard error now flushes this stream through `cerr`'s
+    /// tie (`ReportWrite::tied_to_posts`): standard output, while `cerr` is good and the run's
+    /// messages do not follow `-logfile` (`cerr_post`, `tie_standard_output`).
+    fn tied_to_posts(&self) -> bool {
+        self.standard_output
+            && !PROCESS_CERR.failed()
+            && crate::blastinput::ncbi_environment::terminal_stderr().is_none()
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-827
@@ -1556,16 +1568,27 @@ impl ReportStream {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of a formatter (`CBlastFormat`) whose report starts in `site`: the stream
-    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before
-    /// (the application's `CATCH_ALL`: "BLAST failed to write output", exit status 6, at `finish`).
+    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before,
+    /// NCBI's writes so far made first (the SAM records of the object before, written after its
+    /// formatter's end): the application's `CATCH_ALL`, "BLAST failed to write output", exit
+    /// status 6, at `finish`. Where the post flushes standard output first (`tied_posts`), that
+    /// flush's sentry sets `failbit` on the bad `cout`, which throws on `badbit` inside the post's
+    /// destructor: `std::terminate` (NCBI BLAST+ 2.17.0 `blast_formatter -outfmt 17` of an archive
+    /// of three objects, standard output `/dev/full`: exit status 134; with `-out /dev/full`: 6).
     pub(crate) fn begin_formatter(&self, site: Site) -> std::io::Result<()> {
         let mut core = lock(&self.0);
+        core.sync()?;
         core.change_site(site);
         core.throws = true;
         if core.bad {
-            core.failure.get_or_insert(Failure::Thrown {
-                posts: String::new(),
-            });
+            let failure = if core.tied_posts() {
+                Failure::Terminate
+            } else {
+                Failure::Thrown {
+                    posts: String::new(),
+                }
+            };
+            core.failure.get_or_insert(failure);
             return Err(write_failure());
         }
         Ok(())
@@ -1749,6 +1772,10 @@ impl ReportHandle {
         lock(&self.0).badbit()
     }
 
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
+    }
+
     /// The insertions from here on are made in NCBI's region `site` (`ReportWrite::site`, for a
     /// hold that keeps the regions in order with its bytes).
     pub(crate) fn declare(&self, site: Site) -> std::io::Result<()> {
@@ -1817,6 +1844,16 @@ pub trait ReportWrite: std::io::Write {
     /// record whole (`0` when every cut must be passed).
     fn ncbi_room(&self) -> usize {
         0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// Whether a post of NCBI's on standard error now makes this stream write what NCBI's buffer
+    /// holds (`cerr`'s tie of `cout`: the command line's report on standard output, `cerr_post`).
+    /// A `-out` file is not tied (a post makes NCBI's writes so far, `sync_report`, and its buffer
+    /// keeps the rest), nor is a writer of a library caller or of LOSAT Web, whose posts go to the
+    /// call's diagnostics.
+    fn tied_to_posts(&self) -> bool {
+        false
     }
 
     /// Runs `f` with a direct inserter into this stream when specialized (`ReportStream` holds
@@ -1989,6 +2026,10 @@ impl ReportWrite for ReportStream {
         lock(&self.0).room
     }
 
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
+    }
+
     fn try_with_inserter(
         &mut self,
         f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
@@ -2023,6 +2064,10 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
 
     fn ncbi_room(&self) -> usize {
         (**self).ncbi_room()
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        (**self).tied_to_posts()
     }
 
     fn try_with_inserter(
@@ -2062,6 +2107,10 @@ impl<W: ReportWrite> ReportWrite for std::io::BufWriter<W> {
     fn badbit(&mut self) -> std::io::Result<()> {
         std::io::Write::flush(self)?;
         self.get_mut().badbit()
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        self.get_ref().tied_to_posts()
     }
 }
 
@@ -2604,6 +2653,19 @@ impl<'a> NcbiOstream<'a> {
         }
     }
 
+    /// blast_formatter's `-out` stream `stream` of one archive object (`blast_formatter`'s
+    /// `StreamOut`, the object's sink): it takes the bytes, and NCBI's regions and flushes in order
+    /// with them; its own `flush` holds (only NCBI's flushes reach the sink). No report stream of
+    /// NCBI's is behind it here: the sink is that stream.
+    pub(crate) fn formatter<H: ReportWrite + Clone + 'a>(stream: H) -> Self {
+        NcbiOstream {
+            out: Box::new(stream.clone()),
+            report: None,
+            direct: None,
+            hold: Some(Box::new(stream)),
+        }
+    }
+
     /// The command line's report stream behind this one (`report`, `sink`).
     pub(crate) fn report_handle(&self) -> Option<&ReportHandle> {
         self.report.as_ref()
@@ -2701,6 +2763,14 @@ impl ReportWrite for NcbiOstream<'_> {
             (_, Some(hold)) => hold.badbit(),
             (Some(report), None) => report.badbit(),
             (None, None) => Err(write_failure()),
+        }
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        match (&self.report, &self.hold) {
+            (_, Some(hold)) => hold.tied_to_posts(),
+            (Some(report), None) => report.tied_to_posts(),
+            (None, None) => false,
         }
     }
 }
@@ -3423,6 +3493,80 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     }
     PROCESS_CERR.write_process(text);
     Ok(())
+}
+
+/// The terminal's `cerr` where the run's messages follow `-logfile`
+/// (`ncbi_environment::terminal_stderr`): its own state, as the posts to that file are no writes
+/// of `cerr`.
+static TERMINAL_CERR: Cerr = Cerr::new();
+
+/// A text that NCBI inserts into `cerr` itself (the lines of an alias file's id list,
+/// `SeqDb::take_cerr`), where the run's messages follow `-logfile` and the process's standard
+/// error is that file (`ncbi_environment::terminal_stderr`, tblastx's, rpsblast's and
+/// rpstblastn's run): on the terminal's standard error, which `cerr` still is, after the tie
+/// (`tie_standard_output`), nothing on a bad `cerr` (`TERMINAL_CERR`); not in the file, which
+/// takes only the posts of NCBI's diagnostics handler (probes `l3`-`l5`, `l9` of line RG-F3,
+/// review R-O4-1b H4). `None` where the standard error was not replaced: the caller writes `text`
+/// on its own stream.
+pub fn terminal_cerr(text: &[u8]) -> Option<std::io::Result<()>> {
+    let mut terminal = crate::blastinput::ncbi_environment::terminal_stderr()?;
+    if text.is_empty() || TERMINAL_CERR.failed() {
+        return Some(Ok(()));
+    }
+    Some(tie_standard_output().map(|()| TERMINAL_CERR.write(&mut terminal, text)))
+}
+
+thread_local! {
+    /// Whether this thread is writing a `cerr` text to a run's diagnostics stream
+    /// (`write_as_cerr`).
+    static WRITING_CERR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// No NCBI counterpart: `write`, the write of a text that NCBI inserts into `cerr` itself
+/// (`terminal_cerr`'s) to a run's diagnostics stream where the process's standard error was not
+/// replaced: the stream's writes say so (`writing_cerr`) while it runs. A library call's run, whose
+/// messages follow `-logfile` in a sink of its own (`api::start::RunSink`: the file, or nowhere), sends
+/// them to its caller's diagnostics, which stand for the terminal's standard error there, as
+/// `terminal_cerr` does on the command line: the run is the same on both surfaces (review R-O4-1d
+/// H?1 of line RG-F3, item O-4).
+pub fn write_as_cerr<R>(write: impl FnOnce() -> R) -> R {
+    /// Gives the thread back its mark when the write ends, by a panic too.
+    struct Mark(bool);
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            WRITING_CERR.with(|cell| cell.set(self.0));
+        }
+    }
+    let _mark = Mark(WRITING_CERR.with(|cell| cell.replace(true)));
+    write()
+}
+
+/// Whether the write being made on this thread is a `cerr` text (`write_as_cerr`).
+pub fn writing_cerr() -> bool {
+    WRITING_CERR.with(std::cell::Cell::get)
+}
+
+/// No NCBI counterpart: the one writer of a text that NCBI inserts into `cerr` itself (the lines
+/// of an alias file's id list, `SeqDb::take_cerr`, also BLAST XML's per-query lines,
+/// `blast_xml::XmlRun::db_lines`) to a run's diagnostics stream `stream`
+/// (`archive::RunDiagnostics::cerr`, a document's `cerr` posts in `query_warnings::HitPosts`): on
+/// the terminal where the process's standard error is the file of `-logfile` (`terminal_cerr`),
+/// else `write` of it marked as a `cerr` text (`write_as_cerr`), after `stream` is flushed, so that
+/// the stream's own pending posts (`api::local_blast::PostsFirst`) keep their target (review
+/// R-O4-1f H2 and L1 of line RG-F3, item O-4).
+pub fn write_cerr_text<W: std::io::Write + ?Sized>(
+    stream: &mut W,
+    text: &[u8],
+    write: impl FnOnce(&mut W, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    if let Some(written) = terminal_cerr(text) {
+        return written;
+    }
+    stream.flush()?;
+    write_as_cerr(|| write(stream, text))
 }
 
 /// The command line's standard error (`cerr_post`), tied to the report's standard output

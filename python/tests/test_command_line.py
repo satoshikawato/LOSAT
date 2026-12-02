@@ -253,7 +253,7 @@ def test_a_query_of_comment_lines_only_fails_as_the_command_line(losat_fails, tm
     query.write_bytes(b"\n; a comment\n\n")
     subject = fasta("outfmt0/e2e_many_subject.faa")
     stderr = losat_fails("blastp", "-query", str(query), "-subject", subject, "-outfmt", "6")
-    assert b"Empty CBlastQueryVector" in stderr
+    assert b"Empty sequence list" in stderr
     with pytest.raises(SearchError) as caught:
         Search("blastp").run(Sequences.from_fasta(query), Sequences.from_fasta(subject), outfmt="6")
     assert caught.value.message_bytes == stderr

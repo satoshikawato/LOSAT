@@ -152,6 +152,7 @@ pub(super) fn with_units(
         .map_or("RPSBLAST", RpsSearch::program);
     let units = RpsUnits::of(
         database.seqdb(),
+        database.statistics(),
         args.searchsp.unwrap_or(0),
         args.dbsize,
         program,

@@ -493,3 +493,356 @@ fn empty_message_exception_keeps_code_text() {
         "Error: empty genome\nError: (106.16) Application's execution failed: empty genome\n"
     );
 }
+
+// The guard of the internal names (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12; the Owner's
+// 「Q-O3F-TAG：C」, 2026-11-30): NCBI's message texts that name NCBI's C++ Toolkit read in LOSAT's
+// words (`INTERNAL_NAMES`). The texts not yet in the table are listed here, one block per family
+// of the table; the list only shrinks (an entry that no frozen message holds any more fails, and
+// its length is `NOT_YET_MAPPED_LEN`).
+const NOT_YET_MAPPED: &[&str] = &[
+    // Method prefixes (`<Class>::<Method>(): `), functions (`<Function>(): `) and NCBI's serial
+    // getters.
+    "CreateDensegFromStdseg()",
+    "CSeq_align::",
+    "CDense_seg::",
+    "CAlnVec::",
+    "CAlnMix",
+    "CSeqTable_",
+    "CBlast4_value::",
+    "CSeq_inst::",
+    "CObject_id::",
+    "CSeq_entry::",
+    "CAlnReader::",
+    "COStreamBuffer",
+    "CWinMaskConfig",
+    "(): Attempt to get unassigned member ",
+    "(): Invalid choice selection: ",
+    "ncbi::blastdbindex::",
+    // Class prefixes (`<Class>: `).
+    "CSeq_loc_CI:",
+    "CFastaReader:",
+    "CObjectOStream",
+    "CObjectIStream",
+    "CNcbiRegistry",
+    "CSeqVector_CI",
+    // Object frames and texts of the C++ library.
+    "eFrame",
+    "basic_string::",
+    "basic_ios::",
+    "basic_filebuf::",
+    "std::bad_alloc",
+    "std::__ios_failure",
+    "terminate called after throwing an instance of 'ncbi::",
+];
+
+/// The length of [`NOT_YET_MAPPED`], which only falls: each PR of the series that maps texts
+/// (TAG-B..D) lowers it; a new text of NCBI's that names its Toolkit goes into `INTERNAL_NAMES`,
+/// not into the list.
+const NOT_YET_MAPPED_LEN: usize = 29;
+
+/// What NCBI's programs write where LOSAT's refuse, or reach only through the network: NCBI's
+/// stack trace of an abort, its fatal post, its network reader's posts. A line that holds one is
+/// NCBI's alone, all of it.
+const NCBI_ONLY: &[&str] = &[
+    " ???:0 ",
+    ": Note[F]: ",
+    "[CConn_Streambuf::CConn_Streambuf()]",
+    "CReadDispatcher: Exception: failed to send request",
+];
+
+/// Classes of one word, whose names the pattern of [`names_internals_at`] does not tell from a
+/// word of English (`CTime`, `CBioseq`); the texts of the table that name one.
+const SINGLE_WORD_CLASSES: &[&[u8]] = &[b"CTime", b"CBioseq"];
+
+/// The length of the identifier that starts `text`.
+fn identifier_len(text: &[u8]) -> usize {
+    text.iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_')
+        .count()
+}
+
+/// Whether a name of NCBI's C++ Toolkit starts at `at` of `text`: a class (`CSeq_align::`,
+/// `CBlastQueryVector`), a function (`ncbi::CObject::Throw()`, `x_Finalize`,
+/// `s_BlastXMLAddIteration`, `CreateDensegFromStdseg()`), a text of the C++ library (`std::`,
+/// `basic_ios::`), an enumerator of NCBI's serial frames (`eFrameClass`), NCBI's exception header
+/// or its `[Error in ` tag.
+fn names_internals_at(text: &[u8], at: usize) -> bool {
+    let rest = &text[at..];
+    if [b"[Error in ".as_slice(), b"NCBI C++", b"std::"]
+        .iter()
+        .any(|start| rest.starts_with(start))
+        || (rest.starts_with(b"eFrame") && rest.get(6).is_some_and(u8::is_ascii_uppercase))
+    {
+        return true;
+    }
+    if at > 0 && (text[at - 1].is_ascii_alphanumeric() || text[at - 1] == b'_') {
+        return false;
+    }
+    let length = identifier_len(rest);
+    let (name, after) = rest.split_at(length);
+    if SINGLE_WORD_CLASSES.contains(&name) {
+        return true;
+    }
+    if name.len() > 2 && name[0] == b'C' && name[1].is_ascii_uppercase() {
+        let lower = name[2..]
+            .iter()
+            .take_while(|b| b.is_ascii_lowercase())
+            .count();
+        if after.starts_with(b"::") || (lower > 0 && 2 + lower < name.len()) {
+            return true;
+        }
+    }
+    if (name.starts_with(b"x_") || name.starts_with(b"s_"))
+        && name.len() > 3
+        && name[2].is_ascii_uppercase()
+    {
+        return true;
+    }
+    // A function of words joined in capitals, called (`CreateDensegFromStdseg()`).
+    if after.starts_with(b"()") && name.first().is_some_and(u8::is_ascii_uppercase) {
+        let lower = name.iter().position(u8::is_ascii_lowercase);
+        if lower.is_some_and(|lower| name[lower..].iter().any(u8::is_ascii_uppercase)) {
+            return true;
+        }
+    }
+    let Some(member) = after.strip_prefix(b"::") else {
+        return false;
+    };
+    let member = member.strip_prefix(b"~").unwrap_or(member);
+    let function = identifier_len(member);
+    name.starts_with(b"basic_") || (function > 0 && member.get(function) == Some(&b'('))
+}
+
+/// Whether `text` names NCBI's C++ Toolkit ([`names_internals_at`]).
+fn names_internals(text: &[u8]) -> bool {
+    (0..text.len()).any(|at| names_internals_at(text, at))
+}
+
+/// The bytes of a qualified name of C++ (`ncbi::blastdbindex::{anonymous}::CheckStream`).
+fn name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'~' | b'{' | b'}')
+}
+
+/// The span of the qualified name around `at` of `line`, with the `()` after it.
+fn name_span(line: &[u8], at: usize) -> (usize, usize) {
+    let start = line[..at]
+        .iter()
+        .rposition(|&b| !name_byte(b))
+        .map_or(0, |k| k + 1);
+    let mut end = at + line[at..].iter().take_while(|&&b| name_byte(b)).count();
+    if line[end..].starts_with(b"()") {
+        end += 2;
+    }
+    (start, end)
+}
+
+/// The entry of [`NOT_YET_MAPPED`] that holds the name at `at` of `line`: one that overlaps the
+/// name or touches it (`CSeq_align::` before `GetSeqRange()`, `(): Attempt to get unassigned
+/// member ` after a getter). Each name needs its own entry.
+fn not_yet_mapped_at(line: &[u8], at: usize) -> Option<usize> {
+    let (start, end) = name_span(line, at);
+    NOT_YET_MAPPED.iter().position(|entry| {
+        let entry = entry.as_bytes();
+        (0..=line.len().saturating_sub(entry.len()))
+            .any(|s| line[s..].starts_with(entry) && s <= end && start <= s + entry.len())
+    })
+}
+
+#[test]
+fn names_internals_finds_the_names_of_ncbis_toolkit() {
+    for text in [
+        "CSeq_align::GetSeqRange(): Row is empty",
+        "Empty CBlastQueryVector",
+        "[Error in x_Finalize()] Exception: ",
+        "Failed s_BlastXMLAddIteration Q(0/1",
+        "basic_ios::clear: iostream error",
+        " Frame type= eFrameClass, Object type= Search",
+        "ncbi::CObject::ThrowNullPointerException() offset=0x92",
+        "CreateDensegFromStdseg(): Inconsistent strands!",
+    ] {
+        assert!(names_internals(text.as_bytes()), "{text:?}");
+    }
+    for text in [
+        "NCBI-Sequence::Seq-inst.length",
+        "Seq-align",
+        "CDS",
+        "Bad 'Seq-table location' column",
+        "Query_1 x_ray",
+        "Query_1(): Seq-align",
+        "NC_000001()",
+    ] {
+        assert!(!names_internals(text.as_bytes()), "{text:?}");
+    }
+}
+
+// The table is one-to-one and LOSAT's side names nothing of NCBI's Toolkit: no LOSAT text holds
+// an NCBI text or another LOSAT text, so `ncbi_hash_form` reads LOSAT's back; each NCBI text
+// maps to LOSAT's, and LOSAT's to itself.
+#[test]
+fn internal_names_are_one_to_one_and_losats_words() {
+    let pairs: Vec<&(&str, &str)> = INTERNAL_NAMES.iter().flat_map(|s| s.iter()).collect();
+    assert!(pairs.len() >= 17, "{} entries", pairs.len());
+    for (k, (ncbi, losat)) in pairs.iter().enumerate() {
+        assert!(names_internals(ncbi.as_bytes()), "{ncbi:?}");
+        assert!(!names_internals(losat.as_bytes()), "{losat:?}");
+        assert_eq!(losat_text(ncbi), *losat, "{ncbi:?}");
+        assert_eq!(losat_text(losat), *losat, "{losat:?}");
+        assert_eq!(internal_names_text(ncbi), *losat, "{ncbi:?}");
+        assert_eq!(internal_names_text(losat), *losat, "{losat:?}");
+        for (j, (other_ncbi, other_losat)) in pairs.iter().enumerate() {
+            assert!(
+                !losat.contains(other_ncbi),
+                "{losat:?} holds {other_ncbi:?}"
+            );
+            if j != k {
+                assert!(
+                    !losat.contains(other_losat),
+                    "{losat:?} holds {other_losat:?}"
+                );
+                assert!(
+                    !ncbi.starts_with(other_ncbi),
+                    "{other_ncbi:?} hides {ncbi:?}"
+                );
+            }
+        }
+        assert!(
+            !NOT_YET_MAPPED.iter().any(|entry| ncbi.contains(entry)),
+            "{ncbi:?} is mapped: leave it out of NOT_YET_MAPPED"
+        );
+    }
+}
+
+/// A kind of frozen file whose messages the guard reads.
+enum Freeze {
+    /// A standard error (`*.err`, `*.stderr`, a name with `stderr`) or a log (`*.log`, a file of
+    /// `-logfile`): every line.
+    Stream,
+    /// An archive or a report (`*.out`, `*.asn`, `*.xml`): its message strings
+    /// ([`archive_messages`]).
+    Archive,
+}
+
+/// The files of `dir` below it that hold NCBI's messages, with their kinds.
+fn message_freezes(dir: &Path, out: &mut Vec<(PathBuf, Freeze)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            message_freezes(&path, out);
+        } else if name.ends_with(".err")
+            || name.ends_with(".stderr")
+            || name.contains("stderr")
+            || name.ends_with(".log")
+        {
+            out.push((path, Freeze::Stream));
+        } else if name.ends_with(".out") || name.ends_with(".asn") || name.ends_with(".xml") {
+            out.push((path, Freeze::Archive));
+        }
+    }
+}
+
+/// The message strings of an archive: those of a text archive's `message "` (a doubled `"` is
+/// one; a line end inside is the archive's wrap) and of XML's `<Blast4-error_message>`.
+fn archive_messages(archive: &[u8]) -> Vec<Vec<u8>> {
+    let mut messages = Vec::new();
+    let mut rest = archive;
+    while let Some(at) = find(rest, ARCHIVE_MESSAGE) {
+        rest = &rest[at + ARCHIVE_MESSAGE.len()..];
+        let mut message = Vec::new();
+        let mut i = 0;
+        while i < rest.len() && !(rest[i] == b'"' && rest.get(i + 1) != Some(&b'"')) {
+            if rest[i] != b'\n' {
+                message.push(rest[i]);
+            }
+            i += if rest[i] == b'"' { 2 } else { 1 };
+        }
+        rest = &rest[i..];
+        messages.push(message);
+    }
+    let mut rest = archive;
+    while let Some(at) = find(rest, XML_MESSAGE_START) {
+        rest = &rest[at + XML_MESSAGE_START.len()..];
+        let end = find(rest, XML_MESSAGE_END).unwrap_or(rest.len());
+        messages.push(rest[..end].to_vec());
+        rest = &rest[end..];
+    }
+    messages
+}
+
+#[test]
+fn archive_messages_are_the_strings_of_message() {
+    let archive = b"  message \"Error: a \"\"b\"\" c\nd\" },\n<Blast4-error_message>x y</Blast4-error_message>";
+    assert_eq!(
+        archive_messages(archive),
+        [b"Error: a \"b\" cd".to_vec(), b"x y".to_vec()]
+    );
+}
+
+// Every frozen message of NCBI's (a standard error, a log, an archive's message strings), in
+// LOSAT's words (`losat_output_bytes`, as every comparison maps it), names nothing of NCBI's C++
+// Toolkit but the texts of `NOT_YET_MAPPED` (each name its own entry) and the lines that NCBI's
+// programs alone write (`NCBI_ONLY`): a new message of NCBI's that names its Toolkit fails here
+// until the table holds LOSAT's words for it. That every writer applies the table is what the
+// rows of each program show (their comparisons map the freeze).
+#[test]
+fn frozen_messages_name_no_internals_of_ncbis_toolkit() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut freezes = Vec::new();
+    message_freezes(&tests, &mut freezes);
+    let streams = freezes
+        .iter()
+        .filter(|(_, kind)| matches!(kind, Freeze::Stream))
+        .count();
+    assert!(streams > 1000, "{streams} frozen standard errors and logs");
+    let mut held = vec![false; NOT_YET_MAPPED.len()];
+    let mut offenders = Vec::new();
+    for (path, kind) in freezes {
+        let frozen = std::fs::read(&path).unwrap();
+        let messages = match kind {
+            Freeze::Stream if names_internals(&frozen) => {
+                vec![losat_output_bytes(&frozen).into_owned()]
+            }
+            Freeze::Archive if contains(&frozen, b"message") => {
+                archive_messages(&losat_output_bytes(&frozen))
+            }
+            _ => continue,
+        };
+        for line in messages.iter().flat_map(|text| text.split(|&b| b == b'\n')) {
+            if NCBI_ONLY
+                .iter()
+                .any(|entry| contains(line, entry.as_bytes()))
+            {
+                continue;
+            }
+            for at in (0..line.len()).filter(|&at| names_internals_at(line, at)) {
+                if let Some(k) = not_yet_mapped_at(line, at) {
+                    held[k] = true;
+                } else {
+                    let relative = path.strip_prefix(&tests).unwrap().display().to_string();
+                    offenders.push(format!("{relative}: {}", String::from_utf8_lossy(line)));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "NCBI's message names NCBI's C++ Toolkit: give LOSAT's words in wording::INTERNAL_NAMES \
+         (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12):\n{}",
+        offenders.join("\n")
+    );
+    let gone: Vec<&str> = (0..held.len())
+        .filter(|&k| !held[k])
+        .map(|k| NOT_YET_MAPPED[k])
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "no frozen message holds {gone:?} any more: leave it out of NOT_YET_MAPPED"
+    );
+    assert_eq!(
+        NOT_YET_MAPPED.len(),
+        NOT_YET_MAPPED_LEN,
+        "NOT_YET_MAPPED only shrinks: lower NOT_YET_MAPPED_LEN with the texts mapped; a new text \
+         of NCBI's goes into wording::INTERNAL_NAMES"
+    );
+}

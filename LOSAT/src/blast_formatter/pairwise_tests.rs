@@ -51,6 +51,10 @@ impl ReportSink for FailingSink {
         Ok(())
     }
 
+    fn lookup(&mut self, _pending: &mut Vec<u8>) -> Result<()> {
+        Ok(())
+    }
+
     fn flush(&mut self) -> Result<()> {
         self.writes += 1;
         self.events.push("flush");
@@ -74,6 +78,10 @@ impl ReportSink for FailingSink {
     fn badbit(&mut self) -> Result<()> {
         self.events.push("badbit");
         Err(anyhow::anyhow!("badbit"))
+    }
+
+    fn sam_records(&mut self, _document: crate::report::sam::SamDocument) {
+        unreachable!("a pairwise report has no SAM records")
     }
 }
 

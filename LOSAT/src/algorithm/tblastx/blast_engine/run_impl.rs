@@ -1365,7 +1365,10 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
                 args.app(),
             )?
             .showing_gis(args.show_gis)
@@ -2139,7 +2142,7 @@ pub(crate) fn library_batch_sizes(
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             args.app(),
         )
         .map_or(0, |database| database.pairwise_database().total_letters),
@@ -3840,6 +3843,19 @@ fn batch_error_before_setup(
         .and_then(crate::blastinput::query_batch::ScopeRefusal::setup_queries_error)
 }
 
+/// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
+/// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
+/// the OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`, a failed one
+/// too; none after; `common::database::batch_search_start`). None without a database.
+fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) -> Posts {
+    let searched = taken.as_ref().map_or(true, |batch| batch.searched);
+    subjects
+        .subjects
+        .seqdb()
+        .map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
+        .unwrap_or_default()
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take`, and writes the reports: each batch's when the loop takes it with `stream`
 /// (`report_stream`), else all of them after the loop.
@@ -4234,7 +4250,15 @@ fn run_batch_loop(
         } else {
             warnings[start].append(&batch_warnings);
         }
-        let mut batch = match take(start..end) {
+        let taken = take(start..end);
+        // After the wait, before the search's errors: the search start's posts.
+        let search_start = batch_search_start(subjects, &taken);
+        if written_before {
+            search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        } else {
+            warnings[start].append(&search_start);
+        }
+        let mut batch = match taken {
             Ok(batch) => {
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe
                 // (LOSAT_X_TBXPIPE), in the batch order.
@@ -4343,7 +4367,7 @@ fn run_batch_loop(
                     let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                         read.as_ref(),
                         &database.db,
-                        args.app().ncbi_name(),
+                        Some(args.app().ncbi_name()),
                     );
                     if let Some(posts) = &utf8 {
                         warnings[start].append(posts);
@@ -4369,7 +4393,7 @@ fn run_batch_loop(
                             let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                                 failure.utf8.as_ref(),
                                 &database.db,
-                                args.app().ncbi_name(),
+                                Some(args.app().ncbi_name()),
                             );
                             let titled = refused!(failure.title_posts(
                                 &database.db,
@@ -5158,7 +5182,7 @@ impl BatchReports<'_> {
                 .args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names(self.args.app().ncbi_name())),
+                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
         // NCBI's posts of each read of a reported sequence's definition line by the rows.
@@ -5494,7 +5518,7 @@ fn search_query_batch<S: TbxScore>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
     // An unreadable database is not empty: its first batch with a valid context fails
     // (`SubjectsUnreadable`, below). A database that a list left without sequences has
-    // statistics (`SeqDb::statistics_numbers`) and its queries are reported with them.
+    // statistics (`SeqDb::statistics`) and its queries are reported with them.
     if queries_raw.is_empty() || no_subjects(subjects, numbers) {
         return Ok(TblastxBatch {
             hits: Vec::new(),

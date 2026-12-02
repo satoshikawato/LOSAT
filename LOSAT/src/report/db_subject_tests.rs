@@ -1627,7 +1627,7 @@ fn the_names_of_the_tables_take_only_the_loaded_subjects() {
             &spec,
             &crate::seqdb::taxdb::LazyTaxDb::new(search),
             [taxonomy],
-            "BLASTP",
+            Some("BLASTP"),
         )
         .unwrap()
     };

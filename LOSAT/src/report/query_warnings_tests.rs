@@ -274,6 +274,33 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     assert!(write_hit_posts(b"", &alone, 0, &mut Vec::new(), None).is_err());
 }
 
+/// Document posts that came out of the report's order (a `Hit`'s post added before the writer's
+/// post of the query's head, item O-4 of line RG-F3) are written at their places, each once, and
+/// posts at one place keep the order they came in.
+#[test]
+fn document_posts_are_written_in_the_report_s_order() {
+    use crate::report::blast_xml::writer::DocumentPost;
+    let post = |at: usize, text: &[u8]| crate::report::blast_xml::DocumentPosts {
+        posts: vec![DocumentPost {
+            at,
+            text: text.to_vec(),
+            cerr: false,
+        }],
+        ..Default::default()
+    };
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink);
+    let mut posts = HitPosts::new(false);
+    posts.document(post(5, b"H\n"));
+    posts.document(post(5, b"T\n"));
+    posts.document(post(2, b"Q\n"));
+    write_hit_posts(b"abcdefgh", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "abQ\ncdeH\nT\nfgh");
+}
+
 /// A read with what its load looks up (`ReadLoad`), the run's texts `texts`.
 fn loaded(
     texts: &std::sync::Arc<LoadTexts>,
@@ -401,6 +428,7 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, prefetch)],
         |query| [0, 3][query],
         None,
+        None,
     );
     let log = Log::default();
     let mut report = log.clone();
@@ -466,6 +494,7 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         vec![(1, prefetch.clone())],
         |_| 0,
         None,
+        None,
     );
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
@@ -527,6 +556,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         |query| reader[query],
         None,
+        None,
     );
     let texts: Vec<Vec<u8>> = posts.iter().map(Posts::text).collect();
     assert_eq!(
@@ -549,6 +579,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         |_| 0,
         None,
+        None,
     );
     assert_eq!(posts[0].text(), b"W0\nP1\n");
     // NCBI's first read of a UTF8String header (RG-T5d fix 1) after the request's posts of
@@ -561,9 +592,32 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         |q| reader[q],
         header(),
+        None,
     );
     assert_eq!(with[2].text(), b"R2\nP2\nU2\nF2\nT2\n");
-    let without = query_posts(lines(), Vec::new(), Vec::new(), |q| reader[q], header());
+    // NCBI's lines of the alias files' id lists at the search's first request of OIDs (item O-4
+    // of line RG-F3): after the batch's reader messages and its request's posts, before the rest.
+    let started = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        Vec::new(),
+        |q| reader[q],
+        header(),
+        Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
+    );
+    assert_eq!(started[0].text(), b"R0\nP0\nC0\nW0\n");
+    assert_eq!(started[2].text(), b"R2\nP2\nU2\nT2\n");
+    let mut shown = Vec::new();
+    started[0].write(&mut shown, None).unwrap();
+    assert_eq!(shown, b"R0\nP0\nC0\nW0\n");
+    let without = query_posts(
+        lines(),
+        Vec::new(),
+        Vec::new(),
+        |q| reader[q],
+        header(),
+        None,
+    );
     assert_eq!(without[2].text(), b"R2\nU2\nT2\n");
     assert_eq!(without[0].text(), b"R0\nW0\n");
 }

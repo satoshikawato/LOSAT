@@ -55,6 +55,10 @@ const NCBISTDAA_TO_AMINOACID: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 /// (`BlastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct BlastxDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
@@ -123,7 +127,7 @@ impl BlastxDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             super::args::ProgramName::BLASTX,
             crate::blastinput::app::Program::Blastx,
         )
@@ -141,7 +145,7 @@ impl BlastxDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         program: super::args::ProgramName,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
@@ -157,9 +161,15 @@ impl BlastxDatabase {
             settings,
             refusal,
             posts,
+            true,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, refusal))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::running(posts),
             parsed_seqids,
@@ -169,7 +179,7 @@ impl BlastxDatabase {
     }
 
     /// The prefix of the run's posts (`shared::TaxdbRun::prefix`): the running application's name.
-    pub(crate) fn post_prefix(&self) -> String {
+    pub(crate) fn post_prefix(&self) -> Option<String> {
         self.taxdb.prefix(self.program)
     }
 
@@ -181,7 +191,7 @@ impl BlastxDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -1303,24 +1313,11 @@ impl ReportedSubjects {
         cuts: shared::XmlCuts<'_>,
     ) {
         if database.parsed_seqids() {
-            let rows = loads.reported_rows();
             database.taxdb.note_loaded(batch, || {
-                batches
-                    .iter()
-                    .flat_map(move |batch| {
-                        let first = batch.query_ordinal;
-                        loads
-                            .report_spans(cuts, first..first + batch.queries.len())
-                            .flat_map(move |queries| {
-                                &batch.queries[queries.start - first..queries.end - first]
-                            })
-                    })
-                    .flatten()
+                loaded_lists(batches, gapped, loads, cuts)
                     // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
                     // throws, or that is shown only after it).
-                    .filter(move |list| {
-                        super::report::reads_list(list, gapped, rows) && self.loads.loaded(list.oid)
-                    })
+                    .filter(move |list| self.loads.loaded(list.oid))
                     .map(|list| {
                         shared::PrefetchSubject::unflipped(
                             self.ordinals[list.oid],
@@ -1832,6 +1829,32 @@ impl ReportedSubjects {
             })
             .collect()
     }
+}
+
+/// The hit lists of the query batch whose results are `batches` whose subjects NCBI's loads
+/// (`loads`, `shared::BatchLoads`) read: of each query whose report NCBI writes
+/// (`BatchLoads::report_spans`, not one whose outfmt 5 report its XML stream cut before its hits,
+/// `cuts`, by query of the reader batch), the lists whose rows read the subject
+/// (`report::reads_list` of `BatchLoads::reported_rows`; every shown list where the prefetch
+/// read them). The one walk of the run's record (`ReportedSubjects::note_loaded`) and of
+/// RPSTBLASTN's scope reads (`shared::rps_scope_reads`).
+pub(super) fn loaded_lists<'b>(
+    batches: &'b [BatchResults],
+    gapped: bool,
+    loads: shared::BatchLoads,
+    cuts: shared::XmlCuts<'b>,
+) -> impl Iterator<Item = &'b super::results::HspList> + 'b {
+    let rows = loads.reported_rows();
+    batches
+        .iter()
+        .flat_map(move |batch| {
+            let first = batch.query_ordinal;
+            loads
+                .report_spans(cuts, first..first + batch.queries.len())
+                .flat_map(move |queries| &batch.queries[queries.start - first..queries.end - first])
+        })
+        .flatten()
+        .filter(move |list| super::report::reads_list(list, gapped, rows))
 }
 
 #[cfg(test)]

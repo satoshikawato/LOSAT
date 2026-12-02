@@ -476,7 +476,7 @@ fn entries_set_again_are_recorded_with_their_line() {
         [at("WINDOW_MASKER", "WINDOW_MASKER_PATH", 3)]
     );
     assert_eq!(
-        repeated_entry_post(&read.repeated[0], "blastn"),
+        repeated_entry_post(&read.repeated[0], Some("blastn")),
         "Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] WINDOW_MASKER_PATH settings; using the one from line 3\n"
     );
     let read =

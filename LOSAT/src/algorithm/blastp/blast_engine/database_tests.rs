@@ -167,6 +167,81 @@ fn database_numbers_come_from_the_index_files() {
     assert_eq!(database.name(), fixture("prot_mv").as_bytes());
 }
 
+/// A copy of the volume `prot_v4` (2 or more sequences) in a new directory whose index file has
+/// its title padded with NULs so that `inside` bytes of its offset arrays lie inside its first
+/// 4 KiB page, cut at 4096, and the header's total length written as 0 when `total_0`; the
+/// directory and the volume's path.
+fn prot_v4_at_the_page_end(
+    inside: usize,
+    total_0: bool,
+) -> (crate::utils::test_dir::TempDir, String) {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let dir = crate::utils::test_dir::TempDir::unique("blastp-total0");
+    for entry in std::fs::read_dir(&from).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.starts_with("prot_v4.") {
+            std::fs::copy(from.join(&name), dir.join(&name)).unwrap();
+        }
+    }
+    let index = dir.join("prot_v4.pin");
+    let bytes = std::fs::read(&index).unwrap();
+    let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    // Version, type, title, date, count, total length (8 bytes), longest.
+    let title_end = 12 + word(8);
+    let count_at = title_end + 4 + word(title_end);
+    let pad = 4096 - inside - (count_at + 16);
+    let mut padded = bytes[..8].to_vec();
+    padded.extend(((word(8) + pad) as u32).to_be_bytes());
+    padded.extend(&bytes[12..title_end]);
+    padded.extend(vec![0u8; pad]);
+    padded.extend(&bytes[title_end..]);
+    padded.truncate(4096);
+    if total_0 {
+        padded[count_at + pad + 4..count_at + pad + 12].fill(0);
+    }
+    std::fs::write(&index, padded).unwrap();
+    let path = dir.join("prot_v4").to_str().unwrap().to_string();
+    (dir, path)
+}
+
+/// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
+/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
+/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
+/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
+/// the same file with its total opens. With only the last offset past the page, the statistics
+/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+#[test]
+fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+    let settings = ApplicationSettings::default();
+    let count = open("prot_v4").num_sequences() as usize;
+    assert!(count >= 2);
+    let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
+    let error = format!(
+        "{:#}",
+        BlastpDatabase::open(&path, &settings, "BLASTP")
+            .err()
+            .unwrap()
+    );
+    assert!(
+        error.contains(
+            "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
+        ) && error.ends_with("this database is not supported by LOSAT's BLASTP"),
+        "{error}"
+    );
+    let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, false);
+    assert!(BlastpDatabase::open(&path, &settings, "BLASTP").is_ok());
+    let (_dir, path) = prot_v4_at_the_page_end(8 * (count + 1) - 4, true);
+    let database = BlastpDatabase::open(&path, &settings, "BLASTP").unwrap();
+    let first = open("prot_v4").seqdb().protein_length(0).unwrap();
+    assert_eq!(
+        (
+            database.total_letters(),
+            database.statistics_num_sequences()
+        ),
+        (i64::from(first), 1)
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
 // An alias file's `LENGTH` of 2^32 letters or more over the 23 sequences of
 // `tests/db_search/taxfilter/tfp` (`tests/db_search/dbcounts`, rows db.cnt.l4295.bp.*,
@@ -285,12 +360,14 @@ fn the_first_header_of_each_volume_is_read_at_open() {
                 path: "Blast-def-line-set.E.title".to_string()
             }
         );
-        let posts = read.post(&database.db, "blastp").expect("the first post");
+        let posts = read
+            .post(&database.db, Some("blastp"))
+            .expect("the first post");
         assert_eq!(
             posts.text(),
             b"Warning: (803.10) [blastp] CObjectIStreamAsnBinary: UTF8String data for VisibleString member Blast-def-line-set.E.title, ASN.1 specification may need an update\n"
         );
-        assert!(read.post(&database.db, "blastp").is_none());
+        assert!(read.post(&database.db, Some("blastp")).is_none());
         // Once posted, a reader names no member again.
         let again = shared::HeaderReader::new(&database.db, false);
         shared::read_header(&again, 0, 0, program).unwrap();
@@ -1370,7 +1447,8 @@ fn excluded_lists_leave_marks_of_their_places() {
         "BLASTP",
         Some(&negative),
         None,
-        &mut std::io::sink(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        true,
     )
     .unwrap();
     let mut lists = make();
@@ -2169,9 +2247,11 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
     ] {
         let taxdb = taxdb.map(|name| tests.join("seqdb/taxdb").join(name));
         let search = SearchPath::new(&cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
+        let db =
+            SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            db: SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search)
-                .unwrap(),
+            statistics: db.statistics().unwrap(),
+            db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program: "BLASTP",

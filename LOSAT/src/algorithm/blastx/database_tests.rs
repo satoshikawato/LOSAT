@@ -69,8 +69,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     BlastxDatabase {
-        db: SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap(),
+        statistics: db.statistics().unwrap(),
+        db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
@@ -216,10 +218,10 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::blastinput::query_batch::QueryScope::default,
+            &crate::seqid::relation::QueryIndex::default,
         )
         .unwrap();
-        let scope = crate::blastinput::query_batch::QueryScope::default;
+        let scope = crate::seqid::relation::QueryIndex::default;
         let messages = reported.batch_prefetch(
             database,
             &batches,
@@ -304,7 +306,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::blastinput::query_batch::QueryScope::default,
+            &crate::seqid::relation::QueryIndex::default,
         )
         .unwrap();
         for hsp in batches
@@ -413,8 +415,10 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         tests.join("db_search/tchar/tc_dmg_p").to_str().unwrap(),
         bare_v4.to_str().unwrap(),
     );
+    let db = SeqDb::open_in(spec.as_bytes(), SeqType::Protein, &search).unwrap();
     let database = BlastxDatabase {
-        db: SeqDb::open_in(spec.as_bytes(), SeqType::Protein, &search).unwrap(),
+        statistics: db.statistics().unwrap(),
+        db,
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,

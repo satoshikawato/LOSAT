@@ -1,0 +1,15 @@
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qp1 protein query one
+# Database: tests/db_search/hr2/aH2 tests/db_search/multidb/pP
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+qp1	NP_100001.1	3.333	60	58	0	61	120	11	70	2.16e-39	128
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qp2 protein query two
+# Database: tests/db_search/hr2/aH2 tests/db_search/multidb/pP
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+qp2	NP_100001.1	4.286	70	67	0	81	150	61	130	8.21e-39	126
+# BLAST processed 0 queries

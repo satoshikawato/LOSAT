@@ -1,0 +1,2 @@
+rows	path	ncbi	condition
+# Over-predictions readset_guard.py allows: files a row's prediction names that the corpus run does not open, because NCBI 2.17.0 opens them only under a condition. rows, path: globs; ncbi: the NCBI 2.17.0 source file:line that opens the file; condition: when it does. The guard stops on a row without both.

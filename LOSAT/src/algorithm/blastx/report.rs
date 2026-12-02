@@ -938,12 +938,12 @@ fn write_pairwise(
                 .collect(),
         );
         crate::algorithm::common::database::refuse_display_ids_of_queries(
-            queries.len(),
+            0..queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
-            parsed,
+            (parsed, &[]),
             |rank| reported.oid(rank as usize),
-            |q_idx| scopes.of_query(q_idx),
+            |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
             scopes.generated(),
             options.program().refusal,
         )?;

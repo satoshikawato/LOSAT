@@ -132,7 +132,7 @@ impl<'a> Subjects<'a> {
         let Subjects::Stream(stream) = self else {
             return None;
         };
-        let error = sequence_file_read_error(stream.db.seqdb(), stream.db.app())?;
+        let error = sequence_file_read_error(stream.db.seqdb(), stream.db.program())?;
         Some(batch_read_error(error))
     }
 
@@ -351,7 +351,7 @@ impl<'a> Subjects<'a> {
             oid as u32,
             algo_id,
             crate::algorithm::common::database::database_error_of,
-            stream.db.app(),
+            stream.db.program(),
         )?;
         if masks.is_empty() {
             return Ok(encoded);

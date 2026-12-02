@@ -954,7 +954,9 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     // 1c. `start == 0` protein cases:
     // - `start = 0, next = 1` -> length 0: skipped, NOT a stop in MT mode.
     // - `start = 0, next = 0` -> length -1: negative stop in MT mode.
-    // - `start = 0, next = 5` -> length 4 > 0: refused (`NcbiCrashes`, reads before mapping).
+    // - `start = 0, next = 5` -> length 4 > 0: the copying readers read its residues from the
+    //   file's first byte (blastdbcheck's length, the block); the search is refused
+    //   (`Unsupported`: no byte before it for the leading sentinel of LOSAT's search block).
     write_v4_index(
         &root.join("pstart0_len0.pin"),
         SeqType::Protein,
@@ -997,13 +999,16 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     write_sparse_psq(&root.join("pstart0_pos.psq"), 6, &[(0, &[1, 2, 3, 4])]);
     std::fs::write(root.join("pstart0_pos.phr"), b"").unwrap();
     let s0_pos = SeqDb::open_search_in(b"pstart0_pos", SeqType::Protein, &path).unwrap();
-    assert!(matches!(
-        s0_pos.protein_sequence_len_at(s0_pos.locate_oid(0).unwrap()),
-        Err(SeqDbError::NcbiCrashes { .. })
-    ));
+    assert_eq!(
+        s0_pos
+            .protein_sequence_len_at(s0_pos.locate_oid(0).unwrap())
+            .unwrap(),
+        4
+    );
+    assert_eq!(s0_pos.read_sequence(0).unwrap().protein(0), &[1, 2, 3, 4]);
     assert!(matches!(
         s0_pos.read_protein_search_sequence(0),
-        Err(SeqDbError::NcbiCrashes { .. })
+        Err(SeqDbError::Unsupported { .. })
     ));
 
     // 1d. Poked `start` past `.psq` EOF with non-positive length does not fail range checks before

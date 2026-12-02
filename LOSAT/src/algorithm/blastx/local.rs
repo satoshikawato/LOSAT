@@ -1229,7 +1229,6 @@ fn search_database(
         args.db_mask.option().as_ref(),
         &mut *outputs.diagnostics,
         args.program(),
-        args.app(),
     )?
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
@@ -1357,7 +1356,7 @@ fn search_database(
             longest,
             scan_count,
             allow_long,
-            database.app.name(),
+            database.program,
         )
     });
     let unreadable = std::cell::RefCell::new(unreadable);

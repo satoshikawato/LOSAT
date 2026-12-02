@@ -7,7 +7,7 @@
   gives the OID NCBI gives it (one of a volume that holds none names the sequence at that OID, as NCBI's does). Where
   such a count makes the OIDs of a volume overlap those of an earlier one, which NCBI then reads from either volume
   from run to run, LOSAT refuses the database (the Owner's decision of 2026-12-01;
-  PD-LOSAT-NCBI-DEFECTS 1.144): "a volume of 2^31 sequences or more before it makes its OIDs overlap those of an
+  PD-LOSAT-NCBI-DEFECTS 1.145): "a volume of 2^31 sequences or more before it makes its OIDs overlap those of an
   earlier volume" (exit status 1). An id list (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`,
   `-ipglist`, `-negative_ipglist`) or alias filter that reaches a negative OID or negative OID range on such a
   database, where NCBI BLAST+ 2.17.0 crashes (SIGSEGV), runs out of memory, or corrupts its OID bit set, is likewise

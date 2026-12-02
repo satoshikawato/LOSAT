@@ -254,6 +254,21 @@ impl Segments {
     pub(crate) fn strands(&self) -> &[Strand] {
         &self.strands
     }
+
+    /// The segments of a Dense-seg of two rows read from a BLAST archive
+    /// (`seqalign_read::PairDenseg`): `starts` (2 per segment), `lens` (each below 2^31) and the
+    /// rows' strands in the first segment, which every segment takes (the SAM formatter reads
+    /// the first segment's).
+    pub(crate) fn set_dense_seg(&mut self, starts: &[i32], lens: &[u32], strands: [Strand; 2]) {
+        self.starts.clear();
+        self.starts.extend_from_slice(starts);
+        self.lens.clear();
+        self.lens.extend(lens.iter().map(|&len| len as i32));
+        self.strands.clear();
+        for _ in lens {
+            self.strands.extend(strands);
+        }
+    }
 }
 
 /// The Dense-seg segments of a gapped HSP of a non-translated search as the Seq-align holds

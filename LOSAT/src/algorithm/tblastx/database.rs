@@ -668,7 +668,7 @@ fn pairwise_read_order<'h>(
     )
 }
 
-/// The subjects of one query's report of the hits `hits` for `HitLoads::of` where the run's
+/// The subjects of one query's report of the hits `hits` for `HitLoads::of_call` where the run's
 /// formats are pairwise (`pairwise`: how the report reads them, with `after` a pairwise one): the
 /// report's reads (`pairwise_read_order`). `None` otherwise.
 fn pairwise_keys(
@@ -897,7 +897,7 @@ pub(crate) struct ReportedSubjects {
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
-/// by ordinal id) do at each subject's `Hit` (`HitLoads::of`, the one answer, by ordinal id):
+/// by ordinal id) do at each subject's `Hit` (`HitLoads::of_call`, the one answer, by ordinal id):
 /// `prefetch` tells by the hits' query index whether its batch loads one by one
 /// (`BatchPrefetch::report_read`), `after` what the formats do after a subject whose lookup
 /// throws (`FormatThrow::of_outfmts`), `identities` the engine's identities of a hit
@@ -906,9 +906,11 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
 /// are the call's first loads after `before`: the run's record of the batches before where each
 /// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does.
+/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
+/// numbers its batches as the record does. The lines of a holder that no report names are read
+/// from `db` (`shared::holder_lines`).
 fn hit_loads(
+    db: &SeqDb,
     ordered: &[TblastxHsp],
     prefetch: &shared::BatchPrefetch,
     (after, pairwise, before, base): (
@@ -943,7 +945,10 @@ fn hit_loads(
         }),
         |ordinal| titled_parsed(titles, ordinal),
         |report, hit| identities(&reports[report][hit]),
-        &crate::report::db_subject::CallReads::default(),
+        (
+            &crate::report::db_subject::CallReads::default(),
+            &|holder| shared::holder_lines(db, holder),
+        ),
     )
 }
 
@@ -1063,7 +1068,9 @@ pub(crate) fn report_loads(
         prefetch_fails,
     };
     run.loads(
-        database.taxdb.calls_before(),
+        (database.taxdb.calls_before(), &|holder| {
+            shared::holder_lines(&database.db, holder)
+        }),
         [(read, keys)],
         |ordinal| titled_parsed(titles, ordinal),
         |_, subject| subjects[subject].iter().map(&identities).max().unwrap_or(0),
@@ -1309,7 +1316,7 @@ pub(crate) fn reported_subjects(
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     let after = (after, pairwise, before.loads, base);
-    let (loads, walk) = hit_loads(ordered, &prefetch, after, titles, identities);
+    let (loads, walk) = hit_loads(&database.db, ordered, &prefetch, after, titles, identities);
     if let Some(rows) = before.note {
         note_loaded(
             database,

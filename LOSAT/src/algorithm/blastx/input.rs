@@ -51,8 +51,9 @@ pub struct SkippedRecord {
 
 impl SkippedRecord {
     /// What NCBI's scope holds of `record`, which the range skips after `kept_before` records of
-    /// its batch.
-    pub fn of(record: &FastaRecord, kept_before: usize) -> Self {
+    /// its batch; skips computing `uncut_query_mark` when `with_mark` is false (an `IdScope`
+    /// already marked the uncut record during reading).
+    pub fn of(record: &FastaRecord, kept_before: usize, with_mark: bool) -> Self {
         Self {
             internal_id: record.internal_id.clone(),
             believed: record
@@ -61,7 +62,7 @@ impl SkippedRecord {
                 .and_then(|source| source.believed.clone()),
             length: record.sequence.len(),
             kept_before,
-            mark: record.uncut_query_mark(),
+            mark: with_mark.then(|| record.uncut_query_mark()).flatten(),
         }
     }
 }

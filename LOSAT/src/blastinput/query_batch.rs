@@ -418,7 +418,15 @@ impl<'r> ScopeRecord<'r> {
     }
 
     /// Whether `self` and `other` are the same query record (written parsed ids, exact Seq-id
-    /// list, title, kept defline where set, and upper-case letters).
+    /// list, title, kept defline where set, and upper-case assembled letters).
+    ///
+    /// Matches [`crate::seqid::id_scope::RecordMark::of_query`] (which hashes the same fields when
+    /// a record's letters are no longer in memory, e.g. after a `-query_loc` cut or in a streaming
+    /// `-db -outfmt 5` retry pass). Differs from [`crate::seqid::id_scope::RecordMark::new`] used
+    /// by `-subject` `IdScope`: without `keep_defline` (archive/strategy), `FastaRecord` does not
+    /// store raw defline bytes so normal `-db` runs pay zero extra per-record allocation, meaning
+    /// `>lcl|q1 t` and `>q1 t` with identical parsed Seq-ids, title, and letters compare equal
+    /// here (as in NCBI's non-archive Bioseq) while `-subject` `IdScope` refuses them.
     pub(crate) fn same(&self, other: &Self) -> bool {
         let (Some(a), Some(b)) = (self.believed, other.believed) else {
             return false;
@@ -426,12 +434,17 @@ impl<'r> ScopeRecord<'r> {
         if !a.written_ids || !b.written_ids {
             return false;
         }
-        if a.ids != b.ids || self.title != other.title || self.defline != other.defline {
-            return false;
-        }
         match (self.letters, other.letters) {
-            (Some(al), Some(bl)) => al.eq_ignore_ascii_case(bl),
-            _ => self.mark.zip(other.mark).is_some_and(|(am, bm)| am == bm),
+            (Some(al), Some(bl)) => {
+                a.ids == b.ids
+                    && self.title == other.title
+                    && self.defline == other.defline
+                    && al.eq_ignore_ascii_case(bl)
+            }
+            _ => self
+                .query_mark()
+                .zip(other.query_mark())
+                .is_some_and(|(am, bm)| am == bm),
         }
     }
 
@@ -452,6 +465,30 @@ impl<'r> ScopeRecord<'r> {
     }
 }
 
+/// Internal signal returned by `QueryScopes::add_batch_records` when `defer_marks` is active
+/// (a streaming `-db -outfmt 5` prescan without `prior` or `IdScope`) and a record repeats an
+/// earlier batch's Seq-id: the caller rewinds the seekable query file and re-runs once with
+/// per-record marks enabled, keeping zero per-record cost on normal runs without cross-batch
+/// duplicate ids.
+#[derive(Debug)]
+pub(crate) struct CrossBatchMarksNeeded;
+
+impl std::fmt::Display for CrossBatchMarksNeeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cross-batch query repeat requires per-record marks")
+    }
+}
+
+impl std::error::Error for CrossBatchMarksNeeded {}
+
+/// Result of checking whether a query record repeats an earlier record of the scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RepeatCheck {
+    No,
+    Yes,
+    NeedMarks,
+}
+
 impl QueryScope {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (each
     // record joins the scope) and 438-463 (its Seq-loc: the best of its ids, its own interval)
@@ -470,12 +507,18 @@ impl QueryScope {
         earlier: &dyn Fn(usize) -> Option<ScopeRecord<'r>>,
         id_scope: Option<&crate::seqid::id_scope::IdScope>,
         store_marks: bool,
+        defer_marks: bool,
         program: &str,
         name: &str,
     ) -> anyhow::Result<bool> {
         let believed = cur.believed.expect("caller checks believed");
         let ids = believed.ids.as_slice();
-        let repeated = self.repeats_record(cur, record.0, found, earlier, id_scope);
+        let repeated =
+            match self.repeats_record(cur, record.0, found, earlier, id_scope, defer_marks) {
+                RepeatCheck::Yes => true,
+                RepeatCheck::No => false,
+                RepeatCheck::NeedMarks => return Err(CrossBatchMarksNeeded.into()),
+            };
         if !repeated {
             let mut adder = ScopeAdder {
                 index: &mut self.index,
@@ -520,21 +563,39 @@ impl QueryScope {
         found: (Meets, Option<usize>),
         earlier: &dyn Fn(usize) -> Option<ScopeRecord<'r>>,
         id_scope: Option<&crate::seqid::id_scope::IdScope>,
-    ) -> bool {
+        defer_marks: bool,
+    ) -> RepeatCheck {
         let (Meets::Repeat { first: Some(_) }, Some(first)) = found else {
-            return false;
+            return RepeatCheck::No;
         };
         if !cur.believed.is_some_and(|believed| believed.written_ids) {
-            return false;
+            return RepeatCheck::No;
         }
         if let Some(scope) = id_scope {
-            return scope.is_exact_query_repeat(ordinal);
+            return if scope.is_exact_query_repeat(ordinal) {
+                RepeatCheck::Yes
+            } else {
+                RepeatCheck::No
+            };
         }
         if let Some(prev) = earlier(first) {
-            return prev.same(cur);
+            return if prev.same(cur) {
+                RepeatCheck::Yes
+            } else {
+                RepeatCheck::No
+            };
         }
-        cur.query_mark()
+        if defer_marks {
+            return RepeatCheck::NeedMarks;
+        }
+        if cur
+            .query_mark()
             .is_some_and(|mark| self.marks.get(first) == Some(&Some(mark)))
+        {
+            RepeatCheck::Yes
+        } else {
+            RepeatCheck::No
+        }
     }
 
     /// Notes the letters of `record` (its number in the scope and its letters).
@@ -970,6 +1031,10 @@ pub(crate) struct QueryScopes {
     /// reading so `QueryScopeSpan::Run` needs no separate per-record marks even when earlier
     /// batches are dropped.
     id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// When true on a streaming `QueryScopeSpan::Run` without `prior` or `id_scope` (BLASTX /
+    /// RPSTBLASTN `-db -outfmt 5` prescan), skip storing per-record marks and return
+    /// [`CrossBatchMarksNeeded`] only if an actual cross-batch duplicate id is encountered.
+    defer_marks: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392 (cited at
@@ -1591,6 +1656,7 @@ impl QueryScopes {
             query_masks: QueryMasks::None,
             held: HeldIds::default(),
             id_scope: None,
+            defer_marks: false,
         }
     }
 
@@ -1608,6 +1674,8 @@ impl QueryScopes {
         self.read_ahead = true;
         self.added = 0;
         self.refusals_ahead = refusals.into();
+        // The prescan's copied `IdScope` is no longer needed once all batches have been added.
+        self.id_scope = None;
         self
     }
 
@@ -1675,6 +1743,19 @@ impl QueryScopes {
     ) -> Self {
         self.id_scope = id_scope;
         self
+    }
+
+    /// Defers per-record mark hashing/storage on a streaming `QueryScopeSpan::Run` without
+    /// `prior` or `id_scope`: returns [`CrossBatchMarksNeeded`] only if an actual cross-batch
+    /// repeat is seen, so normal runs without cross-batch duplicate ids pay zero per-record cost.
+    pub(crate) fn with_deferred_marks(mut self, defer_marks: bool) -> Self {
+        self.defer_marks = defer_marks;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_stored_marks(&self) -> bool {
+        !self.adding.marks.is_empty()
     }
     /// The query of the run's XML failure `failure`, of the batches added (`scopes`: the run's
     /// scopes, `None` without `-parse_deflines`), the one answer of every program: the run's first
@@ -1852,7 +1933,11 @@ impl QueryScopes {
         let id_scope = (self.span == QueryScopeSpan::Run)
             .then_some(self.id_scope.as_deref())
             .flatten();
-        let store_marks = self.span == QueryScopeSpan::Run && prior.is_none() && id_scope.is_none();
+        let defer_marks = self.defer_marks;
+        let store_marks = self.span == QueryScopeSpan::Run
+            && prior.is_none()
+            && id_scope.is_none()
+            && !defer_marks;
         let scope = &mut self.adding;
         let before = scope.records;
         let mut message: Option<String> = None;
@@ -1920,10 +2005,12 @@ impl QueryScopes {
                         &earlier_record,
                         id_scope,
                         store_marks,
+                        defer_marks,
                         self.program,
                         self.name,
                     ) {
                         Ok(other_form) => other_form,
+                        Err(error) if error.is::<CrossBatchMarksNeeded>() => return Err(error),
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.
                             message = Some(error.to_string());

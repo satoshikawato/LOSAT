@@ -224,6 +224,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             &|_| None,
             None,
             false,
+            false,
             program,
             program,
         )
@@ -1509,6 +1510,53 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
             .unwrap();
         assert!(batch_scopes.adding.marks.is_empty());
     }
+    // Deferred marks (`with_deferred_marks`): normal runs and same-batch repeats allocate no
+    // marks; a cross-batch duplicate id signals `CrossBatchMarksNeeded` so the caller can rewind
+    // and retry with marks enabled.
+    {
+        let distinct = parsed_records(b">q1 a\nMKVL\n>q2 b\nMKVI\n");
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
+        scopes.add_batch(&distinct[..1], &[false], 0).unwrap();
+        scopes.add_batch(&distinct[1..], &[false], 1).unwrap();
+        assert!(!scopes.has_stored_marks());
+
+        let same_batch = parsed_records(b">q1 a\nMKVL\n>q1 a\nmkVL\n");
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
+        scopes.add_batch(&same_batch, &[false, false], 0).unwrap();
+        assert!(!scopes.has_stored_marks());
+
+        let mut cross = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
+        cross.add_batch(&same_batch[..1], &[false], 0).unwrap();
+        assert!(!cross.has_stored_marks());
+        let err = cross.add_batch(&same_batch[1..], &[false], 1).unwrap_err();
+        assert!(err.is::<super::CrossBatchMarksNeeded>(), "{err}");
+    }
+    // Pin the documented difference between `ScopeRecord::same` / `RecordMark::of_query` and
+    // `-subject` `IdScope` (`RecordMark::new`): `>lcl|q1 t` followed by `>q1 t` with the same
+    // letters has identical parsed Seq-ids, title, and letters, so it is accepted without
+    // `keep_defline` (in memory and via `RecordMark::of_query`), while `-subject` `IdScope` and
+    // `keep_defline` (archive / strategy) refuse it because the written deflines differ.
+    {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let input = b">lcl|q1 t\nACGT\n>q1 t\nACGT\n";
+        let records = parsed_records(input);
+        let mut in_mem = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+        in_mem.add_batch(&records, &[false, false], 0).unwrap();
+        let mut mark_run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        mark_run.add_batch(&records[..1], &[false], 0).unwrap();
+        mark_run.add_batch(&records[1..], &[false], 1).unwrap();
+
+        let id_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(input, config);
+        source.set_id_scope(Some(id_scope.clone()));
+        let subj_records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let mut subj_run =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_id_scope(Some(id_scope));
+        assert!(subj_run
+            .add_batch(&subj_records, &[false, false], 0)
+            .is_err());
+    }
 }
 
 /// Only an accession with and without its version, in any case, or a PDB molecule with and
@@ -1531,6 +1579,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
                 found,
                 &|_| None,
                 None,
+                false,
                 false,
                 "BLASTP",
                 "BLASTP",

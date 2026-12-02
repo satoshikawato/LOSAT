@@ -1181,7 +1181,10 @@ pub(super) fn prescan_queries(
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     holds_back: bool,
     checks_titles: bool,
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    make_query_scopes: &dyn Fn(
+        Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+        bool,
+    ) -> Option<crate::blastinput::query_batch::QueryScopes>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
     let inaccessible = || crate::cli::inaccessible("query", query);
@@ -1190,8 +1193,13 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let mut stream = settings.stream_before_search(file);
-        let scan = scan_query_stream(
+        let prescan_id_scope = settings
+            .id_scope
+            .as_deref()
+            .map(|scope| std::sync::Arc::new(scope.copy()));
+        let mut stream =
+            settings.stream_before_search_with_id_scope(file, prescan_id_scope.clone());
+        let pass1 = scan_query_stream(
             &mut stream,
             options,
             lowercase,
@@ -1199,10 +1207,35 @@ pub(super) fn prescan_queries(
             range,
             holds_back,
             checks_titles,
-            query_scopes,
-        )?;
+            make_query_scopes(prescan_id_scope, true),
+        );
         file = stream.into_input();
-        scan
+        match pass1 {
+            Ok(scan) => scan,
+            Err(error) if error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() => {
+                file.seek(SeekFrom::Start(start))
+                    .map_err(|_| inaccessible())?;
+                let retry_id_scope = settings
+                    .id_scope
+                    .as_deref()
+                    .map(|scope| std::sync::Arc::new(scope.copy()));
+                let mut stream =
+                    settings.stream_before_search_with_id_scope(file, retry_id_scope.clone());
+                let scan = scan_query_stream(
+                    &mut stream,
+                    options,
+                    lowercase,
+                    batch_size,
+                    range,
+                    holds_back,
+                    checks_titles,
+                    make_query_scopes(retry_id_scope, false),
+                )?;
+                file = stream.into_input();
+                scan
+            }
+            Err(error) => return Err(error),
+        }
     };
     file.seek(SeekFrom::Start(start))
         .map_err(|_| inaccessible())?;
@@ -1226,6 +1259,7 @@ fn scan_query_stream<R: std::io::Read>(
         holds_back,
         checks_titles,
         query_scopes,
+        None,
         &mut |deliver| {
             stream.read_batches(
                 lowercase,
@@ -1268,6 +1302,7 @@ pub(super) fn scan_queries(
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    prior: Option<&[crate::blastinput::fasta_reader::FastaRecord]>,
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1290,10 +1325,13 @@ pub(super) fn scan_queries(
                 super::input::scope_records(batch)
                     .into_iter()
                     .map(|(record, _)| record),
-                None,
+                prior,
                 written,
             );
             if let Err(error) = added {
+                if error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() {
+                    return Err(error);
+                }
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)
                     .is_some_and(crate::blastinput::query_batch::ScopeRefusal::xml_takes);
                 refusals.push((batches, error));
@@ -1348,7 +1386,12 @@ pub(super) fn scan_queries(
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
     scan.queries = written;
     match scanned {
-        Err(error) if error.is::<XmlRefusal>() => Err(error),
+        Err(error)
+            if error.is::<XmlRefusal>()
+                || error.is::<crate::blastinput::query_batch::CrossBatchMarksNeeded>() =>
+        {
+            Err(error)
+        }
         // The end of the queries: the epilog writes the held report.
         Ok(()) => {
             held.into_iter().try_for_each(|check| check)?;

@@ -99,7 +99,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	4	4	
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
@@ -121,7 +121,7 @@ batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	loop	3	3
 batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/database.rs	loop	8	8	
 batch-driver	LOSAT/src/algorithm/blastx/empty_rows.rs	loop	1	1	
-batch-driver	LOSAT/src/algorithm/blastx/input_source.rs	reader	2	2	
+batch-driver	LOSAT/src/algorithm/blastx/input_source.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/kappa.rs	wrap	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/local.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/local.rs	prolog	1	1	
@@ -397,7 +397,7 @@ scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	lookup	14	14
 scope	LOSAT/src/algorithm/blastn/blast_engine/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/report_write.rs	query_refusal	1	1	
-scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	21	21	
+scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	lookup	22	21	#1853 attaches `-subject` IdScope to QueryScopes::with_id_scope while LOSAT/src/scope/ does not yet exist (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395)
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_index_new	3	3	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastn/blast_engine/run.rs	scope_walk	1	1	
@@ -419,7 +419,7 @@ scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
-scope	LOSAT/src/algorithm/blastx/native.rs	lookup	15	15	
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	17	15	#1853 attaches `-subject` IdScope and deferred prescan marks to QueryScopes while LOSAT/src/scope/ does not yet exist (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395)
 scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	
@@ -460,7 +460,7 @@ scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1
 scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
 scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12	
-scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	7	7	
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	9	7	#1853 ScopeBioseqs::query_scope_index collapses exact-repeat query Bioseqs onto the first holder while LOSAT/src/scope/ does not yet exist (c++/src/app/blast/blast_formatter.cpp:150-166, 211-219)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	2	2	

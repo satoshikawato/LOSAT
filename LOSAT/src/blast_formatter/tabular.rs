@@ -371,36 +371,6 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
     index
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
-/// `scope_index` of the request's query Bioseqs `bioseqs`, which NCBI's blast_formatter adds to
-/// its scope one by one (`AddBioseq`), and the query Bioseq that the scope finds for the ids of
-/// each: a Bioseq equal to the one that the scope finds for its first id (a query record repeated
-/// exactly, which the search reads as the earlier record, line DBID item U1d:
-/// `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq for both,
-/// whose names and letters are its own; any other two Bioseqs of one id stay several.
-fn query_scope_index<'r>(
-    bioseqs: impl IntoIterator<Item = Bioseq<'r>>,
-) -> (ScopeIndex, Vec<usize>) {
-    let mut index = ScopeIndex::default();
-    let (mut added, mut found): (Vec<Bioseq<'r>>, Vec<usize>) = (Vec::new(), Vec::new());
-    for (at, bioseq) in bioseqs.into_iter().enumerate() {
-        let repeated = bioseq.ids().next().and_then(|id| match index.finds(id) {
-            Some(Finds::One(earlier)) if added[earlier].value().value == bioseq.value().value => {
-                Some(earlier)
-            }
-            _ => None,
-        });
-        added.push(bioseq);
-        found.push(repeated.unwrap_or(at));
-        if repeated.is_none() {
-            for id in bioseq.ids() {
-                index.add(at, id);
-            }
-        }
-    }
-    (index, found)
-}
-
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a
 /// Bioseq of the id itself, else one that the id matches weakly; a versioned text Seq-id finds no
 /// Bioseq of that accession without its version): the queries' scope, which blast_formatter adds
@@ -419,6 +389,38 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 }
 
 impl<'r> ScopeBioseqs<'_, 'r> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
+    /// `scope_index` of the request's query Bioseqs `bioseqs`, which NCBI's blast_formatter adds to
+    /// its scope one by one (`AddBioseq`), and the query Bioseq that the scope finds for the ids of
+    /// each: a Bioseq equal to the one that the scope finds for its first id (a query record repeated
+    /// exactly, which the search reads as the earlier record, line DBID item U1d:
+    /// `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq for both,
+    /// whose names and letters are its own; any other two Bioseqs of one id stay several.
+    fn query_scope_index(
+        bioseqs: impl IntoIterator<Item = Bioseq<'r>>,
+    ) -> (ScopeIndex, Vec<usize>) {
+        let mut index = ScopeIndex::default();
+        let (mut added, mut found): (Vec<Bioseq<'r>>, Vec<usize>) = (Vec::new(), Vec::new());
+        for (at, bioseq) in bioseqs.into_iter().enumerate() {
+            let repeated = bioseq.ids().next().and_then(|id| match index.finds(id) {
+                Some(Finds::One(earlier))
+                    if added[earlier].value().value == bioseq.value().value =>
+                {
+                    Some(earlier)
+                }
+                _ => None,
+            });
+            added.push(bioseq);
+            found.push(repeated.unwrap_or(at));
+            if repeated.is_none() {
+                for id in bioseq.ids() {
+                    index.add(at, id);
+                }
+            }
+        }
+        (index, found)
+    }
+
     /// The scope of the queries `queries` and the `-subject` Bioseqs `subjects`.
     pub(super) fn new<'b>(
         queries: &'b [QueryEntry<'r>],
@@ -431,7 +433,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         }
         let (query_ids, query_found) =
-            query_scope_index(queries.iter().filter_map(QueryEntry::bioseq));
+            Self::query_scope_index(queries.iter().filter_map(QueryEntry::bioseq));
         ScopeBioseqs {
             queries,
             query_ids,
@@ -450,8 +452,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The query Bioseq that NCBI's scope finds for the ids of the query Bioseq `q`: the earlier
     /// one equal to it where it repeats one (`query_scope_index`), else its own.
+    #[cfg(test)]
     pub(super) fn query_found(&self, q: usize) -> usize {
         self.query_found.get(q).copied().unwrap_or(q)
+    }
+
+    /// Whether NCBI's scope resolves `id` to the unique query Bioseq found for query `q`
+    /// (itself, or the earlier equal query Bioseq that `query_scope_index` collapsed it onto).
+    pub(super) fn query_matches_bioseq(&self, id: &ParsedSeqId, q: usize) -> bool {
+        let target = self.query_found.get(q).copied().unwrap_or(q);
+        self.query_ids.finds(id) == Some(Finds::One(target))
     }
 
     /// The queries whose Bioseq the scope gives for a row's query id `id`: the request's query

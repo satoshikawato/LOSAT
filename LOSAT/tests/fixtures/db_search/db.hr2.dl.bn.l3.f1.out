@@ -1,0 +1,86 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: fa/dlmnC.fa; fa/dlmnD.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           2 sequences; 576 total letters
+
+
+
+Query= qXm
+
+Length=288
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X protein                                                 532     6e-156
+
+
+
+Query_1      1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
+XX_000001.1  1    ............................................................  60
+XX_000001.1  1    ............................................................  60
+
+Query_1      61   CCGCGTTACGGTTACGCTACCGATTGTTGTcagcagcagcagcagcagcagcagcagcag  120
+XX_000001.1  61   ............................................................  120
+XX_000001.1  61   ................................CAGAGCAGCAGCA-GCAGCGCA......  123
+                                                  \  \               \  \     
+                                                  |  |               |  |     
+                                                  G  C               A  G
+
+Query_1      121  cagcagcagcagcagcagcaTATTTACGCTCGTATGCGTTGGCATACCATTCTGTCTGCT  180
+XX_000001.1  121  ............................................................  180
+XX_000001.1  124  -CAG-CAGC-.-GCAGC...........................................  180
+                                   \                                          
+                                   |                                          
+                                   A
+XX_000001.1  91                               .AGCAGCAGCAGCAGCAG.AGCAGCAG.A..A  122
+
+Query_1      181  GATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCGGAACTGCCGGAT  240
+XX_000001.1  181  ............................................................  240
+XX_000001.1  181  .....................-atga.ta...............................  240
+                                                \                             
+                                                |                             
+                                                C
+XX_000001.1  123  .CAGCAGC.Gca.ca....                                           142
+                                  \                                           
+                                  |                                           
+                                  C
+
+Query_1      241  GCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  288
+XX_000001.1  241  ................................................  288
+XX_000001.1  241  ................................................  288
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 153458
+
+
+  Database: fa/dlmnC.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Nov 30, 2026  8:55 PM
+  Number of letters in database: 288
+  Number of sequences in database:  1
+
+  Database: fa/dlmnD.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Nov 30, 2026  8:55 PM
+  Number of letters in database: 288
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

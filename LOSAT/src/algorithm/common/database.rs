@@ -10561,13 +10561,12 @@ pub(crate) struct PrefetchQueries<'a> {
     /// Whether the reports of the run write the same where every load of a subject with a
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
-    /// The query Bioseqs that the scopes of the run's queries find for reported subjects, and the
-    /// batch's narrowed view of that set (`FoundFrom::narrow`; none: the default, and BLASTX's and
-    /// TBLASTN's, whose found subjects are refused, line RG item X7-4).
-    found: (
-        crate::report::query_bioseq::FoundFrom<'a>,
-        crate::report::query_bioseq::FoundFrom<'a>,
-    ),
+    /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
+    /// the default, and BLASTX's and TBLASTN's, whose found subjects are refused, line RG item
+    /// X7-4).
+    found: crate::report::query_bioseq::FoundFrom<'a>,
+    /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
+    batch_found: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 impl<'a> PrefetchQueries<'a> {
@@ -10583,6 +10582,7 @@ impl<'a> PrefetchQueries<'a> {
             xml_before: None,
             reports_unchanged_by_load_throws: false,
             found: Default::default(),
+            batch_found: Default::default(),
         }
     }
 
@@ -10625,6 +10625,7 @@ impl<'a> PrefetchQueries<'a> {
             xml_before,
             reports_unchanged_by_load_throws: self.reports_unchanged_by_load_throws,
             found: self.found,
+            batch_found: self.batch_found,
         }
     }
 
@@ -10646,7 +10647,8 @@ impl<'a> PrefetchQueries<'a> {
         batch: std::ops::Range<usize>,
     ) -> Self {
         Self {
-            found: (found, found.narrow(batch)),
+            found,
+            batch_found: found.narrow(batch),
             ..self
         }
     }
@@ -10655,7 +10657,7 @@ impl<'a> PrefetchQueries<'a> {
     /// ([`PrefetchQueries::finding`]), in the numbering of the batch's queries there: the run's
     /// record of the batches before asks it ([`LoadedBefore::subjects`]'s callers).
     pub(crate) fn found(&self) -> crate::report::query_bioseq::FoundFrom<'a> {
-        self.found.0
+        self.found
     }
 
     /// Whether the batch's scope finds the subject `ordinal` as a query
@@ -10665,7 +10667,7 @@ impl<'a> PrefetchQueries<'a> {
     /// it. False on an ordinary run (no found subject: one test).
     #[inline]
     pub(crate) fn finds(&self, ordinal: u32) -> bool {
-        self.found.1.finds_in_batch(ordinal)
+        self.batch_found.finds_in_batch(ordinal)
     }
 
     /// Whether a query of the batch's scope takes the place of the subject `ordinal` (parsed

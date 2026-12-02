@@ -1037,7 +1037,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
         let seen = seen.numbered_from(0);
         // Review 1, N5: the batch's prefetch hides only a noted find (`finds_in`,
         // `PrefetchQueries::finds`), not a weak, several or later one.
-        assert_eq!(seen.finds_in(0..1, 1), found, "{case}");
+        assert_eq!(seen.narrow(0..1).finds_in_batch(1), found, "{case}");
         let none = crate::seqid::relation::QueryIndex::default;
         let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, &none);
         assert_eq!(prefetch.finding(seen, 0..1).finds(1), found, "{case}");

@@ -3894,7 +3894,7 @@ fn read_batch_titles(
             let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                 read.as_ref(),
                 &database.db,
-                args.app().ncbi_name(),
+                Some(args.app().ncbi_name()),
             );
             if let Some(posts) = &utf8 {
                 warnings[start].append(posts);
@@ -3925,7 +3925,7 @@ fn read_batch_titles(
                     let utf8 = crate::algorithm::common::database::Utf8Read::post_of(
                         failure.utf8.as_ref(),
                         &database.db,
-                        args.app().ncbi_name(),
+                        Some(args.app().ncbi_name()),
                     );
                     let titled = match failure.title_posts(
                         &database.db,
@@ -5197,7 +5197,7 @@ impl BatchReports<'_> {
                 .args
                 .subject_taxdb
                 .as_ref()
-                .map(|taxdb| taxdb.report_names(self.args.app().ncbi_name())),
+                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
         let query_scopes = self.query_scopes.borrow();

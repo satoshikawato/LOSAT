@@ -1281,12 +1281,15 @@ fn make_pssms(
 /// whose query-anchored section NCBI aborts on (the error is that abort's); and with outfmt 1 to
 /// 4 of a database search, or outfmt 0 to 4 with the queries' ids, a reported sequence that shows
 /// a query's id of the batch that reports it. `rows_of` makes the rows of a window of queries,
-/// where the call has not made every row before (`pairwise_hits`).
+/// where the call has not made every row before (`pairwise_hits`); `held` is the holders' records
+/// that the reports write for subjects (`ReportedPrefetch::shown_records`), whose display ids the
+/// refusals of display ids read (`ListedTitles::refuse_display_ids`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1412
 pub(super) fn refuse_unreportable(
     prep: &ReportPrep<'_, '_>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
+    held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
 ) -> Result<()> {
     let ReportPrep {
         args,
@@ -1455,7 +1458,7 @@ pub(super) fn refuse_unreportable(
                     hit_lists,
                     batch.searched.clone(),
                     batch_scope,
-                    true,
+                    (true, held),
                     |q_idx| described(q_idx, false),
                 )
             })?;
@@ -1503,7 +1506,9 @@ pub(super) fn refuse_unreportable(
         listed_titles.as_ref(),
         reports.query_scopes,
     ) {
-        titles.refuse_display_ids_of_queries(hit_lists, scopes, |q_idx| described(q_idx, false))?;
+        titles.refuse_display_ids_of_queries(hit_lists, scopes, held, |q_idx| {
+            described(q_idx, false)
+        })?;
     }
     Ok(())
 }

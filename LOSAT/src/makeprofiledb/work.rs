@@ -773,6 +773,8 @@ fn create_alias_file(
         .map(|name| crate::seqdb::alias::base_name(name))
         .collect();
     let path = crate::seqdb::SearchPath::from_environment(settings.blastdb.as_deref());
+    // The new volumes carry no alias file id list: the open writes no line (`cerr`).
+    let mut cerr = Vec::new();
     let created = alias_file::create_alias_file(
         &params.out_db_name,
         &names,
@@ -781,6 +783,7 @@ fn create_alias_file(
         &params.title,
         FilterType::None,
         &path,
+        &mut cerr,
     );
     match created {
         Ok(line) => post_diag(&mut params.stdout, diag, |diag| diag.post_bytes(&line)),

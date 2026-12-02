@@ -31,6 +31,7 @@ import {
   type SequenceKind,
 } from 'losat/domain';
 import { isFileReadError, isUnavailable, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
   accessionsOnALine,
@@ -178,6 +179,12 @@ export interface DraftSource {
   /** The Example set whose copy the file is (useExample). */
   readonly example?: ExampleId;
   readonly status: 'indexing' | 'ready' | 'failed';
+  /**
+   * While the source is read (status 'indexing'): the share of its bytes that the index scan has taken, in whole
+   * percent (rounded down, at most 99 until the read ends). Absent until the scan has taken its first range (while a
+   * .gz is inflated, for example), and once the read has ended (updateSource).
+   */
+  readonly readPercent?: number;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
   readonly parser: FastaParserKind;
   /** Why the source could not be indexed (the index scan's error). */
@@ -210,7 +217,7 @@ export interface DraftSource {
   /** What the first bytes say besides FASTA: a byte order mark, or another file format (WA-IN-04, WA-IN-05). */
   readonly lead?: InputLead;
   readonly check?: SourceCheck;
-  /** Milliseconds that the index (scan and record hashes) took. */
+  /** Milliseconds that the index (the scan and its record table) took. */
   readonly indexMs?: number;
   /** Milliseconds that the latest engine check took (the run input and `register`). */
   readonly checkMs?: number;
@@ -340,6 +347,8 @@ export interface DraftDeps {
     'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
+  /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
+  readonly answers?: ArgvAnswers;
   readonly fetcher: AccessionFetcher;
   readonly databaseMemory?: DatabaseMemory;
   readonly now: () => number;
@@ -396,6 +405,8 @@ export class SearchDraft {
   private answered: { readonly key: string; readonly prints: PrintedKind | null } | undefined;
   /** Whether a start of the engine that `askStart` made is on its way (one at a time; the latest words are asked after it). */
   private askingStart = false;
+  /** The engine's start of each argv, asked once (`ArgvAnswers`): `askStart` and the validation read one answer. */
+  private readonly answers: ArgvAnswers;
   /** The argv of the latest validation that the engine accepted (the prepare hint's argv). */
   private validArgv: readonly string[] | undefined;
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
@@ -403,6 +414,7 @@ export class SearchDraft {
   private nextKey = 1;
 
   constructor(private readonly deps: DraftDeps) {
+    this.answers = deps.answers ?? new ArgvAnswers(deps.engine);
     this.refs = new SourceRefs((sourceId) => void deps.data.dropSource(sourceId).catch(() => undefined));
     this.race = new SourceRace({
       fetcher: deps.fetcher,
@@ -1468,7 +1480,8 @@ export class SearchDraft {
       return;
     }
     this.askingStart = true;
-    this.deps.engine.start(argv).then(
+    // The words shown now: their answer stays kept for the validation of the same argv (`ArgvAnswers.show`).
+    this.answers.show(this, argv).then(
       (started) => this.noteStart(key, started.ok ? started.start.prints : null),
       // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
       () => this.noteStart(key, null),
@@ -2173,6 +2186,19 @@ export class SearchDraft {
     // (`readAgain`), whatever the order of the change and the index (line WQA's D13 round 2, M1, 2026-11-20).
     const reader = this.readerOf(role);
     const current = () => this.generations.get(task) === generation;
+    // The share that an earlier read of the source had taken does not stand for this one.
+    if (this.role(role).sources.find((source) => source.key === key)?.readPercent !== undefined) {
+      this.updateSource(role, key, withoutReadPercent);
+    }
+    /** Shows the share of the source that the scan has taken, while this read is the one in force. */
+    const onRead = (read: number, size: number) => {
+      if (!current()) return;
+      // At most 99 while the call runs: after the last range, the records still go to the page (review L1, 2026-12-01).
+      const readPercent = Math.min(99, Math.floor((read * 100) / size));
+      const source = this.role(role).sources.find((s) => s.key === key);
+      if (source?.status !== 'indexing' || source.readPercent === readPercent) return;
+      this.updateSource(role, key, (s) => ({ ...s, readPercent }));
+    };
     let ref: SourceRef | undefined;
     let sourceId: string | undefined;
     let head: string | undefined;
@@ -2191,7 +2217,7 @@ export class SearchDraft {
         ref === undefined ? undefined : await this.deps.data.previewSource(id, HEAD_BYTES).catch(() => undefined);
       head = preview === undefined ? undefined : headText(preview);
       lead = preview === undefined ? undefined : inputLead(preview, preview.length >= ref!.size);
-      const base = await this.deps.data.indexSource(id, reader);
+      const base = await this.deps.data.indexSource(id, reader, onRead);
       if (!current()) return;
       if (this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       const added = ref;
@@ -2479,7 +2505,8 @@ export class SearchDraft {
       // NCBI's application start first (line RG E1w-3b): the name of the registry file that the argv
       // reads, under which the chosen file is checked. An argv that it cannot start (a program that
       // ABI v2 does not run) has the engine's message, as validate gives it.
-      const started = await this.deps.engine.start(argv);
+      // The answer that `askStart` asked for the same argv, if it did: one start of the engine per argv.
+      const started = await this.answers.start(argv);
       answered = true;
       if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.
@@ -2597,10 +2624,15 @@ export class SearchDraft {
     this.set(role === 'query' ? { query: change(this.role(role)) } : { subject: change(this.role(role)) });
   }
 
+  /** Changes a source; one that is no longer read keeps no share read (`readPercent`). */
   private updateSource(role: InputRole, key: string, change: (source: DraftSource) => DraftSource): void {
     this.updateRole(role, (draft) => ({
       ...draft,
-      sources: draft.sources.map((source) => (source.key === key ? change(source) : source)),
+      sources: draft.sources.map((source) => {
+        if (source.key !== key) return source;
+        const next = change(source);
+        return next.status === 'indexing' ? next : withoutReadPercent(next);
+      }),
     }));
   }
 
@@ -2707,6 +2739,14 @@ export function holdsInputs(state: DraftState): boolean {
     state.database?.discovery !== undefined ||
     state.filteringDb?.discovery !== undefined
   );
+}
+
+/** The source without the share read (`DraftSource.readPercent`). */
+function withoutReadPercent(source: DraftSource): DraftSource {
+  if (source.readPercent === undefined) return source;
+  const next = { ...source };
+  delete (next as { readPercent?: unknown }).readPercent;
+  return next;
 }
 
 /** The included records of a ready source. */

@@ -96,6 +96,8 @@ pub(super) struct PreparedXml {
     db_num: i64,
     db_len: i64,
     db_len_overflow: bool,
+    /// `XmlRun::db_lines`.
+    db_lines: Vec<Vec<u8>>,
     /// By query, the texts of the queries whose reports the documents write: every query, or
     /// all but the last of a run that stops when the documents hold that report back
     /// (`written_queries`).
@@ -332,13 +334,14 @@ pub(super) fn prepare(
         subject_lengths[s_idx] =
             i32::try_from(ranges.subjects.length(s_idx, subject_letters.length(s_idx)))?;
     }
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, Vec::new()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.clone(),
         ),
     };
     let xml2_run = Xml2Run {
@@ -372,6 +375,7 @@ pub(super) fn prepare(
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         texts,
         stats,
         subject_names,
@@ -488,6 +492,7 @@ impl PreparedXml {
             db_num: self.db_num,
             db_len: self.db_len,
             db_len_overflow: self.db_len_overflow,
+            db_lines: &self.db_lines,
             positives: Some(positives),
         });
         // The document's start (`StructuredXml::start`), before the first query's warnings, after

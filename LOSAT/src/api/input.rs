@@ -313,7 +313,7 @@ impl QueryError {
                 match refusal.downcast_ref::<crate::cli::NativeError>() {
                     Some(native) => ReadFailure::Refused {
                         exit: Some(native.exit),
-                        text: native.message.clone(),
+                        text: native.text().into_owned(),
                     },
                     None => ReadFailure::Refused {
                         exit: None,

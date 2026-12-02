@@ -771,7 +771,21 @@ impl TabularSpec {
     /// the same whatever the lookup finds; only the batches' prefetch reads it
     /// (`common::database::ParsedShown::prefetched`).
     pub fn reads_subject(&self, program: crate::blastinput::app::Program) -> bool {
-        self.subject_fetch(program) != SubjectFetch::Never || self.has(SubjectLength)
+        self.subject_lookup(program) != SubjectFetch::Never
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-898
+    /// Which of `program`'s rows look the subject up by its Seq-align id in NCBI's formatter:
+    /// the rows of [`TabularSpec::subject_fetch`] and, with `slen`, every row (the scope answers
+    /// `sequence::GetLength` by that id). Where no prefetch looked the subjects up, the first
+    /// such row builds the OID list of a database whose constructor did not (blast_formatter's
+    /// tabular report, `RowPlan::looks_up_subject`).
+    pub fn subject_lookup(&self, program: crate::blastinput::app::Program) -> SubjectFetch {
+        if self.has(SubjectLength) {
+            SubjectFetch::Every
+        } else {
+            self.subject_fetch(program)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878

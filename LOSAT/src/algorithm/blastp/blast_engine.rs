@@ -6044,7 +6044,19 @@ impl<'a> BlastpSubjectSource<'a> {
                     )
                 }),
             Self::Database(database) => {
-                let longest = database.seqdb().max_length() as usize;
+                let db = database.seqdb();
+                // A volume whose longest length lies past NCBI's mapping of its index file
+                // (`SeqDb::max_length`) has its offset arrays past it too: none of its sequences
+                // is searched (their reads are refused), so the other volumes' longest decides
+                // (as `SeqDb::max_length`, an `int` per volume). NCBI BLAST+ 2.17.0 `-ungapped`
+                // on such a volume of one page writes what it writes for one whose arrays alone
+                // pass the page (line RG item T8t).
+                let longest = db.max_length().unwrap_or_else(|_| {
+                    db.volumes()
+                        .iter()
+                        .filter_map(|volume| volume.index().max_length().ok())
+                        .fold(0, |max, longest| max.max(longest as i32)) as u64
+                }) as usize;
                 (longest > crate::core::subject_split::MAX_DBSEQ_LEN)
                     .then(|| ("a database sequence".to_string(), longest))
             }

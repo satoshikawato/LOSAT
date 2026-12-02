@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.42 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.43 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -115,6 +115,11 @@
   1.42 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
   words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
   line RG-F3 item TAG-A)
+  1.43 2026-12-01 (exception 2: with `-outfmt 11`, NCBI also puts the `-subject` thread warning and
+  the reduced-threads warning in the archive's `messages`, and LOSAT does not; the Owner's answers of
+  2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, and 2026-12-01 23:11 JST, verbatim
+  「すべて推奨通り」 (question `Q-PS-REDUCED-ARCH`, option A, for the second warning); line PS;
+  numbered after line RG-F3 item TAG-A's 1.42)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -157,8 +162,12 @@ BLAST+.
    NCBI reduces a local-subject search to one thread and prints
    `'num_threads' is currently ignored when 'subject' is specified.`, and above the CPU
    count `Number of threads was reduced to N to match the number of available CPUs`
-   (`blast_args.cpp:3203-3236`). LOSAT prints neither warning. Every other byte of stdout
-   and stderr must equal NCBI's (BLASTN's progress bar on a terminal: exception 11).
+   (`blast_args.cpp:3203-3236`). LOSAT prints neither warning. Since version 1.43: with
+   `-outfmt 11`, NCBI also puts each of the two warnings in the archive's `messages`, and LOSAT
+   does not (the Owner, 2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, for the first, and
+   2026-12-01 23:11 JST, verbatim 「すべて推奨通り」 to question `Q-PS-REDUCED-ARCH`, for the
+   second). Every other byte of
+   stdout and stderr must equal NCBI's (BLASTN's progress bar on a terminal: exception 11).
    Since version 1.27: with more than 64 threads, LOSAT can use more memory than NCBI in the
    searches where NCBI's memory does not grow with `-num_threads`, such as those with
    `-subject`, which NCBI runs on one thread: measured for v0.2.0 (development build

@@ -86,7 +86,7 @@ test('BLASTX: Make database on Subject FASTA builds a DB, searches with -db, nam
 
   // Run 1 is the makeblastdb run in Results with the CLI command line.
   await pickRun(page, 1);
-  await expect(page.getByTestId('result-command')).toHaveText('makeblastdb -in prots.faa -dbtype prot');
+  await expect(page.getByTestId('result-command')).toHaveText('losat makeblastdb -in prots.faa -dbtype prot');
 
   // Returning to Search and choosing "FASTA sequences" brings the card back unchanged with Make database.
   await page.getByTestId('tab-search').click();

@@ -236,8 +236,8 @@ fn row(
 fn rows_show_the_masks_of_their_seq_id() {
     let stored: [Vec<(u32, u32)>; 3] = [vec![(150, 190)], vec![(0, 30), (300, 320)], vec![(5, 9)]];
     let keys = |rank: u32| match rank {
-        0 | 1 => (b"p5".to_vec(), b"p5".to_vec()),
-        _ => (b"p6".to_vec(), b"p6".to_vec()),
+        0 | 1 => (None, b"p5".to_vec()),
+        _ => (None, b"p6".to_vec()),
     };
     let hits = [
         row(0, 1, 21, 380),
@@ -261,7 +261,7 @@ fn rows_show_the_masks_of_their_seq_id() {
     assert_eq!(shown.get(&(1, 0)), Some(&vec![(150, 189)]));
     assert_eq!(shown.get(&(1, 1)), Some(&vec![(150, 189)]));
     // Ranks without a shared Seq-id: each its own (the BL_ORD_ID key of each OID).
-    let own = |rank: u32| (vec![rank as u8], vec![rank as u8]);
+    let own = |rank: u32| (None, vec![rank as u8]);
     let shown = shown_db_subject_masks(
         row_subject_ranges(&hits[..2]),
         |rank| stored.get(rank as usize).map(Vec::as_slice),
@@ -289,16 +289,15 @@ fn row_masks_by_rank_are_those_of_the_seq_id_map() {
         vec![(1, 400)],
         Vec::new(),
     ];
-    let keys = |rank: u32| -> (Vec<u8>, Vec<u8>) {
-        let (first, alignment): (&[u8], &[u8]) = match rank {
-            0 | 1 => (b"p5", b"p5"),
-            2 => (b"p6", b"gi9"),
-            3 => (b"p7", b"gi8"),
-            4 => (b"gi9", b"gi9"),
-            5 => (b"p10", b"p10"),
-            _ => (b"p11", b"p11"),
-        };
-        (first.to_vec(), alignment.to_vec())
+    let keys = |rank: u32| -> (Option<Vec<u8>>, Vec<u8>) {
+        match rank {
+            0 | 1 => (None, b"p5".to_vec()),
+            2 => (Some(b"p6".to_vec()), b"gi9".to_vec()),
+            3 => (Some(b"p7".to_vec()), b"gi8".to_vec()),
+            4 => (None, b"gi9".to_vec()),
+            5 => (Some(b"p10".to_vec()), b"p10".to_vec()),
+            _ => (None, b"p11".to_vec()),
+        }
     };
     let hits = [
         row(0, 1, 21, 380),
@@ -346,4 +345,47 @@ fn row_masks_by_rank_are_those_of_the_seq_id_map() {
     assert_eq!(map.get(&(0, 6)), None);
     // Kept by (query, rank): ranks 0, 1 and 2 of both queries (rank 3 shows none).
     assert_eq!(masks.kept_by_seq_id(), 6);
+}
+
+// Line RG-KB item 12e (cited at `DbRowMasks`): when every rank is alone with its own Seq-align id
+// as its first Seq-id, `DbRowMasks::new` keeps no Seq-id map and skips scanning the HSP iterator;
+// `shown` and `rank_masks` still return the same masks as `shown_db_subject_masks`.
+#[test]
+fn all_own_ranks_skip_the_hsp_scan_and_match_the_seq_id_map() {
+    let stored = vec![vec![(10, 40), (60, 70)], vec![(100, 130)]];
+    let keys = |rank: u32| -> (Option<Vec<u8>>, Vec<u8>) {
+        match rank {
+            0 => (None, b"p0".to_vec()),
+            // `Some` with equal bytes (e.g., ASCII case difference): still alone with its own id.
+            _ => (Some(b"p1".to_vec()), b"p1".to_vec()),
+        }
+    };
+    let hits = [row(0, 0, 1, 20), row(0, 1, 91, 140), row(1, 0, 61, 80)];
+    let mut hsp_reads = 0usize;
+    let masks = DbRowMasks::new(
+        stored.clone(),
+        row_subject_ranges(&hits).inspect(|_| hsp_reads += 1),
+        keys,
+    );
+    assert_eq!(hsp_reads, 0);
+    assert_eq!(masks.kept_by_seq_id(), 0);
+    let map = shown_db_subject_masks(
+        row_subject_ranges(&hits),
+        |rank| stored.get(rank as usize).map(Vec::as_slice),
+        keys,
+    );
+    for query in 0..2 {
+        for rank in 0..2 {
+            let ranges: Vec<(usize, usize)> = row_subject_ranges(&hits)
+                .filter(|&(q, r, _)| (q, r) == (query, rank))
+                .map(|(_, _, range)| range)
+                .collect();
+            let got: Vec<(i32, i32)> = masks
+                .shown(query, rank, ranges.iter().copied())
+                .map(|(start, end)| (start as i32, end as i32 - 1))
+                .collect();
+            let expected = map.get(&(query, rank)).cloned().unwrap_or_default();
+            assert_eq!(got, expected, "query {query} rank {rank}");
+        }
+    }
 }

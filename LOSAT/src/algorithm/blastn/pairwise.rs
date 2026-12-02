@@ -336,6 +336,35 @@ impl Rows<'_> {
         }
     }
 
+    /// The [`MaskSeek`] for `Rows::list`, streaming directly from `subject_mask_regions` or
+    /// [`DbRowMasks::rank_masks`] without collecting an intermediate `Vec`.
+    fn list_subject_masks(&self, hsps: &[BlastnHsp]) -> Option<MaskSeek<usize>> {
+        match (&self.subject_masks, hsps.first()) {
+            (Some(SubjectMasks::Records(records)), Some(hsp)) => Some(subject_mask_seek(
+                subject_mask_regions(&records[hsp.s_idx as usize], hsps),
+            )),
+            (Some(SubjectMasks::Database(database)), Some(hsp)) => {
+                use crate::algorithm::common::db_mask_search as db_mask;
+                Some(match database.rank_masks(hsp.q_idx, hsp.s_idx) {
+                    db_mask::RankMasks::Own(stored) => {
+                        let ranges = hsps
+                            .iter()
+                            .map(|hsp| (hsp.internal_s_offset_0, hsp.internal_s_end_0));
+                        MaskSeek::new(
+                            db_mask::masks_meeting(stored, ranges)
+                                .map(|(start, end)| (start, end - 1)),
+                        )
+                    }
+                    db_mask::RankMasks::BySeqId(runs) => MaskSeek::new(
+                        runs.iter()
+                            .map(|&(start, last)| (start as usize, last as usize)),
+                    ),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The rows of every HSP of one subject's list, appended to `hits` in the list's order;
     /// `masks` holds the masks of each HSP's rows while they are made (kept from row to row), which
     /// go to `html_masks` under `-html` (`pairwise_hits`).
@@ -347,10 +376,7 @@ impl Rows<'_> {
         mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) -> Result<()> {
         let (queries, subjects) = (self.queries, self.subjects);
-        let list_subject_masks = self
-            .subject_masks
-            .as_ref()
-            .map(|_| subject_mask_seek(self.subject_masks(&hsp_list.hsps).into_iter()));
+        let list_subject_masks = self.list_subject_masks(&hsp_list.hsps);
         // Whether the rows' Seq-ids match (`seqid::relation::row_matches`, the query's record and
         // the subject's Seq-align id): `x_FillLocList` then places a mask that misses its own row
         // through the other (`set_query_row_masks`), asked only of a list with masks.

@@ -1,6 +1,6 @@
-- blastn `-db_soft_mask`: outfmt 0 (also with `-html`) and the query-anchored outfmt 2 and 4 now
-  show a database sequence's masks as NCBI BLAST+ 2.17.0 shows them. NCBI keeps a sequence's masks
-  under its first Seq-id and each alignment row reads them by its Seq-align id, so a sequence
-  whose first Seq-id is not its Seq-align id (for example `gb|AB123456.1|gi|1234|`, which carries
-  the GI 1234 as its Seq-align id, or several deflines) shows no subject mask. Such rows used to
-  print the sequence's masks in lower case. blastp and blastx already did this.
+- blastn `-db_soft_mask` / `-db_hard_mask`: `DbRowMasks` and `pairwise::Rows::list` now compute
+  one `ordered_key` per rank when the first Seq-id equals the Seq-align id, skip scanning HSPs
+  when every rank is alone with its own Seq-id, and stream masks into `MaskSeek` without an
+  intermediate `Vec`; added 31 frozen NCBI BLAST+ 2.17.0 regression fixture rows (`db.kb12e.*`)
+  covering `gb|...|gi|...`, multi-defline, `-html`, outfmt 1 to 4, `-lcase_masking`, and shared
+  Seq-align ids across databases.

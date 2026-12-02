@@ -1,0 +1,6 @@
+qaccver,saccver,pident,length,mismatch,gapopen,qstart,qend,sstart,send,evalue,bitscore
+WARNING:   is not a valid seqid string.
+q0,P10102.1,100.000,100,0,0,1,100,1,100,1.19e-77,214
+q1,NP_000103.1,100.000,100,0,0,1,100,1,100,1.32e-76,211
+q6,loc7,100.000,100,0,0,1,100,1,100,4.70e-76,210
+q13,NP_000118.1,100.000,100,0,0,1,100,1,100,6.64e-75,206

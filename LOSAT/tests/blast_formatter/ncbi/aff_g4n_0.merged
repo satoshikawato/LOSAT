@@ -1,0 +1,365 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: sq ff v4 n
+           4 sequences; 1,500 total letters
+
+WARNING:   is not a valid seqid string.
+
+
+Query= q0
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P10102.1 one alt                                                      214     1e-77
+
+
+>P10102.1 one alt
+Length=128
+
+ Score = 214 bits (544),  Expect = 1e-77, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   TIPYCCPAGQSSINLPTKTSLMFPTNYQYIVKWISHYPKCERNRGGVLPKGVWFQWHRDW  60
+           TIPYCCPAGQSSINLPTKTSLMFPTNYQYIVKWISHYPKCERNRGGVLPKGVWFQWHRDW
+Sbjct  1   TIPYCCPAGQSSINLPTKTSLMFPTNYQYIVKWISHYPKCERNRGGVLPKGVWFQWHRDW  60
+
+Query  61  MMQFRYWNNQAPHQGFKQELEPGSLHRIGPFGFWSMDEYQ  100
+           MMQFRYWNNQAPHQGFKQELEPGSLHRIGPFGFWSMDEYQ
+Sbjct  61  MMQFRYWNNQAPHQGFKQELEPGSLHRIGPFGFWSMDEYQ  100
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q1
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000103.1 two                                                       211     1e-76
+
+
+>NP_000103.1 two
+Length=117
+
+ Score = 211 bits (536),  Expect = 1e-76, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   MIRAHVVQIPWWYCPWTWFYAALCCQECHLAMKSSHAHTRWNARPPVCNRLSGCSISVVI  60
+           MIRAHVVQIPWWYCPWTWFYAALCCQECHLAMKSSHAHTRWNARPPVCNRLSGCSISVVI
+Sbjct  1   MIRAHVVQIPWWYCPWTWFYAALCCQECHLAMKSSHAHTRWNARPPVCNRLSGCSISVVI  60
+
+Query  61  PYASMHECHELMMRLLMYPMYTKSENEAMQIIVDVWDWFT  100
+           PYASMHECHELMMRLLMYPMYTKSENEAMQIIVDVWDWFT
+Sbjct  61  PYASMHECHELMMRLLMYPMYTKSENEAMQIIVDVWDWFT  100
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q2
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q3
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q4
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q5
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q6
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+loc7 seven local                                                      210     5e-76
+
+
+>loc7 seven local
+Length=130
+
+ Score = 210 bits (534),  Expect = 5e-76, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   LVQMYGEILACNIWEVLDVLMITGGDYNPTQSKRTIHRITQWLMNSPHPSNSEKRMEWTM  60
+           LVQMYGEILACNIWEVLDVLMITGGDYNPTQSKRTIHRITQWLMNSPHPSNSEKRMEWTM
+Sbjct  1   LVQMYGEILACNIWEVLDVLMITGGDYNPTQSKRTIHRITQWLMNSPHPSNSEKRMEWTM  60
+
+Query  61  NMENIKDAYEEIEGSTCGFEFSEPTNKSVRYPNEVISKPP  100
+           NMENIKDAYEEIEGSTCGFEFSEPTNKSVRYPNEVISKPP
+Sbjct  61  NMENIKDAYEEIEGSTCGFEFSEPTNKSVRYPNEVISKPP  100
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q7
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q8
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q9
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q10
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q11
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q12
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+Query= q13
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000118.1 sixteen                                                   206     7e-75
+
+
+>NP_000118.1 sixteen
+Length=119
+
+ Score = 206 bits (525),  Expect = 7e-75, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   CWYCIENTAGQKFMCGTQANAQTESFWHTFGMTCNMGPRTRDYQTNGWIWKKIYTIRQKI  60
+           CWYCIENTAGQKFMCGTQANAQTESFWHTFGMTCNMGPRTRDYQTNGWIWKKIYTIRQKI
+Sbjct  1   CWYCIENTAGQKFMCGTQANAQTESFWHTFGMTCNMGPRTRDYQTNGWIWKKIYTIRQKI  60
+
+Query  61  NALFCNRGQKNMCTHNWNGTKRFGFIFHIIWAFVLRRAAW  100
+           NALFCNRGQKNMCTHNWNGTKRFGFIFHIIWAFVLRRAAW
+Sbjct  61  NALFCNRGQKNMCTHNWNGTKRFGFIFHIIWAFVLRRAAW  100
+
+
+
+Lambda      K        H
+   0.324    0.140    0.513 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 98264
+
+
+  Database: sq ff v4 n
+    Posted date:  Nov 22, 2026  8:11 PM
+  Number of letters in database: 1,500
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

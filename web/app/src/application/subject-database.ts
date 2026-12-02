@@ -1,0 +1,216 @@
+// "Make database" on the Subject FASTA (line WUX, WUX-1b, 2026-12-01): a BLAST database of the subject, made in the browser by
+// makeblastdb, the engine of Tools > makeblastdb, and put into the form's Database field through the hand-over of "Use as Database
+// (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only: no size rule, no suggestion, never
+// switched by itself. The database replaces the subject only when the run completes with the subject the press made it of
+// (sameSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
+// other change lets it end.
+
+import type { ToolDescription } from 'losat/domain';
+import { buildMakeblastdbArgv } from '../domain/tool-argv';
+import { seqdbNameList } from '../domain/list-flags';
+import { isTerminal, type ToolRunRecord } from '../domain/run';
+import { failureText } from './availability';
+import { isToolRun, type AppState, type EnqueueResult, type MadeDatabase, type ToolRequest } from './coordinator';
+import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
+import { Store } from './store';
+
+/**
+ * The name of the database when makeblastdb cannot name it after `-in` (its `-in` holds a space, which makeblastdb refuses without
+ * `-out`: `LOSAT/src/writedb/makeblastdb.rs`).
+ */
+export const SUBJECT_DB_NAME = 'subject_db';
+
+/** The most bytes of the run's stderr read for its first line. */
+const STDERR_BYTES = 4096;
+
+/**
+ * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
+ * `waitingFor` the run ahead of it while it waits), or why the last one was not made. The page shows a job only beside the
+ * subject it is for (sameSubject).
+ */
+export type SubjectDatabaseState =
+  | { readonly status: 'idle' }
+  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly waitingFor?: number }
+  | { readonly status: 'failed'; readonly subject: SubjectForDatabase; readonly message: string };
+
+export interface SubjectDatabaseDeps {
+  readonly draft: Pick<SearchDraft, 'state' | 'subjectDatabaseInput' | 'setSubjectDatabaseFiles'>;
+  /** The coordinator's runs (`Coordinator.state`). */
+  readonly runs: Pick<Store<AppState>, 'get' | 'subscribe'>;
+  /** makeblastdb's options (`ToolEngine.describeTool`), for the Tools builder's order. */
+  readonly describeTool: (tool: 'makeblastdb') => Promise<ToolDescription>;
+  readonly enqueueTool: (request: ToolRequest) => Promise<EnqueueResult>;
+  readonly cancel: (runId: string) => void;
+  readonly madeDatabase: (runId: string) => Promise<MadeDatabase>;
+  readonly readToolOutputPreview: (runId: string, key: string, maxBytes: number) => Promise<{ readonly bytes: Uint8Array }>;
+}
+
+/** One press of `Make database`: what it is for, its run once queued, and what it watches meanwhile. */
+interface Job {
+  readonly subject: SubjectForDatabase;
+  runId?: string;
+  cancelled: boolean;
+  readonly stops: Array<() => void>;
+  settle: (made: boolean) => void;
+}
+
+/**
+ * The makeblastdb request of `Make database`: `makeblastdb -in <input> -dbtype prot|nucl`, as Tools > makeblastdb writes it
+ * (buildMakeblastdbArgv), `-out subject_db` only when makeblastdb needs it, and no other option (`-title` and `-parse_seqids`
+ * stay at makeblastdb's defaults, as on the command line).
+ */
+export function subjectDatabaseRequest(input: SubjectDatabaseInput, kind: SubjectForDatabase['kind'], description: ToolDescription): ToolRequest {
+  const values = {
+    '-dbtype': kind === 'protein' ? 'prot' : 'nucl',
+    ...(input.name.includes(' ') ? { '-out': SUBJECT_DB_NAME } : {}),
+  };
+  const argv = buildMakeblastdbArgv({ input: seqdbNameList('-in', [input.name], 'file'), values, description });
+  return { tool: 'makeblastdb', stage: 'build', argv, directory: [{ name: input.name, file: input.file, origin: input.origin }] };
+}
+
+export class SubjectDatabase {
+  readonly state = new Store<SubjectDatabaseState>({ status: 'idle' });
+  private job: Job | undefined;
+
+  constructor(private readonly deps: SubjectDatabaseDeps) {}
+
+  /**
+   * Makes a database of the subject that the form offers it for (subjectForDatabase) and, when the run completes with that
+   * subject, puts it into the Database field: settles true then, false when nothing was switched. A job of another subject goes
+   * on as an ordinary run, unwatched.
+   */
+  make(): Promise<boolean> {
+    const subject = subjectForDatabase(this.deps.draft.state.get());
+    if (subject === undefined) return Promise.resolve(false);
+    if (this.job !== undefined) this.end(this.job, { status: 'idle' });
+    const job: Job = { subject, cancelled: false, stops: [], settle: () => undefined };
+    const made = new Promise<boolean>((resolve) => (job.settle = resolve));
+    this.job = job;
+    this.state.set({ status: 'making', subject });
+    // Remove on an input of the subject cancels the run (the database would be of what is no longer there).
+    job.stops.push(
+      this.deps.draft.state.subscribe((state) => {
+        if (subject.sources.some((source) => !state.subject.sources.some((now) => now.key === source.key))) this.cancel();
+      }),
+    );
+    void this.start(job);
+    return made;
+  }
+
+  /** Cancel: the run ends (or is taken off the queue) and the subject stays as it is. */
+  cancel(): void {
+    const job = this.job;
+    if (job === undefined) return;
+    job.cancelled = true;
+    if (job.runId !== undefined) this.deps.cancel(job.runId);
+    this.end(job, { status: 'idle' });
+  }
+
+  private async start(job: Job): Promise<void> {
+    let request: ToolRequest;
+    try {
+      const [input, description] = await Promise.all([this.deps.draft.subjectDatabaseInput(job.subject), this.deps.describeTool('makeblastdb')]);
+      request = subjectDatabaseRequest(input, job.subject.kind, description);
+    } catch (error) {
+      this.failIfCurrent(job, error);
+      return;
+    }
+    if (job.cancelled || this.job !== job) return;
+    const queued = await this.deps.enqueueTool(request);
+    if (job.cancelled) {
+      if (queued.ok) this.deps.cancel(queued.runId!);
+      return;
+    }
+    if (this.job !== job) return;
+    if (!queued.ok) {
+      this.fail(job, queued.message);
+      return;
+    }
+    job.runId = queued.runId!;
+    job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
+    this.follow(job, this.deps.runs.get());
+  }
+
+  /** Follows the job's run: the run ahead while it waits, then its end. */
+  private follow(job: Job, app: AppState): void {
+    if (this.job !== job) return;
+    const view = app.runs.find((run) => run.snapshot.runId === job.runId);
+    if (view === undefined || !isToolRun(view) || view.status === 'cancelled') {
+      this.end(job, { status: 'idle' });
+      return;
+    }
+    if (isTerminal(view.status)) {
+      this.unwatch(job);
+      void (view.status === 'completed' ? this.completed(job) : this.failed(job, view.record));
+      return;
+    }
+    const ahead = view.status === 'queued' ? app.runs.find((other) => !isTerminal(other.status) && other.status !== 'queued') : undefined;
+    const waitingFor = ahead?.snapshot.number;
+    const shown = this.state.get();
+    if (shown.status === 'making' && shown.runId === job.runId && shown.waitingFor === waitingFor) return;
+    this.state.set({ status: 'making', subject: job.subject, runId: job.runId!, ...(waitingFor === undefined ? {} : { waitingFor }) });
+  }
+
+  /** The run completed: the database replaces the subject in the form if the subject is still the one it was made of. */
+  private async completed(job: Job): Promise<void> {
+    const same = () => {
+      const now = subjectForDatabase(this.deps.draft.state.get());
+      return this.job === job && now !== undefined && sameSubject(now, job.subject);
+    };
+    if (!same()) {
+      this.end(job, { status: 'idle' });
+      return;
+    }
+    let made: MadeDatabase;
+    try {
+      made = await this.deps.madeDatabase(job.runId!);
+    } catch (error) {
+      this.failIfCurrent(job, error);
+      return;
+    }
+    if (!same()) {
+      if (this.job === job) this.end(job, { status: 'idle' });
+      return;
+    }
+    this.job = undefined;
+    this.state.set({ status: 'idle' });
+    await this.deps.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
+    job.settle(true);
+  }
+
+  /** The run failed: makeblastdb's first line of stderr, else the run's error ("Exit status 1"). */
+  private async failed(job: Job, record: ToolRunRecord): Promise<void> {
+    let line: string | undefined;
+    if (record.stderr !== undefined && record.stderr.size > 0) {
+      try {
+        const { bytes } = await this.deps.readToolOutputPreview(job.runId!, 'stderr', STDERR_BYTES);
+        line = new TextDecoder().decode(bytes).split(/\r\n|\r|\n/).map((text) => text.trim()).find((text) => text !== '');
+      } catch {
+        line = undefined;
+      }
+    }
+    if (this.job === job) this.fail(job, line ?? record.error ?? 'The run failed.');
+  }
+
+  private failIfCurrent(job: Job, error: unknown): void {
+    if (this.job === job) this.fail(job, failureText(error));
+  }
+
+  private fail(job: Job, message: string): void {
+    this.end(job, { status: 'failed', subject: job.subject, message });
+  }
+
+  /** The job ends: it watches nothing more, the page shows `state`, and `make` settles without a switch. */
+  private end(job: Job, state: SubjectDatabaseState): void {
+    this.unwatch(job);
+    if (this.job === job) {
+      this.job = undefined;
+      this.state.set(state);
+    }
+    job.settle(false);
+  }
+
+  private unwatch(job: Job): void {
+    for (const stop of job.stops.splice(0)) stop();
+  }
+}

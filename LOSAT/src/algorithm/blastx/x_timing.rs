@@ -27,9 +27,9 @@
 //!   which is searched at once); `tail_wall` is their wall time.
 //! - `[TIMING] blastx_flow: batches=N alone=N main_jobs=N main_job_time ..s blocked ..s`: with
 //!   `LOSAT_X_BXFLOW` (instead of the waves), the batches read, those searched alone (with the
-//!   pool inside: the units still held at the end of the input, and those held each time nothing
-//!   was to be searched or written while the reader had not sent its next batch, such as the
-//!   first unit, a pipe that waits or a write that drained late; timing decides), the tasks the
+//!   pool inside: the units still held at the end of the input, and the front held unit each time
+//!   nothing was to be searched or written while the reader had not sent its next batch, such as
+//!   the first unit, a pipe that waits or a write that drained late; timing decides), the tasks the
 //!   writing thread ran itself while it waited at the read-ahead's bound or after the input's end
 //!   (and their time), and the time it waited for a result with no task to run. Both waits count
 //!   as `search` of `blastx_run`.

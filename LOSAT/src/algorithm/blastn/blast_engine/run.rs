@@ -8477,6 +8477,44 @@ fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) 
     }
 }
 
+/// Reported `(query, oid, ranges, false)` entries of `batch_hit_lists` (starting at `start`) for
+/// `common::database::refuse_reported_ids_of_queries`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+fn batch_reported_subjects(
+    batch_hit_lists: &[Option<BlastnHitList>],
+    start: usize,
+) -> impl Iterator<
+    Item = (
+        usize,
+        u32,
+        impl Fn() -> Vec<std::ops::Range<usize>> + '_,
+        bool,
+    ),
+> + '_ {
+    batch_hit_lists
+        .iter()
+        .enumerate()
+        .flat_map(move |(query, hit_list)| {
+            hit_list.iter().flat_map(move |hit_list| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
+                    let ranges = move || {
+                        hsp_list
+                            .hsps
+                            .iter()
+                            .map(|hsp| {
+                                hsp.s_start.min(hsp.s_end).saturating_sub(1)
+                                    ..hsp.s_start.max(hsp.s_end)
+                            })
+                            .collect()
+                    };
+                    (start + query, hsp_list.oid, ranges, false)
+                })
+            })
+        })
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -9446,27 +9484,7 @@ fn run_in_pool(
             );
             let refused = crate::algorithm::common::database::refuse_reported_ids_of_queries(
                 &titles,
-                batch_hit_lists
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(query, hit_list)| {
-                        hit_list.iter().flat_map(move |hit_list| {
-                            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                            hit_list.hsplist_array[..count].iter().map(move |hsp_list| {
-                                let ranges = move || {
-                                    hsp_list
-                                        .hsps
-                                        .iter()
-                                        .map(|hsp| {
-                                            hsp.s_start.min(hsp.s_end).saturating_sub(1)
-                                                ..hsp.s_start.max(hsp.s_end)
-                                        })
-                                        .collect()
-                                };
-                                (start + query, hsp_list.oid, ranges, false)
-                            })
-                        })
-                    }),
+                batch_reported_subjects(&batch_hit_lists, start),
                 database.oid_map(),
                 &batch_queries,
                 database::parsed_shown(&output_formats),

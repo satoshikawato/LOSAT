@@ -330,7 +330,7 @@ fn subjects_are_read_before_the_query_is_found_empty() {
     let (code, stdout, stderr) = run(b"; only comment\n!x\n");
     assert_eq!(code, Some(3), "{stderr}");
     assert!(stdout.is_empty(), "{stderr}");
-    assert_eq!(stderr, "LOSAT engine error: Empty CBlastQueryVector\n");
+    assert_eq!(stderr, "LOSAT engine error: Empty sequence list\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:919-935 (CFastaReader: a residue that is

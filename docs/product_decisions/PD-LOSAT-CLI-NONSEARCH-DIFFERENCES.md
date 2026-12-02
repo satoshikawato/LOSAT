@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.43 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.44 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -119,7 +119,10 @@
   the reduced-threads warning in the archive's `messages`, and LOSAT does not; the Owner's answers of
   2026-12-01 21:54 JST, verbatim 「Q-PS-SUBTHR-ARCH=A」, and 2026-12-01 23:11 JST, verbatim
   「すべて推奨通り」 (question `Q-PS-REDUCED-ARCH`, option A, for the second warning); line PS;
-  numbered after line RG-F3 item TAG-A's 1.42)
+  numbered after line RG item F3's 1.42);
+  1.44 2026-11-30 (exception 12: a message body that names NCBI's C++ Toolkit reads in LOSAT's
+  words, one table of NCBI's texts and LOSAT's; the Owner's answer Q-O3F-TAG = C of 2026-11-30;
+  line RG-F3 item TAG-A; numbered after line PS's 1.43)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -725,7 +728,8 @@ BLAST+.
    error while it searches, where NCBI BLAST+ 2.17.0 shows none; the bar is cleared when the search
    of each query batch ends, and a standard error sent to a file or a pipe gets none of it.
 
-12. **Messages in LOSAT's words** (version 1.23, 2026-11-20). The Owner, 2026-11-20 (verbatim):
+12. **Messages in LOSAT's words** (version 1.23, 2026-11-20; version 1.44, 2026-11-30, the names of
+   NCBI's C++ Toolkit in the message bodies). The Owner, 2026-11-20 (verbatim):
    「てかメッセージとかで「BLAST+のマニュアルを参照してください」とかNCBIの文言がそのまま出てきてるやつ、全部LOSATに直しといて」;
    the prefixes stayed (the Owner's 「すべて推奨通り」 to keeping `BLAST query/options error:` and its
    siblings, the same day) until the Owner's 「Q1=B Q2=B」 of 2026-11-21 (exception 14). Where NCBI's messages name NCBI's product or show the internals of
@@ -747,17 +751,32 @@ BLAST+.
      `(m_Pos = <n>)` reads `(position <n>)`;
    - LOSAT's refusals say `the option -logfile` where they said `the NCBI C++ Toolkit option
      -logfile`, and LOSAT Web's notices no longer call the running program BLAST+.
-   NCBI's diagnostic codes such as `(106.15)`, the message bodies (also where they name an NCBI
-   function, such as `CSeq_align::GetSeqRange(): Row is empty`), every error condition, exit status
-   and search result stay NCBI's; since version 1.25 the error category prefixes, the version
+   NCBI's diagnostic codes such as `(106.15)`, every error condition, exit status and search
+   result stay NCBI's, and so do the message bodies, except that since version 1.44 (the Owner,
+   2026-11-30, verbatim: 「Q-O3F-TAG：C」, the option 「C 関数名を含む本文も LOSAT の言葉に書き直す
+   （`CSeq_align::GetSeqRange(): Row is empty` など）」) a body that names NCBI's C++ Toolkit (a
+   class, a function or method, a member, an enumerator, or a text of the C++ library) says it in
+   LOSAT's words: one table, `INTERNAL_NAMES` in `LOSAT/src/wording.rs`, holds each NCBI text and
+   LOSAT's (`[Error in x_Finalize()] Exception: ` reads
+   `[Error while ending a taxonomy database query] Exception: `, `Empty CBlastQueryVector` reads
+   `Empty sequence list`, `Failed s_BlastXMLAddIteration Q(0/1` reads
+   `Cannot write a query to the XML report`), and the comparisons apply it to NCBI's freezes as
+   well. The texts of the other families (such as `CSeq_align::GetSeqRange(): Row is empty`) join
+   the table in the pull requests that follow within the same release; until then a test of
+   `LOSAT/src/wording_tests.rs` (`frozen_messages_name_no_internals_of_ncbis_toolkit`) lists them
+   and fails on any other such name in a frozen standard error, log or archive message. The
+   names that NCBI's ASN.1 specifications define (`Seq-align`, `Seq-inst.length`,
+   `Blast4-request`) are words of the data formats and stay. Since version 1.25 the error
+   category prefixes, the version
    statement of the search results, `-version`, `-help` and `-xmlhelp` follow exception 14. LOSAT's refusals that name
    `NCBI BLAST+` speak of NCBI's program and stay. One producer: `LOSAT/src/wording.rs`
-   (`USER_MANUAL_FOOTER`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
+   (`USER_MANUAL_FOOTER`, `INTERNAL_NAMES`; `losat_text`, which `ncbi_exception::NcbiException` applies to the
    report it builds as NCBI's, as do its posts, `post_line_in`). The comparisons with NCBI's
    freezes apply the same function to the freeze (`losat_output_bytes`; AGENTS.md rule 8).
    Release-notes sentence: Error messages refer to the LOSAT user manual and no longer show NCBI's
-   C++ exception reports (source paths, class names); the `BLAST ... error:` prefixes and exit
-   statuses are unchanged.
+   C++ exception reports (source paths, class names), and the texts of `INTERNAL_NAMES` give the
+   names of NCBI's C++ Toolkit in LOSAT's words (`Empty CBlastQueryVector` reads `Empty sequence
+   list`); the `BLAST ... error:` prefixes and exit statuses are unchanged.
 
 14. **LOSAT's name and version, and LOSAT's error prefixes** (version 1.25, 2026-11-21). The Owner,
    2026-11-21, on a LOSAT Web screenshot whose failed run kept an outfmt 0 output that starts

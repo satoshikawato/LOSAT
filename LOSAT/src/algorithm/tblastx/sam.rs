@@ -195,7 +195,7 @@ pub(crate) fn write_tblastx_sam(
                 } => (
                     fasta_sam_id(&records[s_idx]),
                     s_idx as u64,
-                    placements.length(s_idx, record.searched_length as usize) as i32,
+                    placements.length(s_idx, record.searched_length as usize) as u32,
                 ),
                 SeqalignSubjects::Database {
                     ordinals,
@@ -209,7 +209,7 @@ pub(crate) fn write_tblastx_sam(
                         ordinals[s_idx],
                     ),
                     u64::from(ordinals[s_idx]),
-                    record.searched_length,
+                    record.searched_length as u32,
                 ),
             };
             sam_subjects.push(SamSequence {
@@ -228,7 +228,7 @@ pub(crate) fn write_tblastx_sam(
             record: SamId::Query(query_record),
             key: (queries_before + q_idx) as u64,
             index: q_idx,
-            length: query_placements.length(q_idx, query.seq().len()) as i32,
+            length: query_placements.length(q_idx, query.seq().len()) as u32,
         };
         let failed = document.query(
             &run,

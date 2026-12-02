@@ -95,6 +95,10 @@ const BLOCKS_PER_THREAD: usize = 8;
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
     db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6 and 7).
@@ -254,8 +258,13 @@ impl BlastpDatabase {
             program,
             formatter,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, program))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
@@ -305,7 +314,7 @@ impl BlastpDatabase {
 
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906

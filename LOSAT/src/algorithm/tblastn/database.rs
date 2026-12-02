@@ -46,6 +46,10 @@ const PROGRAM: &str = "TBLASTN";
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
 pub(super) struct TblastnDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
     /// batches' prefetch of outfmt 0, 5, 6 and 7 (`prefetch_messages`).
@@ -150,8 +154,13 @@ impl TblastnDatabase {
             PROGRAM,
             true,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, PROGRAM))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             parsed_seqids,
@@ -174,7 +183,7 @@ impl TblastnDatabase {
     /// of sequences, the Gumbel block's length and `CSeqDB::GetMinLength`; the real numbers, also
     /// with `-dbsize`.
     pub(super) fn numbers(&self) -> DatabaseNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         DatabaseNumbers {
             // The setup's total is not negative (a length of OID 0 where the total is not
             // positive).
@@ -196,7 +205,7 @@ impl TblastnDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).

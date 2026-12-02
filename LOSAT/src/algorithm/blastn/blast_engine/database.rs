@@ -246,6 +246,10 @@ fn search_read_error(error: SeqDbError, program: &str) -> anyhow::Error {
 /// numbers as the search uses them.
 pub(super) struct BlastnDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     metadata: SubjectMetadata,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
@@ -606,14 +610,18 @@ impl BlastnDatabase {
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_statistics`, `shared::check_setup_count`).
-        // The setup's total is not negative (`DbStatistics::setup_total`).
-        let (db_len_total, num_seqs) = db.statistics_numbers();
+        // The setup's total is not negative (`DbStatistics::setup_total`). The statistics read the
+        // length of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, app.name()))?;
         let metadata = SubjectMetadata {
-            db_len_total,
-            db_num_seqs: num_seqs,
+            db_len_total: statistics.setup_total,
+            db_num_seqs: statistics.setup_count,
         };
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             metadata,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -1034,7 +1042,7 @@ impl BlastnDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -1056,11 +1064,11 @@ impl BlastnDatabase {
     /// Whether NCBI's traceback sorts the results by e-value at its end
     /// (`DbStatistics::sorts_results`).
     pub(super) fn sorts_results(&self) -> bool {
-        self.db.statistics().sorts_results()
+        self.statistics.sorts_results()
     }
 
     /// The number of sequences and the total length that the statistics read
-    /// (`SeqDb::statistics_numbers`): the real numbers, also with `-dbsize`.
+    /// (`SeqDb::statistics`): the real numbers, also with `-dbsize`.
     pub(super) fn metadata(&self) -> &SubjectMetadata {
         &self.metadata
     }

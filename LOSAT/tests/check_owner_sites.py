@@ -124,6 +124,24 @@ Families (key: what is counted):
   `reasons` until the v0.2.0 cut (2026-12-04 18:00 JST), as for the others: until then other
   changes still fix v0.2.0 defects in their own program and may raise a row naming their pull
   request in `case`; after it, move the code onto the one batch driver instead.
+- `scope`: the places that decide which holder a Seq-id resolves to, or whether a query of the
+  batch takes a subject, outside the one scope that is to answer both. NCBI answers them with one
+  object, the scope (`CScope`: a priority-ordered list of data sources with one cache of what each
+  Seq-id resolved to); LOSAT holds the same facts in several places that its callers compose, and
+  about 29 pull requests from 2026-11-24 to 2026-12-01 fixed that one question at about 11
+  separate sites. Keys: the kinds `lookup`, `subject_keys`, `query_refusal`, `scope_walk`,
+  `scope_index` and `query_index_new`, found by `LOSAT/tests/check_scope_sites.py` (its docstring
+  says what each kind counts and what it misses). The names that `lookup` counts are not written
+  down: they are the methods of the owner types and traits that `LOSAT/tests/scope_owners.tsv`,
+  the family's own data, lists with its reviewed `not-a-site` rows, found in the tree once before
+  the files are read. Owners: the module `scope` (`LOSAT/src/scope.rs` and the directory
+  `LOSAT/src/scope/`, every file under it: one `Scope` with one `resolve()`, line DBID, every key),
+  `LOSAT/src/seqid/relation.rs` (`lookup` and `query_index_new`: its index types answer the
+  lookups) and `LOSAT/src/blastinput/query_batch.rs` (`query_index_new`: the query index's
+  builders). With `--base`, `scope_owners.tsv` is compared with its copy at the base too: an added
+  `not-a-site`, `owner` or `typed` row takes sites out of the count, so it names its pull request
+  or branch in its `case` cell under `reasons` and is refused under `shrink-only`; a removed
+  `owner` or `site` row is refused (a row that matches nothing may stay).
 
 How sites are found. Rust: every `.rs` under `LOSAT/src`, with comments, string literals and char
 literals blanked by check_program_edges.py's masking (keys that are string literals are read from
@@ -150,32 +168,63 @@ with `#[cfg_attr(..., path = "...")]`, stops the check (exit 2).
 The list. `LOSAT/tests/owner_sites.tsv` holds a header line and one row per family, file and key,
 `family<TAB>file<TAB>key<TAB>count<TAB>frozen<TAB>case`: the file from the repository root, the
 count allowed now (above 0), the count of 2026-12-01 (origin/dev 90bc3762c4; batch-driver's of
-origin/dev 82190b2a97) and, optional, free text (a row may end after `frozen`). `frozen` is the
-number the ratchet started from and only falls, except at the flip to `shrink-only` (below). Its
-`#` header holds one policy line per family, `#policy<TAB><family><TAB>reasons` or `shrink-only`,
-and the exemptions,
+origin/dev 82190b2a97, scope's at its fold into this list) and, optional, free text (a row may end
+after `frozen`). `frozen` is the number the ratchet started from, never above `count` (a row with
+`frozen` above `count` stops the check: lower `frozen` with the count), and only falls, except for
+a site that moves to another file and at the flip to `shrink-only` (both below). Its `#` header
+holds one policy line per family,
+`#policy<TAB><family><TAB>reasons` or `shrink-only`, and the exemptions,
 `#exempt<TAB><family><TAB><file><TAB><detail><TAB><count><TAB><reason>`: the first `count` sites
 of the family in the file (in file order, outside the owners and test code) whose detail is
 `detail` (a batch-driver loop's iterated expression; the other families' sites have none) are
 matches that are not sites, reviewed and with their reason; they are not counted. A row's `case`
-accepts real sites above `frozen`; an exemption says that matches are not sites. A site beyond an
-exemption's count is counted. Policy `reasons`: a change may add a site by raising the `count` of
-its row (or adding a row with `frozen` 0) and naming its pull request in `case` (with the NCBI
-reference, or why the site cannot go through the owner); a reviewer reads `case`. Policy
-`shrink-only`: no count may rise above `frozen`, case or not. Until 2026-12-04 18:00 JST
-(v0.2.0's cut C5) every family is `reasons`; after it a pull request flips the families that have
-an owner to `shrink-only`. That pull request runs `--list` on its base, which gives each row the
-count found there, and then sets `frozen` to `count` by hand in each row of the families it flips:
-the one time `frozen` rises (`--list` keeps a lower `frozen`, so that no pull request can
-regenerate the list past the ratchet). A row raised for a pull request that has not merged by then
-falls back to the count found. The check holds no date: it compares counts and reads the policy
-lines.
+accepts real sites above `frozen` when it starts with the pull request (`#1830`) or the branch
+(`feature/x`: a prefix that this repository's branches use, `feature`, `fix`, `docs`, `ci`, ...,
+then `/`) that raised the row, then free text; an exemption says that matches
+are not sites. A site beyond an exemption's count is counted. Policy `reasons`: a change may add
+a site by raising the `count` of its row (or adding a row with `frozen` 0) and naming its pull
+request at the start of `case` (then the NCBI reference, or why the site cannot go through the
+owner); a reviewer reads `case`. Policy `shrink-only`: no count may rise above `frozen`, case or
+not. Until 2026-12-04 18:00 JST (v0.2.0's cut C5) every family is `reasons`; after it a pull
+request flips the families that have an owner to `shrink-only`. That pull request runs `--list` on
+its base, which gives each row the count found there, and then sets `frozen` to `count` by hand in
+each row of the families it flips: the one time `frozen` rises, and `--base` accepts it only in
+the pull request that flips that family, and only to the count found (never above the base's
+`count`; `--list` keeps a lower `frozen`, so that no pull request can regenerate the list past the
+ratchet). A row raised for a pull request that has not merged by then falls back to the count
+found. The check holds no date: it compares counts and reads the policy lines.
+
+`--base <commit>` compares the list with its copy at a pull request's base, read by the names of
+its header's columns (CI passes the base of a pull request into dev and fetches it first; the
+check reads it with `git show` and never fetches). Without it (a local run, a push) only `count`,
+`frozen` and `case` are checked. A list that is not at the base, or a family with no policy line
+there, is not compared, and a NOTE line says so. For each family that is compared:
+- its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself),
+  and a policy line set back from `shrink-only` to `reasons` is refused (it would open the family
+  for the next pull request);
+- a row's `frozen` may rise above the base's (0 for a new row) only to the row's `count` and to the
+  number of sites found on the pull request's tree, and only when a site moves to another file or
+  the family flips. A site that moves takes its frozen count with it: the family and key's total
+  of `frozen` stays at most the base's. `--list` does not move it (it gives a new row `frozen` 0
+  and lowers the source row's to the count found), so lower the source row's `frozen` and raise
+  the target's by the same count by hand. The pull request that flips the family from `reasons`
+  to `shrink-only` raises `frozen` to `count` in rows that are at the base, never above the base
+  row's `count` (a site added in it is not frozen). A family `shrink-only` at the base takes
+  moves only;
+- a row above `frozen` whose excess (`count` minus `frozen`) rose above the base row's needs a case
+  of its own, not the base row's (an earlier pull request's case covers no further rise, nor a
+  `frozen` lowered on a cased row to free counts elsewhere);
+- an `#exempt` line added or raised is refused under `shrink-only`; under `reasons` a raised one
+  needs a reason other than the base's;
+- and the family's own data is compared with its copy at the base (`scope`: scope_owners.tsv).
 
 The ratchet prints one tab-separated line per finding, with every site of the row (a new site may
 be any of them: the site after the listed count in file order is not necessarily the new one):
 - UNEXPECTED (exit 1): a count above `count` (or a family, file and key not listed), or above
-  `frozen` with an empty `case` or under `shrink-only`: a new site. The line names the owner to go
-  through and what to do instead.
+  `frozen` with a `case` that does not start with a pull request or branch or under
+  `shrink-only`: a new site; or, with `--base`, a rule above broken. The line names the owner to
+  go through and what to do instead.
+- NOTE (with `--base`): what was not compared with the base, and why.
 - STALE: a count below `count`, or an exemption that takes fewer sites than its count (lower it,
   or remove the line when none is left). It is printed, with a GitHub `::warning file=...::`
   annotation on the list that names the row or exemption and the count to lower it to, and does
@@ -183,6 +232,7 @@ be any of them: the site after the listed count in file order is not necessarily
   change lowers its row when it can. `--strict` fails on STALE too (exit 1).
 
 Usage: python3 LOSAT/tests/check_owner_sites.py --root .
+       python3 LOSAT/tests/check_owner_sites.py --root . --base <commit>
        python3 LOSAT/tests/check_owner_sites.py --root . --strict
        python3 LOSAT/tests/check_owner_sites.py --root . --list
        (`--list` prints the header line and every count as list rows; a row keeps its `case` and
@@ -192,8 +242,9 @@ Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        { grep '^#' LOSAT/tests/owner_sites.tsv; python3 LOSAT/tests/check_owner_sites.py --root . --list; } > owner_sites.new && mv owner_sites.new LOSAT/tests/owner_sites.tsv
        then name the pull request in the `case` of each new or raised row. `--sites FILE` reads
        another list. A list that exists and is malformed exits 2.)
-Exit status: 0 clean (STALE is printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a source file
-or a list could not be read or is malformed, a `mod x;` cannot be followed, or
+Exit status: 0 clean (STALE and NOTE are printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a
+source file or a list (here, or a header at the base) could not be read or is malformed, the base
+commit is not in the clone (fetch it), a `mod x;` cannot be followed, or
 `ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
 """
 
@@ -203,6 +254,7 @@ import argparse
 import bisect
 import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -214,8 +266,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_program_edges import (  # noqa: E402  (a sibling checker: one masking, one cfg(test) reader, one module walk)
     SourceFile,
     match_brackets,
+    read_utf8,
     walk_modules,
 )
+import check_scope_sites as scope_sites  # noqa: E402  (the finder of family `scope`)
 
 LIST_NAME = "owner_sites.tsv"
 LIST_HEADER = ("family", "file", "key", "count", "frozen", "case")
@@ -242,6 +296,10 @@ STRING_LITERAL_RE = re.compile(r'(?:[bc]?r(#*)"(.*)"\1|[bc]?"((?:[^"\\]|\\.)*)")
 COUNT_RE = re.compile(r"[1-9][0-9]*")
 FROZEN_RE = re.compile(r"0|[1-9][0-9]*")
 SPACES_RE = re.compile(r"\s+")
+# A row above `frozen` stands only on a case that starts with the pull request (`#1830`) or the
+# branch (`feature/rg-x7`; check_scope_sites.BRANCH_PREFIXES has the prefixes) that raised it; the
+# owners' table of family `scope` names its cases the same way.
+CASE_RE = re.compile(rf"(?:{scope_sites.PULL_RE})(?![A-Za-z0-9_])")
 
 # What a family's finder yields per site: (offset, key, detail). The detail is what an `#exempt`
 # line names (a batch-driver loop's iterated expression), or "" when the site has none.
@@ -990,22 +1048,49 @@ def batch_sites(source: Text) -> Iterator[Hit]:
     yield from loop_sites(source)
 
 
+Code = tuple[str, str, Callable[[], Text]]  # (file from the repository root, text, its loader)
+Finder = Callable[[Text], Iterator[Hit]]
+Reads = Callable[[str, str], bool]  # (file, text) -> whether the file may hold a site
+
+
+def under(rel: str, paths: Sequence[str]) -> str | None:
+    """The entry of `paths` (a file, or a directory that ends in `/`) that `rel` is or lies
+    under, or None."""
+    for p in paths:
+        if rel.startswith(p) if p.endswith("/") else rel == p:
+            return p
+    return None
+
+
 @dataclass(frozen=True)
 class Family:
     name: str
     language: str  # "rs": every .rs under LOSAT/src; "ts": every .ts under web/app/tests
     scope: tuple[str, ...]  # from the repository root; a directory ends in `/`; empty: all
-    owners: dict[str, tuple[str, ...]]  # owner file -> the keys it owns (empty: every key)
+    # owner file, or directory ending in `/` (every file under it) -> the keys it owns (empty:
+    # every key)
+    owners: dict[str, tuple[str, ...]]
     keys: tuple[str, ...]  # the keys a row may name (empty: any)
     needles: tuple[str, ...]  # a file whose text has none of these has no site
-    find: Callable[[Text], Iterator[Hit]]
+    find: Finder | None  # None: `derive` gives it
     owner_text: str  # for the messages
     advice: str  # what to do instead of a new site
+    # A family whose sites depend on the whole tree (the names that its owner types define
+    # anywhere): called once, before the per-file loop, with the root and every file the family
+    # reads (code, not owned for every key), it gives the finder and the file filter for this
+    # tree, in place of `find` and `needles`.
+    derive: Callable[[Path, Sequence[Code]], tuple[Finder, Reads]] | None = None
+    # A family's own data (a table its finder reads) compared with its copy at a pull request's
+    # base (`--base`): (root, the base (`BaseCommit`), the family's policy) -> (findings, notes).
+    compare: Callable[[Path, BaseCommit, str], tuple[list[str], list[str]]] | None = None
 
     def covers(self, rel: str) -> bool:
-        return not self.scope or any(
-            rel.startswith(p) if p.endswith("/") else rel == p for p in self.scope
-        )
+        return not self.scope or under(rel, self.scope) is not None
+
+    def owned(self, rel: str) -> tuple[str, ...] | None:
+        """The keys that the owners own in `rel` (empty: every key), or None (not an owner)."""
+        at = under(rel, tuple(self.owners))
+        return None if at is None else self.owners[at]
 
 
 DB_SCOPE = (
@@ -1075,7 +1160,8 @@ FAMILIES = (
         find=db_u32_sites,
         owner_text="none (the database readers and writers)",
         advice="read a length or position as u64 or with u32::try_from; a cast that copies "
-               "NCBI's own Int4 truncation may be listed (case: \"NCBI Int4\" and the NCBI source)",
+               "NCBI's own Int4 truncation may be listed (case: `#<pr> NCBI Int4` and the NCBI "
+               "source)",
     ),
     Family(
         name="web-wait",
@@ -1113,8 +1199,31 @@ FAMILIES = (
                "which reads the batches, writes the prolog and wraps a batch's "
                "error for every program",
     ),
+    Family(
+        name="scope",
+        language="rs",
+        scope=(),
+        owners={
+            "LOSAT/src/scope.rs": (),
+            "LOSAT/src/scope/": (),
+            # The index types that answer the lookups, and the query index's builders.
+            "LOSAT/src/seqid/relation.rs": ("lookup", "query_index_new"),
+            "LOSAT/src/blastinput/query_batch.rs": ("query_index_new",),
+        },
+        keys=scope_sites.KIND_NAMES,
+        needles=(),
+        find=None,
+        owner_text="LOSAT/src/scope/ (one Scope with one resolve(), line DBID), and the sites "
+                   "listed now",
+        advice="decide it at a listed site or in LOSAT/src/scope/; a call of another type's "
+               "method of an owner's name is taken out by a `not-a-site receiver.name` row of "
+               f"{scope_sites.OWNERS_PATH} with its case",
+        derive=scope_sites.bind,
+        compare=scope_sites.compare,
+    ),
 )
 FAMILY_BY_NAME = {family.name: family for family in FAMILIES}
+SCOPE_OWNERS = scope_sites.OWNERS_PATH
 
 
 # ---- The walk: which files are code, each read once -----------------------------------------------
@@ -1164,7 +1273,7 @@ def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
         ctx = contexts.get(rel)
         if ctx.test if ctx is not None else is_test_file_name(rel):
             continue
-        text = sources[rel].text if rel in sources else (src_root / rel).read_text(encoding="utf-8")
+        text = sources[rel].text if rel in sources else read_utf8(src_root / rel)
 
         def load(rel: str = rel, text: str = text) -> Text:
             source = sources.get(rel) or SourceFile(rel, text)
@@ -1176,7 +1285,7 @@ def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
 def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
     for rel in files_under(root, WEB_TESTS, ".ts"):
         path = f"{WEB_TESTS}/{rel}"
-        text = (root / path).read_text(encoding="utf-8")
+        text = read_utf8(root / path)
 
         def load(path: str = path, text: str = text) -> Text:
             masked = mask_ts(text)
@@ -1213,16 +1322,29 @@ def count(
         mine = [family for family in families if family.language == language]
         if not mine:
             continue
-        for rel, text, load in files(root):
-            source: Text | None = None
-            for family in mine:
-                owned = family.owners.get(rel)
-                if owned == () or not family.covers(rel):
-                    continue
-                if not any(needle in text for needle in family.needles):
+        code = list(files(root))
+        kept: dict[str, Text] = {}  # what a family's `derive` loaded, for the per-file loop
+        bound: list[tuple[Family, Finder, Reads]] = []
+        for family in mine:
+            if family.derive is None:
+                assert family.find is not None
+                needles = family.needles
+                bound.append((family, family.find,
+                              lambda rel, text, needles=needles: any(n in text for n in needles)))
+                continue
+            reads_code = [(rel, text, lambda rel=rel, load=load: kept.get(rel) or
+                           kept.setdefault(rel, load()))
+                          for rel, text, load in code
+                          if family.covers(rel) and family.owned(rel) != ()]
+            bound.append((family, *family.derive(root, reads_code)))
+        for rel, text, load in code:
+            source: Text | None = kept.pop(rel, None)
+            for family, find, reads in bound:
+                owned = family.owned(rel)
+                if owned == () or not family.covers(rel) or not reads(rel, text):
                     continue
                 source = source or load()
-                for at, key, detail in sorted(family.find(source)):
+                for at, key, detail in sorted(find(source)):
                     if (owned and key in owned) or source.in_test(at):
                         continue
                     spare = (family.name, rel, detail)
@@ -1247,6 +1369,7 @@ class Listed:
     rows: dict[Key, Row]
     policies: dict[str, str]  # family -> policy
     exempt: dict[ExemptKey, int] = field(default_factory=dict)  # -> the sites it takes
+    reasons: dict[ExemptKey, str] = field(default_factory=dict)  # -> the exemption's reason
 
 
 def load_listed(path: Path) -> Listed:
@@ -1254,8 +1377,9 @@ def load_listed(path: Path) -> Listed:
     rows: dict[Key, Row] = {}
     policies: dict[str, str] = {}
     exempt: dict[ExemptKey, int] = {}
+    reasons: dict[ExemptKey, str] = {}
     header_seen = False
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
         where = f"{path}:{number}"
         if line.startswith(POLICY_MARK):
             cells = line.split("\t")
@@ -1284,6 +1408,7 @@ def load_listed(path: Path) -> Listed:
             if (cells[1], cells[2], cells[3]) in exempt:
                 raise ValueError(f"{where}: {cells[1]} {cells[2]} `{cells[3]}` is exempted twice")
             exempt[(cells[1], cells[2], cells[3])] = int(cells[4])
+            reasons[(cells[1], cells[2], cells[3])] = cells[5].strip()
             continue
         if not line.strip() or line.startswith("#"):
             continue
@@ -1312,13 +1437,172 @@ def load_listed(path: Path) -> Listed:
             raise ValueError(f"{where}: want a .{family.language} file for {name}")
         if (name, rel, key) in rows:
             raise ValueError(f"{where}: {name} {rel} {key} is listed twice")
+        if int(cells[4]) > int(cells[3]):
+            # Slack that no STALE line would show, for the next pull request to use uncased.
+            raise ValueError(f"{where}: {name} {rel} {key}: frozen {cells[4]} is above count "
+                             f"{cells[3]}: lower frozen to the count (frozen never rises above "
+                             "it, and --list never writes it)")
         rows[(name, rel, key)] = Row(int(cells[3]), int(cells[4]), cells[5].strip())
     if not header_seen:
         raise ValueError(f"{path}: no header `{'<TAB>'.join(LIST_HEADER)}`")
     missing = [name for name in FAMILY_BY_NAME if name not in policies]
     if missing:
         raise ValueError(f"{path}: no `{POLICY_MARK}` line for {', '.join(missing)}")
-    return Listed(rows, policies, exempt)
+    return Listed(rows, policies, exempt, reasons)
+
+
+# ---- A pull request's base (`--base`) ------------------------------------------------------------
+
+
+def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]:
+    """The rows of a tab-separated table (`#` and blank lines skipped) as dicts by the names of
+    its header's columns, so that a pull request that changes a table's format still reads the
+    table at its base. `names` must be among the header's columns; a row may lack the last ones."""
+    rows = [line.split("\t") for line in text.splitlines()
+            if line.strip() and not line.startswith("#")]
+    header = rows[0] if rows else []
+    if not set(names) <= set(header):
+        raise ValueError(f"{where}: no header with the columns {', '.join(names)}")
+    return [dict(zip(header, cells)) for cells in rows[1:]]
+
+
+class BaseCommit:
+    """A pull request's base commit, read with `git show` only: the check never fetches (CI
+    fetches the commit before it runs the check)."""
+
+    def __init__(self, root: Path, sha: str) -> None:
+        self.root = root
+        self.sha = sha
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True,
+                              check=False)
+
+    def check(self) -> None:
+        if self.git("cat-file", "-e", f"{self.sha}^{{commit}}").returncode != 0:
+            raise ValueError(f"--base {self.sha}: no such commit in {self.root} (fetch it first: "
+                             f"git fetch --no-tags --depth=1 origin {self.sha})")
+
+    def show(self, path: str) -> str | None:
+        """The text of `path` (from the repository root) at the base (None: not in it)."""
+        shown = self.git("show", f"{self.sha}:{path}")
+        if shown.returncode == 0:
+            try:
+                return shown.stdout.decode("utf-8")
+            except UnicodeDecodeError as error:  # as read_utf8: name the file
+                raise ValueError(f"{self.sha}:{path}: not UTF-8 ({error.reason} at byte "
+                                 f"{error.start})") from error
+        if self.git("cat-file", "-e", f"{self.sha}:{path}").returncode != 0:
+            return None
+        raise ValueError(f"base {self.sha}: {path} could not be read: "
+                         f"{shown.stderr.decode('utf-8', 'replace').strip()}")
+
+    def table(self, path: str, names: Sequence[str]) -> list[dict[str, str]] | None:
+        """`columns` of the table `path` at the base (None: not in it)."""
+        text = self.show(path)
+        return None if text is None else columns(text, f"{self.sha}:{path}", names)
+
+
+@dataclass
+class BaseList:
+    rows: dict[Key, Row]
+    policies: dict[str, str]  # family -> policy
+    exempt: dict[ExemptKey, tuple[int, str]]  # -> (the sites it takes, its reason)
+
+
+def read_base(base: BaseCommit, path: str) -> BaseList | None:
+    """The list at the base (None: not in it). Its rows are read by the names of the header's
+    columns, and a row, policy line or exemption that does not parse is passed over: the base
+    passed its own check, and a later format must not stop this one."""
+    text = base.show(path)
+    if text is None:
+        return None
+    policies: dict[str, str] = {}
+    exempt: dict[ExemptKey, tuple[int, str]] = {}
+    for line in text.splitlines():
+        cells = line.split("\t")
+        if cells[0] == POLICY_MARK and len(cells) == 3 and cells[2] in POLICIES:
+            policies.setdefault(cells[1], cells[2])
+        elif cells[0] == EXEMPT_MARK and len(cells) == 6 and COUNT_RE.fullmatch(cells[4]):
+            exempt.setdefault((cells[1], cells[2], cells[3]), (int(cells[4]), cells[5].strip()))
+    rows: dict[Key, Row] = {}
+    for row in columns(text, f"{base.sha}:{path}", LIST_HEADER[:5]):
+        cells = [row.get(name, "") for name in LIST_HEADER]
+        if COUNT_RE.fullmatch(cells[3]) and FROZEN_RE.fullmatch(cells[4]):
+            rows.setdefault((cells[0], cells[1], cells[2]),
+                            Row(int(cells[3]), int(cells[4]), cells[5].strip()))
+    return BaseList(rows, policies, exempt)
+
+
+def policies_with(listed: Listed, base: BaseList | None) -> dict[str, str]:
+    """Each family's policy: `shrink-only` when the list or the base says so (a pull request
+    cannot open a family that its base closed)."""
+    return {name: "shrink-only" if "shrink-only" in (policy, base and base.policies.get(name))
+            else policy for name, policy in listed.policies.items()}
+
+
+def frozen_totals(rows: Mapping[Key, Row], families: frozenset[str]
+                  ) -> dict[tuple[str, str], int]:
+    """The total of `frozen` per family and key, over the families given."""
+    totals: dict[tuple[str, str], int] = {}
+    for (name, _, key), row in rows.items():
+        if name in families:
+            totals[(name, key)] = totals.get((name, key), 0) + row.frozen
+    return totals
+
+
+def frozen_rises(listed: Listed, base: BaseList, compared: frozenset[str],
+                 counts: Mapping[Key, Count], flips: frozenset[str]
+                 ) -> list[tuple[Key, int, str]]:
+    """The rows whose `frozen` rose above the base's (0 for a row the base has not) against the
+    rules, as (row, base frozen, why: the text after "frozen rose above its .. at the base ..").
+    A raised `frozen` passes only when it equals the row's `count` and the number of sites found
+    on this tree (a STALE row would keep slack for the next pull request), and either the family
+    and key's total of `frozen` stays at most the base's (a site that moves to another file takes
+    its frozen count with it) or the family flips from `reasons` to `shrink-only` in this pull
+    request (`flips`) and the row is at the base with a `count` of at least the new `frozen` (a
+    site added in the flip is not frozen)."""
+    then = frozen_totals(base.rows, compared)
+    now = frozen_totals(listed.rows, compared)
+    found = []
+    for row_key, row in listed.rows.items():
+        name, _, key = row_key
+        old = base.rows.get(row_key)
+        was = old.frozen if old else 0
+        if name not in compared or row.frozen <= was:
+            continue
+        n = counts[row_key].n if row_key in counts else 0
+        total = (then.get((name, key), 0), now.get((name, key), 0))
+        moved = total[1] <= total[0]
+        flipped = name in flips and old is not None and row.frozen <= old.count
+        if (moved or flipped) and row.frozen == row.count == n:
+            continue
+        rose = f", and the {name} {key} total of frozen rose from {total[0]} to {total[1]}"
+        moves = ("a site that moves to another file takes its frozen count with it, and the "
+                 "total stays")
+        if moved or flipped:
+            how = (f"the flip of {name} to shrink-only" if flipped and not moved
+                   else "a frozen count moved with its site")
+            fix = "remove the row" if n == 0 else f"set both to {n}"
+            why = (f": {how} raises frozen only to the row's count and to the sites found here "
+                   f"({n}), and the row has count {row.count} and frozen {row.frozen}; {fix}")
+        elif name in flips:
+            where = (f"above the base's count {old.count}" if old is not None
+                     else "in a row that is not at the base")
+            why = (f"{rose}, {where}: the pull request that flips {name} to shrink-only raises "
+                   "frozen to the count found only in the rows at its base, never above the "
+                   f"base's count (a site added in it is not frozen); set it to {was}"
+                   + ("" if old is None else f", or with its count to the count found, at most "
+                                             f"{old.count}"))
+        elif base.policies.get(name) == "shrink-only":
+            why = (f"{rose}: {name} is shrink-only at the base, and frozen only falls ({moves}); "
+                   f"set it to {was}")
+        else:
+            why = (f"{rose}: frozen only falls ({moves}), and rises to the count found only in "
+                   f"the pull request that flips {name} to shrink-only; set it to {was} and name "
+                   "the pull request in column case")
+        found.append((row_key, was, why))
+    return found
 
 
 def print_list(counts: dict[Key, Count], listed: Listed | None) -> None:
@@ -1351,6 +1635,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--sites", type=Path, help=f"default: <root>/LOSAT/tests/{LIST_NAME}")
     parser.add_argument("--list", action="store_true", help="print every count as list rows")
     parser.add_argument("--strict", action="store_true", help="STALE (fewer sites) fails too")
+    parser.add_argument("--base", metavar="COMMIT",
+                        help="compare the list and the families' own data with their copies at "
+                             "this commit (a pull request's base; it must be fetched)")
     return parser.parse_args(argv)
 
 
@@ -1358,6 +1645,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
     sites_path = args.sites or root / "LOSAT" / "tests" / LIST_NAME
+    try:
+        list_rel = sites_path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        list_rel = f"LOSAT/tests/{LIST_NAME}"
+    base: BaseCommit | None = None
+    base_list: BaseList | None = None
+    notes: list[str] = []
+    data_findings: list[tuple[str, str]] = []  # (family, finding) from a family's `compare`
     try:
         try:
             listed: Listed | None = load_listed(sites_path)
@@ -1369,33 +1664,110 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.list:
             print_list(counts, listed)
             return 0
+        assert listed is not None
+        if args.base:
+            base = BaseCommit(root, args.base)
+            base.check()
+            base_list = read_base(base, list_rel)
+            if base_list is None:
+                notes.append(f"{list_rel} is not at the base {base.sha} (this pull request adds "
+                             "it): no row is compared with the base")
+        policies = policies_with(listed, base_list)
+        compared = frozenset(name for name in listed.policies
+                             if base_list is not None and name in base_list.policies)
+        # The families whose policy line goes from `reasons` at the base to `shrink-only` here.
+        flips = frozenset(name for name in compared if base_list is not None
+                          and base_list.policies[name] == "reasons"
+                          and listed.policies[name] == "shrink-only")
+        if base_list is not None:
+            notes += [f"{name} has no {POLICY_MARK} line at the base {args.base} (this pull "
+                      "request adds the family): its rows are not compared with the base"
+                      for name in listed.policies if name not in compared]
+        if base is not None:
+            for family in FAMILIES:
+                if family.compare is not None:
+                    findings, more = family.compare(root, base, policies[family.name])
+                    data_findings += [(family.name, finding) for finding in findings]
+                    notes += more
     except (OSError, ValueError) as error:
         print(f"owner-site ratchet error: {error}", file=sys.stderr)
         return 2
-    assert listed is not None
     name = sites_path.name
+    at_base = f" at the base {args.base}"
     unexpected = stale = 0
+    totals: tuple[dict[tuple[str, str], int], dict[tuple[str, str], int]] = (
+        (frozen_totals(base_list.rows, compared), frozen_totals(listed.rows, compared))
+        if base_list is not None else ({}, {}))
     for key, found in counts.items():
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
+        old = base_list.rows.get(key) if base_list and key[0] in compared else None
         instead = (f"go through the owner ({family.owner_text}): {family.advice}" if family.owners
                    else f"no owner: {family.advice}")
+        name_it = (f"name the pull request (`#<number>`) or branch at the start of the row's "
+                   f"column case in {name} (then the NCBI reference, or why the site cannot go "
+                   "through the owner)")
         if found.n > row.count:
             why = (f"a new site (above the row): {instead}; or, under policy reasons, raise the "
-                   f"row in {name} and name the pull request in column case (with the NCBI "
-                   "reference, or why the site cannot go through the owner)")
-        elif found.n > row.frozen and listed.policies[key[0]] == "shrink-only":
-            why = (f"above the frozen {row.frozen}, and {key[0]} is shrink-only "
-                   f"(this family's counts may only fall): {instead}")
-        elif found.n > row.frozen and not row.case:
-            why = (f"above the frozen {row.frozen} with an empty case: name the pull request in "
-                   f"column case of the row in {name} (with the NCBI reference, or why the site "
-                   f"cannot go through the owner), or {instead}")
+                   f"row and {name_it}")
+        elif found.n > row.frozen and policies[key[0]] == "shrink-only":
+            closed = "" if listed.policies[key[0]] == "shrink-only" else at_base
+            why = (f"above the frozen {row.frozen}, and {key[0]} is shrink-only{closed} (its "
+                   f"counts may only fall): {instead}")
+            then, now = (totals[0].get(key[::2], 0), totals[1].get(key[::2], 0))
+            if then > now:
+                why += (f"; if the site moved here from another file, its frozen count moves "
+                        f"with it (the {key[0]} {key[2]} total of frozen is {now}, {then}{at_base})"
+                        f": lower the source row's frozen and raise this row's count and frozen "
+                        f"to {found.n} by hand (--list does not move it)")
+        elif found.n > row.frozen and not CASE_RE.match(row.case):
+            with_case = ("a case that does not start with a pull request or branch (`#<number>` "
+                         f"or `<prefix>/<name>`, a prefix of {scope_sites.BRANCHES})" if row.case
+                         else "an empty case")
+            why = f"above the frozen {row.frozen} with {with_case}: {name_it}, or {instead}"
+        elif (found.n > row.frozen and old is not None and row.case == old.case
+              and row.count - row.frozen > old.count - old.frozen):
+            why = (f"{row.count - row.frozen} above the frozen {row.frozen}, "
+                   f"{old.count - old.frozen} above it{at_base}, with the base's case (no case "
+                   f"of its own): {name_it}, or {instead}")
         else:
             continue
         unexpected += 1
         print("UNEXPECTED\t" + "\t".join(key) + f"\tfound={found.n} listed={row.count}\t"
               f"{'; '.join(found.sites)}\t{why}; the new site is one of those listed")
+    if base_list is not None:
+        for family_name in sorted(compared):
+            if (base_list.policies[family_name] == "shrink-only"
+                    and listed.policies[family_name] == "reasons"):
+                unexpected += 1
+                print(f"UNEXPECTED\t{family_name}\t{list_rel}\t{POLICY_MARK} reasons\t"
+                      f"base=shrink-only\t-\t{family_name} is shrink-only{at_base}: a pull "
+                      "request may not set it back to reasons (the next pull request could then "
+                      f"raise its rows); keep `{POLICY_MARK}<TAB>{family_name}<TAB>shrink-only`")
+        for key, was, why in frozen_rises(listed, base_list, compared, counts, flips):
+            unexpected += 1
+            found = counts.get(key)
+            print("UNEXPECTED\t" + "\t".join(key) + f"\tfrozen={listed.rows[key].frozen} "
+                  f"base={was}\t{'; '.join(found.sites) if found else '-'}\tfrozen rose above "
+                  f"its {was}{at_base}{why}")
+        for spare, n in listed.exempt.items():
+            old_spare = base_list.exempt.get(spare) if spare[0] in compared else None
+            if spare[0] not in compared or n <= (old_spare[0] if old_spare else 0):
+                continue
+            if policies[spare[0]] == "shrink-only":
+                why = (f"{spare[0]} is shrink-only: an exemption may not take more matches out "
+                       "of the count than at the base; lower it or remove the line")
+            elif old_spare is not None and listed.reasons[spare] == old_spare[1]:
+                why = ("raised with the base's reason: say in its reason why the added matches "
+                       "are not sites (and name the pull request)")
+            else:
+                continue
+            unexpected += 1
+            print(f"UNEXPECTED\t{spare[0]}\t{spare[1]}\t{EXEMPT_MARK} `{spare[2]}`\tlisted={n} "
+                  f"base={old_spare[0] if old_spare else 0}\t-\t{why}")
+    for family_name, finding in data_findings:
+        unexpected += 1
+        print(f"UNEXPECTED\t{family_name}\t{finding}")
     for key, row in listed.rows.items():
         found = counts.get(key)
         n = found.n if found else 0
@@ -1417,10 +1789,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"{name} (fewer is welcome); it fails only with --strict")
             annotate(sites_path, root, f"{family_name} {rel} {EXEMPT_MARK} `{detail}`: {n} of "
                                        f"{allowed} exempted sites left: {action}")
+    for note in notes:
+        print(f"NOTE\t{note}")
     total = sum(found.n for found in counts.values())
     print(f"owner-site ratchet\trows={len(counts)}\tlisted={len(listed.rows)}\tsites={total}\t"
           f"exempt={sum(used.values())}\tunexpected={unexpected}\t"
-          f"stale={stale}{' (strict)' if args.strict else ''}")
+          f"stale={stale}{' (strict)' if args.strict else ''}\tbase={args.base or '-'}")
     return 1 if unexpected or (stale and args.strict) else 0
 
 

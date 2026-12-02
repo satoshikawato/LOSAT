@@ -808,7 +808,7 @@ pub(crate) const STATISTICS_COUNT_ZERO: &str = "the statistics count 0 sequences
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:322-327
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:853-877
 /// Whether the setup of a search divides its total length `setup_total` by a count `setup_count`
-/// of 0 (`SeqDb::statistics_numbers`, `DbStatistics::setup_total` and `setup_count`: an alias
+/// of 0 (`SeqDb::statistics`, `DbStatistics::setup_total` and `setup_count`: an alias
 /// file's `NSEQ 0` without `STATS_NSEQ`, its `LENGTH` or `STATS_TOTLEN` over volumes without
 /// sequences, a list that kept no sequence under a `STATS_TOTLEN`; an RPS unit's numbers): without
 /// the Gumbel block (`gumbel` false: BLASTN, TBLASTX, and the protein programs with `-searchsp`,

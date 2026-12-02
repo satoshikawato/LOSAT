@@ -355,7 +355,7 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
         "{out}"
     );
     assert!(
-        err.contains("Error: Failed s_BlastXMLAddIteration Q(0/1")
+        err.contains("Error: Cannot write a query to the XML report:")
             && err.contains("CSeq_align::GetSeqRange(): Row is empty"),
         "{err}"
     );

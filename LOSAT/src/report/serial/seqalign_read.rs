@@ -1030,9 +1030,17 @@ impl ReadAlign<'_> {
                                  determine range.",
                             ));
                         }
+                        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:153-160, :294-316
                         // (`to` is below 2^63, `seq_pos`; the query row's end wraps in its
-                        // `TSeqPos`, a `to` of 2^32 - 1 there giving NCBI's empty range.)
-                        let to_open = AlignRow::of(row).seq_pos(to + 1);
+                        // `TSeqPos`, a `to` of 2^32 - 1 there giving NCBI's empty range. A
+                        // subject interval `(0, 2^32 - 1)` is also NCBI's empty 0-length BLASTX
+                        // HSP at position 0 (`write_empty_rows`), where `std_to_denseg` computes
+                        // `row_len = 0`.)
+                        let to_open = if from == 0 && to == u64::from(u32::MAX) {
+                            0
+                        } else {
+                            AlignRow::of(row).seq_pos(to + 1)
+                        };
                         if to_open > from {
                             range = Some(match range {
                                 Some((low, high)) => (low.min(from), high.max(to_open)),

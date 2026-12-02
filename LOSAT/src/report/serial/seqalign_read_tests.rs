@@ -260,6 +260,14 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
         thrown(read[0].std_range(0).unwrap_err()).1,
         "CSeq_align::GetSeqRange(): Row is empty"
     );
+    // An empty 0-length BLASTX subject row at position 0 (`from 0, to 4294967295`,
+    // `of6_bx_empty_s0_seqs`): `std_range(1)` throws `Row is empty` as NCBI does.
+    let empty_s0 = std_align(&seg(interval(3, 2, "q1"), interval(0, LAST_UINT4, "s1")));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &empty_s0)], false);
+    assert_eq!(
+        thrown(read[0].std_range(1).unwrap_err()).1,
+        "CSeq_align::GetSeqRange(): Row is empty"
+    );
     // A Dense-diag's query start of 2^31 (an NCBI `Uint4`): refused; the subject's is taken.
     let diag = |query: i64, subject: i64| {
         value(&format!(

@@ -393,14 +393,28 @@ impl NumericIsam {
                     });
                 }
                 let at = index as usize;
-                set_translation(ids, &mut gilist_index, keys[at], vals[at], vol_start);
+                set_translation(
+                    self.data.path(),
+                    ids,
+                    &mut gilist_index,
+                    keys[at],
+                    vals[at],
+                    vol_start,
+                )?;
                 index += 1;
                 if index as usize >= num_keys {
                     break;
                 }
                 let at = index as usize;
                 advance_list(ids, &mut gilist_index, keys[at]);
-                set_translation(ids, &mut gilist_index, keys[at], vals[at], vol_start);
+                set_translation(
+                    self.data.path(),
+                    ids,
+                    &mut gilist_index,
+                    keys[at],
+                    vals[at],
+                    vol_start,
+                )?;
             }
             sample_index += 1;
         }
@@ -447,10 +461,19 @@ impl NumericIsam {
                 } else {
                     false
                 };
-                // An OID below 0 (a volume after one of 2^31 sequences or more) is past NCBI's
-                // bit set, whose write there is undefined: it is left out.
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:285-293
+                // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdbcommon.hpp:982-996
+                // An OID below 0 (a volume after one of 2^31 sequences or more) is passed to
+                // `CSeqDBBitVector::SetBit`, which writes before its buffer and crashes
+                // (SIGSEGV); refuse it (PD-LOSAT-NCBI-DEFECTS, rule 3).
                 let oid = i64::from(val) + i64::from(vol_start);
-                if i64::from(val) < i64::from(vol_end) && oid >= 0 {
+                if i64::from(val) < i64::from(vol_end) {
+                    if oid < 0 {
+                        return Err(SeqDbError::Unsupported {
+                            path: self.data.path().to_path_buf(),
+                            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+                        });
+                    }
                     let oid = u32::try_from(oid).map_err(|_| overflow())?;
                     if i32::try_from(oid).is_err() {
                         return Err(overflow());
@@ -528,13 +551,31 @@ fn advance_keys(keys: &[i64], index: &mut i64, num_keys: usize, target: i64) {
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:101-115
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:315-349
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:60-73
+// `x_ApplyUserGiList` skips only `oid == -1` (not found); any `oid < -1` passes a sign-extended
+// `size_t` to `CSeqDB_BitSet::SetBit` and crashes (SIGSEGV), so refuse it (rule 3).
 /// `s_SetTranslation`: the OID of every entry from `gi_index` on whose key is `key`.
-fn set_translation(gis: &mut [NumOid], gi_index: &mut usize, key: i64, value: i32, vol_start: i32) {
+fn set_translation(
+    path: &Path,
+    gis: &mut [NumOid],
+    gi_index: &mut usize,
+    key: i64,
+    value: i32,
+    vol_start: i32,
+) -> Result<(), SeqDbError> {
     let oid = i64::from(value as u32) + i64::from(vol_start);
     while *gi_index < gis.len() && gis[*gi_index].key == key {
+        if oid < -1 {
+            return Err(SeqDbError::Unsupported {
+                path: path.to_path_buf(),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            });
+        }
         gis[*gi_index].oid = (oid >= 0).then_some(oid as u32);
         *gi_index += 1;
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:1428-1457

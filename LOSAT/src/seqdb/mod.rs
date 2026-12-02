@@ -378,6 +378,12 @@ impl std::fmt::Display for SeqDbError {
     }
 }
 
+/// The text of LOSAT's refusal of an id list or alias filter over a database with a volume of
+/// 2^31 sequences or more where NCBI BLAST+ 2.17.0 crashes, runs out of memory, or corrupts its
+/// OID bit set (`PD-LOSAT-NCBI-DEFECTS`, rule 3).
+pub(crate) const NEGATIVE_OID_LIST_REFUSAL: &str = "an id list or alias filter over a database \
+    with a volume of 2^31 sequences or more reaches a negative OID or negative OID range";
+
 /// The end of the text of LOSAT's refusal of a database file that NCBI BLAST+ crashes on where it
 /// reads it ([`SeqDbError::NcbiCrashes`]).
 pub const NCBI_CRASHES_ON_IT: &str = "(NCBI crashes on it)";
@@ -1548,23 +1554,11 @@ impl VolumeRange {
         self.skip + (oid - self.first)
     }
 
-    /// The volume index and local OID of an in-range `oid` (`oid < ranges.last().end`), matching
-    /// `partition_point(|range| range.first() <= oid) - 1` and `range.local(oid)`.
+    /// The volume index and local OID of an in-range `oid` (`oid < ranges.last().end`).
     #[inline]
     pub(crate) fn locate(ranges: &[Self], oid: u32) -> (usize, u32) {
-        // The first volume whose end passes `oid` (empty volumes have `first == end`): a short
-        // scan for a handful of volumes avoids `partition_point`'s loop setup, while many volumes
-        // keep O(log V) binary search. For every non-empty range, `local(oid)` equals `oid - start`.
-        if ranges.len() <= 8 {
-            for (volume, range) in ranges.iter().enumerate() {
-                if oid < range.end {
-                    return (volume, oid.wrapping_sub(range.start.cast_unsigned()));
-                }
-            }
-            unreachable!("oid < num_oids guarantees a non-empty volume range");
-        }
         // The last volume whose first OID is not above `oid`; empty volumes share their
-        // start with the next volume.
+        // start with the next volume. For every non-empty range, `local(oid)` equals `oid - start`.
         let volume = ranges.partition_point(|range| range.first() <= oid) - 1;
         (
             volume,
@@ -2625,6 +2619,16 @@ impl SeqDb {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:556-562
+    // `CSeqDBVolSet::GetNumOIDs`: the signed sum of every volume's `int` count (last volume's
+    // `OIDEnd`, 0 if empty), which `CSeqDBOIDList` passes as the upper bound of `CSeqDB_BitSet`.
+    pub(crate) fn volume_signed_oids(&self) -> i32 {
+        self.volume_ranges
+            .last()
+            .zip(self.volumes.last())
+            .map_or(0, |(range, volume)| range.start() + volume.ncbi_num_oids())
+    }
+
     /// NCBI's OID list of the alias tree `tree` ([`alias::alias_oids`]) under the search's
     /// Pass 1 positive list `user` and Pass 2 rule `user_rule`; the lines of its reads of the id
     /// lists go to `cerr`.
@@ -2649,6 +2653,7 @@ impl SeqDb {
             &tree.root,
             &volumes,
             self.num_oids(),
+            self.volume_signed_oids(),
             self.seqtype,
             self.is_version5(),
             user,

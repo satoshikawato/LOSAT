@@ -1378,3 +1378,30 @@ fn bit_vectors_follow_csqdbbitvector() {
     // a bit past Size reads false, as do all the bits of a vector never set
     assert!(!v.is_visible(100_000));
 }
+
+#[test]
+fn negative_oid_in_string_list_translation_or_negative_scan_is_refused() {
+    let dir = TempDir::unique("isam_neg_oid");
+    let records = [
+        (b"acc0".to_vec(), 0),
+        (b"acc1".to_vec(), 1),
+        (b"acc2".to_vec(), 2),
+    ];
+    let isam = build_isam(&dir, "neg", &records, 64);
+    // Negative scan over a volume starting at -1 (vol_end = 1): local 0 -> OID -1 -> refused.
+    let mut list = vec![b"zzz".to_vec()];
+    let mut out = NegativeOids::new();
+    let err = isam.negative_scan(-1, 1, &mut list, &mut out).unwrap_err();
+    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+    // Positive list translating to OID -1 (local 1 + start -2) is left None (not found).
+    let mut ids = vec![SiOid::new(b"acc1".to_vec()), SiOid::new(b"acc2".to_vec())];
+    let mut sorted = false;
+    isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap();
+    assert_eq!(ids[0].oid, None);
+    assert_eq!(ids[1].oid, Some(0));
+    // Positive list translating to OID -2 (local 0 + start -2) is refused.
+    let mut ids = vec![SiOid::new(b"acc0".to_vec())];
+    let mut sorted = false;
+    let err = isam.ids_to_oids(-2, &mut ids, &mut sorted).unwrap_err();
+    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+}

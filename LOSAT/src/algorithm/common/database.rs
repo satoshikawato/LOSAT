@@ -168,6 +168,12 @@ pub(crate) fn open_search_database(
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
     let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
+    // A search builds the OID bitset on its first chunk request even when the signed OID count
+    // is negative, where allocating the bitset either runs out of memory or crashes.
+    if db.volume_signed_oids() < 0 {
+        db.build_oid_list()?;
+    }
     db.fail_search_reads_with_oid_list();
     Ok(db)
 }

@@ -1205,11 +1205,13 @@
   it); line RG-F3 item O-4, decision O4-18-1, Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07; numbered after dev's 1.142 (line PS item PSP1) at the merge of dev 1a5cc4843f;
   first 1.142);
-  1.144 2026-12-01 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
-  makes the OIDs of a later volume overlap those of an earlier one; every other layout of such a volume beside
-  volumes that hold sequences read as NCBI reads it; line RG item T8m-MIX, decided by the Owner on 2026-12-01 at
+  1.144 2026-12-01 / 2026-12-02 (the rejection, rules 2 and 3, of a version 4 database whose volume of 2^31 sequences or more
+  makes the OIDs of a later volume overlap those of an earlier one, and the rejection, rule 3, of an id list or alias filter
+  that reaches a negative OID or negative OID range on a database with a volume of 2^31 sequences or more (same class as 1.9;
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07); every other layout of such a volume beside
+  volumes that hold sequences read as NCBI reads it; line RG item T8m-MIX, overlap rejection decided by the Owner on 2026-12-01 at
   16:36 JST, question Q-T8m-MIX, words 「推奨通り」 to the batch that listed Q-T8m-MIX: A; numbered after dev's 1.143
-  (line RG-F3 item O-4) at the merge of dev da0d017ff2; first 1.143)
+  (line RG-F3 item O-4) at the merge of dev a47cbec5ac; first 1.143)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -4997,6 +4999,53 @@ file would differ, and NCBI's programs still could not open the database).
   aligned to a non-`X` query residue with exit status 1 (`blast_engine::delta_hooks::cdd_pssm`,
   unit and integration tests in `cd_data_tests.rs` and `deltablast_refusals.rs`).
   With `-outfmt 0` each of these rejections follows the report's opening lines (1.126).
+
+- An id list (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
+  `-negative_ipglist`) or alias filter (`OIDLIST`, `SEQIDLIST`, `GILIST`, `TILIST`, or any filter
+  when the signed total OID count is negative) over a version 4 database with a volume of 2^31
+  sequences or more that reaches a negative OID or negative OID range (version 1.144, 2026-12-02,
+  line RG item T8m-MIX; same class as version 1.9, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07):
+  (a) Negative id lists (`-negative_seqidlist`, `-negative_gilist`): `x_SearchNegativeMulti` and
+  `x_SearchNegativeMultiSeq` (`seqdbisam.cpp:285-293,391-407`) call `AddVisibleOid` /
+  `AddIncludedOid` (`seqdbcommon.hpp:982-996`) with `local + vol_start` for every ISAM entry below
+  `vol_end`; on a volume started below OID 0 by a preceding volume of 2^31 sequences or more (such
+  as `[-1, 2, 2]` or `[-2, 3, 2]`), passing a negative OID to `CSeqDBBitVector::SetBit` writes
+  before its buffer and crashes (`SIGSEGV`, exit 139, regardless of which ids the list names).
+  (b) Positive id lists (`-seqidlist`, `-gilist`, `-ipglist`) and `-negative_ipglist`:
+  `x_ApplyUserGiList` (`seqdboidlist.cpp:315-349`) and `x_ResolveNegativeList`
+  (`seqdbgilistset.cpp:361-366`, `seqdboidlist.cpp:370-373`) skip only `oid == -1` (not found); any
+  translated OID of `-2` or below (such as volume 1 local 0 of `[-2, 3, 2]`) passes a sign-extended
+  `size_t` to `CSeqDB_BitSet::SetBit` / `ClearBit` (`seqdbbitset.cpp:60-88`) and crashes (`SIGSEGV`,
+  exit 139). An OID of `-1` is left untranslated (not found), matching NCBI's empty-database
+  warnings.
+  (c) Negative signed total OID count (such as `[2^31, 2, 2]`, `[2, 2^31, 2]`, `[2, 2, 2^31]`, or
+  `[2, 2, -5]`): `CSeqDBOIDList` (`seqdboidlist.cpp:80-82`) constructs `CSeqDB_BitSet` over
+  `0..m_NumOIDs`, sign-extending the negative count to `size_t` in `x_Alloc`
+  (`seqdbbitset.hpp:104-114,248-251`), which throws `std::bad_alloc` (`BLAST ran out of memory`,
+  exit 4, or exit 3) for totals of `-8` or less and wraps to 0 bytes and crashes (`SIGSEGV`, exit
+  139) for `-7..-1`.
+  (d) Alias `OIDLIST`, `SEQIDLIST`, `GILIST`, and `TILIST` (`seqdboidlist.cpp:231-268,406-413`)
+  and any user list over a database where a later volume of 2^31 sequences or more cuts `m_NumOIDs`
+  below an earlier volume's `vol_end` (`[2, 2, -1]`, `[2, 3, -2]`, `[2, 9, -8]`, `[2, 14, -13]`):
+  `x_ComputeFilters` constructs a normal `CSeqDB_BitSet` over each volume's `vol_start..vol_end`,
+  which crashes (`SIGSEGV`, exit 139) when `vol_start <= 0` and `vol_end < 0` (`[-1, 2, 2]`,
+  `[-2, 3, 2]`) and throws `std::bad_alloc` (exit 4) when `vol_end - vol_start <= -8` (`[2, 9, -8]`);
+  meanwhile `UnionWith` expands `m_AllBits` past `m_NumOIDs` to the earlier volume's `vol_end`,
+  causing `CSeqDB_BitSet::ClearBit` (`seqdbbitset.cpp:75-88`) to write past its heap buffer on
+  negative lists (Valgrind `Invalid read/write of size 1` on `[2, 14, -13]`),
+  `CSeqDB_BitSet::IntersectWith` (`seqdbbitset.cpp:288-292`) to mutate its loop index in place and
+  leave unlisted sequences set when the bit-set byte sizes differ (`[2, 9, -8]` `-seqidlist`), and
+  `x_CheckOrFindOID` to leak out-of-range OIDs into `x_ScanTotals` (`[2, 2, -1]` / `[2, 3, -2]`
+  `-negative_seqidlist`).
+  LOSAT refuses all four cases in one text: `"unsupported database: an id list or alias filter over
+  a database with a volume of 2^31 sequences or more reaches a negative OID or negative OID range"`
+  (`seqdb::NEGATIVE_OID_LIST_REFUSAL`; `LOSAT/src/seqdb/{mod,filter,alias,isam,isam_num}.rs`,
+  `LOSAT/src/algorithm/common/database.rs`). Positive lists on negative-start layouts translating to
+  OID `-1` or `>= 0` (such as `[-1, 2, 2]` and `[-2, 3, 2]` outside OID `-2`) and alias
+  `FIRST_OID`/`LAST_OID` ranges over non-negative totals continue to match NCBI byte-for-byte. Test
+  `lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_match_ncbi` in
+  `LOSAT/tests/index_count_2p31_mixed.rs` (`--test common`).
 
 ## Explicit rejections of a taxonomy record past NCBI's mapping (rule 3, version 1.43)
 

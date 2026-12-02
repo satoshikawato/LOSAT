@@ -1765,7 +1765,36 @@ impl SeqDb {
     ///
     /// Errors: NCBI's (`SeqDbError::NotFound`): a version 4 database, a positive list that
     /// selects no OID, a missing lookup file; the reader's for damaged lookup files.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-118
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.cpp:75-88,288-292
+    // `CSeqDBOIDList` allocates `CSeqDB_BitSet` over `0..m_NumOIDs` before resolving any list
+    // (a negative signed total throws `std::bad_alloc` or wraps to 0 bytes and crashes) and then
+    // unions every volume's `vol_start..vol_end` into `m_AllBits`: when a later negative-count
+    // volume cuts `m_NumOIDs` below an earlier volume's end, `m_AllBits` expands past `m_NumOIDs`,
+    // causing out-of-bounds `ClearBit` writes on negative lists, skipped clears in `IntersectWith`,
+    // and out-of-range OID leaks in `x_ScanTotals`.
+    fn check_signed_oids_for_list(&self) -> Result<(), SeqDbError> {
+        if self.volume_signed_oids() < 0
+            || self
+                .volumes
+                .iter()
+                .zip(&self.volume_ranges)
+                .any(|(volume, range)| {
+                    i64::from(range.start()) + i64::from(volume.ncbi_num_oids())
+                        > i64::from(self.num_oids)
+                })
+        {
+            return Err(SeqDbError::Unsupported {
+                path: self.volumes[0].base().to_path_buf(),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn restrict_taxids(&mut self, list: &TaxidList) -> Result<Option<Vec<u8>>, SeqDbError> {
+        self.check_signed_oids_for_list()?;
         let (negative, tax_ids) = match list {
             TaxidList::Positive(tax_ids) => (false, tax_ids),
             TaxidList::Negative(tax_ids) => (true, tax_ids),
@@ -1891,6 +1920,7 @@ impl SeqDb {
     // keep the original file order on `m_NegativeGiList` for archives and search strategies.
     /// Restricts the database to the OIDs of a GI list (`-gilist`, `-negative_gilist`).
     pub fn restrict_gis(&mut self, list: &GiList) -> Result<(), SeqDbError> {
+        self.check_signed_oids_for_list()?;
         let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         if list.negative {
@@ -1965,6 +1995,7 @@ impl SeqDb {
     // and clear only the resolved OIDs, leaving OIDs without a PIG included.
     /// Restricts the database to the OIDs of an IPG (PIG) list (`-ipglist`, `-negative_ipglist`).
     pub fn restrict_pigs(&mut self, list: &PigList) -> Result<(), SeqDbError> {
+        self.check_signed_oids_for_list()?;
         let num_oids = self.num_oids();
         let word_count = (num_oids as usize).div_ceil(64);
         let mut entries: Vec<isam_num::NumOid> = list
@@ -2059,6 +2090,7 @@ impl SeqDb {
         list: &SeqidList,
         warnings: &mut Vec<ListWarning>,
     ) -> Result<(), SeqDbError> {
+        self.check_signed_oids_for_list()?;
         if !self.is_version5() {
             return self.restrict_seqids_v4(list, warnings);
         }

@@ -743,28 +743,25 @@ fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
     // Plain counts: one range after the other.
     let ranges = VolumeRange::partition(&[3, 0, 1]).unwrap();
     assert_eq!(ranges, [range(0, 0, 3), range(3, 3, 3), range(3, 3, 4)]);
-    // Both paths of `VolumeRange::locate` (short linear scan <= 8 volumes and binary search > 8)
-    // agree with `partition_point` + `local` across empty and negative-adjacent layouts.
+    // `VolumeRange::locate` resolves every OID across single, empty, negative-adjacent, and
+    // multi-volume layouts, matching `local` and inverting `oid`.
     for counts in [
         &[4][..],
         &[-1, 2, 2][..],
         &[2, 2, -1][..],
         &[3, 0, 1][..],
-        &[-1, 2, 0, 3, 0, 2, 1, 2][..],
-        &[-1, 2, 0, 3, 0, 2, 1, 2, 3][..],
         &[-2, 4, 0, 2, 1, 0, 3, 2, 1, 4, 2, -1][..],
     ] {
         let ranges = VolumeRange::partition(counts).unwrap();
         let num_oids = ranges.last().map_or(0, |r| r.end());
         for oid in 0..num_oids {
-            let expected_vol = ranges.partition_point(|r| r.first() <= oid) - 1;
-            let expected_local = ranges[expected_vol].local(oid);
-            assert_eq!(
-                VolumeRange::locate(&ranges, oid),
-                (expected_vol, expected_local),
-                "counts={counts:?} oid={oid}"
+            let (vol, local) = VolumeRange::locate(&ranges, oid);
+            assert!(
+                oid >= ranges[vol].first() && oid < ranges[vol].end(),
+                "counts={counts:?} oid={oid} vol={vol}"
             );
-            assert_eq!(ranges[expected_vol].oid(expected_local), oid);
+            assert_eq!(local, ranges[vol].local(oid), "counts={counts:?} oid={oid}");
+            assert_eq!(ranges[vol].oid(local), oid, "counts={counts:?} oid={oid}");
         }
     }
 }

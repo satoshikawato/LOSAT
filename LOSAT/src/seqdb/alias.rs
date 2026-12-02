@@ -1738,6 +1738,7 @@ pub(super) fn alias_oids(
     root: &AliasNode,
     volumes: &[TreeVolume<'_>],
     num_oids: u32,
+    signed_num_oids: i32,
     seqtype: SeqType,
     version5: bool,
     user: UserList<'_>,
@@ -1745,6 +1746,19 @@ pub(super) fn alias_oids(
     lmdb: &dyn Fn() -> Result<Vec<super::filter::LmdbEntry>, SeqDbError>,
     cerr: &mut Vec<Vec<u8>>,
 ) -> Result<AliasOids, OidListError> {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
+    // When the alias tree holds any filter, `CSeqDBOIDList` allocates `CSeqDB_BitSet` over
+    // `0..m_NumOIDs`; a negative signed total throws `std::bad_alloc` or wraps to 0 bytes and
+    // crashes (SIGSEGV).
+    if has_filters(root) && signed_num_oids < 0 {
+        return Err(OidListError::reader(SeqDbError::Unsupported {
+            path: volumes
+                .first()
+                .map_or_else(PathBuf::new, |volume| path_from_bytes(volume.name)),
+            message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+        }));
+    }
     let mut words = has_filters(root).then(|| vec![0u64; (num_oids as usize).div_ceil(64)]);
     let mut all = Shape::new(0, u64::from(num_oids), Special::None);
     let mut files = std::collections::HashMap::new();
@@ -1777,6 +1791,7 @@ pub(super) fn alias_oids(
         };
         let mut reach = VolumeReach {
             volume,
+            num_oids,
             files: &mut files,
             lists: &mut lists,
             mask_type,
@@ -1838,6 +1853,7 @@ pub(super) fn alias_oids(
 /// (`alias_oids`).
 struct VolumeReach<'a, 'u, 'r> {
     volume: &'r TreeVolume<'a>,
+    num_oids: u32,
     files: &'r mut std::collections::HashMap<&'a [u8], OidListFile>,
     lists: &'r mut ListSet<'a, 'u>,
     mask_type: &'r mut u32,
@@ -2265,7 +2281,29 @@ fn volume_set<'a>(
         }
         *reach.memb_bit = bit;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:231-268
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:406-413
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbbitset.hpp:104-114,248-251
+    // An alias `OIDLIST` or id list allocates a normal `CSeqDB_BitSet` over the volume's
+    // `vol_start..vol_end`: a volume with a negative count or negative start underflows
+    // `vol_end - vol_start` or expands `m_AllBits` past `m_NumOIDs` (crashing with SIGSEGV,
+    // throwing `std::bad_alloc`, or leaking OIDs past the database's bound).
+    let check_bitset_range = |reach: &VolumeReach<'a, '_, '_>| -> Result<(), OidListError> {
+        let vol_start = reach.volume.range.start();
+        let vol_count = reach.volume.count;
+        if vol_count < 0
+            || vol_start < 0
+            || i64::from(vol_start) + i64::from(vol_count) > i64::from(reach.num_oids)
+        {
+            return Err(OidListError::reader(SeqDbError::Unsupported {
+                path: path_from_bytes(reach.volume.name),
+                message: super::NEGATIVE_OID_LIST_REFUSAL.to_string(),
+            }));
+        }
+        Ok(())
+    };
     if let Some(path) = node.oid_list {
+        check_bitset_range(reach)?;
         let file = match reach.files.entry(path) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(oid_list::read(path)?),
@@ -2283,6 +2321,7 @@ fn volume_set<'a>(
         if !read {
             continue;
         }
+        check_bitset_range(reach)?;
         let at = reach.lists.load(list.kind, &list.path, reach.cerr)?;
         let bits = reach.lists.volume_bits(at, reach.volume)?;
         reach.attached.push(at);

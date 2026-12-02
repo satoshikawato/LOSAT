@@ -271,3 +271,24 @@ fn list_isam_pig_opens_ppi_and_ppd_when_both_exist() {
         vec![Some(5), Some(6), None]
     );
 }
+
+#[test]
+fn negative_oid_in_numeric_list_translation_or_negative_scan_is_refused() {
+    let dir = temp_dir("num_neg_oid");
+    let rows = [(10, 0), (20, 1), (30, 2)];
+    let base = write_isam(&dir, &rows, false, 2);
+    let isam = opened(&base);
+    // Negative scan over a volume starting at -1 (vol_end = 1): local 0 -> OID -1 -> refused.
+    let mut out = super::super::isam::NegativeOids::new();
+    let err = isam.negative_scan(-1, 1, &[99], &mut out).unwrap_err();
+    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+    // Positive list translating to OID -1 (local 1 + start -2) is left None; local 2 -> Some(0).
+    let mut ids = list(&[20, 30]);
+    isam.ids_to_oids(-2, &mut ids).unwrap();
+    assert_eq!(ids[0].oid, None);
+    assert_eq!(ids[1].oid, Some(0));
+    // Positive list translating to OID -2 (local 0 + start -2) is refused.
+    let mut ids = list(&[10]);
+    let err = isam.ids_to_oids(-2, &mut ids).unwrap_err();
+    assert!(matches!(err, SeqDbError::Unsupported { .. }), "{err:?}");
+}

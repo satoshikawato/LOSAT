@@ -205,7 +205,7 @@ pub(crate) fn write_tblastx_sam(
                     placements,
                 } => (
                     (fasta_sam_id(&records[s_idx]), SamKey::Own(s_idx as u64)),
-                    placements.length(s_idx, record.searched_length as usize) as i32,
+                    placements.length(s_idx, record.searched_length as usize) as u32,
                 ),
                 SeqalignSubjects::Database {
                     ordinals,
@@ -220,7 +220,7 @@ pub(crate) fn write_tblastx_sam(
                         ordinals[s_idx],
                         &handles,
                     ),
-                    record.searched_length,
+                    record.searched_length as u32,
                 ),
             };
             // The Std-segs keep the searched sequence's coordinates (`searched_length`, the
@@ -229,7 +229,7 @@ pub(crate) fn write_tblastx_sam(
             let length = match seen {
                 Some(bioseq) => {
                     found_subjects.push((s_idx, bioseq));
-                    i32::try_from(bioseq.length())?
+                    u32::try_from(bioseq.length())?
                 }
                 None => length,
             };
@@ -249,7 +249,7 @@ pub(crate) fn write_tblastx_sam(
             record: SamId::Query(query_record),
             key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
-            length: query_placements.length(q_idx, query.seq().len()) as i32,
+            length: query_placements.length(q_idx, query.seq().len()) as u32,
         };
         let failed = if found_subjects.is_empty() {
             document.query(

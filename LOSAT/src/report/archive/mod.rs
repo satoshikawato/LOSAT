@@ -650,15 +650,32 @@ impl ArchiveHandle {
         severity: i32,
         text: &[u8],
     ) -> std::io::Result<()> {
+        let (written, muted) = self.write_unsaved(diagnostics, text);
+        if !muted {
+            self.with_state(|state| state.log.post(severity, text));
+        }
+        written
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+    /// Writes `text`, which NCBI writes to standard error itself, outside its diagnostics handler,
+    /// to `diagnostics` without saving it: the handler saves only its posts as the archive's
+    /// messages (`RunDiagnostics::cerr`).
+    fn write_cerr(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+        self.write_unsaved(diagnostics, text).0
+    }
+
+    /// Writes `text` to `diagnostics` with the handle muted: the write and whether the handle was
+    /// muted before it.
+    fn write_unsaved(
+        &self,
+        diagnostics: &mut dyn Write,
+        text: &[u8],
+    ) -> (std::io::Result<()>, bool) {
         let muted = self.with_state(|state| std::mem::replace(&mut state.muted, true));
         let written = diagnostics.write_all(text);
-        self.with_state(|state| {
-            state.muted = muted;
-            if !muted {
-                state.log.post(severity, text);
-            }
-        });
-        written
+        self.with_state(|state| state.muted = muted);
+        (written, muted)
     }
 
     /// Whether messages are saved since the last archive.
@@ -948,6 +965,8 @@ pub(crate) fn pssm_holds_null_element(
 /// argument error" of those files inside `Run`.
 pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Message>> {
     let native = error.downcast_ref::<crate::cli::NativeError>()?;
+    // The text in LOSAT's words, as the standard error has it (`cli::NativeError::text`).
+    let message = native.text();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
     // `Error: NCBI C++ Exception:` is that report of an exception of NCBI's C++ Toolkit
     // (BLASTN's `-window_masker_db` file that cannot be opened).
@@ -968,10 +987,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The report stream's failure (`ostream::ReportStream::finish`): NCBI's handler saves the
     // posts of the exception's region (802.4 of `~CObjectOStream`) and that post, one message
     // each (`CBlastAppDiagHandler::Post`, blast_aux.cpp:1155-1170).
-    if native.exit == 6 && native.message.ends_with(b"BLAST failed to write output\n") {
+    if native.exit == 6 && message.ends_with(b"BLAST failed to write output\n") {
         return Some(
-            native
-                .message
+            message
                 .split(|&byte| byte == b'\n')
                 .filter_map(|line| {
                     let text = crate::report::diag_log::sanitize(line);
@@ -988,12 +1006,10 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // failed the main thread's diagnostic stream, that report is its line feed alone
     // (`cli::catch_all_text`).
     let catch_all = native.exit == 255
-        && (native.message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+        && (message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
     let known = catch_all
-        || PREFIXES
-            .iter()
-            .any(|prefix| native.message.starts_with(prefix))
-        || (subject_file && native.message.starts_with(b"Command line argument error:"));
+        || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
         return None;
     }
@@ -1004,7 +1020,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // feed that `cli::catch_all_text` writes (NCBI BLAST+ 2.17.0 tblastn -outfmt 11 of line RG
     // D3-1 `k02_failed_then_choice_exc`: `message ""`).
     if crate::ncbi_exception::main_diag_failbit() {
-        let written = crate::cli::catch_all_text(&native.message);
+        let written = crate::cli::catch_all_text(&message);
         // One post per line feed (`split_terminator('\n')`: a final empty piece is not one).
         let pieces = if written.is_empty() {
             0
@@ -1024,8 +1040,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The post of a stream's failure that `cli::NativeError::thrown` writes before
     // `CATCH_ALL`'s report (`encoder::NullElement::post`) is a post of its own too.
     let refer_line = crate::wording::USER_MANUAL_FOOTER.as_bytes();
-    let (stream_post, report) =
-        crate::report::serial::encoder::NullElement::split_post(&native.message);
+    let (stream_post, report) = crate::report::serial::encoder::NullElement::split_post(&message);
     let text = &report[..report
         .iter()
         .rposition(|&byte| byte != b'\n')
@@ -1100,6 +1115,50 @@ impl Write for DiagTee<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// A search program's diagnostics stream (standard error; with the BLAST archive, its `DiagTee`)
+/// with the archive whose messages the stream saves, typed by how NCBI writes each text: a post of
+/// its diagnostics handler (`post`), which the archive saves as one message, or a text it writes
+/// to standard error itself (`cerr`), which the archive never has. Both reach the stream in the
+/// order written.
+pub struct RunDiagnostics<'a> {
+    stream: &'a mut dyn Write,
+    archive: Option<&'a ArchiveHandle>,
+}
+
+impl<'a> RunDiagnostics<'a> {
+    /// `stream` of a run whose archive (`-outfmt 11`) is `archive` (`None`: no archive).
+    pub fn new(stream: &'a mut dyn Write, archive: Option<&'a ArchiveHandle>) -> Self {
+        Self { stream, archive }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1167
+    /// A post of NCBI's diagnostics handler (`ERR_POST`, `LOG_POST`, `STD_CATCH_ALL`) of
+    /// `severity` (`diag_log::WARNING`, `diag_log::ERROR`): on the stream, and one message of the
+    /// archive whatever its number of lines, as the handler saves one `CBlast4_error` per post
+    /// (`ArchiveHandle::write_post`).
+    pub fn post(&mut self, severity: i32, text: &[u8]) -> std::io::Result<()> {
+        match self.archive {
+            Some(handle) => handle.write_post(self.stream, severity, text),
+            None => self.stream.write_all(text),
+        }
+    }
+
+    /// A text that NCBI writes to standard error itself, not through its diagnostics handler: on
+    /// the stream, not among the archive's messages (`ArchiveHandle::write_cerr`); on the
+    /// terminal where the stream is the file of `-logfile`, and as a `cerr` text of the stream
+    /// otherwise (a library call's sink of a `-logfile` sends it to its caller's diagnostics):
+    /// `ostream::write_cerr_text`, the one writer of such texts.
+    pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
+        let archive = self.archive;
+        crate::report::ostream::write_cerr_text(&mut *self.stream, text, |stream, text| {
+            match archive {
+                Some(handle) => handle.write_cerr(stream, text),
+                None => stream.write_all(text),
+            }
+        })
     }
 }
 

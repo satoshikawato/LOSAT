@@ -981,3 +981,605 @@ fn letters_read_their_own_column() {
 fn a_letter_past_ncbistdaa_fails_a_debug_build() {
     row_column(BLASTAA_SIZE as u8);
 }
+
+/// A window length for the incremental scan's tests: often 0 to 5, otherwise up to `high` (with
+/// up to 260 rows and columns, `checkpoint_rows` 1 to 4: a checkpoint every row below 72 rows).
+fn window_length(random: &mut XorShift, high: u64) -> usize {
+    if random.below(4) == 0 {
+        random.below(6) as usize
+    } else {
+        random.below(high + 1) as usize
+    }
+}
+
+/// A round's push as the round loop makes it after an alignment that ends at `end`
+/// (`ForbiddenRanges::push`: query positions `[q0, q1)`, subject positions `[s0, s1]`), or now
+/// and then a range overlapping, next to or holding no query position of an earlier one.
+fn round_push(random: &mut XorShift, m: usize, n: usize, end: SwEnd, last: (i32, i32)) -> [i32; 4] {
+    let (m, n) = (m as i32, n as i32);
+    let q1 = (end.query_end as i32 + 1).min(m);
+    let s1 = end.match_end as i32;
+    let (q0, q1) = match random.below(8) {
+        // Next to the earlier range, above or below it.
+        0 => (last.1, (last.1 + 1 + random.below(4) as i32).min(m)),
+        1 => ((last.0 - 1 - random.below(4) as i32).max(0), last.0),
+        // Within the earlier range again.
+        2 => (last.0, last.1),
+        // No query position.
+        3 => (q1, q1),
+        _ => ((q1 - 1 - random.below(q1 as u64 + 1) as i32).max(0), q1),
+    };
+    let s0 = (s1 - random.below(n as u64 / 2 + 2) as i32).max(-1);
+    [q0, q1.max(q0), s0, s1]
+}
+
+// The recording scan of the changed rows only (the round loop's scans after the first of a window
+// that can scan again) gives the scan of every row that records nothing
+// (`smith_waterman_score_only`, the one `LOSAT_X_SWINC=0` runs) in every round of random windows,
+// and its segment bests and recorded columns (decoded) are those of the recording scan of every
+// row: with the round loop's pushes, ranges that overlap, adjoin or hold no row, scores of few
+// values for ties, and one scratch across windows of every size, whose buffers keep the values of
+// larger windows past the live one's; on small windows the result is also NCBI's whole-matrix
+// recurrence's. Windows 0 to 1499 have up to 260 rows and columns (steps 1 to 4), the next
+// `WIDE` 300 to 1,500 rows and 1,000 to 4,000 columns (steps 13 to 125), and the last `ESCAPING`
+// scores scaled by 1,000 and gap openings of 70,000 or more, so that column 0 of every checkpoint
+// is kept whole (its score at least 0, its gap score at most 3,000 - (open + extend)). Both cell
+// types (`Lane0` on a CPU with AVX2, `i32`) scan, the scans after a window's first compute fewer
+// rows than the scans of every row, and some of them stop at a checkpoint with the recorded
+// columns before the window's last row.
+#[test]
+fn the_incremental_scan_equals_the_full_scan_in_every_round() {
+    const SMALL: usize = 1500;
+    const WIDE: usize = 8;
+    const ESCAPING: usize = 150;
+    let mut random = XorShift(0x5717_1c00_dead_beef);
+    let (mut auto_scratch, mut lanes_scratch, mut full_scratch, mut plain_scratch) = (
+        SwScratch::new(),
+        SwScratch::new(),
+        SwScratch::new(),
+        SwScratch::new(),
+    );
+    let (mut later_scans, mut scans) = (0, 0);
+    let (mut later_rows, mut later_full_rows, mut early_stops) = (0, 0, 0);
+    let mut escaping_checkpoints = 0;
+    for window in 0..SMALL + WIDE + ESCAPING {
+        let (wide, escaping) = (window >= SMALL, window >= SMALL + WIDE);
+        let (m, n) = if wide && !escaping {
+            (
+                300 + random.below(1201) as usize,
+                1000 + random.below(3001) as usize,
+            )
+        } else {
+            (
+                window_length(&mut random, 260),
+                window_length(&mut random, 260),
+            )
+        };
+        let (gap_open, gap_extend) = if escaping {
+            (
+                70_000 + random.below(30_001) as i32,
+                1 + random.below(1000) as i32,
+            )
+        } else {
+            GAP_COSTS[window % 6]
+        };
+        let alphabet = 1 + random.below(3) as u8;
+        let subject: Vec<u8> = (0..n)
+            .map(|_| 1 + random.below(alphabet.into()) as u8)
+            .collect();
+        let scores = if escaping {
+            (-3, 3, 1000)
+        } else if window % 2 == 0 {
+            (-1, 2, 1)
+        } else {
+            (-3, 3, 2)
+        };
+        let rows = random_rows(&mut random, m, window % 3 == 0, scores);
+        let mut incremental = [ForbiddenRanges::new(), ForbiddenRanges::new()];
+        let mut full = ForbiddenRanges::new();
+        for forbidden in incremental.iter_mut().chain([&mut full]) {
+            forbidden.initialize(m);
+            forbidden.clear();
+        }
+        let mut last = (0, 0);
+        for round in 0..1 + random.below(9) {
+            if round > 0 {
+                assert_ne!(incremental[0].changed, RowSpan::ALL);
+                later_scans += 1;
+            }
+            scans += 1;
+            // The row the scan starts at, the checkpoint before the first changed row (none
+            // changed: no row).
+            let changed = incremental[0].changed;
+            let step = checkpoint_rows(m, n);
+            let start = (changed.first < m).then_some(changed.first / step * step);
+            let (auto, auto_rows) = smith_waterman_score_only_recorded(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &incremental[0],
+                &mut auto_scratch,
+            );
+            let (lanes, lanes_rows) = recorded_scan::<i32, _>(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &incremental[1],
+                &mut lanes_scratch,
+            );
+            // `full` is never `scanned`: every row changed at every scan.
+            let (full_end, full_rows) = smith_waterman_score_only_recorded(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &full,
+                &mut full_scratch,
+            );
+            let every_row = smith_waterman_score_only(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &full,
+                &mut plain_scratch,
+            );
+            let context = format!("window {window} m {m} n {n} round {round}");
+            assert_eq!(auto, every_row, "{context}");
+            assert_eq!(lanes, every_row, "{context}");
+            assert_eq!(full_end, every_row, "{context}");
+            assert_eq!(full_rows, m, "{context}");
+            assert_eq!(auto_rows, lanes_rows, "{context}");
+            assert!(auto_rows <= m, "{context}: {auto_rows} rows");
+            if round > 0 {
+                later_rows += auto_rows;
+                later_full_rows += m;
+                // Fewer rows than from the start to the window's end: the scan stopped at a
+                // checkpoint whose columns equal the recorded ones.
+                if start.is_some_and(|start| auto_rows < m - start) {
+                    early_stops += 1;
+                }
+            }
+            let full_record = &full_scratch.record;
+            assert_eq!(full_record.step, step, "{context}");
+            let checkpoints = recorded_columns(full_record);
+            for scratch in [&auto_scratch, &lanes_scratch] {
+                assert_eq!(
+                    scratch.record.segment_bests[..m.div_ceil(step)],
+                    full_record.segment_bests[..m.div_ceil(step)],
+                    "{context}"
+                );
+                assert_eq!(recorded_columns(&scratch.record), checkpoints, "{context}");
+            }
+            if escaping && n > 0 {
+                for (checkpoint, escapes) in
+                    full_record.escapes[..checkpoints.len()].iter().enumerate()
+                {
+                    assert_eq!(
+                        escapes.first(),
+                        checkpoints[checkpoint].first(),
+                        "{context} checkpoint {checkpoint}"
+                    );
+                }
+                escaping_checkpoints += checkpoints.len();
+            }
+            if m * n <= 2500 {
+                let forbidden = |i: usize, j: usize| {
+                    full.at(i)
+                        .iter()
+                        .any(|&(a, b)| a <= j as i32 && j as i32 <= b)
+                };
+                let (score, match_end, query_end) =
+                    reference_score_only(&subject, &rows, gap_open, gap_extend, &forbidden);
+                assert_eq!(
+                    (score, match_end, query_end),
+                    (auto.score, auto.match_end, auto.query_end),
+                    "{context}"
+                );
+            }
+            for forbidden in &mut incremental {
+                forbidden.scanned();
+            }
+            if every_row.score <= 0 {
+                break;
+            }
+            let [q0, q1, s0, s1] = round_push(&mut random, m, n, every_row, last);
+            last = (q0, q1);
+            for forbidden in incremental.iter_mut().chain([&mut full]) {
+                forbidden.push(q0, q1, s0, s1);
+            }
+        }
+    }
+    // Most windows had rounds after their first, which scan from the record and so compute fewer
+    // rows than the scans of every row.
+    assert!(later_scans > 1000, "{later_scans} of {scans} scans");
+    assert!(
+        later_rows < later_full_rows,
+        "{later_rows} of {later_full_rows} rows after the first rounds"
+    );
+    assert!(
+        early_stops > 0,
+        "{early_stops} of {later_scans} later scans stopped early"
+    );
+    assert!(escaping_checkpoints > 0);
+}
+
+/// The columns of the checkpoints of the record's window, decoded (`ScanRecord::load`).
+fn recorded_columns(record: &ScanRecord) -> Vec<Vec<SwGapInfo>> {
+    let checkpoints = record.rows.saturating_sub(1) / record.step;
+    (0..checkpoints)
+        .map(|checkpoint| {
+            let mut columns = vec![
+                SwGapInfo {
+                    no_gap: 0,
+                    gap_exists: 0,
+                };
+                record.columns
+            ];
+            record.load(checkpoint, &mut columns);
+            columns
+        })
+        .collect()
+}
+
+// The spacing of the record's checkpoints (`checkpoint_rows`) keeps, in every window, at most
+// `6 + ceil(16384 / columns)` checkpoints, at least one in a window of 2 rows or more, below
+// `28 * columns + 65,536` bytes of coded columns, and at most `7 + ceil(16384 / columns)` segment
+// bests; a record of 34,350 x 34,350 (titin's length) holds 7 checkpoints in 961,896 bytes.
+#[test]
+fn checkpoint_rows_bounds_the_record() {
+    assert_eq!(
+        (size_of::<CodedColumn>(), size_of::<SegmentBest>()),
+        (4, 12)
+    );
+    for columns in [1, 2, 100, 2730, 2731, 16_384, 16_385, 34_350, 100_000] {
+        let most = 6 + 16_384_usize.div_ceil(columns);
+        for rows in (0..=2000).chain([34_350, 100_000, 1_000_000]) {
+            let step = checkpoint_rows(rows, columns);
+            let checkpoints = rows.saturating_sub(1) / step;
+            let context = format!("{rows} x {columns}: step {step}, {checkpoints} checkpoints");
+            assert!(step >= 1, "{context}");
+            assert!(checkpoints <= most, "{context}");
+            assert!(rows < 2 || checkpoints >= 1, "{context}");
+            assert!(
+                checkpoints * columns * 4 < 28 * columns + 65_536,
+                "{context}"
+            );
+            assert!(rows.div_ceil(step) <= most + 1, "{context}");
+        }
+    }
+    let mut record = ScanRecord::default();
+    record.resize(34_350, 34_350);
+    let bytes = record.checkpoints.len() * size_of::<CodedColumn>()
+        + record.segment_bests.len() * size_of::<SegmentBest>();
+    assert_eq!(
+        (record.step, record.checkpoints.len() / 34_350, bytes),
+        (4294, 7, 961_896)
+    );
+}
+
+/// Random columns for the coding's test: scores at random, at `i32`'s ends, or the score before
+/// them plus a step at or past the coding's reach (wrapping); gap scores the score minus a gap at
+/// or past its reach, negative (above the score), or at random.
+fn coding_columns(random: &mut XorShift, n: usize) -> Vec<SwGapInfo> {
+    const STEPS: [i32; 12] = [
+        0,
+        1,
+        -1,
+        32_767,
+        -32_767,
+        32_768,
+        -32_768,
+        -32_769,
+        65_536,
+        i32::MAX,
+        i32::MIN,
+        -384,
+    ];
+    const GAPS: [i32; 9] = [0, 1, 65_535, 65_536, 65_537, -1, i32::MAX, i32::MIN, 384];
+    let mut before = 0_i32;
+    (0..n)
+        .map(|_| {
+            let no_gap = match random.below(4) {
+                0 => random.next() as i32,
+                1 => [0, -1, i32::MAX, i32::MIN][random.below(4) as usize],
+                2 => before.wrapping_add(STEPS[random.below(12) as usize]),
+                _ => before.wrapping_add(random.below(2001) as i32 - 1000),
+            };
+            let gap = match random.below(3) {
+                0 => GAPS[random.below(9) as usize],
+                1 => random.below(65_538) as i32,
+                _ => random.next() as i32,
+            };
+            before = no_gap;
+            SwGapInfo {
+                no_gap,
+                gap_exists: no_gap.wrapping_sub(gap),
+            }
+        })
+        .collect()
+}
+
+// A checkpoint's columns come back from their codes and the columns kept whole exactly
+// (`CodedColumn`, `ScanRecord::store`, `ScanRecord::load`): steps of -32,767 to 32,767 and gaps of
+// 0 to 65,535 coded, the rest (`i16::MIN`'s step among them) kept whole, through `i32`'s wrap, from
+// a score of 0 before the first column; and `store` tells equal columns from others, among them
+// columns that differ only in a column kept whole or only in the order of the columns kept whole,
+// with two checkpoints and with buffers that a larger window filled before.
+#[test]
+fn a_coded_checkpoint_round_trips_and_compares_exactly() {
+    let column = |no_gap: i32, gap: i32| SwGapInfo {
+        no_gap,
+        gap_exists: no_gap.wrapping_sub(gap),
+    };
+    // (score before, score, gap, coded)
+    for (before, no_gap, gap, coded) in [
+        (0, 32_767, 0, true),
+        (0, -32_767, 65_535, true),
+        (0, -32_768, 0, false),
+        (0, 32_768, 0, false),
+        (1, -32_767, 0, false),
+        (0, 0, 65_536, false),
+        (0, 0, -1, false),
+        (i32::MAX, i32::MIN, 0, true),
+        (i32::MIN, i32::MAX, 65_535, true),
+        (i32::MIN + 32_766, i32::MAX, 0, true),
+        (i32::MIN + 32_767, i32::MAX, 0, false),
+        (0, i32::MAX, 0, false),
+        (i32::MIN, i32::MIN, i32::MIN, false),
+    ] {
+        let original = column(no_gap, gap);
+        let code = CodedColumn::of(&original, before);
+        let context = format!("{before} {no_gap} {gap}");
+        assert_eq!(code != ESCAPED_COLUMN, coded, "{context}");
+        if coded {
+            assert_eq!(code.column(before), original, "{context}");
+        }
+    }
+    let mut random = XorShift(0xc0de_0c01_0000_5eed);
+    let mut record = ScanRecord::default();
+    let (mut coded, mut escaped) = (0, 0);
+    for case in 0..3000 {
+        let n = 1 + random.below(40) as usize;
+        // 3 rows: a checkpoint after each of the first two (`checkpoint_rows` 1).
+        record.resize(3, n);
+        assert_eq!(record.rows.saturating_sub(1) / record.step, 2);
+        let first = coding_columns(&mut random, n);
+        let mut before = 0;
+        for column in &first {
+            if CodedColumn::of(column, before) == ESCAPED_COLUMN {
+                escaped += 1;
+            } else {
+                coded += 1;
+            }
+            before = column.no_gap;
+        }
+        let mut second = first.clone();
+        match random.below(5) {
+            0 => {}
+            1 => {
+                let j = random.below(n as u64) as usize;
+                second[j].gap_exists = second[j].gap_exists.wrapping_add(1);
+            }
+            2 => {
+                let j = random.below(n as u64) as usize;
+                second[j].no_gap = second[j].no_gap.wrapping_sub(1);
+            }
+            3 => {
+                second.swap(
+                    random.below(n as u64) as usize,
+                    random.below(n as u64) as usize,
+                );
+            }
+            _ => {
+                let j = random.below(n as u64) as usize;
+                second[j] = coding_columns(&mut random, 1)[0];
+            }
+        }
+        let context = format!("case {case}");
+        let load = |record: &ScanRecord, checkpoint: usize| {
+            let mut columns = vec![column(0, 0); n];
+            record.load(checkpoint, &mut columns);
+            columns
+        };
+        // The first store after `resize` compares with an earlier window's values: not read.
+        let _ = record.store(0, &first);
+        assert_eq!(load(&record, 0), first, "{context}");
+        assert!(record.store(0, &first), "{context}");
+        let _ = record.store(1, &first);
+        assert_eq!(record.store(0, &second), first == second, "{context}");
+        assert_eq!(load(&record, 0), second, "{context}");
+        assert_eq!(load(&record, 1), first, "{context}");
+        assert!(record.store(1, &first), "{context}");
+        assert_eq!(record.store(1, &second), first == second, "{context}");
+        assert!(record.store(0, &second), "{context}");
+    }
+    assert!(
+        coded > 1000 && escaped > 1000,
+        "{coded} coded, {escaped} kept whole"
+    );
+    // Equal codes: two columns kept whole at the same places, of the same scores, that differ in
+    // a gap score only, and then only in their order.
+    let (x, y) = (column(100_000, 100_000), column(100_000, 99_999));
+    let first = [column(0, 0), x, y, column(100_000, 0)];
+    let gap_only = [column(0, 0), x, column(100_000, 99_998), column(100_000, 0)];
+    let order_only = [column(0, 0), y, x, column(100_000, 0)];
+    for second in [gap_only, order_only] {
+        record.resize(3, 4);
+        let _ = record.store(0, &first);
+        let _ = record.store(1, &first);
+        let codes = record.checkpoints[..4].to_vec();
+        assert_eq!(record.escapes[0], [x, y]);
+        assert!(!record.store(1, &second));
+        assert_eq!(record.checkpoints[4..8], codes[..]);
+        assert!(record.store(0, &first));
+        assert!(record.store(1, &second));
+        assert!(!record.store(1, &first));
+    }
+}
+
+/// The round loop of a window with the scans of every row (NCBI's loop, redo_alignment.c:1438-1529,
+/// for windows whose cutoff score is above 0): the alignments' ends and scores, the traceback
+/// giving the cells from the start to the end.
+fn rounds_of_every_row(
+    subject: &[u8],
+    rows: &[[i32; BLASTAA_SIZE]],
+    (gap_open, gap_extend): (i32, i32),
+    cutoff: i32,
+    hspcnt: usize,
+) -> Vec<SwAlignment> {
+    let mut forbidden = ForbiddenRanges::new();
+    forbidden.initialize(rows.len());
+    let mut alignments = Vec::new();
+    loop {
+        let end = smith_waterman_score_only(
+            subject,
+            rows.len(),
+            pssm(rows),
+            gap_open,
+            gap_extend,
+            &forbidden,
+            &mut SwScratch::new(),
+        );
+        if end.score < cutoff {
+            break;
+        }
+        let start = smith_waterman_find_start(
+            subject,
+            pssm(rows),
+            gap_open,
+            gap_extend,
+            end.match_end,
+            end.query_end,
+            end.score,
+            &forbidden,
+            &mut SwScratch::new(),
+        );
+        let (query_start, match_start) = (start.query_start as i32, start.match_start as i32);
+        let (query_end, match_end) = (end.query_end as i32 + 1, end.match_end as i32 + 1);
+        alignments.push(SwAlignment {
+            score: end.score,
+            query_start,
+            query_end,
+            match_start,
+            match_end,
+            edit_script: vec![crate::common::GapEditOp::Sub(1)],
+        });
+        if hspcnt <= 1 {
+            break;
+        }
+        forbidden.push(query_start, query_end, match_start, match_end);
+    }
+    alignments
+}
+
+// A window resumed after its first round (`smith_waterman_redo_window_from` with that round's
+// end) has nothing of its own recorded, so its next scan computes every row: its alignments are
+// those of the loop with the scans of every row, even right after another window of the same size
+// several rounds deep, as are those of the window scanned from its first round. A window of one
+// HSP (every third) makes one round with the scan of every row that records nothing. The loop
+// ends each window's record at its end (no window with a row fits it) and keeps its memory.
+#[test]
+fn a_resumed_first_round_scans_every_row_next() {
+    let mut random = XorShift(0x0e50_0000_7357);
+    let mut rounds = SwRounds::default();
+    // Whether a window has recorded its scans: from then on the scratch keeps a record's memory.
+    let mut recorded = false;
+    for window in 0..300 {
+        let m = 1 + window_length(&mut random, 70);
+        let n = 1 + window_length(&mut random, 70);
+        let costs = GAP_COSTS[4 + window % 2];
+        let alphabet = 1 + random.below(3) as u8;
+        let letters = |random: &mut XorShift| -> Vec<u8> {
+            (0..n)
+                .map(|_| 1 + random.below(alphabet.into()) as u8)
+                .collect()
+        };
+        let (subject, other_subject) = (letters(&mut random), letters(&mut random));
+        // Scores below 0 on average: local alignments, a few rounds each.
+        let rows = random_rows(&mut random, m, false, (-3, 2, 1));
+        let other_rows = random_rows(&mut random, m, false, (-3, 2, 1));
+        let cutoff = 3 + random.below(6) as i32;
+        let hspcnt = if window % 3 == 0 {
+            1
+        } else {
+            2 + random.below(6) as usize
+        };
+        let expected = rounds_of_every_row(&subject, &rows, costs, cutoff, hspcnt);
+        let redo = |subject: &[u8],
+                    rows: &[[i32; BLASTAA_SIZE]],
+                    resumed: Option<SwEnd>,
+                    rounds: &mut SwRounds| {
+            let mut from_sentinel = vec![0];
+            from_sentinel.extend_from_slice(subject);
+            let window = SwWindow {
+                subject_from_sentinel: &from_sentinel,
+                subject_length: n,
+                query_length: m,
+                // The round loop's row source is `Copy` (`pssm`'s type does not say so).
+                rows: move |pos: usize| &rows[pos],
+                gap_open: costs.0,
+                gap_extend: costs.1,
+                hspcnt,
+            };
+            smith_waterman_redo_window_from(
+                &window,
+                SwSignificance::CutoffScore(cutoff),
+                true,
+                resumed,
+                |_, _| true,
+                |(query_start, query_end), (match_start, match_end), score| SwXdropTraceback {
+                    query_extent: (query_end - query_start + 1) as i32,
+                    match_extent: (match_end - match_start + 1) as i32,
+                    score,
+                    edit_script: vec![crate::common::GapEditOp::Sub(1)],
+                },
+                rounds,
+            )
+        };
+        recorded |= hspcnt > 1 && x_swinc();
+        let finished = |rounds: &SwRounds| {
+            let record = &rounds.scan.record;
+            record.rows == 0
+                && record.columns == 0
+                && (!recorded || record.segment_bests.capacity() > 0)
+        };
+        let expected = SwWindowRedo::Alignments(expected);
+        assert_eq!(
+            redo(&subject, &rows, None, &mut rounds),
+            expected,
+            "window {window}"
+        );
+        assert!(finished(&rounds), "window {window}");
+        let first = smith_waterman_score_only(
+            &subject,
+            m,
+            pssm(&rows),
+            costs.0,
+            costs.1,
+            &{
+                let mut forbidden = ForbiddenRanges::new();
+                forbidden.initialize(m);
+                forbidden
+            },
+            &mut SwScratch::new(),
+        );
+        if first.score < cutoff {
+            continue;
+        }
+        // The scratch last scanned another window of the same size, several rounds deep.
+        let _ = redo(&other_subject, &other_rows, None, &mut rounds);
+        assert_eq!(
+            redo(&subject, &rows, Some(first), &mut rounds),
+            expected,
+            "window {window}"
+        );
+        assert!(finished(&rounds), "window {window}");
+    }
+}

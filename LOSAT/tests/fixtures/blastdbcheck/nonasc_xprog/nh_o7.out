@@ -1,0 +1,413 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n
+           4 sequences; 540 total letters
+
+
+
+Query= qn
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+NH000003.1 n3                                                         34.5    1e-07  1
+NH000002.1 n2                                                         34.5    1e-07  1
+NH000000.1 n0                                                         34.5    1e-07  1
+
+
+>NH000003.1 n3
+Length=150
+
+ Score = 34.5 bits (69),  Expect = 1e-07
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+ Frame = +2/+1
+
+Query  2    IQA*IQA*IQA*IQA*IQA  58
+            IQA*IQA*IQA*IQA*IQA
+Sbjct  52   IQA*IQA*IQA*IQA*IQA  108
+
+
+ Score = 28.1 bits (55),  Expect = 1e-05
+ Identities = 15/15 (100%), Positives = 15/15 (100%), Gaps = 0/15 (0%)
+ Frame = +2/+1
+
+Query  14  IQA*IQA*IQA*IQA  58
+           IQA*IQA*IQA*IQA
+Sbjct  52  IQA*IQA*IQA*IQA  96
+
+
+ Score = 28.1 bits (55),  Expect = 1e-05
+ Identities = 15/15 (100%), Positives = 15/15 (100%), Gaps = 0/15 (0%)
+ Frame = +2/+1
+
+Query  2    IQA*IQA*IQA*IQA  46
+            IQA*IQA*IQA*IQA
+Sbjct  64   IQA*IQA*IQA*IQA  108
+
+
+ Score = 25.4 bits (49),  Expect = 7e-05
+ Identities = 15/19 (79%), Positives = 15/19 (79%), Gaps = 0/19 (0%)
+ Frame = +2/-2
+
+Query  2    IQA*IQA*IQA*IQA*IQA  58
+            IQA IQA IQA IQA IQA
+Sbjct  113  IQAWIQAWIQAWIQAWIQA  57
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 14/19 (74%), Positives = 14/19 (74%), Gaps = 0/19 (0%)
+ Frame = +2/-2
+
+Query  2    IQA*IQA*IQA*IQA*IQA  58
+            IQA IQA IQA IQA I A
+Sbjct  101  IQAWIQAWIQAWIQAWIIA  45
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  26  IQA*IQA*IQA  58
+           IQA*IQA*IQA
+Sbjct  52  IQA*IQA*IQA  84
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  2    IQA*IQA*IQA  34
+            IQA*IQA*IQA
+Sbjct  76   IQA*IQA*IQA  108
+
+
+ Score = 21.2 bits (40),  Expect = 0.001
+ Identities = 12/15 (80%), Positives = 12/15 (80%), Gaps = 0/15 (0%)
+ Frame = +2/-2
+
+Query  14   IQA*IQA*IQA*IQA  58
+            IQA IQA IQA IQA
+Sbjct  113  IQAWIQAWIQAWIQA  69
+
+
+ Score = 17.6 bits (32),  Expect = 0.015
+ Identities = 11/15 (73%), Positives = 11/15 (73%), Gaps = 0/15 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA*IQA  46
+           IQA IQA IQA I A
+Sbjct  89  IQAWIQAWIQAWIIA  45
+
+
+ Score = 17.1 bits (31),  Expect = 0.020
+ Identities = 9/11 (82%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = +2/-2
+
+Query  26   IQA*IQA*IQA  58
+            IQA IQA IQA
+Sbjct  113  IQAWIQAWIQA  81
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  38  IQA*IQA  58
+           IQA*IQA
+Sbjct  52  IQA*IQA  72
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  2    IQA*IQA  22
+            IQA*IQA
+Sbjct  88   IQA*IQA  108
+
+
+ Score = 13.4 bits (23),  Expect = 0.26
+ Identities = 8/11 (73%), Positives = 8/11 (73%), Gaps = 0/11 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA  34
+           IQA IQA I A
+Sbjct  77  IQAWIQAWIIA  45
+
+
+ Score = 13.0 bits (22),  Expect = 0.36
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  38   IQA*IQA  58
+            IQA IQA
+Sbjct  113  IQAWIQA  93
+
+
+>NH000002.1 n2
+Length=130
+
+ Score = 34.5 bits (69),  Expect = 1e-07
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+ Frame = +2/+2
+
+Query  2   IQA*IQA*IQA*IQA*IQA  58
+           IQA*IQA*IQA*IQA*IQA
+Sbjct  32  IQA*IQA*IQA*IQA*IQA  88
+
+
+ Score = 28.6 bits (56),  Expect = 7e-06
+ Identities = 16/16 (100%), Positives = 16/16 (100%), Gaps = 0/16 (0%)
+ Frame = +2/+2
+
+Query  2   IQA*IQA*IQA*IQA*  49
+           IQA*IQA*IQA*IQA*
+Sbjct  44  IQA*IQA*IQA*IQA*  91
+
+
+ Score = 28.1 bits (55),  Expect = 1e-05
+ Identities = 15/15 (100%), Positives = 15/15 (100%), Gaps = 0/15 (0%)
+ Frame = +2/+2
+
+Query  14  IQA*IQA*IQA*IQA  58
+           IQA*IQA*IQA*IQA
+Sbjct  32  IQA*IQA*IQA*IQA  76
+
+
+ Score = 23.5 bits (45),  Expect = 2e-04
+ Identities = 14/18 (78%), Positives = 14/18 (78%), Gaps = 0/18 (0%)
+ Frame = +2/-2
+
+Query  5   QA*IQA*IQA*IQA*IQA  58
+           QA IQA IQA IQA IQA
+Sbjct  90  QAWIQAWIQAWIQAWIQA  37
+
+
+ Score = 22.1 bits (42),  Expect = 6e-04
+ Identities = 12/12 (100%), Positives = 12/12 (100%), Gaps = 0/12 (0%)
+ Frame = +2/+2
+
+Query  2   IQA*IQA*IQA*  37
+           IQA*IQA*IQA*
+Sbjct  56  IQA*IQA*IQA*  91
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+2
+
+Query  26  IQA*IQA*IQA  58
+           IQA*IQA*IQA
+Sbjct  32  IQA*IQA*IQA  64
+
+
+ Score = 21.2 bits (40),  Expect = 0.001
+ Identities = 12/15 (80%), Positives = 12/15 (80%), Gaps = 0/15 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA*IQA  46
+           IQA IQA IQA IQA
+Sbjct  81  IQAWIQAWIQAWIQA  37
+
+
+ Score = 19.4 bits (36),  Expect = 0.004
+ Identities = 11/14 (79%), Positives = 11/14 (79%), Gaps = 0/14 (0%)
+ Frame = +2/-2
+
+Query  17  QA*IQA*IQA*IQA  58
+           QA IQA IQA IQA
+Sbjct  90  QAWIQAWIQAWIQA  49
+
+
+ Score = 17.1 bits (31),  Expect = 0.020
+ Identities = 9/11 (82%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA  34
+           IQA IQA IQA
+Sbjct  69  IQAWIQAWIQA  37
+
+
+ Score = 15.7 bits (28),  Expect = 0.053
+ Identities = 8/8 (100%), Positives = 8/8 (100%), Gaps = 0/8 (0%)
+ Frame = +2/+2
+
+Query  2   IQA*IQA*  25
+           IQA*IQA*
+Sbjct  68  IQA*IQA*  91
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+2
+
+Query  38  IQA*IQA  58
+           IQA*IQA
+Sbjct  32  IQA*IQA  52
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 8/10 (80%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = +2/-2
+
+Query  29  QA*IQA*IQA  58
+           QA IQA IQA
+Sbjct  90  QAWIQAWIQA  61
+
+
+ Score = 13.0 bits (22),  Expect = 0.36
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA  22
+           IQA IQA
+Sbjct  57  IQAWIQA  37
+
+
+>NH000000.1 n0
+Length=140
+
+ Score = 34.5 bits (69),  Expect = 1e-07
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+ Frame = +2/+3
+
+Query  2   IQA*IQA*IQA*IQA*IQA  58
+           IQA*IQA*IQA*IQA*IQA
+Sbjct  42  IQA*IQA*IQA*IQA*IQA  98
+
+
+ Score = 28.1 bits (55),  Expect = 1e-05
+ Identities = 15/15 (100%), Positives = 15/15 (100%), Gaps = 0/15 (0%)
+ Frame = +2/+3
+
+Query  14  IQA*IQA*IQA*IQA  58
+           IQA*IQA*IQA*IQA
+Sbjct  42  IQA*IQA*IQA*IQA  86
+
+
+ Score = 28.1 bits (55),  Expect = 1e-05
+ Identities = 15/15 (100%), Positives = 15/15 (100%), Gaps = 0/15 (0%)
+ Frame = +2/+3
+
+Query  2   IQA*IQA*IQA*IQA  46
+           IQA*IQA*IQA*IQA
+Sbjct  54  IQA*IQA*IQA*IQA  98
+
+
+ Score = 23.5 bits (45),  Expect = 2e-04
+ Identities = 14/18 (78%), Positives = 14/18 (78%), Gaps = 0/18 (0%)
+ Frame = +2/-2
+
+Query  5   QA*IQA*IQA*IQA*IQA  58
+           QA IQA IQA IQA IQA
+Sbjct  100 QAWIQAWIQAWIQAWIQA  47
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+3
+
+Query  26  IQA*IQA*IQA  58
+           IQA*IQA*IQA
+Sbjct  42  IQA*IQA*IQA  74
+
+
+ Score = 21.7 bits (41),  Expect = 9e-04
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+3
+
+Query  2   IQA*IQA*IQA  34
+           IQA*IQA*IQA
+Sbjct  66  IQA*IQA*IQA  98
+
+
+ Score = 21.2 bits (40),  Expect = 0.001
+ Identities = 12/15 (80%), Positives = 12/15 (80%), Gaps = 0/15 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA*IQA  46
+           IQA IQA IQA IQA
+Sbjct  91  IQAWIQAWIQAWIQA  47
+
+
+ Score = 19.4 bits (36),  Expect = 0.004
+ Identities = 11/14 (79%), Positives = 11/14 (79%), Gaps = 0/14 (0%)
+ Frame = +2/-2
+
+Query  17  QA*IQA*IQA*IQA  58
+           QA IQA IQA IQA
+Sbjct  100 QAWIQAWIQAWIQA  59
+
+
+ Score = 17.1 bits (31),  Expect = 0.020
+ Identities = 9/11 (82%), Positives = 9/11 (82%), Gaps = 0/11 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA*IQA  34
+           IQA IQA IQA
+Sbjct  79  IQAWIQAWIQA  47
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 8/10 (80%), Positives = 8/10 (80%), Gaps = 0/10 (0%)
+ Frame = +2/-2
+
+Query  29  QA*IQA*IQA  58
+           QA IQA IQA
+Sbjct  100 QAWIQAWIQA  71
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+3
+
+Query  38  IQA*IQA  58
+           IQA*IQA
+Sbjct  42  IQA*IQA  62
+
+
+ Score = 15.3 bits (27),  Expect = 0.073
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+3
+
+Query  2   IQA*IQA  22
+           IQA*IQA
+Sbjct  78  IQA*IQA  98
+
+
+ Score = 13.0 bits (22),  Expect = 0.36
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = +2/-2
+
+Query  2   IQA*IQA  22
+           IQA IQA
+Sbjct  67  IQAWIQA  47
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 1440
+
+
+  Database: n
+    Posted date:  Nov 29, 2026  3:33 PM
+  Number of letters in database: 540
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

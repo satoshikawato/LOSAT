@@ -322,6 +322,73 @@ fn the_errors_before_the_copy_are_makeblastdb_s() {
     assert_eq!(files_of(&tmp), Vec::<String>::new());
 }
 
+/// An input database whose index file has no bytes (line RG item T8h; the six empty files a failed
+/// protein build leaves, the three of a nucleotide one, and a database as built with its index
+/// file emptied): NCBI's makeblastdb maps the file as a null pointer and crashes (SIGSEGV), LOSAT
+/// refuses the input in the words of every reader of an index file (`IndexFile::read_header`)
+/// before any file is written (exit status 1).
+#[test]
+fn an_input_index_file_of_no_bytes_is_refused() {
+    let tmp = TempDir::unique("writedb-raw-emptyindex");
+    for (stem, dbtype, ext, others_empty) in [
+        ("prot_v4", "prot", "pin", true),
+        ("prot_v4", "prot", "pin", false),
+        ("nucl_v5", "nucl", "nin", true),
+        ("nucl_v5", "nucl", "nin", false),
+    ] {
+        let input = tmp.join(format!("in_{dbtype}_{others_empty}"));
+        std::fs::create_dir(&input).unwrap();
+        for entry in std::fs::read_dir(seqdb_fixtures().join("db")).unwrap() {
+            let from = entry.unwrap().path();
+            let name = from.file_name().unwrap().to_string_lossy().into_owned();
+            if name
+                .strip_prefix(stem)
+                .is_some_and(|rest| rest.starts_with('.'))
+            {
+                let to = input.join(&name);
+                if others_empty || name.ends_with(ext) {
+                    std::fs::write(&to, b"").unwrap();
+                } else {
+                    std::fs::copy(&from, &to).unwrap();
+                }
+            }
+        }
+        let out = tmp.join(format!("out_{dbtype}_{others_empty}"));
+        std::fs::create_dir(&out).unwrap();
+        let (status, log, err) = makeblastdb(&[
+            "-in",
+            &base_in(&input, stem),
+            "-input_type",
+            "blastdb",
+            "-dbtype",
+            dbtype,
+            "-out",
+            &base_in(&out, "db"),
+        ]);
+        let index = input.join(format!("{stem}.{ext}"));
+        assert_eq!(
+            (status, log.as_str(), err),
+            (
+                1,
+                "",
+                format!(
+                    "losat makeblastdb: {}: unsupported database: the index file has no bytes, \
+                     which NCBI maps as a null pointer {}; this database is not supported as \
+                     input by LOSAT's makeblastdb\n",
+                    index.display(),
+                    crate::seqdb::NCBI_CRASHES_ON_IT
+                )
+            ),
+            "{dbtype} {others_empty}"
+        );
+        assert_eq!(
+            files_of(&out),
+            Vec::<String>::new(),
+            "{dbtype} {others_empty}"
+        );
+    }
+}
+
 /// An alias file whose OID list file NCBI cannot read as a list (no byte: SIGSEGV; the header
 /// alone: an assertion whose text names NCBI's source file) is LOSAT's refusal of the input, in
 /// its words, before any file is written (exit status 1). The lists NCBI reads are the cases

@@ -25,7 +25,7 @@ const HELP: &str = include_str!("help.txt");
 /// segmasker as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's states its
 /// own (`ncbi_version::print`), the arguments of its XML (`ncbi_xmlhelp/segmasker.xml`) and no
 /// prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "segmasker",
     refusal_name: PROGRAM,
     help: HELP,
@@ -34,6 +34,7 @@ static TOOL: Tool = Tool {
     help_full: None,
     short_description: None,
     dry_run: None,
+    closed_pipe_ends_run: true,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:265-272

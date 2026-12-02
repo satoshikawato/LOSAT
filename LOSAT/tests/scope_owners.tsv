@@ -1,0 +1,106 @@
+# The owners of the facts that decide which holder a Seq-id resolves to or whether a query of the
+# batch takes a subject, and the reviewed calls of their methods that are not such sites: the data
+# of family `scope` of LOSAT/tests/check_owner_sites.py, read by its finder
+# LOSAT/tests/check_scope_sites.py (its doc says how the kind `lookup` counts). One row each,
+# `entry<TAB>name<TAB>reason<TAB>case`:
+# - `owner<TAB>Type`: a type or trait whose `impl`/`trait` blocks define the counted method names
+#   (a name defined by several types counts for each: text cannot tell them apart);
+# - `typed<TAB>name`: an owner's method whose name std and other types use everywhere: it counts
+#   only on a receiver that holds an owner that defines it (a field, a parameter or a `let`
+#   declared with the owner's type, a `let` built by `Owner::f(..)` or `Owner { .. }`, or
+#   `name()` of a function that returns one; `--names` prints them);
+# - `not-a-site<TAB>file.rs:Type` (under LOSAT/src): another type of an owner's name;
+# - `not-a-site<TAB>Owner::name`: one owner's method that is not counted (a getter, a builder, a
+#   constructor); `Owner` is an `owner` row, and the same name of another owner still counts;
+# - `not-a-site<TAB>receiver.name`: a call on a value of another type (`receiver` is the identifier
+#   before the `.`, `name()` for a call's result);
+# - `site<TAB>receiver.name`: a call of a `typed` name that is counted although the check cannot
+#   tell that its receiver holds an owner (none today: add one only where the receiver cannot be
+#   derived, with its reason).
+# `case` is `-`, or the pull request or branch that adds the row (`#<number>` or
+# `<prefix>/<name>`, a prefix this repository's branches use such as `feature/` or `fix/`). A
+# pull request's table is compared with the table at its base, as its rows in
+# LOSAT/tests/owner_sites.tsv are (check_owner_sites.py --base): an added `not-a-site`, `owner`
+# or `typed` row takes sites out of the count, so it names its case while the family's policy is
+# reasons and is refused once it is shrink-only; a removed `owner` or `site` row is refused.
+# Add a row only by review, with its reason; a row that matches nothing may stay (another line's
+# branch may need it).
+entry	name	reason	case
+owner	QueryScope	the batch's queries as a scope source (query_batch.rs; design 2.1)	-
+owner	QueryIndex	line RG item XT's index of the batch's queries (seqid/relation.rs)	-
+owner	ScopeKeySet	XT's finished key set of a query scope	-
+owner	QueryFinds	XT's answer of a lookup in the queries	-
+owner	FindsQueries	the queries a report asks (`&dyn FindsQueries`; design 2.3)	-
+owner	QueryScopes	the batch's query scopes; `of_query` answers which queries a lookup finds (design 2.3)	-
+owner	QueryScopesFrom	the query scopes of one search, as QueryScopes	-
+owner	AnchoredBatchScopes	the query scopes of an anchored batch, as QueryScopes	-
+owner	GeneratedQueries	the generated `Query_N` ids a lookup finds (design 2.3 row 8)	-
+owner	BatchQueries	the batch's queries held for a lookup	-
+owner	ScopeIndex	both key indexes (seqid/relation.rs, report/db_subject.rs; design 2.1)	-
+owner	ScopeWalk	the database's scope cache and walk (design 2.1)	-
+owner	HitLoads	the walk's loads of one call (design 2.1)	-
+owner	RunLoads	the walk's loads of one run	-
+owner	CallReads	the prefetched reads of one call	-
+owner	PrefetchQueries	the queries the prefetch asks whether they take a subject	-
+owner	QueryBioseqs	the found and shown queries (XT renames it FoundShown)	-
+owner	FoundShown	XT's name of QueryBioseqs	-
+owner	SeenFrom	the found queries of one report (XT renames it FoundFrom)	-
+owner	FoundFrom	XT's name of SeenFrom	-
+owner	ScopeBioseqs	blast_formatter's three sources, composed at its call sites (design 2.1)	-
+owner	BlobName	the taxonomy prepass's scope model: whether the scope gives a Bioseq without a load (common/database.rs)	-
+not-a-site	algorithm/blastn/blast_engine/x_query_drop.rs:BatchQueries	blastn's own BatchQueries (a batch's query records and letters), another type of an owner's name	-
+not-a-site	algorithm/tblastn/database.rs:CallReads	tblastn's own CallReads (the title reads and fetches of a call), another type of an owner's name	-
+not-a-site	QueryBioseqs::is_empty	a getter; std's name (about 2000 calls of other types)	-
+not-a-site	FoundShown::is_empty	a getter; std's name (about 2000 calls of other types)	feature/rg-xt-x72b
+not-a-site	GeneratedQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
+not-a-site	BatchQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
+not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
+not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
+not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
+not-a-site	PrefetchQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	ScopeWalk::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	RunLoads::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+typed	of	SeenFrom::of and QueryBioseqs::of (the query Bioseq the scope finds for a database sequence); also the constructors BatchQueries::of, AnchoredBatchScopes::of and HitLoads::of, called by their paths (HitLoads::of counts as scope_walk); a common name of other types (about 60 calls in LOSAT/src)	-
+typed	any	SeenFrom::any (whether a query takes some reported sequence); std's Iterator::any (about 890 calls in LOSAT/src)	-
+typed	load	HitLoads::load and ScopeWalk::load (the walk's answer for a subject); a common name of other types (about 720 calls in LOSAT/src)	-
+typed	held	BatchQueries::held (whether the refusal of a sequence found by a generated id waits for the prefetch); a common name of other types (about 80 calls in LOSAT/src)	-
+typed	note	QueryBioseqs::note (notes the query the scope finds for a database sequence); a common name of other types (about 70 calls in LOSAT/src)	-
+not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); std's name (about 320 calls)	-
+not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
+typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
+typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
+typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
+not-a-site	ScopeWalk::order	the walk's order (a getter); a common name of other types	-
+not-a-site	ScopeWalk::enter	the walk's batch (a setter); a common name of other types	-
+not-a-site	QueryIndex::finish	the end of a builder; a common name of other types (about 90 calls)	-
+not-a-site	taxdb.found	the taxonomy database's own `found` (whether it holds a database)	-
+not-a-site	run.found	the taxonomy run's own `found` (whether it holds a database)	-
+not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the taxonomy run)	-
+not-a-site	rows.found	the tabular report rows' own `found` (a row index)	-
+not-a-site	subject.found	ParsedSubject's record found instead, the walk's answer kept on the subject (the walk counts where it starts)	-
+not-a-site	seen.holds	SeenIds::holds, the FASTA readers' duplicate-id check (NCBI's reader refuses a repeated id before any scope); its query side's QueryIndex::holds counts in query_batch.rs	-
+not-a-site	longer.holds	dustmasker's own `holds`	-
+not-a-site	window.holds	seqdb's volume window's own `holds`	-
+not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-
+not-a-site	self.settle	a non-owner type's own `settle` (writedb's output)	-
+not-a-site	of_posts().with_later	the diagnostic posts' own `with_later`	-
+not-a-site	self.thrown	a non-owner type's own `thrown` (report's output streams)	-
+not-a-site	sections.thrown	the report sections' own `thrown`	-
+not-a-site	of_formats().of_search	the output formats' own `of_search`	-
+not-a-site	of_outfmts().of_search	the output formats' own `of_search`	-
+not-a-site	throw.of_search	the format throw's own `of_search`	-
+not-a-site	with_parse_deflines().with_strand	the FASTA reader configuration's own `with_strand`	-
+not-a-site	config.with_strand	the FASTA reader configuration's own `with_strand`	-
+not-a-site	shown.named	the shown record's own `named`	-
+not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
+not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
+not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
+not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-

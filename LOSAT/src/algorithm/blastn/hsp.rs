@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 use crate::report::outfmt6::write_hit_fields_bytes;
 use crate::report::OutputConfig;
 
@@ -653,20 +653,6 @@ pub fn get_prelim_hitlist_size(
     usize::try_from(prelim_hitlist_size).unwrap_or(usize::MAX)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1403
-pub fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1353
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1132
 pub fn score_compare_hsps(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
@@ -755,13 +741,7 @@ pub fn sort_hsplist_by_evalue(list: &mut BlastnHspList) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1748
 pub fn update_best_evalue(list: &mut BlastnHspList) {
-    let mut best = i32::MAX as f64;
-    for hsp in &list.hsps {
-        if hsp.e_value < best {
-            best = hsp.e_value;
-        }
-    }
-    list.best_evalue = best;
+    list.best_evalue = crate::common::best_evalue(list.hsps.iter().map(|hsp| hsp.e_value));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2049-2067
@@ -907,9 +887,11 @@ impl<L: HitListEntry> HitList<L> {
             self.x_room_for_one();
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue(),
+                self.worst_evalue,
+            );
             if let Some(score) = self.hsplist_array.last().unwrap().first_score() {
                 self.low_score = self.low_score.min(score);
             }

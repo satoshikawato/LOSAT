@@ -14,7 +14,7 @@ import type { FieldValue, FormValues } from '../domain/parameters';
 import type { ToolFileOrigin } from '../domain/run';
 import { listNameRefusal, seqdbNameList } from '../domain/list-flags';
 import { buildMakeblastdbArgv, fileListNames, namesOption, runFileNames } from '../domain/tool-argv';
-import { makeblastdbInputType, makeblastdbOptionParameters, toolPrintsKind, type MakeblastdbInputType } from '../domain/tools';
+import { makeblastdbInputType, makeblastdbOptionParameters, type MakeblastdbInputType } from '../domain/tools';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
 import {
   foundDatabase,
@@ -249,9 +249,9 @@ export class MakeblastdbDraft extends ToolDraftCore<MakeblastdbDraftState> {
    */
   protected validationArgv(state: MakeblastdbDraftState, extra: readonly string[]): readonly string[] | undefined {
     const argv = this.argvOf(state, extra);
-    const refusal = this.inputRefusal(state, argv);
+    const refusal = this.inputRefusal(state, extra);
     if (refusal !== undefined) throw new Error(refusal);
-    if (this.inputValue(state) !== '' || toolPrintsKind(argv) !== null) return argv;
+    if (this.inputValue(state) !== '' || this.printsKindOf(state, extra) !== null) return argv;
     return namesInput(argv) ? argv : undefined;
   }
 
@@ -261,11 +261,11 @@ export class MakeblastdbDraft extends ToolDraftCore<MakeblastdbDraftState> {
 
   protected async buildRequests(state: MakeblastdbDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {
     const argv = this.argvOf(state, extra);
-    const prints = toolPrintsKind(argv);
+    const prints = this.printsKindOf(state, extra);
     if (prints !== null) {
       return [{ tool: 'makeblastdb', stage: 'build', argv, directory: this.runDirectoryOf(state, []), prints }];
     }
-    const refusal = this.inputRefusal(state, argv);
+    const refusal = this.inputRefusal(state, extra);
     if (refusal !== undefined) throw new Error(refusal);
     if (this.inputValue(state) === '' && !namesInput(argv)) throw new Error(MISSING_INPUT[this.inputType(state)]);
     return [{ tool: 'makeblastdb', stage: 'build', argv, directory: this.runDirectoryOf(state, this.inputEntries(state)) }];
@@ -288,8 +288,8 @@ export class MakeblastdbDraft extends ToolDraftCore<MakeblastdbDraftState> {
    * (`pasteNameTaken`), or a database of the files of the run that `-in` cannot name while the words do not name `-in`
    * themselves (`databaseRefusal`).
    */
-  private inputRefusal(state: MakeblastdbDraftState, argv: readonly string[]): string | undefined {
-    if (toolPrintsKind(argv) !== null) return undefined;
+  private inputRefusal(state: MakeblastdbDraftState, extra: readonly string[]): string | undefined {
+    if (this.printsKindOf(state, extra) !== null) return undefined;
     const taken = pasteNameTaken(state, this.inputType(state));
     if (taken !== undefined) return taken;
     return this.databaseRefusal(state);

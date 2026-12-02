@@ -463,7 +463,7 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         // `id_scope`'s weak keys: the accession's and the name's kind keys.
         let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
             let mut hasher = std::hash::DefaultHasher::new();
-            (label, flag, up(bytes).as_slice()).hash(&mut hasher);
+            (label, up(bytes).as_slice(), flag).hash(&mut hasher);
             hasher.finish()
         };
         let label = |l: &'static [u8]| l;

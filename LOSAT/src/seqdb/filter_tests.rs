@@ -562,7 +562,7 @@ fn a_list_without_a_kept_sequence_has_the_statistics_of_oid_zero() {
         };
         let whole = (db.total_length() as i64, db.num_seqs() as i32);
         assert!(!db.filtered_empty());
-        assert_eq!(db.statistics_numbers(), whole, "{name}");
+        assert_eq!(db.statistics_numbers().unwrap(), whole, "{name}");
         let mut warnings = Vec::new();
         db.restrict(
             &DbList::Seqids(list_of(b"UNKNOWN1\n", false)),
@@ -571,7 +571,11 @@ fn a_list_without_a_kept_sequence_has_the_statistics_of_oid_zero() {
         .unwrap();
         assert!(db.filtered_empty(), "{name}");
         assert_eq!((db.num_seqs(), db.total_length()), (0, 0), "{name}");
-        assert_eq!(db.statistics_numbers(), (first as i64, 1), "{name}");
+        assert_eq!(
+            db.statistics_numbers().unwrap(),
+            (first as i64, 1),
+            "{name}"
+        );
         assert_eq!(db.printed_num_seqs(), whole.1, "{name}");
         assert!(db.next_block(0, 1 << 20).is_none(), "{name}");
     }
@@ -1205,16 +1209,17 @@ fn alias_taxid_list_rescues_lines_before_negative_user_taxids() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
-/// `approx_nucleotide_length` is NCBI's `GetSeqLengthApprox` as its build computes it: the whole
-/// bytes narrowed to a signed 32-bit `int`, then four bases a byte and `oid & 3` in 32-bit `int`
-/// arithmetic, which wraps past `2^29` whole bytes; `ScanTotals::add_length` adds it as
-/// `x_ScanTotals` does (`total` wraps a negative one, `shortest` takes it, `longest` and
-/// `searchable_total` take only a positive one). The offsets past `2^29` are those of the frozen
-/// blastdbcmd `-info` rows `ap_*` of `nonasc_xprog` (test `nonasc_approx_length_info_parity`;
-/// OID 2 of `mv3db/v0`: start 55, oid & 3 = 2,
-/// the other four OIDs 432 bases): NCBI BLAST+ 2.17.0 prints the totals of the wrapped lengths.
+/// `approx_nucleotide_length` is NCBI's `GetSeqLengthApprox` without the overflow of its 32-bit
+/// product (approved exception 40): the whole bytes narrowed to a signed 32-bit `int` as NCBI's
+/// build narrows them, then four bases a byte and `oid & 3` in 64 bits, where NCBI's `int`
+/// product wraps past `2^29` whole bytes; `ScanTotals::add_length` adds it as `x_ScanTotals`
+/// does (`total` wraps a negative one, `shortest` takes it, `longest` and `searchable_total` take
+/// only a positive one). The offsets past `2^29` are those of the frozen blastdbcmd `-info` rows
+/// `ap_*` of `nonasc_xprog` (test `nonasc_approx_length_info_parity`; OID 2 of `mv3db/v0`: start
+/// 55, oid & 3 = 2, the other four OIDs 432 bases), whose NCBI BLAST+ 2.17.0 bytes print the
+/// totals of the wrapped lengths.
 #[test]
-fn approx_nucleotide_length_is_ncbis_32_bit_int_and_totals_add_it() {
+fn approx_nucleotide_length_is_ncbis_narrowing_in_64_bits_and_totals_add_it() {
     // amb == seq: -1 whole bytes, `oid & 3` bases more.
     assert_eq!(approx_nucleotide_length(&[100], &[100], 0, 0), -4);
     assert_eq!(approx_nucleotide_length(&[100], &[100], 0, 7), -1);
@@ -1222,27 +1227,29 @@ fn approx_nucleotide_length_is_ncbis_32_bit_int_and_totals_add_it() {
     assert_eq!(approx_nucleotide_length(&[1000], &[10], 0, 1), 4 * -991 + 1);
     // A short positive one.
     assert_eq!(approx_nucleotide_length(&[100], &[126], 0, 6), 4 * 25 + 2);
-    // The rows `ap_*`: NCBI's totals are 432 plus these lengths.
+    // The rows `ap_*`: the totals are 432 plus these lengths.
     let start = 55u32;
     let at =
         |delta: u64| approx_nucleotide_length(&[start], &[(u64::from(start) + delta) as u32], 0, 2);
-    // ap_pos29: 2^29 + 5 whole bytes; the product 2^31 + 20 wraps.
-    assert_eq!(at((1 << 29) + 6), i32::MIN + 22);
-    // ap_pos30: 2^30 + 5 whole bytes; the product 2^32 + 20 wraps to 20.
-    assert_eq!(at((1 << 30) + 6), 22);
-    // ap_neg30: the difference 2^31 + 2^30 - 1 narrows to -2^30 - 1 whole bytes.
-    assert_eq!(at((1 << 31) + (1 << 30)), -2);
-    // ap_neg31: the difference 2^31 + 5 narrows to -2^31 + 5 whole bytes.
-    assert_eq!(at((1 << 31) + 6), 22);
-    // ap_eq: amb == seq.
+    // ap_pos29: 2^29 + 5 whole bytes, 2^31 + 22 bases (NCBI's product wraps to -2^31 + 22).
+    assert_eq!(at((1 << 29) + 6), (1 << 31) + 22);
+    // ap_pos30: 2^30 + 5 whole bytes, 2^32 + 22 bases (NCBI's wraps to 22).
+    assert_eq!(at((1 << 30) + 6), (1 << 32) + 22);
+    // ap_neg30: the difference 2^31 + 2^30 - 1 narrows to -2^30 - 1 whole bytes, as NCBI's
+    // (NCBI's product wraps to -2).
+    assert_eq!(at((1 << 31) + (1 << 30)), -(1 << 32) - 2);
+    // ap_neg31: the difference 2^31 + 5 narrows to -2^31 + 5 whole bytes (NCBI's wraps to 22).
+    assert_eq!(at((1 << 31) + 6), -(1 << 33) + 22);
+    // ap_eq: amb == seq, as NCBI's.
     assert_eq!(at(0), -2);
-    // NCBI's printed totals (`N total bases` of the rows).
-    for (delta, total) in [
-        ((1u64 << 29) + 6, 18_446_744_071_562_068_422u64),
-        ((1 << 30) + 6, 454),
-        ((1 << 31) + (1 << 30), 430),
-        ((1 << 31) + 6, 454),
-        (0, 430),
+    // The totals and longest lengths of the rows (NCBI's: 18,446,744,071,562,068,422 (printed
+    // with a lost digit), 454, 430, 454 and 430 bases, each with longest 131).
+    for (delta, total, longest) in [
+        ((1u64 << 29) + 6, 2_147_484_102u64, 2_147_483_670u64),
+        ((1 << 30) + 6, 4_294_967_750, 4_294_967_318),
+        ((1 << 31) + (1 << 30), 18_446_744_069_414_584_750, 131),
+        ((1 << 31) + 6, 18_446_744_065_119_617_478, 131),
+        (0, 430, 131),
     ] {
         let mut totals = ScanTotals::default();
         for length in [100, 109, 131, 92] {
@@ -1251,7 +1258,7 @@ fn approx_nucleotide_length_is_ncbis_32_bit_int_and_totals_add_it() {
         totals.add_length(at(delta));
         assert_eq!(
             (totals.count, totals.total, totals.longest),
-            (5, total, 131)
+            (5, total, longest)
         );
     }
 

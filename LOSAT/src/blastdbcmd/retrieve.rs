@@ -20,7 +20,7 @@ use crate::seqdb::isam::{seqdb_simplify_accession, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
 use crate::seqdb::taxdb::{SourceNames, TaxCache};
-use crate::seqdb::{MaskBlock, MaskRanges, SeqDb, SeqDbError, SeqLocation, SeqType};
+use crate::seqdb::{MaskBlock, MaskRanges, RebuildDna, SeqDb, SeqDbError, SeqLocation, SeqType};
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, DEFAULT, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::label::{content, fasta};
 use crate::seqid::parse::seq_id_from_text;
@@ -224,14 +224,14 @@ impl<'a> Source<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-323
-    /// `GetSeqLength` of `oid`: signed 32-bit `int` as returned by NCBI's `GetSeqLengthProt`
-    /// and `GetSeqLengthExact`.
+    /// `GetSeqLength` of `oid`: NCBI's signed 32-bit `GetSeqLengthProt`, or `GetSeqLengthExact`
+    /// without the overflow of its 32-bit product (approved exception 40).
     pub fn length(&self, oid: u32) -> Result<i64, Stop> {
         let at = self.at(oid)?;
         if self.protein {
             Ok(i64::from(self.db.protein_length_i32_at(at)?))
         } else {
-            Ok(i64::from(self.db.nucleotide_length_i32_at(at)?))
+            Ok(self.db.nucleotide_length_i64_at(at)?)
         }
     }
 
@@ -240,14 +240,14 @@ impl<'a> Source<'a> {
     /// The length that `GetBioseq` takes from `x_GetSequence` for `oid`: a protein's from the
     /// index (`GetSeqLengthProt`), a nucleotide's from the last byte of its packed bases, or -1
     /// for one at offset 0 of a sequence file of no bytes
-    /// (`SeqDb::nucleotide_sequence_len_i32_at`), where [`Source::length`] (`GetSeqLengthExact`)
-    /// crashes NCBI.
+    /// (`SeqDb::nucleotide_letters_len_at`, which refuses one past NCBI's `int`), where
+    /// [`Source::length`] (`GetSeqLengthExact`) crashes NCBI.
     pub fn sequence_length(&self, oid: u32) -> Result<i64, Stop> {
         let at = self.at(oid)?;
         if self.protein {
             Ok(i64::from(self.db.protein_length_i32_at(at)?))
         } else {
-            Ok(i64::from(self.db.nucleotide_sequence_len_i32_at(at)?))
+            Ok(self.db.nucleotide_letters_len_at(at)?)
         }
     }
 
@@ -375,11 +375,14 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_string_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, true)
+            self.nucleotide_letters(oid, range, true, RebuildDna::Na8)
         }
     }
 
-    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:111-114
+    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`) of the Bioseq that
+    /// `GetBioseq` makes, whose nucleotide `Seq-data` is NCBI's `RebuildDna::Na4` of the whole
+    /// sequence.
     pub fn fasta_letters(&self, oid: u32, range: Option<(u32, u32)>) -> Result<Vec<u8>, Stop> {
         if self.protein {
             let at = self.at(oid)?;
@@ -390,21 +393,24 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_fasta_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, false)
+            self.nucleotide_letters(oid, range, false, RebuildDna::Na4)
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1628
+    /// The IUPAC letters of nucleotide `oid` (of `range` when one is given) as NCBI's `rebuild`
+    /// writes them: `Na8` for `GetSequenceAsString`, `Na4` for `GetBioseq`.
     fn nucleotide_letters(
         &self,
         oid: u32,
         range: Option<(u32, u32)>,
         error_when_empty: bool,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, Stop> {
         let at = self.at(oid)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1627-1628
         // `x_GetAmbigSeq` takes the length of `x_GetSequence`.
-        if self.db.nucleotide_sequence_len_i32_at(at)? < 1 {
+        if self.db.nucleotide_letters_len_at(at)? < 1 {
             return if error_when_empty {
                 Err(Stop::Ncbi(
                     "Error: could not get sequence or range.".to_string(),
@@ -416,9 +422,9 @@ impl<'a> Source<'a> {
         Ok(match range {
             Some((from, to)) => {
                 self.db
-                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1)?
+                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1, rebuild)?
             }
-            None => self.db.nucleotide_iupac_at(at)?,
+            None => self.db.nucleotide_iupac_at(at, rebuild)?,
         })
     }
 
@@ -569,10 +575,14 @@ impl Output<'_, '_> {
         self.closed()
     }
 
+    // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-828
+    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-355
+    // NCBI reference (598d8ae6): c++/include/serial/impl/objostr.inl:58-61
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:910-918
     /// The write of `object` to `m_Out` through `MSerial_AsnText`: the ASN.1 text document
     /// `document`, with NCBI's post of each byte its text stream replaces
-    /// (`bioseq::write_asn_text`). The object stream's `Close` writes its buffer and does not
-    /// flush `m_Out`.
+    /// (`bioseq::write_asn_text`), then the end of `WriteObject`'s object stream: its
+    /// `Close` (`DefaultFlush`, no `fFlagNoAutoFlush`) writes its buffer and flushes `m_Out`.
     pub fn asn_text<D: AsnTextDocument>(&mut self, document: &D) -> Result<(), Stop> {
         let diag = &mut *self.diag;
         write_asn_text(document, &mut *self.out, |replaced| {
@@ -581,7 +591,20 @@ impl Output<'_, '_> {
                 return Err(std::io::ErrorKind::BrokenPipe.into());
             }
             Ok(())
-        })
+        })?;
+        self.out.ncbi_flush().map_err(Stop::write)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2722-2725
+    /// The end of the FASTA formatter (`CBlastDB_FastaFormatter`, whose `CFastaOstream` the
+    /// destructor flushes) at the end of `x_ProcessSearchRequest`'s `try`, before its catch posts
+    /// what stopped the retrieval; none where a post met the closed pipe of `-logfile`, which
+    /// ended NCBI's process there. A closed pipe of the output ends the run at the flush
+    /// (`OutputFile::closed`).
+    fn end_fasta(&mut self) {
+        if !self.diag.closed() {
+            let _ = self.out.ncbi_flush();
+        }
     }
 
     /// The line of `x_Print` whose one field is the ASN.1 text document `document`, which NCBI
@@ -739,6 +762,8 @@ pub(super) fn process(
     if out.closed() || diag.closed() {
         return 0;
     }
+    // The lines of a build of the OID list that no write or post of the retrieval followed.
+    super::write_alias_cerr(db, diag);
     match result {
         Ok(false) => 0,
         Ok(true) => 1,
@@ -812,34 +837,48 @@ fn request(
         stdin,
         output: Output { out, diag },
     };
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+    let result = search_type(&mut run, args, &mut config, tax_ids);
+    if matches!(run.formatter, Formatter::Fasta(_)) {
+        run.output.end_fasta();
+    }
+    result
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:819-847
+/// `x_ProcessSearchType`: the retrieval that the arguments ask for.
+fn search_type(
+    run: &mut Run,
+    args: &Args,
+    config: &mut Config,
+    tax_ids: Option<&BTreeSet<i32>>,
+) -> Result<bool, Stop> {
     // A taxid list excludes `-entry` and `-entry_batch` but not `-ipg` and `-ipg_batch`
     // (its exclusion names `pig`, which is no argument): those then go first.
     let (entry, entry_batch) = (args.bytes("entry"), args.os_value("entry_batch"));
     match (entry.as_deref(), entry_batch) {
         (Some(b"all"), _) => {
-            run.dump_all(&config)?;
+            run.dump_all(config)?;
             Ok(false)
         }
         (_, Some(file)) => {
             if args.given("get_dups") {
-                run.batch_entry(file, &mut config)
+                run.batch_entry(file, config)
             } else {
-                run.batch_entry_no_dup(file, &mut config)
+                run.batch_entry_no_dup(file, config)
             }
         }
-        (Some(entry), None) => run.entry(entry, &config),
+        (Some(entry), None) => run.entry(entry, config),
         (None, None) => {
             if let Some(pig) = args.value("ipg") {
                 // The reader took a value of `int` (`AsInteger`).
                 let pig = args.integer("ipg").ok_or_else(|| {
                     Stop::refused(format!("-ipg {pig} is not a number of 32 bits"))
                 })?;
-                run.ipg(pig, &config)
+                run.ipg(pig, config)
             } else if let Some(file) = args.os_value("ipg_batch") {
-                run.batch_pig(file, &mut config)
+                run.batch_pig(file, config)
             } else if let Some(tax_ids) = tax_ids {
-                run.tax_id_list(tax_ids, &config)
+                run.tax_id_list(tax_ids, config)
             } else {
                 Err(Stop::Ncbi(
                     "Must specify query type: one of 'entry', 'entry_batch', or 'pig'".to_string(),
@@ -1208,6 +1247,8 @@ impl Run<'_, '_, '_> {
     /// The error that the retrieval posts (`ERR_POST` at severity `Error`, with `message`)
     /// ([`Output::post`]).
     fn post(&mut self, message: impl AsRef<[u8]>) -> Result<(), Stop> {
+        // The lines of the lookup's build of the OID list come before its post.
+        super::write_alias_cerr(self.source.db, self.output.diag);
         self.output.post(message)
     }
 
@@ -1231,6 +1272,9 @@ impl Run<'_, '_, '_> {
         if self.formatter.reads_deflines() {
             self.source.db.build_oid_list()?;
         }
+        // The lines of the build of the OID list (the walk or the lookup that found `oid`, or the
+        // read above) come before the record's posts.
+        super::write_alias_cerr(self.source.db, self.output.diag);
         match self
             .formatter
             .write(self.source, oid, config, target, &mut self.output)
@@ -1435,19 +1479,28 @@ impl Run<'_, '_, '_> {
     /// RG D1a-2): `Ok(None)` for NCBI's -1, a refusal where NCBI's OID stays uninitialised (no
     /// volume has PIG files: probes J204, J205, J212, J214 of line BDC, where the stack's value
     /// happened to be no OID).
-    fn pig_to_oid(&self, pig: i32) -> Result<Option<u32>, Stop> {
+    fn pig_to_oid(&mut self, pig: i32) -> Result<Option<u32>, Stop> {
         let lookup = self
             .ids
             .lookup
             .as_ref()
             .expect("an IPG request looks ids up");
-        lookup.pig_to_oid(pig)?.ok_or_else(|| {
-            Stop::refused(
-                "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
-                 writes an OID it never set"
-                    .to_string(),
-            )
-        })
+        match lookup.pig_to_oid(pig)? {
+            Some(found) => Ok(found),
+            None => {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:265-292
+                // NCBI's next read of the OID it never set builds the OID list
+                // (`x_CheckOrFindOID`): its lines come before NCBI's next words (probe O4-20,
+                // rows `-ipg` of a lazy alias).
+                self.source.db.build_oid_list()?;
+                super::write_alias_cerr(self.source.db, self.output.diag);
+                Err(Stop::refused(
+                    "-ipg and -ipg_batch on a database without PIG files (.ppi, .ppd): NCBI \
+                     writes an OID it never set"
+                        .to_string(),
+                ))
+            }
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:219-222

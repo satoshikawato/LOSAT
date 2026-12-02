@@ -570,6 +570,32 @@ impl FoundWriters<'_> {
                 _ => false,
             })
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-986
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:791-792
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:297-309
+    /// Whether a writer in `self` reads the aligned strings of an HSP's rows (NCBI's `CAlnVec`),
+    /// which read the subject's bases through NCBI's data loader
+    /// (`common::database::LoadedParts`): the pairwise report, the query-anchored formats, the XML
+    /// and JSON family, SAM with `SQ` and without `SR`, and a table with `qseq`, `sseq`, `btop`,
+    /// `positive` or `ppos`, or, except BLASTN's tables (which NCBI's BLASTN writes without
+    /// fetching the sequences), `nident`, `mismatch` or `pident` (the default fields have the last
+    /// two). The organism report and the Seq-annots read none.
+    pub(crate) fn reads_aligned_rows(&self) -> bool {
+        use crate::report::tabular::TabularField::*;
+        let counts = self.program != crate::blastinput::app::Program::Blastn;
+        self.writers.iter().any(|writer| match *writer {
+            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Structured => true,
+            FoundWriter::Table(None) => counts,
+            FoundWriter::Table(Some(spec)) => {
+                spec.kind != crate::report::tabular::TabularKind::TaxReport
+                    && (spec.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives])
+                        || (counts && spec.has_any(&[NumIdentical, Mismatches, PercentIdentical])))
+            }
+            FoundWriter::Sam { target_letters } => target_letters,
+            FoundWriter::TaxReport | FoundWriter::Annots => false,
+        })
+    }
 }
 
 /// What NCBI does with a sequence found by a generated id in the pairwise report.
@@ -1070,10 +1096,10 @@ pub(crate) fn compare_found_length(
 pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
     match db.seqtype() {
         crate::seqdb::SeqType::Protein => db
-            .read_sequence(ordinal)
+            .x_read_sequence_pooled(ordinal)
             .ok()
             .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
-        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+        crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),
     }
 }
 
@@ -1217,8 +1243,8 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
 /// `subject` (`oid` its OID, `ordinal` its ordinal id) of the run's searched query `query`, against
 /// the queries that NCBI's scope holds for the query's batch (`queries`):
-/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (its
-///   refusal `found_query_refusal` of the scope's one lookup, `QueryIndex::found`), unless
+/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (the
+///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
 ///   `seen` ([`FoundShown::note`]) and the reports take its Bioseq for the sequence. LOSAT
@@ -1321,7 +1347,7 @@ pub(crate) fn check(
     };
     let keys = subject.reported_keys();
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
-    // (`common::database::found_query_refusal`).
+    // (`common::database::refuse_id_of_a_query`).
     let Some(found) = scopes.of_query(query).found(keys) else {
         return Ok(());
     };
@@ -1341,12 +1367,73 @@ pub(crate) fn check(
     {
         return Ok(());
     }
-    Err(crate::algorithm::common::database::found_query_refusal(
-        subject,
-        oid(),
-        found,
-        program,
-    ))
+    crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, Some(found), program)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:903-916
+/// The other side of a database sequence with the id of a query (module docs): the XML2 and JSON
+/// reports (outfmt 13 to 16) of psiblast's FASTA queries against a database are made after NCBI's
+/// loop has dropped each query from its scope (`blast_xml2::Xml2Run::query_dropped`), with the
+/// next query in it. A lookup of the query's Seq-id (`query_id`, the Seq-id of its Seq-loc: the
+/// generated `lcl|Query_N` or the best of the ids that `-parse_deflines` read) then reaches the
+/// BLAST database data loader, which serves the database sequence that the database's lookup gives
+/// (`lookup`, `SeqidLookup::seqid_to_oid`): NCBI's report shows that sequence's id, title and
+/// letters for the query, and the report of the query before shows its hit with that id as this
+/// query (NCBI BLAST+ 2.17.0, probes `x.ps.qid`, `x.ps.q2n`, `x.pd.nohitE` of line PS item
+/// PS15b-4). LOSAT refuses such a query (`Err` with the refusal); a query that the lookup does not
+/// find is `Ok`.
+///
+/// Where the list puts version 5 databases with and without the accession table side by side,
+/// NCBI's lookup of a text id throws (`DB contains no accession info.`) and the report's `catch`
+/// writes the query by its Seq-loc id, as for a query that the lookup does not find (probes
+/// `m.a.nohit`, `m.c.nohit` and the `d.mh` cases of line PS item PS15b-4, whose prefetch stops
+/// the run first, line DBID's `common::database::batch_prefetch`), but the data loader gives a
+/// sequence that the run has loaded for any id that it holds (`common::database` at
+/// `stop_lookup_unsure`). So such a query is `Ok` where no sequence of the databases with the
+/// table holds its id (`indexed`, the lookup in those files,
+/// `SeqidLookup::in_indexed_files`), and refused where one does. LOSAT also refuses a query whose
+/// lookup fails otherwise, or whose database's lookup files do not open (`lookup` `None`). The
+/// callers ask for every searched FASTA query of a run that writes those reports
+/// (`blast_xml2::queries_dropped`) before its search.
+pub(crate) fn refuse_found_dropped_query(
+    query_id: &crate::seqid::ParsedSeqId,
+    lookup: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
+    indexed: Option<&crate::seqdb::lookup::SeqidLookup<'_>>,
+    program: &str,
+) -> anyhow::Result<()> {
+    let mut id = Vec::new();
+    crate::seqid::label::fasta(query_id, &mut id);
+    let id = String::from_utf8_lossy(&id);
+    let fails = || "a database sequence (the lookup of the id fails)".to_string();
+    let found = match lookup.map(|lookup| lookup.seqid_to_oid(query_id)) {
+        Some(Ok(None)) => return Ok(()),
+        Some(Ok(Some(oid))) => format!("the database sequence {oid}"),
+        Some(Err(error))
+            if error.ncbi_message().as_deref()
+                == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+        {
+            match indexed.map(|indexed| indexed.seqid_to_oids(query_id, true)) {
+                Some(Ok(oids)) => match oids.first() {
+                    None => return Ok(()),
+                    Some(oid) => format!(
+                        "the database sequence {oid} (NCBI BLAST+'s lookup of the id fails on a \
+                         database without the accession table, but gives that sequence once the \
+                         run has loaded it)"
+                    ),
+                },
+                Some(Err(_)) | None => fails(),
+            }
+        }
+        Some(Err(_)) | None => fails(),
+    };
+    anyhow::bail!(
+        "the query {id} has the Seq-id of {found}: NCBI BLAST+ makes psiblast's XML2 and JSON \
+         reports (outfmt 13 to 16) of FASTA queries against a database after it drops the \
+         query from its scope, and shows that database sequence for the query; this is not \
+         supported by LOSAT's {program}"
+    )
 }
 
 /// Whether the scope of a batch's queries finds a query for the reported database sequence
@@ -1384,8 +1471,9 @@ pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or th
 /// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
 /// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
 /// the round, so the caller writes the round's report first and gives the refusal where the
-/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`), or none where the round
-/// makes no PSSM (review 2 of line RG item X7-1, S4).
+/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`; the PSSM that one round of
+/// `-save_pssm_after_last_round` saves, after its query's report, `psiblast::pssm::PssmStop`,
+/// line RG item X7-1r), or none where the round makes no PSSM (review 2 of line RG item X7-1, S4).
 #[derive(Debug)]
 pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
 

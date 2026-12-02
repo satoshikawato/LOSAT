@@ -26,9 +26,12 @@ pub use reader::ArgvError;
 mod stdio_buffer;
 pub use stdio_buffer::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
 
-// The process's standard output with no buffer of Rust's, under the command line's writers.
+// The process's standard output and standard error with no buffer of Rust's, under the command
+// line's writers.
 mod standard_output;
-pub(crate) use standard_output::standard_output;
+pub(crate) use standard_output::{
+    closed_at_start, first_directory, standard_error, standard_output,
+};
 
 /// The words that ask for `install_shims`: `-install-shims` is how the top level's `-help` shows
 /// it.
@@ -679,10 +682,11 @@ pub struct NativeError {
     pub message: Vec<u8>,
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:178-180
-/// The text of `message`; a byte that is not UTF-8 reads as U+FFFD (`message` keeps it).
+/// The text of `message` in LOSAT's words (`NativeError::text`); a byte that is not UTF-8 reads as
+/// U+FFFD (`message` keeps it).
 impl fmt::Display for NativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&String::from_utf8_lossy(&self.message))
+        f.write_str(&String::from_utf8_lossy(&self.text()))
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-184
@@ -702,6 +706,14 @@ pub(crate) fn c_string(bytes: &[u8]) -> &[u8] {
 }
 
 impl NativeError {
+    /// The text that leaves LOSAT for `message`, as every writer of it writes it (the command line,
+    /// the library, the Web): NCBI's texts that name NCBI's C++ Toolkit in LOSAT's words
+    /// (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    /// `message` keeps NCBI's text, which code compares.
+    pub fn text(&self) -> std::borrow::Cow<'_, [u8]> {
+        crate::wording::internal_names_bytes(&self.message)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     /// The end of a run by a `CIOException` other than `eFlush`, which `CATCH_ALL` ends without a
     /// post and with the run's status, 0 (a `CEofException` of a PSSM file that ends after its
@@ -944,10 +956,10 @@ pub fn exit_on_native_error(error: &anyhow::Error) {
         if posted(&e.message) {
         } else if e.exit < 0 {
             let mut stderr = std::io::stderr();
-            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.message));
+            let _ = std::io::Write::write_all(&mut stderr, catch_all_text(&e.text()));
             let _ = std::io::Write::flush(&mut stderr);
         } else {
-            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.message));
+            let _ = crate::report::ostream::cerr_post(catch_all_text(&e.text()));
         }
         if e.exit < 0 {
             std::process::abort();
@@ -1001,7 +1013,10 @@ fn posted(text: &[u8]) -> bool {
 }
 
 /// Makes the command line's run write an error's text before its error archive
-/// (`post_native_error`); called by `main_entry` only.
+/// (`post_native_error`), and marks the process as the command line's (`is_command_line_run`);
+/// called by `main_entry` only (for the programs after the options are read, and for
+/// makeprofiledb and blastdb_aliastool, whose files end at a closed pipe as the command line's
+/// process).
 pub fn post_errors_in_run() {
     POST_ERRORS_IN_RUN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1027,7 +1042,7 @@ pub fn post_native_error(error: &anyhow::Error) {
         return;
     }
     if let Some(native) = error.downcast_ref::<NativeError>() {
-        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.message));
+        let _ = crate::report::ostream::cerr_post(catch_all_text(&native.text()));
         *POSTED_TEXT
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(native.message.clone());

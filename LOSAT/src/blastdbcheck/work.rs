@@ -120,9 +120,7 @@ pub(super) fn run(
         let file = match args.output_file("logfile", out) {
             Ok(file) => file,
             Err(error) => {
-                diag.post_bytes(
-                    &[b"Command line argument error: ".as_slice(), error.message()].concat(),
-                );
+                diag.post_arg_error(error.message());
                 return 1;
             }
         };
@@ -481,7 +479,7 @@ impl Walk<'_, '_> {
         let mut passed = 0;
         for alias in aliases {
             log.line(DETAILS, &[b" ", alias])?;
-            let alias_faults = alias_file_test(log, alias, self.path)?;
+            let alias_faults = alias_file_test(log, alias, self.path, self.diag)?;
             faults += alias_faults;
             passed += usize::from(alias_faults == 0);
         }

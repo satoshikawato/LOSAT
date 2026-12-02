@@ -73,6 +73,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     .unwrap();
     TblastxDatabase {
         parsed: db.has_parsed_seqids().unwrap(),
+        statistics: db.statistics().unwrap(),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
@@ -219,6 +220,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &code,
         &placements,
         &placements,
+        Default::default,
         None,
     );
     let titles = DatabaseTitles::new();

@@ -2422,19 +2422,26 @@ impl SeqDb {
         let scan = self.scan_walk(&list, list.walk(false))?;
         let filter = list.with_range((0, num_oids));
         // `x_ScanTotals` counts the OIDs in an `int` (the volume set holds fewer than 2^31 OIDs:
-        // `open_tree`) and keeps the shortest length without the `<= 0` fallback.
+        // `open_tree`) and keeps the shortest length without the `<= 0` fallback. The shortest
+        // is the searches' `GetMinLength`, an `int` of NCBI's engine (`min_subject_length`,
+        // `BLAST_GapAlignSetUp`); a nucleotide's length passes it only for a list whose every
+        // sequence has `2^31` bases or more, which the searches refuse where they read it
+        // (`Volume::nucleotide_letters_len`, `SequenceBlock::nucleotide_len`), or below `-2^31`
+        // for a damaged index, a negative shortest as NCBI's: it is held at the `int`'s bound,
+        // which keeps its sign (approved exception 40).
         self.num_seqs = filter.count();
         self.counts = super::Counts {
             num_seqs: scan.count as i32,
             total_length: scan.total,
             max_length: scan.longest,
-            min_length: scan.shortest,
+            min_length: scan
+                .shortest
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
         self.oid_list_set_up.store(true, Ordering::Relaxed);
         // The scan is that of `included_length` when it visited every included OID.
         self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));
-        self.update_first_oid_length()?;
         Ok(scan)
     }
 
@@ -2481,28 +2488,26 @@ impl SeqDb {
     /// `GetExactTotalLength`, with the `GetMaxLength` after it: the total and the longest exact
     /// length of the included OIDs where the database scanned its totals (a list, an alias
     /// file's `OIDLIST`), else [`SeqDb::total_length`] and [`SeqDb::max_length`].
-    pub fn exact_totals(&self) -> Result<(u64, u32), SeqDbError> {
+    pub fn exact_totals(&self) -> Result<(u64, u64), SeqDbError> {
         let filter = match &self.filter {
             Some(filter) if self.alias_scanned || self.list_applied => filter,
             _ => return Ok((self.counts.total_length, self.counts.max_length)),
         };
-        let (mut total, mut longest) = (0u64, 0u32);
+        let mut totals = ScanTotals::default();
         for oid in filter.walk(true).oids(filter) {
             let at = self.locate_oid(oid)?;
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
-            // Both protein (`GetSeqLengthProt`) and nucleotide (`GetSeqLengthExact`) lengths are
-            // signed 32-bit `int`s sign-extended into `Uint8` `base_count`, and `max_count` starts
-            // at `0`, so negative lengths wrap `total` and do not raise `longest`.
-            let length = match self.seqtype {
-                SeqType::Protein => self.volumes[at.volume].protein_length_i32(at.vol_oid)?,
-                SeqType::Nucleotide => self.nucleotide_length_i32_at(at)?,
-            };
-            total = total.wrapping_add(i64::from(length) as u64);
-            if length > 0 {
-                longest = longest.max(length as u32);
-            }
+            // A protein's `GetSeqLengthProt` and a nucleotide's `GetSeqLengthExact` (without the
+            // overflow of its 32-bit product, approved exception 40) as `x_ScanTotals` adds them
+            // (`ScanTotals::add_length`).
+            totals.add_length(match self.seqtype {
+                SeqType::Protein => {
+                    i64::from(self.volumes[at.volume].protein_length_i32(at.vol_oid)?)
+                }
+                SeqType::Nucleotide => self.nucleotide_length_i64_at(at)?,
+            });
         }
-        Ok((total, longest))
+        Ok((totals.total, totals.longest))
     }
 
     /// NCBI's totals of the OIDs of the walk `walk` of the list `list` (`OidFilter::walk`).
@@ -2538,7 +2543,7 @@ impl SeqDb {
                         continue;
                     }
                     totals.add_length(match self.seqtype {
-                        SeqType::Protein => approx_protein_length(&seq, i),
+                        SeqType::Protein => i64::from(approx_protein_length(&seq, i)),
                         SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, i, oid),
                     });
                 }
@@ -2573,11 +2578,12 @@ impl SeqDb {
     // cuts its chunks before the search from these lengths (`scan_totals`' NCBI lengths), without
     // a read of the sequence file. Scheduling only.
     /// Calls `visit` with the length of every sequence in ordinal order as `scan_totals` reads it
-    /// (NCBI's `GetSeqLengthApprox` for a nucleotide, from the index alone), `SCAN_WINDOW` index
-    /// entries at a time: the chunks of TBLASTN's `-db` search (`XDbStream::x_approx_lengths`,
-    /// `x_kept_cut`). An error of the index ends the visit; the sequences before it were visited.
+    /// (NCBI's `GetSeqLengthApprox` for a nucleotide, from the index alone; 0 for a negative one),
+    /// `SCAN_WINDOW` index entries at a time: the chunks of TBLASTN's `-db` search
+    /// (`XDbStream::x_approx_lengths`, `x_kept_cut`). An error of the index ends the visit; the
+    /// sequences before it were visited.
     #[cfg(any(feature = "parallel", test))]
-    pub fn x_approx_lengths(&self, mut visit: impl FnMut(u32)) -> Result<(), SeqDbError> {
+    pub fn x_approx_lengths(&self, mut visit: impl FnMut(u64)) -> Result<(), SeqDbError> {
         for (at, volume) in self.volumes.iter().enumerate() {
             let start = self.volume_starts[at];
             let mut first = 0;
@@ -2602,10 +2608,10 @@ impl SeqDb {
                         continue;
                     }
                     let length = match self.seqtype {
-                        SeqType::Protein => approx_protein_length(&seq, i),
+                        SeqType::Protein => i64::from(approx_protein_length(&seq, i)),
                         SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, i, oid),
                     };
-                    visit(length.max(0) as u32);
+                    visit(length.max(0) as u64);
                 }
                 first = end;
             }
@@ -2621,11 +2627,15 @@ struct ScanTotals {
     total: u64,
     /// The sum of the positive lengths, for LOSAT's parallel scheduling
     /// (`SeqDb::included_length`); differs from `total` where NCBI's `Uint8` `base_count` adds a
-    /// negative `int` length (a protein of `2^31` residues or more, offsets of a damaged index of
+    /// negative length (a protein of `2^31` residues or more, offsets of a damaged index of
     /// either type).
     searchable_total: u64,
-    longest: u32,
-    shortest: i32,
+    /// NCBI's `max_count` (an `int` from 0) of the lengths, which a nucleotide's of `2^31` bases
+    /// or more passes (approved exception 40).
+    longest: u64,
+    /// NCBI's `min_count` (an `int` from `INT4_MAX`) of the lengths, in the 64 bits of a
+    /// nucleotide's (approved exception 40).
+    shortest: i64,
 }
 
 impl Default for ScanTotals {
@@ -2635,23 +2645,24 @@ impl Default for ScanTotals {
             total: 0,
             searchable_total: 0,
             longest: 0,
-            shortest: i32::MAX,
+            shortest: i64::from(i32::MAX),
         }
     }
 }
 
 impl ScanTotals {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
-    /// The `int` length of an OID that the scan visits (`approx_protein_length`,
-    /// `approx_nucleotide_length`): `base_count` adds it sign-extended into its `Uint8`, so a
+    /// The length of an OID that the scan visits (a protein's signed 32-bit `int`,
+    /// `approx_protein_length`; a nucleotide's without the overflow of NCBI's 32-bit product,
+    /// `ncbi_nucleotide_length`): `base_count` adds it sign-extended into its `Uint8`, so a
     /// negative one wraps `total`; `min_count` takes it; `max_count`, which starts at 0, and
     /// `searchable_total` take only a positive one.
-    fn add_length(&mut self, length: i32) {
+    fn add_length(&mut self, length: i64) {
         self.count += 1;
-        self.total = self.total.wrapping_add(i64::from(length) as u64);
+        self.total = self.total.wrapping_add(length as u64);
         if length > 0 {
-            let positive = length as u32;
-            self.searchable_total = self.searchable_total.saturating_add(u64::from(positive));
+            let positive = length as u64;
+            self.searchable_total = self.searchable_total.saturating_add(positive);
             self.longest = self.longest.max(positive);
         }
         self.shortest = self.shortest.min(length);
@@ -2676,18 +2687,16 @@ fn approx_protein_length(seq: &[u32], i: usize) -> i32 {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
 /// The approximate length of nucleotide `i` of a window of the index (`seq`, `amb`: its sequence
-/// and ambiguity offsets; `oid`: its volume-relative OID) as NCBI's `GetSeqLengthApprox` returns
-/// it (`scan_totals`): the whole bytes, the offsets' 64-bit difference less one, narrowed to a
-/// signed 32-bit `int`, then four bases a byte and `oid & 3` in NCBI's 32-bit `int` arithmetic,
-/// as its build computes it (`x_GetSequence`'s same length, `Volume::x_first_negative_nucleotide_in`):
-/// it wraps where the whole bytes pass `2^29` (blastdbcmd `-info` of a GI-list alias over such
-/// offsets prints the totals of the wrapped lengths: the frozen rows `ap_*` of `nonasc_xprog`,
-/// test `nonasc_approx_length_info_parity`). It is
+/// and ambiguity offsets; `oid`: its volume-relative OID) as NCBI's `GetSeqLengthApprox` computes
+/// it (`scan_totals`): NCBI's whole bytes (`ncbi_whole_bytes`), four bases a byte and `oid & 3`,
+/// without the overflow of NCBI's 32-bit product from `2^29` whole bytes on, where NCBI's build
+/// wraps (`ncbi_nucleotide_length`, approved exception 40: blastdbcmd `-info` of a GI-list alias
+/// over such offsets prints the true totals where NCBI prints those of the wrapped lengths, the
+/// frozen rows `ap_*` of `nonasc_xprog`, test `nonasc_approx_length_info_parity`). It is
 /// negative where the ambiguity offset is not past the sequence's start (`amb == seq` gives
-/// `oid & 3 - 4`) or the wrapped product is.
-fn approx_nucleotide_length(seq: &[u32], amb: &[u32], i: usize, oid: u32) -> i32 {
-    let whole_bytes = (i64::from(amb[i]) - i64::from(seq[i]) - 1) as i32;
-    whole_bytes.wrapping_mul(4).wrapping_add((oid & 3) as i32)
+/// `oid & 3 - 4`) and where the offsets lie `2^31` bytes or more apart.
+fn approx_nucleotide_length(seq: &[u32], amb: &[u32], i: usize, oid: u32) -> i64 {
+    super::ncbi_nucleotide_length(super::ncbi_whole_bytes(seq[i], amb[i]), (oid & 3) as u8)
 }
 
 #[cfg(test)]

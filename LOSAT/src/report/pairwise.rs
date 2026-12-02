@@ -848,6 +848,10 @@ pub struct PairwiseDatabase {
     /// whose report the prolog and the epilog show before this one's
     /// (`write_blast_database_header`, `write_final_database_block`); `None` elsewhere.
     pub domain: Option<Arc<PairwiseDatabase>>,
+    /// The lines that the opening of each name of the list writes to NCBI's standard error stream
+    /// (`seqdb::NameRecord::open_cerr`, in the order of the list): BLAST XML's report data of
+    /// each query reads the names again and writes them again (`XmlRun::db_lines`).
+    pub reopen_cerr: Vec<Vec<u8>>,
 }
 
 impl PairwiseDatabase {
@@ -878,6 +882,7 @@ impl PairwiseDatabase {
                 .is_none(),
             databases,
             domain: None,
+            reopen_cerr: Vec::new(),
         }
     }
 }
@@ -4111,8 +4116,7 @@ pub(crate) fn blastp_section_frees(
 /// and whose HSPs `hsps_of` makes from it (the program's `section_hsps`). Asked before any format of the
 /// search's call is written, for a query whose own record is one of the subjects (`is_query`,
 /// `-parse_deflines`), so that the refusal comes before the first byte of the call's reports (in
-/// a block search, of the query's block), as the other refusals of such a record
-/// (`believed::refuse_shared_masks`). Only a `-subject` search has such a subject, whose hits
+/// a block search, of the query's block). Only a `-subject` search has such a subject, whose hits
 /// `joins` never shows in another subject's.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(

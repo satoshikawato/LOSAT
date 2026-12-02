@@ -19,7 +19,6 @@ use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
 use crate::report::query_bioseq::QueryRecordRef;
 use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
-use crate::seqid::ParsedSeqId;
 
 /// The Bioseq that the writers read for one reported subject in place of its own (line RG item
 /// X7-2, decision XT-X7-2b: the one carrier of another Bioseq's record): the record as NCBI's
@@ -196,15 +195,15 @@ fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
 
 impl ShownBioseq {
     /// The Bioseq of the holder whose record is `holder_record` (its own record as the reports
-    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id
-    /// `alignment_id`. `Err` as [`ParsedSubject::shown_by`]'s.
+    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id of the
+    /// subject `subject` (its own record). `Err` as [`ParsedSubject::shown_by`]'s.
     pub fn new(
         holder_record: &ParsedSubject,
         holder: DbSequence,
         line: usize,
-        alignment_id: &ParsedSeqId,
+        subject: &ParsedSubject,
     ) -> Result<Self, String> {
-        let record = ParsedSubject::shown_by(holder_record, line, alignment_id)?;
+        let record = ParsedSubject::shown_by(holder_record, line, subject)?;
         Ok(Self {
             record: Arc::new(record),
             source: holder,

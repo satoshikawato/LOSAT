@@ -948,13 +948,13 @@ describe('Coordinator', () => {
     // A failed run whose output ended with `fail` but holds no warning keeps none.
     const silent = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, silent, 'running');
-    engine.fail(silent, 'LOSAT engine error: Empty CBlastQueryVector', undefined, '');
+    engine.fail(silent, 'LOSAT engine error: Empty sequence list', undefined, '');
     await waitFor(coordinator, silent, 'failed');
     expect('diagnostics' in viewOf(coordinator, silent)!.record).toBe(false);
 
     const plain = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, plain, 'running');
-    engine.fail(plain, 'LOSAT engine error: Empty CBlastQueryVector');
+    engine.fail(plain, 'LOSAT engine error: Empty sequence list');
     await waitFor(coordinator, plain, 'failed');
     expect('diagnostics' in viewOf(coordinator, plain)!.record).toBe(false);
 

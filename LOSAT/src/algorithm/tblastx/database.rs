@@ -49,6 +49,10 @@ use super::subjects::SubjectSetNumbers;
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct TblastxDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// Whether the first header of some volume holds parsed Seq-ids (`shared::check_seqids`).
     parsed: bool,
@@ -77,6 +81,14 @@ impl TblastxDatabase {
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    /// Sets whether the search's scan of the database stops at the first sequence of negative
+    /// length (NCBI's multithreaded DB-split scan, `SeqDb::set_mt_stop_at_negative`).
+    pub(crate) fn with_mt_stop_at_negative(mut self, stop: bool) -> Self {
+        self.db.set_mt_stop_at_negative(stop);
         self
     }
 
@@ -119,7 +131,7 @@ impl TblastxDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
         )
     }
@@ -135,7 +147,7 @@ impl TblastxDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
@@ -149,12 +161,18 @@ impl TblastxDatabase {
             settings,
             app.name(),
             app.ncbi_name(),
+            true,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, app.name()))?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_cutoffs`, `shared::check_setup_count`).
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             parsed,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -195,7 +213,7 @@ impl TblastxDatabase {
     /// total and NCBI's `Int4` count, `BlastSeqSrcGetTotLen` for the linking, the average subject
     /// length), with `-dbsize`.
     pub(crate) fn numbers(&self, dbsize: Option<i64>) -> SubjectSetNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         SubjectSetNumbers {
             total: statistics.setup_total,
             count: i64::from(statistics.setup_count),
@@ -218,7 +236,7 @@ impl TblastxDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -445,20 +463,38 @@ pub(crate) type ReportedStores = BTreeMap<u32, ReportedStore>;
 /// (`report::engine_counts`, `report::stored_engine_identities`).
 #[derive(Clone)]
 pub(crate) struct ReportedStore {
-    /// The stored letters (`XDbStream::read_shared`): the rows of the reports.
+    /// The stored letters as NCBI's data loader gives them (`XDbStream::read_shown`): the rows of
+    /// the reports.
     pub(crate) shown: Arc<PackedNucleotide>,
     /// The letters of the re-evaluation (`XDbStream::read_stage`: with `-db_hard_mask`, `B` over
-    /// the masked bases; otherwise the same store as `shown`): the engine's identities and
-    /// positives.
+    /// the masked bases; otherwise the stream's store, which `shown` is too where NCBI's data
+    /// loader gives the same letters): the engine's identities and positives.
     pub(crate) engine: Arc<PackedNucleotide>,
 }
 
 impl ReportedStore {
-    /// The letters of sequence `ordinal` of `stream`.
-    fn read(stream: &XDbStream<'_>, ordinal: usize) -> Result<Self> {
-        let shown = stream.read_shared(ordinal)?;
-        // Without a hard mask this is `shown` again (the stream shares a store while it is held).
+    /// The letters of sequence `ordinal` of `stream` (a fetch of its ambiguity data, which the
+    /// re-evaluation of its HSPs read before: `XDbStream::fetched`), or, for a holder of another
+    /// subject's record, of the subject's parts that the reports read of it (`holder`,
+    /// `shared::LoadedParts`: NCBI's data loader reads its slices up to the one that holds the
+    /// last base read, `XDbStream::fetched_to`).
+    fn read(
+        stream: &XDbStream<'_>,
+        ordinal: usize,
+        holder: Option<shared::LoadedParts>,
+    ) -> Result<Self> {
+        let shown = stream.read_shown(ordinal)?;
+        // Without a hard mask this is the store of `read_shown` again (the stream shares a store
+        // while it is held).
         let engine = stream.read_stage(ordinal)?;
+        match holder.map(|parts| parts.to(shown.len())) {
+            None => stream.fetched(ordinal, stream.traceback_fetch())?,
+            Some(0) => {}
+            Some(to) => {
+                let end = crate::seqdb::loader_end(shown.len(), to);
+                stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
+            }
+        }
         Ok(Self { shown, engine })
     }
 }
@@ -479,7 +515,7 @@ pub(crate) fn read_reported(
             continue;
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = stores.entry(ordinal) {
-            entry.insert(ReportedStore::read(stream, ordinal as usize)?);
+            entry.insert(ReportedStore::read(stream, ordinal as usize, None)?);
         }
     }
     Ok(())
@@ -644,7 +680,7 @@ fn pairwise_read_order<'h>(
     )
 }
 
-/// The subjects of one query's report of the hits `hits` for `HitLoads::of` where the run's
+/// The subjects of one query's report of the hits `hits` for `HitLoads::of_call` where the run's
 /// formats are pairwise (`pairwise`: how the report reads them, with `after` a pairwise one): the
 /// report's reads (`pairwise_read_order`). `None` otherwise.
 fn pairwise_keys(
@@ -692,73 +728,94 @@ pub(crate) fn batch_prefetch(
 }
 
 /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
-/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded`; [`loaded_subjects`]
-/// of the batch alone, `format` and `rows`: the first format's), for a later batch's stop and the
-/// walks of the later batches' reports: where each batch's reports are a call of their own
-/// (`batch_loads_before`; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
+/// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`;
+/// [`loaded_subjects`] of the batch alone, `format` and `rows`: the first format's), for a later
+/// batch's stop and the walks of the later batches' reports: where each batch's reports are a
+/// call of their own
+/// ([`BatchBefore`]; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
 /// hits number them (`q_idx`, from 0 in the batch), `start` its first query in the call (the
 /// record's name of the batch); `seen`: the query Bioseqs that the scopes find for the reported
-/// subjects, in the numbering of the hits (a found subject was not loaded).
-pub(crate) fn note_loaded(
+/// subjects, in the numbering of the hits (a found subject was not loaded). `walked`: the walk of
+/// the batch's loads ([`reported_subjects`]): its loads that NCBI's places answered with another
+/// sequence than the lookup's (`HitLoads::held_loads`), which the record takes instead of the
+/// subjects' own, and its `m_Ids` (`WalkIds`), which tells which of the batch's sequences
+/// registered a handle last (review 2 of line DBID hr2b, M-2, finding A; line DBID ord-hold's
+/// `WalkOrder`).
+fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
     (titles, seen): (&DatabaseTitles, crate::report::query_bioseq::FoundFrom<'_>),
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    (held, walk): (
+        &[&crate::report::db_subject::HeldLoad],
+        Option<&crate::report::db_subject::WalkIds>,
+    ),
 ) {
     if database.parsed_seqids() {
         let batch = [queries];
-        database.taxdb.note_loaded(start, || {
-            loaded_subjects(
-                LoadedBefore {
-                    hits: ordered,
-                    spans: &batch,
-                    format,
-                    rows,
-                    cuts: shared::XmlCuts::NONE,
-                },
-                (titles, seen),
-            )
-            .map(|(_, subject)| subject)
-        });
+        database.taxdb.note_loaded_with(
+            start,
+            || {
+                loaded_subjects(
+                    LoadedBefore {
+                        hits: ordered,
+                        spans: &batch,
+                        format,
+                        rows,
+                        cuts: shared::XmlCuts::NONE,
+                    },
+                    (titles, seen),
+                )
+                .map(|(_, subject)| subject)
+            },
+            (held, walk.map(crate::report::db_subject::WalkIds::order)),
+        );
     }
 }
 
-/// The loads of NCBI's data loader before the reports of one call of the batch loop, whose hits are
-/// `ordered` (in report order, by query from 0: the call's queries `start..start + queries` of the
-/// run): where each batch's reports are a call of their own (`per_batch`: the report stream, or the
-/// held writes after the loop, `report_stream::Writes`), the run's record of the batches before
-/// (`shared::TaxdbRun::loads_before` of the batch, taken before [`note_loaded`] records this one
-/// for the next call and the later batches' stops), as BLASTN's and BLASTX's reports of a batch
-/// start from it; the run's first call, a database without parsed Seq-ids (which loads nothing that
-/// a later load finds) and the one call of every batch start from the calls before
+/// The loads of NCBI's data loader before the reports of one call of the batch loop
+/// ([`batch_loads_before`]), and where each batch's reports are a call of their own, the rows of
+/// the first format by which the call records its batch for the next call and the later batches'
+/// stops after its walk (`note`, [`note_loaded`], made by [`reported_subjects`]).
+pub(crate) struct BatchBefore {
+    loads: crate::report::db_subject::LoadsBefore,
+    note: Option<SubjectFetch>,
+}
+
+/// The loads of NCBI's data loader before the reports of one call of the batch loop, the call's
+/// queries from `start` of the run: where each batch's reports are a call of their own
+/// (`per_batch`: the report stream, or the held writes after the loop, `report_stream::Writes`),
+/// the run's record of the batches before (`shared::TaxdbRun::loads_before` of the batch;
+/// [`reported_subjects`] records this one after its walk, [`note_loaded`], for the next call and
+/// the later batches' stops), as BLASTN's and BLASTX's reports of a batch start from it; the
+/// run's first call, a database without parsed Seq-ids (which loads nothing that a later load
+/// finds) and the one call of every batch start from the calls before
 /// (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads of all its batches).
+/// `rows`: the first format's (for the record).
 pub(crate) fn batch_loads_before(
     database: &TblastxDatabase,
-    ordered: &[TblastxHsp],
-    (start, queries): (usize, usize),
-    (titles, seen): (&DatabaseTitles, crate::report::query_bioseq::FoundFrom<'_>),
-    (format, rows): (shared::PrefetchFormat, SubjectFetch),
+    start: usize,
+    rows: SubjectFetch,
     per_batch: bool,
-) -> crate::report::db_subject::LoadsBefore {
+) -> BatchBefore {
     if !per_batch {
-        return database.taxdb.calls_before();
+        return BatchBefore {
+            loads: database.taxdb.calls_before(),
+            note: None,
+        };
     }
-    let before = if start == 0 || !database.parsed_seqids() {
+    let loads = if start == 0 || !database.parsed_seqids() {
         database.taxdb.calls_before()
     } else {
         database.taxdb.loads_before(Some(start))
     };
-    note_loaded(
-        database,
-        ordered,
-        (start, 0..queries),
-        (titles, seen),
-        (format, rows),
-    );
-    before
+    BatchBefore {
+        loads,
+        note: Some(rows),
+    }
 }
 
 /// The query batches of the run before a batch's prefetch that the loop holds
@@ -862,7 +919,7 @@ pub(crate) struct ReportedSubjects {
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
-/// by ordinal id) do at each subject's `Hit` (`HitLoads::of`, the one answer, by ordinal id):
+/// by ordinal id) do at each subject's `Hit` (`HitLoads::of_call`, the one answer, by ordinal id):
 /// `prefetch` tells by the hits' query index whether its batch loads one by one
 /// (`BatchPrefetch::report_read`), `after` what the formats do after a subject whose lookup
 /// throws (`FormatThrow::of_outfmts`), `identities` the engine's identities of a hit
@@ -871,10 +928,12 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
 /// are the call's first loads after `before`: the run's record of the batches before where each
 /// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does. A subject that the scope of the reporting query's batch
-/// finds as a query (`seen`, `found_keys`) is loaded by none of them.
+/// (`batch_loads_before`, `HitLoads::of_noted`); `base` is the call's first query in the run,
+/// which numbers its batches as the record does. A subject that the scope of the reporting query's
+/// batch finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder
+/// that no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
+    db: &SeqDb,
     ordered: &[TblastxHsp],
     (prefetch, seen): (
         &shared::BatchPrefetch,
@@ -888,7 +947,7 @@ fn hit_loads(
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
-) -> HitLoads {
+) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let reports: Vec<&[TblastxHsp]> = ordered
         .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
         .collect();
@@ -896,7 +955,7 @@ fn hit_loads(
         found: found_keys(seen, &reports),
         ..Default::default()
     };
-    HitLoads::of_call(
+    HitLoads::of_noted(
         before,
         after,
         reports.iter().map(|hits| {
@@ -916,7 +975,7 @@ fn hit_loads(
         }),
         |ordinal| titled_parsed(titles, ordinal),
         |report, hit| identities(&reports[report][hit]),
-        &call,
+        (&call, &|holder| shared::holder_lines(db, holder)),
     )
 }
 
@@ -1064,7 +1123,11 @@ pub(crate) fn report_loads(
         prefetch_fails,
     };
     run.loads(
-        (database.taxdb.calls_before(), found_keys(seen, &[ordered])),
+        (
+            database.taxdb.calls_before(),
+            found_keys(seen, &[ordered]),
+            &|holder| shared::holder_lines(&database.db, holder),
+        ),
         [(read, keys)],
         |ordinal| titled_parsed(titles, ordinal),
         |_, subject| subjects[subject].iter().map(&identities).max().unwrap_or(0),
@@ -1177,6 +1240,34 @@ pub(crate) fn parsed_shown(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
+/// The parts of each subject, by rank (`ordered` names the subjects by rank, of `subjects`), that
+/// the reports read of a holder through NCBI's data loader (`shared::LoadedParts`): each HSP's
+/// subject range where its query's batch prefetches it (`BatchPrefetch::prefetches`), flipped for
+/// a query frame on the minus strand with a subject frame on the plus strand, and, where a report
+/// reads the aligned strings (`strings`), the range with, on a subject frame on the minus strand,
+/// its mirrored bases.
+fn x_ranked_parts(
+    ordered: &[TblastxHsp],
+    prefetch: &shared::BatchPrefetch,
+    strings: bool,
+    subjects: usize,
+) -> Vec<shared::LoadedParts> {
+    let mut ranked = vec![shared::LoadedParts::default(); subjects];
+    for hsp in ordered {
+        let hit = &hsp.hit;
+        let subject_minus = hsp.subject_frame < 0;
+        ranked[hit.s_idx as usize].add(
+            (hit.s_start.min(hit.s_end) - 1, hit.s_start.max(hit.s_end)),
+            prefetch
+                .prefetches(hit.q_idx as usize)
+                .then_some(hit.query_frame < 0 && !subject_minus),
+            strings.then_some(subject_minus),
+        );
+    }
+    ranked
+}
+
 /// The length and, where a report reads letters (`stores`), the store of database sequence
 /// `ordinal`, whose letters and length the reports of a subject read (`reported_subjects`: the
 /// subject's own, or the holder whose record NCBI writes for it): the call's reads
@@ -1184,7 +1275,8 @@ pub(crate) fn parsed_shown(
 /// report reads letters and given `stream`, a read of it now, as those read it: a holder that only a
 /// query batch before reported, where each batch's reports are a call of their own whose reads the
 /// loop drops after it (`report_stream`; NCBI reads the holder by its ordinal id in any batch, as
-/// `shared::ShownHolders::shown` does for the other programs).
+/// `shared::ShownHolders::shown` does for the other programs), whose parts that the reports read
+/// are `holder` (`ReportedStore::read`).
 fn written_letters(
     database: &TblastxDatabase,
     (stores, read_lengths, stream): (
@@ -1193,6 +1285,7 @@ fn written_letters(
         Option<&XDbStream<'_>>,
     ),
     ordinal: u32,
+    holder: Option<shared::LoadedParts>,
 ) -> Result<(u32, Option<ReportedStore>)> {
     let unread = || {
         format!(
@@ -1206,7 +1299,9 @@ fn written_letters(
         Some(stores) => {
             let store = match stores.get(&ordinal) {
                 Some(store) => store.clone(),
-                None => ReportedStore::read(stream.with_context(unread)?, ordinal as usize)?,
+                None => {
+                    ReportedStore::read(stream.with_context(unread)?, ordinal as usize, holder)?
+                }
             };
             Ok((fits(store.shown.len()), Some(store)))
         }
@@ -1235,7 +1330,9 @@ fn written_letters(
 /// `hit_loads`, after the loads `before`, `batch_loads_before`, with the hits' engine
 /// `identities`, `hit_identities`; `base`: the call's first query in the run, `queries` its
 /// number of queries; `writers`: the reports as line RG item X7 sorts them,
-/// `shared::ShownHolders`).
+/// `shared::ShownHolders`). Where each batch's reports are a call of their own, the call's batch is
+/// recorded after that walk, with the walk's loads that NCBI's places answered with another
+/// sequence and its order ([`note_loaded`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1259,7 +1356,7 @@ pub(crate) fn reported_subjects(
     (queries, base): (usize, usize),
     spans: &[std::ops::Range<usize>],
     seen: crate::report::query_bioseq::FoundFrom<'_>,
-    before: crate::report::db_subject::LoadsBefore,
+    before: BatchBefore,
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
@@ -1275,8 +1372,26 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before, base);
-    let loads = hit_loads(ordered, (&prefetch, seen), after, titles, identities);
+    let after = (after, pairwise, before.loads, base);
+    let (loads, walk) = hit_loads(
+        &database.db,
+        ordered,
+        (&prefetch, seen),
+        after,
+        titles,
+        identities,
+    );
+    if let Some(rows) = before.note {
+        note_loaded(
+            database,
+            ordered,
+            (base, 0..queries),
+            (titles, seen),
+            (format, rows),
+            (&loads.held_loads(0..queries), walk.as_ref()),
+        );
+    }
+    drop(walk);
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -1309,11 +1424,18 @@ pub(crate) fn reported_subjects(
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Tblastx, Some(writers)),
         database.program,
+        lookups,
     );
+    // Whether a report reads the aligned strings (`shared::LoadedParts`), and the parts of the
+    // subjects, by rank, that the reports read of their holders.
+    let strings = writers.reads_aligned_rows();
+    let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1363,7 +1485,10 @@ pub(crate) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;
@@ -1374,12 +1499,27 @@ pub(crate) fn reported_subjects(
                 written.record.first_title().to_vec()
             }
         };
+        // The reports read the subject's parts of a holder (another sequence;
+        // `shared::LoadedParts`), whose reads are gathered by rank at the first holder; NCBI's
+        // re-evaluation reads the subject itself whole.
+        let holder = if read_ordinal == ordinal {
+            None
+        } else {
+            let ranked = ranked_parts
+                .get_or_insert_with(|| x_ranked_parts(ordered, &prefetch, strings, ordinals.len()));
+            let parts = ranked[rank];
+            shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
+                shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), database.program)
+            })?;
+            Some(parts)
+        };
         // A holder that the call's batches do not report is read from the stream.
         let holder_stream = stream.filter(|_| read_ordinal != ordinal);
         let (length, store) = written_letters(
             database,
             (stores, read_lengths, holder_stream),
             read_ordinal,
+            holder,
         )?;
         lengths.push(length);
         kept.extend(store);

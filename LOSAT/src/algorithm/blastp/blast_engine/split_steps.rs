@@ -123,10 +123,22 @@ pub(super) fn batch_failure(
 /// query's batch, `skipped`: no valid context), whose setup's failure (`batch_failure`) comes
 /// after the reports of the batches before; 0 where the call searches no batch.
 pub(super) fn first_searched_query(batches: &[seq_range::RangedBatch], skipped: &[bool]) -> usize {
-    batches
-        .iter()
-        .find(|batch| !batch.searched.is_empty() && !skipped[batch.searched.start])
-        .map_or(0, |batch| batch.searched.start)
+    searched_batches(batches, skipped)
+        .find(|&(_, searched)| searched)
+        .map_or(0, |(first, _)| first)
+}
+
+/// Each batch of the call (`batches`) with its first query and whether NCBI searches it (not
+/// where it skips the batch, `skipped`: no valid context), in order: the batches of the search
+/// start's posts (`common::database::first_search_start`).
+pub(super) fn searched_batches<'a>(
+    batches: &'a [seq_range::RangedBatch],
+    skipped: &'a [bool],
+) -> impl Iterator<Item = (usize, bool)> + 'a {
+    batches.iter().map(|batch| {
+        let first = batch.searched.start;
+        (first, !batch.searched.is_empty() && !skipped[first])
+    })
 }
 
 /// The text of NCBI's engine error of a failed setup check of a batch (`SplitBatchSteps`' setup
@@ -150,10 +162,7 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
         Ok(text) => return crate::blastinput::app::engine_error(text.0),
         Err(error) => error,
     };
-    match error.downcast::<PreliminaryReadError>() {
-        Ok(read) => crate::blastinput::app::engine_error(read.as_bytes()),
-        Err(error) => error,
-    }
+    crate::algorithm::common::database::batch_read_error(error)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-982 (cited at

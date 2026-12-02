@@ -16,7 +16,8 @@ use crate::seqdb::{id_list, seqidlist, SearchPath, SeqDb, SeqDbError, SeqType};
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::wording::{DATABASE_ERROR, QUERY_OPTIONS_ERROR, USER_MANUAL_FOOTER};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};
-use crate::writedb::binary_list::gi_list_bytes;
+use crate::writedb::binary_list::write_gi_list;
+use crate::writedb::ofstream::OfStream;
 use crate::writedb::seqidlist_writer::{seqidlist_bytes, SeqidlistError};
 use crate::writedb::time::LocalTime;
 
@@ -81,7 +82,7 @@ pub(super) fn run(
             1
         }
         Err(Failure::Arg(text)) => {
-            diag.post_bytes(&[b"Command line argument error: ".as_slice(), &text].concat());
+            diag.post_arg_error(&text);
             1
         }
         Err(Failure::Exception(exception)) => {
@@ -146,21 +147,23 @@ fn gi_ids(bytes: &[u8]) -> Vec<i64> {
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:343-382
 // The output (`CNcbiOfstream` in binary mode, whose failure is not reported) is made, or emptied,
 // after the input is opened and before it is read: an output that is the input leaves nothing to
-// read.
-/// `ConvertGiFile` of the opened input `input` into the binary GI list file `output`; the number
-/// of GIs.
-fn convert_gi_list(mut input: impl Read, output: &Path) -> usize {
-    let mut file = std::fs::File::create(output).ok();
+// read. `ConvertGiFile` writes the list into the stream and then posts its count, and the stream
+// closes at the end of the caller's scope, after the post: the post that meets a closed pipe ends
+// NCBI's process with the bytes its file buffer still holds unwritten (an empty file for a list
+// of fewer than 8,192 bytes; NCBI BLAST+ 2.17.0, line RG item T8c round 3).
+/// `ConvertGiFile` of the opened input `input` into the binary GI list file `output`: the stream,
+/// still open (its caller posts the count, then drops it), and the number of GIs.
+fn convert_gi_list(mut input: impl Read, output: &Path) -> (OfStream, usize) {
+    let mut file = OfStream::create(output);
     let mut bytes = Vec::new();
     // NCBI's loop ends at the stream's failure: the bytes read before it are the input.
     let _ = input.read_to_end(&mut bytes);
     let ids = gi_ids(&bytes);
-    if let Some(file) = &mut file {
-        let _ = file.write_all(&gi_list_bytes(&ids));
-    }
-    ids.len()
+    write_gi_list(&ids, &mut |word| file.write(word));
+    (file, ids.len())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:634-651
@@ -174,8 +177,13 @@ fn convert_gi_file(args: &Args, stdin: &mut Cin<'_>, diag: &mut Diag) -> Result<
         Some(name) => PathBuf::from(name),
         None => path_from_bytes([&*os_str_bytes(gi_file_in), b".bgl"].concat()),
     };
-    let count = convert_gi_list(input, &gi_file_out);
+    let (file, count) = convert_gi_list(input, &gi_file_out);
     diag.post(&format!("Converted {count} GIs into binary GI file"));
+    drop(file);
+    // A post that met a closed pipe ended NCBI's process there (`Diag::closed`).
+    if diag.closed() {
+        return Ok(());
+    }
     if !gi_file_out.is_file() {
         return Err(Failure::SeqDb(
             [&*path_bytes(&gi_file_out), b" not written"].concat(),
@@ -303,7 +311,7 @@ fn create_alias_file(
             // An input that does not open reads as empty (`ifstream`).
             let input = files::open_text_file(path_of_bytes(&ifname).as_os_str())
                 .unwrap_or_else(|_| Box::new(std::io::empty()));
-            let count = convert_gi_list(input, &path_of_bytes(&gilist));
+            let (file, count) = convert_gi_list(input, &path_of_bytes(&gilist));
             let converted = format!("Converted {count} GIs from ");
             let line = [
                 converted.as_bytes(),
@@ -312,38 +320,30 @@ fn create_alias_file(
                 gilist.as_slice(),
             ];
             diag.post_bytes(&line.concat());
+            drop(file);
+            if diag.closed() {
+                return Ok(());
+            }
         }
     }
+    // Each `CSeqDB` writes the lines of the alias files' id lists it reads as it builds its OID
+    // list (`SeqDb::open_in_cerr`), before the log line or the error that follows.
     if let Some(dblist) = args.bytes("dblist") {
-        SeqDb::open_in(&dblist, seqtype, &search_path(settings)).map_err(Failure::Reader)?;
+        let mut cerr = Vec::new();
+        let opened = SeqDb::open_in_cerr(&dblist, seqtype, &search_path(settings), &mut cerr);
+        diag.cerr_lines(cerr);
+        opened.map_err(Failure::Reader)?;
     }
-    let created = if has(args, "dblist") || has(args, "dblist_file") {
-        let databases = names_to_aggregate(args, "dblist", "dblist_file", stdin)?;
-        let databases: Vec<&[u8]> = databases.iter().map(Vec::as_slice).collect();
-        Some(alias_file::create_alias_file(
-            &out,
-            &databases,
-            seqtype,
-            &gilist,
-            &title,
-            FilterType::GiList,
-            &search_path(settings),
-        )?)
-    } else if let Some(num_volumes) = args.integer("num_volumes") {
-        Some(alias_file::create_volumes_alias_file(
-            &out,
-            u32::try_from(num_volumes).unwrap_or_default(),
-            seqtype,
-            &title,
-            &search_path(settings),
-        )?)
-    } else if let Some(db) = args.bytes("db") {
-        list_alias_file(args, &db, &out, seqtype, &gilist, &title, settings)?
-    } else {
-        None
-    };
-    if let Some(line) = created {
+    let mut cerr = Vec::new();
+    let created = new_alias_file(
+        args, settings, stdin, seqtype, &out, &gilist, &title, &mut cerr,
+    );
+    diag.cerr_lines(cerr);
+    if let Some(line) = created? {
         diag.post_bytes(&line);
+        if diag.closed() {
+            return Ok(());
+        }
     }
     if has(args, "vdblist") || has(args, "vdblist_file") {
         let (extension, append) = match (seqtype, has(args, "dblist") || has(args, "dblist_file")) {
@@ -362,6 +362,47 @@ fn create_alias_file(
     Ok(())
 }
 
+/// The alias file of `-dblist` (`-dblist_file`), `-num_volumes` or `-db`; `Ok(Some)` is the log
+/// line, the lines of the reader's opens go to `cerr`.
+fn new_alias_file(
+    args: &Args,
+    settings: &ApplicationSettings,
+    stdin: &mut Cin<'_>,
+    seqtype: SeqType,
+    out: &[u8],
+    gilist: &[u8],
+    title: &[u8],
+    cerr: &mut Vec<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(if has(args, "dblist") || has(args, "dblist_file") {
+        let databases = names_to_aggregate(args, "dblist", "dblist_file", stdin)?;
+        let databases: Vec<&[u8]> = databases.iter().map(Vec::as_slice).collect();
+        Some(alias_file::create_alias_file(
+            out,
+            &databases,
+            seqtype,
+            gilist,
+            title,
+            FilterType::GiList,
+            &search_path(settings),
+            cerr,
+        )?)
+    } else if let Some(num_volumes) = args.integer("num_volumes") {
+        Some(alias_file::create_volumes_alias_file(
+            out,
+            u32::try_from(num_volumes).unwrap_or_default(),
+            seqtype,
+            title,
+            &search_path(settings),
+            cerr,
+        )?)
+    } else if let Some(db) = args.bytes("db") {
+        list_alias_file(args, &db, out, seqtype, gilist, title, settings, cerr)?
+    } else {
+        None
+    })
+}
+
 /// Whether `-oid_masks` names the exclude-model masks (`fExcludeModel` of NCBI's `int`).
 fn exclude_model(mask: i32) -> bool {
     (mask as u64) & crate::seqdb::oid_mask::EXCLUDE_MODEL != 0
@@ -371,7 +412,8 @@ fn exclude_model(mask: i32) -> bool {
 // `-db` is split at spaces as `-dblist` is (the overload of `CWriteDB_CreateAliasFile` with a
 // name, writedb.cpp:330-340). A `-seqidlist` or `-taxidlist` file must exist; the OID mask
 // database writes no log line.
-/// The alias file of `-db` and its list or OID masks; `Ok(Some)` is the log line.
+/// The alias file of `-db` and its list or OID masks; `Ok(Some)` is the log line, the lines of the
+/// reader's opens go to `cerr`.
 fn list_alias_file(
     args: &Args,
     db: &[u8],
@@ -380,6 +422,7 @@ fn list_alias_file(
     gilist: &[u8],
     title: &[u8],
     settings: &ApplicationSettings,
+    cerr: &mut Vec<Vec<u8>>,
 ) -> Result<Option<Vec<u8>>, Failure> {
     let (list, filter) = if has(args, "gilist") {
         (Cow::Borrowed(gilist), FilterType::GiList)
@@ -388,7 +431,8 @@ fn list_alias_file(
     } else if let Some(list) = args.bytes("taxidlist") {
         (list, FilterType::TaxIdList)
     } else if let Some(mask) = args.integer("oid_masks") {
-        alias_file::create_oid_mask_db(db, out, seqtype, mask, title, &search_path(settings))?;
+        let path = search_path(settings);
+        alias_file::create_oid_mask_db(db, out, seqtype, mask, title, &path, cerr)?;
         return Ok(None);
     } else {
         return Ok(None);
@@ -404,6 +448,7 @@ fn list_alias_file(
         title,
         filter,
         &search_path(settings),
+        cerr,
     )?))
 }
 

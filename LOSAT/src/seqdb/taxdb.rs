@@ -165,15 +165,18 @@ pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
 
 /// The line a BLAST+ program writes to standard error for an `ERR_POST` of
 /// `text` (observed with BLAST+ 2.17.0: `Error: [blastp] Error: Tax database
-/// file has wrong magic number.`). `program` is the name of the program, as
-/// it appears after `-version`, in lower case.
+/// file has wrong magic number.`). `prefix` is the application's diagnostic
+/// prefix (`SetDiagPostPrefix`): the name of the program, as it appears after
+/// `-version`, in lower case; `None` for blast_formatter, which sets none
+/// (`Error: Error: Offset error at end of taxdb file.`,
+/// `algorithm::common::database::TaxdbRun::unprefixed`).
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
-pub fn err_post_line(program: &str, text: &str) -> String {
+pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
         crate::ncbi_exception::Severity::Error,
         None,
-        crate::ncbi_exception::program_prefix(program),
+        prefix,
         text.as_bytes(),
     ))
     .expect("UTF-8 parts");

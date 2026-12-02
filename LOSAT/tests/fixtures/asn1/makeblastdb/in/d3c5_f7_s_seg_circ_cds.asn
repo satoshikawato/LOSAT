@@ -1,0 +1,10 @@
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "B" }, descr { title "b", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { data cdregion { frame one }, location int { from 0, to 14, strand plus, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 4, strand plus, id local str "N" } } } } } } },
+    seq { id { local str "S" }, descr { molinfo { biomol genomic } }, inst { repr seg, mol dna, length 30, ext seg { int { from 0, to 29, id local str "N" } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}

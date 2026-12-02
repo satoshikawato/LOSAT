@@ -166,6 +166,10 @@ jobs:
       # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
       - name: Fixture harness limit tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_db_search_fixtures.py'
+      # No NCBI counterpart: the trace reader, candidate list, allow-table check and row comparison
+      # of the read-set guard (below, in the fast output regressions job).
+      - name: Read-set guard tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_readset_guard.py'
       # No NCBI counterpart: the one replacement of a checkout-path prefix (Owner 2026-11-05): the
       # Stage G runs pass a run root of the frozen prefix's length, which outputs get back as the prefix.
       - name: Frozen path prefix tests
@@ -583,6 +587,17 @@ jobs:
       - name: Floating-point contract (release binary)
         if: steps.select.outputs.programs != 'none'
         run: python3 LOSAT/tests/check_fp_contract.py binary --losat LOSAT/target/release/losat
+      # No NCBI counterpart: LOSAT refuses a -logfile that names a file the run reads (line WQA D23).
+      # Each row of LOSAT/tests/readset_guard_rows.tsv runs under strace; every file it opens to read
+      # is refused as -logfile, and every file refused is opened or allowed by readset_guard_allow.tsv;
+      # a path it looks for and does not find, as -logfile, is refused or changes nothing in the run;
+      # a row's known column lists the findings that open items own, and any other difference fails.
+      # GitHub's Ubuntu 24.04 image (20261122.23.1) has /usr/bin/strace; an image without it gets it from apt.
+      - name: Read-set guard (strace)
+        if: steps.select.outputs.programs != 'none'
+        run: |
+          command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq strace; }
+          python3 LOSAT/tests/readset_guard.py --losat LOSAT/target/release/losat --out .tmp/readset-guard
       - name: Output hashes, frozen hashes and outfmt 0 fixtures
         if: steps.select.outputs.programs != 'none'
         # LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): every run records which side its conditional

@@ -1728,10 +1728,10 @@ pub(super) fn reported_subjects(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct HeldReach {
     /// The highest base (from 1) of a plus frame's places.
-    plus: i32,
+    plus: i64,
     /// The highest base of a minus frame's places in a subject of no bases (0 or less), if an
     /// HSP is on one.
-    minus: Option<i32>,
+    minus: Option<i64>,
 }
 
 impl HeldReach {
@@ -1762,8 +1762,9 @@ impl HeldReach {
     }
 
     /// The highest base of the places in a subject of `length` bases.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1031-1062
     fn end(self, length: usize) -> Result<usize> {
-        let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
+        let length = i64::try_from(length).context("TBLASTN subject length out of range")?;
         let end = self
             .minus
             .map_or(self.plus, |minus| self.plus.max(length + minus));

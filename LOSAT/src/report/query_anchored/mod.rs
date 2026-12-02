@@ -207,7 +207,8 @@ impl Hsps {
         // non-gap subject start (`subject_origin`) so `Segment` stays 20 bytes.
         let subject_origin = starts
             .chunks_exact(2)
-            .filter_map(|pair| (pair[1] >= 0).then(|| pair[1] as u64 + subject_offset))
+            .filter(|pair| pair[1] >= 0)
+            .map(|pair| pair[1] as u64 + subject_offset)
             .min()
             .unwrap_or(0);
         let query_pos =

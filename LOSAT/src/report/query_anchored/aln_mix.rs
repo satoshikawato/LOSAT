@@ -418,7 +418,7 @@ impl Mix {
     /// Converts an absolute 64-bit position `abs_pos` on sequence row `seq` into its `u32` key
     /// relative to `self.seqs[seq].origin`. Initializes `origin` on the first start of a subject
     /// row, and rebases existing keys if a later match on the same row starts earlier.
-    fn to_seq_rel(&mut self, seq: SeqIx, abs_pos: u64) -> u32 {
+    fn seq_rel(&mut self, seq: SeqIx, abs_pos: u64) -> u32 {
         if self.seqs[seq].key == SeqKey::Query {
             return abs_pos as u32;
         }
@@ -1015,7 +1015,7 @@ impl Mix {
             fits = self.second_row_fits(row, matched.ds_idx);
             seq2 = Some(row);
         }
-        let rel1 = self.to_seq_rel(seq1, abs1);
+        let rel1 = self.seq_rel(seq1, abs1);
         let (lo_start_i, hi_start_i) = self.place(seq1, seq2, rel1, &matched)?;
         let Some(mut row) = seq2 else {
             return Ok(());
@@ -1050,7 +1050,7 @@ impl Mix {
             };
         }
         let width2 = self.seqs[row].width;
-        let rel2 = self.to_seq_rel(row, abs2);
+        let rel2 = self.seq_rel(row, abs2);
         let mut start = rel2;
         let mut start2_i = lower_bound(&self.seqs[row].starts, rel2);
         let mut start_i = if matched.strands_differ {

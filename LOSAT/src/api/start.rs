@@ -273,12 +273,20 @@ impl RunLog {
 
     /// Writes `messages`, gathered from a search, where the run's messages go, and gives back what
     /// goes to the call's diagnostics: all of it without a target or for `cerr`, nothing for the
-    /// file of `-logfile` or no output.
-    pub(super) fn route(&mut self, messages: Vec<u8>) -> Vec<u8> {
+    /// file of `-logfile` or no output, but the texts that NCBI inserts into `cerr` itself
+    /// (`cerr`, the ranges of `messages` that hold them, in order), which go to the call's
+    /// diagnostics whatever the target, as `RunSink` sends them.
+    pub(super) fn route(&mut self, messages: Vec<u8>, cerr: &[std::ops::Range<usize>]) -> Vec<u8> {
         match &mut self.0 {
             Some(target) => {
                 let mut rest = Vec::new();
-                target.write_text(&messages, &mut rest);
+                let mut at = 0;
+                for range in cerr {
+                    target.write_text(&messages[at..range.start], &mut rest);
+                    rest.extend_from_slice(&messages[range.clone()]);
+                    at = range.end;
+                }
+                target.write_text(&messages[at..], &mut rest);
                 rest
             }
             None => messages,
@@ -333,9 +341,13 @@ impl RunSink<'_> {
 }
 
 impl Write for RunSink<'_> {
+    /// A text that NCBI inserts into `cerr` itself (`ostream::writing_cerr`: the lines of an
+    /// alias file's id list) goes to the caller's diagnostics whatever the target, as the command
+    /// line writes it on the terminal's standard error, not in the file of `-logfile`
+    /// (`ostream::terminal_cerr`).
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match (&mut self.log.0, self.to_log) {
-            (Some(target), true) => {
+            (Some(target), true) if !crate::report::ostream::writing_cerr() => {
                 target.write_text(buf, &mut *self.diagnostics);
                 Ok(buf.len())
             }

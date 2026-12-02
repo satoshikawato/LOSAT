@@ -4775,7 +4775,7 @@ fn finish_local_mode0_no_sum_stats(
         let held = x_stage.held(oid)?;
         let subject = held.nt();
         let first = match first {
-            XFirst::Main if x_stage.damaged(oid) => return Ok(None),
+            XFirst::Main if x_stage.damaged(oid)? => return Ok(None),
             XFirst::Main => None,
             XFirst::Batch(first) => first,
         };

@@ -1,0 +1,60 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nctg_0p; nctg_a
+           2 sequences; 1,351 total letters
+
+
+
+Query= q1
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+contig_1                                                              210     2e-75
+
+
+
+Query_1   1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  60
+contig_1  151  SPQPISG**AMRTVPFRTKRV..RPY*GCPR*FISCA.ERVGN*GCFSKVNLR.DRAHWS  330
+contig_1  302  ............................................................  481
+
+Query_1   61   GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  100
+contig_1  331  *CSPARSMRIFVVNQSD*PDHNDLGHPRLRADPPTR*LCL  450
+contig_1  482  ........................................  601
+
+
+Lambda      K        H        a         alpha
+   0.318    0.132    0.448    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 32232
+
+
+  Database: nctg_0p
+    Posted date:  Dec 1, 2026  9:16 PM
+  Number of letters in database: 751
+  Number of sequences in database:  1
+
+  Database: nctg_a
+    Posted date:  Dec 1, 2026  1:51 PM
+  Number of letters in database: 600
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

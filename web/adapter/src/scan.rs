@@ -29,7 +29,47 @@ pub struct ScanRecord {
     /// The number of letters that the reader stores (a gap line's too).
     pub length: u64,
     /// Count of every stored letter, upper-cased.
-    pub residue_counts: Box<[u64; 256]>,
+    pub residue_counts: ResidueCounts,
+}
+
+/// The count of each letter that a record stores: the letters present, in byte order, each with
+/// its count (never 0), so a record keeps as many counts as it has distinct letters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidueCounts(Box<[(u8, u64)]>);
+
+impl ResidueCounts {
+    /// The count of `letter` (0 when the record does not store it).
+    pub fn get(&self, letter: u8) -> u64 {
+        self.0
+            .binary_search_by_key(&letter, |&(byte, _)| byte)
+            .map_or(0, |at| self.0[at].1)
+    }
+
+    /// The letters present, in byte order, with their counts.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, u64)> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// The count of every byte.
+    pub fn to_counts(&self) -> [u64; 256] {
+        let mut counts = [0; 256];
+        for (letter, count) in self.iter() {
+            counts[letter as usize] = count;
+        }
+        counts
+    }
+
+    /// The counts of the bytes whose count is not 0 (tests build records with it; the scan's tally is the one producer).
+    #[cfg(test)]
+    pub fn from_counts(counts: &[u64; 256]) -> Self {
+        Self(
+            (0..=u8::MAX)
+                .zip(counts)
+                .filter(|&(_, &count)| count != 0)
+                .map(|(letter, &count)| (letter, count))
+                .collect(),
+        )
+    }
 }
 
 /// Why a scan failed: the reader's refusal, which the reading of the input with the same reader
@@ -104,18 +144,13 @@ pub fn to_json(scanned: &Scanned) -> String {
             record.header_offset, record.sequence_offset, record.end_offset, record.length
         );
         out.push_str(",\"residue_counts\":{");
-        let mut first = true;
-        for (byte, &count) in record.residue_counts.iter().enumerate() {
-            if count == 0 {
-                continue;
-            }
-            if !first {
+        for (at, (byte, count)) in record.residue_counts.iter().enumerate() {
+            if at > 0 {
                 out.push(',');
             }
-            first = false;
             // Printable ASCII residues are their own keys; other bytes are "0xNN".
             let key = if (0x21..=0x7e).contains(&byte) {
-                (byte as u8 as char).to_string()
+                (byte as char).to_string()
             } else {
                 format!("0x{byte:02x}")
             };
@@ -136,4 +171,59 @@ pub fn to_json(scanned: &Scanned) -> String {
     }
     out.push('}');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, residue_counts: ResidueCounts) -> ScanRecord {
+        ScanRecord {
+            id: id.to_string(),
+            header_offset: 0,
+            sequence_offset: 3,
+            end_offset: 40,
+            length: 36,
+            residue_counts,
+        }
+    }
+
+    // The *scan* JSON keys a count by its byte: printable ASCII (0x21..0x7e) is its own key, in
+    // JSON's escapes, and every other byte is "0xNN"; a record without letters has no key.
+    #[test]
+    fn residue_counts_are_keyed_by_letter_or_by_the_byte_in_hex() {
+        let mut counts = [0u64; 256];
+        for (byte, count) in [
+            (0x00, 1),
+            (0x20, 2),
+            (0x21, 3),
+            (b'"', 4),
+            (b'\\', 5),
+            (0x7e, 6),
+            (0x7f, 7),
+            (0xff, 8),
+        ] {
+            counts[byte as usize] = count;
+        }
+        let residue_counts = ResidueCounts::from_counts(&counts);
+        assert_eq!(residue_counts.iter().count(), 8);
+        assert_eq!(residue_counts.to_counts(), counts);
+        assert_eq!(residue_counts.get(0x7f), 7);
+        assert_eq!(residue_counts.get(b'A'), 0);
+        let empty = ResidueCounts::from_counts(&[0; 256]);
+        assert_eq!(empty.iter().count(), 0);
+        let scanned = Scanned {
+            records: vec![record("a", residue_counts), record("b", empty)],
+            stop: None,
+        };
+        assert_eq!(
+            to_json(&scanned),
+            concat!(
+                r#"{"records":[{"index":0,"id":"a","header_offset":0,"sequence_offset":3,"#,
+                r#""end_offset":40,"length":36,"residue_counts":{"0x00":1,"0x20":2,"!":3,"\"":4,"#,
+                r#""\\":5,"~":6,"0x7f":7,"0xff":8}},{"index":1,"id":"b","header_offset":0,"#,
+                r#""sequence_offset":3,"end_offset":40,"length":36,"residue_counts":{}}]}"#
+            )
+        );
+    }
 }

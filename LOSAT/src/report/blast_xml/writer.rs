@@ -71,11 +71,14 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>) {
 
 /// What NCBI's XML writers post on the diagnostics stream while they write a document (the 803.7
 /// post of a replaced control character, the report of an exception they catch): `text`, after the
-/// bytes of the call's output buffer before `at` (`StructuredXml::take_posts`).
+/// bytes of the call's output buffer before `at` (`StructuredXml::take_posts`); `cerr` where NCBI
+/// inserts the text into `cerr` itself, not through its diagnostics handler (the per-query lines of
+/// the database's alias files, `XmlRun::db_lines`): written by `ostream::write_cerr_text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentPost {
     pub at: usize,
     pub text: Vec<u8>,
+    pub cerr: bool,
 }
 
 /// The 803.7 posts of an object's replaced control characters (`XmlPost`), each after `at(post)`
@@ -90,6 +93,7 @@ pub(crate) fn replaced_posts(
         .map(|post| DocumentPost {
             at: at(&post),
             text: post.replaced.post(program_prefix(program)),
+            cerr: false,
         })
         .collect()
 }
@@ -177,7 +181,11 @@ impl DocumentPosts {
         let Some(at) = self.caught_at.take() else {
             return Some(post);
         };
-        self.posts.push(DocumentPost { at, text: post });
+        self.posts.push(DocumentPost {
+            at,
+            text: post,
+            cerr: false,
+        });
         self.posts.sort_by_key(|post| post.at);
         None
     }
@@ -207,6 +215,7 @@ fn iteration_post(at: usize, app: &str, thrown: &XmlThrow) -> DocumentPost {
     DocumentPost {
         at,
         text: crate::ncbi_exception::error_post_line(None, program_prefix(app), &message),
+        cerr: false,
     }
 }
 
@@ -565,6 +574,19 @@ impl StructuredXml for BlastXmlWriter {
         F: FnOnce(&mut HitSink<'_>) -> Result<()>,
     {
         use crate::report::ostream::{Cut, Site};
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-739
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:46-72
+        // Each query's report data (`CCmdLineBlastXMLReportData`, made by `PrintOneResultSet`
+        // before the query's report and, for the first, the document's header) opens each name of
+        // the database again (`GetBlastDbInfo`): the lines of those openings come before the
+        // report (probe O4-7 of line RG-F3, `x5q2`, `x5qn`, `x5two`).
+        if !run.db_lines.is_empty() {
+            self.posts.posts.push(DocumentPost {
+                at: out.len(),
+                text: run.db_lines.concat(),
+                cerr: true,
+            });
+        }
         if self.iterations == 0 {
             // The header is written outside the `try` of the queries (`Site::Report`).
             let header = out.len();

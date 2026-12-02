@@ -574,7 +574,7 @@ impl BlastnDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
         )
     }
@@ -590,7 +590,7 @@ impl BlastnDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
         let name = name.as_ref();
@@ -605,6 +605,7 @@ impl BlastnDatabase {
             settings,
             app.name(),
             app.ncbi_name(),
+            true,
         )?;
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
@@ -1640,8 +1641,11 @@ where
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
     // NCBI fetches in parts for the traceback alone: an ungapped search (`-ungapped`, no
-    // traceback) re-evaluates its HSPs on the whole sequence.
-    let partial = gapped && db.supports_partial_fetching();
+    // traceback) re-evaluates its HSPs on the whole sequence. NCBI reads whether it does for
+    // each batch of the traceback, gapped or not, so only where a sequence is traced (its error:
+    // a longest length past NCBI's mapping of an index file).
+    let partial =
+        !listed.is_empty() && db.supports_partial_fetching().map_err(read_error)? && gapped;
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),

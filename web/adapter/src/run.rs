@@ -690,7 +690,8 @@ struct SearchRunFiles {
 /// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
-///   BLASTN's `-filtering_db` even with `-subject`) and taxonomy lookup files, kept apart from
+///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
+///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
 ///   `registered` so a missing file does not make its parent folders present.
 ///
 /// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the

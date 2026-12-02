@@ -7768,15 +7768,17 @@ impl TaxdbRun {
     /// Whether a prefetch of the run can stop at a lookup that fails on a file with NCBI's
     /// exception ([`batch_prefetch`]; every producer of `FoundInstead::Failed` with NCBI's message,
     /// `HeaderReader::found_instead`), the one gate of what the run keeps for such a stop (its
-    /// record of loads, [`TaxdbRun::note_loaded`]; BLASTX's scopes of the batches before in outfmt
-    /// 5): the lookup of `db` cannot be opened, or one of its LMDB files has no accession table
+    /// record of loads, [`TaxdbRun::note_loaded`]; the scopes of the batches before in outfmt 5,
+    /// BLASTX's `BatchScopes` and BLASTN's `QueryScope` of its batch loop): the lookup of `db`
+    /// cannot be opened, or one of its LMDB files has no accession table
     /// (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
     /// (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM, which
     /// fails with NCBI's `Error: Could not open input file` where both files are regular files
     /// and one does not open; review 3 of line DBID loadord, M1, and review 4, H1). Asked once, at
     /// the first record of the run's loads (`note_loaded`, before it makes its subjects, review
-    /// 4, M1) or of psiblast's PSSM's reads: the files are opened, never read, and a database
-    /// whose lookups cannot stop keeps nothing for the rest of the run.
+    /// 4, M1), of psiblast's PSSM's reads, or of BLASTN's first batch read in outfmt 5 (its
+    /// `QueryScope`): the files are opened, never read, and a database whose lookups cannot stop
+    /// keeps nothing for the rest of the run.
     pub(crate) fn prefetch_can_stop(&self, db: &SeqDb) -> bool {
         *self.can_stop.get_or_init(|| {
             db.seqid_lookup()
@@ -10268,9 +10270,11 @@ impl<'s> PrefetchSubject<'s> {
 
 /// The BLAST XML (outfmt 5) reports of the queries before a batch whose prefetch stops
 /// ([`batch_prefetch`], [`PrefetchQueries::after_xml_reports`]), where outfmt 5 is the first
-/// format of a program that models every batch before it writes a report (BLASTP, BLASTN,
-/// TBLASTN, TBLASTX: the run's ledger of the texts left out, `report::query_warnings::LoadTexts`,
-/// holds none of these reports' yet): by query, the model's reads of its report (`reads`: those
+/// format of a program that models every batch before it writes a report (BLASTP, TBLASTN,
+/// TBLASTX, and BLASTN where its report stream does not act: the run's ledger of the texts left
+/// out, `report::query_warnings::LoadTexts`, holds none of these reports' yet; BLASTN's report
+/// stream, `blastn::blast_engine::x_rpt_stream`, writes each batch's reports before the next
+/// batch's prefetch, as BLASTX does, so the ledger holds them): by query, the model's reads of its report (`reads`: those
 /// of the reports of a batch whose prefetch is off, which load their subjects), whether NCBI's XML
 /// stream throws in its `Iteration` before the first `Hit` (`cut`,
 /// `report::blast_xml::names::iteration_cut_before_hits`), and the posts written before its
@@ -10301,8 +10305,8 @@ pub(crate) struct XmlCuts<'a> {
 
 impl<'a> XmlCuts<'a> {
     /// No report is cut: the first format is not outfmt 5, or the record is of batches whose
-    /// reports no outfmt 5 writes (the report streams of BLASTN and TBLASTX, which never write
-    /// it, `x_rpt_stream`, `report_stream`).
+    /// reports no outfmt 5 writes (TBLASTX's report stream, which never writes it,
+    /// `report_stream`).
     pub(crate) const NONE: XmlCuts<'static> = XmlCuts { cut: None };
 
     /// The cuts where outfmt 5 is the first format (`xml_first`): `cut(query)` by query of the
@@ -10452,7 +10456,8 @@ fn stops_before_failure(
 /// where the prefetch fails. The loads' texts are made where the posts are written
 /// (`diag_log::Posts::loads`): a BLAST XML report of a batch before that the stream cut left the
 /// texts of loads NCBI did not make to them (`report::query_warnings::ReadCursor::cut`), which
-/// a program that models every batch before it writes a report cannot know here.
+/// a program that models every batch before it writes a report (BLASTN without its report stream
+/// among them) cannot know here.
 /// `subjects` are the batch's reported sequences ([`PrefetchSubject`]), in any order. The
 /// prefetch fails at a subject whose lookup throws on its id (`ParsedSubject::prefetch_fails`),
 /// which loads nothing, and at a flipped Seq-align of a subject without a Bioseq
@@ -11960,7 +11965,8 @@ fn prefetch_stop(
     // line RG K4h, review 3 H1 = E2): the loads of the reports and prefetches after it, then those
     // of this prefetch before the stop. BLASTX, which writes each batch's reports before it models
     // the next, has placed them in the run's ledger already (`ReadLoad::place` in
-    // `load_read_texts`). The four programs that model every batch before they write a report
+    // `load_read_texts`), and so has BLASTN where its report stream acts. The four programs that
+    // model every batch before they write a report
     // (`XmlReportsBefore`, [`PrefetchQueries::after_xml_reports`]) place them here by the same
     // model, run over the reports and prefetches of the queries before the batch in the order the
     // writers write them (`LoadTexts::left_before`; review 5 of line DBID loadord, M1). The texts

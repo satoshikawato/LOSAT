@@ -783,17 +783,21 @@ pub(super) fn prefetch_reported_subjects(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
     // `shared::PrefetchFormat::report_rows`)
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-258
     // Which rows of the first format's report read the subjects' Bioseqs, which NCBI's
     // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
     // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
     // Seq-annots (8, 9 and 12) and the archive (11) (`shared::PrefetchFormat::report_rows`, the
-    // one owner); every row of the other formats.
-    let rows = prefetch_format.report_rows(match format_plans.first() {
+    // one owner), except PHI-BLAST's archive which writes outfmt 0's report and reads every row
+    // (`BlastpReport::read_as`, `format_plans` turns it into `Pairwise`); every row of the other
+    // formats.
+    let rows = match format_plans.first() {
         Some(BlastpReport::CustomTabular(spec)) => {
-            spec.subject_fetch(crate::blastinput::app::Program::Blastp)
+            prefetch_format.report_rows(spec.subject_fetch(crate::blastinput::app::Program::Blastp))
         }
-        _ => crate::report::tabular::SubjectFetch::Every,
-    });
+        Some(BlastpReport::Pairwise(_)) => crate::report::tabular::SubjectFetch::Every,
+        _ => prefetch_format.report_rows(crate::report::tabular::SubjectFetch::Every),
+    };
     // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's

@@ -1,0 +1,8 @@
+Bioseq-set ::= {
+  class nuc-prot,
+  seq-set {
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 30, seq-data iupacna "ACGTACGTACGTACGTACGTACGTACGTAC" }, annot { { data ftable { { id local id 1, data gene { locus-tag "ABC_0001" }, location int { from 0, to 29, strand plus, id local str "N" } }, { id local id 2, data rna { type mRNA, ext name "hypothetical protein" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "N" } }, xref { { id local id 3 }, { data gene { } } } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" }, annot { { data ftable { { data prot { name { "hypothetical protein" } }, location whole local str "P" } } } } }
+  },
+  annot { { data ftable { { id local id 3, data cdregion { frame one }, product whole local str "P", location mix { int { from 3, to 9, strand plus, id local str "N" }, int { from 15, to 23, strand plus, id local str "N" } }, xref { { id local id 2 } } } } } }
+}

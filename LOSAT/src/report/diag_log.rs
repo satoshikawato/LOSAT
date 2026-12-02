@@ -223,6 +223,16 @@ impl Posts {
         self.0.is_empty()
     }
 
+    /// The number of items: the posts, the runs of lines (`lines`) and the marks.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The items from the `at`-th on (`len`), taken out of these.
+    pub fn split_off(&mut self, at: usize) -> Posts {
+        Posts(self.0.split_off(at))
+    }
+
     /// Whether a post holds text on the diagnostics directly (a request mark's diagnostics are
     /// emitted on release by its strategy sink, not held here; a later format's lines, `later`,
     /// show none; loads, whose texts are made where they are written, count as text unless none of

@@ -298,7 +298,6 @@ impl RowPlan {
         let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         let counted = LengthsOnly {
             sizes: lengths.map(|length| length.clamp(0, i64::from(u32::MAX)) as u32),
-            minus: [0, 1].map(|r| !aln.is_positive_strand(r)),
             codes: ctx.codes,
         };
         match aln.whole_aln_seq_string(row, 0, &counted) {
@@ -357,36 +356,21 @@ pub(crate) fn translation_failure(
     }
 }
 
-// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
-// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
-/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
-/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
-/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
-/// which wraps past `size` and returns none whenever `to >= size`.
-fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
-    if minus && to >= size {
-        return None;
-    }
-    let end = to.saturating_add(1).min(size);
-    (from < end).then_some((from, end))
-}
-
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
 struct LengthsOnly<'c> {
     sizes: [u32; 2],
-    minus: [bool; 2],
     codes: &'c GeneticCodes,
 }
 
 impl Sequences for LengthsOnly<'_> {
-    fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let row = usize::from(!matches!(seq, SeqKey::Query));
-        if let Some((from, end)) = seq_string_range(self.sizes[row], self.minus[row], from, to) {
-            out.resize(out.len() + (end - from) as usize, b'A');
-        }
+    fn letters(&self, _seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
+        out.resize(out.len() + (to - from + 1) as usize, b'A');
+    }
+
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        Some(self.sizes[usize::from(!matches!(seq, SeqKey::Query))])
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
@@ -855,14 +839,13 @@ pub(crate) struct RowLetters<'a> {
     pub(crate) codes: &'a GeneticCodes,
 }
 
-/// One row's sequence (`RowLetters`): its letters, the size of its vector and its strand.
+/// One row's sequence (`RowLetters`): its letters, the size of its vector and whether it is a protein.
 #[derive(Clone, Copy)]
 pub(crate) struct RowSequence<'a> {
     pub(crate) letters: RowSource<'a>,
-    /// The vector's size: the sequence's length (`GetBioseqLength`).
+    /// The vector's size: the sequence's length (`GetBioseqLength`), of which a row on the minus
+    /// strand reads as `GetSeqString` does (`Sequences::size`, `AlnMap::seq_string`).
     pub(crate) size: u32,
-    /// Whether the row is on the minus strand (`AlnMap::is_positive_strand`, `RowPlan::rows_plus`).
-    pub(crate) minus: bool,
     /// Whether the underlying Bioseq or database sequence is a protein.
     pub(crate) protein: bool,
 }
@@ -883,29 +866,20 @@ impl RowSequence<'_> {
     pub(crate) const NONE: RowSequence<'static> = RowSequence {
         letters: RowSource::Held(&[], 0),
         size: 0,
-        minus: false,
         protein: false,
     };
 }
 
 impl Sequences for RowLetters<'_> {
     fn is_protein(&self, seq: SeqKey) -> bool {
-        match seq {
-            SeqKey::Query => self.query.protein,
-            SeqKey::Subject(_) => self.subject.protein,
-        }
+        self.row(seq).protein
     }
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// `GetSeqString`'s letters (`seq_string_range`).
+    /// `GetSeqString`'s letters (of the range that `seq_string_range` gives of the vector's
+    /// `size`, `AlnMap::seq_string`).
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let sequence = match seq {
-            SeqKey::Query => &self.query,
-            SeqKey::Subject(_) => &self.subject,
-        };
-        let Some((from, end)) = seq_string_range(sequence.size, sequence.minus, from, to) else {
-            return;
-        };
-        match sequence.letters {
+        let end = to + 1;
+        match self.row(seq).letters {
             RowSource::Held(letters, offset) => {
                 let (Some(from), Some(end)) = (from.checked_sub(offset), end.checked_sub(offset))
                 else {
@@ -920,6 +894,10 @@ impl Sequences for RowLetters<'_> {
         }
     }
 
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        Some(self.row(seq).size)
+    }
+
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
         self.codes.tables[usize::from(!master)]
     }
@@ -931,6 +909,16 @@ impl Sequences for RowLetters<'_> {
     // A row of a Seq-align file shows no masks (`masks`), so `fill_loc_list` asks no relation.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
         a == b
+    }
+}
+
+impl RowLetters<'_> {
+    /// The row's sequence of `seq`.
+    fn row(&self, seq: SeqKey) -> &RowSequence<'_> {
+        match seq {
+            SeqKey::Query => &self.query,
+            SeqKey::Subject(_) => &self.subject,
+        }
     }
 }
 

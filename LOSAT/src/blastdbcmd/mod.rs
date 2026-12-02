@@ -121,6 +121,19 @@ fn run_body(
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
+        write_alias_cerr(&db, diag);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
+        // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
+        // `GetDBTaxIds`): a database whose constructor did not build it builds it here; a version
+        // 4 database's metadata read no list (probes O4-20 and O4-21, rows `-metadata` of lazy
+        // v5 and v4 aliases).
+        if db.is_version5() {
+            if let Err(error) = db.build_oid_list() {
+                return database_error(diag, error);
+            }
+            write_alias_cerr(&db, diag);
+        }
         return metadata::metadata(&db, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {
@@ -179,6 +192,7 @@ fn run_body(
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
+        write_alias_cerr(&db, diag);
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
@@ -186,6 +200,7 @@ fn run_body(
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),
     };
+    write_alias_cerr(&db, diag);
     if !args.given("info") {
         if args.given("tax_info") {
             return taxonomy::tax_info(&db, args, diag, out);
@@ -277,6 +292,21 @@ fn open_database(
         db.check_alias_values()?;
         Ok((db, volumes))
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// The build of NCBI's OID list writes these lines to its standard error stream: in the constructor where the
+// alias files make it scan the totals, else at the list's first use (an entry's lookup, the
+// walk of `-entry all`; `-info` none), before the retrieval's posts (probe O4 of line RG-F3:
+// `-entry X` writes the line before `Entry not found`).
+/// Writes the lines that NCBI's build of `db`'s OID list has inserted into `cerr` by now and that
+/// were not written yet (`SeqDb::take_cerr`: a token of an alias file's `SEQIDLIST` that is not a
+/// Seq-id): the opening (`run`) and the retrieval (`retrieve::process`) write them.
+pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
+    for line in db.take_cerr() {
+        diag.cerr(&line);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-573

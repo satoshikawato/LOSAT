@@ -1,11 +1,12 @@
-import type { FastaParserKind, IndexedRecord, RecordKey, ShownIds } from 'losat/domain';
+import type { FastaParserKind, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
-// ABI v2 *scan* response (docs/web/abi_v2.md §9), so no mapping layer is needed.
+// ABI v2 *scan* response (docs/web/abi_v2.md §9), except its residue counts: the data layer
+// keeps of them only the kind that they suggest (DataService.indexSource).
 
-export interface DatasetRecord extends IndexedRecord {
-  /** Lower-case hex SHA-256 of the record's original bytes [header_offset, end_offset). */
-  readonly sha256: string;
+export interface DatasetRecord extends Omit<IndexedRecord, 'residue_counts'> {
+  /** The kind that the record's residues suggest (`estimateKind`); absent for a record without letters. */
+  readonly kind?: SequenceKind;
 }
 
 /**

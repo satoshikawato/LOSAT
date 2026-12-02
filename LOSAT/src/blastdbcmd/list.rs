@@ -221,19 +221,23 @@ fn header_uses(format: &ListFormat) -> Option<HeaderField> {
 }
 
 /// `Write(db)`: the line of `db` (without its line feed).
-fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Vec<u8>, ListStop> {
-    let mut opened: Option<SeqDb> = None;
+fn write_line(
+    format: &ListFormat,
+    db: &FoundDb,
+    path: &SearchPath,
+    opened: &mut Option<SeqDb>,
+) -> Result<Vec<u8>, ListStop> {
     let uses = header_uses(format);
     let mut data = Vec::with_capacity(format.types.len());
     for &kind in &format.types {
         let value = match kind {
             b'f' => db.file_name(),
-            b't' => open(&mut opened, db, path, uses)?.title().to_vec(),
-            b'n' => open(&mut opened, db, path, uses)?
+            b't' => open(opened, db, path, uses)?.title().to_vec(),
+            b'n' => open(opened, db, path, uses)?
                 .printed_num_seqs()
                 .to_string()
                 .into_bytes(),
-            b'l' => open(&mut opened, db, path, uses)?
+            b'l' => open(opened, db, path, uses)?
                 .printed_total_length()
                 .to_string()
                 .into_bytes(),
@@ -242,7 +246,7 @@ fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Ve
                 SeqType::Nucleotide => b"Nucleotide".to_vec(),
             },
             b'd' => {
-                let date = open(&mut opened, db, path, uses)?.date().to_string();
+                let date = open(opened, db, path, uses)?.date().to_string();
                 if date.contains('\u{fffd}') {
                     return Err(ListStop::Refused(refusal(&format!(
                         "{}: the date of the database is not UTF-8 text",
@@ -252,10 +256,10 @@ fn write_line(format: &ListFormat, db: &FoundDb, path: &SearchPath) -> Result<Ve
                 date.into_bytes()
             }
             b'U' => {
-                let version5 = open(&mut opened, db, path, uses)?.is_version5();
+                let version5 = open(opened, db, path, uses)?.is_version5();
                 disk_usage(db, version5, path)?.to_string().into_bytes()
             }
-            b'v' => if open(&mut opened, db, path, uses)?.is_version5() {
+            b'v' => if open(opened, db, path, uses)?.is_version5() {
                 b"5"
             } else {
                 b"4"
@@ -309,7 +313,23 @@ pub(super) fn list(
     };
     let mut text = CutBuffer::default();
     for db in &dbs {
-        match write_line(&format, db, path) {
+        let mut opened: Option<SeqDb> = None;
+        let line = write_line(&format, db, path, &mut opened);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+        // The database's open (or its first read of a list) wrote the lines of its alias files'
+        // id lists to `cerr` (probe O4-20, rows `-list` with `%t` over an alias with a token NCBI
+        // drops): after the lines before it, as NCBI writes each as it goes, and before this
+        // database's own line or error.
+        let lines = opened.map(|db| db.take_cerr()).unwrap_or_default();
+        if !lines.is_empty() {
+            if text.write_to(out).is_err() {
+                return 0;
+            }
+            for line in &lines {
+                diag.cerr(line);
+            }
+        }
+        match line {
             Ok(line) => {
                 text.insertion(&line);
                 text.endl();

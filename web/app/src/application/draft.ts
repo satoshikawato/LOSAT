@@ -47,7 +47,7 @@ import {
   type FetchGroup,
   type FetchSourceId,
 } from '../domain/accession';
-import { MOST_LEFT_OUT_IDS } from '../domain/input-parts';
+import { MOST_LEFT_OUT_IDS, partText } from '../domain/input-parts';
 import {
   ALL_DB_FILTER_FIELDS,
   ALL_DB_FILTER_FLAGS,
@@ -77,7 +77,7 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot } from '../domain/run';
+import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, ToolFileOrigin } from '../domain/run';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import {
@@ -124,13 +124,46 @@ export interface DatabasePickDraft {
   readonly scanning?: DatabasePickKind;
   /** Database remembered across a page reload when folder handles could not be retained. */
   readonly remembered?: RememberedDatabase;
-  /** The files are a makeblastdb run's database (`made`), which a reload cannot open again: never remembered. */
-  readonly made?: true;
+  /**
+   * The number of the makeblastdb run whose database the files are (`madeBy`), which a reload cannot open again: never
+   * remembered. The search's Run details name the run ("made by run 2").
+   */
+  readonly madeBy?: number;
 }
 
-/** How files given as a database's folder came: `made` for a makeblastdb run's database ("Use as Database"). */
+/**
+ * How files given as a database's folder came: `madeBy` the number of the makeblastdb run whose database they are ("Use as
+ * Database (-db)", `Make database`).
+ */
 export interface DatabaseFilesOptions {
-  readonly made?: boolean;
+  readonly madeBy?: number;
+}
+
+/**
+ * The Subject FASTA that `Make database` makes a BLAST database of (subjectForDatabase): the subject's molecule type and, per
+ * source in order, its key, its source, its record table and the records left out. A database is put into the form only for
+ * the subject it was made of (sameSubject).
+ */
+export interface SubjectForDatabase {
+  readonly kind: SequenceKind;
+  readonly sources: readonly SubjectSourceForDatabase[];
+}
+
+export interface SubjectSourceForDatabase {
+  readonly key: string;
+  readonly sourceId: string;
+  readonly revisionId: string;
+  readonly excluded: readonly number[];
+}
+
+/**
+ * The file that makeblastdb's `-in` reads for `Make database`: what the search's `-subject` reads, the user's file under its own
+ * name where the search passes it as given, else the bytes of the run's input as `subject.fa` (`PASTED_NAMES.subject`).
+ */
+export interface SubjectDatabaseInput {
+  readonly name: string;
+  readonly file: Blob;
+  readonly origin: ToolFileOrigin;
 }
 
 /** Subject local BLAST database (`-db`) and its database-specific filter values/files. */
@@ -179,6 +212,12 @@ export interface DraftSource {
   /** The Example set whose copy the file is (useExample). */
   readonly example?: ExampleId;
   readonly status: 'indexing' | 'ready' | 'failed';
+  /**
+   * While the source is read (status 'indexing'): the share of its bytes that the index scan has taken, in whole
+   * percent (rounded down, at most 99 until the read ends). Absent until the scan has taken its first range (while a
+   * .gz is inflated, for example), and once the read has ended (updateSource).
+   */
+  readonly readPercent?: number;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
   readonly parser: FastaParserKind;
   /** Why the source could not be indexed (the index scan's error). */
@@ -211,7 +250,7 @@ export interface DraftSource {
   /** What the first bytes say besides FASTA: a byte order mark, or another file format (WA-IN-04, WA-IN-05). */
   readonly lead?: InputLead;
   readonly check?: SourceCheck;
-  /** Milliseconds that the index (scan and record hashes) took. */
+  /** Milliseconds that the index (the scan and its record table) took. */
   readonly indexMs?: number;
   /** Milliseconds that the latest engine check took (the run input and `register`). */
   readonly checkMs?: number;
@@ -338,7 +377,7 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource' | 'buildRunInput'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
@@ -371,6 +410,8 @@ export class SearchDraft {
   private readonly verdicts = new Map<string, Promise<InputCheck>>();
   /** Revisions of a selection, by base revision and excluded records (revisionFor). */
   private readonly revisions = new Map<string, Promise<string>>();
+  /** Each read of `subjectDatabaseInput` holds its sources under its own name. */
+  private databaseInputs = 0;
   /** Who uses the data layer's sources: one that the form, an index and "Run LOSAT" no longer use is dropped. */
   private readonly refs: SourceRefs;
   /** The data layer's sources that the form shows. */
@@ -688,6 +729,43 @@ export class SearchDraft {
   }
 
   /**
+   * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
+   * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
+   * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
+   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
+   * one. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   */
+  async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
+    const now = subjectForDatabase(this.state.get());
+    const sources = now !== undefined && sameSubject(now, subject) ? this.inputGroups('subject') : [];
+    if (sources.length !== 1) throw new Error('the subject changed');
+    const group = sources[0]!;
+    if (isFileAsGiven(group)) {
+      const file = readSources(group)[0]!.file;
+      return { name: file.name, file, origin: { kind: 'picked' } };
+    }
+    const holder = `database-input:${++this.databaseInputs}`;
+    this.refs.set(
+      holder,
+      group.map((source) => source.sourceId!),
+    );
+    try {
+      const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
+      const { bytes } = await this.deps.data.buildRunInput(revisionIds);
+      const parts = fromOf(group) ?? [];
+      const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
+      return {
+        name: PASTED_NAMES.subject,
+        // The data layer gives the bytes in an ArrayBuffer of their own (never a shared one): no copy.
+        file: new Blob([bytes as Uint8Array<ArrayBuffer>]),
+        origin: pastedAlone ? { kind: 'pasted' } : { kind: 'combined', parts: parts.map(partText) },
+      };
+    } finally {
+      this.refs.release(holder);
+    }
+  }
+
+  /**
    * Inspects picked folder/files for valid local BLAST databases (`-db`) without reading binary volumes; `relativeNames`
    * gives the files' paths where a picked file's own does not (the files of a makeblastdb run, "Use as Database (-db)").
    */
@@ -884,7 +962,7 @@ export class SearchDraft {
   private rememberDb(slot: 'subject' | 'filtering', pick: DatabasePickDraft): void {
     const memory = this.deps.databaseMemory;
     if (memory === undefined) return;
-    if (pick.made === true) {
+    if (pick.madeBy !== undefined) {
       memory.write(slot, undefined);
       return;
     }
@@ -1635,6 +1713,7 @@ export class SearchDraft {
         sqlite: tax.sqlite,
         ...(assembled.blastdbEnv === undefined ? {} : { blastdbEnv: assembled.blastdbEnv }),
         ...(filterFileSnapshots.length === 0 ? {} : { filterFiles: Object.freeze(filterFileSnapshots) }),
+        ...(database.madeBy === undefined ? {} : { madeBy: database.madeBy }),
       });
       this.rememberDb('subject', database);
     }
@@ -1649,6 +1728,7 @@ export class SearchDraft {
         totalBytes: filteringDb.discovery.totalBytes,
         taxdb: fTax.taxdb,
         sqlite: fTax.sqlite,
+        ...(filteringDb.madeBy === undefined ? {} : { madeBy: filteringDb.madeBy }),
       });
       this.rememberDb('filtering', filteringDb);
     }
@@ -2180,6 +2260,19 @@ export class SearchDraft {
     // (`readAgain`), whatever the order of the change and the index (line WQA's D13 round 2, M1, 2026-11-20).
     const reader = this.readerOf(role);
     const current = () => this.generations.get(task) === generation;
+    // The share that an earlier read of the source had taken does not stand for this one.
+    if (this.role(role).sources.find((source) => source.key === key)?.readPercent !== undefined) {
+      this.updateSource(role, key, withoutReadPercent);
+    }
+    /** Shows the share of the source that the scan has taken, while this read is the one in force. */
+    const onRead = (read: number, size: number) => {
+      if (!current()) return;
+      // At most 99 while the call runs: after the last range, the records still go to the page (review L1, 2026-12-01).
+      const readPercent = Math.min(99, Math.floor((read * 100) / size));
+      const source = this.role(role).sources.find((s) => s.key === key);
+      if (source?.status !== 'indexing' || source.readPercent === readPercent) return;
+      this.updateSource(role, key, (s) => ({ ...s, readPercent }));
+    };
     let ref: SourceRef | undefined;
     let sourceId: string | undefined;
     let head: string | undefined;
@@ -2198,7 +2291,7 @@ export class SearchDraft {
         ref === undefined ? undefined : await this.deps.data.previewSource(id, HEAD_BYTES).catch(() => undefined);
       head = preview === undefined ? undefined : headText(preview);
       lead = preview === undefined ? undefined : inputLead(preview, preview.length >= ref!.size);
-      const base = await this.deps.data.indexSource(id, reader);
+      const base = await this.deps.data.indexSource(id, reader, onRead);
       if (!current()) return;
       if (this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       const added = ref;
@@ -2605,10 +2698,15 @@ export class SearchDraft {
     this.set(role === 'query' ? { query: change(this.role(role)) } : { subject: change(this.role(role)) });
   }
 
+  /** Changes a source; one that is no longer read keeps no share read (`readPercent`). */
   private updateSource(role: InputRole, key: string, change: (source: DraftSource) => DraftSource): void {
     this.updateRole(role, (draft) => ({
       ...draft,
-      sources: draft.sources.map((source) => (source.key === key ? change(source) : source)),
+      sources: draft.sources.map((source) => {
+        if (source.key !== key) return source;
+        const next = change(source);
+        return next.status === 'indexing' ? next : withoutReadPercent(next);
+      }),
     }));
   }
 
@@ -2692,7 +2790,7 @@ function databasePick(discovery: BlastDbDiscovery, selected: string | undefined,
   return Object.freeze({
     discovery,
     ...(selected === undefined ? {} : { selected }),
-    ...(options.made === true ? { made: true as const } : {}),
+    ...(options.madeBy === undefined ? {} : { madeBy: options.madeBy }),
   });
 }
 
@@ -2715,6 +2813,14 @@ export function holdsInputs(state: DraftState): boolean {
     state.database?.discovery !== undefined ||
     state.filteringDb?.discovery !== undefined
   );
+}
+
+/** The source without the share read (`DraftSource.readPercent`). */
+function withoutReadPercent(source: DraftSource): DraftSource {
+  if (source.readPercent === undefined) return source;
+  const next = { ...source };
+  delete (next as { readPercent?: unknown }).readPercent;
+  return next;
 }
 
 /** The included records of a ready source. */
@@ -2803,6 +2909,51 @@ export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefin
   const included = includedOf(source);
   if (included.length === 0 || included.some((record) => record.length > 0)) return undefined;
   return records.some((record) => record.length > 0) ? 'excluded' : 'none';
+}
+
+/**
+ * The Subject FASTA that `Make database` offers to make a BLAST database of, if it offers one: the subject is FASTA and every
+ * input shows the engine's "Accepted" (the card's mark: checked, no reader's error, residues to search, and in Combined none that
+ * cannot follow another input), one input, or several in Combined, which one search's `-subject` reads as one (in Separate each
+ * input is a search of its own, which one database cannot be). No size rule: every accepted subject gets it.
+ */
+export function subjectForDatabase(state: DraftState): SubjectForDatabase | undefined {
+  const { sources, mode } = state.subject;
+  if (state.subjectSource !== 'fasta' || sources.length === 0 || (mode === 'separate' && sources.length > 1)) return undefined;
+  const accepted = (source: DraftSource): boolean =>
+    source.status === 'ready' &&
+    source.sourceId !== undefined &&
+    source.base !== undefined &&
+    source.check?.state === 'ok' &&
+    source.check.readerError === undefined &&
+    noSequenceOf(source) === undefined &&
+    !(mode === 'combined' && cannotFollow(sources, source));
+  if (!sources.every(accepted) || !sources.some((source) => includedOf(source).some((record) => record.length > 0))) return undefined;
+  return {
+    kind: programById(state.program).subject,
+    sources: sources.map((source) => ({
+      key: source.key,
+      sourceId: source.sourceId!,
+      revisionId: source.base!.revisionId,
+      excluded: source.excluded,
+    })),
+  };
+}
+
+/** Whether two subjects of `subjectForDatabase` are the same: the molecule type, and the same inputs, record tables and records left out. */
+export function sameSubject(a: SubjectForDatabase, b: SubjectForDatabase): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.sources.length !== b.sources.length) return false;
+  return a.sources.every((source, i) => {
+    const other = b.sources[i]!;
+    return (
+      source.key === other.key &&
+      source.sourceId === other.sourceId &&
+      source.revisionId === other.revisionId &&
+      (source.excluded === other.excluded ||
+        (source.excluded.length === other.excluded.length && source.excluded.every((index, j) => index === other.excluded[j])))
+    );
+  });
 }
 
 /** Whether the sources are one file of the user's, with every record in: the bytes of the run's input are the file's own. */

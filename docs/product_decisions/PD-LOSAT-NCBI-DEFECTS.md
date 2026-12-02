@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.143
+- Version: 1.144
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1197,11 +1197,20 @@
   Owner-delegated, line PS DECISIONS 119; with it exception 3 names PSIBLAST round 1, BLASTP's search
   that already read the letters past a sequence as the sentinel (behaviour unchanged), decided by the Owner
   on 2026-11-30, line PS question Q-PSP1-R1, words 「Q-PSP1-R1=A」; numbered after dev's 1.141 (line RG item X7-1r) at the merge of dev 163c55221e; first 1.138, then 1.139, then 1.141, now 1.142);
-  1.143 2026-12-01 (approved exception 14 widened to an index file, `.pin` or `.nin`, whose header
+  1.143 2026-11-30 (a token of an alias file's `SEQIDLIST` that NCBI's text reader drops, of 1.85,
+  is no longer an explicit rejection: NCBI's result is deterministic, and LOSAT reproduces it,
+  rule 2, over version 4 and version 5 databases in every tool that opens such a database, with
+  NCBI's `-num_threads 1` lines at every thread count and `-mt_mode` (Owner decision DB-3,
+  2026-10-13); the rejection of 1.85 is withdrawn (the Owner's answer 「Q-D1c-R2=A」 let it stay and did not require
+  it); line RG-F3 item O-4, decision O4-18-1, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07; numbered after dev's 1.142 (line PS item PSP1) at the merge of dev 1a5cc4843f;
+  first 1.142);
+  1.144 2026-12-01 (approved exception 14 widened to an index file, `.pin` or `.nin`, whose header
   passes NCBI's mapping of the file: LOSAT writes NCBI's completed output where nothing it writes
   comes from past the mapping, and the rule-3 rejection of version 1.62 keeps the fields that an
   output uses; decided by the Owner on 2026-12-01, line RG question Q-T8j-1, words 「推奨通り」 to
-  the batch line "Q-T8j-1: B"; line RG item T8t)
+  the batch line "Q-T8j-1: B"; line RG item T8t; numbered after dev's 1.143 (line RG-F3
+  item O-4) at the merge of dev da0d017ff2; first 1.143)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -2906,6 +2915,41 @@ file would differ, and NCBI's programs still could not open the database).
   NCBI's output (BLASTP, PSIBLAST, BLASTX, TBLASTN; line RG item D1c-1c, rows `db.il.*.lr*`,
   `db.il.*.ls*`).
 
+- A token of an alias file's `SEQIDLIST` that NCBI's text reader drops (a token of form feeds and
+  vertical tabs alone), over a version 4 or a version 5 database: NCBI writes `WARNING:  <token>
+  is not a valid seqid string.` to its standard error with a plain `cerr`, drops the token and
+  filters by the list's other ids (`SeqDB_ReadMemorySiList`, seqdbcommon.cpp:1314-1318). It
+  writes the line each time one of its database objects builds that alias's OID list: at the
+  object's open where the alias file gives no `NSEQ` and `LENGTH`, otherwise at the object's first
+  use of the list (a search's first request of OIDs, the first read of a subject, a Seq-id
+  look-up), and not at all where the object never uses it. The lines stay out of the BLAST
+  archive's messages (`-outfmt 11`). Version 1.85 made this an explicit rejection (line RG item
+  D1c-1; rule 2, kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22 22:4x JST);
+  version 1.143 reproduces it, NCBI's lines at NCBI's places and in NCBI's count, in every tool
+  that opens such a database: the search programs at every output format (BLAST XML with `-db`
+  writes the database's lines again before each query's report), rpsblast, rpstblastn and
+  deltablast, blastdbcmd (also `-list`, `-tax_info`, `-metadata` of a version 5 database and
+  `-ipg`), blast_formatter (where its report first reads a subject: at the report's start in the
+  tabular formats, outfmt 20 after its first line, outfmt 0 after its heading, outfmt 5 before
+  the document and outfmt 15 and 16 after the document's head; with `PRE_FETCH_SEQS_LIMIT=0`
+  before the first description line or the first alignment, the tabular formats before the first
+  row that reads a subject (`slen`, or a field that reads the subject's sequence or definition
+  line), outfmt 5 before the first `Hit` and outfmt 15 and 16 before the report of the query that
+  holds it; none where its report reads no subject, as with `PRE_FETCH_SEQS_LIMIT=0` and
+  `-num_descriptions 0 -num_alignments 0` or the field list `6 qseqid evalue`),
+  blastdbcheck, blastdb_aliastool, makeblastdb `-input_type blastdb`, dustmasker, segmasker and
+  windowmasker `-infmt blastdb`, and makembindex. Like NCBI's plain `cerr`, the lines go to the
+  standard error also with `-logfile`. The count is NCBI's with `-num_threads 1`: where NCBI
+  splits a search by queries (`-mt_mode 1`, or `-mt_mode 0` when it chooses that split, at 2
+  threads or more), each part opens the database again and writes its lines again; LOSAT's output
+  is the same at every thread count and `-mt_mode`, NCBI's `-num_threads 1` output (Owner decision
+  DB-3, 2026-10-13) (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4,
+  2026-11-30; rows `db.aff.*`, blast_formatter `aff_*` (with `2>&1` streams), blastdbcmd A513 to
+  A520 and AF01 to AF06, and the `-logfile` runs of
+  `alias_list_lines_stay_on_the_terminal_with_a_logfile`). A list that two volumes or more translate,
+  with an id that a second simplification changes, is read in NCBI's order: the ids simplified
+  again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
+
 - TBLASTX, an ungapped extension that reaches the end of its query frame (version 1.40,
   2026-11-17, line RG item X2c, Owner-delegated): `s_BlastAaExtendLeft` and
   `s_BlastAaExtendRight` count the letters of the query batch, not of the frame (`n = MIN(s_off,
@@ -4008,7 +4052,7 @@ file would differ, and NCBI's programs still could not open the database).
   read (the title, the date, the counts; not the longest length) and that reaches past the last page
   of the file reads whatever memory follows, so what NCBI does there depends on its memory; LOSAT
   refuses that too ("depends on its memory map"). The other readers of a database refuse such a
-  field where their output uses it (version 1.143, approved exception 14). Tests:
+  field where their output uses it (version 1.144, approved exception 14). Tests:
   `LOSAT/tests/makeblastdb_failed_index.rs` (fixture `fsize_rows.txt`) and
   `LOSAT/src/seqdb/damaged_files_tests.rs`.
 - psiblast and tblastn `-in_pssm` (version 1.45, 2026-11-16, line RG item D3-1, Owner-delegated,
@@ -4508,16 +4552,6 @@ file would differ, and NCBI's programs still could not open the database).
   clearing is harmless and no OID is kept (probe D1a_Q, case A237). LOSAT refuses where the list is
   first used (cases A238 and A241 of `blastdbcmd_alias_keys.rs`, `alias::OidSet::clears_outside`).
 
-- An alias file's `SEQIDLIST` over a version 4 database (version 1.85, 2026-11-22, line RG item
-  D1c-1; rule 2, the rejection kept by the maintainer: Owner's answer 「Q-D1c-R2=A」, 2026-11-22
-  22:4x JST), in a shape whose
-  NCBI result is deterministic but has no known use: a token of the list that NCBI warns about and
-  drops (a token of form feeds and vertical tabs alone: `WARNING:  <token> is not a valid seqid
-  string.` when NCBI reads the list, at its constructor's scan or at the search's first read under
-  `NSEQ` and `LENGTH`). LOSAT refuses (exit 1) where NCBI reads the list. A list that two volumes
-  or more translate, with an id that a second simplification changes, is read in NCBI's order:
-  the ids simplified again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
-
 - `losat blastn -use_index true` of a megablast search (version 1.65, 2026-11-21, line RG item
   D5b-1, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07), where NCBI's
   loader of the MegaBLAST database index meets one of these. LOSAT refuses each (exit 1) before
@@ -5013,7 +5047,7 @@ Numbered after exception 13 (version 1.35).
     This was LOSAT's behaviour for the maskers' and blastdbcmd's loads before line RG item T5b
     (dev), and is now its behaviour in the searches as well. What the output writes from past the
     mapping stays refused (the rejections above).
-    Since version 1.143 (line RG item T8t; decided by the Owner on 2026-12-01, line RG question
+    Since version 1.144 (line RG item T8t; decided by the Owner on 2026-12-01, line RG question
     Q-T8j-1, words 「推奨通り」 to the batch line "Q-T8j-1: B") the exception also covers an index
     file (`.pin`, `.nin`) whose header passes NCBI's mapping of the file (the end of its last
     4,096-byte page, as with a title longer than the file). The fields before the first read that

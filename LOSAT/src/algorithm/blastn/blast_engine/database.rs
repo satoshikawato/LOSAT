@@ -574,7 +574,7 @@ impl BlastnDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
         )
     }
@@ -590,7 +590,7 @@ impl BlastnDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
         let name = name.as_ref();
@@ -605,6 +605,7 @@ impl BlastnDatabase {
             settings,
             app.name(),
             app.ncbi_name(),
+            true,
         )?;
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there

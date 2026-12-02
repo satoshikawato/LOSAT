@@ -58,7 +58,7 @@ async function make(): Promise<void> {
       <HelpTip
         :id="testid"
         label="About Make database"
-        text="Searches a BLAST database of these sequences (-db). E-values then use the database size, as on the command line."
+        text="Searches a BLAST database of these sequences (-db)."
       />
     </div>
   </div>

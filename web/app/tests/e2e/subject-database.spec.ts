@@ -33,8 +33,7 @@ const DNA_QUERY = [
   '',
 ].join('\n');
 
-const EXPECTED_TIP =
-  'Searches a BLAST database of these sequences (-db). E-values then use the database size, as on the command line.';
+const EXPECTED_TIP = 'Searches a BLAST database of these sequences (-db).';
 
 test('BLASTX: Make database on Subject FASTA builds a DB, searches with -db, names the run, and FASTA brings the card back', async ({
   page,

@@ -178,7 +178,7 @@ fn a_count_of_2_32_minus_1_in_the_first_volume_starts_the_next_one_at_oid_minus_
     let dir = scratch("first");
     mixed_db(&dir, 0);
     let all = format!("{}{}{}", line(0, 3), line(1, 4), line(2, 5));
-    assert_output(&entry(&dir, "all"), 0, &all, "", "entry all");
+    assert_output(&entry(&dir, "all"), 0, &all, "", "entry all (-1 first)");
     assert_output(
         &entry(&dir, "XP_100000.1,XP_100001.1"),
         0,
@@ -204,7 +204,7 @@ fn a_count_of_2_32_minus_1_in_the_last_volume_ends_the_oids_one_short() {
     let dir = scratch("last");
     mixed_db(&dir, 2);
     let all = format!("{}{}{}", line(0, 0), line(1, 1), line(2, 2));
-    assert_output(&entry(&dir, "all"), 0, &all, "", "entry all");
+    assert_output(&entry(&dir, "all"), 0, &all, "", "entry all (-1 last)");
     let info = losat(
         &dir,
         &["blastdbcmd", "-db", "db/db", "-dbtype", "prot", "-info"],

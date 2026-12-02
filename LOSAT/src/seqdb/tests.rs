@@ -711,11 +711,12 @@ fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
             0
         },
     };
+    let locals_of =
+        |ranges: &[VolumeRange]| -> Vec<_> { ranges.iter().map(|range| range.locals()).collect() };
     // -1 first: the next volume starts at OID -1, so that its first sequence has none.
     let ranges = VolumeRange::partition(&[-1, 2, 2]).unwrap();
     assert_eq!(ranges, [range(0, 0, 0), range(-1, 0, 1), range(1, 1, 3)]);
-    let locals: Vec<_> = ranges.iter().map(|range| range.locals()).collect();
-    assert_eq!(locals, [0..0, 1..2, 0..2]);
+    assert_eq!(locals_of(&ranges), [0..0, 1..2, 0..2]);
     assert_eq!((ranges[1].oid(1), ranges[1].local(0)), (0, 1));
     assert_eq!((ranges[2].oid(0), ranges[2].local(2)), (1, 1));
     assert_eq!(ranges[1].found_oid(0), None);
@@ -723,8 +724,7 @@ fn volume_ranges_are_ncbis_signed_starts_cut_to_the_iteration() {
     // -1 last: the sum ends the volume before it one sequence short.
     let ranges = VolumeRange::partition(&[2, 2, -1]).unwrap();
     assert_eq!(ranges, [range(0, 0, 2), range(2, 2, 3), range(4, 3, 3)]);
-    let locals: Vec<_> = ranges.iter().map(|range| range.locals()).collect();
-    assert_eq!(locals, [0..2, 0..1, 0..0]);
+    assert_eq!(locals_of(&ranges), [0..2, 0..1, 0..0]);
     assert_eq!(ranges[2].found_oid(0), Some(4));
     // 2^31 first: the sum is negative and the database holds no OID.
     let ranges = VolumeRange::partition(&[i32::MIN, 2, 2]).unwrap();

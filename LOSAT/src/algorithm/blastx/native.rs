@@ -798,6 +798,7 @@ fn run_inner(
         (Some(database), Some((longest, scan_count))) => {
             Some(super::x_db_stream::XStreamDb::with_scan_count_long(
                 database.x_seqdb(),
+                database.statistics(),
                 longest,
                 scan_count,
                 allow_long,

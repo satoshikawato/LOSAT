@@ -1786,11 +1786,15 @@ fn cut_run_takes_the_ends_before_a_limit() {
     let mut cuts = Cuts::default();
     let mut ends = Vec::new();
     let mut at = 0;
-    // Runs of eight one-byte ends and more (the word step, `put`s among them), broken by longer ends.
-    let distances = [
-        3usize, 0, 63, 64, 1, 8_192, 2, 2, 5, 63, 1, 0, 7, 9, 11, 13, 2, 4, 6, 8, 10, 12, 14, 16,
-        18, 64, 1, 2, 3, 4, 5, 6, 7, 8, 9,
-    ];
+    // Runs of 0 to 17 one-byte ends (a step takes up to eight before a longer end), each followed
+    // by a longer end (of two bytes or three), then a run of nine; `put`s among them.
+    let mut distances = vec![3usize, 0, 63, 64, 1, 8_192, 2, 2];
+    for ones in 0..18 {
+        distances.extend((0..ones).map(|i| (i * 29 + ones) % 64));
+        let longer = if ones % 3 == 0 { 8_192 } else { 64 + ones * 36 };
+        distances.push(longer + ones);
+    }
+    distances.extend(1..=9);
     for (i, distance) in distances.into_iter().enumerate() {
         at += distance;
         cuts.push(at, if i % 3 == 1 { Cut::Put } else { Cut::Insertion });

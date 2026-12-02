@@ -2482,29 +2482,45 @@ pub struct CutRun<'c> {
 
 impl CutRun<'_> {
     /// Takes the ends before `limit` (the ends are in increasing order); returns the last taken.
-    /// Eight one-byte ends in a row (`push_end`), most of a run's, are taken in one step where the
-    /// last of them is before `limit`: their distances are summed in a word; the ends after them,
-    /// or those of a step whose last end is not before `limit`, one by one.
+    /// The one-byte ends (`push_end`), most of a run's, are taken in steps of the next eight
+    /// bytes: a step takes those before the step's first longer end (all eight where there is
+    /// none), their distances summed in a word, where the last of them is before `limit`, then
+    /// that longer end as `next` reads it. The ends of a step whose last one-byte end is not
+    /// before `limit`, and those of the run's last seven bytes, are taken one by one.
     #[inline]
     pub fn take_ends_before(&mut self, limit: usize) -> Option<usize> {
         let mut taken = None;
-        while let Some((eight, ends)) = self.ends.split_first_chunk::<8>() {
+        while let Some(eight) = self.ends.first_chunk::<8>() {
             let word = u64::from_le_bytes(*eight);
-            if word & 0x8080_8080_8080_8080 != 0 {
-                break;
-            }
-            // Each byte's distance (its bits 1-6) in the low bits of its byte, then summed in
-            // pairs (16-bit lanes of at most 126) and the four lanes in the top lane (at most 504).
-            let distances = word >> 1 & 0x3F3F_3F3F_3F3F_3F3F;
+            // The bytes before the first with its high bit set (a longer end's first byte).
+            let high = word & 0x8080_8080_8080_8080;
+            let ones = (high.trailing_zeros() / 8) as usize;
+            let before_high = ((high & high.wrapping_neg()) >> 7).wrapping_sub(1);
+            // Each of their distances (a byte's bits 1-6) in the low bits of its byte, then
+            // summed in pairs (16-bit lanes of at most 126) and the four lanes in the top lane
+            // (at most 504).
+            let distances = word >> 1 & 0x3F3F_3F3F_3F3F_3F3F & before_high;
             let pairs =
                 (distances & 0x00FF_00FF_00FF_00FF) + (distances >> 8 & 0x00FF_00FF_00FF_00FF);
             let end = self.at + (pairs.wrapping_mul(0x0001_0001_0001_0001) >> 48) as usize;
             if end >= limit {
                 break;
             }
-            self.ends = ends;
-            self.at = end;
-            taken = Some(end);
+            if ones > 0 {
+                self.ends = &self.ends[ones..];
+                self.at = end;
+                taken = Some(end);
+            }
+            if high != 0 {
+                let mut ahead = *self;
+                match ahead.next() {
+                    Some((end, _)) if end < limit => {
+                        *self = ahead;
+                        taken = Some(end);
+                    }
+                    _ => return taken,
+                }
+            }
         }
         while let Some((&first, ends)) = self.ends.split_first() {
             // An end in one byte (`push_end`), most of them, is read in place.

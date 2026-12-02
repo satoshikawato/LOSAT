@@ -2406,9 +2406,9 @@ const REPORT_CHUNK: usize = 8192;
 /// insertions, at any number of threads.
 pub struct ReportChunks<W: ReportWrite> {
     inner: W,
-    held: Vec<u8>,
-    /// The ends of the insertions and `put`s of `held`.
-    cuts: Cuts,
+    /// The held insertions and `put`s (`CutBuffer::of_writes`: 1-byte LEB128 write ends for
+    /// insertions, `Cuts` only for `put`s).
+    held: CutBuffer,
 }
 
 impl<W: ReportWrite> ReportChunks<W> {
@@ -2416,29 +2416,23 @@ impl<W: ReportWrite> ReportChunks<W> {
     pub fn new(inner: W) -> Self {
         ReportChunks {
             inner,
-            held: Vec::with_capacity(REPORT_CHUNK),
-            cuts: Cuts::default(),
+            held: CutBuffer::of_writes(REPORT_CHUNK),
         }
     }
 
     /// Inserts what it holds into the stream. A run that fails was made: its bytes are no
     /// longer held (the stream decides what follows its failure).
     fn insert_held(&mut self) -> std::io::Result<()> {
-        if self.held.is_empty() {
+        if self.held.bytes.is_empty() {
             return Ok(());
         }
-        let inserted = self
-            .inner
-            .insert_cut_run(&self.held, 0, &self.cuts.0, self.held.len());
-        self.held.clear();
-        self.cuts.0.clear();
-        inserted
+        self.held.write_to(&mut self.inner)
     }
 
     /// After `held` took bytes: the run is inserted once it is long enough.
     #[inline]
     fn grown(&mut self) -> std::io::Result<()> {
-        if self.held.len() >= REPORT_CHUNK {
+        if self.held.bytes.len() >= REPORT_CHUNK {
             return self.insert_held();
         }
         Ok(())
@@ -2457,8 +2451,7 @@ impl<W: ReportWrite> std::io::Write for ReportChunks<W> {
         if buf.is_empty() {
             return Ok(());
         }
-        self.held.extend_from_slice(buf);
-        self.cuts.0.push((self.held.len(), Cut::Insertion));
+        std::io::Write::write_all(&mut self.held, buf)?;
         self.grown()
     }
 
@@ -2481,8 +2474,7 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
 
     #[inline]
     fn ncbi_put(&mut self, byte: u8) -> std::io::Result<()> {
-        self.held.push(byte);
-        self.cuts.0.push((self.held.len(), Cut::Put));
+        self.held.put(byte);
         self.grown()
     }
 
@@ -2507,13 +2499,16 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let base = self.held.len();
+        if self.held.bytes.is_empty() && to.saturating_sub(from) >= REPORT_CHUNK {
+            return self.inner.insert_cut_run(report, from, cuts, to);
+        }
         let mut at = from;
         for &(end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
             let end = end.max(at);
-            if end > at {
-                self.held.extend_from_slice(&report[at..end]);
-                self.cuts.0.push((base + (end - from), cut));
+            if cut == Cut::Put && end == at + 1 {
+                self.held.put(report[at]);
+            } else if end > at {
+                self.held.insertion(&report[at..end]);
             }
             at = end;
         }
@@ -2526,22 +2521,21 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
         if report.is_empty() {
             return Ok(());
         }
-        if self.held.is_empty() && report.len() >= REPORT_CHUNK {
+        if self.held.bytes.is_empty() && report.len() >= REPORT_CHUNK {
             return self.inner.insert_write_ends(report, deltas);
         }
-        let base = self.held.len();
-        self.held.extend_from_slice(report);
         let mut at = 0;
         let mut i = 0;
         while i < deltas.len() {
             let delta = decode_write_delta(deltas, &mut i);
             if delta > 0 {
-                at += delta;
-                self.cuts.0.push((base + at, Cut::Insertion));
+                let end = at + delta;
+                self.held.insertion(&report[at..end]);
+                at = end;
             }
         }
         if at < report.len() {
-            self.cuts.0.push((base + report.len(), Cut::Insertion));
+            self.held.insertion(&report[at..]);
         }
         self.grown()
     }

@@ -1075,6 +1075,23 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         Ok(part.write_to(self.output.writer())?)
     }
 
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, crate::report::ostream::Cut)],
+        to: usize,
+    ) -> anyhow::Result<()> {
+        Ok(self
+            .output
+            .writer()
+            .insert_cut_run(report, from, cuts, to)?)
+    }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> anyhow::Result<()> {
+        Ok(self.output.writer().insert_write_ends(report, deltas)?)
+    }
+
     fn flush(&mut self) -> anyhow::Result<()> {
         Ok(self.output.writer().ncbi_flush()?)
     }

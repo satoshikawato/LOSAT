@@ -2184,6 +2184,26 @@ impl ReportWrite for StreamOut<'_, '_> {
         self.0.keep(result)
     }
 
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, crate::report::ostream::Cut)],
+        to: usize,
+    ) -> io::Result<()> {
+        let result = self
+            .0
+            .sink
+            .borrow_mut()
+            .insert_cut_run(report, from, cuts, to);
+        self.0.keep(result)
+    }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> io::Result<()> {
+        let result = self.0.sink.borrow_mut().insert_write_ends(report, deltas);
+        self.0.keep(result)
+    }
+
     fn badbit(&mut self) -> io::Result<()> {
         let result = self.0.sink.borrow_mut().badbit();
         self.0.keep(result)

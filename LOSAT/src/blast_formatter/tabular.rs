@@ -78,6 +78,46 @@ pub(super) trait ReportSink {
         part.clear();
         written
     }
+    /// Inserts one run of NCBI's insertions (`report::ostream::ReportWrite::insert_cut_run`).
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, crate::report::ostream::Cut)],
+        to: usize,
+    ) -> Result<()> {
+        let mut at = from;
+        for &(end, cut) in cuts
+            .iter()
+            .chain(&[(to, crate::report::ostream::Cut::Insertion)])
+        {
+            let end = end.max(at);
+            if cut == crate::report::ostream::Cut::Put && end == at + 1 {
+                self.put(report[at])?;
+            } else if end > at {
+                self.write(&report[at..end])?;
+            }
+            at = end;
+        }
+        Ok(())
+    }
+    /// Inserts LEB128-encoded write ends (`report::ostream::ReportWrite::insert_write_ends`).
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> Result<()> {
+        let mut at = 0;
+        let mut i = 0;
+        while i < deltas.len() {
+            let delta = crate::report::ostream::decode_write_delta(deltas, &mut i);
+            if delta > 0 {
+                let end = at + delta;
+                self.write(&report[at..end])?;
+                at = end;
+            }
+        }
+        if at < report.len() {
+            self.write(&report[at..])?;
+        }
+        Ok(())
+    }
     /// NCBI's `put` of `byte` into the stream (`report::ostream::ReportWrite::ncbi_put`).
     fn put(&mut self, byte: u8) -> Result<()> {
         self.write(&[byte])

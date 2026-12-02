@@ -1930,3 +1930,45 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
         );
     }
 }
+
+/// `CutBuffer::of_writes` records `end_open_insertion` in its LEB128 write ends, resets them on
+/// `clear`, iterates them in `insertion_ends`, and replays them identically through
+/// `ReportChunks::insert_write_ends`.
+#[test]
+fn of_writes_end_open_insertion_clear_and_report_chunks_write_ends_match_serial() {
+    use std::io::Write;
+    let mut buf = CutBuffer::of_writes(0);
+    buf.bytes.extend_from_slice(b"abc");
+    buf.end_open_insertion();
+    // Repeated call with no new bytes adds no duplicate end.
+    buf.end_open_insertion();
+    buf.write_all(b"\t").unwrap();
+    buf.bytes.extend_from_slice(b"12345");
+    buf.end_open_insertion();
+    assert_eq!(buf.insertion_ends().collect::<Vec<_>>(), vec![3, 4, 9]);
+    // Clearing resets LEB128 write ends so subsequent writes start from 0.
+    buf.clear();
+    assert!(buf.bytes.is_empty());
+    assert_eq!(
+        buf.insertion_ends().collect::<Vec<_>>(),
+        Vec::<usize>::new()
+    );
+    for i in 0..40usize {
+        buf.bytes
+            .extend_from_slice(&vec![b'a' + (i % 26) as u8; 234]);
+        buf.end_open_insertion();
+    }
+    let (dev_ref, calls_ref) = Recorder::new(&[]);
+    let mut r_ref = report_over(dev_ref, NcbiStdio::File);
+    for i in 0..40usize {
+        r_ref.write_all(&vec![b'a' + (i % 26) as u8; 234]).unwrap();
+    }
+    drop(r_ref);
+
+    let (dev_rc, calls_rc) = Recorder::new(&[]);
+    let mut r_rc = ReportChunks::new(report_over(dev_rc, NcbiStdio::File));
+    buf.write_to(&mut r_rc).unwrap();
+    drop(r_rc);
+
+    assert_eq!(*lock(&calls_rc), *lock(&calls_ref));
+}

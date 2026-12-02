@@ -56,6 +56,10 @@ impl ReportWrite for RoundWriter<'_> {
     ) -> io::Result<()> {
         self.0.insert_cut_run(report, from, cuts, to)
     }
+
+    fn insert_write_ends(&mut self, report: &[u8], deltas: &[u8]) -> io::Result<()> {
+        self.0.insert_write_ends(report, deltas)
+    }
 }
 
 impl Write for RoundWriter<'_> {

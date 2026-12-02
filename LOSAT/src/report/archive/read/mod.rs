@@ -171,6 +171,22 @@ impl<R: Read> ArchiveReader<R> {
             ArchiveStream::Xml(objects) => next_from(objects),
         }
     }
+
+    /// Reads the next `Blast4-archive` through the same typed reader, keeping only its `request`
+    /// while validating `results` and `messages` without building their `Value` trees (used by
+    /// `blast_formatter`'s `-logfile` database check so the pre-scan does not allocate the
+    /// results tree twice).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1665
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
+    pub(crate) fn next_request(
+        &mut self,
+    ) -> Option<Result<Result<Option<Request>, Stop>, ReadError>> {
+        match &mut self.objects {
+            ArchiveStream::Text(objects) => next_request_from(objects),
+            ArchiveStream::Binary(objects) => next_request_from(objects),
+            ArchiveStream::Xml(objects) => next_request_from(objects),
+        }
+    }
 }
 
 /// Reads the next `Blast4-archive` from `objects`, or returns `None` at `EndOfData`.
@@ -186,6 +202,48 @@ fn next_from<I: Input>(
         value.map(|value| Archive::from_value(value, null_element)),
         posts,
     ))
+}
+
+/// Reads the next `Blast4-archive` from `objects`, keeping `request` and discarding `results`
+/// and `messages` after validating them and tracking `NULL` list elements.
+fn next_request_from<I: Input>(
+    objects: &mut ObjectStream<I>,
+) -> Option<Result<Result<Option<Request>, Stop>, ReadError>> {
+    use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
+    if objects.end_of_data() {
+        return None;
+    }
+    let (value, _posts) = objects.read_typed(named::BLAST4_ARCHIVE, |reader| {
+        let mut request = None;
+        let mut results_null = false;
+        let mut messages_null = false;
+        reader.class(named::BLAST4_ARCHIVE, |reader, index, ty| {
+            if index == REQUEST.index() {
+                request = Some(reader.read_value(ty, false)?);
+            } else if index == RESULTS.index() {
+                results_null |= reader.read_discarded(ty)?;
+            } else if index == MESSAGES.index() {
+                messages_null |= reader.read_discarded(ty)?;
+            } else {
+                let _ = reader.read_discarded(ty)?;
+            }
+            Ok(())
+        })?;
+        Ok((
+            request.expect("the mandatory request"),
+            results_null,
+            messages_null,
+        ))
+    });
+    Some(value.map(|(request, results_null, messages_null)| {
+        if messages_null {
+            return Err(Stop::NullElement);
+        }
+        Request::from_value(request).and_then(|request| match request {
+            Some(_) if results_null => Err(Stop::NullElement),
+            request => Ok(request),
+        })
+    }))
 }
 
 impl Archive {

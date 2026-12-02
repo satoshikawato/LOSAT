@@ -117,6 +117,26 @@ pub(crate) fn format_archive(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
+/// Opens the typed archive reader for `archive` after guessing its encoding.
+fn open_archive_reader<'a>(
+    archive: &'a mut dyn Read,
+) -> anyhow::Result<ArchiveReader<&'a mut dyn Read>> {
+    let guessed = guess_encoding(archive);
+    match guessed.encoding {
+        Ok(Encoding::Text) => Ok(ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE))),
+        Ok(Encoding::Binary) => Ok(ArchiveReader::binary(
+            guessed.into_binary(Names::BLAST_ARCHIVE),
+        )),
+        Ok(Encoding::Xml) => Ok(ArchiveReader::xml(
+            guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE),
+        )),
+        Ok(Encoding::Other) => Err(invalid_archive()),
+        Err(GuessStop::Exception(exception)) => Err(exception_error(&exception)),
+        Err(GuessStop::Undecided(what)) => Err(Refusal::Undecided(what).into()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
 /// The objects of the archive `archive` as `Run::objects` reads them, each given to `visit` with
 /// the messages that the reader posted while it read it, until the end of the data or the first
 /// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads).
@@ -127,17 +147,7 @@ fn each_object(
         Vec<crate::report::serial::asn_types::Post>,
     ) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let guessed = guess_encoding(archive);
-    let mut reader = match guessed.encoding {
-        Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Binary) => ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE)),
-        Ok(Encoding::Xml) => {
-            ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
-        }
-        Ok(Encoding::Other) => return Err(invalid_archive()),
-        Err(GuessStop::Exception(exception)) => return Err(exception_error(&exception)),
-        Err(GuessStop::Undecided(what)) => return Err(Refusal::Undecided(what).into()),
-    };
+    let mut reader = open_archive_reader(archive)?;
     while let Some((read, posts)) = reader.next_archive() {
         visit(read, posts)?;
     }
@@ -188,19 +198,29 @@ pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
         return found;
     };
     let mut options_read = false;
-    let _ = each_object(&mut archive, &mut |read, _| {
-        let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
-            return Ok(());
+    let Ok(mut reader) = open_archive_reader(&mut archive) else {
+        return found;
+    };
+    while let Some(read) = reader.next_request() {
+        let Ok(Ok(Some(request))) = read else {
+            if matches!(read, Ok(Ok(None))) {
+                continue;
+            }
+            break;
         };
         if !options_read {
             options_read = true;
-            let options = archive_request(&search.request).map_err(|e| exception_error(&e))?;
-            taxid_lists_checked(&options)?;
+            let Ok(options) = archive_request(&request) else {
+                break;
+            };
+            if taxid_lists_checked(&options).is_err() {
+                break;
+            }
             found.taxid_list = is_set(&options.taxid_list);
             found.filtering = options.db_filtering_algorithm_id.is_some_and(|id| id != -1);
         }
-        if let Subject::Database(name) = &search.request.subject {
-            let seqtype = if search.request.db_is_protein() {
+        if let Subject::Database(name) = &request.subject {
+            let seqtype = if request.db_is_protein() {
                 SeqType::Protein
             } else {
                 SeqType::Nucleotide
@@ -213,8 +233,7 @@ pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
                 found.databases.push((name.clone(), seqtype));
             }
         }
-        Ok(())
-    });
+    }
     found
 }
 

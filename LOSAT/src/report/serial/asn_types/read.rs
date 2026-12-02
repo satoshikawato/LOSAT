@@ -1195,6 +1195,18 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         }
     }
 
+    /// Reads one value of the type `ty` through [`read_value`](Self::read_value) without keeping
+    /// its tree (`keep = false`: only values that a hook reads are kept), returning whether any
+    /// `CRef<>` list inside it held a `NULL` element.
+    pub(crate) fn read_discarded(&mut self, ty: u16) -> R<bool> {
+        let prev_keep = std::mem::replace(&mut self.keep, false);
+        let prev_null = std::mem::replace(&mut self.null_element, false);
+        let result = self.read_value(ty, false);
+        let saw_null = std::mem::replace(&mut self.null_element, prev_null);
+        self.keep = prev_keep;
+        result.map(|_| saw_null)
+    }
+
     /// The position in `open` (from `floor`) of the member that takes a missing value: the
     /// innermost SEQUENCE member being read with a set flag (`ReadWithSetFlagMember`: read, not
     /// skipped or delayed, not held by `CRef<>`; `SkipSimpleMember`, `ReadLongMember` and
@@ -1691,9 +1703,11 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Pointee::This
             };
             if pointee == Pointee::Null {
-                if !skip && self.keep {
+                if !skip {
                     self.null_element = true;
-                    self.held_elements.push(Value::Null);
+                    if self.keep {
+                        self.held_elements.push(Value::Null);
+                    }
                 }
                 self.inp.end_element()?;
                 continue;

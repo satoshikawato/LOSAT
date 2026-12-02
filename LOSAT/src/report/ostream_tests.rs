@@ -1022,6 +1022,18 @@ fn standard_output_over(
     (stream, calls, posts)
 }
 
+/// Runs `serial_object_of` on `stream` (expecting it to fail) and finishes the stream.
+fn finish_serial_failure(
+    stream: &mut ReportStream,
+    object: &[u8],
+    pieces: &[BufferPiece],
+) -> (i32, String) {
+    let mut ostream = NcbiOstream::report(stream_of(stream));
+    let error = serial_object_of(&mut ostream, object, pieces).unwrap_err();
+    drop(ostream);
+    native(stream.finish(Err(error.into())))
+}
+
 #[test]
 fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_the_end() {
     // NCBI BLAST+ 2.17.0 blastp outfmt 11 on a non-blocking pipe (line RG item T8e's survey,
@@ -1034,11 +1046,8 @@ fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_t
     // The write again lands: `Close` posts nothing, and the object's exception ends the run at
     // `CATCH_ALL`.
     let (mut stream, calls, posts) = standard_output_over(&[None]);
-    let mut ostream = NcbiOstream::report(stream_of(&mut stream));
-    let error = serial_object_of(&mut ostream, &object, &pieces).unwrap_err();
-    drop(ostream);
     assert_eq!(
-        native(stream.finish(Err(error.into()))),
+        finish_serial_failure(&mut stream, &object, &pieces),
         (6, "BLAST failed to write output\n".to_string())
     );
     assert!(lock(&posts).is_empty());
@@ -1048,10 +1057,7 @@ fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_t
     assert_eq!(made[1].0, rewrite);
     // It fails too: `Close` posts 802.4, and the post's tie throws (`std::terminate`).
     let (mut stream, calls, posts) = standard_output_over(&[None, None]);
-    let mut ostream = NcbiOstream::report(stream_of(&mut stream));
-    let error = serial_object_of(&mut ostream, &object, &pieces).unwrap_err();
-    drop(ostream);
-    assert_eq!(native(stream.finish(Err(error.into()))).0, -6);
+    assert_eq!(finish_serial_failure(&mut stream, &object, &pieces).0, -6);
     assert!(lock(&posts).is_empty());
     assert_eq!(lock(&calls)[1].0, rewrite);
     // On the `-out` file the write again (the bytes the file's buffer kept and the piece) fails
@@ -1059,12 +1065,9 @@ fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_t
     let (device, calls) = Recorder::new(&[None, None]);
     let mut stream = ReportStream::file(Box::new(device), "blastp", Site::Report);
     let posts = posts_of(&stream);
-    let mut ostream = NcbiOstream::report(stream_of(&mut stream));
-    let error = serial_object_of(&mut ostream, &object, &pieces).unwrap_err();
-    drop(ostream);
     let post = cannot_close_post("blastp");
     assert_eq!(
-        native(stream.finish(Err(error.into()))),
+        finish_serial_failure(&mut stream, &object, &pieces),
         (6, format!("{post}BLAST failed to write output\n"))
     );
     assert!(lock(&posts).is_empty());
@@ -1079,12 +1082,12 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
     let (object, pieces) = asn_object(5000);
     for script in [&[None][..], &[None, None]] {
         let (mut stream, calls, posts) = standard_output_over(script);
-        let mut ostream = NcbiOstream::report(stream_of(&mut stream));
-        ostream.site(Site::Xml2Report { json: true }).unwrap();
-        let error = std::io::Write::write_all(&mut ostream, &object).unwrap_err();
+        let mut out = NcbiOstream::report(stream_of(&mut stream));
+        out.site(Site::Xml2Report { json: true }).unwrap();
+        let error = std::io::Write::write_all(&mut out, &object).unwrap_err();
         assert!(is_undecided_report_write_failure(&error));
-        let error = ostream.resolve_object(&pieces, &object).unwrap_err();
-        drop(ostream);
+        let error = out.resolve_object(&pieces, &object).unwrap_err();
+        drop(out);
         assert_eq!(native(stream.finish(Err(error.into()))).0, -6);
         assert!(lock(&posts).is_empty());
         // The pieces write at the second (4,016 bytes held, 80 fill the buffer): it is
@@ -1097,10 +1100,10 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
     for (script, close) in [(&[None][..], ""), (&[None, None], "802.4")] {
         let (mut stream, _, posts) = standard_output_over(script);
         lock(&stream.0).untied_posts = true;
-        let mut ostream = NcbiOstream::report(stream_of(&mut stream));
-        ostream.site(Site::Xml2Report { json: true }).unwrap();
-        let _ = std::io::Write::write_all(&mut ostream, &object);
-        let error = ostream.resolve_object(&pieces, &object).unwrap_err();
+        let mut untied = NcbiOstream::report(stream_of(&mut stream));
+        untied.site(Site::Xml2Report { json: true }).unwrap();
+        let _ = std::io::Write::write_all(&mut untied, &object);
+        let error = untied.resolve_object(&pieces, &object).unwrap_err();
         assert!(is_caught_report_write_failure(&error));
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
         assert_eq!(posts.contains("(802.4)"), !close.is_empty(), "{posts}");
@@ -1120,14 +1123,14 @@ fn an_error_archive_written_again_at_its_close_lands_or_posts_its_write_fault() 
     let archive = [b'a'; 357];
     let pieces = [BufferPiece::new(276, 80), BufferPiece::new(81, 0)];
     for (script, fault) in [(&[None][..], false), (&[None, None], true)] {
-        let (mut stream, calls, posts) = standard_output_over(script);
-        let failed = std::io::Write::write_all(&mut stream, &[b'x'; 5000]).unwrap_err();
-        assert_eq!(native(stream.finish(Err(failed.into()))).0, 6);
-        stream.site(Site::Serial).unwrap();
-        let error = std::io::Write::write_all(&mut stream, &archive).unwrap_err();
+        let (mut err_stream, calls, posts) = standard_output_over(script);
+        let failed = std::io::Write::write_all(&mut err_stream, &[b'x'; 5000]).unwrap_err();
+        assert_eq!(native(err_stream.finish(Err(failed.into()))).0, 6);
+        err_stream.site(Site::Serial).unwrap();
+        let error = std::io::Write::write_all(&mut err_stream, &archive).unwrap_err();
         assert!(is_undecided_report_write_failure(&error));
-        stream.resolve_object(&pieces, &archive).unwrap();
-        stream.site(Site::Report).unwrap();
+        err_stream.resolve_object(&pieces, &archive).unwrap();
+        err_stream.site(Site::Report).unwrap();
         let posts = String::from_utf8(lock(&posts).clone()).unwrap();
         let post = "Error: (802.5) [blastp] CObjectOStream: error at byte 356: stack is empty: \
                     write fault\n";

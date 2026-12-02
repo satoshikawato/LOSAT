@@ -43,7 +43,6 @@ import {
   maskingRequiredParameters,
   maskingToolSummary,
   toolLabel,
-  toolPrintsKind,
   toolRunTitle,
   toolStageLabel,
   toToolParameterField,
@@ -52,7 +51,7 @@ import {
 import { countsName } from '../../src/domain/counts';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FAKE_MARKER, FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
@@ -61,6 +60,7 @@ import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
 import { NodeInflater } from './support/node-inflater';
+import { until } from './support/wait';
 
 const DUST = parseToolDescription(DUSTMASKER_XMLHELP_DOC.xml);
 const SEG = parseToolDescription(SEGMASKER_XMLHELP_DOC.xml);
@@ -614,7 +614,7 @@ describe('MaskingDraft', () => {
       return { ok: true, runIds: requests.map((_, index) => `run-${queued.length - requests.length + index + 1}`) };
     });
     const data = makeData();
-    const draft = new MaskingDraft({ engine: { describeTool, validateTool }, data, enqueueToolAll, debounceMs: 0 });
+    const draft = new MaskingDraft({ engine: { describeTool, validateTool, start: (argv) => fake.start(argv) }, data, enqueueToolAll, debounceMs: 0 });
     return { draft, queued, enqueueToolAll, describeTool, validateTool, data };
   }
 
@@ -888,6 +888,49 @@ describe('MaskingDraft', () => {
     expect(draft.runCount()).toBe(2);
   });
 
+  // Review of WSR-B2 (F3): the argument reader takes the word after `-out` as the output file's name, `-help` too, so the engine's
+  // start says the words print nothing and the press runs the tool on each input, as the command line `dustmasker -in a.fa -out
+  // -help` does (before, the app found `-help` among the words and printed the help). A help word that the reader reaches prints it.
+  it('runs the tool for -out -help in Additional options, whose reader names the output file -help', async () => {
+    const { draft, queued } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    draft.addFastaFiles([new File(['>a\nACGT\n'], 'a.fa'), new File(['>b\nACGT\n'], 'b.fa')]);
+    await until(() => draft.state.get().fastaFiles.length === 2 && draft.state.get().fastaFiles.every((entry) => entry.status === 'ready'));
+    draft.setFastaMode('separate');
+    for (const [extra, count, prints] of [
+      ['-out -help', 2, undefined],
+      ['-xyz -help', 2, undefined],
+      ['-help=1', 2, undefined],
+      ['-version=1', 2, undefined],
+      ['-help', 1, 'help'],
+    ] as const) {
+      draft.setExtra(extra);
+      // The check waits for the engine's answer for the words, which the count reads (one run until it comes).
+      await draft.runValidationNow();
+      expect(draft.runCount(), extra).toBe(count);
+      queued.length = 0;
+      const submitted = await draft.submit();
+      if (count === 1) {
+        expect(submitted.ok, extra).toBe(true);
+        expect(queued.map((request) => [request.argv, request.prints]), extra).toEqual([[['dustmasker', '-help'], prints]]);
+      } else if (extra === '-out -help') {
+        expect(submitted.ok, extra).toBe(true);
+        expect(
+          queued.map((request) => [request.argv, request.prints]),
+          extra,
+        ).toEqual([
+          [['dustmasker', '-in', 'a.fa', '-out', '-help'], undefined],
+          [['dustmasker', '-in', 'b.fa', '-out', '-help'], undefined],
+        ]);
+      } else {
+        // The reader refuses the words before any help word: the check says why and the press starts nothing.
+        expect(submitted.ok, extra).toBe(false);
+        expect(queued, extra).toEqual([]);
+      }
+    }
+  });
+
   // Line WQA's D33 R2 (H2): a FASTA file named with a space at its start or end is named so in -in, as the run directory holds it.
   it('names a FASTA file in -in as the run directory holds it, a space at its start or end included', async () => {
     const { draft, queued } = setup({ validate: 'ok' });
@@ -946,7 +989,7 @@ describe('MaskingDraft', () => {
     const validateTool = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const queued: ToolRequest[] = [];
     const draft = new ToolDraft({
-      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool },
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) },
       data: makeData(),
       enqueueToolAll: async (requests) => {
         queued.push(...requests);
@@ -1035,7 +1078,7 @@ describe('MaskingDraft', () => {
     const fake = new FakeEngine();
     const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const wm = new ToolDraft({
-      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate },
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate, start: (argv: readonly string[]) => fake.start(argv) },
       data: makeData(),
       enqueueToolAll: async () => ({ ok: true, runIds: [] }),
       debounceMs: 0,
@@ -1079,7 +1122,8 @@ describe('MaskingDraft', () => {
     await described(draft, 'convert2blastmask');
     draft.setFastaPaste('>q\nACGTacgt\n');
     draft.setExtra('-help-full');
-    expect(draft.previewArgv()).toEqual(['convert2blastmask', '-help-full']);
+    // The argv shown follows the engine's answer of what the words print (one round trip: line WQA WSR-B2).
+    await vi.waitFor(() => expect(draft.previewArgv()).toEqual(['convert2blastmask', '-help-full']));
     await settled(draft);
     expect((await draft.submit()).ok).toBe(true);
     expect(queued[0]).toMatchObject({ tool: 'convert2blastmask', argv: ['convert2blastmask', '-help-full'], prints: 'help' });

@@ -391,7 +391,7 @@ fn write_elements<'a, E: Encoder>(
                             &mut |_| {},
                         )
                         .expect("a text that the modifier checked when it made the list");
-                        write_value(enc, element, &Value::SeqId(Box::new(id)));
+                        write_value(enc, element, &Value::SeqId(std::sync::Arc::new(id)));
                     } else {
                         write_value(enc, element, &Value::Str(text.to_vec()));
                     }

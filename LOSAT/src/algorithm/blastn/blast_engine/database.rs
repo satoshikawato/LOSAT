@@ -246,6 +246,10 @@ fn search_read_error(error: SeqDbError, program: &str) -> anyhow::Error {
 /// numbers as the search uses them.
 pub(super) struct BlastnDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     metadata: SubjectMetadata,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
@@ -320,6 +324,10 @@ struct WrittenBatch {
     /// format that read the subjects, which the record notes after that walk
     /// (`BlastnDatabase::note_written`, which takes it); `None` once noted.
     note: Option<(usize, SubjectFetch)>,
+    /// Where outfmt 5 is the first format: whether NCBI's XML stream cuts the report of each
+    /// query of the batch before its first `Hit` (`shared::XmlCuts`), taken with `note`; `None`
+    /// for any other first format.
+    cuts: Option<Vec<bool>>,
 }
 
 /// The length and the ambiguity runs of the database sequences that one report call wrote
@@ -601,14 +609,18 @@ impl BlastnDatabase {
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_statistics`, `shared::check_setup_count`).
-        // The setup's total is not negative (`DbStatistics::setup_total`).
-        let (db_len_total, num_seqs) = db.statistics_numbers();
+        // The setup's total is not negative (`DbStatistics::setup_total`). The statistics read the
+        // length of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, app.name()))?;
         let metadata = SubjectMetadata {
-            db_len_total,
-            db_num_seqs: num_seqs,
+            db_len_total: statistics.setup_total,
+            db_num_seqs: statistics.setup_count,
         };
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             metadata,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -676,6 +688,14 @@ impl BlastnDatabase {
     /// Seq-ids, `batch_prefetch`).
     pub(super) fn parsed_seqids(&self) -> bool {
         self.parsed_seqids
+    }
+
+    /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
+    /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
+    /// Seq-ids whose lookups can fail so. The gate of the outfmt 5 scope of the batches before,
+    /// as BLASTX's (`blastx::native::BatchScopes`).
+    pub(super) fn prefetch_can_stop(&self) -> bool {
+        self.parsed_seqids && self.taxdb.prefetch_can_stop(&self.db)
     }
 
     /// The Blast-def-line taxid of each reported sequence by rank (`ordinals`: the ordinal id of
@@ -854,12 +874,24 @@ impl BlastnDatabase {
     /// the walk of its loads starts (`reported_subjects`), and the batch to note after that walk
     /// (`note_written`). `start`: the batch's first query in the call, its number in the record
     /// (`shared::TaxdbRun::note_loaded`, as `reported_subjects` and `QueryFetches::batch` number
-    /// the batches); `rows`: the rows of its first format that read the subjects.
-    pub(super) fn before_batch(&self, start: usize, rows: SubjectFetch) {
+    /// the batches); `rows`: the rows of its first format that read the subjects. `cuts`:
+    /// `(xml_first, count, cut)`, where outfmt 5 is the first format (`xml_first`) the batch's
+    /// `count` reports that NCBI's XML stream cuts before their hits (`cut(query)`, by query of
+    /// the batch), which load nothing (`shared::XmlCuts`); they are kept for the note, which
+    /// follows the walk, as BLASTX's batches are recorded
+    /// (`blastx::database::ReportedSubjects::note_loaded`).
+    pub(super) fn before_batch(
+        &self,
+        start: usize,
+        rows: SubjectFetch,
+        cuts: (bool, usize, &dyn Fn(usize) -> bool),
+    ) {
         if self.parsed_seqids() {
+            let (xml_first, count, cut) = cuts;
             *self.written_batch.lock().expect("the written batch") = WrittenBatch {
                 before: self.taxdb.loads_before(Some(start)),
                 note: Some((start, rows)),
+                cuts: xml_first.then(|| (0..count).map(cut).collect()),
             };
         }
     }
@@ -874,8 +906,9 @@ impl BlastnDatabase {
     /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
     /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
     /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's
-    /// single call without the stream, the epilogs). The stream never writes outfmt 5
-    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
+    /// single call without the stream, the epilogs). Where outfmt 5 is the first format, the
+    /// batch's reports that NCBI's XML stream cuts before their hits load nothing
+    /// (`before_batch`'s `cuts`, `shared::XmlCuts`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
@@ -886,15 +919,18 @@ impl BlastnDatabase {
         ),
         (gapped, format): (bool, shared::PrefetchFormat),
     ) {
-        let note = self
-            .written_batch
-            .lock()
-            .expect("the written batch")
-            .note
-            .take();
+        let (note, cuts) = {
+            let mut written = self.written_batch.lock().expect("the written batch");
+            (written.note.take(), written.cuts.take())
+        };
         let Some((start, rows)) = note else {
             return;
         };
+        let cut = |query: usize| {
+            cuts.as_ref()
+                .is_some_and(|cuts| cuts.get(query).copied().unwrap_or(false))
+        };
+        let cuts = shared::XmlCuts::of(cuts.is_some(), &cut);
         let batch = [0..hit_lists.len()];
         self.taxdb.note_loaded_with(
             start,
@@ -906,7 +942,7 @@ impl BlastnDatabase {
                         spans: &batch,
                         format,
                         rows,
-                        cuts: shared::XmlCuts::NONE,
+                        cuts,
                     },
                     gapped,
                 )
@@ -1005,7 +1041,7 @@ impl BlastnDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -1027,11 +1063,11 @@ impl BlastnDatabase {
     /// Whether NCBI's traceback sorts the results by e-value at its end
     /// (`DbStatistics::sorts_results`).
     pub(super) fn sorts_results(&self) -> bool {
-        self.db.statistics().sorts_results()
+        self.statistics.sorts_results()
     }
 
     /// The number of sequences and the total length that the statistics read
-    /// (`SeqDb::statistics_numbers`): the real numbers, also with `-dbsize`.
+    /// (`SeqDb::statistics`): the real numbers, also with `-dbsize`.
     pub(super) fn metadata(&self) -> &SubjectMetadata {
         &self.metadata
     }
@@ -2335,16 +2371,18 @@ impl QueryFetches<'_> {
     }
 
     /// The fetches of each query of the batch whose final hit lists are `batch` (the query of
-    /// `batch[0]` is the run's `first`) where its reports load one by one, its prefetch off or
-    /// failed (`prefetch_fails`, after its posts): each query's report loads the subjects that it
-    /// shows (`report_loads`, after the reports before it in the run), where the first format
-    /// reads them (`fetches`), with the taxonomy texts of each first read placed by subject in
-    /// `query_reads` (`places`) or returned for the query's warnings; then its rows may open the
-    /// taxonomy database (`rows_open`).
+    /// `batch[0]` is the run's `first`; `placements` and `query_reads` are numbered from 0 within
+    /// the batch, or from `placements_first` when `placements` is the whole run's) where its
+    /// reports load one by one, its prefetch off or failed (`prefetch_fails`, after its posts):
+    /// each query's report loads the subjects that it shows (`report_loads`, after the reports
+    /// before it in the run), where the first format reads them (`fetches`), with the taxonomy
+    /// texts of each first read placed by subject in `query_reads` (`places`) or returned for the
+    /// query's warnings; then its rows may open the taxonomy database (`rows_open`).
     pub(super) fn batch(
         &self,
         batch: &[Option<BlastnHitList>],
         first: usize,
+        placements_first: usize,
         (fetches, prefetch_fails): (bool, bool),
         query_reads: &mut [crate::report::query_warnings::QueryReads],
     ) -> Result<Vec<Vec<u8>>> {
@@ -2361,19 +2399,19 @@ impl QueryFetches<'_> {
                     (shown, prefetch_fails),
                     (self.pairwise, before),
                     self.placements,
-                    first + index,
+                    placements_first + index,
                     !self.gapped,
                 );
                 let mut messages = Vec::new();
                 if fetches && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
-                        query_reads[first + index] = self.database.subject_read_texts(
+                        query_reads[index] = self.database.subject_read_texts(
                             self.titles,
                             shown,
                             self.rows,
                             self.pairwise.filter(|_| self.pairwise_first),
                             self.placements,
-                            first + index,
+                            placements_first + index,
                             !self.gapped,
                             &loads,
                             self.joins_copies,

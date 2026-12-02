@@ -175,6 +175,8 @@ mod parse_deflines_subject;
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]
 mod protein_db_hard_long;
+#[path = "../protein_offset_0.rs"]
+mod protein_offset_0;
 #[path = "../redo_contain_idx.rs"]
 mod redo_contain_idx;
 #[path = "../redo_sw_inc.rs"]

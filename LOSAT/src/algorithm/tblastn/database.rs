@@ -938,11 +938,25 @@ pub(super) struct ReportedSubjects {
     /// The record of each rank: the id `gnl|BL_ORD_ID|n` and the stored title (a sequence with
     /// parsed Seq-ids: the title of its first definition line), no letters.
     pub(super) records: Vec<FastaRecord>,
-    /// The number of bases of each rank.
+    /// The number of bases of each rank: its subject's own, in which its HSPs' places are.
     pub(super) lengths: Vec<usize>,
     /// The packed subject of each rank (its letters for the reports, as NCBI's data loader gives
-    /// them: `XDbStream::loader_of`); empty when no report reads them.
+    /// them: `XDbStream::loader_of`; a holder's at the subject's places,
+    /// `PackedNucleotide::placed`); empty when no report reads them. Where the reports read none
+    /// but a recount reads some (`letters`, `recounted`), the recounted ranks' alone, the others
+    /// empty.
     pub(super) stores: Vec<PackedNucleotide>,
+    /// Whether a report reads the letters of the subjects (`stage_e_report::reads_subject_letters`).
+    pub(super) letters: bool,
+    /// The length of the record that the reports show for each rank, where a holder of another
+    /// length gives one (`shared::ShownHolders::check_length`): `slen`, `Length=`, `Hit_len` and the
+    /// frames read it (`stage_e_report::ReportRanges::subjects`), and the places, at offset 0,
+    /// are the subject's (`lengths`). Empty where every rank shows its own length.
+    pub(super) placements: crate::blastinput::seq_range::Placements,
+    /// The rank whose store the query-anchored rows read for each rank: of those whose stores hold
+    /// one sequence's letters, the one that holds the most (`shared::bioseq_ranks`). Empty where
+    /// no store is placed or no report reads the letters (each rank reads its own).
+    pub(super) bioseqs: Vec<u32>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
@@ -961,9 +975,11 @@ pub(super) struct ReportedSubjects {
     /// Whether the search is gapped: the Seq-aligns that NCBI's prefetch counts are one for each
     /// HSP, else one for each subject (`seq_aligns_of`).
     pub(super) gapped: bool,
-    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports write
-    /// with other letters than the subjects' (`ShownHolders::shown`): their identities are
-    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`).
+    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports, or the
+    /// tables that print identities without rows (`shared::HolderTables::search_identities`),
+    /// write with other letters than the subjects' (`ShownHolders::shown`): their identities are
+    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`), and the
+    /// stores are kept for it.
     pub(super) recounted: Vec<usize>,
 }
 
@@ -988,15 +1004,29 @@ impl ReportedSubjects {
         )
     }
 
-    /// The subjects as the reports read them, by rank: their stores, or without stores (no report
-    /// reads their letters) their lengths.
+    /// The subjects as the reports read them, by rank: their stores, or where no report reads
+    /// their letters their lengths.
     pub(super) fn letters(&self) -> super::x_subject_store::SubjectLetters<'_> {
         use super::x_subject_store::SubjectLetters;
-        if self.stores.is_empty() {
-            SubjectLetters::Lengths(&self.lengths)
-        } else {
+        if self.letters {
             SubjectLetters::Packed(&self.stores)
+        } else {
+            SubjectLetters::Lengths(&self.lengths)
         }
+    }
+
+    /// The letters that the recount of the ranks `recounted` reads
+    /// (`stage_e_report::recount_shown_counts`), where the reports read none.
+    pub(super) fn recounted_letters(&self) -> Option<super::x_subject_store::SubjectLetters<'_>> {
+        (!self.letters && !self.recounted.is_empty())
+            .then_some(super::x_subject_store::SubjectLetters::Packed(&self.stores))
+    }
+
+    /// The rank whose store the query-anchored rows read for rank `rank` (`bioseqs`).
+    pub(super) fn bioseq_rank(&self, rank: usize) -> usize {
+        self.bioseqs
+            .get(rank)
+            .map_or(rank, |&bioseq| bioseq as usize)
     }
 }
 
@@ -1617,8 +1647,6 @@ pub(super) fn reported_subjects(
     // hit lists name them by ordinal id, then the lists by rank (`rank_hit_lists`).
     let seen_all = rank_hit_lists(hitlists, &ordinals, reading.seen)?;
     let mut records = Vec::with_capacity(ordinals.len());
-    let mut lengths = Vec::with_capacity(ordinals.len());
-    let mut kept = Vec::new();
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
@@ -1635,8 +1663,13 @@ pub(super) fn reported_subjects(
         lookups,
     );
     let mut recounted = Vec::new();
-    // The parts of the subjects, by rank, that the reports read of their holders.
+    let mut read_ordinals = Vec::with_capacity(ordinals.len());
+    // How far the HSPs of each rank reach, made once where a holder of another length asks.
+    let mut reaches = None;
+    // The parts of the subjects, by rank, that the reports read of their holders, and those of
+    // each rank whose holder the reports read (`reported_letters`).
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
+    let mut holder_parts = Vec::with_capacity(ordinals.len());
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1678,12 +1711,25 @@ pub(super) fn reported_subjects(
                     || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
-                // The tables print the search's identities (`HolderTables::search_identities`);
-                // outfmt 0 to 4 count them again on the holder's letters (`recounted`).
+                // Outfmt 0 to 4 and the tables that print the search's identities without rows
+                // (`HolderTables::search_identities`) count them again on the holder's letters
+                // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes.
+                let recounts = shown.pairwise || shown.holder_tables.search_identities;
                 if let Some(bioseq) = &shown_bioseq {
-                    if shown.pairwise && !holders.same_letters(ordinal, bioseq.ordinal())? {
+                    if recounts && !holders.same_letters(ordinal, bioseq.ordinal())? {
                         recounted.push(rank);
                     }
+                    holders.check_length(
+                        (ordinal, subject),
+                        bioseq,
+                        |length| {
+                            let reaches = reaches.get_or_insert_with(|| {
+                                HeldReach::by_rank(hitlists, ordinals.len())
+                            });
+                            reaches[rank].end(length)
+                        },
+                        (letters, shown.holder_tables),
+                    )?;
                 }
                 let facts = (ordinal, taxdb, finds.every);
                 let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
@@ -1704,23 +1750,11 @@ pub(super) fn reported_subjects(
             warnings: Vec::new(),
             source: Default::default(),
         });
-        // The length of a sequence the reports read is its store's; of another, read from the
-        // index and its last byte (`XDbStream::read_length`, NCBI's `GetSeqLength`).
-        let stored = |read_ordinal: u32| {
-            let SubjectLetters::Packed(stores) = stores else {
-                unreachable!("a -db search holds its sequences")
-            };
-            stores.get(read_ordinal as usize).with_context(|| {
-                format!(
-                    "database sequence {} was not read",
-                    database.db.oid(read_ordinal)
-                )
-            })
-        };
+        read_ordinals.push(read_ordinal);
         // The subject's own reads are those of `check_loads_read`; the reports read the subject's
         // parts of a holder (another sequence; `shared::LoadedParts`), whose reads are gathered by
-        // rank at the first holder.
-        let holder_parts = if read_ordinal == ordinal {
+        // rank at the first holder (the subject's places, in its length).
+        holder_parts.push(if read_ordinal == ordinal {
             None
         } else {
             let ranked = match ranked_parts.take() {
@@ -1733,7 +1767,16 @@ pub(super) fn reported_subjects(
                             SubjectLetters::Stream(stream) => {
                                 stream.read_length(ordinals[rank] as usize)?
                             }
-                            _ => stored(ordinals[rank])?.len(),
+                            SubjectLetters::Packed(packed) => packed
+                                .get(ordinals[rank] as usize)
+                                .with_context(|| {
+                                    format!(
+                                        "database sequence {} was not read",
+                                        database.db.oid(ordinals[rank])
+                                    )
+                                })?
+                                .len(),
+                            _ => unreachable!("a -db search holds its sequences"),
                         };
                         ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
                     }
@@ -1746,35 +1789,30 @@ pub(super) fn reported_subjects(
                 shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
             })?;
             Some(parts)
-        };
-        lengths.push(if letters {
-            let store = match stores {
-                SubjectLetters::Stream(stream) => {
-                    let store = stream.read(read_ordinal as usize)?;
-                    // Data that no read can read (`AmbiguityFault::meets`) are the error of the
-                    // fetch of the holder's letters.
-                    let to = holder_parts.map_or(0, |parts| parts.to(store.len()));
-                    if to > 0 {
-                        let end = crate::seqdb::loader_end(store.len(), to);
-                        stream.fetched_to(read_ordinal as usize, end, stream.traceback_fetch())?;
-                    }
-                    // The letters of NCBI's data loader (`XDbStream::loader_of`).
-                    stream
-                        .loader_of(read_ordinal as usize, &store)
-                        .unwrap_or(store)
-                }
-                _ => stored(read_ordinal)?.clone(),
-            };
-            let length = store.len();
-            kept.push(store);
-            length
-        } else {
-            match stores {
-                SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
-                _ => stored(read_ordinal)?.len(),
-            }
         });
     }
+    // A recount reads the letters of the holders it counts on (`recounted`).
+    let (lengths, kept, placements) = reported_letters(
+        database,
+        stores,
+        (&ordinals, &read_ordinals, &holder_parts),
+        |rank| letters || recounted.binary_search(&rank).is_ok(),
+    )?;
+    // The query-anchored rows read a holder's letters at its HSPs and at the copies' of its
+    // Bioseq (`shared::bioseq_ranks`), where a holder of another length is placed.
+    let bioseqs = if letters && placements.ranged() {
+        let held: Vec<(u32, usize)> = read_ordinals
+            .iter()
+            .zip(&lengths)
+            .enumerate()
+            .map(|(rank, (&read_ordinal, &length))| {
+                (read_ordinal, length.min(placements.length(rank, length)))
+            })
+            .collect();
+        shared::bioseq_ranks(&held)
+    } else {
+        Vec::new()
+    };
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
             shared::refuse_joined_hits(
@@ -1798,6 +1836,9 @@ pub(super) fn reported_subjects(
         records,
         lengths,
         stores: kept,
+        letters,
+        placements,
+        bioseqs,
         parsed,
         sources,
         loads,
@@ -1805,6 +1846,150 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
+}
+
+/// How far the HSPs of a subject reach on its bases (`shared::ShownHolders::check_length`), in a
+/// subject of any length: the places of `stage_e_report::subject_endpoints`, whose minus frames
+/// count from the subject's end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HeldReach {
+    /// The highest base (from 1) of a plus frame's places.
+    plus: i32,
+    /// The highest base of a minus frame's places in a subject of no bases (0 or less), if an
+    /// HSP is on one.
+    minus: Option<i32>,
+}
+
+impl HeldReach {
+    /// The reach of each rank of `hitlists` (subjects named by rank, `ranks` of them), in one pass.
+    fn by_rank(hitlists: &[KappaResultHitList], ranks: usize) -> Vec<Self> {
+        let mut reaches = vec![Self::default(); ranks];
+        for list in hitlists.iter().flat_map(KappaResultHitList::lists) {
+            let Some(reach) = usize::try_from(list.oid)
+                .ok()
+                .and_then(|rank| reaches.get_mut(rank))
+            else {
+                continue;
+            };
+            for linked in &list.hsps.hsps {
+                let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, 0);
+                if linked.hsp.frame < 0 {
+                    reach.minus = Some(
+                        reach
+                            .minus
+                            .map_or(start.max(end), |m| m.max(start.max(end))),
+                    );
+                } else {
+                    reach.plus = reach.plus.max(start.max(end));
+                }
+            }
+        }
+        reaches
+    }
+
+    /// The highest base of the places in a subject of `length` bases.
+    fn end(self, length: usize) -> Result<usize> {
+        let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
+        let end = self
+            .minus
+            .map_or(self.plus, |minus| self.plus.max(length + minus));
+        Ok(usize::try_from(end).unwrap_or(0))
+    }
+}
+
+/// The lengths of the reported sequences by rank, their packed subjects where `keep` (a rank),
+/// and the placements of the records the reports show for them (`ReportedSubjects::placements`),
+/// read from `stores` at `read_ordinals` (the ordinal id of the sequence whose letters and length
+/// the reports read for each rank: the subject's `ordinals`, or its holder's, of which the reports
+/// read the rank's `holder_parts`, `shared::LoadedParts`). The length of a rank is its subject's,
+/// in which its places are; a holder's letters of another length are kept at those places
+/// (`PackedNucleotide::placed`). The length of a sequence the reports read is its store's; of
+/// another, read from the index and its last byte (`XDbStream::read_length`, NCBI's
+/// `GetSeqLength`). Letters read from the stream are those of NCBI's data loader
+/// (`XDbStream::loader_of`); a holder's raise the error of ambiguity data that its parts' read
+/// meets (`XDbStream::fetched_to`; the subject's own reads are `check_loads_read`'s). Where some
+/// rank keeps its letters, the others keep an empty store.
+fn reported_letters(
+    database: &TblastnDatabase,
+    stores: super::x_subject_store::SubjectLetters<'_>,
+    (ordinals, read_ordinals, holder_parts): (&[u32], &[u32], &[Option<shared::LoadedParts>]),
+    keep: impl Fn(usize) -> bool,
+) -> Result<(
+    Vec<usize>,
+    Vec<PackedNucleotide>,
+    crate::blastinput::seq_range::Placements,
+)> {
+    use super::x_subject_store::SubjectLetters;
+    let keeps = (0..ordinals.len()).any(&keep);
+    let mut lengths = Vec::with_capacity(read_ordinals.len());
+    let mut kept = Vec::new();
+    let mut placements = Vec::with_capacity(read_ordinals.len());
+    let mut placed = false;
+    for (rank, (&ordinal, &read_ordinal)) in ordinals.iter().zip(read_ordinals).enumerate() {
+        let stored = |ordinal: u32| {
+            let SubjectLetters::Packed(stores) = stores else {
+                unreachable!("a -db search holds its sequences")
+            };
+            stores.get(ordinal as usize).with_context(|| {
+                format!(
+                    "database sequence {} was not read",
+                    database.db.oid(ordinal)
+                )
+            })
+        };
+        let length_of = |ordinal: u32| match stores {
+            SubjectLetters::Stream(stream) => stream.read_length(ordinal as usize),
+            _ => Ok(stored(ordinal)?.len()),
+        };
+        let (shown, store) = if keep(rank) {
+            let store = match stores {
+                SubjectLetters::Stream(stream) => {
+                    let store = stream.read(read_ordinal as usize)?;
+                    // Data that no read can read (`AmbiguityFault::meets`) are the error of the
+                    // fetch of the holder's letters.
+                    let to = holder_parts[rank].map_or(0, |parts| parts.to(store.len()));
+                    if to > 0 {
+                        let end = crate::seqdb::loader_end(store.len(), to);
+                        stream.fetched_to(read_ordinal as usize, end, stream.traceback_fetch())?;
+                    }
+                    // The letters of NCBI's data loader (`XDbStream::loader_of`).
+                    stream
+                        .loader_of(read_ordinal as usize, &store)
+                        .unwrap_or(store)
+                }
+                _ => stored(read_ordinal)?.clone(),
+            };
+            (store.len(), Some(store))
+        } else {
+            (length_of(read_ordinal)?, None)
+        };
+        let length = if read_ordinal == ordinal {
+            shown
+        } else {
+            length_of(ordinal)?
+        };
+        placed |= length != shown;
+        placements.push(crate::blastinput::seq_range::RecordPlacement {
+            offset: 0,
+            length: shown,
+        });
+        lengths.push(length);
+        if keeps {
+            kept.push(match store {
+                Some(store) if store.len() != length => store.placed(length),
+                Some(store) => store,
+                None => PackedNucleotide::default(),
+            });
+        }
+    }
+    if !placed {
+        placements.clear();
+    }
+    Ok((
+        lengths,
+        kept,
+        crate::blastinput::seq_range::Placements(placements),
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:716-772

@@ -3906,16 +3906,13 @@ fn run_batch_loop(
     // with the query warnings: the first format is outfmt 0, 5, 6 or 7, or with
     // `PRE_FETCH_SEQS_LIMIT=2147483647` 8, 9 or 12 (`TblastxOutputFormat::prefetches_subjects`;
     // see the batch's prefetch below).
-    // The run's `PRE_FETCH_SEQS_LIMIT` as `BatchReports::prefetch_limit` holds it, read once for
-    // the run; the batch's `BatchPrefetch::of` and `prefetch_off` still read it per batch, as dev.
     let prefetch_limit = reports.prefetch_limit;
     let prefetches = outputs.formats.first().is_some_and(|format| {
         report::output_format(format.outfmt).prefetches_subjects(prefetch_limit)
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
-    // their titles (`database::titles_prefetched`).
+    // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
     let title_prefetch =
         super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
@@ -5113,6 +5110,7 @@ impl BatchReports<'_> {
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
                         stores: &reported_subjects.stores,
+                        bioseqs: &reported_subjects.bioseqs,
                     },
                     Some(ReportDatabase {
                         name: database.name(),

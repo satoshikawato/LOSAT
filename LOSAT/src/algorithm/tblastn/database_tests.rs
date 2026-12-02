@@ -128,6 +128,34 @@ fn hitlist_at(lists: &[(i32, i32, (i32, i32))]) -> KappaResultHitList {
     hitlist
 }
 
+// DBID hr2c3 review 1 (S2): how far the HSPs of a rank reach, in a subject of any length: a
+// plus frame's places are fixed, a minus frame's count from the subject's end
+// (`stage_e_report::subject_endpoints`), so a holder of another length is checked at the
+// subject's own length.
+#[test]
+fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
+    let mut plus = hitlist(&[(0, 50)]);
+    let mut minus = hitlist(&[(1, 40)]);
+    for (hitlist, frame) in [(&mut plus, 2), (&mut minus, -1)] {
+        for list in hitlist.lists_mut() {
+            let hsp = &mut list.hsps.hsps[0].hsp;
+            hsp.frame = frame;
+            hsp.s_start = 10;
+            hsp.s_end = 20;
+        }
+    }
+    let reaches = HeldReach::by_rank(&[plus, minus], 3);
+    // Frame 2, residues 10-20: bases 32-61.
+    assert_eq!(reaches[0].end(100).unwrap(), 61);
+    assert_eq!(reaches[0].end(1000).unwrap(), 61);
+    // Frame -1, residues 10-20 counted from the end: bases L-30 to L-59 (from 1), whose highest
+    // is L-30.
+    assert_eq!(reaches[1].end(100).unwrap(), 70);
+    assert_eq!(reaches[1].end(1000).unwrap(), 970);
+    // A rank without HSPs reaches nothing.
+    assert_eq!(reaches[2].end(100).unwrap(), 0);
+}
+
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
@@ -174,6 +202,10 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let reported = of(false);
     assert_eq!(reported.lengths, whole);
     assert!(reported.stores.is_empty());
+    // No holder of another length: the reports show the subjects' own lengths, and no recount
+    // reads letters.
+    assert!(!reported.placements.ranged());
+    assert!(reported.recounted_letters().is_none());
     let letters = reported.letters();
     assert!(matches!(letters, SubjectLetters::Lengths(_)));
     assert_eq!(letters.count(), 2);
@@ -355,13 +387,13 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(database.db.supports_partial_fetching());
+    assert!(database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0, 0].into_iter());
     let held = stage.held(0).unwrap();
     assert_eq!(held.nt().len(), 70_000);
     drop(held);
-    assert!(stage.damaged(0));
+    assert!(stage.damaged(0).unwrap());
     let whole = format!(
         "{:#}",
         stream.fetched(0, stream.traceback_fetch()).unwrap_err()
@@ -388,14 +420,14 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(!database.db.supports_partial_fetching());
+    assert!(!database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0].into_iter());
     let Err(error) = stage.held(0) else {
         panic!("a whole fetch reads past the reach")
     };
     assert_eq!(format!("{error:#}"), overrun_refusal(&whole_dir));
-    assert!(!stage.damaged(0));
+    assert!(!stage.damaged(0).unwrap());
     drop(stage);
     drop(stream);
     drop(database);

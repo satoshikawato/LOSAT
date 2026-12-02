@@ -292,8 +292,8 @@ pf_r18_pssm_tblastn_cbsdef_of6_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap
 pf_r18_pssm_tblastn_cbsdef_of6_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6
 pf_r18_pssm_tblastn_cbsdef_of6s_t1	pf_r18_pssm	1	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	1	-outfmt	6 std sseq qseq
 pf_r18_pssm_tblastn_cbsdef_of6s_t4	pf_r18_pssm	4	tblastn	-in_pssm	q.pssm	-db	swap	-num_threads	4	-outfmt	6 std sseq qseq
-pf_r18_refuse_w11_tblastn_dm_of6_t1	pf_r18_w11	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6
-pf_r18_refuse_w11_tblastn_dm_of6_t4	pf_r18_w11	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6
+pf_r18_w11_tblastn_dm_of6_t1	pf_r18_w11	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	1	-outfmt	6
+pf_r18_w11_tblastn_dm_of6_t4	pf_r18_w11	4	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-num_threads	4	-outfmt	6
 pf_r22_refuse_x9_blastn_dm_pb4465_of6_t1	pf_r22_x9	1	blastn	-query	pb4465.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6
 pf_r22_refuse_x9_blastn_dm_rc_of6_t4	pf_r22_x9	4	blastn	-query	qr.fna	-dust	no	-db	dm/ab	-num_threads	4	-outfmt	6
 pf_r22_refuse_x9_blastn_dm_rc_of6s_t1	pf_r22_x9	1	blastn	-query	qr.fna	-dust	no	-db	dm/ab	-num_threads	1	-outfmt	6 std sseq qseq

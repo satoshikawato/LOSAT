@@ -1594,8 +1594,7 @@ pub(super) fn print_object(
                 .remove(&row.subject)
                 .filter(|text| !text.is_empty())
             {
-                sink.write(&out)?;
-                out.clear();
+                sink.insert(&mut out)?;
                 sink.post(&text);
             }
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;

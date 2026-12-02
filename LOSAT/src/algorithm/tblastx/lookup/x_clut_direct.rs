@@ -2840,7 +2840,6 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
                 .expect("each bucket range taken once");
             let first_cell = range_buckets.start << X_BUCKET_SHIFT;
             let range_start = bucket_starts[range_buckets.start];
-            let first_slot = hits_base as u32 + range_start;
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
             for b in range_buckets {
@@ -2849,17 +2848,15 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
                 let lo = (bucket_starts[b] - range_start) as usize;
                 let hi = (bucket_starts[b + 1] - range_start) as usize;
                 part.clear();
-                part.extend(hits[lo..hi].iter().map(|&from| from as u32));
                 let (nonempty, longest) = x_record_bucket::<SET_PV>(
-                    part,
+                    &mut part.spare_capacity_mut()[..hi - lo],
                     cell_slots,
                     overflowed,
                     &mut starts[first..first + cells],
                     pv,
                     first,
-                    hits,
+                    &mut hits[lo..hi],
                     hits_base as u32 + bucket_starts[b],
-                    first_slot,
                 );
                 nonempty_count += nonempty;
                 longest_chain = longest_chain.max(longest);
@@ -3281,7 +3278,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
 
-    let mut run_waves = |passes: XBucketPasses<'_>| -> bool {
+    let run_waves = |passes: XBucketPasses<'_>| -> bool {
         for wave_index in 0..waves {
             let (wave, workers, wave_total) = match first_wave.take() {
                 Some(first) => first,
@@ -3452,23 +3449,20 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1197-1235
 // (`x_buckets_with`'s layout and fill of one bucket)
-/// One bucket of the record fill (`x_buckets_with`): `part` its appends in order (`query offset <<
-/// X_BUCKET_SHIFT | the cell's index in the bucket`), `starts` its cells' starts, `pv` its range's
-/// PV words at `PV_ARRAY_BTS` (`first`: the bucket's first cell in the range; set when `SET_PV` is
-/// true), `hits` its range's slots, of which `slot` is the bucket's first and `first_slot` the
-/// range's first (`hits[0]`). Each cell's count, then its start, PV bit (if `SET_PV`) and
-/// `finalize`'s statistics, the fill, then the scan order of the cells of more than 5 offsets;
-/// `slots` and `overflowed` are scratch. Returns the bucket's non-empty cells and its longest
-/// chain.
+/// One bucket of the record fill (`x_buckets_with`): `hits` holds the bucket's partitioned appends
+/// in order (`query offset << X_BUCKET_SHIFT | the cell's index in the bucket`) and receives the
+/// bucket's final query offsets in cell order; `part` is scratch of the same length (`hits.len()`)
+/// populated while counting each cell in one pass over `hits` (avoiding a separate copy pass before
+/// counting); `starts` holds its cells' global starts from `slot`; `pv` holds its range's PV words
+/// at `PV_ARRAY_BTS` (`first`: the bucket's first cell in the range; set when `SET_PV` is true).
+/// Returns the bucket's non-empty cells and its longest chain.
 /// A function of its slices (not inlined into the caller's closure, whose scratch comes from the
-/// task's state): the compiler then knows that the writes to `slots` and `hits` leave `part`
-/// alone, and keeps the count and fill loops unrolled: 25.5 instructions per append here (160 M
-/// for 6.30 M appends; the serial fill 26.3; with the scratch in the closure's state, 36; item
-/// X-bxmem-r of line RG, callgrind of blastp-fast at threshold 16 on one thread).
+/// task's state): the compiler then knows that `part`, `slots` and `hits` do not alias, and keeps
+/// the copy-and-count and fill loops unrolled.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn x_record_bucket<const SET_PV: bool>(
-    part: &[u32],
+    part: &mut [std::mem::MaybeUninit<u32>],
     slots: &mut XCellSlots,
     overflowed: &mut Vec<u32>,
     starts: &mut [u32],
@@ -3476,18 +3470,24 @@ fn x_record_bucket<const SET_PV: bool>(
     first: usize,
     hits: &mut [i32],
     slot: u32,
-    first_slot: u32,
 ) -> (usize, i32) {
     const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
-    // Each cell's count, then its cursor in the range's slots (the bucket's cells; the slots past
-    // them, of the last bucket, are never indexed).
+    assert_eq!(part.len(), hits.len());
+    // Copy the bucket's partitioned appends into `part` and count each cell in a single pass so
+    // `part` is not read twice before the scatter fill.
     slots.fill(0);
-    for &packed in part {
+    for (dst, &from) in part.iter_mut().zip(hits.iter()) {
+        let packed = from as u32;
+        dst.write(packed);
         slots[(packed & MASK) as usize] += 1;
     }
+    // SAFETY: `part.len() == hits.len()`, so the loop above initialized every entry of `part`.
+    let part: &[u32] =
+        unsafe { std::slice::from_raw_parts(part.as_ptr().cast::<u32>(), part.len()) };
     overflowed.clear();
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
+    let bucket_start = slot;
     let mut slot = slot;
     for (cell, (start, count)) in starts.iter_mut().zip(slots.iter_mut()).enumerate() {
         let n = *count;
@@ -3502,25 +3502,25 @@ fn x_record_bucket<const SET_PV: bool>(
                 overflowed.push(cell as u32);
             }
         }
-        *count = slot - first_slot;
+        *count = slot - bucket_start;
         slot += n;
     }
     let out = hits.as_mut_ptr();
     for &packed in part {
         let at = &mut slots[(packed & MASK) as usize];
-        let slot = *at;
-        *at = slot + 1;
-        // SAFETY: a cell's cursor starts at its start and moves on once per append to the cell,
-        // which the counts counted, so it stays within the bucket's slots of the range's `hits`.
+        let dst_slot = *at;
+        *at = dst_slot + 1;
+        // SAFETY: a cell's cursor starts at `starts[cell] - bucket_start` and moves on once per
+        // append to the cell, which the counts counted, so it stays within `0..hits.len()`.
         unsafe {
-            out.add(slot as usize)
+            out.add(dst_slot as usize)
                 .write((packed >> X_BUCKET_SHIFT) as i32)
         };
     }
     // A cursor ends at the cell's end.
     for &cell in overflowed.iter() {
         let cell = cell as usize;
-        let begin = (starts[cell] - first_slot) as usize;
+        let begin = (starts[cell] - bucket_start) as usize;
         let end = slots[cell] as usize;
         x_to_scan_order(&mut hits[begin..end]);
     }

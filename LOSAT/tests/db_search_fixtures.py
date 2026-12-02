@@ -195,7 +195,14 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   (`Error: NCBI C++ Exception:`, or the application's `BLAST engine error: ` of an engine exception,
   exit 3, `CATCH_ALL` as cited at `cli::NativeError`; line RG item X7-1r: BLASTP's XML of a found
   query), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
-  (`ncbi_stderr`; a run without that report stops it).
+  (`ncbi_stderr`; a run without that report stops it). A rejection row of outfmt 13 or 14 (`files`
+  `xinclude`) expects the master and the side files of NCBI's run of its own command, compared as an
+  `ncbi` row's (`xinclude.problems`), with its own rc and stderr (LOSAT's): NCBI writes each side file
+  whole before it makes the next report, opens a report's file before it makes the report and writes
+  the master only in the epilog, so where it crashes making the refused report (the title of line RG
+  series D, item xml-stream, remaining-gaps DECISIONS D-SO-8) the files are whole: the side files
+  before it, the refused report's file empty, an empty master. `freeze` takes them from that run, a
+  crash included (`rejection_files`; the crash cuts only standard output, which is empty).
 
 `freeze --ncbi-bin DIR [--program NAME] [--only PREFIX] [--valgrind CMD]` runs NCBI for the `ncbi` rows, writes the frozen files and
 rewrites the rc, hash and size columns of the manifest (rows outside --program and --only keep theirs;
@@ -1434,13 +1441,15 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         command = [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"]
         own_stdout = bool(row["stdout_bytes"]) and not near_row_id(row)
+        if row["kind"] == "losat-rejection" and xinclude.wants_files(row) and not near_row_id(row):
+            rejection_files(row, command, env)
+            continue
         if row["kind"] == "losat-rejection" and (own_stdout or ncbi_stderr(row)):
             # NCBI's stdout of the command that LOSAT refuses after the reports NCBI writes too, or its stderr up
             # to its exception report (`ncbi_stderr`), from NCBI's run of the row as an `ncbi` row's (`ncbi_row_run`:
             # an RPS row with BLASTDB the inflated database). A rejection row with side files takes them and its
-            # stdout from a near row (`rejection_side_problems`), and one with NCBI's stdout writes no `{db_dir}`.
-            if own_stdout and xinclude.wants_files(row):
-                raise SystemExit(f"{row['row_id']}: a rejection row with side files takes them from an ncbi-near row")
+            # stdout from a near row (`rejection_side_problems`) or from NCBI's run of its own command
+            # (`rejection_files`, above), and one with NCBI's stdout writes no `{db_dir}`.
             if rps_dir_token(row):
                 raise SystemExit(f"{row['row_id']}: a rejection row with NCBI's stdout writes no {{db_dir}}")
             got = ncbi_row_run(row, command, env)
@@ -1514,6 +1523,21 @@ def freeze(args: argparse.Namespace) -> int:
               + f"\trc={row['rc']}\tstdout={row['stdout_bytes']}")
     write_manifest(comments, rows)
     return 0
+
+
+def rejection_files(row: dict[str, str], command: list[str], env: dict[str, str]) -> None:
+    """`freeze` of a rejection row of outfmt 13 or 14 (`xinclude.wants_files`): the master and the side files of NCBI's
+    run of its own command, which NCBI writes whole before each next report, also where it then crashes making the
+    report that LOSAT refuses (its file opened and empty, the master empty: no epilog). Its rc and stderr stay LOSAT's
+    (the row's)."""
+    if near_row_id(row) or own_cut(row) is not None or ncbi_stderr(row) or rps_cell(row["db"]) is not None:
+        raise SystemExit(f"{row['row_id']}: a rejection row with files takes NCBI's files of its own -db or -subject run")
+    written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
+                                      env=row_env(row, env), preexec_fn=ncbi_stack(row))
+    xinclude.freeze(written, FROZEN, row["row_id"], row["outfmt"])
+    row.update(xinclude.observed(written))
+    print(f"{row['row_id']}\tncbi_rc={written.run.returncode}\tmaster={len(written.master or b'')}"
+          f"\tsides={[len(side) for side in written.sides]} (rejection row: files only)")
 
 
 def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
@@ -1905,7 +1929,11 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         # refusals at a later query batch, as tblastn's `db.xs.tblastn.bat.*`: the reports of the
         # query batches before; psiblast's PSSM file and rounds rows, which the library skips).
         if files:
-            problems += rejection_side_problems(row, written, first_difference)
+            if near_row_id(row):
+                problems += rejection_side_problems(row, written, first_difference)
+            else:
+                # Outfmt 13 and 14: NCBI's master and side files of the row's command (`rejection_files`).
+                problems += xinclude.problems(written, row, FROZEN, first_difference)
         elif row["stdout_bytes"]:
             out = expected_stdout(row)
             if sha256(out) != row["stdout_sha256"] or len(out) != int(row["stdout_bytes"]):

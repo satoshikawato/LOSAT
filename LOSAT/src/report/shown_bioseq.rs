@@ -66,18 +66,23 @@ pub struct FoundQuery {
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
-    /// shows the gap character, `row_letters::shown_subject_letter`).
-    letters: Arc<[u8]>,
+    /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
+    /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
+    /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
+    /// one per found query cost every later allocation of a found-heavy run).
+    letters: Box<[u8]>,
 }
 
 impl FoundBioseq {
-    /// The Bioseq of the query record `record` (a protein query where `protein`), or `None` where
-    /// LOSAT does not write the record's tabular ids as NCBI (`ParsedSubject::tabular_ids`,
-    /// `all_tabular_ids`), which the caller refuses.
+    /// The Bioseq of the query record `record` read with `-parse_deflines` (a protein query where
+    /// `protein`), or `None` where LOSAT does not write the record's tabular ids as NCBI
+    /// (`ParsedSubject::tabular_ids`, `all_tabular_ids`), which the caller refuses; `None` also
+    /// for a record without its ids (`record.believed`), which no Seq-align id finds by them
+    /// (`FoundShown::note` indexes a span's queries by those ids): the Bioseq of a query found
+    /// by its generated id is [`FoundBioseq::of_generated`]'s, its one maker (X7-2b P4-2: a
+    /// second maker here cost a copy of every Bioseq made).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
-        let Some(believed) = record.believed else {
-            return Some(Self::of_generated(record, protein));
-        };
+        let believed = record.believed?;
         let subject = ParsedSubject::of_record(believed, record.title);
         let tabular = subject.tabular_ids(protein).ok()??;
         let AllTabularIds { ids, failed } = subject.all_tabular_ids(protein).ok()?;
@@ -176,15 +181,16 @@ impl FoundBioseq {
 
     /// The letters of the whole record as the rows read them in the sequence's place (upper
     /// case; [`crate::report::row_letters::shown_subject_row`] past their end).
-    pub fn letters(&self) -> &Arc<[u8]> {
+    pub fn letters(&self) -> &[u8] {
         &self.source.letters
     }
 }
 
 /// The letters of a query record's Bioseq from the record's letters `letters` as the FASTA reader
 /// keeps them (lower case where a mask covers them): NCBI's reader keeps the mask apart and the
-/// Bioseq holds the residues in upper case (`fasta.cpp:945-949`).
-fn bioseq_letters(letters: &[u8]) -> Arc<[u8]> {
+/// Bioseq holds the residues in upper case (`fasta.cpp:945-949`). One allocation of the letters'
+/// length, none for no letters.
+fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
     letters.iter().map(u8::to_ascii_uppercase).collect()
 }
 

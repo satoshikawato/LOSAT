@@ -29,7 +29,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -65,21 +65,26 @@ impl<'r> QueryRecordRef<'r> {
 /// One owner of the query Bioseqs that NCBI's scope finds for a run's reported database
 /// sequences (module docs): by the searched query of the run that reports a sequence and the
 /// sequence's ordinal id, the query of its batch whose Bioseq the scope finds.
+///
+/// The maps keyed by LOSAT's own numbers (searched queries, ordinal ids) hash with `FxHash`, as
+/// the other maps of LOSAT's numbers do: no iteration of them reaches a report (`by_ordinal` is
+/// the ordered one), and a found-heavy run asks them for every reported pair (X7-2b P4-2: SipHash
+/// cost ~160 Ir per ask).
 #[derive(Debug, Default)]
 pub struct FoundShown {
-    pairs: HashMap<(usize, u32), Arc<FoundBioseq>>,
+    pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// By the first searched query of a scope's span (`QueryScopes::span_of`): the searched
     /// queries of the span as NCBI's scope finds them (`seqid::relation::QueryIndex`, numbered by
     /// searched query), made at the span's first sequence that a query holds, so that a batch's
     /// queries are walked once.
-    holders: HashMap<usize, crate::seqid::relation::QueryIndex>,
+    holders: rustc_hash::FxHashMap<usize, crate::seqid::relation::QueryIndex>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
-    made: HashMap<usize, Option<Arc<FoundBioseq>>>,
+    made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
     /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
     /// ([`FoundShown::note_generated`]).
-    generated: HashSet<(usize, u32)>,
+    generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
     /// in the run; or the PSSM query's): one per found query, shared by its pairs.
     made_generated: HashMap<Box<str>, Arc<FoundBioseq>>,

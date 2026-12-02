@@ -146,9 +146,10 @@ impl Rule<'_> {
         !self.query_range
             && !self.hit_records
             && !self.strategy
-            && !self.formats.iter().any(|format| {
-                format.reads_query_letters() || (self.found_queries && format.reads_found_letters())
-            })
+            && !self
+                .formats
+                .iter()
+                .any(|format| format.reads_letters(self.found_queries))
     }
 }
 

@@ -297,6 +297,16 @@ impl BlastnOutputFormat {
     pub(crate) fn reads_found_letters(self) -> bool {
         matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
     }
+
+    /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
+    /// where the database can hold a sequence that NCBI's scope finds as a query
+    /// (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
+    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
+    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
+    /// whose reports read none makes without letters: X7-2b P4-2).
+    pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
+        self.reads_query_letters() || (found_queries && self.reads_found_letters())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1284

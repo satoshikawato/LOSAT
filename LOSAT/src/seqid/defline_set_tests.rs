@@ -491,33 +491,31 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             want_version,
             "{id:?}"
         );
-        // A name's keys: its own kind of `name_keys` is held with any release, the other not.
-        let names = crate::seqid::id_scope::name_keys(id);
+        // A name's keys: `name_held_keys` is non-empty iff `name` is set, and
+        // `name_other_kind_keys` never intersects `name_held_keys` of the same id.
+        let other_names = crate::seqid::id_scope::name_other_kind_keys(id);
         assert_eq!(
-            names.is_some(),
+            other_names.is_some(),
             t.is_some_and(|t| t.name.is_some()),
             "{id:?}"
         );
         let mut held = Vec::new();
         crate::seqid::relation::name_held_keys(id, &mut held);
-        if let Some((own, other)) = names {
-            assert!(held.contains(&own) && !held.contains(&other), "{id:?}");
-            // `name_kind_key` with any release, hashed here (the label and the name, then the
-            // kind and the release): the release is the first variant of a derived `Hash`, which
-            // hashes its discriminant as an `isize` (0).
+        if let Some(other) = other_names {
+            assert!(!held.is_empty(), "{id:?}");
+            assert!(other.iter().all(|k| !held.contains(k)), "{id:?}");
+            // Standard FASTA ids (no release, "reviewed", "unreviewed", or SwissProt without
+            // release) hold 1 name key (plus `OnlyName` only for a bare name with no accession,
+            // version, or release).
             let t = t.unwrap();
-            let name_kind = |accession: bool| {
-                let mut hasher = std::hash::DefaultHasher::new();
-                let name = up(t.name.as_deref().unwrap());
-                (label(b"name kind"), name.as_slice(), accession, 0isize).hash(&mut hasher);
-                hasher.finish()
-            };
-            let accession = t.accession.is_some();
-            assert_eq!(
-                (own, other),
-                (name_kind(accession), name_kind(!accession)),
-                "{id:?}"
+            let bare_name = t.accession.is_none() && t.version.is_none() && t.release.is_none();
+            let standard_release = matches!(
+                t.release.as_deref(),
+                None | Some(b"reviewed") | Some(b"unreviewed")
             );
+            if standard_release {
+                assert_eq!(held.len(), 1 + usize::from(bare_name), "{id:?}");
+            }
         }
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);

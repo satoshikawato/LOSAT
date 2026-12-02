@@ -2405,3 +2405,158 @@ fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
         assert_eq!(pair(a, b), (false, false), "{a} {b}");
     }
 }
+
+/// `MapperIndex` agrees with `mapper_synonyms` across every Seq-id alternative and Textseq-id
+/// `(accession, version, name, release)` combination, with no false negatives.
+#[test]
+fn mapper_index_matches_mapper_synonyms_across_all_seqid_forms() {
+    use super::model::{Date, Dbtag, ObjectId, PdbSeqId, TextseqId};
+    use super::relation::{mapper_synonyms, MapperIndex};
+    let mut ids: Vec<ParsedSeqId> = Vec::new();
+    for a in [
+        None,
+        Some(b"AB000005".as_slice()),
+        Some(b"UNPACKED_ACC".as_slice()),
+    ] {
+        for v in [None, Some(1)] {
+            for n in [None, Some(b"NAMEA".as_slice())] {
+                for r in [
+                    None,
+                    Some(b"reviewed".as_slice()),
+                    Some(b"unreviewed".as_slice()),
+                    Some(b"custom".as_slice()),
+                ] {
+                    let t = TextseqId {
+                        accession: a.map(<[u8]>::to_vec),
+                        version: v,
+                        name: n.map(<[u8]>::to_vec),
+                        release: r.map(<[u8]>::to_vec),
+                    };
+                    ids.push(ParsedSeqId::Genbank(t.clone()));
+                    ids.push(ParsedSeqId::Embl(t.clone()));
+                    ids.push(ParsedSeqId::Swissprot(t));
+                }
+            }
+        }
+    }
+    ids.extend([
+        ParsedSeqId::Local(ObjectId::Id(42)),
+        ParsedSeqId::Local(ObjectId::Str(b"42".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(b"042".to_vec())),
+        ParsedSeqId::Local(ObjectId::Str(b"abc".to_vec())),
+        ParsedSeqId::General(Dbtag {
+            db: b"myDb".to_vec(),
+            tag: ObjectId::Id(7),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"MYDB".to_vec(),
+            tag: ObjectId::Str(b"7".to_vec()),
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: Some(i32::from(b'A')),
+            rel: Some(Date::Str(b"2020-01-01".to_vec())),
+            chain_id: None,
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1ABC".to_vec(),
+            chain: Some(i32::from(b'A')),
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Gi(5),
+    ]);
+    for b in &ids {
+        let idx = MapperIndex::of(std::iter::once(b));
+        for a in &ids {
+            assert_eq!(idx.may_match(a), mapper_synonyms(a, b), "a={a:?} b={b:?}");
+        }
+    }
+}
+
+/// Collapsed `name_held_keys` keeps 3 keys per UniProt id (`scope_keys` + `version_keys` + 1 name
+/// key) while matching NCBI's exact release rules for all combinations including custom ASN.1
+/// releases and SwissProt without release, and `ScopeIndex::holds_other_name_kind` detects every
+/// opposite-accession pair regardless of release.
+#[test]
+fn collapsed_name_held_keys_preserve_ncbi_release_rules_and_key_count() {
+    use super::model::TextseqId;
+    use super::relation::{scope_finds, QueryIndex, ScopeIndex};
+    let sp_full = ParsedSeqId::Swissprot(TextseqId {
+        accession: Some(b"P01001".to_vec()),
+        version: Some(1),
+        name: Some(b"NAMEA_HUMAN".to_vec()),
+        release: Some(b"reviewed".to_vec()),
+    });
+    let tr_full = ParsedSeqId::Swissprot(TextseqId {
+        accession: Some(b"A0A001".to_vec()),
+        version: Some(1),
+        name: Some(b"NAMEB_HUMAN".to_vec()),
+        release: Some(b"unreviewed".to_vec()),
+    });
+    let mut qi = QueryIndex::default();
+    qi.add(0, &sp_full);
+    assert_eq!(qi.key_count(), 3, "sp|acc.v|name must take 3 keys, not 4");
+    qi.add(1, &tr_full);
+    assert_eq!(qi.key_count(), 6, "tr|acc.v|name must take 3 keys, not 4");
+
+    let mk = |swissprot: bool, acc: Option<&[u8]>, rel: Option<&[u8]>| {
+        let t = TextseqId {
+            accession: acc.map(<[u8]>::to_vec),
+            version: acc.map(|_| 1),
+            name: Some(b"NAMEA".to_vec()),
+            release: rel.map(<[u8]>::to_vec),
+        };
+        if swissprot {
+            ParsedSeqId::Swissprot(t)
+        } else {
+            ParsedSeqId::Genbank(t)
+        }
+    };
+    let held_cases = [
+        (false, None, "gb_none"),
+        (true, None, "sp_none"),
+        (true, Some(b"reviewed".as_slice()), "sp_rev"),
+        (true, Some(b"unreviewed".as_slice()), "sp_unrev"),
+        (false, Some(b"custom".as_slice()), "gb_custom"),
+    ];
+    let find_cases = [
+        (false, None, "find_none"),
+        (true, Some(b"reviewed".as_slice()), "find_rev"),
+        (true, Some(b"unreviewed".as_slice()), "find_unrev"),
+        (false, Some(b"custom".as_slice()), "find_custom"),
+        (false, Some(b"other".as_slice()), "find_other"),
+    ];
+    for (h_sp, h_rel, h_lbl) in held_cases {
+        let held = mk(h_sp, None, h_rel);
+        let mut scope = ScopeIndex::default();
+        scope.add(0, &held);
+        for (f_sp, f_rel, f_lbl) in find_cases {
+            let finder = mk(f_sp, Some(b"P99999"), f_rel);
+            let expected = match f_rel {
+                None => true,
+                Some(r) => {
+                    h_rel == Some(r)
+                        || (h_sp && h_rel.is_none() && matches!(r, b"reviewed" | b"unreviewed"))
+                }
+            };
+            assert_eq!(
+                scope_finds(&held, &finder),
+                expected,
+                "held={h_lbl} finder={f_lbl}"
+            );
+            // Opposite accession presence (held has no accession, finder has accession):
+            // `holds_other_name_kind` must be true regardless of release.
+            assert!(
+                scope.holds_other_name_kind(&finder),
+                "holds_other_name_kind held={h_lbl} finder={f_lbl}"
+            );
+            // Same accession presence (both without accession): false.
+            let same_kind = mk(f_sp, None, f_rel);
+            assert!(
+                !scope.holds_other_name_kind(&same_kind),
+                "same kind must be false held={h_lbl} finder={f_lbl}"
+            );
+        }
+    }
+}

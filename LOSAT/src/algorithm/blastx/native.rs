@@ -861,6 +861,7 @@ fn run_inner(
     .with_held(held.as_ref());
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
+    let subject_mapper = std::cell::OnceCell::new();
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
                         diagnostics: &mut dyn Write,
                         queries: &[FastaRecord],
@@ -874,7 +875,7 @@ fn run_inner(
         // `-subject`: the remap of the batch's Seq-aligns, in NCBI's search, may stop the run
         // before the batch's archive or reports (`subject_remap_stop`).
         if database.is_none() {
-            subject_remap_stop(queries, &subjects, results, options.gapped)?;
+            subject_remap_stop(queries, &subjects, &subject_mapper, results, options.gapped)?;
         }
         if let (Some(handle), Some(archive_requests)) = (&archive, &archive_requests) {
             return ArchiveBatch {
@@ -1353,22 +1354,30 @@ pub(super) fn batch_titles(
 pub(super) fn subject_remap_stop(
     queries: &[FastaRecord],
     subjects: &[FastaRecord],
+    subject_mapper: &std::cell::OnceCell<crate::seqid::relation::MapperIndex>,
     results: &[BatchResults],
     gapped: bool,
 ) -> Result<()> {
-    let aligned = results.iter().flat_map(|batch| {
+    let aligned_by_query = results.iter().flat_map(|batch| {
         batch
             .queries
             .iter()
             .enumerate()
-            .flat_map(move |(qidx, lists)| {
-                lists
+            .filter(|(_, lists)| !lists.is_empty())
+            .map(move |(qidx, lists)| {
+                let subjects = lists
                     .iter()
                     .filter(move |list| report::reported(list, gapped))
-                    .map(move |list| (batch.query_ordinal + qidx, list.oid))
+                    .map(|list| list.oid);
+                (batch.query_ordinal + qidx, subjects)
             })
     });
-    match crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned) {
+    match crate::report::serial::seqalign::subject_remap_stop(
+        queries,
+        subjects,
+        subject_mapper,
+        aligned_by_query,
+    ) {
         Some(stop) => Err(stop),
         None => Ok(()),
     }

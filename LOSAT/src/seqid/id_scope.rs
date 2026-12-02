@@ -9,7 +9,7 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
@@ -20,8 +20,8 @@ use super::model::ParsedSeqId;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
-    kind_keys, match_form, name_keys, scope_finds, version_key, version_keys, weak_keys, Finds,
-    ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    kind_keys, match_form, name_kind_bit, name_other_kind_keys, scope_finds, version_key,
+    version_keys, weak_keys, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
 /// What tells a record from another of the same ids, taken while it is read.
@@ -76,10 +76,10 @@ struct RoleIds {
     /// By `scope_keys`. A record without a mark is never one record with another: BLASTX's, whose
     /// reader takes none, and a record whose id is generated or local `Subject_N`, which the
     /// reports show another way.
-    own: HashMap<u64, Option<RecordMark>>,
+    own: FxHashMap<u64, Option<RecordMark>>,
     /// The queries' `kind_keys`, the subjects' `weak_keys`: a subject's id matches a query's
     /// weakly where they share one.
-    weak: HashSet<u64>,
+    weak: FxHashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).

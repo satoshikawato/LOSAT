@@ -70,16 +70,60 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
     Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
 }
 
+thread_local! {
+    static HANDLE_KEY_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// `f` of the bytes of [`mask_handle_key`] in a buffer of the thread, so that a key that is only
 /// read (hashed) costs no allocation of its own; `None` where `mask_handle_key` gives `Ok(None)` or
 /// an error. `f` must not call it again.
 pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    thread_local! {
-        static KEY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    KEY.with_borrow_mut(|key| {
+    HANDLE_KEY_BUF.with_borrow_mut(|key| {
         key.clear();
         mask_handle_key_into(id, key).ok()?.then(|| f(key))
+    })
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
+/// fields, in the thread-local buffer without cloning `id` or its fields.
+pub(crate) fn with_textseq_handle_key<R>(
+    id: &ParsedSeqId,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    HANDLE_KEY_BUF.with_borrow_mut(|key| {
+        key.clear();
+        key.push(handle_tree(id));
+        textseq_fields_key(id.alternative(), accession, version, name, release, key).then(|| f(key))
+    })
+}
+
+/// `f` of the bytes of [`mask_handle_key`] for a `local` (`db = None`) or `general` (`db = Some`)
+/// Seq-id whose tag is a borrowed integer or string slice, without allocating a `ParsedSeqId`.
+pub(crate) fn with_object_handle_key<R>(
+    id: &ParsedSeqId,
+    db: Option<&[u8]>,
+    tag_id: Option<i32>,
+    tag_str: Option<&[u8]>,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    HANDLE_KEY_BUF.with_borrow_mut(|key| {
+        key.clear();
+        key.push(handle_tree(id));
+        if let Some(db) = db {
+            push_lower(key, db);
+        }
+        if let Some(n) = tag_id {
+            key.push(b'i');
+            key.extend(n.to_le_bytes());
+        } else if let Some(text) = tag_str {
+            key.push(b's');
+            push_lower(key, text);
+        }
+        f(key)
     })
 }
 
@@ -160,18 +204,37 @@ pub(crate) fn mask_info_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHan
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither
 /// accession nor name.
 fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut Vec<u8>) -> bool {
-    if text.accession.is_none() && text.name.is_none() {
+    textseq_fields_key(
+        id.alternative(),
+        text.accession.as_deref(),
+        text.version,
+        text.name.as_deref(),
+        text.release.as_deref(),
+        key,
+    )
+}
+
+/// The key of a Textseq-id's borrowed fields written to `key` (which holds its tree).
+fn textseq_fields_key(
+    alternative: u8,
+    accession: Option<&[u8]>,
+    version: Option<i32>,
+    name: Option<&[u8]>,
+    release: Option<&[u8]>,
+    key: &mut Vec<u8>,
+) -> bool {
+    if accession.is_none() && name.is_none() {
         return false;
     }
     // Packed (seq_id_tree.cpp:1165-1185): accession only (name and release unset) and `ParseAcc`
     // gives a key: the accession without case and the version; the alternative is not part of the
     // key, so GenBank, EMBL and DDBJ share it (one tree, 253-257).
-    if text.name.is_none() && text.release.is_none() {
-        if let Some(accession) = &text.accession {
+    if name.is_none() && release.is_none() {
+        if let Some(accession) = accession {
             if textseq_packed_split(accession).is_some() {
                 key.push(b'P');
                 push_lower(key, accession);
-                push_opt_i32(key, text.version);
+                push_opt_i32(key, version);
                 return true;
             }
         }
@@ -179,11 +242,11 @@ fn textseq_key(id: &ParsedSeqId, text: &TextseqId, key: &mut Vec<u8>) -> bool {
     // Plain (`x_FindStrInfo` + `x_Equals`, seq_id_tree.cpp:1064-1131): the alternative, each
     // member's presence, accession and name without case, release and version exactly.
     key.push(b'L');
-    key.push(id.alternative());
-    push_opt_lower(key, text.accession.as_deref());
-    push_opt_lower(key, text.name.as_deref());
-    push_opt_bytes(key, text.release.as_deref());
-    push_opt_i32(key, text.version);
+    key.push(alternative);
+    push_opt_lower(key, accession);
+    push_opt_lower(key, name);
+    push_opt_bytes(key, release);
+    push_opt_i32(key, version);
     true
 }
 

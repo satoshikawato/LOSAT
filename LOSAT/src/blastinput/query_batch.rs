@@ -346,6 +346,10 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
         self.index.holds(key)
     }
 
+    fn holds_other_name_kind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        self.index.holds_other_name_kind(id)
+    }
+
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
         self.index.add_keys(self.record, scope_keys, id);
     }
@@ -438,8 +442,7 @@ impl QueryScope {
                     Some(_) => Some(None),
                 };
             }
-            other |= crate::seqid::id_scope::name_keys(id)
-                .is_some_and(|(_, name)| self.index.holds(name));
+            other |= self.index.holds_other_name_kind(id);
             other |= program == "BLASTN"
                 && crate::seqid::id_scope::version_keys(id)
                     .is_some_and(|(_, version)| self.index.holds(version));

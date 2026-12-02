@@ -218,8 +218,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 let mut keys = Vec::new();
                 crate::seqid::defline_set::scope_keys(held, &mut keys);
                 let own = keys.len();
-                keys.extend(crate::seqid::id_scope::name_keys(held).map(|(own, _)| own));
-                keys.extend(crate::seqid::id_scope::version_keys(held).map(|(own, _)| own));
+                crate::seqid::id_scope::kind_keys(held, &mut keys);
                 let scope = holding(held, program, refused);
                 for (at, &key) in keys.iter().enumerate() {
                     assert!(scope.index.holds(key), "{held:?} {program} {refused} {at}");

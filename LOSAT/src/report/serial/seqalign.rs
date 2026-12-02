@@ -1535,30 +1535,56 @@ fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
 }
 
 /// The stop of a BLASTX or TBLASTN query batch searched against `-subject`'s records
-/// (`subject_remap_exception`): `aligned` names the query and the subject (indices of `queries`
-/// and `subjects`) of each of the batch's hit lists that gets a Seq-align, and the batch stops
-/// where one of them has a query and a subject whose Seq-align ids
-/// (`record_alignment_id`) the remap's mapper takes for one sequence
-/// (`seqid::relation::mapper_synonyms`; not every pair that `CSeq_id::Match`es: `tr||N` and
-/// `sp||N` run). NCBI makes a batch's Seq-aligns at the end of its search, so the run ends there,
-/// rc 255, before any byte of the batch's reports, after those of the batches before (no epilog).
-/// A pair that NCBI's scope takes for one sequence is refused before
-/// (`seqid::id_scope::IdScope::add_record`). `None`: the batch goes on.
-pub(crate) fn subject_remap_stop<R: crate::blastinput::fasta_reader::NamedRecord>(
+/// (`subject_remap_exception`): `aligned_by_query` names each query (index of `queries`) and the
+/// subjects (indices of `subjects`) of its hit lists that get a Seq-align, and the batch stops
+/// where one of them has a query and a subject whose Seq-align ids (`record_alignment_id`) the
+/// remap's mapper takes for one sequence (`seqid::relation::mapper_synonyms`; not every pair that
+/// `CSeq_id::Match`es: `tr||N` and `sp||N` run). `subject_index` caches the handle-hash prefilter
+/// of `subjects` across batches so queries that cannot match any subject skip scanning their
+/// aligned subjects and every flagged pair is confirmed by exact `mapper_synonyms`. NCBI makes a
+/// batch's Seq-aligns at the end of its search, so the run ends there, rc 255, before any byte of
+/// the batch's reports, after those of the batches before (no epilog). A pair that NCBI's scope
+/// takes for one sequence is refused before (`seqid::id_scope::IdScope::add_record`). `None`: the
+/// batch goes on.
+pub(crate) fn subject_remap_stop<R, S>(
     queries: &[R],
     subjects: &[R],
-    aligned: impl IntoIterator<Item = (usize, usize)>,
-) -> Option<anyhow::Error> {
-    let stops = aligned.into_iter().any(|(query, subject)| {
-        match (
-            record_alignment_id(queries, query),
-            record_alignment_id(subjects, subject),
-        ) {
-            (Some(query), Some(subject)) => crate::seqid::relation::mapper_synonyms(query, subject),
-            _ => false,
+    subject_index: &std::cell::OnceCell<crate::seqid::relation::MapperIndex>,
+    aligned_by_query: impl IntoIterator<Item = (usize, S)>,
+) -> Option<anyhow::Error>
+where
+    R: crate::blastinput::fasta_reader::NamedRecord,
+    S: IntoIterator<Item = usize>,
+{
+    let mut index: Option<&crate::seqid::relation::MapperIndex> = None;
+    for (query, aligned_subjects) in aligned_by_query {
+        let Some(query_id) = record_alignment_id(queries, query) else {
+            continue;
+        };
+        let idx = index.get_or_insert_with(|| {
+            subject_index.get_or_init(|| {
+                crate::seqid::relation::MapperIndex::of(
+                    subjects
+                        .iter()
+                        .filter_map(|record| record.names().believed.map(|ids| &ids.best)),
+                )
+            })
+        });
+        if idx.is_empty() {
+            return None;
         }
-    });
-    stops.then(|| crate::cli::NativeError::exception(&subject_remap_exception()).into())
+        if !idx.may_match(query_id) {
+            continue;
+        }
+        if aligned_subjects.into_iter().any(|subject| {
+            record_alignment_id(subjects, subject).is_some_and(|subject_id| {
+                crate::seqid::relation::mapper_synonyms(query_id, subject_id)
+            })
+        }) {
+            return Some(crate::cli::NativeError::exception(&subject_remap_exception()).into());
+        }
+    }
+    None
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900

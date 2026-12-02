@@ -585,10 +585,11 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 // and `chain-id` "A"; RG-KB item 12).
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`) and
 // 1099-1130 (`x_FindStrInfo`)
-// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice of
-// the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release "reviewed"), `tr||NAMEA` ("unreviewed")
-// and `gb||NAMEA` (no release) are three handles (probe of line RG-X item X7-1w, relations R4nrel
-// and R4ngb: NCBI BLAST+ 2.17.0 writes the database sequence's own record for each).
+// A name alone is found by its exact handle (`mask_handle_key`): its alternative (the same choice
+// of the Seq-id), its name in any case and its version and release as set: `sp||NAMEA` (release
+// "reviewed"), `tr||NAMEA` ("unreviewed") and `gb||NAMEA` (no release) are three handles (probe of
+// line RG-X item X7-1w, relations R4nrel and R4ngb: NCBI BLAST+ 2.17.0 writes the database
+// sequence's own record for each).
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
 /// finds as one share a key. Other than `match_keys`, a version and a PDB chain tell ids apart, and
 /// a name alone keeps its alternative, version and release.

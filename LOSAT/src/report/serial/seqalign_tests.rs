@@ -1790,11 +1790,13 @@ fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
         query("tr||NAMEA_HUMAN d"),
     ];
     let subjects = [subject("ref|NP_000001.1| s"), subject("sp||NAMEA_HUMAN t")];
+    let subject_mapper = std::cell::OnceCell::new();
     let stop = |aligned: &[(usize, usize)]| {
         crate::report::serial::seqalign::subject_remap_stop(
             &queries,
             &subjects,
-            aligned.iter().copied(),
+            &subject_mapper,
+            aligned.iter().map(|&(q, s)| (q, [s])),
         )
     };
     let error = stop(&[(0, 0), (1, 0)]).expect("the stop");

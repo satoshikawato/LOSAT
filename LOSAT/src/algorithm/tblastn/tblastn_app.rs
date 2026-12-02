@@ -1903,26 +1903,41 @@ fn tblastn_query_scopes(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
-/// `-subject` (and `-in_pssm` with it): NCBI's stop of the query batch whose first query is
-/// `first` (of `queries`) and whose final hit lists are `batch_results`, where the remap of its
+/// `-subject` (and `-in_pssm` with it): NCBI's stop of a query batch where the remap of its
 /// Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after the reports
 /// of the batches before, before any byte of the batch's. A list gets a Seq-align where it has an
 /// HSP of a score other than 0 (`KappaResultHitList::aligned_subjects`).
-fn subject_remap_stop(
-    queries: &[FastaRecord],
-    subjects: &[FastaRecord],
-    first: usize,
-    batch_results: &[super::stage_d_results::KappaResultHitList],
-) -> Option<anyhow::Error> {
-    let aligned = batch_results
-        .iter()
-        .enumerate()
-        .flat_map(|(index, hitlist)| {
-            hitlist
-                .aligned_subjects()
-                .map(move |subject| (first + index, subject))
-        });
-    crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned)
+struct SubjectRemap<'a> {
+    subjects: &'a [FastaRecord],
+    index: std::cell::OnceCell<crate::seqid::relation::MapperIndex>,
+}
+
+impl<'a> SubjectRemap<'a> {
+    fn new(subjects: &'a [FastaRecord]) -> Self {
+        Self {
+            subjects,
+            index: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn stop(
+        &self,
+        queries: &[FastaRecord],
+        first: usize,
+        batch_results: &[super::stage_d_results::KappaResultHitList],
+    ) -> Option<anyhow::Error> {
+        let aligned_by_query = batch_results
+            .iter()
+            .enumerate()
+            .filter(|(_, hitlist)| !hitlist.lists().is_empty())
+            .map(|(index, hitlist)| (first + index, hitlist.aligned_subjects()));
+        crate::report::serial::seqalign::subject_remap_stop(
+            queries,
+            self.subjects,
+            &self.index,
+            aligned_by_query,
+        )
+    }
 }
 
 // No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
@@ -2433,7 +2448,8 @@ fn search(
         }
         // The batches, made here only (review 3 of line DBID loadord, M1): the loop's and the
         // prefetch's (`batch_scope`).
-        let ranged_batches = query_input.batches(batch_size);
+        let (ranged_batches, remap) =
+            (query_input.batches(batch_size), SubjectRemap::new(subjects));
         for (range, batch_input) in ranged_batches
             .iter()
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
@@ -2565,13 +2581,11 @@ fn search(
                 compo_adjust_mode,
                 subject_set.sorts_results(),
             )?;
-            // Where NCBI makes the batch's Seq-aligns, `-db` reads their titles (`read_titles`) and
-            // `-subject` remaps them (`subject_remap_stop`): either may fail the batch (no report).
-            let stop = match database {
+            // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
+            if let Some(error) = match database {
                 Some(_) => reads.titles(&mut batch_results, &range, &mut titles)?,
-                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
-            };
-            if let Some(error) = stop {
+                None => remap.stop(queries, range.start, &batch_results),
+            } {
                 failed = Some((range, error));
                 break;
             }

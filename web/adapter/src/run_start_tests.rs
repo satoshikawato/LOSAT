@@ -2146,6 +2146,54 @@ fn the_start_json_tells_the_files_and_the_dry_run() {
     );
 }
 
+// A tool's *start* (ABI 18, line WQA WSR-B2, 2026-12-01): what the run prints in place of its run,
+// its `-conffile` and its dry run; no file of a search's.
+#[test]
+fn the_start_json_of_a_tool_tells_what_it_prints() {
+    let tool_start = |conffile: &str, dry_run: bool, prints: &str| {
+        format!(
+            r#"{{"conffile":{conffile},"log_file":null,"log_file_name":null,"strategy_file":null,"dry_run":{dry_run},"register_inputs":false,"prints":{prints},"database":false,"query_file":null,"out_pssm":null,"out_ascii_pssm":null,"save_each_pssm":false}}"#
+        )
+    };
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-mk_counts", "-out", "c"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["windowmasker", "-in", "g.fa", "-help"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    // `-out -help` names the file `-help`; a version word is read wherever it stands.
+    assert_eq!(
+        start_json(&["windowmasker", "-out", "-help"]).unwrap(),
+        tool_start("null", false, "null")
+    );
+    assert_eq!(
+        start_json(&["segmasker", "-conffile", "c.ini", "-out", "-version"]).unwrap(),
+        tool_start("null", false, r#""version""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun", "-h"]).unwrap(),
+        tool_start(r#""c.ini""#, false, r#""help""#)
+    );
+    assert_eq!(
+        start_json(&["dustmasker", "-conffile", "c.ini", "-dryrun"]).unwrap(),
+        tool_start(r#""c.ini""#, true, "null")
+    );
+    for tool in crate::tool::TOOLS {
+        assert_eq!(
+            start_json(&[tool, "-xmlhelp"]).unwrap(),
+            tool_start("null", false, r#""help""#),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
+        tool_start("null", false, r#""help""#)
+    );
+    assert!(start_json(&["no_such_tool", "-help"]).is_err());
+}
+
 // NCBI BLAST+ 2.17.0 (probes `log_warn`, `log_engine_err` of line RG `E/SURVEY_E1.md`): TBLASTX
 // writes the messages of its run, and the error that ends it, to the `-logfile` file. In LOSAT Web
 // the file of a run that failed comes on stream 8 too. The file holds what the CLI's file holds for

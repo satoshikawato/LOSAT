@@ -1,0 +1,26 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "c dna" },
+      inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
+    },
+    seq {
+      id { local str "B" },
+      descr { title "b delta" },
+      inst { repr delta, mol dna, length 8, ext delta {
+        loc int { from 0, to 1, id local str "C" },
+        literal { length 2, seq-data iupacna "GG" },
+        loc whole local str "D" } }
+    },
+    seq {
+      id { local str "A" },
+      inst { repr seg, mol dna, length 2, ext seg { packed-pnt { id local str "B", points { 0, 4 } } } }
+    },
+    seq {
+      id { local str "E" },
+      descr { title "after dna" },
+      inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
+    }
+  }
+}

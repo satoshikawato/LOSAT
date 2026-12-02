@@ -27,7 +27,7 @@ const HELP: &str = include_str!("help.txt");
 /// dustmasker as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's states its
 /// own (`ncbi_version::print`), the arguments of its XML (`ncbi_xmlhelp/dustmasker.xml`) and no
 /// prefix on its diagnostics.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "dustmasker",
     refusal_name: PROGRAM,
     help: HELP,

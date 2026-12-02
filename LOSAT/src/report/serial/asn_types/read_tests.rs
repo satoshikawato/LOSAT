@@ -749,18 +749,31 @@ fn a_value_is_small() {
 #[test]
 fn a_read_value_holds_no_spare_room_and_shares_its_seq_ids() {
     use std::sync::Arc;
-    fn walk(value: &Value, ids: &mut Vec<Arc<ParsedSeqId>>) {
+    fn walk(value: &Value, ids: &mut Vec<Arc<ParsedSeqId>>, seen: &mut [bool; 3]) {
         match value {
             Value::Sequence(members) => {
                 assert_eq!(members.capacity(), members.len(), "{value:?}");
-                members.iter().for_each(|(_, member)| walk(member, ids));
+                members
+                    .iter()
+                    .for_each(|(_, member)| walk(member, ids, seen));
             }
             Value::List(elements) => {
                 assert_eq!(elements.capacity(), elements.len(), "{value:?}");
-                elements.iter().for_each(|element| walk(element, ids));
+                elements.iter().for_each(|element| walk(element, ids, seen));
             }
-            Value::Choice(_, variant) => walk(variant, ids),
-            Value::Ints(numbers) => assert_eq!(numbers.capacity(), numbers.len()),
+            Value::Choice(_, variant) => walk(variant, ids, seen),
+            Value::Int4s(int4s) => {
+                assert_eq!(int4s.capacity(), int4s.len(), "Int4s");
+                seen[0] = true;
+            }
+            Value::Ints(ints) => {
+                assert_eq!(ints.capacity(), ints.len(), "Ints");
+                seen[1] = true;
+            }
+            Value::Reals(reals) => {
+                assert_eq!(reals.capacity(), reals.len(), "Reals");
+                seen[2] = true;
+            }
             Value::SeqId(id) => ids.push(Arc::clone(id)),
             _ => {}
         }
@@ -778,7 +791,8 @@ fn a_read_value_holds_no_spare_room_and_shares_its_seq_ids() {
         &format!("Seq-align ::= {{ type partial, dim 2, segs std {{ {seg}, {seg}, {seg} }} }}"),
     );
     let mut ids = Vec::new();
-    walk(&std, &mut ids);
+    let mut seen = [false; 3];
+    walk(&std, &mut ids, &mut seen);
     assert_eq!(ids.len(), 12);
     assert!(!Arc::ptr_eq(&ids[0], &ids[1]));
     for id in &ids {
@@ -794,7 +808,15 @@ fn a_read_value_holds_no_spare_room_and_shares_its_seq_ids() {
         "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 3, \
          ids { local str \"q\", local str \"s\" }, starts { 0, 0, 5, 6, 9, 10 }, lens { 5, 3, 2 } } }",
     );
-    walk(&dense, &mut Vec::new());
+    walk(&dense, &mut Vec::new(), &mut seen);
+    let pssm = value(
+        named::PSSMWITHPARAMETERS,
+        "PssmWithParameters ::= { pssm { numRows 1, numColumns 5, \
+         intermediateData { freqRatios { { 1, 10, -1 }, { 2, 10, -1 }, { 3, 10, -1 }, { 4, 10, -1 }, { 5, 10, -1 } } }, \
+         finalData { scores { 1, 2, 3, 4, 5 }, lambda { 267, 10, -3 }, kappa { 41, 10, -3 }, h { 14, 10, -2 } } } }",
+    );
+    walk(&pssm, &mut Vec::new(), &mut seen);
+    assert_eq!(seen, [true, true, true]);
     let Value::SeqId(ref id) = value(named::SEQ_ID, "Seq-id ::= local str \"Query_1\"") else {
         panic!()
     };

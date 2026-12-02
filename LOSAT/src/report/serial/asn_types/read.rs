@@ -552,6 +552,7 @@ impl<I: Input, P: PostSink> ObjectStream<I, P> {
         reader.keep = false;
         let value = read(reader);
         reader.inp.drain_posts(&mut reader.posts);
+        reader.recent_ids = [None, None];
         reader.keep = true;
         reader.outer = None;
         value.map_err(ReadError::from)
@@ -617,15 +618,12 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>> {
     /// `ReadChoiceSimple` and `ReadContainer` as a list on the heap (`NestLevel`).
     pub(super) nest: Vec<NestLevel>,
     /// The members read of the SEQUENCEs being read (`Open::Sequence`), innermost last, and the
-    /// elements read of the lists being read (`Open::List`), and the numbers of the INTEGER or
-    /// REAL list being read (`integers`, `reals`): a value's own are moved into a list of their
-    /// number when it ends, so that a value read holds no spare room (a list grown one by one
-    /// keeps up to half of it spare: the Std-segs of a tblastx archive held 30 % more than NCBI's
-    /// objects; line RG-F3, item M-F3).
+    /// elements read of the lists being read (`Open::List`): a value's own are moved into a list
+    /// of their number when it ends, so that a value read holds no spare room (a list grown one
+    /// by one keeps up to half of it spare: the Std-segs of a tblastx archive held 30 % more than
+    /// NCBI's objects; line RG-F3, item M-F3).
     held_members: Vec<(u16, Value)>,
     held_elements: Vec<Value>,
-    held_numbers: Vec<i64>,
-    held_reals: Vec<f64>,
     /// The last two Seq-ids kept in the object being read, the newest first (`shared_id`).
     recent_ids: [Option<Arc<ParsedSeqId>>; 2],
 }
@@ -766,8 +764,6 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             nest: Vec::new(),
             held_members: Vec::new(),
             held_elements: Vec::new(),
-            held_numbers: Vec::new(),
-            held_reals: Vec::new(),
             recent_ids: [None, None],
         }
     }
@@ -917,6 +913,7 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     fn delayed_member(&mut self, class: u16, member: &'static Member) -> R<Value> {
         self.push_delayed(FrameKind::Class, class);
         let value = self.delayed_member_frame(member);
+        self.recent_ids = [None, None];
         self.pop(value)
     }
 
@@ -1665,9 +1662,10 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         skip: bool,
         store: impl Fn(i64) -> T,
     ) -> R<Vec<T>> {
-        // The numbers are held until the list ends (`held_numbers`); an error leaves them.
-        let (mut values, keep) = (std::mem::take(&mut self.held_numbers), self.keep);
-        values.clear();
+        // Read directly into the target list and shrink in place at the end rather than holding a
+        // reader-owned buffer (a large PSSM's `scores` list holds over a million numbers, where a
+        // separate held buffer doubles peak RSS).
+        let (mut values, keep) = (Vec::new(), self.keep);
         while self.inp.begin_element()? {
             let number = if I::NAMED_TYPES {
                 let count = self.begin_names(element, skip)?;
@@ -1678,22 +1676,20 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             };
             if let Some(value) = number {
                 if keep {
-                    values.push(value);
+                    values.push(store(value));
                 }
             }
             self.inp.end_element()?;
         }
-        let list = values.iter().map(|&value| store(value)).collect();
-        self.held_numbers = values;
-        Ok(list)
+        values.shrink_to_fit();
+        Ok(values)
     }
 
     /// The elements of a REAL list of the type `element` (not inlined, as `integers`).
     #[inline(never)]
     fn reals(&mut self, element: u16, skip: bool) -> R<Vec<f64>> {
-        // As `integers`, held in `held_reals`.
-        let (mut values, keep) = (std::mem::take(&mut self.held_reals), self.keep);
-        values.clear();
+        // As `integers`: shrink in place rather than holding a reader-owned buffer.
+        let (mut values, keep) = (Vec::new(), self.keep);
         while self.inp.begin_element()? {
             let number = if I::NAMED_TYPES {
                 let count = self.begin_names(element, skip)?;
@@ -1709,9 +1705,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             }
             self.inp.end_element()?;
         }
-        let list = values.as_slice().to_vec();
-        self.held_reals = values;
-        Ok(list)
+        values.shrink_to_fit();
+        Ok(values)
     }
 
     /// An INTEGER of storage `storage` (`ReadStd`), or its skip (`SkipSNumber`, `SkipUNumber`).

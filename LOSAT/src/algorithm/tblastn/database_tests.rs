@@ -387,13 +387,13 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(database.db.supports_partial_fetching());
+    assert!(database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0, 0].into_iter());
     let held = stage.held(0).unwrap();
     assert_eq!(held.nt().len(), 70_000);
     drop(held);
-    assert!(stage.damaged(0));
+    assert!(stage.damaged(0).unwrap());
     let whole = format!(
         "{:#}",
         stream.fetched(0, stream.traceback_fetch()).unwrap_err()
@@ -420,14 +420,14 @@ fn the_stages_fail_an_overrun_subject_only_where_ncbi_reads_past_its_reach() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    assert!(!database.db.supports_partial_fetching());
+    assert!(!database.db.supports_partial_fetching().unwrap());
     let stream = database.x_stream(1, None).unwrap();
     let stage = XStageSubjects::new(SubjectLetters::Stream(&stream), [0].into_iter());
     let Err(error) = stage.held(0) else {
         panic!("a whole fetch reads past the reach")
     };
     assert_eq!(format!("{error:#}"), overrun_refusal(&whole_dir));
-    assert!(!stage.damaged(0));
+    assert!(!stage.damaged(0).unwrap());
     drop(stage);
     drop(stream);
     drop(database);

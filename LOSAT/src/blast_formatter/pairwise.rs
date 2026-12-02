@@ -1407,7 +1407,7 @@ fn write_query_range(
                     ),
                     run_parsed.get(s_idx).and_then(Option::as_deref),
                     true,
-                    loads.describes_thrown(s_idx),
+                    false,
                 )
             })
             .collect();

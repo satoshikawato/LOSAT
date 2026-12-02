@@ -398,6 +398,9 @@ pub(super) struct ReportedPrefetch {
     /// The posts of each batch's prefetch, by the batch's first query, which go after the
     /// reader's messages of the batch (`query_warnings::query_posts`).
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
+    /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
+    /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
+    pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// What the XML2 and JSON reports do at each subject's `Hit` (`ListedTitles::hit_loads`), for
     /// the writer.
     pub(super) hit_loads: crate::report::db_subject::HitLoads,
@@ -750,23 +753,19 @@ pub(super) fn prefetch_reported_subjects(
         first_report.is_some_and(|format| blastp_pairwise_view_of(format as i32).is_some());
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:677-707
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133 (cited at
+    // `shared::PrefetchFormat::report_rows`)
     // Which rows of the first format's report read the subjects' Bioseqs, which NCBI's
     // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
     // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
-    // Seq-annots (8, 9 and 12) and the archive (11), whose writers put the Seq-aligns as they are
-    // into the Seq-annot (`x_WrapAlignmentInSeqAnnot`, after `PruneSeqalign`, which compares the
-    // Seq-align ids) or the archive (`BlastBuildArchive`) and load no subject (review 5 of line
-    // DBID pfoff-4, M1); every row of the other formats.
-    let rows = match format_plans.first() {
+    // Seq-annots (8, 9 and 12) and the archive (11) (`shared::PrefetchFormat::report_rows`, the
+    // one owner); every row of the other formats.
+    let rows = prefetch_format.report_rows(match format_plans.first() {
         Some(BlastpReport::CustomTabular(spec)) => {
             spec.subject_fetch(crate::blastinput::app::Program::Blastp)
         }
-        Some(BlastpReport::Seqalign(_) | BlastpReport::Archive) => {
-            crate::report::tabular::SubjectFetch::Never
-        }
         _ => crate::report::tabular::SubjectFetch::Every,
-    };
+    });
     // The Seq-aligns of the batch of the searched queries `span`, which `PRE_FETCH_SEQS_LIMIT`
     // counts (`shared::prefetch_off`; as `batch_prefetch` counts them): one for each HSP of its
     // results, one for each subject of an `-ungapped` search (`blastp_seq_aligns`); psiblast's
@@ -1180,6 +1179,59 @@ pub(super) fn prefetch_reported_subjects(
     }
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    // rpsblast: the lines of the alias files' id lists of each batch's RPS search (at the batch's
+    // search start, `ReportedPrefetch::search_posts`) and of the scope's first read of a subject
+    // of a batch with hits (its prefetch, or where it is off the rows of its reports that read
+    // one, `shared::rps_scope_reads`; before the prefetch's own posts): `shared::rps_batch_posts`,
+    // in place of the search start's (`search_start_posts`; probes O4-5, O4-6 and O4-8 of line
+    // RG-F3). A domain section of deltablast's `-show_domain_hits` makes no RPS search: its
+    // scope's lines alone (`DomainFormatter::scope_posts`).
+    let mut search_posts = Vec::new();
+    let mut scope_posts = Vec::new();
+    if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
+        for batch in query_batches {
+            if !hit_loads.reaches(batch.searched.start) {
+                break;
+            }
+            let seq_aligns = batch_seq_aligns(batch.searched.clone());
+            let loads =
+                crate::algorithm::common::database::batch_loads(prefetch_format, seq_aligns, rows);
+            // Where the prefetch is off: a row of the reports NCBI writes reads a subject (none
+            // of an outfmt 5 report that NCBI's XML stream cut before its hits, `xml_cuts`).
+            let reads =
+                crate::algorithm::common::database::rps_scope_reads(seq_aligns, loads, |rows| {
+                    loads
+                        .report_spans(xml_cuts, batch.searched.clone())
+                        .any(|span| {
+                            hit_lists.get(span).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(hits, rows)
+                                    .next()
+                                    .is_some()
+                            })
+                        })
+                });
+            let (search, scope) = match args.domain_formatter.as_deref() {
+                Some(section) => (
+                    crate::report::diag_log::Posts::default(),
+                    section.scope_posts(reads),
+                ),
+                None => crate::algorithm::common::database::rps_batch_posts(
+                    database.seqdb(),
+                    seq_aligns > 0,
+                    reads,
+                )
+                .joined(),
+            };
+            search_posts.push((batch.searched.start, search));
+            scope_posts.push((batch.searched.start, scope));
+        }
+    }
+    let prefetch_posts: Vec<_> = scope_posts
+        .into_iter()
+        .filter(|(_, posts)| !posts.is_empty())
+        .chain(prefetch_posts)
+        .collect();
     let posts = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => titles
             .title_posts(
@@ -1195,6 +1247,10 @@ pub(super) fn prefetch_reported_subjects(
     Ok(ReportedPrefetch {
         subject_reads,
         posts,
+        search_posts: search_posts
+            .into_iter()
+            .filter(|(_, posts)| !posts.is_empty())
+            .collect(),
         hit_loads,
         shown_records,
     })
@@ -2031,6 +2087,7 @@ pub(super) fn refuse_prefetch_environment(
     setup: &ReportSetup<'_>,
     outputs: &mut ReportOutputs<'_>,
     utf8_read: Option<&crate::algorithm::common::database::Utf8Read>,
+    (first_batch_hits, first_batch_searched): (bool, bool),
 ) -> Result<()> {
     let ReportSetup {
         args,
@@ -2066,6 +2123,27 @@ pub(super) fn refuse_prefetch_environment(
         // The posts of the bytes replaced in that request follow the batch's reader messages
         // (`SaveSearchStrategy` after `GetNextSeqBatch`, blastp_app.cpp:259-262).
         write_request_posts(args, &mut *outputs.diagnostics)?;
+        // The batch's search made the first request of the database's OIDs (NCBI's lines of the
+        // alias files' id lists where it builds the OID list there), unless NCBI did not search
+        // the batch (`first_batch_searched`: invalid queries only).
+        // rpsblast's: the batch's RPS search's (`shared::rps_batch_posts`, whose `first_batch_hits`
+        // tells whether the batch has a hit); the prefetch does not run. A domain section of
+        // deltablast's `-show_domain_hits` makes no search (`DomainFormatter::scope_posts`).
+        let searched = first_batch_searched || database.is_some_and(|db| db.rps_units().is_some());
+        if let Some(database) = database.filter(|_| args.domain_formatter.is_none() && searched) {
+            let posts = if database.rps_units().is_some() {
+                crate::algorithm::common::database::rps_batch_posts(
+                    database.seqdb(),
+                    first_batch_hits,
+                    false,
+                )
+                .joined()
+                .0
+            } else {
+                crate::algorithm::common::database::search_start_posts(database.seqdb())
+            };
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         // NCBI's warning of a UTF8String header that the batch's Seq-aligns read, before.
         if let (Some(database), Some(batch)) = (database, query_batches.first()) {
             if let Some(posts) = crate::algorithm::common::database::Utf8Read::post_in(

@@ -1569,13 +1569,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         }
         return Ok(());
     };
-    let (db_name, db_num, db_len, db_len_overflow) = match shown {
-        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false),
+    let (db_name, db_num, db_len, db_len_overflow, db_lines) = match shown {
+        ShownSubjects::Fasta { .. } => (Vec::new(), 0, 0, false, [].as_slice()),
         ShownSubjects::Database { name, pairwise, .. } => (
             name.to_vec(),
             pairwise.num_sequences,
             pairwise.total_letters,
             pairwise.total_letters_overflow,
+            pairwise.reopen_cerr.as_slice(),
         ),
     };
     let filter = filter::filter_string(
@@ -1605,6 +1606,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         db_num,
         db_len,
         db_len_overflow,
+        db_lines,
         positives: Some(&positives),
     };
     // The definition line and message of every query, and the names of the subjects with hits,

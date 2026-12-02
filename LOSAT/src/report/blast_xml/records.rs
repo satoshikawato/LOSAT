@@ -52,6 +52,11 @@ pub struct XmlRun<'a> {
     /// Whether the sum of `db_len` passes NCBI's `Int8` (`PairwiseDatabase::total_letters_overflow`),
     /// which LOSAT refuses when it writes a document (`XmlRun::check_sums`).
     pub db_len_overflow: bool,
+    /// The lines that each query's report data writes to the diagnostics before the query's report
+    /// (`PairwiseDatabase::reopen_cerr` of the database whose counts these are; empty for
+    /// `-subject`): NCBI's `CCmdLineBlastXMLReportData` reads the database's names again for each
+    /// query (`BlastXmlWriter::query`).
+    pub db_lines: &'a [Vec<u8>],
     /// The positives table of the recount; `None` for BLASTN (NCBI passes no matrix for a
     /// nucleotide search).
     pub positives: Option<&'a FormattingMatrix>,

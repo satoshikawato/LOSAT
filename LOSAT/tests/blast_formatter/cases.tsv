@@ -1500,6 +1500,43 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from aff_g4_6 on (line RG-F3 item O-4, agent O4-10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), every NCBI run under unshare -rn, twice identical. The archives by NCBI's blastp and blastn -outfmt 11 with the alias files of ../db_search/idlist whose SEQIDLIST holds a token NCBI drops (make_idlist.py): in/aff_g4.asn (q.faa against g4_sqff, the totals scan), in/aff_g4n.asn (g4_sqffn, NSEQ and LENGTH), in/aff_g4x2.asn (-db with g4_sqff twice), in/aff_gnbad.asn (qbad.faa against g_sqffn), in/aff_n4.asn (blastn, nq.fna against n4_sqff), in/aff_g4nohit.asn (g4_sqff at -evalue 1e-300), each -evalue 1e-10 otherwise. blast_formatter writes the line at its open of the database and at each reopen of a name where that builds the OID list (BLAST XML before each query's report).
+aff_g4_6	-archive in/aff_g4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4_0	-archive in/aff_g4.asn -outfmt 0
+aff_g4_5	-archive in/aff_g4.asn -outfmt 5
+aff_g4n_6	-archive in/aff_g4n.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4n_0	-archive in/aff_g4n.asn -outfmt 0
+aff_g4n_5	-archive in/aff_g4n.asn -outfmt 5
+aff_g4x2_6	-archive in/aff_g4x2.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4x2_0	-archive in/aff_g4x2.asn -outfmt 0
+aff_gnbad_6	-archive in/aff_gnbad.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_6	-archive in/aff_n4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_0	-archive in/aff_n4.asn -outfmt 0
+aff_g4nohit_6	-archive in/aff_g4nohit.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4nohit_0	-archive in/aff_g4nohit.asn -outfmt 0
+# Rows from aff_g4n_7 on, and ncbi/<name>.merged (NCBI's standard output and error in one file, 2>&1) of aff_g4n_6 and aff_g4n_0 (line RG-F3 item O-4, agent O4-22 of ad-RG-F3-27, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical (and identical to the conda build). The WARNING line falls where NCBI's report first reads a subject: tabular formats at the open (line 1; outfmt 20 after its first line), outfmt 0 after the report's heading; with PRE_FETCH_SEQS_LIMIT=0 before the first description line (with -num_descriptions 0 before the first alignment), and the tabular formats before the first row that reads a subject.
+aff_g4n_7	-archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+aff_g4n_10	-archive in/aff_g4n.asn -outfmt '10 qseqid sallseqid evalue bitscore'
+aff_g4n_20	-archive in/aff_g4n.asn -outfmt 20
+aff_g4n_0pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0
+aff_g4n_0pfh	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -html
+aff_g4n_0pfnd	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0
+aff_g4n_3pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 3
+aff_g4n_7pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+# Rows from aff_g4n_15 on, and ncbi/aff_g4n_5.merged (line RG-F3 item O-4, agent O4-27 of ad-RG-F3-32, 2026-12-01, review R-O4-1f H3 and M1): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical. The structured formats write the WARNING line where NCBI's prefetch builds the OID list: outfmt 5 at line 1 (before the XML), 15 after the document's head line `"BlastOutput2": [`, 16 after the head's `>`; with PRE_FETCH_SEQS_LIMIT=0 at the first Hit's load (outfmt 5: after `<Iteration_hits>`). With PRE_FETCH_SEQS_LIMIT=0 and neither descriptions nor alignments, NCBI's report reads no subject and writes no WARNING line.
+aff_g4n_15	-archive in/aff_g4n.asn -outfmt 15
+aff_g4n_16	-archive in/aff_g4n.asn -outfmt 16
+aff_g4n_5pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 5
+aff_g4n_0pfnd0	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+# Rows from aff_g4n_6pfe on (line RG-F3 item O-4, agent O4-29 of ad-RG-F3-33, 2026-12-01, review R-O4-1g/1h M1 and L2): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical. With PRE_FETCH_SEQS_LIMIT=0 a tabular report writes the WARNING line before the first row that looks its subject up (slen, or a field that reads the subject's Bioseq or letters) and none where no row does (6 qseqid evalue, 7 qseqid evalue); outfmt 15 and 16 write it before the report of the query that holds the first Hit (here the first query: 15 after `"BlastOutput2": [`, 16 after the head's `>`), where the prefetch writes it.
+aff_g4n_6pfe	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '6 qseqid evalue'
+aff_g4n_7pfe	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid evalue'
+aff_g4n_6pfsl	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '6 qseqid slen'
+aff_g4n_15pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 15
+aff_g4n_16pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 16
+# The archive in/aff_txn4n.asn by NCBI's tblastx -db ../db_search/idlist/n4_sqffn -query ../db_search/idlist/nq.fna -evalue 1e-10 -outfmt 11 (the same build, unshare -rn): a translated search's row also looks its subject up for its frame (sframe with a field of the counts' block), so 6 qseqid sstart sframe writes the WARNING line before its first row and 6 qseqid sstart none.
+aff_txn4n_6pfsf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_txn4n.asn -outfmt '6 qseqid sstart sframe'
+aff_txn4n_6pfs	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_txn4n.asn -outfmt '6 qseqid sstart'
 # Rows from of6_bx_empty_s0_seqs on (line DBID item hr2dl, review 4, 2026-11-30): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build, as the rows of6_bx on), every NCBI run under unshare -rn as tests/masker_fixtures.rs runs the row (of6_bx_empty, rerun with them, gave its frozen bytes). in/bx_empty_s0.asn and in/bx_empty_q0.asn: in/bx_empty.asn with the subject's (the query's) interval of its HSP of length 0 at position 0, from 0 to 4294967295 (the unsigned TSeqPos of from - 1): GetSeqString reads GetSeqData(0, 0), no letter (a saturating to + 1 had read the whole sequence).
 of6_bx_empty_s0_seqs	-archive in/bx_empty_s0.asn -outfmt '6 qseq sseq'
 of6_bx_empty_q0_seqs	-archive in/bx_empty_q0.asn -outfmt '6 qseq sseq'

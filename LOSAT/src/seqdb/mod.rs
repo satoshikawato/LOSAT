@@ -2277,7 +2277,12 @@ impl SeqDb {
         let date_refs: Vec<&str> = dates.iter().map(String::as_str).collect();
         let date = date::database_date(&date_refs).map_err(|error| SeqDbError::Unsupported {
             path: path_from_bytes(name),
-            message: format!("the volumes carry different dates and {error}"),
+            // LOSAT's refusal, in LOSAT's words: NCBI's `CTime` reads as a time
+            // (`crate::wording::internal_names_text`).
+            message: format!(
+                "the volumes carry different dates and {}",
+                crate::wording::internal_names_text(&error.to_string())
+            ),
         })?;
 
         let counts = Counts {

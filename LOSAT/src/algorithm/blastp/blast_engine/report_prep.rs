@@ -787,8 +787,12 @@ pub(super) fn prefetch_reported_subjects(
     // formatters fetch one by one where a batch's prefetch does not run: a custom tabular
     // report's only for fields that read them (`TabularSpec::subject_fetch`); none of the
     // Seq-annots (8, 9 and 12) and the archive (11) (`shared::PrefetchFormat::report_rows`, the
-    // one owner); every row of the other formats.
-    let rows = prefetch_format.report_rows(match format_plans.first() {
+    // one owner); every row of the other formats. Of the first format as its writer reads the
+    // subjects (`format_plans`: PHI-BLAST's archive reads as outfmt 0's report, which loads them).
+    let rows_format = format_plans.first().map_or(prefetch_format, |plan| {
+        plan.prefetch_format(args.archive_after_prefetch())
+    });
+    let rows = rows_format.report_rows(match format_plans.first() {
         Some(BlastpReport::CustomTabular(spec)) => {
             spec.subject_fetch(crate::blastinput::app::Program::Blastp)
         }

@@ -149,6 +149,7 @@ fn xml2_of(
             query_gencode: None,
             db_gencode: None,
             program_type: None,
+            query_dropped: false,
         };
         let mut document = Xml2Writer::for_run(kind, params, None, None);
         document.document_mut().resume(std::mem::take(&mut carry));
@@ -396,6 +397,7 @@ fn the_start_comes_with_the_first_written_report() {
             query_gencode: None,
             db_gencode: None,
             program_type: None,
+            query_dropped: false,
         };
         let mut out = Vec::new();
         let mut document = Xml2Writer::for_run(kind, params(), None, None);

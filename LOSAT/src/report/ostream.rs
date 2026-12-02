@@ -3495,6 +3495,80 @@ pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The terminal's `cerr` where the run's messages follow `-logfile`
+/// (`ncbi_environment::terminal_stderr`): its own state, as the posts to that file are no writes
+/// of `cerr`.
+static TERMINAL_CERR: Cerr = Cerr::new();
+
+/// A text that NCBI inserts into `cerr` itself (the lines of an alias file's id list,
+/// `SeqDb::take_cerr`), where the run's messages follow `-logfile` and the process's standard
+/// error is that file (`ncbi_environment::terminal_stderr`, tblastx's, rpsblast's and
+/// rpstblastn's run): on the terminal's standard error, which `cerr` still is, after the tie
+/// (`tie_standard_output`), nothing on a bad `cerr` (`TERMINAL_CERR`); not in the file, which
+/// takes only the posts of NCBI's diagnostics handler (probes `l3`-`l5`, `l9` of line RG-F3,
+/// review R-O4-1b H4). `None` where the standard error was not replaced: the caller writes `text`
+/// on its own stream.
+pub fn terminal_cerr(text: &[u8]) -> Option<std::io::Result<()>> {
+    let mut terminal = crate::blastinput::ncbi_environment::terminal_stderr()?;
+    if text.is_empty() || TERMINAL_CERR.failed() {
+        return Some(Ok(()));
+    }
+    Some(tie_standard_output().map(|()| TERMINAL_CERR.write(&mut terminal, text)))
+}
+
+thread_local! {
+    /// Whether this thread is writing a `cerr` text to a run's diagnostics stream
+    /// (`write_as_cerr`).
+    static WRITING_CERR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// No NCBI counterpart: `write`, the write of a text that NCBI inserts into `cerr` itself
+/// (`terminal_cerr`'s) to a run's diagnostics stream where the process's standard error was not
+/// replaced: the stream's writes say so (`writing_cerr`) while it runs. A library call's run, whose
+/// messages follow `-logfile` in a sink of its own (`api::start::RunSink`: the file, or nowhere), sends
+/// them to its caller's diagnostics, which stand for the terminal's standard error there, as
+/// `terminal_cerr` does on the command line: the run is the same on both surfaces (review R-O4-1d
+/// H?1 of line RG-F3, item O-4).
+pub fn write_as_cerr<R>(write: impl FnOnce() -> R) -> R {
+    /// Gives the thread back its mark when the write ends, by a panic too.
+    struct Mark(bool);
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            WRITING_CERR.with(|cell| cell.set(self.0));
+        }
+    }
+    let _mark = Mark(WRITING_CERR.with(|cell| cell.replace(true)));
+    write()
+}
+
+/// Whether the write being made on this thread is a `cerr` text (`write_as_cerr`).
+pub fn writing_cerr() -> bool {
+    WRITING_CERR.with(std::cell::Cell::get)
+}
+
+/// No NCBI counterpart: the one writer of a text that NCBI inserts into `cerr` itself (the lines
+/// of an alias file's id list, `SeqDb::take_cerr`, also BLAST XML's per-query lines,
+/// `blast_xml::XmlRun::db_lines`) to a run's diagnostics stream `stream`
+/// (`archive::RunDiagnostics::cerr`, a document's `cerr` posts in `query_warnings::HitPosts`): on
+/// the terminal where the process's standard error is the file of `-logfile` (`terminal_cerr`),
+/// else `write` of it marked as a `cerr` text (`write_as_cerr`), after `stream` is flushed, so that
+/// the stream's own pending posts (`api::local_blast::PostsFirst`) keep their target (review
+/// R-O4-1f H2 and L1 of line RG-F3, item O-4).
+pub fn write_cerr_text<W: std::io::Write + ?Sized>(
+    stream: &mut W,
+    text: &[u8],
+    write: impl FnOnce(&mut W, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    if let Some(written) = terminal_cerr(text) {
+        return written;
+    }
+    stream.flush()?;
+    write_as_cerr(|| write(stream, text))
+}
+
 /// The command line's standard error (`cerr_post`), tied to the report's standard output
 /// (`tie_standard_output`): what standard output writes before a text is written before it where
 /// the text is made. A whole message is written with one `write_all` of the stream, which

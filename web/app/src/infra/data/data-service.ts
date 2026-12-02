@@ -26,8 +26,9 @@ import {
   type OutputStream,
   type RecordScanner,
 } from 'losat/ports';
-import { includedRecords, normalizeExclusion, recordKey, type DatasetRevision } from '../../domain/dataset';
+import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
+import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import type {
   CleanupState,
@@ -178,17 +179,15 @@ export class DataService implements DataGateway {
     return { sourceId, name: file.name, size: file.size };
   }
 
-  async indexSource(sourceId: string, reader: FastaReader): Promise<DatasetRevision> {
+  async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes));
-    checkRecordTable(records, file.size, stop?.offset);
-    const hashes = await this.hashRecords(file, records);
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead));
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
       parser,
-      records: Object.freeze(records.map((record, i) => Object.freeze({ ...record, sha256: hashes[i]! }))),
+      records: recordTable(records, file.size, stop?.offset),
       excluded: Object.freeze([]),
       ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
@@ -785,24 +784,6 @@ export class DataService implements DataGateway {
     await this.deps.store.removeAll(runPrefix(run.token));
   }
 
-  private async hashRecords(file: File, records: readonly IndexedRecord[]): Promise<string[]> {
-    const hashes: string[] = [];
-    let first = 0;
-    while (first < records.length) {
-      // Read the following records together while their span fits in one read.
-      const start = records[first]!.header_offset;
-      let last = first;
-      while (last + 1 < records.length && records[last + 1]!.end_offset - start <= this.chunkBytes) last++;
-      const span = await readRange(file, start, records[last]!.end_offset);
-      for (let i = first; i <= last; i++) {
-        const record = records[i]!;
-        hashes.push(await this.deps.digest(span.subarray(record.header_offset - start, record.end_offset - start)));
-      }
-      first = last + 1;
-    }
-    return hashes;
-  }
-
   private keep(revision: DatasetRevision): DatasetRevision {
     const frozen = Object.freeze(revision);
     this.revisions.set(frozen.revisionId, frozen);
@@ -852,13 +833,17 @@ function sessionFilePrefix(token: string): string {
 }
 
 /**
- * Rejects a record table whose offsets do not describe ordered records inside the source, and the
- * offset of a reader's error (`stop`) that is not after them inside the source. Only a first record
- * without a defline starts its sequence at its header offset (both 0).
+ * The record table of a revision, made in one pass over the index scan's records: each record's fields
+ * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
+ * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
+ * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
+ * sequence at its header offset (both 0).
  */
-function checkRecordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): void {
+function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
+  const table: DatasetRecord[] = [];
   let previousEnd = 0;
-  records.forEach((record, i) => {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
     const ordered =
       record.index === i &&
       previousEnd <= record.header_offset &&
@@ -867,15 +852,33 @@ function checkRecordTable(records: readonly IndexedRecord[], size: number, stop:
       record.end_offset <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
     previousEnd = record.end_offset;
-  });
+    const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
+      index: record.index,
+      id: record.id,
+      header_offset: record.header_offset,
+      sequence_offset: record.sequence_offset,
+      end_offset: record.end_offset,
+      length: record.length,
+    };
+    const kind = estimateKind(record.residue_counts);
+    if (kind !== undefined) entry.kind = kind;
+    table.push(Object.freeze(entry));
+  }
   if (stop !== undefined && !(Number.isSafeInteger(stop) && previousEnd <= stop && stop <= size)) {
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
+  return Object.freeze(table);
 }
 
-async function* readChunks(file: Blob, chunkBytes: number): AsyncGenerator<Uint8Array> {
+/**
+ * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
+ * a range and asks for the next one (or ends), how many bytes it has taken and the source's size.
+ */
+async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: number, size: number) => void): AsyncGenerator<Uint8Array> {
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
-    yield readRange(file, offset, Math.min(file.size, offset + chunkBytes));
+    const end = Math.min(file.size, offset + chunkBytes);
+    yield readRange(file, offset, end);
+    onRead?.(end, file.size);
   }
 }
 

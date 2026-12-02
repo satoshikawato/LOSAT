@@ -6581,7 +6581,10 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
                 args.app(),
             )?
             .showing_gis(args.show_gis)
@@ -8581,6 +8584,22 @@ fn add_batch_to_scopes<'a>(
     }
 }
 
+/// The posts of the search start of a batch searched by `run_in_pool` (`searched`): the search's
+/// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
+/// the OID list there (the run's first batch NCBI searches, `QueryBatch::searched`, a failed one
+/// too; none after; `common::database::batch_search_start`). None for a prepared subject set.
+fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
+    match source {
+        SubjectSource::Database(database) => {
+            crate::algorithm::common::database::batch_search_start(
+                &database.db,
+                searched.as_ref().map_or(true, |batch| batch.searched),
+            )
+        }
+        SubjectSource::Prepared(_) => Posts::new(),
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -9264,6 +9283,8 @@ fn run_in_pool(
                 fail_batch!(error);
             }
         }
+        // The posts of the batch's search, kept apart until the search start's come before them.
+        let mut search_posts = Posts::new();
         // The batch's search, on the whole pool. EXPERIMENT (LOSAT_X_MBLUTKEEP): the loop keeps
         // its megablast table from batch to batch.
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:929
@@ -9286,7 +9307,7 @@ fn run_in_pool(
                     setup_only: SetupOnly::No,
                     repeats: &repeats,
                 },
-                &mut batch_warnings_slice!()[0],
+                &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
             )
@@ -9308,11 +9329,19 @@ fn run_in_pool(
                     setup_only: SetupOnly::No,
                     repeats: &repeats,
                 },
-                &mut batch_warnings_slice!()[0],
+                &mut search_posts,
                 x_lut_keep.as_ref(),
                 &mut query_keep,
             )
         };
+        // After the wait, before the posts of the batch's search: the search start's posts.
+        let search_start = batch_search_start(source, &searched);
+        if written_before {
+            search_start.write(&mut *outputs.diagnostics, archive)?;
+        } else {
+            batch_warnings_slice!()[0].append(&search_start);
+        }
+        batch_warnings_slice!()[0].append(&search_posts);
         let batch = match searched {
             Ok(batch) => batch,
             Err(error) => {

@@ -946,7 +946,9 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 
 impl RefusedRow {
     /// Whether NCBI's frozen record of the row in `dir`, LOSAT's standard output `out` (NCBI's in
-    /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal.
+    /// LOSAT's words up to the refused site) and LOSAT's message `err` are those of the refusal:
+    /// LOSAT's message is from its line of `Error: ` on, and the lines before it are the first
+    /// lines of NCBI's standard error, those NCBI writes before the refusal's place.
     fn fits(&self, dir: &Path, out: &[u8], err: &[u8]) -> bool {
         let ncbi = |extension: &str| {
             fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
@@ -958,11 +960,18 @@ impl RefusedRow {
             .unwrap();
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
+        let at = match err.starts_with("Error: ") {
+            true => Some(0),
+            false => err.find("\nError: ").map(|at| at + 1),
+        };
+        let Some((before, message)) = at.map(|at| err.split_at(at)) else {
+            return false;
+        };
         status == self.ncbi_status
             && map_output_with_files(&ncbi("out")).starts_with(out)
             && ncbi_err.contains(self.ncbi_err)
-            && err.starts_with("Error: ")
-            && err.contains(self.losat_err)
+            && ncbi_err.starts_with(before)
+            && message.contains(self.losat_err)
     }
 }
 
@@ -1744,6 +1753,26 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
     ] {
         let (ran, differ) = merged_rows_that_differ(&binary, "dustmasker");
         assert!(ran >= 4, "{ran} rows with a merged stream");
+        assert!(
+            differ.is_empty(),
+            "{}: rows whose merged stream differs from NCBI's: {differ:?}",
+            binary.display()
+        );
+    }
+}
+
+/// blast_formatter over an alias whose `SEQIDLIST` holds a token NCBI drops (`aff_*`): NCBI's
+/// `WARNING:` line comes where its report first reads a subject (at the open for the tabular
+/// formats, outfmt 0 after its heading, or with `PRE_FETCH_SEQS_LIMIT=0` among the report's
+/// lines), a plain `cerr` tied to `cout`: in one file it falls among the report's bytes.
+#[test]
+fn blast_formatter_posts_where_ncbi_does_in_one_file() {
+    for binary in [
+        PathBuf::from(env!("CARGO_BIN_EXE_losat")),
+        example_binary("library_command_line"),
+    ] {
+        let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
+        assert!(ran >= 22, "{ran} rows with a merged stream");
         assert!(
             differ.is_empty(),
             "{}: rows whose merged stream differs from NCBI's: {differ:?}",

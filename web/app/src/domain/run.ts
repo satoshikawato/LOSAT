@@ -119,6 +119,8 @@ export interface DatabaseSnapshot {
    */
   readonly blastdbEnv?: string;
   readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];
+  /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
+  readonly madeBy?: number;
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */

@@ -1907,8 +1907,6 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
 }
 
 // No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
-/// The cells of one last letter: `A^(word_length - 1)`.
-// No NCBI counterpart: the order of the build's work (item SC9i of line NP, module header).
 /// Wave `wave` of the waves of `letters` last letters each (the last wave fewer), its stripes
 /// 2^shift cells from its first.
 fn x_wave(wave: usize, letters: usize, header: &XHeader, shift: usize) -> XWave {

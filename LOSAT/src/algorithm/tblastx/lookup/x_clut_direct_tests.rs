@@ -2457,3 +2457,108 @@ fn the_flat_pool_keeps_only_sets_it_lent() {
     );
     assert_eq!((pool.kept.len(), pool.lent), (1, 1));
 }
+
+// No NCBI counterpart: pins that `x_buckets_waves` empties `record_pool` before the last wave's
+// partition starts (so no idle task's unclaimed `XRecord` and `kept_blocks` remain resident beside
+// `hits` at peak), including when a collector returns an unclaimed record on drop.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn waved_record_fill_empties_record_pool_before_last_partition() {
+    // Direct collector check: an unclaimed task returns its record (with kept_blocks) to the pool.
+    let pool: XRecordPool<64> = Mutex::new(Vec::new());
+    let out: XWorkerOut<64> = Mutex::new(Vec::new());
+    let mut rec = XRecord::<64>::new(64);
+    for i in 0..200u32 {
+        rec.one(i);
+    }
+    rec.pop_back_with::<true>(200, |_| {});
+    assert!(
+        !rec.kept_blocks.is_empty(),
+        "pop_back_with::<true> keeps emptied blocks"
+    );
+    x_lock(&pool).push((rec, Vec::new()));
+    {
+        let _unclaimed = XWorkerCollector::new(&pool, &out, 64, 0);
+    }
+    assert_eq!(
+        x_lock(&pool).len(),
+        1,
+        "unclaimed collector returns record to pool"
+    );
+    assert!(x_lock(&out).is_empty());
+
+    // End-to-end waved builds at word size 6: `record_pool` is emptied before the last partition.
+    let thread_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("test pool");
+    let mut rng = XorShift(0x2c1b_3c6d_5e8f_9a01);
+    for (len, parts) in [(12, 4), (40, 8), (300, 4)] {
+        let query = random_subject(&mut rng, len, 0);
+        let segments = [(0, query.len() as i32 - 1)];
+        let fill = XRecordFill {
+            parts,
+            ..XRecordFill::default()
+        };
+        let pool_len = thread_pool.install(|| {
+            X_LAST_PARTITION_POOL_LEN.with(|v| v.set(usize::MAX));
+            let built = x_buckets_with::<_, 64, X_COUNT_CHUNK>(
+                Blosum62Compressed,
+                6,
+                1600,
+                &query,
+                &segments,
+                fill,
+                None,
+            );
+            assert!(matches!(
+                built,
+                XBucketBuild::Built(Some(XFlatBuild::Table(_)))
+            ));
+            X_LAST_PARTITION_POOL_LEN.with(std::cell::Cell::get)
+        });
+        assert_eq!(
+            pool_len, 0,
+            "record_pool must be empty when last partition starts (len={len}, parts={parts})"
+        );
+    }
+}
+
+// No NCBI counterpart: pins that `x_bp_buckets_in_pool` declines when the caller shares an
+// `XSegmentPool` across blocks (so multi-block searches stay on `x_clut_par` and reuse segments).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn bp_buckets_in_pool_declines_when_segment_pool_is_shared() {
+    let mut rng = XorShift(0x71a2_9c3d_4e5f_6071);
+    let query = random_subject(&mut rng, 80, 0);
+    let segments = [(0, query.len() as i32 - 1)];
+    let seg_pool = XSegmentPool::default();
+    let args = XFlatArgs {
+        mode: XLkpFlat::On,
+        segments: Some(&seg_pool),
+        ..XFlatArgs::default()
+    };
+    crate::utils::threading::with_search_pool(2, "blastp", |pool| {
+        assert!(
+            x_bp_buckets_in_pool(
+                ScoringMatrix::Blosum62,
+                5,
+                1100,
+                &query,
+                &segments,
+                pool,
+                args,
+            )
+            .is_none(),
+            "shared XSegmentPool build should stay on x_clut_par"
+        );
+        Ok(())
+    })
+    .expect("test pool");
+}

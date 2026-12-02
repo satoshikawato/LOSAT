@@ -114,10 +114,10 @@
 //!
 //! With more than one thread BLASTP's searches build the same table on their pool: the bucket fill
 //! in parts, or where it declines (a query of 2^22 letters or more) or does not run (BLASTP's
-//! tables built ahead of their block, `XFlatArgs::x_ahead`, and LOSAT_X_BPFFILL off) the
-//! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per append; exactness argument
-//! in its header). BLASTX's search builds its table so on its pool only where `blastx/x_bx_mem.rs`
-//! gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
+//! multi-block searches sharing kept segments, `XFlatArgs::segments` / `XFlatArgs::x_ahead`, and
+//! LOSAT_X_BPFFILL off) the count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
+//! append; exactness argument in its header). BLASTX's search builds its table so on its pool only
+//! where `blastx/x_bx_mem.rs` gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
 //! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
 //! across chunks), else in one part. TBLASTN builds its table in one part
 //! (`tblastn/search_seed.rs`). At one part (and in builds without threads) the serial builder runs:
@@ -1907,7 +1907,7 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     last: Vec<u32>,
     /// Emptied blocks kept between waves so later waves reuse already-faulted pages without
     /// unmapping and remapping them.
-    spare: Vec<Vec<u32>>,
+    kept_blocks: Vec<Vec<u32>>,
     /// The entries of `full`.
     before: usize,
 }
@@ -1928,13 +1928,21 @@ thread_local! {
     static X_APPENDS_AT_TOO_LARGE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// No NCBI counterpart: records `record_pool.len()` when the final partition pass starts (`!KEEP`),
+// so a unit test can pin that `x_buckets_waves` empties `record_pool` before the last partition.
+#[cfg(test)]
+thread_local! {
+    static X_LAST_PARTITION_POOL_LEN: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(usize::MAX) };
+}
+
 impl<const BLOCK: usize> XRecord<BLOCK> {
     /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows.
     fn new(first: usize) -> Self {
         Self {
             full: Vec::new(),
             last: Vec::with_capacity(first.min(BLOCK)),
-            spare: Vec::new(),
+            kept_blocks: Vec::new(),
             before: 0,
         }
     }
@@ -1974,9 +1982,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     }
 
     /// Drops any emptied blocks kept from earlier waves.
-    fn drop_spare(&mut self) {
-        self.spare.clear();
-        self.spare.shrink_to_fit();
+    fn drop_kept_blocks(&mut self) {
+        self.kept_blocks.clear();
+        self.kept_blocks.shrink_to_fit();
     }
 
     /// The room of `n` more entries in the last block: one check per neighbour list.
@@ -1989,7 +1997,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     }
 
     /// The room of `n` more entries: the first block grown (up to `BLOCK` entries), or a new block
-    /// (taken from `spare` when one with room is kept from an earlier wave).
+    /// (taken from `kept_blocks` when one with room is kept from an earlier wave).
     #[cold]
     #[inline(never)]
     fn more(&mut self, n: usize) {
@@ -2000,7 +2008,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             return;
         }
         let need = BLOCK.max(n);
-        let next = match self.spare.pop() {
+        let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
                 reused.clear();
                 reused
@@ -2014,7 +2022,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 
     /// Hands the last `n` entries to `each`, from the last to the first; when `KEEP` is false,
     /// frees each block but the first once all its entries are read, and when `KEEP` is true, moves
-    /// emptied blocks to `spare` so later waves reuse them without page faults or unmaps.
+    /// emptied blocks to `kept_blocks` so later waves reuse them without page faults or unmaps.
     #[inline(always)]
     fn pop_back_with<const KEEP: bool>(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
         loop {
@@ -2036,7 +2044,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.before -= block.len();
             let old = std::mem::replace(&mut self.last, block);
             if KEEP {
-                self.spare.push(old);
+                self.kept_blocks.push(old);
             } else {
                 drop(old);
                 #[cfg(test)]
@@ -2706,6 +2714,7 @@ impl XSlotsOut {
 // order, popping from its `XRecord` (`KEEP = true` keeps blocks for later waves; `KEEP = false`
 // frees them as they empty).
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     mut workers: Vec<XWorkerRecord<BLOCK>>,
     run_count: usize,
@@ -2716,6 +2725,13 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     record_pool: &XRecordPool<BLOCK>,
 ) -> (Vec<u32>, usize, Mutex<Vec<Vec<u32>>>) {
     const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
+    #[cfg(any(debug_assertions, test))]
+    if !KEEP {
+        let pool_len = x_lock(record_pool).len();
+        debug_assert_eq!(pool_len, 0, "record_pool must be empty on final partition");
+        #[cfg(test)]
+        X_LAST_PARTITION_POOL_LEN.with(|len| len.set(pool_len));
+    }
     let mut run_loc = vec![(0usize, 0usize); run_count];
     for (w, worker) in workers.iter().enumerate() {
         for (j, run) in worker.runs.iter().enumerate() {
@@ -2733,15 +2749,15 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
         .map(|pair| (pair[1] - pair[0]) as usize)
         .max()
         .unwrap_or(0);
-    let mut ends = bucket_starts[..wave_buckets].to_vec();
-    for &(w, j) in &run_loc {
-        let cursors = &mut workers[w].runs[j].cursors;
-        for (b, end) in ends.iter_mut().enumerate() {
-            *end += cursors[b + 1] - cursors[b];
-            cursors[b] = *end;
+    for b in 0..wave_buckets {
+        let mut end = bucket_starts[b];
+        for &(w, j) in &run_loc {
+            let cursors = &mut workers[w].runs[j].cursors;
+            end += cursors[b + 1] - cursors[b];
+            cursors[b] = end;
         }
     }
-    drop(ends);
+    drop(run_loc);
     let worker_count = workers.len();
     let workers: Vec<Mutex<Option<XWorkerRecord<BLOCK>>>> =
         workers.into_iter().map(|w| Mutex::new(Some(w))).collect();
@@ -2759,7 +2775,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
                 .take()
                 .expect("each worker record taken once");
             if !KEEP {
-                targets.drop_spare();
+                targets.drop_kept_blocks();
             }
             // Local copy of the task (the loop's closure would otherwise reload it from the
             // task's captures at each append: the raw write to `hits` may alias those).
@@ -2813,6 +2829,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
 // Pass 3 of one wave: counts, layouts, fills and orders every bucket of the wave into its slices
 // of `starts`, `hits` (global base `hits_base`), and `pv` (when `SET_PV` is true).
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn x_buckets_fill_wave<const SET_PV: bool>(
     wave_cells: usize,
     hits_base: usize,
@@ -2943,9 +2960,8 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     };
     // One more entry: the number of hits.
     let starts = x_sized_on::<S, _>(kept.starts, backbone_size + 1, false);
-    let cuts = x_offset_parts(word_size, locations, x_bucket_pieces(fill.parts));
-    let run_count = cuts.len();
-    let parts = fill.parts.min(run_count);
+    let cuts = XBucketCuts::new(word_size, locations, fill.parts);
+    let parts = fill.parts.min(cuts.len());
     let tasks = if fill.extra.is_some() {
         fill.parts.max(parts)
     } else {
@@ -2960,7 +2976,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
             &words,
             word_size,
             query,
-            &cuts,
+            cuts,
             fill,
             parts,
             tasks,
@@ -2975,7 +2991,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
             &words,
             word_size,
             query,
-            &cuts,
+            cuts,
             fill,
             parts,
             tasks,
@@ -2989,6 +3005,127 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     }
 }
 
+// No NCBI counterpart: avoids allocating a copy of `locations` for one-part builds (`fill.parts <= 1`).
+enum XBucketCuts<'a> {
+    Single(&'a [(i32, i32)]),
+    Parts(Vec<Vec<(i32, i32)>>),
+}
+
+impl<'a> XBucketCuts<'a> {
+    fn new(word_size: usize, locations: &'a [(i32, i32)], parts: usize) -> Self {
+        if parts > 1 {
+            Self::Parts(x_offset_parts(word_size, locations, x_bucket_pieces(parts)))
+        } else {
+            Self::Single(locations)
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Single(_) => 1,
+            Self::Parts(parts) => parts.len(),
+        }
+    }
+
+    fn part(&self, index: usize) -> &[(i32, i32)] {
+        match self {
+            Self::Single(locations) => locations,
+            Self::Parts(parts) => &parts[index],
+        }
+    }
+}
+
+// No NCBI counterpart: Pass-1 append accounting shared by `x_buckets_one_wave`, `x_buckets_waves`
+// wave 0, and `x_buckets_waves` later waves.
+struct XRunAppendState<'a, const BLOCK: usize, const CHUNK: usize> {
+    worker: &'a mut XWorkerRecord<BLOCK>,
+    mark: (usize, usize),
+    offsets_start: usize,
+    prior: usize,
+    max_appends: usize,
+    parts: usize,
+    appended: &'a std::sync::atomic::AtomicUsize,
+    stopped: &'a std::sync::atomic::AtomicBool,
+    run_appends: usize,
+    reported: usize,
+    stop: bool,
+}
+
+impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUNK> {
+    fn new(
+        worker: &'a mut XWorkerRecord<BLOCK>,
+        prior: usize,
+        max_appends: usize,
+        parts: usize,
+        appended: &'a std::sync::atomic::AtomicUsize,
+        stopped: &'a std::sync::atomic::AtomicBool,
+    ) -> Self {
+        let mark = worker.targets.mark();
+        let offsets_start = worker.per_offset.len();
+        Self {
+            worker,
+            mark,
+            offsets_start,
+            prior,
+            max_appends,
+            parts,
+            appended,
+            stopped,
+            run_appends: 0,
+            reported: 0,
+            stop: false,
+        }
+    }
+
+    #[inline(always)]
+    fn record_offset(&mut self, offset: i32, emit: impl FnOnce(&mut XRecord<BLOCK>)) -> bool {
+        let before = self.worker.targets.len();
+        emit(&mut self.worker.targets);
+        let appends = self.worker.targets.len() - before;
+        if appends != 0 {
+            self.worker.per_offset.push((offset, appends as u32));
+            self.run_appends += appends;
+        }
+        if self.prior + self.run_appends > self.max_appends {
+            self.stop = true;
+            return false;
+        }
+        if self.parts > 1 && self.run_appends - self.reported >= CHUNK {
+            let more = self.run_appends - std::mem::replace(&mut self.reported, self.run_appends);
+            if self.appended.fetch_add(more, Ordering::Relaxed) + more > self.max_appends
+                || self.stopped.load(Ordering::Relaxed)
+            {
+                self.stop = true;
+                return false;
+            }
+        }
+        true
+    }
+
+    fn finish(mut self, part: usize, buckets: usize) {
+        if self.stop {
+            self.stopped.store(true, Ordering::Relaxed);
+        } else if self.parts > 1 && self.run_appends > self.reported {
+            let more = self.run_appends - self.reported;
+            if self.appended.fetch_add(more, Ordering::Relaxed) + more > self.max_appends {
+                self.stopped.store(true, Ordering::Relaxed);
+                self.stop = true;
+            }
+        }
+        if self.stop {
+            self.worker.stop = true;
+        } else {
+            let cursors = x_bucket_starts(self.worker.targets.blocks_from(self.mark), buckets);
+            self.worker.runs.push(XClaimedRun {
+                part,
+                offsets_start: self.offsets_start,
+                offsets_end: self.worker.per_offset.len(),
+                cursors,
+            });
+        }
+    }
+}
+
 // No NCBI counterpart: gives pooled vectors back on `TooLarge` (`x_buckets_one_wave`,
 // `x_buckets_waves`).
 fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>) {
@@ -2999,21 +3136,16 @@ fn x_buckets_give_back(pooled: bool, mut starts: Vec<u32>, mut hits: Vec<i32>, m
     }
 }
 
-// No NCBI counterpart: the `XBucketPasses` value for a single latched (or serial) pass.
-fn x_buckets_latched<'a>(threads: usize, extra: Option<&'a dyn XExtraTasks>) -> XBucketPasses<'a> {
-    XBucketPasses::latched(threads, extra)
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175, :1182-1242
 // Single-wave record fill (word size 5: `backbone_size <= X_WAVE_CELLS`).
 #[allow(clippy::too_many_arguments)]
-#[inline(always)]
+#[inline(never)]
 fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     header: &XHeader,
     words: &XWords<'_>,
     word_size: usize,
     query: &[u8],
-    cuts: &[Vec<(i32, i32)>],
+    cuts: XBucketCuts<'_>,
     fill: XRecordFill<'_>,
     parts: usize,
     tasks: usize,
@@ -3034,61 +3166,38 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         x_mapped_record_entries().max(fill.appends.min(max_appends + 1))
     };
     let per_offset_cap = if fill.appends > 0 { query.len() } else { 0 };
-    let workers: Vec<XWorkerRecord<BLOCK>> = x_buckets_latched(tasks, fill.extra).run(
+    let workers: Vec<XWorkerRecord<BLOCK>> = XBucketPasses::latched(tasks, fill.extra).run(
         run_count,
         false,
         || (),
         |(), part| {
-            let mut targets = XRecord::new(first_cap);
-            let mut per_offset = Vec::with_capacity(per_offset_cap);
-            let mut stop = false;
-            let mut reported = 0usize;
-            for &segment in &cuts[part] {
+            let mut worker = XWorkerRecord {
+                targets: XRecord::new(first_cap),
+                per_offset: Vec::with_capacity(per_offset_cap),
+                runs: Vec::new(),
+                stop: false,
+            };
+            let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
+                &mut worker,
+                0,
+                max_appends,
+                parts,
+                &appended,
+                &stopped,
+            );
+            for &segment in cuts.part(part) {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
-                    let before = targets.len();
-                    words.for_each_word(word, &mut targets);
-                    let appends = targets.len() - before;
-                    if appends != 0 {
-                        per_offset.push((offset, appends as u32));
-                    }
-                    if targets.len() > max_appends {
-                        return false;
-                    }
-                    if parts > 1 && targets.len() - reported >= CHUNK {
-                        let more = targets.len() - std::mem::replace(&mut reported, targets.len());
-                        if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
-                            || stopped.load(Ordering::Relaxed)
-                        {
-                            return false;
-                        }
-                    }
-                    true
+                    state.record_offset(offset, |targets| words.for_each_word(word, targets))
                 });
                 if !complete {
-                    stopped.store(true, Ordering::Relaxed);
-                    stop = true;
                     break;
                 }
             }
-            let runs = if stop {
-                Vec::new()
-            } else {
-                let cursors = x_bucket_starts(targets.blocks_from((0, 0)), buckets);
-                vec![XClaimedRun {
-                    part,
-                    offsets_start: 0,
-                    offsets_end: per_offset.len(),
-                    cursors,
-                }]
-            };
-            XWorkerRecord {
-                targets,
-                per_offset,
-                runs,
-                stop,
-            }
+            state.finish(part, buckets);
+            worker
         },
     );
+    drop(cuts);
     let total: usize = workers.iter().map(|w| w.targets.len()).sum();
     if workers.iter().any(|w| w.stop) || total > max_appends {
         #[cfg(test)]
@@ -3100,7 +3209,7 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
 
     let mut pv = x_zeroed_on(kept_pv, (backbone_size >> PV_ARRAY_BTS) + 1);
     let mut hits = x_sized_on::<S, _>(kept_hits, total, pooled);
-    let passes = x_buckets_latched(parts, None);
+    let passes = XBucketPasses::latched(parts, None);
     let empty_record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
     let (bucket_starts, largest, firsts) = x_buckets_partition_wave::<BLOCK, false>(
         workers,
@@ -3154,13 +3263,13 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
 // during the last wave's partition, while growing `hits` wave-by-wave via `reserve_exact` (`mremap`
 // on Linux) without zero-filling or touching intermediate pages more than one wave wide.
 #[allow(clippy::too_many_arguments)]
-#[inline(always)]
+#[inline(never)]
 fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     header: &XHeader,
     words: &XWords<'_>,
     word_size: usize,
     query: &[u8],
-    cuts: &[Vec<(i32, i32)>],
+    cuts: XBucketCuts<'_>,
     fill: XRecordFill<'_>,
     parts: usize,
     tasks: usize,
@@ -3185,71 +3294,39 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     // running any `fill.extra` tasks (Karlin blocks) on the same one-latch pass.
     let wave0 = x_bucket_wave(0, wave_letters, header);
     let workers_out: Mutex<Vec<XWorkerRecord<BLOCK>>> = Mutex::new(Vec::new());
-    let word_starts: Vec<Vec<XWordStart>> = x_buckets_latched(tasks, fill.extra).run(
+    let word_starts: Vec<Vec<XWordStart>> = XBucketPasses::latched(tasks, fill.extra).run(
         run_count,
         false,
         || XWorkerCollector::new(&record_pool, &workers_out, first_cap, 0),
         |collector, part| {
-            let worker = collector.record_mut();
-            let mark = worker.targets.mark();
-            let offsets_start = worker.per_offset.len();
             let mut run_starts = Vec::new();
-            let mut run_appends = 0usize;
-            let mut stop = false;
-            let mut reported = 0usize;
-            for &segment in &cuts[part] {
+            let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
+                collector.record_mut(),
+                0,
+                max_appends,
+                parts,
+                &appended,
+                &stopped,
+            );
+            for &segment in cuts.part(part) {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
                     let Some(start) = words.word_start(word, offset) else {
                         return true;
                     };
                     run_starts.push(start);
-                    let before = worker.targets.len();
-                    words.for_each_word_from(&start, word, &wave0.letters, &mut worker.targets);
-                    let appends = worker.targets.len() - before;
-                    if appends != 0 {
-                        worker.per_offset.push((offset, appends as u32));
-                        run_appends += appends;
-                    }
-                    if run_appends > max_appends {
-                        return false;
-                    }
-                    if parts > 1 && run_appends - reported >= CHUNK {
-                        let more = run_appends - std::mem::replace(&mut reported, run_appends);
-                        if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
-                            || stopped.load(Ordering::Relaxed)
-                        {
-                            return false;
-                        }
-                    }
-                    true
+                    state.record_offset(offset, |targets| {
+                        words.for_each_word_from(&start, word, &wave0.letters, targets);
+                    })
                 });
                 if !complete {
-                    stopped.store(true, Ordering::Relaxed);
-                    stop = true;
                     break;
                 }
             }
-            if !stop && parts > 1 && run_appends > reported {
-                let more = run_appends - reported;
-                if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends {
-                    stopped.store(true, Ordering::Relaxed);
-                    stop = true;
-                }
-            }
-            if stop {
-                worker.stop = true;
-            } else {
-                let cursors = x_bucket_starts(worker.targets.blocks_from(mark), wave0.buckets);
-                worker.runs.push(XClaimedRun {
-                    part,
-                    offsets_start,
-                    offsets_end: worker.per_offset.len(),
-                    cursors,
-                });
-            }
+            state.finish(part, wave0.buckets);
             run_starts
         },
     );
+    drop(cuts);
     let wave0_workers = x_into_inner(workers_out);
     let wave0_total: usize = wave0_workers.iter().map(|w| w.targets.len()).sum();
     if wave0_workers.iter().any(|w| w.stop) || wave0_total > max_appends {
@@ -3273,6 +3350,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         Vec::with_capacity(wave0_total.max(x_mapped_entries::<i32>()))
     };
 
+    let mut word_starts = Some(word_starts);
     let mut first_wave = Some((wave0, wave0_workers, wave0_total));
     let mut hits_base = 0usize;
     let mut nonempty_count = 0usize;
@@ -3280,78 +3358,45 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
 
     let run_waves = |passes: XBucketPasses<'_>| -> bool {
         for wave_index in 0..waves {
+            let is_last = wave_index + 1 == waves;
             let (wave, workers, wave_total) = match first_wave.take() {
                 Some(first) => first,
                 None => {
                     let wave = x_bucket_wave(wave_index, wave_letters, header);
                     let prior = hits_base;
                     let workers_out: Mutex<Vec<XWorkerRecord<BLOCK>>> = Mutex::new(Vec::new());
+                    let starts_ref = word_starts
+                        .as_deref()
+                        .expect("word_starts live until last wave");
                     let _ = passes.run(
                         run_count,
                         false,
                         || XWorkerCollector::new(&record_pool, &workers_out, first_cap, 0),
                         |collector, part| {
-                            let worker = collector.record_mut();
-                            let mark = worker.targets.mark();
-                            let offsets_start = worker.per_offset.len();
-                            let mut run_appends = 0usize;
-                            let mut stop = false;
-                            let mut reported = 0usize;
-                            for start in &word_starts[part] {
+                            let mut state = XRunAppendState::<BLOCK, CHUNK>::new(
+                                collector.record_mut(),
+                                prior,
+                                max_appends,
+                                parts,
+                                &appended,
+                                &stopped,
+                            );
+                            for start in &starts_ref[part] {
                                 let off = start.offset as usize;
                                 let word = &query[off..off + word_size];
-                                let before = worker.targets.len();
-                                words.for_each_word_from(
-                                    start,
-                                    word,
-                                    &wave.letters,
-                                    &mut worker.targets,
-                                );
-                                let appends = worker.targets.len() - before;
-                                if appends != 0 {
-                                    worker.per_offset.push((start.offset, appends as u32));
-                                    run_appends += appends;
-                                }
-                                if prior + run_appends > max_appends {
-                                    stop = true;
+                                if !state.record_offset(start.offset, |targets| {
+                                    words.for_each_word_from(start, word, &wave.letters, targets);
+                                }) {
                                     break;
                                 }
-                                if parts > 1 && run_appends - reported >= CHUNK {
-                                    let more =
-                                        run_appends - std::mem::replace(&mut reported, run_appends);
-                                    if appended.fetch_add(more, Ordering::Relaxed) + more
-                                        > max_appends
-                                        || stopped.load(Ordering::Relaxed)
-                                    {
-                                        stop = true;
-                                        break;
-                                    }
-                                }
                             }
-                            if stop {
-                                stopped.store(true, Ordering::Relaxed);
-                            } else if parts > 1 && run_appends > reported {
-                                let more = run_appends - reported;
-                                if appended.fetch_add(more, Ordering::Relaxed) + more > max_appends
-                                {
-                                    stopped.store(true, Ordering::Relaxed);
-                                    stop = true;
-                                }
-                            }
-                            if stop {
-                                worker.stop = true;
-                            } else {
-                                let cursors =
-                                    x_bucket_starts(worker.targets.blocks_from(mark), wave.buckets);
-                                worker.runs.push(XClaimedRun {
-                                    part,
-                                    offsets_start,
-                                    offsets_end: worker.per_offset.len(),
-                                    cursors,
-                                });
-                            }
+                            state.finish(part, wave.buckets);
                         },
                     );
+                    if is_last {
+                        drop(word_starts.take());
+                        drop(std::mem::take(&mut *x_lock(&record_pool)));
+                    }
                     let workers = x_into_inner(workers_out);
                     let wave_total: usize = workers.iter().map(|w| w.targets.len()).sum();
                     if workers.iter().any(|w| w.stop) || prior + wave_total > max_appends {
@@ -3363,8 +3408,11 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     (wave, workers, wave_total)
                 }
             };
+            if is_last {
+                drop(word_starts.take());
+                drop(std::mem::take(&mut *x_lock(&record_pool)));
+            }
             debug_assert_eq!(hits.len(), hits_base);
-            let is_last = wave_index + 1 == waves;
             let out = XSlotsOut(hits.spare_capacity_mut().as_mut_ptr().cast::<i32>());
             let (bucket_starts, largest, firsts) = if is_last {
                 x_buckets_partition_wave::<BLOCK, false>(
@@ -5232,8 +5280,9 @@ pub(crate) fn x_pool_builds(pool: &SearchPool<'_>) -> bool {
 /// matrix) by the bucket fill in parts on `pool`'s threads (`x_buckets_with`: about 4 bytes per
 /// append, against the 8 of the count-and-fill builder in parts, `x_clut_par.rs`), with
 /// LOSAT_X_BPLKPFLAT's extra tasks and the spare's `starts` (`x_flat_args`; mode `Off`: neither).
-/// `None` where it does not run (LOSAT_X_BPFFILL off, a build ahead of its block,
-/// `XFlatArgs::x_ahead`: `x_bp_flat_ahead_appends`) or declines (a query of 2^22 letters or more):
+/// `None` where it does not run (LOSAT_X_BPFFILL off, a multi-block search sharing kept segments
+/// `XFlatArgs::segments`, or a build ahead of its block `XFlatArgs::x_ahead`:
+/// `x_bp_flat_ahead_appends`) or declines (a query of 2^22 letters or more):
 /// the count-and-fill builder in parts (about 8 bytes per append) then builds the table.
 #[cfg(all(
     feature = "parallel",
@@ -5248,7 +5297,7 @@ fn x_bp_buckets_in_pool(
     pool: &SearchPool<'_>,
     x_flat_args: XFlatArgs<'_>,
 ) -> Option<Option<XFlatBuild>> {
-    if x_flat_args.x_ahead || !x_bpffill_on() {
+    if x_flat_args.x_ahead || x_flat_args.segments.is_some() || !x_bpffill_on() {
         return None;
     }
     let on = x_flat_args.mode != XLkpFlat::Off;

@@ -4,7 +4,7 @@
 // convert2blastmask, their option filters driven by `-xmlhelp`, mapping into ParameterField /
 // ParameterDescription, and output file naming. Nothing here lists option defaults, value lists or
 // ranges: all of those come from `ToolEngine.describeTool(...)`.
-import type { PrintedKind, ToolDescription, ToolParameterDescription } from 'losat/domain';
+import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
 import { exportPrefix, FORMAT_NAMES } from './output-format';
 import type { ParameterField } from './programs';
 
@@ -140,8 +140,8 @@ export const TOOL_FILE_LIST_FLAGS: ReadonlySet<string> = new Set(['-mask_data'])
  * The help flags of every tool of LOSAT Web (`-xmlhelp` prints the XML, the others the usage). `-help-full` is one of
  * them for every tool, as NCBI BLAST+ 2.17.0 and LOSAT print each tool's help for it with exit status 0, makeblastdb's
  * listing its hidden `-randomize`, which `-help` does not list (review of WW4c, F4, probed 2026-11-28). Additional
- * options take them and the version flags. The one list of them: `toolPrintsKind` reads it, and every reader of a tool
- * run's help (the drafts, FakeEngine) asks `toolPrintsKind`.
+ * options take them and the version flags, which the form leaves out of its fields. Whether a run prints its help or
+ * version is the engine's answer of its start (`ArgvAnswers`, line WQA WSR-B2), not these lists.
  */
 export const WINDOWMASKER_HELP_FLAGS: ReadonlySet<string> = new Set(['-h', '-help', '-help-full', '-xmlhelp']);
 
@@ -499,25 +499,6 @@ export function toolTakesValue(description: ToolDescription | undefined): (flag:
     if (param.takesValue) valued.add(param.flag);
   }
   return (flag: string) => valued.has(flag);
-}
-
-/**
- * Whether the argv asks the tool to print its version or its help instead of running a stage, as the command line
- * does: a version flag anywhere wins (NCBI BLAST+ 2.17.0 and LOSAT print the version for `-help -version`), else a
- * help flag (`toolHelpFlag`).
- */
-export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
-  const flags = argv.slice(1).map((word) => word.split('=', 1)[0]!);
-  if (flags.some((flag) => WINDOWMASKER_VERSION_FLAGS.has(flag))) return 'version';
-  return toolHelpFlag(argv) === undefined ? null : 'help';
-}
-
-/** The first help flag of a tool's argv (`-xmlhelp` prints the XML, the others the usage); undefined when there is none. */
-export function toolHelpFlag(argv: readonly string[]): string | undefined {
-  return argv
-    .slice(1)
-    .map((word) => word.split('=', 1)[0]!)
-    .find((flag) => WINDOWMASKER_HELP_FLAGS.has(flag));
 }
 
 /** Download file name for a tool run output or file (`runFileName` pattern). */

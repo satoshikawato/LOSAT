@@ -6,8 +6,9 @@
 // opened.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import type { DraftState, SearchDraft } from '../application/draft';
+import { subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
 import { groupSite, raceChoice } from '../application/source-race';
+import type { SubjectDatabase } from '../application/subject-database';
 import {
   accessionLines,
   FETCH_SOURCES,
@@ -43,12 +44,13 @@ import { formatBytes, optionHelp } from './format';
 import HelpTip from './HelpTip.vue';
 import { searchFormModel } from './form-model';
 import LosatLoader from './LosatLoader.vue';
+import MakeDatabase from './MakeDatabase.vue';
 import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
 
-const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole }>();
+const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
 const formModel = computed(() => searchFormModel(props.draft, props.state));
 const title = computed(() => (props.role === 'query' ? 'Query' : 'Subject'));
 const roleState = computed(() => props.state[props.role]);
@@ -156,6 +158,8 @@ const fetchHelp = computed(() => {
 });
 
 const readySources = computed(() => roleState.value.sources.filter((source) => source.status === 'ready'));
+/** The Subject FASTA that `Make database` is offered for: on its card for one input, under the cards for several (Combined). */
+const databaseOffer = computed(() => (props.role === 'subject' ? subjectForDatabase(props.state) : undefined));
 const regionRecord = computed(() => {
   void props.state;
   return props.draft.regionRecord(props.role);
@@ -904,10 +908,18 @@ function onDrop(event: DragEvent): void {
         :role="role"
         :source="source"
         :index="roleState.sources.indexOf(source)"
+        :subject-database="subjectDatabase"
+        :database-offer="databaseOffer?.sources.length === 1 ? databaseOffer : undefined"
         @remove="removeSource(source.key)"
         @split-accessions="splitAccessions"
       />
     </ul>
+    <MakeDatabase
+      v-if="databaseOffer !== undefined && databaseOffer.sources.length > 1"
+      :subject-database="subjectDatabase"
+      :offer="databaseOffer"
+      testid="subject-make-db"
+    />
 
     <fieldset v-if="readySources.length > 1" class="mode" :data-testid="`${role}-mode`">
       <legend>Several {{ title.toLowerCase() }} inputs</legend>

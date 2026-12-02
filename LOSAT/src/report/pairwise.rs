@@ -855,6 +855,10 @@ pub struct PairwiseDatabase {
     /// whose report the prolog and the epilog show before this one's
     /// (`write_blast_database_header`, `write_final_database_block`); `None` elsewhere.
     pub domain: Option<Arc<PairwiseDatabase>>,
+    /// The lines that the opening of each name of the list writes to NCBI's standard error stream
+    /// (`seqdb::NameRecord::open_cerr`, in the order of the list): BLAST XML's report data of
+    /// each query reads the names again and writes them again (`XmlRun::db_lines`).
+    pub reopen_cerr: Vec<Vec<u8>>,
 }
 
 impl PairwiseDatabase {
@@ -885,6 +889,7 @@ impl PairwiseDatabase {
                 .is_none(),
             databases,
             domain: None,
+            reopen_cerr: Vec::new(),
         }
     }
 }

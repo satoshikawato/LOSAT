@@ -302,8 +302,9 @@ impl<'a> RoundSections<'a> {
                 b"Sequences not found previously or not previously below threshold:",
             )?;
         }
-        crate::cli::insert(writer, b"\n")?;
-        crate::cli::insert(writer, b"\n")?;
+        for _ in 0..2 {
+            crate::cli::insert(writer, b"\n")?;
+        }
         let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
         for (index, (s_idx, best, _)) in rows.iter().enumerate() {
             // Each line loads its subject (`write_description_table`).

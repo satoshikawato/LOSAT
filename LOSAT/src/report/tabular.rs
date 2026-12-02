@@ -16,6 +16,7 @@ use std::io::{self, Write};
 use crate::blastinput::app::{FormatChoice, ReportFormat};
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{
     format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
     write_outfmt7_query_line,
@@ -2247,10 +2248,7 @@ pub trait RowOut {
     fn end_insertion(&mut self);
     /// Inserts the bytes into `writer` as NCBI inserts them and empties `self`: a `Vec`'s bytes
     /// as one insertion, a `CutBuffer`'s by its cuts (`CutBuffer::write_to`).
-    fn insert_into(
-        &mut self,
-        writer: &mut dyn crate::report::ostream::ReportWrite,
-    ) -> io::Result<()>;
+    fn insert_into(&mut self, writer: &mut dyn ReportWrite) -> io::Result<()>;
 }
 
 impl RowOut for Vec<u8> {
@@ -2262,11 +2260,8 @@ impl RowOut for Vec<u8> {
     #[inline]
     fn end_insertion(&mut self) {}
 
-    fn insert_into(
-        &mut self,
-        writer: &mut dyn crate::report::ostream::ReportWrite,
-    ) -> io::Result<()> {
-        writer.write_all(self)?;
+    fn insert_into(&mut self, out: &mut dyn ReportWrite) -> io::Result<()> {
+        out.write_all(self)?;
         self.clear();
         Ok(())
     }
@@ -2283,11 +2278,8 @@ impl RowOut for crate::report::ostream::CutBuffer {
         self.end_open_insertion();
     }
 
-    fn insert_into(
-        &mut self,
-        writer: &mut dyn crate::report::ostream::ReportWrite,
-    ) -> io::Result<()> {
-        self.write_to(writer)
+    fn insert_into(&mut self, stream: &mut dyn ReportWrite) -> io::Result<()> {
+        self.write_to(stream)
     }
 }
 

@@ -74,21 +74,27 @@ pub(crate) fn read_cwd_ncbirc() -> Result<Option<RegistryRead>, String> {
     Ok(Some(read))
 }
 
-/// What one read of `./.ncbirc` (`read`) posts while `program` (in lower case) runs: a warning of
+/// What one read of `./.ncbirc` (`read`) posts while `program` (in lower case; `None`:
+/// blast_formatter, whose posts carry no prefix) runs: a warning of
 /// each entry that sets an entry again, then the error of a stream that failed
 /// (`IRWRegistry::Read`, as the registry of `-window_masker_taxid` posts them,
 /// `ncbi_environment::window_masker_ncbirc`). NCBI BLAST+ 2.17.0 (probe `T/t2/probe_rc`, `rep` and
 /// `bom`): two of each per query of outfmt 18, `Warning: (110.8) [blastp] Found multiple [FOO] a
 /// settings; using the one from line 3` and `Error: (110.4) [blastp] Error reading the registry
 /// after line 1: `.
-pub(crate) fn registry_posts(read: &RegistryRead, program: &str) -> Vec<u8> {
-    use crate::blastinput::ncbi_registry::{repeated_entry_post, running_error_reading_post};
+pub(crate) fn registry_posts(read: &RegistryRead, program: Option<&str>) -> Vec<u8> {
+    use crate::blastinput::ncbi_registry::{
+        error_reading_post, repeated_entry_post, running_error_reading_post,
+    };
     let mut posts = String::new();
     for repeated in &read.repeated {
         posts.push_str(&repeated_entry_post(repeated, program));
     }
     if read.stream_failed {
-        posts.push_str(&running_error_reading_post(program));
+        match program {
+            Some(program) => posts.push_str(&running_error_reading_post(program)),
+            None => posts.push_str(error_reading_post()),
+        }
     }
     posts.into_bytes()
 }
@@ -245,11 +251,12 @@ impl ConfigFile {
         }
     }
 
-    /// The read `registry` (`read_stream`) while `program` (in lower case) runs. `Err(what)` for
+    /// The read `registry` (`read_stream`) while `program` (in lower case; `None`: blast_formatter,
+    /// whose posts carry no prefix) runs. `Err(what)` for
     /// a file that LOSAT refuses (completing `the registry file <path> ...`): one with `[NCBI]
     /// .Inherits` (NCBI then reads the files it names, which LOSAT's registry reads refuse
     /// elsewhere too).
-    fn of(program: &str, mut registry: RegistryRead) -> Result<Self, String> {
+    fn of(program: Option<&str>, mut registry: RegistryRead) -> Result<Self, String> {
         if registry.last_value("NCBI", ".Inherits").is_some() {
             return Err("sets [NCBI] .Inherits".to_string());
         }
@@ -284,17 +291,17 @@ pub(crate) struct FormatterNcbirc(ConfigFile);
 
 impl FormatterNcbirc {
     /// The read of `./.ncbirc` of the current directory for a run of `program` (in lower case, as
-    /// NCBI's posts name it, `read_stream`); a file that does not open is the default (an empty
+    /// NCBI's posts name it, `read_stream`; `None`: blast_formatter, whose posts carry no prefix); a file that does not open is the default (an empty
     /// registry without posts). `Err(what)` for a file that LOSAT refuses (`read_stream`,
     /// `ConfigFile::of`): the message of the refusal, which the caller ends with the program's
     /// name.
-    pub(crate) fn read(program: &str) -> Result<Self, String> {
+    pub(crate) fn read(program: Option<&str>) -> Result<Self, String> {
         Self::of_read(program, read_stream(CWD_NCBIRC.as_ref()))
     }
 
     /// `read` of the file's read `read` (`read_stream`).
     pub(crate) fn of_read(
-        program: &str,
+        program: Option<&str>,
         read: Result<Option<RegistryRead>, String>,
     ) -> Result<Self, String> {
         let file = read.and_then(|read| match read {
@@ -310,7 +317,7 @@ impl FormatterNcbirc {
 
     /// `read` of the file's bytes `bytes` (`None`: a file that does not open).
     #[cfg(test)]
-    pub(crate) fn of(program: &str, bytes: Option<Vec<u8>>) -> Result<Self, String> {
+    pub(crate) fn of(program: Option<&str>, bytes: Option<Vec<u8>>) -> Result<Self, String> {
         use crate::blastinput::ncbi_registry::{read_registry, Layer};
         let read = bytes
             .map(|bytes| read_registry(&bytes, Layer::SystemWide))
@@ -357,13 +364,14 @@ pub(crate) struct InitConfig {
 }
 
 impl InitConfig {
-    /// The registry of the run of `program` (in lower case, as NCBI's posts name it), from the
+    /// The registry of the run of `program` (in lower case, as NCBI's posts name it; `None`:
+    /// blast_formatter, whose posts carry no prefix), from the
     /// environment (`FMTCFG`, `NCBI`) and the current directory: the file that `init_config_path`
     /// finds, read as NCBI's formatter reads its files (`read_stream`). A file that does not open
     /// is read as an empty registry, which NCBI keeps (`m_Reg`). LOSAT refuses what `read_stream`
     /// refuses and a file with `[NCBI] .Inherits` (`CNcbiRegistry` reads the files it names, which
     /// LOSAT's registry reads refuse elsewhere too); `what` completes `the registry file <path> ...`.
-    pub(crate) fn read(program: &str) -> Result<Self, String> {
+    pub(crate) fn read(program: Option<&str>) -> Result<Self, String> {
         let path = init_config_path(
             std::env::var_os("FMTCFG").as_deref(),
             std::env::var_os("NCBI").as_deref(),
@@ -373,7 +381,7 @@ impl InitConfig {
     }
 
     /// `read` of the file `path` that `init_config_path` found (`None`: none).
-    fn read_file(program: &str, path: Option<std::ffi::OsString>) -> Result<Self, String> {
+    fn read_file(program: Option<&str>, path: Option<std::ffi::OsString>) -> Result<Self, String> {
         let file = path.map(|path| {
             let read = read_stream(path.as_ref()).map(Option::unwrap_or_default);
             (path, read)
@@ -384,7 +392,7 @@ impl InitConfig {
     /// `read` of the file `file` (its path as NCBI names it and its read, `read_stream`; `None`:
     /// no file).
     pub(crate) fn of_read(
-        program: &str,
+        program: Option<&str>,
         file: Option<(std::ffi::OsString, Result<RegistryRead, String>)>,
     ) -> Result<Self, String> {
         let file = match file {
@@ -408,7 +416,7 @@ impl InitConfig {
     /// `read` of the file `file` (its path as NCBI names it and its bytes; `None`: no file).
     #[cfg(test)]
     pub(crate) fn of(
-        program: &str,
+        program: Option<&str>,
         file: Option<(std::ffi::OsString, Vec<u8>)>,
     ) -> Result<Self, String> {
         use crate::blastinput::ncbi_registry::{read_registry, Layer};

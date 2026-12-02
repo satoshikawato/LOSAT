@@ -5,7 +5,8 @@
 // block, which moves the focus on, and the buttons that rewrite the box keep it on the card (rewrite).
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import type { DraftSource, DraftState, SearchDraft } from '../application/draft';
+import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
+import type { SubjectDatabase } from '../application/subject-database';
 import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
 import { duplicateIds } from '../domain/dataset';
@@ -15,6 +16,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatBytes, formatCount } from './format';
 import LosatLoader from './LosatLoader.vue';
+import MakeDatabase from './MakeDatabase.vue';
 import RecordList from './RecordList.vue';
 import { vScrollFocus } from './scroll-focus';
 
@@ -24,6 +26,9 @@ const props = defineProps<{
   role: InputRole;
   source: DraftSource;
   index: number;
+  subjectDatabase: SubjectDatabase;
+  /** The subject of `Make database`, given to the card of the one Subject FASTA input that it is offered for (subjectForDatabase). */
+  databaseOffer?: SubjectForDatabase | undefined;
 }>();
 defineEmits<{ remove: []; splitAccessions: [] }>();
 
@@ -438,6 +443,12 @@ watch(verdict, (now) => {
       <p v-if="duplicateCount > 0" class="warning" :data-testid="`${testid}-duplicates`">
         {{ formatCount(duplicateCount) }} records share an ID with another record.
       </p>
+      <MakeDatabase
+        v-if="databaseOffer !== undefined"
+        :subject-database="subjectDatabase"
+        :offer="databaseOffer"
+        :testid="`${testid}-make-db`"
+      />
 
       <details v-if="source.head" class="head">
         <summary>First lines</summary>

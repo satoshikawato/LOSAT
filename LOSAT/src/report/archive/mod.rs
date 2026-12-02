@@ -819,6 +819,8 @@ pub(crate) fn pssm_unwritten(
 /// argument error" of those files inside `Run`.
 pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Message>> {
     let native = error.downcast_ref::<crate::cli::NativeError>()?;
+    // The text in LOSAT's words, as the standard error has it (`cli::NativeError::text`).
+    let message = native.text();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
     // `Error: NCBI C++ Exception:` is that report of an exception of NCBI's C++ Toolkit
     // (BLASTN's `-window_masker_db` file that cannot be opened).
@@ -839,10 +841,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The report stream's failure (`ostream::ReportStream::finish`): NCBI's handler saves the
     // posts of the exception's region (802.4 of `~CObjectOStream`) and that post, one message
     // each (`CBlastAppDiagHandler::Post`, blast_aux.cpp:1155-1170).
-    if native.exit == 6 && native.message.ends_with(b"BLAST failed to write output\n") {
+    if native.exit == 6 && message.ends_with(b"BLAST failed to write output\n") {
         return Some(
-            native
-                .message
+            message
                 .split(|&byte| byte == b'\n')
                 .filter_map(|line| {
                     let text = crate::report::diag_log::sanitize(line);
@@ -859,12 +860,10 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // failed the main thread's diagnostic stream, that report is its line feed alone
     // (`cli::catch_all_text`).
     let catch_all = native.exit == 255
-        && (native.message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+        && (message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
     let known = catch_all
-        || PREFIXES
-            .iter()
-            .any(|prefix| native.message.starts_with(prefix))
-        || (subject_file && native.message.starts_with(b"Command line argument error:"));
+        || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
+        || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
         return None;
     }
@@ -875,7 +874,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // feed that `cli::catch_all_text` writes (NCBI BLAST+ 2.17.0 tblastn -outfmt 11 of line RG
     // D3-1 `k02_failed_then_choice_exc`: `message ""`).
     if crate::ncbi_exception::main_diag_failbit() {
-        let written = crate::cli::catch_all_text(&native.message);
+        let written = crate::cli::catch_all_text(&message);
         // One post per line feed (`split_terminator('\n')`: a final empty piece is not one).
         let pieces = if written.is_empty() {
             0
@@ -895,8 +894,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // The post of a stream's failure that `cli::NativeError::thrown` writes before
     // `CATCH_ALL`'s report (`encoder::NullElement::post`) is a post of its own too.
     let refer_line = crate::wording::USER_MANUAL_FOOTER.as_bytes();
-    let (stream_post, report) =
-        crate::report::serial::encoder::NullElement::split_post(&native.message);
+    let (stream_post, report) = crate::report::serial::encoder::NullElement::split_post(&message);
     let text = &report[..report
         .iter()
         .rposition(|&byte| byte != b'\n')

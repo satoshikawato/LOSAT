@@ -453,14 +453,13 @@ scope	LOSAT/src/algorithm/tblastx/database.rs	lookup	10	10
 scope	LOSAT/src/algorithm/tblastx/database.rs	scope_walk	2	2	
 scope	LOSAT/src/algorithm/tblastx/report.rs	lookup	1	1	
 scope	LOSAT/src/api/batches.rs	lookup	4	4	
-scope	LOSAT/src/blast_formatter/archive_out.rs	scope_walk	1	1	
 scope	LOSAT/src/blast_formatter/organism.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/pairwise.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/sam_archive.rs	lookup	1	1	
 scope	LOSAT/src/blast_formatter/structured.rs	lookup	4	4	
 scope	LOSAT/src/blast_formatter/structured.rs	query_index_new	5	5	
-scope	LOSAT/src/blast_formatter/tabular.rs	lookup	12	12	
-scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	7	7	
+scope	LOSAT/src/blast_formatter/tabular.rs	lookup	27	12	#1854 blast_formatter tabular row/query scope and unresolved local-id checks before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785, c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-449)
+scope	LOSAT/src/blast_formatter/tabular.rs	scope_index	10	7	#1854 blast_formatter tabular ScopeBioseqs/QueryLookups ScopeIndex fields before LOSAT/src/scope/ lands (c++/src/objmgr/scope_impl.cpp:1769-1785)
 scope	LOSAT/src/blast_formatter/tabular.rs	scope_walk	1	1	
 scope	LOSAT/src/blastinput/query_batch.rs	lookup	11	11	
 scope	LOSAT/src/blastinput/query_batch.rs	subject_keys	2	2	

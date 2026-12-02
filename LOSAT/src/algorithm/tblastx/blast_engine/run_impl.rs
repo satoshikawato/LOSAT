@@ -5463,7 +5463,7 @@ fn search_query_batch<S: TbxScore>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
     // An unreadable database is not empty: its first batch with a valid context fails
     // (`SubjectsUnreadable`, below). A database that a list left without sequences has
-    // statistics (`SeqDb::statistics_numbers`) and its queries are reported with them.
+    // statistics (`SeqDb::statistics`) and its queries are reported with them.
     if queries_raw.is_empty() || no_subjects(subjects, numbers) {
         return Ok(TblastxBatch {
             hits: Vec::new(),

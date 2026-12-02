@@ -262,8 +262,11 @@ impl Diag<'_> {
     }
 
     /// Writes `text`, diagnostic lines that end with their line feeds (an NCBI report made by
-    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`).
+    /// `crate::ncbi_exception`: `err_post_x`, `NcbiException::report_default_ex`). NCBI's texts
+    /// that name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub(crate) fn write_text(&mut self, text: &[u8]) {
+        let text = &*crate::wording::internal_names_bytes(text);
         // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
         // When `self.stdout` is set (`ToolLog::Stdout`), `-logfile` is `/dev/stdout`, a log file
         // rather than `cerr`, so it does not trigger `cerr`'s tie to `cout`.
@@ -354,11 +357,16 @@ impl Diag<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:360-367
     /// Writes `text` to the standard error stream itself (an insertion into `cerr`), not to the
     /// target of `-logfile`: segmasker's and convert2blastmask's report of an exception their `Run`
-    /// catches, makembindex's progress. A closed pipe there ends the run (`write_stderr`).
+    /// catches, makembindex's progress; the terminal's where the standard error is the file of
+    /// `-logfile` (`ostream::terminal_cerr`). A closed pipe there ends the run (`write_stderr`).
     pub(crate) fn cerr(&mut self, text: &[u8]) {
-        if self.before_text(TextPlace::StandardError) {
-            self.write_stderr(text, true);
+        if !self.before_text(TextPlace::StandardError) {
+            return;
         }
+        if crate::report::ostream::terminal_cerr(text).is_some() {
+            return;
+        }
+        self.write_stderr(text, true);
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696 (cited at
@@ -379,6 +387,14 @@ impl Diag<'_> {
         DiagTarget::Stderr.write_text(text, &mut stderr);
         if stderr.broken && ncbi && self.sigpipe {
             self.end_at_closed_pipe();
+        }
+    }
+
+    /// Writes each of `lines` to the standard error stream itself ([`Diag::cerr`]): the lines that
+    /// NCBI's build of a database's OID list inserts into `cerr` (`SeqDb::take_cerr`).
+    pub(crate) fn cerr_lines(&mut self, lines: Vec<Vec<u8>>) {
+        for line in lines {
+            self.cerr(&line);
         }
     }
 

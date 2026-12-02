@@ -86,12 +86,26 @@ def write(root: Path, rel: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+@contextlib.contextmanager
+def tmp_root():
+    with tempfile.TemporaryDirectory() as tmp:
+        yield Path(tmp)
+
+
+def write_owners(root: Path, text: str = OWNERS_TSV) -> None:
+    write(root, "LOSAT/tests/scope_owners.tsv", text)
+
+
 def tree(root: Path, files: dict[str, str]) -> None:
     """A crate LOSAT/ with `files` (paths under LOSAT/src) and the owner of `has_key`."""
     write(root, "LOSAT/src/owner.rs", OWNER_RS)
-    write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV)
+    write_owners(root)
     for rel, text in files.items():
         write(root, f"LOSAT/src/{rel}", text)
+
+
+def sample_tree(root: Path) -> None:
+    tree(root, {"lib.rs": "mod a;\n", "a.rs": HAS_KEY})
 
 
 def run(root: Path, *options: str) -> tuple[int, str]:
@@ -214,8 +228,8 @@ class KindTests(unittest.TestCase):
         self.assertEqual(count("lookup", "shown.conflicted()", data=without), 1)
 
     def test_the_owners_list_is_read_and_checked(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "scope_owners.tsv"
+        with tmp_root() as tmp:
+            path = tmp / "scope_owners.tsv"
             path.write_text(
                 "# comment\nentry\tname\treason\tcase\nowner\tQueryScope\tr\t-\n"
                 "not-a-site\tQueryScope::len\tr\t#1830\n"
@@ -443,8 +457,8 @@ class KindTests(unittest.TestCase):
             dot = code.rindex(".load")
             self.assertEqual(ratchet.raw_receiver(code, dot), want, code)
             if want is not None:
-                masked = ratchet.program_edges.mask(code)
-                self.assertEqual(ratchet.receiver(masked, dot), want, code)
+                self.assertEqual(ratchet.receiver(ratchet.program_edges.mask(code), dot), want,
+                                 code)
         held = frozenset({"seen", "scope()"})
         for code, want in [
             ("r.seen.load()", True),
@@ -464,19 +478,20 @@ class KindTests(unittest.TestCase):
 
 class NamesTests(unittest.TestCase):
     def test_names_prints_each_counted_name_and_its_owner(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tree(root, {"lib.rs": "mod a;\n", "a.rs": HAS_KEY})
+        has_key_line = "has_key\tScope@LOSAT/src/owner.rs:3\t*\t*"
+        scope_line = "scope\tScope\tLOSAT/src/a.rs:1\tLOSAT/src/a.rs"
+        with tmp_root() as root:
+            sample_tree(root)
             code, out = run(root, "--names")
             self.assertEqual(code, 0, out)
             self.assertEqual(out.splitlines(), [
                 "name\tdefined\tcallable\treceivers",
-                "has_key\tScope@LOSAT/src/owner.rs:3\t*\t*",
+                has_key_line,
                 "receiver\tholds\tdeclared\tcallable",
-                "scope\tScope\tLOSAT/src/a.rs:1\tLOSAT/src/a.rs",
+                scope_line,
             ])
             # A `typed` name: counted on the receivers only; a field's receiver anywhere.
-            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV + "typed\tload\tr\t-\n")
+            write_owners(root, OWNERS_TSV + "typed\tload\tr\t-\n")
             write(root, "LOSAT/src/owner.rs",
                   OWNER_RS + "impl Scope {\n    pub fn load(&self) {}\n}\n"
                   "pub struct Run {\n    pub seen: Scope,\n}\n")
@@ -484,30 +499,28 @@ class NamesTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertEqual(out.splitlines(), [
                 "name\tdefined\tcallable\treceivers",
-                "has_key\tScope@LOSAT/src/owner.rs:3\t*\t*",
+                has_key_line,
                 "load\tScope@LOSAT/src/owner.rs:6\t*\ttyped",
                 "receiver\tholds\tdeclared\tcallable",
-                "scope\tScope\tLOSAT/src/a.rs:1\tLOSAT/src/a.rs",
+                scope_line,
                 "seen\tScope\tLOSAT/src/owner.rs:9\t*",
             ])
 
     def test_a_malformed_owners_table_or_tree_exits_2(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tree(root, {"lib.rs": "mod a;\n", "a.rs": HAS_KEY})
+        with tmp_root() as root:
+            sample_tree(root)
             self.assertEqual(run(root), run(root, "--names"))
-            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV + "site\tq.has_key\tr\t-\n")
+            write_owners(root, OWNERS_TSV + "site\tq.has_key\tr\t-\n")
             code, out = run(root)
             self.assertEqual(code, 2, out)
             self.assertIn("scope_owners.tsv: `site` rows of a name that no `typed` row names", out)
-            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV)
+            write_owners(root)
             (root / "LOSAT/src/a.rs").write_bytes(b"fn f() { s.has_key(k) }\n// \xff\n")
             code, out = run(root)
             self.assertEqual(code, 2, out)
             self.assertIn("LOSAT/src/a.rs: not UTF-8 (invalid start byte at byte 27)", out)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            write(root, "LOSAT/tests/scope_owners.tsv", OWNERS_TSV)
+        with tmp_root() as root:
+            write_owners(root)
             code, out = run(root)
             self.assertEqual(code, 2, out)
             self.assertIn("no lib.rs", out)

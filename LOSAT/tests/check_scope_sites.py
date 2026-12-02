@@ -294,11 +294,31 @@ def uses(masked: str, names: Sequence[str]) -> list[int]:
             if not is_definition_or_field(masked, m.start(), m.end()) and m.start() not in targets]
 
 
+def iter_names(masked: str, names: Sequence[str], *, aliases: bool = False
+               ) -> Iterator[re.Match[str]]:
+    """Every match of `names` (or their renames when `aliases` is set) in `masked`."""
+    return name_re(names_with_aliases(masked, names) if aliases else names).finditer(masked)
+
+
+def head_before(masked: str, at: int) -> str:
+    return masked[max(0, at - 200):at]
+
+
+def before_path(masked: str, at: int) -> str:
+    head = head_before(masked, at)
+    prefix = PATH_PREFIX_BEFORE_RE.search(head)
+    return head[:prefix.start()] if prefix else head
+
+
+def item_boundary(masked: str, at: int) -> int:
+    return max(masked.rfind("{", 0, at), masked.rfind("}", 0, at), masked.rfind(";", 0, at))
+
+
 def calls(masked: str, names: Sequence[str], method_only: bool = False) -> list[tuple[int, str]]:
     """Every call `name(..)` of `names` that is not a definition: (offset, the argument text)."""
     found = []
     pairs = brackets_of(masked)
-    for m in name_re(names).finditer(masked):
+    for m in iter_names(masked, names):
         paren = CALL_AFTER_RE.match(masked, m.end())
         if paren is None or FN_BEFORE_RE.search(masked, max(0, m.start() - 16), m.start()):
             continue
@@ -328,7 +348,7 @@ def impl_header_at(masked: str, at: int) -> int | None:
     """The offset of the `impl` whose header holds `at` (`impl QueryScope`, `impl Default for
     QueryScope`), not an `impl Trait` type of a signature: no `{`, `}` or `;` lies between them,
     and only attributes (or `unsafe`) lie between the item before and the `impl`."""
-    stop = max(masked.rfind("{", 0, at), masked.rfind("}", 0, at), masked.rfind(";", 0, at))
+    stop = item_boundary(masked, at)
     for m in IMPL_RE.finditer(masked, stop + 1, at):
         before = UNSAFE_AT_END_RE.sub("", masked[stop + 1:m.start()]).strip()
         if not before or before.endswith("]"):
@@ -370,8 +390,8 @@ def type_paths(masked: str, types: Sequence[str], not_paths: frozenset[str] = fr
     """A path to an associated item of one of `types` (or a rename of it): `T::name` and
     `<T>::name`, `name` not in `not_paths`."""
     found = []
-    for m in name_re(names_with_aliases(masked, types)).finditer(masked):
-        head = masked[max(0, m.start() - 200):m.start()]
+    for m in iter_names(masked, types, aliases=True):
+        head = head_before(masked, m.start())
         path = PATH_AFTER_RE.match(masked, m.end())
         qualified = QUALIFIED_BEFORE_RE.search(head) and QUALIFIED_AFTER_RE.match(masked, m.end())
         after = path or qualified
@@ -529,7 +549,7 @@ def impl_parts(header: str) -> tuple[str | None, str | None]:
 def item_start(masked: str, at: int, prefix: re.Pattern[str]) -> bool:
     """Whether the keyword at `at` starts an item: only attributes or `prefix` lie between it and
     the `{`, `}` or `;` before."""
-    stop = max(masked.rfind("{", 0, at), masked.rfind("}", 0, at), masked.rfind(";", 0, at))
+    stop = item_boundary(masked, at)
     before = prefix.sub("", masked[stop + 1:at]).strip()
     return not before or before.endswith("]")
 
@@ -796,7 +816,7 @@ def receiver(masked: str, dot: int) -> str:
             return ""
         head, suffix = masked[max(0, opening - 200):opening].rstrip(), "()"
     m = RECEIVER_BEFORE_RE.search(head)
-    return f"{m.group(1)}{suffix}" if m else ""
+    return (m.group(1) + suffix) if m else ""
 
 
 # The owners whose paths other kinds count (`HitLoads::of_noted` is a `scope_walk` site).
@@ -985,12 +1005,10 @@ def literals(masked: str, types: Sequence[str], definitions: bool) -> list[int]:
     """Struct literals `T { .. }` of one of `types` (or a rename): not a return type `-> T {`,
     and, unless `definitions`, not `struct T {` or an `impl .. T {` header."""
     found = []
-    for m in name_re(names_with_aliases(masked, types)).finditer(masked):
+    for m in iter_names(masked, types, aliases=True):
         if not LITERAL_AFTER_RE.match(masked, m.end()):
             continue
-        head = masked[max(0, m.start() - 200):m.start()]
-        prefix = PATH_PREFIX_BEFORE_RE.search(head)
-        before = head[:prefix.start()] if prefix else head
+        before = before_path(masked, m.start())
         if RETURN_TYPE_BEFORE_RE.search(before):
             continue
         if not definitions and (DEFINITION_BEFORE_RE.search(before)
@@ -1044,10 +1062,8 @@ def query_index_new_sites(masked: str, ctx: Context | None = None) -> list[int]:
     found = set(type_paths(masked, QUERY_INDEX_TYPES) + renames(masked, QUERY_INDEX_TYPES)
                 + literals(masked, QUERY_INDEX_TYPES, definitions=True)
                 + self_sites(masked, QUERY_INDEX_TYPES, literal=True))
-    for m in name_re(names).finditer(masked):
-        head = masked[max(0, m.start() - 200):m.start()]
-        prefix = PATH_PREFIX_BEFORE_RE.search(head)
-        before = head[:prefix.start()] if prefix else head
+    for m in iter_names(masked, names):
+        before = before_path(masked, m.start())
         if TURBOFISH_BEFORE_RE.search(before) or impl_header_at(masked, m.start()) is not None:
             found.add(m.start())
     for m in QUERY_INDEX_BUILDER_RE.finditer(masked):

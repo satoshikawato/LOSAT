@@ -1406,6 +1406,13 @@ class Scope(unittest.TestCase):
     """Family scope: check_scope_sites.py's kinds, counted by this walk (test_check_scope_sites.py
     tests the kinds)."""
 
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
     def test_test_code_is_not_counted(self) -> None:
         lib = (
             "mod a;\nmod named_tests;\n"
@@ -1424,93 +1431,83 @@ class Scope(unittest.TestCase):
             + "    match x {\n        #[cfg(test)]\n        0 => { s.has_key(&[]) }\n"
             + "        _ => { s.has_key(&[1]) }\n    }\n}\n"
         )
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scope_tree(root, {
-                "lib.rs": lib,
-                "a.rs": a,
-                "a_tests.rs": HAS_KEY,
-                "b_tests.rs": "mod deeper;\n" + HAS_KEY,
-                "b_tests/deeper.rs": HAS_KEY,
-                # Named like a test file but read by the build: counted.
-                "named_tests.rs": HAS_KEY,
-                # Named like a test file and reached by no crate root: test code.
-                "loose_tests.rs": HAS_KEY,
-            })
-            self.assertEqual(scope_sites(root), {("a.rs", "lookup"): [2, 13, 18],
-                                                 ("named_tests.rs", "lookup"): [2]})
+        scope_tree(self.root, {
+            "lib.rs": lib,
+            "a.rs": a,
+            "a_tests.rs": HAS_KEY,
+            "b_tests.rs": "mod deeper;\n" + HAS_KEY,
+            "b_tests/deeper.rs": HAS_KEY,
+            # Named like a test file but read by the build: counted.
+            "named_tests.rs": HAS_KEY,
+            # Named like a test file and reached by no crate root: test code.
+            "loose_tests.rs": HAS_KEY,
+        })
+        self.assertEqual(scope_sites(self.root), {("a.rs", "lookup"): [2, 13, 18],
+                                                  ("named_tests.rs", "lookup"): [2]})
 
     def test_a_typed_call_counts_in_a_file_that_names_no_owner(self) -> None:
         # `c.rs` names neither an owner nor a counted name: only its `typed` call on a field
         # that holds an owner brings it in; `d.rs` has the call in a comment only.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scope_tree(root, {
-                "lib.rs": "mod owner;\nmod held;\nmod c;\nmod d;\n",
-                "held.rs": ("pub(crate) struct R {\n    pub(crate) seen: Scope,\n}\n"
-                            "impl Scope {\n    pub(crate) fn load(&self) -> u32 { 0 }\n}\n"),
-                "c.rs": "fn f(r: &R) -> u32 {\n    r.seen\n        .load()\n}\n",
-                "d.rs": "fn f() {}\n// r.seen.load()\n",
-            }, SCOPE_OWNERS + "typed\tload\tthe test's typed name\t-\n")
-            self.assertEqual(scope_sites(root), {("c.rs", "lookup"): [3]})
+        scope_tree(self.root, {
+            "lib.rs": "mod owner;\nmod held;\nmod c;\nmod d;\n",
+            "held.rs": ("pub(crate) struct R {\n    pub(crate) seen: Scope,\n}\n"
+                        "impl Scope {\n    pub(crate) fn load(&self) -> u32 { 0 }\n}\n"),
+            "c.rs": "fn f(r: &R) -> u32 {\n    r.seen\n        .load()\n}\n",
+            "d.rs": "fn f() {}\n// r.seen.load()\n",
+        }, SCOPE_OWNERS + "typed\tload\tthe test's typed name\t-\n")
+        self.assertEqual(scope_sites(self.root), {("c.rs", "lookup"): [3]})
 
     def test_the_scope_module_and_the_owners_are_not_counted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scope_tree(root, {
-                "lib.rs": "mod scope;\nmod blastinput;\nmod seqid;\n",
-                "scope/mod.rs": "mod find;\n" + HAS_KEY + "fn w() { ScopeWalk::new(a, b); }\n",
-                "scope/find.rs": HAS_KEY + "fn q() -> QueryScope { QueryScope::default() }\n",
-                "blastinput/mod.rs": "mod query_batch;\n",
-                # query_batch.rs builds query scopes: only its other kinds count.
-                "blastinput/query_batch.rs": HAS_KEY + "fn q() { QueryScope::default(); }\n",
-                "seqid/mod.rs": "mod relation;\n",
-                # relation.rs owns the index types: its lookups and builds are not sites.
-                "seqid/relation.rs": HAS_KEY + "fn q() { QueryIndex::default(); }\n"
-                                     + "fn r(s: &S) { s.reported_keys(); }\n",
-            })
-            self.assertEqual(scope_sites(root), {("blastinput/query_batch.rs", "lookup"): [2],
-                                                 ("seqid/relation.rs", "subject_keys"): [5]})
+        scope_tree(self.root, {
+            "lib.rs": "mod scope;\nmod blastinput;\nmod seqid;\n",
+            "scope/mod.rs": "mod find;\n" + HAS_KEY + "fn w() { ScopeWalk::new(a, b); }\n",
+            "scope/find.rs": HAS_KEY + "fn q() -> QueryScope { QueryScope::default() }\n",
+            "blastinput/mod.rs": "mod query_batch;\n",
+            # query_batch.rs builds query scopes: only its other kinds count.
+            "blastinput/query_batch.rs": HAS_KEY + "fn q() { QueryScope::default(); }\n",
+            "seqid/mod.rs": "mod relation;\n",
+            # relation.rs owns the index types: its lookups and builds are not sites.
+            "seqid/relation.rs": HAS_KEY + "fn q() { QueryIndex::default(); }\n"
+                                 + "fn r(s: &S) { s.reported_keys(); }\n",
+        })
+        self.assertEqual(scope_sites(self.root), {("blastinput/query_batch.rs", "lookup"): [2],
+                                                  ("seqid/relation.rs", "subject_keys"): [5]})
         self.assertIsNone(SCOPE.owned("LOSAT/src/scopes/a.rs"))
         self.assertEqual(SCOPE.owned("LOSAT/src/scope.rs"), ())
         self.assertEqual(SCOPE.owned("LOSAT/src/scope/x/y.rs"), ())
 
     def test_scope_rows_in_the_list(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scope_tree(root, {CODE: HAS_KEY})
-            code, out = run(root, tsv(["scope\tLOSAT/src/a.rs\tlookup\t1\t1"]))
-            self.assertEqual(code, 0, out)
-            code, out = run(root, tsv([]))
-            self.assertEqual(code, 1, out)
-            self.assertIn("UNEXPECTED\tscope\tLOSAT/src/a.rs\tlookup\tfound=1 listed=0\t"
-                          "LOSAT/src/a.rs:2\ta new site (above the row): go through the owner "
-                          "(LOSAT/src/scope/", out)
-            code, out = run(root, tsv(["scope\tLOSAT/src/a.rs\tquery\t1\t1"]))
-            self.assertEqual(code, 2, out)
-            self.assertIn("unknown key `query` for scope", out)
+        scope_tree(self.root, {CODE: HAS_KEY})
+        code, out = run(self.root, tsv(["scope\tLOSAT/src/a.rs\tlookup\t1\t1"]))
+        self.assertEqual(code, 0, out)
+        code, out = run(self.root, tsv([]))
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tscope\tLOSAT/src/a.rs\tlookup\tfound=1 listed=0\t"
+                      "LOSAT/src/a.rs:2\ta new site (above the row): go through the owner "
+                      "(LOSAT/src/scope/", out)
+        code, out = run(self.root, tsv(["scope\tLOSAT/src/a.rs\tquery\t1\t1"]))
+        self.assertEqual(code, 2, out)
+        self.assertIn("unknown key `query` for scope", out)
 
     def test_a_malformed_owners_table_or_source_stops_the_check(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scope_tree(root, {CODE: HAS_KEY})
-            listed = tsv(["scope\tLOSAT/src/a.rs\tlookup\t1\t1"])
-            for owners, error in (
-                    (SCOPE_OWNERS + "site\tq.has_key\tr\t-\n",
-                     "`site` rows of a name that no `typed` row names"),
-                    # A bare `not-a-site` name: rows name the owner (`Scope::len`).
-                    (SCOPE_OWNERS + "not-a-site\tlen\tr\t-\n", "not-a-site<TAB>Owner::name"),
-                    (SCOPE_OWNERS + "not-a-site\tOther::len\tr\t-\n",
-                     "`not-a-site` rows of a type that no `owner` row names: Other::len")):
-                write(root, "LOSAT/tests/scope_owners.tsv", owners)
-                code, out = run(root, listed)
-                self.assertEqual(code, 2, out)
-                self.assertIn(error, out)
-            write(root, "LOSAT/tests/scope_owners.tsv", SCOPE_OWNERS)
-            (root / "LOSAT/src/a.rs").write_bytes(b"fn f() { s.has_key(k) }\n// \xff\n")
-            code, out = run(root, listed)
+        scope_tree(self.root, {CODE: HAS_KEY})
+        listed = tsv(["scope\tLOSAT/src/a.rs\tlookup\t1\t1"])
+        for owners, error in (
+                (SCOPE_OWNERS + "site\tq.has_key\tr\t-\n",
+                 "`site` rows of a name that no `typed` row names"),
+                # A bare `not-a-site` name: rows name the owner (`Scope::len`).
+                (SCOPE_OWNERS + "not-a-site\tlen\tr\t-\n", "not-a-site<TAB>Owner::name"),
+                (SCOPE_OWNERS + "not-a-site\tOther::len\tr\t-\n",
+                 "`not-a-site` rows of a type that no `owner` row names: Other::len")):
+            write(self.root, "LOSAT/tests/scope_owners.tsv", owners)
+            code, out = run(self.root, listed)
             self.assertEqual(code, 2, out)
-            self.assertIn("LOSAT/src/a.rs: not UTF-8 (invalid start byte at byte 27)", out)
+            self.assertIn(error, out)
+        write(self.root, "LOSAT/tests/scope_owners.tsv", SCOPE_OWNERS)
+        (self.root / "LOSAT/src/a.rs").write_bytes(b"fn f() { s.has_key(k) }\n// \xff\n")
+        code, out = run(self.root, listed)
+        self.assertEqual(code, 2, out)
+        self.assertIn("LOSAT/src/a.rs: not UTF-8 (invalid start byte at byte 27)", out)
 
 
 def git(root: Path, *args: str) -> str:
@@ -1564,11 +1561,18 @@ class Base(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("fetch it first", out)
 
+    def commit_cased(self) -> str:
+        return self.commit(tsv([row(2, 1, "#1: why")]))
+
+    def check_rows(self, rows: list[str], base: str | None = None,
+                   policies: dict[str, str] | None = None) -> tuple[int, str]:
+        return self.against(tsv(rows, policies), base)
+
     def test_frozen_rises_only_with_a_site_that_moves(self) -> None:
-        base = self.commit(tsv([row(2, 1, "#1: why")]))
+        base = self.commit_cased()
         code, out = run(self.root, tsv([row(2, 2, "#1: why")]))
         self.assertEqual(code, 0, out)  # without a base only count, frozen and case are read
-        code, out = self.against(tsv([row(2, 2, "#1: why")]), base)
+        code, out = self.check_rows([row(2, 2, "#1: why")], base)
         self.assertEqual(code, 1, out)
         self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/a.rs\tA\tfrozen=2 base=1\t"
                       "LOSAT/src/a.rs:2; LOSAT/src/a.rs:3\tfrozen rose above its 1 at the base "
@@ -1579,13 +1583,13 @@ class Base(unittest.TestCase):
         self.src("a.rs", one_a)
         self.with_b(one_b)
         moved = "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"
-        code, out = self.against(tsv([row(1, 1), moved]))
+        code, out = self.check_rows([row(1, 1), moved])
         self.assertEqual(code, 0, out)
-        code, out = self.against(tsv([row(2, 2), moved]))  # a.rs keeps its frozen 2: total 3
+        code, out = self.check_rows([row(2, 2), moved])  # a.rs keeps its frozen 2: total 3
         self.assertEqual(code, 1, out)
         self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/b.rs\tA\tfrozen=1 base=0\t", out)
         # S2: frozen above count stops the check and names family, file and key (H3, H4a).
-        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t2\t"]))
+        code, out = self.check_rows([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t2\t"])
         self.assertEqual(code, 2, out)
         self.assertIn("ncbi-env LOSAT/src/b.rs A: frozen 2 is above count 1: lower frozen to", out)
         # A moved frozen cannot leave STALE slack on the target row.
@@ -1603,18 +1607,15 @@ class Base(unittest.TestCase):
         base_so = self.commit(tsv([row(2, 2)], so))
         self.src("a.rs", "fn f() {\n    std::env::var(\"A\");\n}\n")
         self.src("b.rs", "fn g() {\n    std::env::var(\"A\");\n}\n")
-        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], so),
-                                 base_so)
+        code, out = self.check_rows([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], base_so, so)
         self.assertEqual(code, 1, out)
         self.assertIn("lower the source row's frozen and raise this row's count and frozen to 1 "
                       "by hand (--list does not move it)", out)
-        code, out = self.against(tsv([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], so),
-                                 base_so)
+        code, out = self.check_rows([row(1, 1), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], base_so, so)
         self.assertEqual(code, 0, out)
         # No move route when the total of frozen has no room (a new site, not a move).
         self.src("a.rs", SITE)
-        code, out = self.against(tsv([row(2, 2), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], so),
-                                 base_so)
+        code, out = self.check_rows([row(2, 2), "ncbi-env\tLOSAT/src/b.rs\tA\t1\t0\t"], base_so, so)
         self.assertEqual(code, 1, out)
         self.assertNotIn("--list does not move it", out)
 
@@ -1623,59 +1624,59 @@ class Base(unittest.TestCase):
         # only when frozen == count == found and <= the base row's count (C1 passes; C2, C3, a
         # new row, a non-flipping family, and a family already shrink-only at the base fail).
         shrink = {"ncbi-env": "shrink-only"}
-        base = self.commit(tsv([row(2, 1, "#1: why")]))
+        base = self.commit_cased()
         # C1: flip PR sets frozen to count == found.
-        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base)
+        code, out = self.check_rows([row(2, 2, "#1: why")], base, shrink)
         self.assertEqual(code, 0, out)
         # C2: flip PR adds a site and tries to freeze it (above base count 2).
         one_more = "fn g() {\n    std::env::var(\"A\");\n}\n"
         self.src("a.rs", SITE + one_more)
-        code, out = self.against(tsv([row(3, 3, "#1: why")], shrink), base)
+        code, out = self.check_rows([row(3, 3, "#1: why")], base, shrink)
         self.assertEqual(code, 1, out)
         self.assertIn("above the base's count 2", out)
         write(self.root, "LOSAT/src/a.rs", SITE)
         # C3: flip PR freezes STALE slack (count 3, frozen 3, found 2; base count 3, frozen 1).
         base_stale = self.commit(tsv([row(3, 1, "#1: why")]))
-        code, out = self.against(tsv([row(3, 3, "#1: why")], shrink), base_stale)
+        code, out = self.check_rows([row(3, 3, "#1: why")], base_stale, shrink)
         self.assertEqual(code, 1, out)
         self.assertIn("the flip of ncbi-env to shrink-only raises frozen only to the row's count "
                       "and to the sites found here (2)", out)
         # Lowering count and setting frozen to the count found passes.
-        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base_stale)
+        code, out = self.check_rows([row(2, 2, "#1: why")], base_stale, shrink)
         self.assertEqual(code, 0, out)
         # Flip PR cannot freeze a row the base lacks.
         self.with_b(one_more)
-        code, out = self.against(tsv([row(2, 2, "#1: why"),
-                                      "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], shrink), base)
+        code, out = self.check_rows([row(2, 2, "#1: why"),
+                                     "ncbi-env\tLOSAT/src/b.rs\tA\t1\t1\t"], base, shrink)
         self.assertEqual(code, 1, out)
         self.assertIn("in a row that is not at the base", out)
         self.with_b("")
         # A rise in a family already shrink-only at the base fails.
         base_so = self.commit(tsv([row(2, 1, "#1: why")], shrink))
-        code, out = self.against(tsv([row(2, 2, "#1: why")], shrink), base_so)
+        code, out = self.check_rows([row(2, 2, "#1: why")], base_so, shrink)
         self.assertEqual(code, 1, out)
         self.assertIn("ncbi-env is shrink-only at the base", out)
 
     def test_a_rise_needs_a_case_of_its_own(self) -> None:
-        base = self.commit(tsv([row(2, 1, "#1: why")]))
-        write(self.root, "LOSAT/src/a.rs", SITE + "fn g() { std::env::var(\"A\"); }\n")
-        code, out = self.against(tsv([row(3, 1, "#1: why")]), base)
+        base = self.commit_cased()
+        self.src("a.rs", SITE + "fn g() { std::env::var(\"A\"); }\n")
+        code, out = self.check_rows([row(3, 1, "#1: why")], base)
         self.assertEqual(code, 1, out)
         self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/a.rs\tA\tfound=3 listed=3\t", out)
         self.assertIn(f"2 above the frozen 1, 1 above it at the base {base}, with the base's case "
                       "(no case of its own)", out)
-        code, out = self.against(tsv([row(3, 1, "#2: one more")]), base)
+        code, out = self.check_rows([row(3, 1, "#2: one more")], base)
         self.assertEqual(code, 0, out)
         # A frozen lowered on a cased row frees no count (D45).
-        write(self.root, "LOSAT/src/a.rs", SITE)
-        code, out = self.against(tsv([row(2, 0, "#1: why")]), base)
+        self.src("a.rs", SITE)
+        code, out = self.check_rows([row(2, 0, "#1: why")], base)
         self.assertEqual(code, 1, out)
         self.assertIn("with the base's case (no case of its own)", out)
 
     def test_shrink_only_at_the_base_holds(self) -> None:
         base = self.commit(tsv([row()], {"ncbi-env": "shrink-only"}))
         # B2 (P1a): setting a shrink-only family back to reasons fails even with unchanged rows.
-        code, out = self.against(tsv([row()]), base)
+        code, out = self.check_rows([row()], base)
         self.assertEqual(code, 1, out)
         self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/tests/owner_sites.tsv\t#policy reasons\t"
                       f"base=shrink-only\t-\tncbi-env is shrink-only at the base {base}", out)
@@ -1775,9 +1776,9 @@ class Base(unittest.TestCase):
         code, out = self.against(tsv([row()], {"scope": "shrink-only"}), base)
         self.assertEqual(code, 0, out)
         write(self.root, owners, SCOPE_OWNERS + "typed\thas_key\tr\t-\n")
-        for policy in ("reasons", "shrink-only"):
+        for policy in ratchet.POLICIES:
             with self.subTest(s1_policy=policy):
-                code, out = self.against(tsv([row()], {"scope": policy}), base)
+                code, out = self.check_rows([row()], base, {"scope": policy})
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"UNEXPECTED\tscope\t{owners}\ttyped has_key\tadded", out)
         # The table at a base without it: a note.
@@ -1805,10 +1806,10 @@ class Base(unittest.TestCase):
                 write(self.root, "LOSAT/src/a.rs", a1)
                 write(self.root, owners, base_owners)
                 base = self.commit(tsv([srow], {"scope": policy}))
-                self.assertEqual(self.against(tsv([srow], {"scope": policy}), base)[0], 0)
+                self.assertEqual(self.check_rows([srow], base, {"scope": policy})[0], 0)
                 write(self.root, owners, base_owners + "typed\tfirst\tstd-like\t-\n")
                 write(self.root, "LOSAT/src/a.rs", a2)
-                code, out = self.against(tsv([srow], {"scope": policy}), base)
+                code, out = self.check_rows([srow], base, {"scope": policy})
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"UNEXPECTED\tscope\t{owners}\ttyped first\tadded", out)
 
@@ -1821,7 +1822,7 @@ class Base(unittest.TestCase):
                 path.write_bytes(clean + b"# \xff\n")
                 base = self.commit()
                 path.write_bytes(clean)
-                code, out = self.against(tsv([row()]), base)
+                code, out = self.check_rows([row()], base)
                 self.assertEqual(code, 2, out)
                 self.assertIn(f"{base}:{rel}: not UTF-8", out)
 

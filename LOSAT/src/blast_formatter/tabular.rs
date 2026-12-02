@@ -18,10 +18,11 @@
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 use anyhow::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
@@ -64,7 +65,8 @@ use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key, mask_handle_order, mask_handle_packed, mask_info_key,
+    mask_handle_key, mask_handle_key_into, mask_handle_order, mask_handle_packed,
+    packed_genbank_family, PackedGenbankFamily,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
@@ -168,15 +170,24 @@ fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     }
 }
 
+/// The refusal of a printed GenBank, EMBL or DDBJ id whose family is mixed across alternatives.
+const MIXED_ALTERNATIVES: &str =
+    "a qseqid or sseqid, or the sallseqid of a subject that is not a database \
+     sequence, that shows a GenBank, EMBL or DDBJ id whose accession prefix, \
+     digit count (leading zeros past six digits count to the prefix) and version \
+     the run also meets under another of these three types, where LOSAT cannot \
+     show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
+     prints the type of the first one it meets)";
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:509-566
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
 /// Refuses rows whose `qseqid` or `sseqid`, or `sallseqid` of a subject without definition lines,
 /// show (`shown`) a GenBank, EMBL or DDBJ id that packs, where the run's ids (`met`) hold its
-/// family (`mask_info_key`: its accession's prefix and digit count as `ParseAcc` packs them, and
-/// its version) under two of those three alternatives, unless LOSAT knows that the first id of
-/// the family that NCBI BLAST+ makes a handle of has the shown id's alternative. NCBI keeps one
-/// record of each family, whatever the alternative, made by that first id, and prints its
+/// family (`packed_genbank_family`: its accession's prefix and digit count as `ParseAcc` packs
+/// them, and its version) under two of those three alternatives, unless LOSAT knows that the first
+/// id of the family that NCBI BLAST+ makes a handle of has the shown id's alternative. NCBI keeps
+/// one record of each family, whatever the alternative, made by that first id, and prints its
 /// alternative for every id of the family that it prints from a handle: `SetQueryId` and
 /// `SetSubjectId`, and `x_SetSubjectIds` for a subject whose Bioseq has no
 /// `Blast-def-line-set` (a `-subject` Bioseq, a query Bioseq). `sallseqid` of a database
@@ -186,14 +197,15 @@ fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 /// group that holds an id of the family gives its alternative where `decides` is set and its ids
 /// of the family have one alternative; else (LOSAT does not model the order inside the group, or
 /// what comes after the last group) the family stays undecided.
+#[cfg(test)]
 fn refuse_mixed_alternatives<'i>(
     met: impl IntoIterator<Item = &'i ParsedSeqId>,
     order: &[(bool, Vec<&'i ParsedSeqId>)],
     shown: impl IntoIterator<Item = &'i ParsedSeqId>,
 ) -> Result<()> {
-    let mut families: HashMap<Vec<u8>, (u8, bool)> = HashMap::new();
+    let mut families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
     for id in met {
-        if let Ok(Some(key)) = mask_info_key(id) {
+        if let Some(key) = packed_genbank_family(id) {
             let alternative = id.alternative();
             families
                 .entry(key)
@@ -201,57 +213,218 @@ fn refuse_mixed_alternatives<'i>(
                 .or_insert((alternative, false));
         }
     }
-    let first_alternative = |key: &[u8]| -> Option<u8> {
-        let (decides, ids) = order.iter().find(|(_, ids)| {
-            ids.iter()
-                .any(|id| mask_info_key(id).ok().flatten().as_deref() == Some(key))
-        })?;
-        let mut alternatives = ids
-            .iter()
-            .filter(|id| mask_info_key(id).ok().flatten().as_deref() == Some(key))
-            .map(|id| id.alternative());
-        let first = alternatives.next()?;
-        (*decides && alternatives.all(|other| other == first)).then_some(first)
-    };
     for id in shown {
-        if let Ok(Some(key)) = mask_info_key(id) {
+        if let Some(key) = packed_genbank_family(id) {
             if families.get(&key).is_some_and(|&(_, mixed)| mixed)
-                && first_alternative(&key) != Some(id.alternative())
+                && first_alternative_of(order, key) != Some(id.alternative())
             {
-                return Err(refused(
-                    "a qseqid or sseqid, or the sallseqid of a subject that is not a database \
-                     sequence, that shows a GenBank, EMBL or DDBJ id whose accession prefix, \
-                     digit count (leading zeros past six digits count to the prefix) and version \
-                     the run also meets under another of these three types, where LOSAT cannot \
-                     show that NCBI BLAST+ meets an id of the shown type first (NCBI BLAST+ \
-                     prints the type of the first one it meets)",
-                ));
+                return Err(refused(MIXED_ALTERNATIVES));
             }
         }
     }
     Ok(())
 }
 
-/// The Seq-ids that a subject's sequence brings to the scope for [`refuse_mixed_alternatives`]:
-/// a database sequence's definition lines' ids, a `-subject` Bioseq's ids, or the query's
-/// ([`QueryEntry::met_ids`]).
-fn source_ids<'s>(
+/// The first alternative of `family` in `order` where its first group decides it.
+fn first_alternative_of(
+    order: &[(bool, Vec<&ParsedSeqId>)],
+    family: PackedGenbankFamily,
+) -> Option<u8> {
+    let (decides, ids) = order.iter().find(|(_, ids)| {
+        ids.iter()
+            .any(|id| packed_genbank_family(id) == Some(family))
+    })?;
+    let mut alternatives = ids
+        .iter()
+        .filter(|id| packed_genbank_family(id) == Some(family))
+        .map(|id| id.alternative());
+    let first = alternatives.next()?;
+    (*decides && alternatives.all(|other| other == first)).then_some(first)
+}
+
+/// Calls `visit` on each Seq-id that a subject's sequence brings to the scope (a database
+/// sequence's definition lines' ids, a `-subject` Bioseq's ids, or the query's `met_ids`).
+fn visit_source_ids<'s>(
     source: &'s SubjectSource,
     scope: &'s ScopeBioseqs<'_, '_>,
-) -> Vec<&'s ParsedSeqId> {
+    mut visit: impl FnMut(&'s ParsedSeqId),
+) {
     match source {
         SubjectSource::Database {
             header: ReportedHeader::Parsed(subject),
             ..
-        } => subject
-            .deflines()
-            .iter()
-            .flat_map(|line| &line.ids)
-            .collect(),
-        SubjectSource::Database { .. } => Vec::new(),
-        SubjectSource::Bioseq(at) => scope.subjects[*at].ids().collect(),
-        SubjectSource::Query(at) => scope.queries[*at].met_ids().collect(),
+        } => {
+            for line in subject.deflines() {
+                for id in &line.ids {
+                    visit(id);
+                }
+            }
+        }
+        SubjectSource::Database { .. } => {}
+        SubjectSource::Bioseq(at) => {
+            for id in scope.subjects[*at].ids() {
+                visit(id);
+            }
+        }
+        SubjectSource::Query(at) => {
+            for id in scope.queries[*at].met_ids() {
+                visit(id);
+            }
+        }
     }
+}
+
+/// The Seq-ids that a subject's sequence brings to the scope (`visit_source_ids`).
+fn source_ids<'s>(
+    source: &'s SubjectSource,
+    scope: &'s ScopeBioseqs<'_, '_>,
+) -> Vec<&'s ParsedSeqId> {
+    let mut out = Vec::new();
+    visit_source_ids(source, scope, |id| out.push(id));
+    out
+}
+
+/// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
+/// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
+/// first-met alternative (`refuse_mixed_alternatives`), and records any packed GenBank, EMBL or
+/// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`).
+fn check_mixed_alternatives(
+    inputs: &ObjectInputs<'_>,
+    spec: &TabularSpec,
+    queries: &[QueryEntry<'_>],
+    scope: &ScopeBioseqs<'_, '_>,
+    subjects: &Subjects<'_>,
+    lookups: &QueryLookups<'_>,
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    plans: &[QueryPlan<'_>],
+    printed: &[bool],
+    prefetches: bool,
+    prefetched: bool,
+    prefetched_subjects: usize,
+) -> Result<()> {
+    let handle_ids = |source: &SubjectSource| {
+        spec.has(TabularField::SubjectSeqId)
+            || (spec.has(TabularField::SubjectAllSeqIds)
+                && !matches!(source, SubjectSource::Database { .. }))
+    };
+    let mut shown_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let mut record_shown = |id: &ParsedSeqId| {
+        if let Some(family) = packed_genbank_family(id) {
+            let alt = id.alternative();
+            shown_families
+                .entry(family)
+                .and_modify(|(first, multi)| *multi |= *first != alt)
+                .or_insert((alt, false));
+        }
+    };
+    if spec.has(TabularField::QuerySeqId) {
+        let mut seen_queries = vec![false; queries.len() + lookups.rows.len()];
+        for plan in plans {
+            for row in &plan.rows {
+                let q_idx = row.query as usize;
+                if !std::mem::replace(&mut seen_queries[q_idx], true) {
+                    for id in &lookups.entry(queries, q_idx).ids.ids {
+                        record_shown(id);
+                    }
+                }
+            }
+        }
+    }
+    for (s_idx, source) in subjects.sources.iter().enumerate() {
+        if printed[s_idx] && handle_ids(source) {
+            visit_source_ids(source, scope, &mut record_shown);
+        }
+    }
+    let track_loads = inputs.loaders.has_gb_loads();
+    if shown_families.is_empty() && !track_loads {
+        return Ok(());
+    }
+    let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
+    let earlier = inputs.loaders.earlier_families();
+    let mut visit_met = |id: &ParsedSeqId| {
+        if let Some(family) = packed_genbank_family(id) {
+            if shown_families.contains_key(&family) {
+                let alt = id.alternative();
+                met_families
+                    .entry(family)
+                    .and_modify(|(first, mixed)| *mixed |= *first != alt)
+                    .or_insert((alt, false));
+            }
+            if track_loads {
+                inputs.loaders.note_met_gb(family, id);
+            }
+        }
+    };
+    for &align in alignments {
+        if let Ok(id) = seq_align_id(align, 0) {
+            visit_met(id);
+        }
+        if let Ok(id) = seq_align_id(align, 1) {
+            visit_met(id);
+        }
+    }
+    for query in queries {
+        for id in query.met_ids() {
+            visit_met(id);
+        }
+    }
+    for bioseq in scope.subjects {
+        for id in bioseq.ids() {
+            visit_met(id);
+        }
+    }
+    for query in &lookups.rows {
+        for id in query.met_ids() {
+            visit_met(id);
+        }
+    }
+    for source in &subjects.sources {
+        visit_source_ids(source, scope, &mut visit_met);
+    }
+    for id in &earlier {
+        visit_met(id);
+    }
+    if !met_families.values().any(|&(_, mixed)| mixed) {
+        return Ok(());
+    }
+    // At least one shown family is mixed across alternatives: check whether NCBI's first-met
+    // handle order proves the shown alternative.
+    let mut order: Vec<(bool, Vec<&ParsedSeqId>)> = vec![
+        (false, earlier.iter().collect()),
+        (
+            false,
+            queries
+                .iter()
+                .filter(|query| query.bioseq().is_some())
+                .flat_map(QueryEntry::met_ids)
+                .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
+                .collect(),
+        ),
+    ];
+    if prefetched {
+        let aligned = sets
+            .iter()
+            .flat_map(|set| &alignments[set.clone()])
+            .filter_map(|&align| seq_align_id(align, 1).ok());
+        order.push((true, aligned.collect()));
+        let loaded = subjects.sources[..prefetched_subjects]
+            .iter()
+            .flat_map(|source| source_ids(source, scope));
+        order.push((true, loaded.collect()));
+    }
+    if prefetched || !prefetches {
+        let location = queries.first().and_then(|query| query.location.as_ref());
+        order.push((true, location.into_iter().collect()));
+    }
+    for (&family, &(shown_alt, multi_shown)) in &shown_families {
+        if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
+            && (multi_shown || first_alternative_of(&order, family) != Some(shown_alt))
+        {
+            return Err(refused(MIXED_ALTERNATIVES));
+        }
+    }
+    Ok(())
 }
 
 /// The refusal of a form that the tabular formats do not write yet.
@@ -614,13 +787,15 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
     /// Bioseq of a query location), each at the index of the first query of its sequence.
     pub(super) query_ids: ScopeIndex,
-    /// The ids by which a row's query id finds each query, at the index of the first query of
-    /// its sequence: those of a query that is a Bioseq of the request, the database Bioseq's of a
-    /// query location that the database holds, and the Seq-id of a location that no place holds
-    /// (`QueryEntry::unresolved`).
+    /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
+    /// query location that the database holds, and the Seq-id of a location that no place holds,
+    /// `QueryEntry::unresolved`), at the index of the first query of its sequence. Query Bioseqs
+    /// are indexed in `query_ids` alone (every caller checks `query_ids` first).
     row_ids: ScopeIndex,
-    /// The first query of each sequence (`QueryEntry::scope_sequence`).
-    query_of: HashMap<ScopeSequence, usize>,
+    /// The first query of each located sequence (`QueryEntry::scope_sequence`, populated only for
+    /// `SeqLocList` queries; `BioseqSet` queries have distinct `Bioseq::place()` values and are
+    /// never looked up by database sequence).
+    query_of: FxHashMap<ScopeSequence, usize>,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
 }
@@ -637,18 +812,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> ScopeBioseqs<'b, 'r> {
         let mut query_ids = ScopeIndex::default();
         let mut row_ids = ScopeIndex::default();
-        let mut query_of = HashMap::new();
+        let mut query_of = FxHashMap::default();
         for (at, query) in queries.iter().enumerate() {
-            let sequence = query.scope_sequence();
-            if query_of.contains_key(&sequence) {
-                continue;
+            if query.location.is_some() {
+                let sequence = query.scope_sequence();
+                if query_of.contains_key(&sequence) {
+                    continue;
+                }
+                query_of.insert(sequence, at);
             }
-            query_of.insert(sequence, at);
             match query.bioseq() {
                 Some(bioseq) => {
                     for id in bioseq.ids() {
                         query_ids.add(at, id);
-                        row_ids.add(at, id);
                     }
                 }
                 None => {
@@ -694,9 +870,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
-        let key = FoundKey::of(id);
-        if let Some(&at) = key.as_ref().and_then(|key| lookups.found.get(key)) {
-            return Ok(at);
+        if let Some((last_id, at)) = &lookups.last_found {
+            if last_id == id {
+                return Ok(*at);
+            }
+        }
+        lookups.key_buf.clear();
+        let keyed = write_found_key(id, &mut lookups.key_buf);
+        if keyed {
+            if let Some(&at) = lookups.found.get(lookups.key_buf.as_slice()) {
+                lookups.last_found = Some((id.clone(), at));
+                return Ok(at);
+            }
         }
         let at = match self.queries_holding(id) {
             Some(Finds::One(at)) => at,
@@ -725,8 +910,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 },
             },
         };
-        if let Some(key) = key {
-            lookups.found.insert(key, at);
+        if keyed {
+            lookups.key_buf.clear();
+            let _ = write_found_key(id, &mut lookups.key_buf);
+            lookups.found.insert(FoundKey(lookups.key_buf.clone()), at);
+            lookups.last_found = Some((id.clone(), at));
         }
         Ok(at)
     }
@@ -754,14 +942,43 @@ enum LoadedFrom {
     Row(usize),
 }
 
+/// Writes the [`FoundKey`] bytes of `id` into `out` (`0` + `handle_superset_key` for a local id,
+/// `1` + `mask_handle_key_into` for another id); returns `false` when `id` has no reusable handle
+/// key (a Textseq-id with neither accession nor name, or a `giim` id).
+fn write_found_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => {
+            out.push(0);
+            crate::seqid::defline_set::handle_superset_key(id, out);
+            true
+        }
+        _ => {
+            out.push(1);
+            matches!(mask_handle_key_into(id, out), Ok(true))
+        }
+    }
+}
+
+/// Whether `FoundKey::of(id)` returns `None` (a `giim` id, or a Textseq-id with neither accession
+/// nor name, each of which gets a fresh handle in NCBI BLAST+).
+fn may_lack_found_key(id: &ParsedSeqId) -> bool {
+    matches!(id, ParsedSeqId::Giim(_))
+        || id
+            .textseq()
+            .is_some_and(|text| text.accession.is_none() && text.name.is_none())
+}
+
 /// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): a
 /// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
 /// number are one handle), another id by its handle's key (`mask_handle_key`: without case, and
 /// one for `gb|X.1|` and `emb|X.1|` where the accession packs).
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum FoundKey {
-    Local(Vec<u8>),
-    Other(Vec<u8>),
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct FoundKey(Vec<u8>);
+
+impl Borrow<[u8]> for FoundKey {
+    fn borrow(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 impl FoundKey {
@@ -770,14 +987,8 @@ impl FoundKey {
     /// name, a new handle on every call; a giim id, whose handle depends on the giim ids made
     /// before it), so its lookup is made again.
     fn of(id: &ParsedSeqId) -> Option<Self> {
-        match id {
-            ParsedSeqId::Local(_) => {
-                let mut key = Vec::new();
-                crate::seqid::defline_set::handle_superset_key(id, &mut key);
-                Some(Self::Local(key))
-            }
-            _ => mask_handle_key(id).ok().flatten().map(Self::Other),
-        }
+        let mut key = Vec::new();
+        write_found_key(id, &mut key).then_some(Self(key))
     }
 }
 
@@ -785,12 +996,12 @@ impl FoundKey {
 /// database (`LoaderRun`).
 type LoaderDatabase = (Vec<u8>, bool);
 
-/// The handles that the loads of one database registered (`LoaderRun`), by the database: the OID
-/// of the latest load that registered it.
-type RegisteredIds = HashMap<LoaderDatabase, BTreeMap<FoundKey, u32>>;
-
-fn loader_database(name: &[u8], db: &SeqDb) -> LoaderDatabase {
-    (name.to_vec(), db.seqtype() == SeqType::Protein)
+/// The ids of a sequence loaded in the current archive object, held until [`LoaderRun::next_object`]
+/// builds the earlier-object lookup tables for a subsequent object.
+enum PendingLoad {
+    Subject(Arc<ParsedSubject>),
+    #[cfg(test)]
+    Ids(Vec<ParsedSeqId>),
 }
 
 /// The refusal of an id whose sequence an earlier load decides (`LoaderRun::resolve`).
@@ -803,6 +1014,114 @@ const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequen
 /// for 1000 handles).
 const MAP_HANDLES: usize = 1000;
 
+/// Interior state of [`LoaderRun`]. Current-object loads and handle lookups stay in flat deferred
+/// lists and are indexed into `earlier`, `handles` and `families` only when `next_object` begins a
+/// later archive object, so single-object archives and the final object pay no map-building cost.
+#[derive(Default)]
+struct LoaderState {
+    /// Distinct `(database name, is_protein)` loaders seen in this run, indexed by slot.
+    databases: Vec<LoaderDatabase>,
+    /// Handles registered by earlier objects' loads, indexed by database slot.
+    earlier: Vec<FxHashMap<FoundKey, u32>>,
+    /// Distinct keyed handles and count of unkeyed handles held by each database slot's map.
+    handles: Vec<(FxHashSet<FoundKey>, usize)>,
+    /// One id per alternative of each packed GenBank/EMBL/DDBJ family met by earlier objects' loads.
+    families: FxHashMap<PackedGenbankFamily, Vec<ParsedSeqId>>,
+    /// Database sequences loaded by the current object, in load order.
+    pending_loads: Vec<(usize, u32, PendingLoad)>,
+    /// Lookup handles seen by the current object while `earlier[slot]` was empty.
+    pending_handles: Vec<(usize, ParsedSeqId)>,
+    /// Packed GenBank/EMBL/DDBJ ids met by the current object.
+    pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
+    /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
+    key_buf: Vec<u8>,
+}
+
+impl LoaderState {
+    fn slot(&mut self, name: &[u8], protein: bool) -> usize {
+        if let Some(at) = self
+            .databases
+            .iter()
+            .position(|(db_name, db_prot)| *db_prot == protein && db_name.as_slice() == name)
+        {
+            return at;
+        }
+        let at = self.databases.len();
+        self.databases.push((name.to_vec(), protein));
+        self.earlier.push(FxHashMap::default());
+        self.handles.push((FxHashSet::default(), 0));
+        at
+    }
+
+    fn note_handle_slot(&mut self, slot: usize, key: Option<FoundKey>) {
+        let (keyed, unkeyed) = &mut self.handles[slot];
+        match key {
+            Some(key) => {
+                keyed.insert(key);
+            }
+            None => *unkeyed += 1,
+        }
+    }
+
+    fn flush_pending(&mut self) {
+        if self.pending_loads.is_empty()
+            && self.pending_handles.is_empty()
+            && self.pending_met.is_empty()
+        {
+            return;
+        }
+        let pending_handles = std::mem::take(&mut self.pending_handles);
+        for (slot, id) in pending_handles {
+            let key = FoundKey::of(&id);
+            self.note_handle_slot(slot, key);
+        }
+        let pending_loads = std::mem::take(&mut self.pending_loads);
+        let pending_met = std::mem::take(&mut self.pending_met);
+        let mut loaded_oids: FxHashSet<(usize, u32)> = FxHashSet::default();
+        let mut loaded_gb: FxHashSet<PackedGenbankFamily> = FxHashSet::default();
+        let track_met = !pending_met.is_empty();
+        for (slot, oid, load) in pending_loads {
+            if !loaded_oids.insert((slot, oid)) {
+                continue;
+            }
+            let mut register_id = |id: &ParsedSeqId| {
+                let key = FoundKey::of(id);
+                self.note_handle_slot(slot, key.clone());
+                if let Some(key) = key {
+                    self.earlier[slot].insert(key, oid);
+                }
+                if track_met {
+                    if let Some(family) = packed_genbank_family(id) {
+                        loaded_gb.insert(family);
+                    }
+                }
+            };
+            match &load {
+                PendingLoad::Subject(subject) => {
+                    for line in subject.deflines() {
+                        for id in &line.ids {
+                            register_id(id);
+                        }
+                    }
+                }
+                #[cfg(test)]
+                PendingLoad::Ids(ids) => {
+                    for id in ids {
+                        register_id(id);
+                    }
+                }
+            }
+        }
+        if track_met && !loaded_gb.is_empty() {
+            for (family, id) in pending_met {
+                if loaded_gb.contains(&family) {
+                    add_alternative(self.families.entry(family).or_default(), id);
+                }
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:246-260
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:186
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-387
@@ -814,8 +1133,8 @@ const MAP_HANDLES: usize = 1000;
 /// each loaded sequence's definition lines' ids by handle, with its OID (`m_Ids`, which
 /// `x_GetOid` reads before the database's lookup: a hit is the OID of the latest load that
 /// registered the handle, `RegisterIds`), and the families of GenBank, EMBL and DDBJ ids
-/// (`mask_info_key`) that those loads met, whose one record (the type of the first id of the
-/// family) lives while a handle holds it. The map holds 1000 handles in least recently used
+/// (`packed_genbank_family`) that those loads met, whose one record (the type of the first id of
+/// the family) lives while a handle holds it. The map holds 1000 handles in least recently used
 /// order: while a database's loads and lookups registered fewer, nothing is dropped and a lookup
 /// of an id that a load registered gives that load's OID (`resolve`); from 1000 on, a lookup is
 /// refused where the load's OID is not the database's own answer, and LOSAT does not model the
@@ -824,25 +1143,7 @@ const MAP_HANDLES: usize = 1000;
 /// adds nothing.
 #[derive(Default)]
 pub(super) struct LoaderRun {
-    /// The handles that the earlier objects' loads registered.
-    earlier: std::cell::RefCell<RegisteredIds>,
-    /// The handles that this object's loads registered (`note_load`), moved to `earlier` at the
-    /// next object (`next_object`).
-    current: std::cell::RefCell<RegisteredIds>,
-    /// The handles that each database's map has held (`MAP_HANDLES` of them or more: an
-    /// eviction may have dropped one), by the database, and the ids that no handle keys (each a
-    /// handle of its own).
-    handles:
-        std::cell::RefCell<HashMap<LoaderDatabase, (std::collections::BTreeSet<FoundKey>, usize)>>,
-    /// The families of the ids of this object's loads.
-    loaded: std::cell::RefCell<std::collections::BTreeSet<Vec<u8>>>,
-    /// The database sequences that this object loaded, by database and OID: the scope loads a
-    /// sequence once, and only that load registers its ids (`note_load`).
-    loaded_oids: std::cell::RefCell<std::collections::HashSet<(LoaderDatabase, u32)>>,
-    /// One id of each type of each family that the earlier objects' loads met.
-    families: std::cell::RefCell<BTreeMap<Vec<u8>, Vec<ParsedSeqId>>>,
-    /// The same of this object (`note_met`).
-    current_families: std::cell::RefCell<BTreeMap<Vec<u8>, Vec<ParsedSeqId>>>,
+    state: std::cell::RefCell<LoaderState>,
 }
 
 impl LoaderRun {
@@ -850,18 +1151,7 @@ impl LoaderRun {
     /// later load of a handle replacing an earlier (`RegisterIds` writes the load's OID over the
     /// handle's).
     pub(super) fn next_object(&self) {
-        let mut earlier = self.earlier.borrow_mut();
-        for (database, ids) in self.current.borrow_mut().drain() {
-            earlier.entry(database).or_default().extend(ids);
-        }
-        let mut families = self.families.borrow_mut();
-        for (key, ids) in std::mem::take(&mut *self.current_families.borrow_mut()) {
-            for id in ids {
-                add_alternative(families.entry(key.clone()).or_default(), id);
-            }
-        }
-        self.loaded.borrow_mut().clear();
-        self.loaded_oids.borrow_mut().clear();
+        self.state.borrow_mut().flush_pending();
     }
 
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
@@ -879,10 +1169,11 @@ impl LoaderRun {
         found: Option<u32>,
         format: FormatsName,
     ) -> Result<Option<u32>> {
-        self.resolve_in(&loader_database(name, db), id, found, format)
+        self.resolve_slot(name, db.seqtype() == SeqType::Protein, id, found, format)
     }
 
     /// [`Self::resolve`] in the loader of `database`.
+    #[cfg(test)]
     fn resolve_in(
         &self,
         database: &LoaderDatabase,
@@ -890,48 +1181,45 @@ impl LoaderRun {
         found: Option<u32>,
         format: FormatsName,
     ) -> Result<Option<u32>> {
-        let Some(key) = FoundKey::of(id) else {
-            self.note_handle(database, None);
+        self.resolve_slot(&database.0, database.1, id, found, format)
+    }
+
+    /// [`Self::resolve`] for the loader `(name, protein)`.
+    fn resolve_slot(
+        &self,
+        name: &[u8],
+        protein: bool,
+        id: &ParsedSeqId,
+        found: Option<u32>,
+        format: FormatsName,
+    ) -> Result<Option<u32>> {
+        let mut state = self.state.borrow_mut();
+        let slot = state.slot(name, protein);
+        if state.earlier[slot].is_empty() {
+            if found.is_some() || may_lack_found_key(id) {
+                state.pending_handles.push((slot, id.clone()));
+            }
             return Ok(None);
-        };
-        let registered = self
-            .earlier
-            .borrow()
-            .get(database)
-            .and_then(|ids| ids.get(&key))
-            .copied();
+        }
+        state.key_buf.clear();
+        if !write_found_key(id, &mut state.key_buf) {
+            state.note_handle_slot(slot, None);
+            return Ok(None);
+        }
+        let registered = state.earlier[slot].get(state.key_buf.as_slice()).copied();
         let Some(registered) = registered else {
             // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
             if found.is_some() {
-                self.note_handle(database, Some(key));
+                let key = FoundKey(state.key_buf.clone());
+                state.note_handle_slot(slot, Some(key));
             }
             return Ok(None);
         };
-        if Some(registered) == found || self.held(database) < MAP_HANDLES {
+        let (keyed, unkeyed) = &state.handles[slot];
+        if Some(registered) == found || keyed.len() + unkeyed < MAP_HANDLES {
             Ok(Some(registered))
         } else {
             Err(refused_in(format, LOADED_BEFORE))
-        }
-    }
-
-    /// The number of handles that the map of `database` has held (at least).
-    fn held(&self, database: &LoaderDatabase) -> usize {
-        self.handles
-            .borrow()
-            .get(database)
-            .map_or(0, |(keyed, unkeyed)| keyed.len() + unkeyed)
-    }
-
-    /// The map of the database `name` (`db`) has held the handle `key` (`None`: an id whose
-    /// handle no key names, each a handle of its own).
-    fn note_handle(&self, database: &LoaderDatabase, key: Option<FoundKey>) {
-        let mut handles = self.handles.borrow_mut();
-        let (keyed, unkeyed) = handles.entry(database.clone()).or_default();
-        match key {
-            Some(key) => {
-                keyed.insert(key);
-            }
-            None => *unkeyed += 1,
         }
     }
 
@@ -947,72 +1235,61 @@ impl LoaderRun {
             ..
         } = source
         {
-            self.note_load(
-                (name, db),
-                *oid,
-                subject.deflines().iter().flat_map(|line| &line.ids),
-            );
+            let mut state = self.state.borrow_mut();
+            let slot = state.slot(name, db.seqtype() == SeqType::Protein);
+            state
+                .pending_loads
+                .push((slot, *oid, PendingLoad::Subject(Arc::clone(subject))));
         }
     }
 
-    /// The load of the database sequence `oid` of the database `name` (`db`), whose definition
-    /// lines hold the ids `ids` (`RegisterIds` of `x_LoadData`): nothing where this object loaded
-    /// it before.
-    fn note_load<'i>(
-        &self,
-        (name, db): (&[u8], &SeqDb),
-        oid: u32,
-        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
-    ) {
-        self.note_load_in(&loader_database(name, db), oid, ids);
-    }
-
-    /// [`Self::note_load`] in the loader of `database`.
+    /// [`Self::note_source`] for test-supplied ids in the loader of `database`.
+    #[cfg(test)]
     fn note_load_in<'i>(
         &self,
         database: &LoaderDatabase,
         oid: u32,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) {
-        if !self
-            .loaded_oids
-            .borrow_mut()
-            .insert((database.clone(), oid))
-        {
-            return;
-        }
-        let mut current = self.current.borrow_mut();
-        let registered = current.entry(database.clone()).or_default();
-        let mut loaded = self.loaded.borrow_mut();
-        for id in ids {
-            let key = FoundKey::of(id);
-            self.note_handle(database, key.clone());
-            if let Some(key) = key {
-                registered.insert(key, oid);
-            }
-            if let Ok(Some(family)) = mask_info_key(id) {
-                loaded.insert(family);
-            }
-        }
+        let mut state = self.state.borrow_mut();
+        let slot = state.slot(&database.0, database.1);
+        state.pending_loads.push((
+            slot,
+            oid,
+            PendingLoad::Ids(ids.into_iter().cloned().collect()),
+        ));
+    }
+
+    /// Whether any sequence loaded by the current object holds a packed GenBank, EMBL or DDBJ id.
+    fn has_gb_loads(&self) -> bool {
+        let state = self.state.borrow();
+        state.pending_loads.iter().any(|(_, _, load)| match load {
+            PendingLoad::Subject(subject) => subject
+                .deflines()
+                .iter()
+                .flat_map(|line| &line.ids)
+                .any(|id| packed_genbank_family(id).is_some()),
+            #[cfg(test)]
+            PendingLoad::Ids(ids) => ids.iter().any(|id| packed_genbank_family(id).is_some()),
+        })
     }
 
     /// One id of each type of each family that the earlier objects' loads met.
     fn earlier_families(&self) -> Vec<ParsedSeqId> {
-        self.families.borrow().values().flatten().cloned().collect()
+        let state = self.state.borrow();
+        if state.families.is_empty() {
+            return Vec::new();
+        }
+        state.families.values().flatten().cloned().collect()
     }
 
-    /// The ids that this object met (`met` of `print_object`): those of the families of its loads
-    /// are kept for the objects after it.
-    fn note_met<'i>(&self, met: impl IntoIterator<Item = &'i ParsedSeqId>) {
-        let loaded = self.loaded.borrow();
-        let mut families = self.current_families.borrow_mut();
-        for id in met {
-            if let Ok(Some(key)) = mask_info_key(id) {
-                if loaded.contains(&key) {
-                    add_alternative(families.entry(key).or_default(), id.clone());
-                }
-            }
-        }
+    /// Records a packed GenBank, EMBL or DDBJ id met by the current object; [`Self::next_object`]
+    /// keeps those belonging to families of this object's loads for later objects.
+    fn note_met_gb(&self, family: PackedGenbankFamily, id: &ParsedSeqId) {
+        self.state
+            .borrow_mut()
+            .pending_met
+            .push((family, id.clone()));
     }
 }
 
@@ -1035,17 +1312,21 @@ fn add_alternative(ids: &mut Vec<ParsedSeqId>, id: ParsedSeqId) {
 /// found for each row's query id, and the rows' queries that no query is.
 pub(super) struct QueryLookups<'r> {
     /// The query found for each row's query id, by the id's handle (`FoundKey`).
-    found: BTreeMap<FoundKey, usize>,
+    found: FxHashMap<FoundKey, usize>,
+    /// Most recently resolved keyed row query id (consecutive rows of the same query).
+    last_found: Option<(ParsedSeqId, usize)>,
+    /// Reusable buffer for [`write_found_key`] lookups.
+    key_buf: Vec<u8>,
     /// The subject index that each Seq-align subject id found (`Subjects::keys`), by the id's
     /// handle: the scope's record of the ids that the subjects' loads resolved, which a row's
     /// query id of the same handle finds before any sequence loaded (`database`).
-    subject_found: BTreeMap<FoundKey, usize>,
+    subject_found: FxHashMap<FoundKey, usize>,
     /// How many of the object's Seq-align subject ids (`Subjects::keys`) `subject_found` has seen.
     subject_keys: usize,
     /// The database sequences loaded, in order, with where their ids are.
     loaded: Vec<LoadedFrom>,
     /// The position in `loaded` of each sequence loaded.
-    loaded_at: HashMap<ScopeSequence, usize>,
+    loaded_at: FxHashMap<ScopeSequence, usize>,
     /// The ids of the sequences of `loaded`, by their position there.
     loaded_ids: ScopeIndex,
     /// How many of the object's subjects (`Subjects::sources`) `loaded` has seen.
@@ -1054,7 +1335,7 @@ pub(super) struct QueryLookups<'r> {
     /// each at the index after the queries' and the ones before it (`entry`).
     rows: Vec<QueryEntry<'r>>,
     /// The index in `rows` of each of their sequences.
-    row_of: HashMap<ScopeSequence, usize>,
+    row_of: FxHashMap<ScopeSequence, usize>,
     /// The query of each block, as an index of `entry` (`block_query`).
     blocks: Vec<usize>,
 }
@@ -1063,15 +1344,17 @@ impl<'r> QueryLookups<'r> {
     /// The lookups of the rows of an object, before any.
     fn new() -> Self {
         QueryLookups {
-            found: BTreeMap::new(),
-            subject_found: BTreeMap::new(),
+            found: FxHashMap::default(),
+            last_found: None,
+            key_buf: Vec::new(),
+            subject_found: FxHashMap::default(),
             subject_keys: 0,
             loaded: Vec::new(),
-            loaded_at: HashMap::new(),
+            loaded_at: FxHashMap::default(),
             loaded_ids: ScopeIndex::default(),
             subjects: 0,
             rows: Vec::new(),
-            row_of: HashMap::new(),
+            row_of: FxHashMap::default(),
             blocks: Vec::new(),
         }
     }
@@ -1504,9 +1787,9 @@ pub(super) struct Subjects<'db> {
     keys: Vec<(ParsedSeqId, usize)>,
     /// The position in `keys` of each id. Ids are one key where they are equal: two ids that
     /// NCBI's scope may find as two sequences (`gb|X|` and `gb|X.1|`) are never one.
-    key_at: BTreeMap<ParsedSeqId, usize>,
+    key_at: FxHashMap<ParsedSeqId, usize>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
-    by_sequence: HashMap<ScopeSequence, usize>,
+    by_sequence: FxHashMap<ScopeSequence, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
     last: Option<usize>,
     /// One `SeqidLookup`, `HeaderReader` and `ScopeWalk` opened lazily for the whole object.
@@ -1579,9 +1862,15 @@ impl<'db> Subjects<'db> {
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
     ) -> Result<()> {
         let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
-        let mut seen: std::collections::BTreeSet<&ParsedSeqId> = std::collections::BTreeSet::new();
+        let mut seen: FxHashSet<&ParsedSeqId> = FxHashSet::default();
+        let mut last_seen: Option<&ParsedSeqId> = None;
+        let has_known = !self.keys.is_empty();
         for id in ids {
-            if self.known(id).is_none() && seen.insert(id) {
+            if last_seen == Some(id) {
+                continue;
+            }
+            last_seen = Some(id);
+            if (!has_known || self.known(id).is_none()) && seen.insert(id) {
                 pending.push((id, self.source_of(inputs, scope, id)?));
             }
         }
@@ -1610,9 +1899,18 @@ impl<'db> Subjects<'db> {
         }
         let mut slots: Vec<Option<(&ParsedSeqId, SubjectSource)>> =
             pending.into_iter().map(Some).collect();
-        let loaded: std::collections::HashSet<usize> = order.iter().copied().collect();
-        let others = (0..slots.len()).filter(|at| !loaded.contains(at));
-        for at in others.chain(order.iter().copied()).collect::<Vec<_>>() {
+        let mut loaded = vec![false; slots.len()];
+        for &at in &order {
+            loaded[at] = true;
+        }
+        for at in 0..slots.len() {
+            if !loaded[at] {
+                if let Some((id, source)) = slots[at].take() {
+                    self.admit(inputs, scope, id, source)?;
+                }
+            }
+        }
+        for at in order {
             if let Some((id, source)) = slots[at].take() {
                 self.admit(inputs, scope, id, source)?;
             }
@@ -2509,79 +2807,25 @@ pub(super) fn print_object(
     }
     // `sseqid` prints every subject's ids from its handle, `sallseqid` those of a subject whose
     // Bioseq has no `Blast-def-line-set` (`x_SetSubjectIds`).
-    let handle_ids = |source: &SubjectSource| {
-        spec.has(TabularField::SubjectSeqId)
-            || (spec.has(TabularField::SubjectAllSeqIds)
-                && !matches!(source, SubjectSource::Database { .. }))
-    };
     if spec.has(TabularField::QuerySeqId)
         || spec.has(TabularField::SubjectSeqId)
         || spec.has(TabularField::SubjectAllSeqIds)
     {
-        let row_queries = plans
-            .iter()
-            .flat_map(|plan| &plan.rows)
-            .map(|row| checks.lookups.entry(&queries, row.query as usize));
-        let earlier = inputs.loaders.earlier_families();
-        let met: Vec<&ParsedSeqId> = alignments
-            .iter()
-            .flat_map(|&align| [seq_align_id(align, 0).ok(), seq_align_id(align, 1).ok()])
-            .flatten()
-            .chain(queries.iter().flat_map(QueryEntry::met_ids))
-            .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
-            .chain(checks.lookups.rows.iter().flat_map(QueryEntry::met_ids))
-            .chain(
-                subjects
-                    .sources
-                    .iter()
-                    .flat_map(|source| source_ids(source, &scope)),
-            )
-            .chain(&earlier)
-            .collect();
-        inputs.loaders.note_met(met.iter().copied());
-        // The first handles in NCBI's order: the families that the earlier objects' loads met,
-        // whose records may live on (LOSAT does not model how long, `LoaderRun`), the request's
-        // Bioseqs, which the scope gets at its setup, every one whether a Seq-align names it or
-        // not (LOSAT does not model their order), the prefetch's (the Seq-aligns' subject ids,
-        // then the ids of the sequences that it loads), then the first block's query location;
-        // nothing after.
-        let mut order: Vec<(bool, Vec<&ParsedSeqId>)> = vec![
-            (false, earlier.iter().collect()),
-            (
-                false,
-                queries
-                    .iter()
-                    .filter(|query| query.bioseq().is_some())
-                    .flat_map(QueryEntry::met_ids)
-                    .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
-                    .collect(),
-            ),
-        ];
-        if prefetched {
-            let aligned = sets
-                .iter()
-                .flat_map(|set| &alignments[set.clone()])
-                .filter_map(|&align| seq_align_id(align, 1).ok());
-            order.push((true, aligned.collect()));
-            let loaded = subjects.sources[..prefetched_subjects]
-                .iter()
-                .flat_map(|source| source_ids(source, &scope));
-            order.push((true, loaded.collect()));
-        }
-        if prefetched || !prefetches {
-            let location = queries.first().and_then(|query| query.location.as_ref());
-            order.push((true, location.into_iter().collect()));
-        }
-        let mut shown: Vec<&ParsedSeqId> = Vec::new();
-        if spec.has(TabularField::QuerySeqId) {
-            shown.extend(row_queries.flat_map(|query| &query.ids.ids));
-        }
-        for (s_idx, source) in subjects.sources.iter().enumerate() {
-            if printed[s_idx] && handle_ids(source) {
-                shown.extend(source_ids(source, &scope));
-            }
-        }
-        refuse_mixed_alternatives(met, &order, shown)?;
+        check_mixed_alternatives(
+            inputs,
+            &spec,
+            &queries,
+            &scope,
+            &subjects,
+            &checks.lookups,
+            sets,
+            alignments,
+            &plans,
+            &printed,
+            prefetches,
+            prefetched,
+            prefetched_subjects,
+        )?;
     }
     let records = BioseqRecords::of(
         &subjects.sources,

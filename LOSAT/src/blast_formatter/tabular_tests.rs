@@ -421,3 +421,53 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
         "QueryLookups::database should refuse lookup Err: {err}"
     );
 }
+
+#[test]
+fn loader_run_defers_indexing_until_next_object_and_tracks_gb_families() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = ParsedSeqId::Genbank(text(b"AB000011", 1));
+    let emb = ParsedSeqId::Embl(text(b"ab000014", 1));
+    let refseq = ParsedSeqId::Other(text(b"XP_000001", 1));
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+
+    let fam = packed_genbank_family(&gb).expect("packed gb family");
+    assert_eq!(packed_genbank_family(&emb), Some(fam));
+    assert!(packed_genbank_family(&refseq).is_none());
+    assert!(packed_genbank_family(&nameless).is_none());
+
+    let run = LoaderRun::default();
+    let database: LoaderDatabase = (b"db".to_vec(), false);
+    run.note_load_in(&database, 10, [&gb]);
+    // Duplicate OID in the same object is ignored on flush (scope loads an OID once).
+    run.note_load_in(&database, 10, [&refseq]);
+    run.note_met_gb(fam, &gb);
+    run.note_met_gb(fam, &emb);
+    // Before next_object(), earlier maps remain empty and nothing is indexed yet.
+    assert!(run.earlier_families().is_empty());
+    assert!(run.state.borrow().earlier.iter().all(|m| m.is_empty()));
+    assert_eq!(
+        run.resolve_in(&database, &nameless, None, format).ok(),
+        Some(None)
+    );
+    assert_eq!(
+        run.resolve_in(&database, &gb, Some(0), format).ok(),
+        Some(None)
+    );
+    run.next_object();
+    // After next_object(), object 1's loads, unkeyed handle, and met families are materialized.
+    assert_eq!(
+        run.resolve_in(&database, &gb, Some(0), format).ok(),
+        Some(Some(10))
+    );
+    assert_eq!(
+        run.resolve_in(&database, &refseq, Some(9), format).ok(),
+        Some(None)
+    );
+    assert_eq!(run.state.borrow().handles[0].1, 1);
+    assert_eq!(run.earlier_families(), vec![gb, emb]);
+}

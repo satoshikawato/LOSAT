@@ -336,7 +336,7 @@ pub(super) fn print_object(
 
     // The values of each source as the writers show them, checked as the search programs check
     // the subjects that their reports show.
-    let records = BioseqRecords::of(
+    let mut records = BioseqRecords::of(
         &subjects.sources,
         &scope,
         inputs.believe,
@@ -348,11 +348,11 @@ pub(super) fn print_object(
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
     let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
-    for (at, source) in subjects.sources.iter().enumerate() {
+    for (at, source) in subjects.sources.iter_mut().enumerate() {
         shown.push(source_shown(
             source,
             at,
-            &records,
+            &mut records,
             &scope,
             db,
             protein_subjects,
@@ -1574,20 +1574,18 @@ fn query_masks(
 /// (`ReportedHeader`, with their refusals of what outfmt 0 shows), a Bioseq's record
 /// (`BioseqRecords`).
 fn source_shown(
-    source: &SubjectSource,
+    source: &mut SubjectSource,
     at: usize,
-    records: &BioseqRecords,
+    records: &mut BioseqRecords,
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&crate::seqdb::SeqDb>,
     protein: bool,
     taxdb_found: bool,
     show_gis: bool,
 ) -> Result<SourceShown> {
-    let shown_parsed = |subject: &Arc<ParsedSubject>| {
-        if subject.shows_gis() == show_gis {
-            Arc::clone(subject)
-        } else {
-            Arc::new(ParsedSubject::clone(subject).showing_gis(show_gis))
+    let set_shown_gis = |subject: &mut Arc<ParsedSubject>| {
+        if subject.shows_gis() != show_gis {
+            Arc::make_mut(subject).set_show_gis(show_gis);
         }
     };
     match source {
@@ -1637,8 +1635,7 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
-                    let described = described_by_query(subject, scope)?;
-                    let subject = described.as_ref().unwrap_or(subject);
+                    described_by_query(subject, scope)?;
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -1647,9 +1644,10 @@ fn source_shown(
                         || oid,
                         PROGRAM,
                     )?;
+                    set_shown_gis(subject);
                     Ok(SourceShown {
                         title: Arc::from(subject.first_title()),
-                        parsed: Some(shown_parsed(subject)),
+                        parsed: Some(Arc::clone(subject)),
                         source: SourceTaxname::default(),
                         length,
                         oid: Some(oid),
@@ -1664,8 +1662,11 @@ fn source_shown(
             // `BioseqRecords::ids`) shows the id before its title in the description line and
             // the heading unless it is `lcl|Subject_N`, as a `-subject` record of
             // `-parse_deflines` in the search programs (`ParsedSubject::of_record`).
-            let subject = match &records.parsed[at] {
-                Some(subject) => shown_parsed(subject),
+            let subject = match records.parsed[at].take() {
+                Some(mut subject) => {
+                    set_shown_gis(&mut subject);
+                    subject
+                }
                 None => {
                     let bioseq = match *source {
                         SubjectSource::Bioseq(index) => scope.subjects[index],
@@ -1678,7 +1679,7 @@ fn source_shown(
                         bioseq.ids().cloned().collect(),
                         crate::report::archive::bioseq::SeqLocStrand::Unknown,
                     );
-                    shown_parsed(&Arc::new(ParsedSubject::of_record(&ids, title)))
+                    Arc::new(ParsedSubject::of_record(&ids, title).showing_gis(show_gis))
                 }
             };
             match subject.shown_as_record() {
@@ -1720,14 +1721,14 @@ fn source_shown(
 /// the queries before the database), the line has the sequence's display id and that query's
 /// title, made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
 /// that this format writes searches a database of its query's molecule, a tblastn or blastx query
-/// is not of the database's; `ParsedSubject::described_as`), and the heading, `Length=` and rows
+/// is not of the database's; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
 /// stay the sequence's.
 fn described_by_query(
-    subject: &Arc<ParsedSubject>,
+    subject: &mut Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,
-) -> Result<Option<Arc<ParsedSubject>>> {
+) -> Result<()> {
     match scope.display_holding(subject) {
-        None => Ok(None),
+        None => Ok(()),
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
             let bioseq = query.bioseq().expect("a query Bioseq");
@@ -1736,9 +1737,8 @@ fn described_by_query(
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
-            Ok(Some(Arc::new(
-                ParsedSubject::clone(subject).described_as(record, !query.nucleotide),
-            )))
+            Arc::make_mut(subject).set_described_as(record, !query.nucleotide);
+            Ok(())
         }
         Some(Finds::Several) => Err(refused(
             "a display id that names several query Bioseqs of the request",

@@ -4730,7 +4730,7 @@ fn kcd8_display_subject() -> (
 
 // Line RG-KB item X7-3 PR-A: where the description table's second lookup, by the display id
 // (`gi|N|lcl|x` shows `lcl|x`), finds another Bioseq (a query of blast_formatter's scope), the
-// line keeps the sequence's id and writes that Bioseq's title (`described_as`); the heading's
+// line keeps the sequence's id and writes that Bioseq's title (`set_described_as`); the heading's
 // title, which is the sequence's own, stays, and a display id of the Seq-align id's handle has
 // no other lookup (`display_other_id`).
 #[test]
@@ -4749,7 +4749,8 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     let (_, query_title, _) = query.description_line(true);
     let (start, title, caught) = subject.description_line(true);
     assert_eq!(title.text, b"t");
-    let described = subject.clone().described_as(query, true);
+    let mut described = subject.clone();
+    described.set_described_as(query, true);
     let (described_start, described_title, described_caught) = described.description_line(true);
     // The start is the sequence's (its display id), the title the query Bioseq's.
     assert_eq!(described_start, start);
@@ -4771,7 +4772,8 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
     let (subject, ids) = kcd8_display_subject();
     let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
         let query = ParsedSubject::of_record(&ids, query_title);
-        let described = subject.clone().described_as(query, query_protein);
+        let mut described = subject.clone();
+        described.set_described_as(query, query_protein);
         assert_eq!(described.description_protein(db_protein), query_protein);
         described.description_line(db_protein).1.text
     };

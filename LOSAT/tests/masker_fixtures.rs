@@ -935,8 +935,8 @@ const REFUSED_ROWS: [RefusedRow; 33] = [
         losat_err: "a translated (Std-seg) Seq-align whose rows translate",
     },
     // A database sequence whose display id names a query of the archive (line RG-KB X7-3 PR-A):
-    // NCBI's description line takes the query's title `, ,`, which its x_CleanAndCompress reads
-    // past the end of, and crashes (SIGSEGV) in outfmt 0 to 4.
+    // NCBI's description line takes the query's title `, ,`, which its definition line generator
+    // reads past the end of, and crashes (SIGSEGV) in outfmt 0 to 4.
     RefusedRow {
         program: "blast_formatter",
         name: "kbx73_bp_t6w_pd_0",

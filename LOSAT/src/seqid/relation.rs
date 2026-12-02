@@ -24,8 +24,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::defline_set::{
-    compare, general_id_match, local_str_match, object_str_match, scope_keys, upper_part, Sic,
-    KEY_PART,
+    compare, general_id_match, local_str_match, object_str_match, scope_keys, scope_keys_with,
+    upper_part, Sic, KEY_PART,
 };
 use super::model::{ObjectId, ParsedSeqId};
 use crate::report::seqid::SeqId;
@@ -210,21 +210,45 @@ impl<'i> SeqIdKeys<'i> {
     /// Adds to `keys` the `kind_keys` of the id: the own kinds of `versions` and `names`, and
     /// `only_name`, which it returns.
     pub(crate) fn kinds(&self, keys: &mut Vec<u64>) -> Option<u64> {
-        keys.extend(self.versions.map(|(own, _)| own));
-        keys.extend(self.names.map(|(own, _)| own));
+        self.kinds_with(|key| keys.push(key))
+    }
+
+    /// Calls `emit` for each key of [`Self::kinds`] without allocating a `Vec` (at most three
+    /// keys), returning `only_name`.
+    pub(crate) fn kinds_with(&self, mut emit: impl FnMut(u64)) -> Option<u64> {
+        if let Some((own, _)) = self.versions {
+            emit(own);
+        }
+        if let Some((own, _)) = self.names {
+            emit(own);
+        }
         let only_name = self.only_name();
-        keys.extend(only_name);
+        if let Some(key) = only_name {
+            emit(key);
+        }
         only_name
     }
 
     /// Adds to `keys` the `weak_keys` of the id: the other kind of `versions` for an accession
     /// without a version, the other kind of `names`, and `finds_only_name`.
     pub(crate) fn weak(&self, keys: &mut Vec<u64>) {
+        self.weak_with(|key| keys.push(key));
+    }
+
+    /// Calls `emit` for each key of [`Self::weak`] without allocating a `Vec` (at most three
+    /// keys).
+    pub(crate) fn weak_with(&self, mut emit: impl FnMut(u64)) {
         if self.id.textseq().is_some_and(|text| text.version.is_none()) {
-            keys.extend(self.versions.map(|(_, versioned)| versioned));
+            if let Some((_, versioned)) = self.versions {
+                emit(versioned);
+            }
         }
-        keys.extend(self.names.map(|(_, other)| other));
-        keys.extend(self.finds_only_name());
+        if let Some((_, other)) = self.names {
+            emit(other);
+        }
+        if let Some(key) = self.finds_only_name() {
+            emit(key);
+        }
     }
 
     /// For a text Seq-id with a name and nothing else, the key of `kind_keys` by which a `pir` or
@@ -476,21 +500,22 @@ impl ScopeIndex {
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the id `id`.
     pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId) {
-        let mut own = Vec::new();
-        scope_keys(id, &mut own);
-        self.add_keys(item, &own, id);
+        let mut own = [0u64; 2];
+        let mut own_len = 0;
+        scope_keys_with(id, |key| {
+            own[own_len] = key;
+            own_len += 1;
+        });
+        self.add_keys(item, &own[..own_len], id);
     }
 
     /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`.
     pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
+        let held = held_by(item);
         for &key in own {
-            self.insert(key, held_by(item));
+            self.insert(key, held);
         }
-        let mut weak = Vec::new();
-        kind_keys(id, &mut weak);
-        for key in weak {
-            self.insert(key, held_by(item));
-        }
+        SeqIdKeys::of(id).kinds_with(|key| self.insert(key, held));
     }
 
     /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,
@@ -512,15 +537,22 @@ impl ScopeIndex {
     /// (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version finds every
     /// version of it, one with a version only that version, `x_FindMatchByAcc`), or several.
     pub(crate) fn finds(&self, id: &ParsedSeqId) -> Option<Finds> {
-        let mut own = Vec::new();
-        scope_keys(id, &mut own);
-        // The weak keys are made only where no own key finds a Bioseq (`finds_keys` asks them
-        // then alone).
-        let mut weak = Vec::new();
-        if !own.iter().any(|&key| self.holds(key)) {
-            weak_keys(id, &mut weak);
+        let mut own = [0u64; 2];
+        let mut own_len = 0;
+        scope_keys_with(id, |key| {
+            own[own_len] = key;
+            own_len += 1;
+        });
+        if let Some(found) = self.found(&own[..own_len]) {
+            return Some(found);
         }
-        self.finds_keys(&own, &weak).0
+        let mut weak = [0u64; 3];
+        let mut weak_len = 0;
+        SeqIdKeys::for_weak(id).weak_with(|key| {
+            weak[weak_len] = key;
+            weak_len += 1;
+        });
+        self.found(&weak[..weak_len])
     }
 
     /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
@@ -545,17 +577,38 @@ impl ScopeIndex {
 /// Whether NCBI's scope finds a Bioseq that has the id `held` for the id `id` (the lookup of
 /// [`ScopeIndex::finds`] in a data source of that one Bioseq).
 pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
-    let (mut held_keys, mut id_keys) = (Vec::new(), Vec::new());
-    scope_keys(held, &mut held_keys);
-    scope_keys(id, &mut id_keys);
-    if held_keys.iter().any(|key| id_keys.contains(key)) {
+    let (mut held_keys, mut held_len) = ([0u64; 2], 0);
+    scope_keys_with(held, |key| {
+        held_keys[held_len] = key;
+        held_len += 1;
+    });
+    let (mut id_keys, mut id_len) = ([0u64; 2], 0);
+    scope_keys_with(id, |key| {
+        id_keys[id_len] = key;
+        id_len += 1;
+    });
+    if held_keys[..held_len]
+        .iter()
+        .any(|key| id_keys[..id_len].contains(key))
+    {
         return true;
     }
-    held_keys.clear();
-    id_keys.clear();
-    kind_keys(held, &mut held_keys);
-    weak_keys(id, &mut id_keys);
-    held_keys.iter().any(|key| id_keys.contains(key))
+    let (mut held_weak, mut held_weak_len) = ([0u64; 3], 0);
+    SeqIdKeys::of(held).kinds_with(|key| {
+        held_weak[held_weak_len] = key;
+        held_weak_len += 1;
+    });
+    if held_weak_len == 0 {
+        return false;
+    }
+    let (mut id_weak, mut id_weak_len) = ([0u64; 3], 0);
+    SeqIdKeys::for_weak(id).weak_with(|key| {
+        id_weak[id_weak_len] = key;
+        id_weak_len += 1;
+    });
+    held_weak[..held_weak_len]
+        .iter()
+        .any(|key| id_weak[..id_weak_len].contains(key))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader

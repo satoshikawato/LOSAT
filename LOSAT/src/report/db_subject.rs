@@ -59,8 +59,8 @@ pub struct ParsedSubject {
     described: u32,
     /// The record of another Bioseq whose title the description line writes, and whether that
     /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT
-    /// holds as a record, not a line of this sequence (`described_as`: a query of the request, in
-    /// blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
+    /// holds as a record, not a line of this sequence (`set_described_as`: a query of the request,
+    /// in blast_formatter, whose molecule is not the database's in tblastn and blastx); `None` for
     /// the lines' own title (`described`).
     described_other: Option<std::sync::Arc<(ParsedSubject, bool)>>,
     /// Whether NCBI's formatters find no Bioseq by the Seq-align id whatever its lookup gives
@@ -4265,26 +4265,25 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
-    /// This record whose description line (outfmt 0 to 4) keeps the id of this sequence and
+    /// Sets this record so its description line (outfmt 0 to 4) keeps the id of this sequence and
     /// writes the title of `record`: the Bioseq that the description's second lookup, by the
     /// display id, gives where that is not a Bioseq of this sequence (a query of the request that
     /// has the display id: its title, the id and the heading, `Length=` and rows staying the
     /// subject's). `protein`: whether that Bioseq is a protein, whose rules `GenerateDefline`
     /// applies to its title ([`ParsedSubject::description_protein`]).
-    pub fn described_as(mut self, record: ParsedSubject, protein: bool) -> Self {
+    pub fn set_described_as(&mut self, record: ParsedSubject, protein: bool) {
         self.described_other = Some(std::sync::Arc::new((record, protein)));
-        self
     }
 
     /// Whether the description line writes the title of another Bioseq
-    /// ([`ParsedSubject::described_as`]).
+    /// ([`ParsedSubject::set_described_as`]).
     pub fn described_by_other(&self) -> bool {
         self.described_other.is_some()
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4075-4093
     /// Whether the Bioseq whose title the description line writes is a protein: that of
-    /// [`ParsedSubject::described_as`], else this sequence's (`protein`, the database's).
+    /// [`ParsedSubject::set_described_as`], else this sequence's (`protein`, the database's).
     pub fn description_protein(&self, protein: bool) -> bool {
         self.described_other
             .as_deref()
@@ -4907,9 +4906,14 @@ impl ParsedSubject {
         self.show_gis
     }
 
+    /// Sets whether the outfmt 0 description line and heading show GIs (`-show_gis`).
+    pub fn set_show_gis(&mut self, show_gis: bool) {
+        self.show_gis = show_gis;
+    }
+
     /// The subject as the outfmt 0 report of a run with or without `-show_gis` shows it.
     pub fn showing_gis(mut self, show_gis: bool) -> Self {
-        self.show_gis = show_gis;
+        self.set_show_gis(show_gis);
         self
     }
 

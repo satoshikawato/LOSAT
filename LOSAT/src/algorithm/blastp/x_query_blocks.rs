@@ -219,12 +219,13 @@
 //!   are updated by a document in the order the documents are written, which is the order of the
 //!   blocks, so a block sees what the search of all queries has at that batch. The refusals
 //!   before the first byte are those of outfmt 8 (with `-db` the definition lines,
-//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string that
-//!   the archive's stream replaces is written with NCBI's posts where its document is written (`write_archive`), in a block as in
-//!   the search of all queries. The errors that NCBI turns into an error archive (`run`) come
-//!   after the documents of the batches before, from the same handle. In a call of several outputs, hit records or an observer
-//!   the plan is refused for 11 as for 15 and 16: the handle's muting and
-//!   messages with several formats were argued for the CLI's shape.
+//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string with a
+//!   byte that the archive's stream replaces is written with NCBI's posts where its document is
+//!   written (`write_archive`), in a block as in the search of all queries. The errors that NCBI
+//!   turns into an error archive (`run`) come after the documents of the batches before, from the
+//!   same handle. In a call of several outputs, hit records or an observer the plan is refused for
+//!   11 as for 15 and 16: the handle's muting and messages with several formats were argued for
+//!   the CLI's shape.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-368,2232-2246

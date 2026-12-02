@@ -30,12 +30,14 @@
 //! search's own hit list size for these formats, so it keeps every Seq-align of the search's
 //! hit lists (outfmt-20261019 S/DESIGN_OF3.md §2.1).
 
+use std::cell::RefCell;
 use std::io::Write;
 
 use crate::blastinput::app::Program;
 use crate::common::GapEditOp;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::archive::options::RequestKind;
+use crate::report::archive::writer::FLUSH_BYTES;
 use crate::report::ostream::{ReportWrite, Site};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, QueryRecord, RunRecord, SubjectRecord};
@@ -2490,6 +2492,7 @@ pub fn write_query(
         query,
         subjects,
         hsps,
+        spill: None,
     };
     write_document(format, &document, buf).map_err(SeqAlignError::Serial)?;
     Ok(true)
@@ -2593,6 +2596,7 @@ pub(crate) fn write_query_to(
         query,
         subjects,
         hsps,
+        spill: None,
     };
     buf.clear();
     let post = |replaced: &ReplacedChar| {
@@ -2638,29 +2642,65 @@ pub(crate) fn write_query_to(
     Ok(())
 }
 
+/// Finalized pieces of a query's Seq-annot handed to `writer` during `write_seq_aligns` once the
+/// encoder holds `FLUSH_BYTES`, keeping single-query output memory bounded like NCBI's streaming
+/// `COStreamBuffer`.
+struct QuerySpill<'w> {
+    writer: &'w mut dyn ReportWrite,
+    error: Option<std::io::Error>,
+}
+
+impl<'w> QuerySpill<'w> {
+    fn flush<E: Encoder>(&mut self, enc: &mut E) {
+        if self.error.is_some() || enc.error().is_some() {
+            return;
+        }
+        if let Err(error) = enc.flush_to(&mut *self.writer, false) {
+            self.error = Some(error);
+        }
+    }
+}
+
 /// One query's document written through `enc` (`Traced` with its post function): nothing on an
 /// error of the encoder (the error); else the object's site, then each write of NCBI's object
 /// stream's buffer (its pieces) handed to `writer` by itself, one insertion into the report's
 /// stream, with the posts where NCBI posts them, and `~CObjectOStream`'s flush (the write's
-/// result). NCBI writes each query's Seq-annot with an object stream of its own, so the positions
-/// of its posts (`line N`, `byte N`) and its buffer start again with each query's document; the
-/// JSON stream escapes such a byte (objostrjson.cpp:731-760) and posts nothing. Where the JSON
-/// stream threw at a NaN or an infinity (`json_throw`), the bytes before the value are written as
-/// NCBI writes them (`hand_on_thrown`), and the throw is returned with the write's result.
+/// result). Finalized pieces are spilled every `FLUSH_BYTES` during `write_seq_aligns` so a large
+/// single-query Seq-annot uses bounded memory. NCBI writes each query's Seq-annot with an object
+/// stream of its own, so the positions of its posts (`line N`, `byte N`) and its buffer start
+/// again with each query's document; the JSON stream escapes such a byte (objostrjson.cpp:731-760)
+/// and posts nothing. Where the JSON stream threw at a NaN or an infinity (`json_throw`), the
+/// bytes before the value are written as NCBI writes them (`hand_on_thrown`), and the throw is
+/// returned with the write's result.
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
 /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:843-861
-fn write_query_object<E, P, D>(
+/// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+fn write_query_object<E, P>(
     mut enc: Traced<E, P>,
-    document: &D,
+    document: &QueryDocument<'_, '_, '_, '_>,
     writer: &mut dyn ReportWrite,
 ) -> anyhow::Result<(std::io::Result<()>, Option<Box<JsonThrow>>)>
 where
     E: Encoder,
     P: FnMut(&ReplacedChar) -> std::io::Result<()>,
-    D: SeqAnnotDocument,
 {
-    write_seq_annot(&mut enc, document);
+    writer.site(Site::Serial)?;
+    let spill = RefCell::new(QuerySpill {
+        writer: &mut *writer,
+        error: None,
+    });
+    let streamed = QueryDocument {
+        run: document.run,
+        query: document.query,
+        subjects: document.subjects,
+        hsps: document.hsps,
+        spill: Some(&spill),
+    };
+    write_seq_annot(&mut enc, &streamed);
+    if let Some(error) = spill.into_inner().error {
+        return Ok((Err(error), None));
+    }
     let thrown = match enc.error() {
         None => None,
         Some(error @ SerialError::JsonDouble(_)) => match json_throw(document) {
@@ -2669,7 +2709,6 @@ where
         },
         Some(error) => return Err(SeqAlignError::Serial(error).into()),
     };
-    writer.site(Site::Serial)?;
     let written = match &thrown {
         None => enc
             .flush_to(&mut *writer, true)
@@ -2787,6 +2826,7 @@ pub(super) fn query_pieces(
             query,
             subjects,
             hsps,
+            spill: None,
         },
     )
 }
@@ -2832,14 +2872,15 @@ pub(crate) fn document_pieces<D: SeqAnnotDocument>(
 }
 
 /// The records of one query's Seq-annot.
-struct QueryDocument<'r, 'a> {
+struct QueryDocument<'r, 'a, 's, 'w> {
     run: &'r RunRecord<'a>,
     query: &'r QueryRecord<'a>,
     subjects: &'r [SubjectRecord<'a>],
     hsps: &'r [HspRecord<'a>],
+    spill: Option<&'s RefCell<QuerySpill<'w>>>,
 }
 
-impl SeqAnnotDocument for QueryDocument<'_, '_> {
+impl SeqAnnotDocument for QueryDocument<'_, '_, '_, '_> {
     fn desc(&self) -> AnnotDesc<'_> {
         AnnotDesc::of_run(self.run)
     }
@@ -2849,15 +2890,31 @@ impl SeqAnnotDocument for QueryDocument<'_, '_> {
     /// search).
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
         let mut segments = Segments::default();
-        write_seq_aligns(
-            enc,
-            self.run,
-            self.query,
-            self.subjects,
-            self.hsps,
-            &mut segments,
-            |_| {},
-        );
+        if let Some(spill) = self.spill {
+            write_seq_aligns(
+                enc,
+                self.run,
+                self.query,
+                self.subjects,
+                self.hsps,
+                &mut segments,
+                |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        spill.borrow_mut().flush(enc);
+                    }
+                },
+            );
+        } else {
+            write_seq_aligns(
+                enc,
+                self.run,
+                self.query,
+                self.subjects,
+                self.hsps,
+                &mut segments,
+                |_| {},
+            );
+        }
     }
 }
 

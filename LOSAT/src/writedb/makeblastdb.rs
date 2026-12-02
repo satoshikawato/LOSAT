@@ -208,8 +208,15 @@ impl MakedbError {
     }
 
     /// The message makeblastdb prints for the error (without the line feed that ends it), as
-    /// bytes ([`WriteDbError::message`]).
+    /// bytes ([`WriteDbError::message`]). NCBI's texts that name NCBI's C++ Toolkit read in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12).
     pub fn message(&self) -> Vec<u8> {
+        crate::wording::internal_names_bytes(&self.ncbi_message()).into_owned()
+    }
+
+    /// [`MakedbError::message`] before LOSAT's words: NCBI's texts as the producers hold them.
+    fn ncbi_message(&self) -> Vec<u8> {
         match self {
             MakedbError::Build(error) => error.message(),
             // LOSAT's refusal of a database where NCBI crashes or reads memory outside its

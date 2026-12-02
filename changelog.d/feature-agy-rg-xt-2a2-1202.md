@@ -3,4 +3,6 @@
   query (a generated `lcl|Query_N` or a `-parse_deflines` ID) is no longer loaded from the
   database during report walks or batch prefetch, matching NCBI BLAST+ 2.17.0: a damaged taxonomy
   database (`taxdb.btd`/`taxdb.bti`) writes no taxonomy messages or refusal for such a subject,
-  and a bulk-prefetch holder is not loaded for it (`PD-LOSAT-NCBI-DEFECTS` 1.143).
+  a bulk-prefetch holder is not loaded for it (`PD-LOSAT-NCBI-DEFECTS` 1.143), and
+  `-parse_deflines` self-searches execute fewer instructions (`-8.5 %` on megablast and `-3.4 %` on
+  `blastn -task blastn` in callgrind Ir).

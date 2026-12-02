@@ -2824,16 +2824,7 @@ pub(super) fn print_object(
             } else {
                 query_row
             };
-            // The texts of the load of the row's subject where the prefetch did not load it, then
-            // of the row's lookups of the taxonomy database, follow the rows before it.
-            if let Some(text) = row_loads
-                .remove(&row.subject)
-                .filter(|text| !text.is_empty())
-            {
-                sink.write(&out)?;
-                out.clear();
-                sink.post(&text);
-            }
+            // The texts of the row's lookups of the taxonomy database follow the rows before it.
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).

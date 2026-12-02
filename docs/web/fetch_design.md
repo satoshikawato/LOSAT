@@ -149,7 +149,7 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    変わる（2026_03）ので、固定した hash は次の release で Example を壊す。表は URL、その場の一文の大きさ（「Downloads 8.0 MB from
    ftp.ncbi.nlm.nih.gov」、実測の値）、ファイル名、出典と利用条件だけ。保存した写しが来たものを記録する：URL、版（FTP は
    Last-Modified の日付、UniProt は X-UniProt-Release）、取得と保存の大きさ、日時。鍵は表の id と URL（URL が変われば別物）。
-   検索の入力は今までどおり SHA-256 で識別される（RunInput.sha256 とレコードごとの hash）。写しはそのまま使う（要求しない、
+   検索の入力は今までどおり SHA-256 で識別される（RunInput.sha256）。写しはそのまま使う（要求しない、
    オフラインで動く）。新しい release は「Delete」の後に取り直す。
 3. **UniProt の stream の構文**は 11-03 の記録どおりで正しい。500 は UniProt 側の間欠的なもの（同じ URL が 500 を 3 回の後 12/12 回
    200、他の分類群も初回 500 の後 200）。失敗は「rest.uniprot.org answered HTTP 500: try again in a moment.」と出し、ボタンを

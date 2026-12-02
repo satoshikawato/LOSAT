@@ -34,8 +34,11 @@ pub struct IndexFile {
     pub num_oids: u32,
     /// Total number of residues or bases in the volume.
     pub volume_length: u64,
-    /// Length of the longest sequence.
-    pub max_length: u32,
+    /// Length of the longest sequence ([`IndexFile::max_length`]).
+    max_length: u32,
+    /// The first read of the header that passes NCBI's mapping of the file, if one does: the
+    /// fields from there on hold no value of the file (`IndexFile::require`).
+    past: Option<HeaderPast>,
     layout: ArrayLayout,
     offsets: Offsets,
 }
@@ -110,6 +113,69 @@ impl From<SeqDbError> for ReadFault {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:175-206
+/// A field of an index file's header that can lie past NCBI's mapping of the file, in the order
+/// NCBI's constructor reads them. The version, the type, the volume number and the length of the
+/// title lie in the first 16 bytes, inside the first 4 KiB page of every mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HeaderField {
+    /// The title.
+    Title,
+    /// The name of the LMDB file (version 5 only).
+    LmdbFile,
+    /// The date.
+    Date,
+    /// The number of sequences (from here on NCBI's offset arrays follow).
+    NumOids,
+    /// The total length of the sequences.
+    VolumeLength,
+    /// The length of the longest sequence.
+    MaxLength,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:984-988
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:999-1013
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1093-1102
+// NCBI cuts the title and each volume's date at their first NUL (`x_FixString`) before any use,
+// so when such a string passes the mapping after a NUL inside it, the bytes past the mapping are
+// never used: the value is known up to that NUL (kept, so that the volumes' titles joined by the
+// alias walk are cut where NCBI cuts them).
+/// The first read of an index file's header that passes NCBI's mapping of the file: what NCBI
+/// reads there, and every field after it, comes from the memory that follows its mapping (or it
+/// faults). A field before it is known; the field itself is known when it is a string NCBI cuts
+/// at its first NUL and the bytes inside the mapping hold one (`cut`: the value ends after it).
+#[derive(Debug)]
+struct HeaderPast {
+    field: HeaderField,
+    cut: bool,
+    wanted: u64,
+    at: u64,
+    file_len: u64,
+    mapped_len: u64,
+}
+
+impl HeaderPast {
+    /// Whether `field` holds the value NCBI uses, whatever the memory past the mapping holds.
+    fn knows(&self, field: HeaderField) -> bool {
+        field < self.field || (field == self.field && self.cut)
+    }
+
+    /// The refusal of a read of `field` (`past_mapping` of the read that passed the mapping).
+    fn require(&self, field: HeaderField, path: &Path) -> Result<(), SeqDbError> {
+        if self.knows(field) {
+            return Ok(());
+        }
+        Err(past_mapping(
+            path,
+            "header",
+            self.wanted,
+            self.at,
+            self.file_len,
+            self.mapped_len,
+        ))
+    }
+}
+
 /// The one refusal of a read of the index file `path` that passes NCBI's mapping of it:
 /// `wanted` bytes at `at` of its `part` (its header, `IndexFile::read_header`, or its offset
 /// arrays, `IndexFile::entries_at`), the file having `file_len` bytes and the mapping
@@ -130,6 +196,32 @@ fn past_mapping(
              NCBI reads memory past its mapping there, whose bytes, or whether NCBI faults, \
              depend on its memory map"
         ),
+    }
+}
+
+/// Why `IndexFile::read_fields` stops before the end of the header.
+enum FieldFault {
+    /// A read passes the mapping of the file.
+    Past(HeaderPast),
+    /// Any other error.
+    Error(SeqDbError),
+}
+
+impl FieldFault {
+    /// The stop of `fault`, a read of `field` (`cut`: `HeaderPast::cut`) in a file of `file_len`
+    /// bytes.
+    fn of(field: HeaderField, cut: bool, fault: ReadFault, file_len: u64) -> Self {
+        match fault {
+            ReadFault::PastEnd { wanted, at, len } => Self::Past(HeaderPast {
+                field,
+                cut,
+                wanted: wanted as u64,
+                at,
+                file_len,
+                mapped_len: len,
+            }),
+            ReadFault::Error(error) => Self::Error(error),
+        }
     }
 }
 
@@ -195,7 +287,8 @@ impl<'a, S: Source + ?Sized> Cursor<'a, S> {
     // more is negative there, so `std::string` throws `std::length_error` before it reads a byte,
     // and the volume set gives its own error for it (NCBI BLAST+ 2.17.0, every program: rows pg4
     // and ng4 of line RG item T8j).
-    fn string(&mut self) -> Result<Vec<u8>, ReadFault> {
+    /// The length of the string at the cursor.
+    fn string_len(&mut self) -> Result<usize, ReadFault> {
         let len = self.be_u32()?;
         if i32::try_from(len).is_err() {
             return Err(ReadFault::Error(SeqDbError::Format {
@@ -203,12 +296,35 @@ impl<'a, S: Source + ?Sized> Cursor<'a, S> {
                 message: VOLUMES_NOT_CONSTRUCTED.to_string(),
             }));
         }
-        let len = len as usize;
+        Ok(len as usize)
+    }
+
+    /// The `len` bytes of a string at the cursor (after its length, `string_len`).
+    fn string_body(&mut self, len: usize) -> Result<Vec<u8>, ReadFault> {
         // The length is checked before the buffer is allocated.
         let at = self.skip(len)?;
         let mut value = vec![0u8; len];
         self.source.read_at(&mut value, at)?;
         Ok(value)
+    }
+
+    /// The bytes of the mapping from the cursor up to its first NUL, the NUL included, if one
+    /// lies there (read 4 KiB at a time: the length that passed the mapping is not allocated).
+    fn up_to_nul(&self) -> Result<Option<Vec<u8>>, SeqDbError> {
+        let end = self.source.len();
+        let mut chunk = [0u8; 4096];
+        let mut at = self.pos;
+        while at < end {
+            let len = (end - at).min(chunk.len() as u64) as usize;
+            self.source.read_at(&mut chunk[..len], at)?;
+            if let Some(nul) = chunk[..len].iter().position(|&byte| byte == 0) {
+                let mut value = vec![0u8; (at - self.pos) as usize + nul + 1];
+                self.source.read_at(&mut value, self.pos)?;
+                return Ok(Some(value));
+            }
+            at += len as u64;
+        }
+        Ok(None)
     }
 }
 
@@ -224,6 +340,7 @@ struct Fixed {
     num_oids: u32,
     volume_length: u64,
     max_length: u32,
+    past: Option<HeaderPast>,
     layout: ArrayLayout,
 }
 
@@ -304,6 +421,7 @@ struct Header {
     num_oids: u32,
     volume_length: u64,
     max_length: u32,
+    past: Option<HeaderPast>,
 }
 
 /// The big-endian offsets in `bytes`.
@@ -324,7 +442,9 @@ impl IndexFile {
     /// The header of the index file `file` of a database of `seqtype`, as NCBI's constructor
     /// reads it, whatever follows it (the arrays are not looked at).
     ///
-    /// The errors are those of [`IndexFile::read_header`], and the type's.
+    /// The errors are those of [`IndexFile::read_header`], the type's, and the refusal of a
+    /// header whose fields up to the total length are not all inside NCBI's mapping of the file
+    /// (`HeaderPast`).
     pub(crate) fn read_mapped_header(
         file: &DbFile,
         seqtype: SeqType,
@@ -347,6 +467,11 @@ impl IndexFile {
                 message: "Error: requested sequence type does not match DB.".to_string(),
             });
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1706-1730
+        // The metadata read the totals, the title and the date, not the longest length.
+        if let Some(past) = &header.past {
+            past.require(HeaderField::VolumeLength, path)?;
+        }
         Ok(VolumeHeader {
             title: header.title,
             lmdb_file: header.lmdb_file,
@@ -363,15 +488,16 @@ impl IndexFile {
     // field that ends past the last page of the mapping is read from whatever memory follows it
     // (NCBI BLAST+ 2.17.0 with a title of 5,000 bytes in a file of one page: SIGSEGV in most
     // programs, values that are not in the file in `blastdbcmd -info`; with 8,192 bytes it
-    // completes: line RG item T8j).
+    // completes: line RG item T8j; with 65,536 bytes SIGBUS or `Could not construct all
+    // volumes.` from run to run, as the memory map lies: item T8t).
     /// The values before the arrays: what the constructor of `CSeqDBIdxFile` reads, in its
     /// order, up to the longest sequence's length. Every reader of an index file reads it here
     /// first, so this is the one producer of the refusal of a file of no bytes
-    /// ([`SeqDbError::NcbiCrashes`]), of the refusal of a header that ends past the mapping of
-    /// the file ([`past_mapping`], as for an entry of the arrays: what NCBI reads there, or
-    /// whether it faults, depends on its memory) and of NCBI's error of a string whose length
-    /// has its bit 31 set
-    /// ([`VOLUMES_NOT_CONSTRUCTED`], `Cursor::string`).
+    /// ([`SeqDbError::NcbiCrashes`]), of NCBI's error of a string whose length has its bit 31
+    /// set ([`VOLUMES_NOT_CONSTRUCTED`], `Cursor::string_len`) and of the first read that passes
+    /// the mapping of the file ([`HeaderPast`]): the fields from there on are unknown, and each
+    /// reader refuses the first one it needs ([`past_mapping`], as for an entry of the arrays:
+    /// what NCBI reads there, or whether it faults, depends on its memory; `IndexFile::require`).
     fn read_header<S: Source + ?Sized>(
         cursor: &mut Cursor<'_, S>,
         path: &Path,
@@ -384,46 +510,95 @@ impl IndexFile {
             });
         }
         let file_len = cursor.source.file_len();
-        Self::read_fields(cursor, path).map_err(|fault| match fault {
+        // The first 16 bytes lie inside the first page of the mapping.
+        let fault = |fault: ReadFault| match fault {
             ReadFault::PastEnd { wanted, at, len } => {
                 past_mapping(path, "header", wanted as u64, at, file_len, len)
             }
             ReadFault::Error(error) => error,
-        })
-    }
-
-    /// The fields of [`IndexFile::read_header`], read from the cursor in NCBI's order.
-    fn read_fields<S: Source + ?Sized>(
-        cursor: &mut Cursor<'_, S>,
-        path: &Path,
-    ) -> Result<Header, ReadFault> {
-        let version = cursor.be_u32()?;
+        };
+        let version = cursor.be_u32().map_err(fault)?;
         let dbv5 = version == 5;
         if !dbv5 && version != 4 {
-            return Err(ReadFault::Error(SeqDbError::Format {
+            return Err(SeqDbError::Format {
                 path: path.to_path_buf(),
                 message: "Error: Not a valid version 4 or 5 database.".to_string(),
-            }));
+            });
         }
-        let db_seqtype = cursor.be_u32()?;
-        let volume_number = if dbv5 { Some(cursor.be_u32()?) } else { None };
-        let title = cursor.string()?;
-        let lmdb_file = if dbv5 { Some(cursor.string()?) } else { None };
-        let date = cursor.string()?;
-        let num_oids = cursor.be_u32()?;
-        let volume_length = cursor.broken_u64()?;
-        let max_length = cursor.be_u32()?;
-        Ok(Header {
+        let db_seqtype = cursor.be_u32().map_err(fault)?;
+        let volume_number = if dbv5 {
+            Some(cursor.be_u32().map_err(fault)?)
+        } else {
+            None
+        };
+        let mut header = Header {
             version,
             db_seqtype,
             volume_number,
-            title,
-            lmdb_file,
-            date,
-            num_oids,
-            volume_length,
-            max_length,
-        })
+            title: Vec::new(),
+            lmdb_file: dbv5.then(Vec::new),
+            date: Vec::new(),
+            num_oids: 0,
+            volume_length: 0,
+            max_length: 0,
+            past: None,
+        };
+        match Self::read_fields(cursor, &mut header) {
+            Ok(()) => {}
+            Err(FieldFault::Past(past)) => header.past = Some(past),
+            Err(FieldFault::Error(error)) => return Err(error),
+        }
+        Ok(header)
+    }
+
+    /// The fields of [`IndexFile::read_header`] after the volume number, read from the cursor
+    /// into `header` in NCBI's order up to the first that passes the mapping.
+    fn read_fields<S: Source + ?Sized>(
+        cursor: &mut Cursor<'_, S>,
+        header: &mut Header,
+    ) -> Result<(), FieldFault> {
+        let file_len = cursor.source.file_len();
+        let at = move |field| move |fault| FieldFault::of(field, false, fault, file_len);
+        // The title and the date: NCBI uses them up to their first NUL (`HeaderPast`).
+        let len = cursor.string_len().map_err(at(HeaderField::Title))?;
+        Self::fixed_string(cursor, HeaderField::Title, len, &mut header.title)?;
+        if let Some(lmdb_file) = &mut header.lmdb_file {
+            let len = cursor.string_len().map_err(at(HeaderField::LmdbFile))?;
+            *lmdb_file = cursor.string_body(len).map_err(at(HeaderField::LmdbFile))?;
+        }
+        let len = cursor.string_len().map_err(at(HeaderField::Date))?;
+        Self::fixed_string(cursor, HeaderField::Date, len, &mut header.date)?;
+        header.num_oids = cursor.be_u32().map_err(at(HeaderField::NumOids))?;
+        header.volume_length = cursor.broken_u64().map_err(at(HeaderField::VolumeLength))?;
+        header.max_length = cursor.be_u32().map_err(at(HeaderField::MaxLength))?;
+        Ok(())
+    }
+
+    /// Reads into `value` the `len` bytes of the string `field` at the cursor, which NCBI cuts
+    /// at its first NUL. When they pass the mapping, `value` is the bytes inside it up to a NUL
+    /// there, which is the value NCBI uses (`HeaderPast::cut`), if one lies there.
+    fn fixed_string<S: Source + ?Sized>(
+        cursor: &mut Cursor<'_, S>,
+        field: HeaderField,
+        len: usize,
+        value: &mut Vec<u8>,
+    ) -> Result<(), FieldFault> {
+        let file_len = cursor.source.file_len();
+        match cursor.string_body(len) {
+            Ok(read) => {
+                *value = read;
+                Ok(())
+            }
+            Err(fault @ ReadFault::PastEnd { .. }) => {
+                let cut = cursor.up_to_nul().map_err(FieldFault::Error)?;
+                let known = cut.is_some();
+                if let Some(cut) = cut {
+                    *value = cut;
+                }
+                Err(FieldFault::of(field, known, fault, file_len))
+            }
+            Err(error) => Err(FieldFault::of(field, false, error, file_len)),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:175-235
@@ -458,6 +633,7 @@ impl IndexFile {
             num_oids,
             volume_length,
             max_length,
+            past,
         } = Self::read_header(&mut cursor, path)?;
         // Only the tests look at the version and the volume number.
         #[cfg(not(test))]
@@ -478,7 +654,12 @@ impl IndexFile {
         // NCBI's `int` (`IndexFile::ncbi_num_oids`): its volume holds no OID, and no entry is
         // read (NCBI BLAST+ 2.17.0 with 2^31 and 2^32 - 1: line RG item T8m).
         let region_bytes = u64::from(num_oids.wrapping_add(1).wrapping_mul(4));
-        let hdr_at = cursor.pos;
+        // Past a read that passed the mapping the arrays start past it too: no entry of them lies
+        // inside the mapping (`entries_at` refuses every one).
+        let hdr_at = match &past {
+            Some(past) => past.at + past.wanted,
+            None => cursor.pos,
+        };
         let seq_at = hdr_at + region_bytes;
         let amb_at = match seqtype {
             SeqType::Nucleotide => seq_at + region_bytes,
@@ -495,6 +676,7 @@ impl IndexFile {
             num_oids,
             volume_length,
             max_length,
+            past,
             layout: ArrayLayout {
                 path: path.to_path_buf(),
                 hdr_at,
@@ -519,6 +701,7 @@ impl IndexFile {
             num_oids: fixed.num_oids,
             volume_length: fixed.volume_length,
             max_length: fixed.max_length,
+            past: fixed.past,
             layout: fixed.layout,
             offsets,
         }
@@ -586,6 +769,8 @@ impl IndexFile {
     /// inside the array. Entries that pass the mapping of the file are refused
     /// ([`past_mapping`]): what NCBI reads there, or whether it faults, depends on its memory.
     fn entries_at(&self, region: Region, first: usize, count: usize) -> Result<u64, SeqDbError> {
+        // The count of entries is not known past the mapping either.
+        self.require(HeaderField::NumOids)?;
         let entries = match (region, self.seqtype) {
             (Region::Ambiguity, SeqType::Protein) => 0,
             _ => u64::from(self.num_oids) + 1,
@@ -779,6 +964,39 @@ impl IndexFile {
     /// Whether the arrays are held in memory (`parse`) rather than read from the file.
     pub fn holds_offsets(&self) -> bool {
         matches!(self.offsets, Offsets::Held(_))
+    }
+
+    /// Whether `field` of the header and every field before it hold what NCBI reads (not past
+    /// NCBI's mapping of the file, `HeaderPast`): else the refusal of the first read of the header
+    /// that passed the mapping ([`past_mapping`]), the one refusal of every reader that needs a
+    /// field from there on.
+    pub(crate) fn require(&self, field: HeaderField) -> Result<(), SeqDbError> {
+        match &self.past {
+            Some(past) => past.require(field, &self.layout.path),
+            None => Ok(()),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:175-206
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:217-233
+    /// What opening the database needs of this volume's header: the fields up to `uses` (`None`:
+    /// none past the volume number; a database opened for its searches, its counts or its
+    /// sequences needs the total length, `HeaderField::VolumeLength`) and, in version 5, the name
+    /// of the LMDB file, which NCBI's open compares across the volumes.
+    pub(crate) fn require_open(&self, uses: Option<HeaderField>) -> Result<(), SeqDbError> {
+        let lmdb = self.lmdb_file.is_some().then_some(HeaderField::LmdbFile);
+        match uses.max(lmdb) {
+            Some(field) => self.require(field),
+            None => Ok(()),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:557-560
+    /// `CSeqDBIdxFile::GetMaxLength`: the stored length of the longest sequence, refused
+    /// where it lies past NCBI's mapping of the file (`require`).
+    pub(crate) fn max_length(&self) -> Result<u32, SeqDbError> {
+        self.require(HeaderField::MaxLength)?;
+        Ok(self.max_length)
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:544-548

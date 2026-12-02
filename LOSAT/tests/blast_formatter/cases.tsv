@@ -1357,6 +1357,9 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from of6_bx_empty_s0_seqs on (line DBID item hr2dl, review 4, 2026-11-30): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build, as the rows of6_bx on), every NCBI run under unshare -rn as tests/masker_fixtures.rs runs the row (of6_bx_empty, rerun with them, gave its frozen bytes). in/bx_empty_s0.asn and in/bx_empty_q0.asn: in/bx_empty.asn with the subject's (the query's) interval of its HSP of length 0 at position 0, from 0 to 4294967295 (the unsigned TSeqPos of from - 1): GetSeqString reads GetSeqData(0, 0), no letter (a saturating to + 1 had read the whole sequence).
+of6_bx_empty_s0_seqs	-archive in/bx_empty_s0.asn -outfmt '6 qseq sseq'
+of6_bx_empty_q0_seqs	-archive in/bx_empty_q0.asn -outfmt '6 qseq sseq'
 # Rows from kb12d_bn_G_ap_flt_0 on (line RG-KB item 12d, 2026-11-29): NCBI BLAST+ 2.17.0 on ws (env_blast), archives by blastn/blastp -db ../db_search/kb12d/... -outfmt 11, every NCBI run under unshare -rn: a query with a generated id (lcl|Query_1, no -parse_deflines) whose masks (blastn DUST; blastp -lcase_masking) lie beside its alignment, against ../db_search/kb12d/db_blastn and db_blastp (by ../db_search/kb12d/q_blastn_G_ap_flt.fa and q_blastp_G_ap_lc.fa): pairwise output (outfmt 0, -html, 1 and 3) draws the archive's query masks as NCBI does (LOSAT refused them before item 12d).
 kb12d_bn_G_ap_flt_0	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0
 kb12d_bn_G_ap_flt_0h	-archive in/kb12d_blastn_G_ap_flt.asn -outfmt 0 -html

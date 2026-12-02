@@ -517,8 +517,8 @@ fn dev_stdin_from_a_pipe_gives_the_regular_files_document_for_outfmt_5() {
     fs::remove_dir_all(dir).ok();
 }
 
-// Where the copy cannot be made (here the temporary directory does not exist; the WASI command has
-// none), the run stops before the search with LOSAT's message, as RPSTBLASTN's does.
+// Where the copy cannot be made (here the temporary directory does not exist; the WASI command
+// makes it in the current directory), the run stops before the search with LOSAT's message, as RPSTBLASTN's does.
 #[cfg(unix)]
 #[test]
 fn a_pipe_query_that_cannot_be_copied_is_refused_for_outfmt_5() {

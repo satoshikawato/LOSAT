@@ -457,7 +457,7 @@ impl PsiblastArgs {
     /// (psiblast_app.cpp:482-505, `report::tabular::TabularSpec::of_app`). `strategy`: the run
     /// writes a search strategy file (`-export_search_strategy`), before which NCBI reads no
     /// `-outfmt`. `app`: psiblast or deltablast (`deltablast::args`), both of which write
-    /// `writes_outfmt` (0..=12, 18, 20; the refusal names `BlastpApp::name`). `phi`: the run has
+    /// `writes_outfmt` (the refusal names `BlastpApp::name`). `phi`: the run has
     /// `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's engine error
     /// (`blast_engine/phi_hooks.rs`); its refusal of formats 5 and 11 comes after NCBI's errors of
     /// the pattern's search (`phi_hooks::phi_limits`).
@@ -482,11 +482,12 @@ impl PsiblastArgs {
         if ReportFormat::from_number(choice.number).is_some() {
             // With a pattern: PHI-BLAST's reports (`report_write::write_phi_report`), formats
             // 8, 9 and 12 (which reach NCBI's engine error), and 5 and 11 (`phi_limits`).
-            // Without a pattern: psiblast and deltablast write `writes_outfmt` (0..=12, 18, 20).
+            // Without a pattern: `writes_outfmt` (psiblast 0..=16, 18, 20; deltablast 0..=12, 18,
+            // 20).
             let allowed = if phi {
-                matches!(choice.number, 0 | 5..=12 | 20)
+                matches!(choice.number, 0 | 5..=16 | 20)
             } else {
-                writes_outfmt(choice.number)
+                writes_outfmt(app, choice.number)
             };
             if !allowed {
                 bail!(
@@ -504,10 +505,15 @@ impl PsiblastArgs {
 /// Whether LOSAT's psiblast writes the output format `number` for its queries (FASTA, `-in_pssm`
 /// and `-in_msa`, at any `-num_iterations`, `-db` and `-subject`): the one rule of the command
 /// line's refusal (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of
-/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes all
-/// but the XML2 and JSON documents of outfmt 13 to 16 (item PS15b-2 of line PS, its second part).
-pub(crate) fn writes_outfmt(number: i32) -> bool {
-    matches!(number, 0..=12 | 18 | 20)
+/// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
+/// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
+/// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
+/// but those four (item PS15b-6 of line PS).
+pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
+    match number {
+        13..=16 => app == BlastpApp::Psiblast,
+        _ => matches!(number, 0..=12 | 18 | 20),
+    }
 }
 
 #[cfg(test)]

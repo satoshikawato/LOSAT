@@ -637,6 +637,11 @@ pub(crate) const AMBIGUITY_DATA_ERROR: &str = "File error: could not get ambigui
 /// (`IndexFile::read_header`).
 pub(crate) const VOLUMES_NOT_CONSTRUCTED: &str = "Error: Could not construct all volumes.";
 
+/// What a database opened for its searches, its counts or its sequences needs of each volume's
+/// index header (`index::IndexFile::require_open`): every field up to the total length (the
+/// longest length is checked where it is read, `SeqDb::max_length`).
+pub(crate) const OPEN_USES: Option<index::HeaderField> = Some(index::HeaderField::VolumeLength);
+
 /// The texts of `SeqDbError::Format` that are NCBI's own: the errors NCBI
 /// raises for the same file with the same words. Every other format error is
 /// LOSAT's (a damaged file that NCBI reads past the end of its mapping).
@@ -1668,7 +1673,8 @@ const HEADER_CACHE_SLOTS: usize = 256;
 struct Counts {
     num_seqs: i32,
     total_length: u64,
-    max_length: u64,
+    /// `None` where a volume's lies past NCBI's mapping of its index file (`SeqDb::max_length`).
+    max_length: Option<u64>,
     min_length: i32,
 }
 
@@ -1785,7 +1791,20 @@ impl SeqDb {
     /// ask for them (`Volume::open_as`). The name is the bytes of NCBI's `std::string`
     /// (`utils::os_bytes`), UTF-8 or not.
     pub fn open_in(name: &[u8], seqtype: SeqType, path: &SearchPath) -> Result<Self, SeqDbError> {
-        let db = Self::open_search_in(name, seqtype, path)?;
+        Self::open_in_using(name, seqtype, path, OPEN_USES)
+    }
+
+    /// [`SeqDb::open_in`] for a reader that uses the fields of a volume's index header up to
+    /// `uses` alone (`None`: none of them; `blastdbcmd -list` of its letters): where one volume
+    /// is named, a field after them may lie past NCBI's mapping of the file
+    /// (`index::IndexFile::require_open`).
+    pub(crate) fn open_in_using(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        uses: Option<index::HeaderField>,
+    ) -> Result<Self, SeqDbError> {
+        let db = Self::open_search_using(name, seqtype, path, uses)?;
         db.check_alias_values()?;
         Ok(db)
     }
@@ -1817,9 +1836,19 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
     ) -> Result<Self, SeqDbError> {
+        Self::open_search_using(name, seqtype, path, OPEN_USES)
+    }
+
+    /// [`SeqDb::open_search_in`] with the fields `uses` of [`SeqDb::open_in_using`].
+    fn open_search_using(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        uses: Option<index::HeaderField>,
+    ) -> Result<Self, SeqDbError> {
         let mut tree = alias::resolve_in(name, seqtype, path)?;
         let gi_masks = tree.gi_masks.take();
-        let mut db = Self::open_tree(tree, name, seqtype)?;
+        let mut db = Self::open_tree(tree, name, seqtype, uses)?;
         db.search_path = Some(path.clone());
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:81-91
         // (`m_UseGiMask` from the alias file's mask list): a database whose alias file names GI
@@ -2206,7 +2235,7 @@ impl SeqDb {
             alias::LocalCopy::CurrentDir,
             &SearchPath::current_dir(),
         )?;
-        Self::open_tree(tree, name.as_bytes(), seqtype)
+        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1612-1616
@@ -2303,11 +2332,13 @@ impl SeqDb {
     // over the volumes when no alias file has the keys NSEQ and LENGTH, or
     // when their values equal the sums below their nodes (`alias::check_sums`,
     // which rejects every other value).
-    /// Opens the volumes of a resolved database (`name` is for messages).
+    /// Opens the volumes of a resolved database (`name` is for messages), whose readers use the
+    /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]).
     fn open_tree(
         tree: alias::AliasTree,
         name: &[u8],
         seqtype: SeqType,
+        uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
         let mut volume_starts = Vec::with_capacity(tree.volumes.len() + 1);
@@ -2316,9 +2347,19 @@ impl SeqDb {
         let mut negative: Option<PathBuf> = None;
         let mut holding: Option<PathBuf> = None;
         let mut total_length: u64 = 0;
-        let mut max_length: i32 = 0;
+        let mut max_length: Option<i32> = Some(0);
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1189-1192
+        // NCBI's constructor walks every volume's counts. For one volume named alone they reach
+        // nothing but what its reader writes; below an alias file they meet its values
+        // (`alias::check_sums`), so every volume's must be known.
+        let uses = if tree.volumes.len() == 1 && tree.root.subnodes.is_empty() {
+            uses
+        } else {
+            uses.max(OPEN_USES)
+        };
         for volume_name in &tree.volumes {
             let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
+            volume.index().require_open(uses)?;
             volume_starts.push(num_oids as u32);
             num_oids += u64::from(volume.num_oids());
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
@@ -2362,7 +2403,10 @@ impl SeqDb {
             // starts its maximum at `0`, so a volume whose stored longest length is `2^31` or more
             // contributes `0`, for a protein and a nucleotide database alike (blastdbcmd `-info`:
             // `Longest sequence: 0 bases`, frozen row `hm_info` of `nonasc_xprog`).
-            max_length = max_length.max(volume.index().max_length as i32);
+            max_length = match volume.index().max_length() {
+                Ok(longest) => max_length.map(|max| max.max(longest as i32)),
+                Err(_) => None,
+            };
             volumes.push(volume);
         }
         volume_starts.push(num_oids as u32);
@@ -2410,7 +2454,7 @@ impl SeqDb {
         let counts = Counts {
             num_seqs: ncbi_num_oids as i32,
             total_length,
-            max_length: max_length as u64,
+            max_length: max_length.map(|max| max as u64),
             min_length: BLAST_SEQSRC_MINLENGTH,
         };
         let mut db = Self {
@@ -2854,21 +2898,31 @@ impl SeqDb {
     /// `CSeqDB::GetMaxLength`: the longest length of the volumes (an alias file's
     /// `MAX_SEQ_LENGTH` is never read), with a list of NCBI's scan as `total_length` (an `int` in
     /// NCBI, which a nucleotide of `2^31` bases or more passes: approved exception 40).
-    pub fn max_length(&self) -> u64 {
-        self.counts.max_length
+    /// A volume's that lies past NCBI's mapping of its index file is refused here
+    /// (`index::IndexFile::max_length`), where NCBI reads it.
+    pub fn max_length(&self) -> Result<u64, SeqDbError> {
+        match self.counts.max_length {
+            Some(longest) => Ok(longest),
+            None => Err(self
+                .volumes
+                .iter()
+                .find_map(|volume| volume.index().max_length().err())
+                .expect("a volume's longest length is unknown")),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:231-261
     /// Whether NCBI's traceback fetches only parts of a sequence of this database
     /// (`s_SeqDbGetSupportsPartialFetching`): a nucleotide database whose longest sequence has
     /// 5000 bases or more and whose mean length (`GetTotalLength` over `GetNumSeqs`, at least 1,
-    /// cut to NCBI's `Int4`) is 2048 or more.
-    pub fn supports_partial_fetching(&self) -> bool {
-        if self.seqtype != SeqType::Nucleotide || (self.max_length() as i32) < 5000 {
-            return false;
+    /// cut to NCBI's `Int4`) is 2048 or more. The error is that of `max_length`, which a
+    /// protein database does not read.
+    pub fn supports_partial_fetching(&self) -> Result<bool, SeqDbError> {
+        if self.seqtype != SeqType::Nucleotide || (self.max_length()? as i32) < 5000 {
+            return Ok(false);
         }
         let num_seqs = i64::from(self.ncbi_num_seqs().max(1));
-        ((self.total_length() as i64) / num_seqs) as i32 >= 2048
+        Ok(((self.total_length() as i64) / num_seqs) as i32 >= 2048)
     }
 
     /// `CSeqDB::GetMinLength`: without a list the walk of `MIN_SEQ_LENGTH` (0 for a branch of

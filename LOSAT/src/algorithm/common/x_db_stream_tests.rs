@@ -844,7 +844,7 @@ fn an_overrun_fails_only_the_reads_that_pass_its_reach() {
     std::fs::write(&nsq_path, &nsq).unwrap();
 
     let db = SeqDb::open(dir.join("swap").to_str().unwrap(), SeqType::Nucleotide).unwrap();
-    assert!(db.supports_partial_fetching());
+    assert!(db.supports_partial_fetching().unwrap());
     let block = db.read_nucleotide_search_sequence(0).unwrap();
     let length = block.nucleotide_len(0).unwrap();
     let (runs, reach) = block.ambiguity_runs_reach(0, length).unwrap();
@@ -856,7 +856,7 @@ fn an_overrun_fails_only_the_reads_that_pass_its_reach() {
     let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
     let store = stream.read(0).unwrap();
     assert!(stream.ambiguity_unread(0));
-    assert!(stream.x_descending(0));
+    assert!(stream.x_descending(0).unwrap());
     let held = PackedNucleotide::from_stored(block.nucleotide_packed(0), length, &runs);
     assert_eq!(store.ambiguity_runs(), held.ambiguity_runs());
     assert!(!store.ambiguity_runs().is_empty());

@@ -861,8 +861,14 @@ impl BlastnDatabase {
         gapped: bool,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
-        let subjects: Vec<shared::PrefetchSubject<'_>> =
-            Self::prefetch_subjects(titles, hit_lists, gapped, SubjectFetch::Every).collect();
+        let subjects: Vec<shared::PrefetchSubject<'_>> = Self::prefetch_subjects(
+            titles,
+            hit_lists,
+            gapped,
+            SubjectFetch::Every,
+            (crate::report::query_bioseq::FoundFrom::default(), 0, 0),
+        )
+        .collect();
         let loads = shared::walk_prefetch(&self.taxdb, run, &subjects, queries);
         shared::batch_prefetch(
             &self.db,
@@ -985,8 +991,13 @@ impl BlastnDatabase {
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
             // BLASTN's prefetched set is its reported set.
             move |span, hit_lists, loads| {
-                Self::prefetch_subjects(titles, hit_lists, gapped, loads.reported_rows())
-                    .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
+                Self::prefetch_subjects(
+                    titles,
+                    hit_lists,
+                    gapped,
+                    loads.reported_rows(),
+                    (seen, span.start, span.end),
+                )
             },
         )
     }
@@ -994,12 +1005,14 @@ impl BlastnDatabase {
     /// The sequences that the prefetch of the query batch whose final hit lists are `hit_lists`
     /// reads (`batch_prefetch`), or, as its reports read them where the prefetch is off, those
     /// whose rows read them (`rows`, by each HSP's `num_ident`; BLASTN's formatter does not fetch
-    /// for the identities, so its rows read every subject or none).
+    /// for the identities, so its rows read every subject or none), leaving out those that the
+    /// batch's scope finds as a query (`seen` over `start..end`).
     fn prefetch_subjects<'s>(
         titles: &'s DatabaseTitles,
         hit_lists: &'s [Option<BlastnHitList>],
         gapped: bool,
         rows: SubjectFetch,
+        (seen, start, end): (crate::report::query_bioseq::FoundFrom<'s>, usize, usize),
     ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
         hit_lists
             .iter()
@@ -1008,7 +1021,10 @@ impl BlastnDatabase {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 &hit_list.hsplist_array[..count]
             })
-            .filter(move |hsp_list| hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident)))
+            .filter(move |hsp_list| {
+                hsp_list.hsps.iter().any(|hsp| rows.reads(hsp.num_ident))
+                    && !seen.finds_in(start..end, hsp_list.oid)
+            })
             .map(move |hsp_list| {
                 let parsed = match titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),

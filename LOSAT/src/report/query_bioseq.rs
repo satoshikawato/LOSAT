@@ -255,7 +255,7 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// Whether some reported sequence is found as a query.
-    #[inline]
+    #[inline(always)]
     pub fn any(&self) -> bool {
         self.seen.is_some()
     }
@@ -268,7 +268,7 @@ impl<'a> FoundFrom<'a> {
 
     /// Whether the scope of some query (in the call's numbering) in `queries` finds a query for
     /// `ordinal` (`FoundShown::finds_in`): for a batch's queries, its scope's one answer.
-    #[inline]
+    #[inline(always)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
         self.seen.is_some_and(|seen| {
             seen.finds_in(

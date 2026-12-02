@@ -8097,21 +8097,7 @@ impl HitLoads {
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
-            let mut found = std::collections::HashSet::new();
-            let mut read = std::collections::HashSet::new();
-            for (report, (_, keys)) in reports.iter().enumerate() {
-                for key in keys.keys() {
-                    if call.found(report, key) {
-                        found.insert(key);
-                    } else {
-                        read.insert(key);
-                    }
-                }
-                read.extend(call.prefetched(report));
-                read.extend(call.after(report));
-            }
-            found.retain(|key| !read.contains(key));
-            self.found_only = found;
+            self.found_only = found_only_unordered(reports, call);
         }
         for (report, (read, keys)) in reports.iter().enumerate() {
             walk.enter(read.batch);
@@ -9061,12 +9047,17 @@ fn batch_prefetch_set(
     let any_found = !call.found.is_empty();
     let mut found = std::collections::HashSet::new();
     for report in batch {
-        for key in reports[report].1.keys() {
-            if any_found && call.found(report, key) {
-                found.insert(key);
-            } else {
-                shown.insert(key);
+        let keys = reports[report].1.keys();
+        if any_found {
+            for key in keys {
+                if call.found(report, key) {
+                    found.insert(key);
+                } else {
+                    shown.insert(key);
+                }
             }
+        } else {
+            shown.extend(keys);
         }
         further.extend_from_slice(call.prefetched(report));
     }
@@ -9078,6 +9069,30 @@ fn batch_prefetch_set(
     further.sort_unstable();
     further.dedup();
     (shown, further)
+}
+
+/// The keys of `reports` that every report showing them finds as a query and no prefetch or
+/// after-report read of `call` reads (`HitLoads::unordered`).
+#[cold]
+fn found_only_unordered(
+    reports: &[(ReportRead, ReportKeys)],
+    call: &CallReads,
+) -> std::collections::HashSet<usize> {
+    let mut found = std::collections::HashSet::new();
+    let mut read = std::collections::HashSet::new();
+    for (report, (_, keys)) in reports.iter().enumerate() {
+        for key in keys.keys() {
+            if call.found(report, key) {
+                found.insert(key);
+            } else {
+                read.insert(key);
+            }
+        }
+        read.extend(call.prefetched(report));
+        read.extend(call.after(report));
+    }
+    found.retain(|key| !read.contains(key));
+    found
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of

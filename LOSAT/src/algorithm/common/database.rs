@@ -10312,7 +10312,7 @@ impl<'a> PrefetchQueries<'a> {
     /// scope holds at the prefetch, not a later batch's of outfmt 5:
     /// `report::query_bioseq::note_generated_find`): its prefetch neither looks it up nor loads
     /// it. False on an ordinary run (no found subject: one test).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn finds(&self, ordinal: u32) -> bool {
         let (found, start, end) = self.found;
         found.any() && found.finds_in(start..end, ordinal)
@@ -10328,7 +10328,7 @@ impl<'a> PrefetchQueries<'a> {
     /// left here (no find noted, as in the programs without [`PrefetchQueries::finding`], such as
     /// BLASTX and TBLASTN) and leaves one out only after the stop is decided, where its load would
     /// write a text and its lookup neither stops nor fails (line RG item X7-2a-2).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn hides(
         &self,
         ordinal: u32,

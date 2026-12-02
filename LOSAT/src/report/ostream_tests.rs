@@ -2128,3 +2128,83 @@ fn insert_cut_run_and_room_skip_match_serial_writes_across_stdio_modes() {
         );
     }
 }
+
+/// `NcbiOstream::try_with_inserter` and `StreamInserter::insert_built` match individual
+/// `ReportWrite::insertion` calls across `File`, `Cout`, and terminal modes, including exact
+/// boundary crossings and empty insertions.
+#[test]
+fn ncbi_ostream_inserter_and_insert_built_match_serial_writes() {
+    let modes = [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 1024,
+            lines: true,
+        },
+        NcbiStdio::Cout {
+            block: 16,
+            lines: false,
+        },
+    ];
+    let chunks: Vec<Vec<u8>> = [
+        10usize, 0, 120, 4000, 96, 1, 0, 4094, 1, 0, 8190, 1, 0, 50, 200,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, &n)| {
+        let mut v = vec![b'A' + (i % 26) as u8; n];
+        if i % 3 == 0 && !v.is_empty() {
+            *v.last_mut().unwrap() = b'\n';
+        }
+        v
+    })
+    .collect();
+    for stream in modes {
+        let (dev_ref, calls_ref) = Recorder::new(&[]);
+        let mut r_ref = report_over(dev_ref, stream);
+        for c in &chunks {
+            r_ref.insertion(c).unwrap();
+        }
+        drop(r_ref);
+
+        let (dev_opt, calls_opt) = Recorder::new(&[]);
+        let mut os = NcbiOstream::report(report_over(dev_opt, stream));
+        let mut scratch = Vec::new();
+        let write_built = |ins: &mut StreamInserter<'_>, scratch: &mut Vec<u8>, c: &[u8]| {
+            ins.insert_built(Some(c.len() + 4), scratch, |out| {
+                out.extend_from_slice(c);
+                Ok(())
+            })
+        };
+        with_stream_inserter(&mut os, &mut |ins| {
+            for (i, c) in chunks.iter().enumerate() {
+                if i % 2 == 0 {
+                    write_built(ins, &mut scratch, c)?;
+                } else {
+                    ins.insert(c)?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(os);
+        assert_eq!(*lock(&calls_opt), *lock(&calls_ref), "{stream:?}");
+
+        let (dev_cb, calls_cb) = Recorder::new(&[]);
+        let mut r_cb = report_over(dev_cb, stream);
+        let mut cb = CutBuffer::default();
+        with_stream_inserter(&mut cb, &mut |ins| {
+            for c in &chunks {
+                write_built(ins, &mut scratch, c)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        cb.write_to(&mut r_cb).unwrap();
+        drop(r_cb);
+        assert_eq!(*lock(&calls_cb), *lock(&calls_ref), "{stream:?} cutbuffer");
+    }
+}

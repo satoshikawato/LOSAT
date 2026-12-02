@@ -1905,54 +1905,114 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 /// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
 /// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
 /// `write_hsp_info`).
+/// The fields of an HSP's score line (`insert_score_line_to`).
+struct ScoreLine<'a> {
+    bits: &'a str,
+    raw_score: i32,
+    sum_n: Option<i32>,
+    evalue: &'a str,
+    method: &'a str,
+}
+
+#[inline(always)]
+fn push_u64_bytes(out: &mut Vec<u8>, value: u64, digits: &mut [u8; 21]) {
+    out.extend_from_slice(crate::utils::decimal::decimal_digits(value, false, digits));
+}
+
+#[inline(always)]
+fn push_i32_bytes(out: &mut Vec<u8>, value: i32, digits: &mut [u8; 21]) {
+    out.extend_from_slice(crate::utils::decimal::decimal_digits(
+        value.unsigned_abs() as u64,
+        value < 0,
+        digits,
+    ));
+}
+
+/// Sink of NCBI's individual `operator<<` insertions, shared by `ReportWrite` and `StreamInserter`.
+trait InsertSink {
+    fn insert_part(&mut self, bytes: &[u8]) -> io::Result<()>;
+}
+
+impl InsertSink for crate::report::ostream::StreamInserter<'_> {
+    #[inline(always)]
+    fn insert_part(&mut self, part: &[u8]) -> io::Result<()> {
+        self.insert(part)
+    }
+}
+
+struct WriteInsertSink<'a, W: ReportWrite + ?Sized>(&'a mut W);
+
+impl<W: ReportWrite + ?Sized> InsertSink for WriteInsertSink<'_, W> {
+    #[inline(always)]
+    fn insert_part(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.insertion(bytes)
+    }
+}
+
 #[inline]
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 /// NCBI's insertions of an HSP's score line (`x_DisplayAlignInfo`): ` Score = `, the bit score,
 /// ` `, `bits (`, the raw score, `),`, two spaces, `Expect`, `(`, `sum_n`, `)` for a positive
 /// `sum_n`, ` = `, the e-value, the method's text (when not empty), then `"\n"`.
-fn insert_score_line<W: ReportWrite + ?Sized>(
-    writer: &mut W,
-    bits: &str,
-    raw_score: i32,
-    sum_n: Option<i32>,
-    evalue: &str,
-    method: &str,
+fn insert_score_line_to<S: InsertSink + ?Sized>(
+    sink: &mut S,
+    score: &ScoreLine<'_>,
 ) -> io::Result<()> {
     let mut digits = [0u8; 21];
-    writer.insertion(b" Score = ")?;
-    if !bits.is_empty() {
-        writer.insertion(bits.as_bytes())?;
+    sink.insert_part(b" Score = ")?;
+    if !score.bits.is_empty() {
+        sink.insert_part(score.bits.as_bytes())?;
     }
-    writer.insertion(b" ")?;
-    writer.insertion(b"bits (")?;
-    writer.insertion(crate::utils::decimal::decimal_digits(
-        raw_score.unsigned_abs() as u64,
-        raw_score < 0,
+    sink.insert_part(b" ")?;
+    sink.insert_part(b"bits (")?;
+    sink.insert_part(crate::utils::decimal::decimal_digits(
+        score.raw_score.unsigned_abs() as u64,
+        score.raw_score < 0,
         &mut digits,
     ))?;
-    writer.insertion(b"),")?;
-    writer.insertion(b"  ")?;
-    writer.insertion(b"Expect")?;
-    if let Some(count) = sum_n.filter(|&count| count > 0) {
-        writer.insertion(b"(")?;
-        writer.insertion(crate::utils::decimal::decimal_digits(
+    sink.insert_part(b"),")?;
+    sink.insert_part(b"  ")?;
+    sink.insert_part(b"Expect")?;
+    if let Some(count) = score.sum_n.filter(|&count| count > 0) {
+        sink.insert_part(b"(")?;
+        sink.insert_part(crate::utils::decimal::decimal_digits(
             count.unsigned_abs() as u64,
             false,
             &mut digits,
         ))?;
-        writer.insertion(b")")?;
+        sink.insert_part(b")")?;
     }
-    writer.insertion(b" = ")?;
-    if !evalue.is_empty() {
-        writer.insertion(evalue.as_bytes())?;
+    sink.insert_part(b" = ")?;
+    if !score.evalue.is_empty() {
+        sink.insert_part(score.evalue.as_bytes())?;
     }
-    if !method.is_empty() {
-        writer.insertion(method.as_bytes())?;
+    if !score.method.is_empty() {
+        sink.insert_part(score.method.as_bytes())?;
     }
-    writer.insertion(b"\n")
+    sink.insert_part(b"\n")
 }
 
-/// The counts of an HSP's identities line (`insert_identity_info`).
+/// Appends the exact bytes of `insert_score_line_to` directly to `out` when NCBI's stream buffer
+/// has room for the whole HSP header without triggering a write.
+fn push_score_line_bytes(out: &mut Vec<u8>, score: &ScoreLine<'_>) {
+    let mut digits = [0u8; 21];
+    out.extend_from_slice(b" Score = ");
+    out.extend_from_slice(score.bits.as_bytes());
+    out.extend_from_slice(b" bits (");
+    push_i32_bytes(out, score.raw_score, &mut digits);
+    out.extend_from_slice(b"),  Expect");
+    if let Some(count) = score.sum_n.filter(|&count| count > 0) {
+        out.push(b'(');
+        push_u64_bytes(out, count.unsigned_abs() as u64, &mut digits);
+        out.push(b')');
+    }
+    out.extend_from_slice(b" = ");
+    out.extend_from_slice(score.evalue.as_bytes());
+    out.extend_from_slice(score.method.as_bytes());
+    out.push(b'\n');
+}
+
+/// The counts of an HSP's identities line (`insert_identity_info_to`).
 struct IdentityInfo {
     identities: usize,
     columns: usize,
@@ -1964,21 +2024,21 @@ struct IdentityInfo {
 }
 
 #[inline(always)]
-fn insert_u64<W: ReportWrite + ?Sized>(
-    writer: &mut W,
+fn insert_u64<S: InsertSink + ?Sized>(
+    sink: &mut S,
     value: u64,
     digits: &mut [u8; 21],
 ) -> io::Result<()> {
-    writer.insertion(crate::utils::decimal::decimal_digits(value, false, digits))
+    sink.insert_part(crate::utils::decimal::decimal_digits(value, false, digits))
 }
 
 #[inline(always)]
-fn insert_i32<W: ReportWrite + ?Sized>(
-    writer: &mut W,
+fn insert_i32<S: InsertSink + ?Sized>(
+    sink: &mut S,
     value: i32,
     digits: &mut [u8; 21],
 ) -> io::Result<()> {
-    writer.insertion(crate::utils::decimal::decimal_digits(
+    sink.insert_part(crate::utils::decimal::decimal_digits(
         value.unsigned_abs() as u64,
         value < 0,
         digits,
@@ -1986,22 +2046,40 @@ fn insert_i32<W: ReportWrite + ?Sized>(
 }
 
 #[inline(always)]
-fn insert_ratio<W: ReportWrite + ?Sized>(
-    writer: &mut W,
+fn insert_ratio<S: InsertSink + ?Sized>(
+    sink: &mut S,
     label: &[u8],
     count: usize,
     columns: u64,
     percent: usize,
     digits: &mut [u8; 21],
 ) -> io::Result<()> {
-    writer.insertion(label)?;
-    insert_u64(writer, count as u64, digits)?;
-    writer.insertion(b"/")?;
-    insert_u64(writer, columns, digits)?;
-    writer.insertion(b" (")?;
-    insert_u64(writer, percent as u64, digits)?;
-    writer.insertion(b"%")?;
-    writer.insertion(b")")
+    sink.insert_part(label)?;
+    insert_u64(sink, count as u64, digits)?;
+    sink.insert_part(b"/")?;
+    insert_u64(sink, columns, digits)?;
+    sink.insert_part(b" (")?;
+    insert_u64(sink, percent as u64, digits)?;
+    sink.insert_part(b"%")?;
+    sink.insert_part(b")")
+}
+
+#[inline(always)]
+fn push_ratio_bytes(
+    out: &mut Vec<u8>,
+    label: &[u8],
+    count: usize,
+    columns: u64,
+    percent: usize,
+    digits: &mut [u8; 21],
+) {
+    out.extend_from_slice(label);
+    push_u64_bytes(out, count as u64, digits);
+    out.push(b'/');
+    push_u64_bytes(out, columns, digits);
+    out.extend_from_slice(b" (");
+    push_u64_bytes(out, percent as u64, digits);
+    out.extend_from_slice(b"%)");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-336
@@ -2009,8 +2087,8 @@ fn insert_ratio<W: ReportWrite + ?Sized>(
 /// given (`s_DisplayIdentityInfo`): each number, each text and each sign its own insertion (the
 /// sign of a negative frame an empty one), then the empty line's `"\n"`. `frames`: the query's and
 /// the subject's frames shown (`None` for no frame line; the subject's `None` for one frame).
-fn insert_identity_info<W: ReportWrite + ?Sized>(
-    writer: &mut W,
+fn insert_identity_info_to<S: InsertSink + ?Sized>(
+    sink: &mut S,
     info: &IdentityInfo,
     strands: Option<(&str, &str)>,
     frames: Option<(i32, Option<i32>)>,
@@ -2018,7 +2096,7 @@ fn insert_identity_info<W: ReportWrite + ?Sized>(
     let mut digits = [0u8; 21];
     let columns = info.columns as u64;
     insert_ratio(
-        writer,
+        sink,
         b" Identities = ",
         info.identities,
         columns,
@@ -2027,7 +2105,7 @@ fn insert_identity_info<W: ReportWrite + ?Sized>(
     )?;
     if let Some((positives, percent)) = info.positives {
         insert_ratio(
-            writer,
+            sink,
             b", Positives = ",
             positives,
             columns,
@@ -2036,38 +2114,205 @@ fn insert_identity_info<W: ReportWrite + ?Sized>(
         )?;
     }
     insert_ratio(
-        writer,
+        sink,
         b", Gaps = ",
         info.gaps,
         columns,
         info.gap_percent,
         &mut digits,
     )?;
-    writer.insertion(b"\n")?;
+    sink.insert_part(b"\n")?;
     if let Some((query, subject)) = strands {
-        writer.insertion(b" Strand=")?;
+        sink.insert_part(b" Strand=")?;
         if !query.is_empty() {
-            writer.insertion(query.as_bytes())?;
+            sink.insert_part(query.as_bytes())?;
         }
-        writer.insertion(b"/")?;
+        sink.insert_part(b"/")?;
         if !subject.is_empty() {
-            writer.insertion(subject.as_bytes())?;
+            sink.insert_part(subject.as_bytes())?;
         }
-        writer.insertion(b"\n")?;
+        sink.insert_part(b"\n")?;
     }
     if let Some((first, second)) = frames {
         let sign = |frame: i32| if frame > 0 { &b"+"[..] } else { &b""[..] };
-        writer.insertion(b" Frame = ")?;
-        writer.insertion(sign(first))?;
-        insert_i32(writer, first, &mut digits)?;
+        sink.insert_part(b" Frame = ")?;
+        sink.insert_part(sign(first))?;
+        insert_i32(sink, first, &mut digits)?;
         if let Some(second) = second {
-            writer.insertion(b"/")?;
-            writer.insertion(sign(second))?;
-            insert_i32(writer, second, &mut digits)?;
+            sink.insert_part(b"/")?;
+            sink.insert_part(sign(second))?;
+            insert_i32(sink, second, &mut digits)?;
         }
-        writer.insertion(b"\n")?;
+        sink.insert_part(b"\n")?;
     }
-    writer.insertion(b"\n")
+    sink.insert_part(b"\n")
+}
+
+/// Appends the exact bytes of `insert_identity_info_to` directly to `out` when NCBI's stream
+/// buffer has room for the whole HSP header without triggering a write.
+fn push_identity_info_bytes(
+    out: &mut Vec<u8>,
+    info: &IdentityInfo,
+    strands: Option<(&str, &str)>,
+    frames: Option<(i32, Option<i32>)>,
+) {
+    let mut digits = [0u8; 21];
+    let columns = info.columns as u64;
+    push_ratio_bytes(
+        out,
+        b" Identities = ",
+        info.identities,
+        columns,
+        info.identity_percent,
+        &mut digits,
+    );
+    if let Some((positives, percent)) = info.positives {
+        push_ratio_bytes(
+            out,
+            b", Positives = ",
+            positives,
+            columns,
+            percent,
+            &mut digits,
+        );
+    }
+    push_ratio_bytes(
+        out,
+        b", Gaps = ",
+        info.gaps,
+        columns,
+        info.gap_percent,
+        &mut digits,
+    );
+    out.push(b'\n');
+    if let Some((query, subject)) = strands {
+        out.extend_from_slice(b" Strand=");
+        out.extend_from_slice(query.as_bytes());
+        out.push(b'/');
+        out.extend_from_slice(subject.as_bytes());
+        out.push(b'\n');
+    }
+    if let Some((first, second)) = frames {
+        out.extend_from_slice(b" Frame = ");
+        if first > 0 {
+            out.push(b'+');
+        }
+        push_i32_bytes(out, first, &mut digits);
+        if let Some(second) = second {
+            out.push(b'/');
+            if second > 0 {
+                out.push(b'+');
+            }
+            push_i32_bytes(out, second, &mut digits);
+        }
+        out.push(b'\n');
+    }
+    out.push(b'\n');
+}
+
+/// Inserts an HSP's score line and identity/strand/frame lines under one stream lock, pushing
+/// directly into NCBI's held buffer when the whole header fits within `room` without a write.
+fn insert_score_and_identity<W: ReportWrite + ?Sized>(
+    writer: &mut W,
+    score: &ScoreLine<'_>,
+    info: &IdentityInfo,
+    strands: Option<(&str, &str)>,
+    frames: Option<(i32, Option<i32>)>,
+) -> io::Result<()> {
+    if writer.has_direct_stream() {
+        let max_bytes = score.bits.len()
+            + score.evalue.len()
+            + score.method.len()
+            + strands.map_or(0, |(q, s)| q.len() + s.len() + 12)
+            + 384;
+        if writer.try_with_inserter(&mut |ins| {
+            if ins.push_within_room(max_bytes, |out| {
+                push_score_line_bytes(out, score);
+                push_identity_info_bytes(out, info, strands, frames);
+            })? {
+                return Ok(());
+            }
+            insert_score_line_to(ins, score)?;
+            insert_identity_info_to(ins, info, strands, frames)
+        })? {
+            return Ok(());
+        }
+    }
+    let mut sink = WriteInsertSink(writer);
+    insert_score_line_to(&mut sink, score)?;
+    insert_identity_info_to(&mut sink, info, strands, frames)
+}
+
+/// Computes the `IdentityInfo`, optional strand pair, and optional frames for `write_hsp_info` and
+/// `write_hsp_info_raw_score`.
+fn hsp_identity_parts(
+    hit: &PairwiseHit,
+    config: &PairwiseConfig,
+) -> (
+    IdentityInfo,
+    Option<(&'static str, &'static str)>,
+    Option<(i32, Option<i32>)>,
+) {
+    let h = &hit.hit;
+    let align_len = h.length;
+    let num_ident = h.num_ident;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+    let ident_pct = ncbi_percent_match(num_ident, align_len);
+    let positives = hit.positives.unwrap_or(h.num_positives.max(num_ident));
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+    let pos_pct = ncbi_percent_match(positives, align_len);
+    let gaps = hit.query_range_lengths().gaps;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
+    let gap_pct = ncbi_percent_match(gaps, align_len);
+    let frames = match (config.show_frame, hit.query_frame, hit.subject_frame) {
+        (true, Some(qf), Some(sf)) => Some((i32::from(qf), Some(i32::from(sf)))),
+        _ => None,
+    };
+    if config.program.contains("blast") && !config.program.contains("blastn") {
+        let info = IdentityInfo {
+            identities: num_ident,
+            columns: align_len,
+            identity_percent: ident_pct,
+            positives: Some((positives, pos_pct)),
+            gaps,
+            gap_percent: gap_pct,
+        };
+        (info, None, frames)
+    } else if config.program == "blastn" {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1805,2131-2141
+        let (query_row, subject_row) = (
+            hit.query_seq.as_deref().unwrap_or_default().as_bytes(),
+            hit.subject_seq.as_deref().unwrap_or_default().as_bytes(),
+        );
+        let columns = query_row.len();
+        let matches = query_row
+            .iter()
+            .zip(subject_row)
+            .filter(|(q, s)| q.eq_ignore_ascii_case(s))
+            .count();
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-320
+        let info = IdentityInfo {
+            identities: matches,
+            columns,
+            identity_percent: ncbi_percent_match(matches, columns),
+            positives: None,
+            gaps,
+            gap_percent: ncbi_percent_match(gaps, columns),
+        };
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
+        let subject_strand = if h.query_frame < 0 { "Minus" } else { "Plus" };
+        (info, Some(("Plus", subject_strand)), frames)
+    } else {
+        let info = IdentityInfo {
+            identities: num_ident,
+            columns: align_len,
+            identity_percent: ident_pct,
+            positives: None,
+            gaps,
+            gap_percent: gap_pct,
+        };
+        (info, None, frames)
+    }
 }
 
 /// Write HSP score information
@@ -2086,31 +2331,24 @@ pub fn write_hsp_info<W: ReportWrite + ?Sized>(
     config: &PairwiseConfig,
 ) -> io::Result<()> {
     let h = &hit.hit;
-
-    // Score line
-    // NCBI: " Score = XXX bits (YYY),  Expect = Z.Ze-NN"
     let bit_score_str = format_bitscore_ncbi(h.bit_score);
     let evalue_str = format_evalue_ncbi(h.e_value);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
-    // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
-    // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
-    // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
-    // rpsblast's redo; BLASTN gives none), blast_formatter where the archive's Seq-align holds it.
     let method = match hit.comp_adjust_method {
         Some(1) => ", Method: Composition-based stats.",
         Some(2) => ", Method: Compositional matrix adjust.",
         _ => "",
     };
-    insert_score_line(
-        writer,
-        &bit_score_str,
-        h.raw_score,
-        hit.sum_n,
-        &evalue_str,
+    let score = ScoreLine {
+        bits: &bit_score_str,
+        raw_score: h.raw_score,
+        sum_n: hit.sum_n,
+        evalue: &evalue_str,
         method,
-    )?;
-    write_hsp_identities(writer, hit, config)
+    };
+    let (info, strands, frames) = hsp_identity_parts(hit, config);
+    insert_score_and_identity(writer, &score, &info, strands, frames)
 }
 
 /// The header of a BLASTN HSP under matrix-only scoring (reward 0, penalty 0: NCBI's
@@ -2125,92 +2363,9 @@ pub fn write_hsp_info_raw_score<W: ReportWrite + ?Sized>(
     config: &PairwiseConfig,
 ) -> io::Result<()> {
     crate::report::ostream::insert_each(writer, &[&" Score = ", &hit.hit.raw_score, &"\n", &"\n"])?;
-    write_hsp_identities(writer, hit, config)
-}
-
-/// The lines of an HSP's header after its score line: identities (and positives), gaps, the
-/// strand or the frames, and the empty line before the alignment (`write_hsp_info`).
-fn write_hsp_identities<W: ReportWrite + ?Sized>(
-    writer: &mut W,
-    hit: &PairwiseHit,
-    config: &PairwiseConfig,
-) -> io::Result<()> {
-    let h = &hit.hit;
-    // Identity/Positives/Gaps line
-    let align_len = h.length;
-    let num_ident = h.num_ident;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
-    let ident_pct = ncbi_percent_match(num_ident, align_len);
-
-    let positives = hit.positives.unwrap_or(h.num_positives.max(num_ident));
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
-    let pos_pct = ncbi_percent_match(positives, align_len);
-
-    let gaps = hit.query_range_lengths().gaps;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
-    let gap_pct = ncbi_percent_match(gaps, align_len);
-
-    // For protein/translated: show Identities, Positives, Gaps
-    // For nucleotide: show Identities, Gaps (no Positives)
-    // Frame line (for translated searches)
-    let frames = match (config.show_frame, hit.query_frame, hit.subject_frame) {
-        (true, Some(qf), Some(sf)) => Some((i32::from(qf), Some(i32::from(sf)))),
-        _ => None,
-    };
-    if config.program.contains("blast") && !config.program.contains("blastn") {
-        let info = IdentityInfo {
-            identities: num_ident,
-            columns: align_len,
-            identity_percent: ident_pct,
-            positives: Some((positives, pos_pct)),
-            gaps,
-            gap_percent: gap_pct,
-        };
-        insert_identity_info(writer, &info, None, frames)
-    } else if config.program == "blastn" {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1805,2131-2141
-        // The displayed counts come from the two rows (before the lowercase masking of
-        // the display), and the gaps are the gap columns of the alignment (`x_GetNumGaps`'s
-        // chunks): `gaps` above, the hit's count of its edit script's gaps, which BLASTN's rows
-        // always give (`algorithm::blastn::pairwise::Rows`; a query letter past the query's
-        // record shows the gap character too, remaining-gaps X1b-p).
-        let (query_row, subject_row) = (
-            hit.query_seq.as_deref().unwrap_or_default().as_bytes(),
-            hit.subject_seq.as_deref().unwrap_or_default().as_bytes(),
-        );
-        let columns = query_row.len();
-        let matches = query_row
-            .iter()
-            .zip(subject_row)
-            .filter(|(q, s)| q.eq_ignore_ascii_case(s))
-            .count();
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-320
-        // The query is always shown on its plus strand (showalign.cpp:1852-1858).
-        let info = IdentityInfo {
-            identities: matches,
-            columns,
-            identity_percent: ncbi_percent_match(matches, columns),
-            positives: None,
-            gaps,
-            gap_percent: ncbi_percent_match(gaps, columns),
-        };
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4011-4018
-        // The strand is the HSP's (its query frame; the shown query is on its plus
-        // strand), not the order of the coordinates, which is the same for an HSP of one
-        // letter.
-        let subject_strand = if h.query_frame < 0 { "Minus" } else { "Plus" };
-        insert_identity_info(writer, &info, Some(("Plus", subject_strand)), frames)
-    } else {
-        let info = IdentityInfo {
-            identities: num_ident,
-            columns: align_len,
-            identity_percent: ident_pct,
-            positives: None,
-            gaps,
-            gap_percent: gap_pct,
-        };
-        insert_identity_info(writer, &info, None, frames)
-    }
+    let (ident_info, strands, frames) = hsp_identity_parts(hit, config);
+    let mut sink = WriteInsertSink(writer);
+    insert_identity_info_to(&mut sink, &ident_info, strands, frames)
 }
 
 /// Write alignment rows
@@ -2321,7 +2476,7 @@ fn write_alignment_with_sequences<W: ReportWrite, D: RowDecoration>(
     // (`row_letters::QueryCase`), and a row's end gaps are spaces (`query_span`, `subject_span`).
     let compared = query_case.compared_letters();
     let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
-    let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
+    let write_middle = |writer: &mut Vec<u8>, columns: std::ops::Range<usize>| {
         if has_end_gaps {
             return write_middle_end_gaps(
                 writer,
@@ -2416,12 +2571,14 @@ impl<'a> HtmlRowMasks<'a> {
 }
 
 thread_local! {
-    /// The vectors of outfmt 0's rows (`write_hsp_rows`): an HSP's segments and its `CAlnVec`,
-    /// kept from HSP to HSP of the thread's reports. No NCBI counterpart: NCBI makes a new
-    /// Seq-align and `CAlnVec` per HSP (showalign.cpp:1823-1861).
+    /// The vectors of outfmt 0's rows (`write_hsp_rows`): an HSP's segments, its `CAlnVec`,
+    /// its HTML mask buffer, and its boundary-block scratch buffer, kept from HSP to HSP of the
+    /// thread's reports. No NCBI counterpart: NCBI makes a new Seq-align and `CAlnVec` per HSP
+    /// (showalign.cpp:1823-1861).
     static HSP_ROWS: std::cell::RefCell<(
         super::serial::seqalign::Segments,
         super::query_anchored::HspAlnVec,
+        Vec<u8>,
         Vec<u8>,
     )> = std::cell::RefCell::default();
 }
@@ -2454,6 +2611,68 @@ const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
+/// Formats one alignment block (query row, middle line, subject row, trailing newline) into `out`
+/// for `write_hsp_rows`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn format_hsp_row_block<D: RowDecoration>(
+    out: &mut Vec<u8>,
+    buffer: &mut Vec<u8>,
+    labels: [&str; 2],
+    bounds: [Option<(i32, i32)>; 2],
+    prev_stop: [i32; 2],
+    aln_start: usize,
+    line: std::ops::Range<usize>,
+    letters: [&[u8]; 2],
+    masks: Option<&super::query_anchored::HspMasks>,
+    width: usize,
+    feature: Option<(usize, usize)>,
+    write_middle: &mut impl FnMut(&mut Vec<u8>, std::ops::Range<usize>) -> io::Result<()>,
+) -> io::Result<()> {
+    for (row, (label, bound)) in labels.into_iter().zip(bounds).enumerate() {
+        let Some((start, end)) = bound else {
+            continue;
+        };
+        if let Some(columns) = feature.filter(|&(from, to)| from < line.end && line.start <= to) {
+            if row == 0 {
+                write_feature_row::<Vec<u8>, D>(
+                    out,
+                    label.len() + 2 + width + 2,
+                    line.clone(),
+                    columns,
+                )?;
+            }
+        }
+        write_sequence_row(
+            out,
+            label,
+            start,
+            end,
+            aln_start,
+            prev_stop[row],
+            width,
+            |out| {
+                super::query_anchored::write_output_seq(
+                    out,
+                    buffer,
+                    letters[row],
+                    aln_start,
+                    line.len(),
+                    masks.and_then(|masks| masks.row(row)),
+                    masks.is_some(),
+                )
+            },
+        )?;
+        if row == 0 {
+            write_spaces(out, label.len() + 2 + width + 2)?;
+            write_middle(out, line.clone())?;
+            out.push(b'\n');
+        }
+    }
+    out.push(b'\n');
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
     writer: &mut W,
@@ -2465,11 +2684,11 @@ fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
     letters: [&[u8]; 2],
     masks: Option<&super::query_anchored::HspMasks>,
     width: usize,
-    mut write_middle: impl FnMut(&mut W, std::ops::Range<usize>) -> io::Result<()>,
+    mut write_middle: impl FnMut(&mut Vec<u8>, std::ops::Range<usize>) -> io::Result<()>,
     decoration: &D,
 ) -> io::Result<()> {
     let columns = letters[0].len();
-    HSP_ROWS.with_borrow_mut(|(segments, rows, buffer)| {
+    HSP_ROWS.with_borrow_mut(|(segments, rows, buffer, block)| {
         let strands = segments_of(segments);
         let widths = if strands.no_widths { [1, 1] } else { widths };
         rows.set(
@@ -2486,8 +2705,6 @@ fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
                  have different lengths",
             ));
         }
-        // The query's feature where it meets the HSP (`x_GetQueryFeatureList`), whose id widens
-        // the labels.
         let feature = decoration.feature(rows);
         let padded: [String; 2];
         let labels: [&str; 2] = match feature {
@@ -2497,62 +2714,50 @@ fn write_hsp_rows<W: ReportWrite, D: RowDecoration>(
                 [&padded[0], &padded[1]]
             }
         };
+        let label_len = labels[0].len().max(labels[1].len());
+        let plain_block = masks.is_none() && feature.is_none();
         let mut prev_stop = [0i32; 2];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1435-1470
         // Each block of `line_length` columns, its empty line too, is formatted into a string
         // stream and inserted whole: one insertion.
         writer.end_insertion()?;
-        for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
-            let line = aln_start..(aln_start + line_length).min(aln_len);
-            let cur_range = (aln_start as i64, line.end as i64 - 1);
-            for (row, label) in labels.into_iter().enumerate() {
-                let Some((left, right)) = rows.line(row, index, cur_range.0, cur_range.1)? else {
-                    continue;
-                };
-                if let Some(columns) =
-                    feature.filter(|&(from, to)| from < line.end && line.start <= to)
-                {
-                    if row == 0 {
-                        write_feature_row::<W, D>(
-                            writer,
-                            label.len() + 2 + width + 2,
-                            line.clone(),
-                            columns,
-                        )?;
+        crate::report::ostream::with_stream_inserter(writer, &mut |ins| {
+            for (index, aln_start) in (0..aln_len).step_by(line_length).enumerate() {
+                let line = aln_start..(aln_start + line_length).min(aln_len);
+                let cur_range = (aln_start as i64, line.end as i64 - 1);
+                let mut bounds = [None; 2];
+                for (row, slot) in bounds.iter_mut().enumerate() {
+                    if let Some((left, right)) = rows.line(row, index, cur_range.0, cur_range.1)? {
+                        *slot = Some((left.wrapping_add(1) as i32, right.wrapping_add(1) as i32));
                     }
                 }
-                let (start, end) = (left.wrapping_add(1) as i32, right.wrapping_add(1) as i32);
-                write_sequence_row(
-                    writer,
-                    label,
-                    start,
-                    end,
-                    aln_start,
-                    prev_stop[row],
-                    width,
-                    |writer| {
-                        super::query_anchored::write_output_seq(
-                            writer,
-                            buffer,
-                            letters[row],
-                            aln_start,
-                            line.len(),
-                            masks.and_then(|masks| masks.row(row)),
-                            masks.is_some(),
-                        )
-                    },
-                )?;
-                if row == 0 {
-                    write_spaces(writer, label.len() + 2 + width + 2)?;
-                    write_middle(writer, line.clone())?;
-                    writer.write_all(b"\n")?;
+                let max_bytes =
+                    plain_block.then(|| 3 * (label_len + width + 20) + 6 * line.len() + 4);
+                let prev = prev_stop;
+                ins.insert_built(max_bytes, block, |out| {
+                    format_hsp_row_block::<D>(
+                        out,
+                        buffer,
+                        labels,
+                        bounds,
+                        prev,
+                        aln_start,
+                        line.clone(),
+                        letters,
+                        masks,
+                        width,
+                        feature,
+                        &mut write_middle,
+                    )
+                })?;
+                for (row, bound) in bounds.into_iter().enumerate() {
+                    if let Some((_, end)) = bound {
+                        prev_stop[row] = end;
+                    }
                 }
-                prev_stop[row] = end;
             }
-            writer.write_all(b"\n")?;
-            writer.end_insertion()?;
-        }
-        Ok(())
+            Ok(())
+        })
     })
 }
 
@@ -6123,14 +6328,13 @@ fn write_tblastx_hsp_info<W: ReportWrite + ?Sized>(
     let h = &hit.hit;
     let bits = format_bitscore_ncbi(h.bit_score);
     let evalue = format_evalue_ncbi(h.e_value);
-    insert_score_line(
-        writer,
-        &bits,
-        h.raw_score,
-        hit.sum_n.filter(|&num| num > 1),
-        &evalue,
-        "",
-    )?;
+    let score = ScoreLine {
+        bits: &bits,
+        raw_score: h.raw_score,
+        sum_n: hit.sum_n.filter(|&num| num > 1),
+        evalue: &evalue,
+        method: "",
+    };
     let length = h.length;
     let positives = hit.positives.unwrap_or(h.num_positives);
     let gaps = hit.gaps.unwrap_or(0);
@@ -6146,7 +6350,7 @@ fn write_tblastx_hsp_info<W: ReportWrite + ?Sized>(
         i32::from(hit.query_frame.unwrap_or(1)),
         Some(i32::from(hit.subject_frame.unwrap_or(1))),
     );
-    insert_identity_info(writer, &info, None, Some(frames))
+    insert_score_and_identity(writer, &score, &info, None, Some(frames))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1598-1626
@@ -7164,14 +7368,13 @@ fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
     // TBLASTN's and BLASTX's rows carry the HSP's `BlastHSP::num` (1 for an HSP of no linked
     // set), whose Seq-align has a "sum_n" score only above 1.
-    insert_score_line(
-        writer,
-        &bits,
-        h.raw_score,
-        hit.sum_n.filter(|&num| num > 1),
-        &evalue,
+    let score = ScoreLine {
+        bits: &bits,
+        raw_score: h.raw_score,
+        sum_n: hit.sum_n.filter(|&num| num > 1),
+        evalue: &evalue,
         method,
-    )?;
+    };
     let length = h.length;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161:
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
@@ -7194,8 +7397,9 @@ fn write_tblastn_hsp_info<W: ReportWrite + ?Sized>(
         .query_frame
         .or(hit.subject_frame)
         .filter(|_| !hit.rows_empty());
-    insert_identity_info(
+    insert_score_and_identity(
         writer,
+        &score,
         &info,
         None,
         frame.map(|frame| (i32::from(frame), None)),

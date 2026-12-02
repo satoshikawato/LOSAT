@@ -1042,3 +1042,106 @@ fn lengths_past_2_31_are_written_unsigned() {
     assert_eq!(lines[1], "@SQ\tSN:Query_1\tLN:3000000000");
     assert_eq!(lines[3].split('\t').nth(5), Some("20H37M3999999943H"));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:416-418, :437-439
+/// `write_lines` room-skipping matches naive per-line `insertion` + `put(b'\n')` write boundaries
+/// across `File`, `Cout`, and terminal modes, including empty lines and lines past 8,192 bytes.
+#[test]
+fn write_lines_matches_per_line_ncbi_buffer_boundaries() {
+    use crate::cli::NcbiStdio;
+    use crate::report::ostream::{NcbiOstream, ReportStream, ReportWrite};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+            let mut all = Vec::new();
+            for b in bufs {
+                all.extend_from_slice(b);
+            }
+            let n = all.len();
+            self.0.lock().unwrap().push(all);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut payload = Vec::new();
+    for i in 0..140usize {
+        let len = match i % 7 {
+            0 => 0,
+            5 => 9000,
+            _ => 117 + (i % 53),
+        };
+        payload.extend(std::iter::repeat_n(b'a' + (i % 26) as u8, len));
+        payload.push(b'\n');
+    }
+    payload.extend_from_slice(b"trailing_no_newline");
+
+    for stdio in [
+        NcbiStdio::File,
+        NcbiStdio::Cout {
+            block: 4096,
+            lines: false,
+        },
+        NcbiStdio::Cout {
+            block: 1024,
+            lines: true,
+        },
+    ] {
+        let log_ref = Log::default();
+        let mut r_ref = ReportStream::for_stdio_test(Box::new(log_ref.clone()), stdio);
+        for line in payload.split_inclusive(|&b| b == b'\n') {
+            match line.strip_suffix(b"\n") {
+                Some(text) => {
+                    r_ref.insertion(text).unwrap();
+                    r_ref.put(b'\n').unwrap();
+                }
+                None => r_ref.insertion(line).unwrap(),
+            }
+        }
+        drop(r_ref);
+
+        let log_opt = Log::default();
+        let mut os = NcbiOstream::report(ReportStream::for_stdio_test(
+            Box::new(log_opt.clone()),
+            stdio,
+        ));
+        write_lines(&mut os, &payload).unwrap();
+        drop(os);
+
+        assert_eq!(
+            *log_opt.0.lock().unwrap(),
+            *log_ref.0.lock().unwrap(),
+            "{stdio:?}"
+        );
+    }
+
+    // A generic `ReportWrite` returning `ncbi_room() == usize::MAX` without `try_with_inserter`
+    // (such as `blast_formatter`'s library caller writer) must still write every line cleanly.
+    struct UnboundedRoom(Vec<u8>);
+    impl io::Write for UnboundedRoom {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ReportWrite for UnboundedRoom {
+        fn ncbi_room(&self) -> usize {
+            usize::MAX
+        }
+    }
+    let mut unbounded = UnboundedRoom(Vec::new());
+    write_lines(&mut unbounded, b"line1\nline2\n").unwrap();
+    assert_eq!(unbounded.0, b"line1\nline2\n");
+}

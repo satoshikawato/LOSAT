@@ -1660,6 +1660,17 @@ impl ReportStream {
         Self::new(inner, None, false, program, Site::Report)
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_stdio_test(inner: Box<dyn std::io::Write + Send>, stdio: NcbiStdio) -> Self {
+        Self::new(
+            inner,
+            Some(NcbiBuffer::new(stdio)),
+            false,
+            "blastn",
+            Site::Report,
+        )
+    }
+
     /// Standard output, writing to `inner` (the process's standard output), tied to standard
     /// error (`tie_standard_output`).
     ///
@@ -2051,6 +2062,14 @@ pub trait ReportWrite: std::io::Write {
         false
     }
 
+    /// Returns `true` when `try_with_inserter` locks a `ReportStream` directly (enabling
+    /// `StreamInserter::push_within_room`). `CutBuffer` and generic writers return `false`, letting
+    /// callers keep their monomorphized fast path without going through a `dyn FnMut` closure.
+    #[inline(always)]
+    fn has_direct_stream(&self) -> bool {
+        false
+    }
+
     /// Runs `f` with a direct inserter into this stream when specialized (`ReportStream` holds
     /// its lock once for the whole record; `CutBuffer` records cuts directly). Returns `Ok(true)`
     /// if `f` was invoked, or `Ok(false)` to let [`with_stream_inserter`] fall back to wrapping
@@ -2148,12 +2167,12 @@ enum InserterTarget<'a> {
 
 impl StreamInserter<'_> {
     /// Bytes fewer than this fit in NCBI's buffer with no device write (`NcbiBuffer::room`).
+    /// Returns `0` unless `push_within_room` can write directly into a locked `Core`.
     #[inline]
     pub fn room(&self) -> usize {
         match &self.0 {
             InserterTarget::Core(core) => core.room,
-            InserterTarget::CutBuffer(_) => 0,
-            InserterTarget::Writer(writer) => writer.ncbi_room(),
+            InserterTarget::CutBuffer(_) | InserterTarget::Writer(_) => 0,
         }
     }
 
@@ -2182,11 +2201,63 @@ impl StreamInserter<'_> {
         Ok(true)
     }
 
+    /// Appends one NCBI insertion built directly into a `Vec<u8>` buffer (`f`), avoiding an
+    /// intermediate copy when `max_bytes` fits in `Core::room` or when targeting a `CutBuffer`.
+    /// Falls back to building into `scratch` and calling `insert` at write boundaries or on a
+    /// generic `ReportWrite`.
+    #[inline]
+    pub fn insert_built(
+        &mut self,
+        max_bytes: Option<usize>,
+        scratch: &mut Vec<u8>,
+        f: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        match &mut self.0 {
+            InserterTarget::Core(core) => {
+                if let Some(max_bytes) = max_bytes {
+                    if max_bytes < core.room {
+                        let before = core.held.len();
+                        core.held.reserve(max_bytes);
+                        let res = f(&mut core.held);
+                        let n = core.held.len() - before;
+                        if res.is_err() {
+                            core.held.truncate(before);
+                            return res;
+                        }
+                        debug_assert!(n <= max_bytes);
+                        core.room -= n;
+                        core.inserted += n as u64;
+                        return Ok(());
+                    }
+                }
+                scratch.clear();
+                f(scratch)?;
+                core.insertion(scratch)
+            }
+            InserterTarget::CutBuffer(cb) => {
+                cb.end_open();
+                let before = cb.bytes.len();
+                let res = f(&mut cb.bytes);
+                if res.is_err() {
+                    cb.bytes.truncate(before);
+                    return res;
+                }
+                CutBuffer::end_insertion(cb);
+                Ok(())
+            }
+            InserterTarget::Writer(writer) => {
+                scratch.clear();
+                f(scratch)?;
+                writer.insertion(scratch)
+            }
+        }
+    }
+
     /// One insertion of NCBI's (`sputn`).
     #[inline]
     pub fn insert(&mut self, buf: &[u8]) -> std::io::Result<()> {
         match &mut self.0 {
-            InserterTarget::Core(core) => core.insert(buf),
+            InserterTarget::Core(core) => core.insertion(buf),
             InserterTarget::CutBuffer(cb) => ReportWrite::insertion(&mut **cb, buf),
             InserterTarget::Writer(writer) => writer.insertion(buf),
         }
@@ -2267,6 +2338,11 @@ impl ReportWrite for ReportStream {
         lock(&self.0).tied_to_posts()
     }
 
+    #[inline(always)]
+    fn has_direct_stream(&self) -> bool {
+        true
+    }
+
     fn try_with_inserter(
         &mut self,
         f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
@@ -2320,6 +2396,11 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
 
     fn tied_to_posts(&self) -> bool {
         (**self).tied_to_posts()
+    }
+
+    #[inline(always)]
+    fn has_direct_stream(&self) -> bool {
+        (**self).has_direct_stream()
     }
 
     fn try_with_inserter(
@@ -2445,6 +2526,11 @@ impl<W: ReportWrite> ReportWrite for Insertions<W> {
 
     fn tied_to_posts(&self) -> bool {
         self.inner.tied_to_posts()
+    }
+
+    #[inline(always)]
+    fn has_direct_stream(&self) -> bool {
+        self.inner.has_direct_stream()
     }
 
     fn try_with_inserter(
@@ -2877,6 +2963,7 @@ impl ReportWrite for CutBuffer {
         &mut self,
         f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
     ) -> std::io::Result<bool> {
+        self.end_open();
         let mut inserter = StreamInserter(InserterTarget::CutBuffer(self));
         f(&mut inserter)?;
         Ok(true)
@@ -3563,6 +3650,60 @@ impl ReportWrite for NcbiOstream<'_> {
         match &self.direct {
             Some(report) => report.put(byte),
             None => self.out.write_all(&[byte]),
+        }
+    }
+
+    fn spaces(&mut self, count: usize) -> std::io::Result<()> {
+        if let Some(hold) = &mut self.hold {
+            return hold.spaces(count);
+        }
+        match &self.direct {
+            Some(report) => {
+                let mut core = lock(&report.0);
+                (0..count).try_for_each(|_| core.insert(b" "))
+            }
+            None => {
+                for _ in 0..count {
+                    self.out.write_all(b" ")?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn ncbi_room(&self) -> usize {
+        if let Some(hold) = &self.hold {
+            return hold.ncbi_room();
+        }
+        match &self.direct {
+            Some(report) => lock(&report.0).room,
+            None => 0,
+        }
+    }
+
+    #[inline(always)]
+    fn has_direct_stream(&self) -> bool {
+        if let Some(hold) = &self.hold {
+            return hold.has_direct_stream();
+        }
+        self.direct.is_some()
+    }
+
+    fn try_with_inserter(
+        &mut self,
+        f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
+        if let Some(hold) = &mut self.hold {
+            return hold.try_with_inserter(f);
+        }
+        match &self.direct {
+            Some(report) => {
+                let mut core = lock(&report.0);
+                let mut inserter = StreamInserter(InserterTarget::Core(&mut core));
+                f(&mut inserter)?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 

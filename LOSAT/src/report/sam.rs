@@ -924,16 +924,39 @@ impl SamDocument {
 /// does (`report::ostream`: lines inserted at once are one write of their whole blocks where
 /// NCBI writes each block as it fills, and a long line, alone, is written as NCBI's is).
 fn write_lines(out: &mut dyn ReportWrite, lines: &[u8]) -> io::Result<()> {
-    for line in lines.split_inclusive(|&byte| byte == b'\n') {
-        match line.strip_suffix(b"\n") {
-            Some(text) => {
-                out.insertion(text)?;
-                out.put(b'\n')?;
+    crate::report::ostream::with_stream_inserter(out, &mut |ins| {
+        let mut rest = lines;
+        while !rest.is_empty() {
+            let room = ins.room();
+            if rest.len() < room
+                && ins.push_within_room(rest.len(), |buf| buf.extend_from_slice(rest))?
+            {
+                break;
             }
-            None => out.insertion(line)?,
+            if room > 1 {
+                let bound = (room - 1).min(rest.len());
+                if let Some(nl) = rest[..bound].iter().rposition(|&byte| byte == b'\n') {
+                    let prefix = &rest[..nl + 1];
+                    if ins.push_within_room(prefix.len(), |buf| buf.extend_from_slice(prefix))? {
+                        rest = &rest[nl + 1..];
+                        continue;
+                    }
+                }
+            }
+            match crate::utils::byte_search::find_byte(rest, b'\n') {
+                Some(nl) => {
+                    ins.insert(&rest[..nl])?;
+                    ins.put(b'\n')?;
+                    rest = &rest[nl + 1..];
+                }
+                None => {
+                    ins.insert(rest)?;
+                    break;
+                }
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// The lesser of `GetSeqStart` and `GetSeqStop` of the Seq-align's query row (row 0), in record coordinates
@@ -987,13 +1010,25 @@ fn translated_row_start(segments: &Segments, offset: i32) -> i32 {
 }
 
 /// Appends the decimal digits of `value`.
+#[inline]
 fn push_int(out: &mut Vec<u8>, value: i64) {
-    out.extend_from_slice(value.to_string().as_bytes());
+    let mut digits = [0u8; 21];
+    out.extend_from_slice(crate::utils::decimal::decimal_digits(
+        value.unsigned_abs(),
+        value < 0,
+        &mut digits,
+    ));
 }
 
 /// Appends the decimal digits of an unsigned `Uint8` (`pos` in `sam_formatter.cpp:193-196`).
+#[inline]
 fn push_u64(out: &mut Vec<u8>, value: u64) {
-    out.extend_from_slice(value.to_string().as_bytes());
+    let mut digits = [0u8; 21];
+    out.extend_from_slice(crate::utils::decimal::decimal_digits(
+        value,
+        false,
+        &mut digits,
+    ));
 }
 
 /// The reverse complement of upper case IUPAC letters, in place (`eNa_strand_minus` of
@@ -1021,13 +1056,15 @@ pub fn reverse_complement(letters: &mut [u8]) {
 
 /// `%.2f` (`NStr::DoubleToString` of `value` with 2 digits).
 fn push_fixed2(out: &mut Vec<u8>, value: f64) {
-    out.extend_from_slice(format!("{value:.2}").as_bytes());
+    use std::io::Write as _;
+    let _ = write!(out, "{value:.2}");
 }
 
 /// C's `%g` (precision 6), which `NStr::DoubleToString` of `value` prints.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:2316-2340
 pub fn push_g(out: &mut Vec<u8>, value: f64) {
+    use std::io::Write as _;
     if value.is_nan() {
         out.extend_from_slice(if value.is_sign_negative() {
             b"-nan"
@@ -1049,7 +1086,11 @@ pub fn push_g(out: &mut Vec<u8>, value: f64) {
         return;
     }
     // The exponent after rounding to 6 significant digits decides the style.
-    let scientific = format!("{value:.5e}");
+    let mut sci_buf = [0u8; 32];
+    let mut cursor = io::Cursor::new(&mut sci_buf[..]);
+    let _ = write!(cursor, "{value:.5e}");
+    let sci_len = cursor.position() as usize;
+    let scientific = std::str::from_utf8(&sci_buf[..sci_len]).expect("ASCII float");
     let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
     let exponent: i32 = exponent.parse().expect("a decimal exponent");
     if !(-4..6).contains(&exponent) {
@@ -1065,14 +1106,18 @@ pub fn push_g(out: &mut Vec<u8>, value: f64) {
         if magnitude < 10 {
             out.push(b'0');
         }
-        out.extend_from_slice(magnitude.to_string().as_bytes());
+        push_u64(out, u64::from(magnitude));
     } else {
         let places = (5 - exponent) as usize;
-        let fixed = format!("{value:.places$}");
+        let mut fix_buf = [0u8; 32];
+        let mut cursor = io::Cursor::new(&mut fix_buf[..]);
+        let _ = write!(cursor, "{value:.places$}");
+        let fix_len = cursor.position() as usize;
+        let fixed = std::str::from_utf8(&fix_buf[..fix_len]).expect("ASCII float");
         let fixed = if fixed.contains('.') {
             fixed.trim_end_matches('0').trim_end_matches('.')
         } else {
-            &fixed
+            fixed
         };
         out.extend_from_slice(fixed.as_bytes());
     }

@@ -1369,7 +1369,7 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
             reports,
             subject,
             none,
-            call,
+            (call, NO_HOLDER_LINES),
         )
     };
     let held = CallReads {
@@ -1627,7 +1627,7 @@ fn the_names_of_the_tables_take_only_the_loaded_subjects() {
             &spec,
             &crate::seqdb::taxdb::LazyTaxDb::new(search),
             [taxonomy],
-            "BLASTP",
+            Some("BLASTP"),
         )
         .unwrap()
     };

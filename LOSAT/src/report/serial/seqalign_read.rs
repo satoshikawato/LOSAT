@@ -246,6 +246,106 @@ impl<'a> ReadAlign<'a> {
         Ok(scores)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:66-81
+    /// The score lists of the Seq-align that NCBI's SAM formatter reads
+    /// (`CBlast_SAM_Formatter::Print`): a Dense-diag Seq-align's Dense-diags' lists in order
+    /// (`CreateDensegFromDendiag` joins them into the Dense-seg's scores and `Print` swaps those
+    /// into the Seq-align's), else the Seq-align's own list. The second: the list in the
+    /// segments then (the Dense-diag Seq-align's own list after the swap; the Dense-seg's).
+    fn sam_lists(&self) -> (Vec<V<'a>>, Option<V<'a>>) {
+        match (self.piece, self.variant()) {
+            (None, "dendiag") => (
+                self.segs
+                    .1
+                    .items()
+                    .filter_map(|diag| diag.get(member::dense_diag::SCORES))
+                    .collect(),
+                self.align.get(member::seq_align::SCORE),
+            ),
+            (None, "denseg") => (
+                self.own_scores().into_iter().collect(),
+                self.segs.1.get(member::dense_seg::SCORES),
+            ),
+            _ => (self.own_scores().into_iter().collect(), None),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:161-176, :247-279
+    /// The scores that the SAM record's tags show (`CSAM_CIGAR_Formatter::AddRow`): the first of
+    /// each name of the Seq-align's lists ([`Self::sam_lists`]; a score without a string id is
+    /// skipped), an integer of a real value cut to an `int` (one past the `int` range is refused:
+    /// the cast is undefined).
+    pub(crate) fn sam_tags(&self) -> Result<crate::report::sam::SamScores, ReadStop> {
+        let mut tags = crate::report::sam::SamScores::default();
+        for list in self.sam_lists().0 {
+            for score in list.items() {
+                let Some(("str", name)) = score.get(member::score::ID).map(|id| id.choice()) else {
+                    continue;
+                };
+                let value = score.field(member::score::VALUE);
+                let int = || -> Result<i32, ReadStop> {
+                    match value.choice() {
+                        ("int", n) => i32::try_from(n.int()).map_err(|_| {
+                            ReadStop::Unsupported("an integer score outside the int range")
+                        }),
+                        (_, real) => {
+                            let real = real.real();
+                            if real.is_nan()
+                                || real <= f64::from(i32::MIN) - 1.0
+                                || real >= 2147483648.0
+                            {
+                                return Err(Stop::Undefined(
+                                    "a real score past the int range cast to int",
+                                )
+                                .into());
+                            }
+                            Ok(real.trunc() as i32)
+                        }
+                    }
+                };
+                let float = || match value.choice() {
+                    ("int", n) => n.int() as f64,
+                    (_, real) => real.real(),
+                };
+                match name.str() {
+                    b"score" if tags.score.is_none() => tags.score = Some(int()?),
+                    b"e_value" if tags.evalue.is_none() => tags.evalue = Some(float()),
+                    b"bit_score" if tags.bit_score.is_none() => tags.bit_score = Some(float()),
+                    b"num_ident" if tags.num_ident.is_none() => tags.num_ident = Some(int()?),
+                    _ => {}
+                }
+            }
+        }
+        Ok(tags)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+    /// `GetAlnScores` of the Seq-align that NCBI's SAM formatter sorts (`x_Print`): the
+    /// Seq-align's lists ([`Self::sam_lists`]), and where they have no `e_value` or `sum_e` the
+    /// list in its segments, as [`Self::scores`] reads them.
+    pub(crate) fn sam_aln_scores(&self) -> Result<AlnScores, ReadStop> {
+        let mut scores = AlnScores {
+            score: -1,
+            bit_score: -1.0,
+            evalue: -1.0,
+            num_ident: -1,
+            sum_n: -1,
+            comp_adjustment_method: 0,
+            use_this_gi: false,
+        };
+        let (lists, segment_list) = self.sam_lists();
+        let mut has_score = false;
+        for list in lists {
+            has_score |= read_scores(list, &mut scores)?;
+        }
+        if !has_score {
+            if let Some(list) = segment_list {
+                read_scores(list, &mut scores)?;
+            }
+        }
+        Ok(scores)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592
     /// `GetNamedScore` of an integer: the first score of the Seq-align's own list with the string
     /// id `name`, a real value cut to an `int` (one past the `int` range is refused: the cast is

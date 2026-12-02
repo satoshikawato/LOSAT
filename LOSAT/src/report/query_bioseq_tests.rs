@@ -1044,7 +1044,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
                 [(read, vec![Some(1)])],
                 |key: usize| (key == 1).then_some(&subject),
                 |_, _| 0,
-                &call,
+                (&call, &|_| None),
             );
             let case = format!("{case}, one by one {one_by_one}");
             assert_eq!(loads.found(0, 1), found, "{case}");

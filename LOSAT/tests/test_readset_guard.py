@@ -88,9 +88,8 @@ class AbsentPaths(unittest.TestCase):
             f'7 statx({AT}, "/w/row/mk.nin", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
             f'7 statx({AT}, "/w/row/mk.nal", AT_STATX_SYNC_AS_STAT, STATX_ALL, 0x1) = -1 ENOENT (No such file or directory)',
         ])
-        with tempfile.TemporaryDirectory() as tmp:
-            corpus = Path(tmp)
-            self.assertEqual(guard.candidates(trace, ROOT, corpus, {"mk.nin"}), ["mk.nal"])
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(guard.candidates(trace, ROOT, Path(td), {"mk.nin"}), ["mk.nal"])
 
 
 class Allow(unittest.TestCase):

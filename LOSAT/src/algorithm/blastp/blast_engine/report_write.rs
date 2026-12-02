@@ -1638,7 +1638,7 @@ pub(super) fn write_pairwise(
                     ordinal,
                 )?;
                 Some(db_mask::shown_db_subject_masks(
-                    &rows,
+                    db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
                         db_mask::subject_id_keys(
@@ -1660,6 +1660,7 @@ pub(super) fn write_pairwise(
                     query_placements: &ranges.query_input.placements,
                     subjects,
                     shown_subjects,
+                    held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
                     show_gis: args.show_gis,
@@ -1824,6 +1825,7 @@ fn write_phi_window(
             query_placements: &ranges.query_input.placements,
             subjects,
             shown_subjects,
+            held: report_view.held,
             subject_placements: ranges.subject_placements,
             names: report_view.subject_names(),
             show_gis: args.show_gis,
@@ -1992,7 +1994,7 @@ pub(super) fn write_custom_tabular(
         None => args
             .subject_taxdb
             .as_ref()
-            .map(|taxdb| taxdb.report_names(args.formatter_app().name())),
+            .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {

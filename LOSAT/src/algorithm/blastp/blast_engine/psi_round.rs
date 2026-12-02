@@ -720,7 +720,7 @@ fn round_call_error(
         failure
             .utf8
             .as_ref()?
-            .post(database.seqdb(), args.formatter_app().ncbi_name())
+            .post(database.seqdb(), Some(args.formatter_app().ncbi_name()))
     });
     let titled = match database {
         Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,

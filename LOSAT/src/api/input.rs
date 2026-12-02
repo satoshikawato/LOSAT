@@ -731,3 +731,7 @@ impl<'a> Inputs<'a> {
 #[cfg(test)]
 #[path = "input_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reader_end_tests.rs"]
+mod reader_end_tests;

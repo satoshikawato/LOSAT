@@ -384,7 +384,8 @@ impl OptionsHandle {
     /// (rpsblast's `CompositionBasedStats` 0 for a database without frequency ratios),
     /// `each_batch` at each batch's set-up (the RPS database's length and `.aux` costs,
     /// `rps_search::volumes::search_sets`), and `after_batch` after each batch (psiblast's reset of
-    /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`).
+    /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`, and
+    /// deltablast's reset of modes 2 and 3 to 1, `delta_hooks::note_handle_sets`).
     /// Set once per run, where the database is opened; a second setting is LOSAT's internal error.
     pub fn set_search_sets(
         &self,
@@ -474,9 +475,11 @@ impl OptionsHandle {
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:507-532
     /// `pass` up to the batch's `EffectiveSearchSpace`, without what the application sets after
     /// the batch: an archive's request (`ArchiveHandle::request_sets`), which NCBI writes within
-    /// its batch. The only sets after a batch are psiblast's reset of the composition-based
-    /// statistics after the rounds of a PHI-BLAST batch (`phi_hooks::note_handle_sets`), whose
-    /// archives are the later rounds of its one query (two queries with rounds are refused).
+    /// its batch. The sets after a batch are psiblast's reset of the composition-based statistics
+    /// after the rounds of a PHI-BLAST batch (`phi_hooks::note_handle_sets`), whose archives are
+    /// the later rounds of its one query (two queries with rounds are refused), and deltablast's
+    /// reset of modes 2 and 3 to 1 (`delta_hooks::note_handle_sets`), whose archives name the
+    /// round's mode themselves (`ArchiveRound::comp_based_stats`).
     pub fn pass_search(&self, carry: &mut HandleCarry, searched: Option<SearchedContext0>) {
         if let Some(search) = self.0.search.get() {
             for param in &search.each_batch {

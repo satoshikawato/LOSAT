@@ -11,13 +11,14 @@
 //! - [`SubjectPlan`]: the scan ranges (`-db_soft_mask`) or the hard chunks (`-db_hard_mask`) of a
 //!   sequence with masks, from the complement of its masks (`core::subject_split`);
 //! - [`mask_protein_letters`]: the letters of NCBI's later fetches with `-db_hard_mask`;
-//! - [`shown_subject_masks`], [`read_shown_stored`] and [`shown_db_subject_masks`]: the masks
-//!   that the pairwise report shows in lower case, by NCBI's Seq-id ([`subject_id_keys`]).
+//! - [`shown_subject_masks`], [`read_shown_stored`], [`shown_db_subject_masks`] and
+//!   [`DbRowMasks`]: the masks that the pairwise report shows in lower case, by NCBI's Seq-id
+//!   ([`subject_id_keys`]).
 //!
 //! Nothing here runs in a search without the options: each program chooses its masked kernel once
 //! per call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 
@@ -272,16 +273,24 @@ pub(crate) fn shown_subject_masks(
     masks: &[(u32, u32)],
     hsp_ranges: &[(usize, usize)],
 ) -> Vec<(usize, usize)> {
+    masks_meeting(masks, hsp_ranges.iter().copied()).collect()
+}
+
+/// The masks of `masks` that [`shown_subject_masks`] shows with the HSPs whose subject ranges
+/// are `hsp_ranges`, as `[start, end)`, in the order stored.
+fn masks_meeting<'m>(
+    masks: &'m [(u32, u32)],
+    hsp_ranges: impl Iterator<Item = (usize, usize)> + Clone + 'm,
+) -> impl Iterator<Item = (usize, usize)> + 'm {
     masks
         .iter()
         .map(|&(start, end)| (start as usize, end as usize))
-        .filter(|&(start, end)| {
+        .filter(move |&(start, end)| {
             start < end
                 && hsp_ranges
-                    .iter()
-                    .any(|&(offset, hsp_end)| start <= hsp_end && offset < end)
+                    .clone()
+                    .any(|(offset, hsp_end)| start <= hsp_end && offset < end)
         })
-        .collect()
 }
 
 /// The stored masks of the algorithm `algo_id` of each subject rank of `hits` (the pairwise rows),
@@ -316,14 +325,18 @@ pub(crate) fn read_shown_stored(
     Ok(stored)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-116
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:115-117
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-// The masks of a sequence carry its first Seq-id; its Seq-aligns carry its first GI, else that
-// first Seq-id. A database without parsed Seq-ids names each sequence `gnl|BL_ORD_ID|oid`.
+// The masks of a sequence carry the first Seq-id of its own OID; its Seq-aligns carry its first
+// GI, else that first Seq-id. A database without parsed Seq-ids names each sequence
+// `gnl|BL_ORD_ID|oid`. Where the reports write a holder's record for the subject (line DBID
+// hr-2), its masks and Seq-align id stay the subject's own: the holder lends only its letters
+// and lines (review 3 of hr2dl, B1).
 /// The [`ordered_key`]s of the first Seq-id of a database sequence (`CSeqDB::GetSeqIDs` of `oid`,
-/// its first: NCBI's subject masks are kept under it) and of its Seq-align id
-/// (`DeflineSet::alignment_id`: a row looks the masks up by it): those of its parsed Seq-ids
-/// `parsed`, or `gnl|BL_ORD_ID|oid` for both.
+/// its first: NCBI's subject masks are kept under it, `ParsedSubject::masks_id`) and of its
+/// Seq-align id (`DeflineSet::alignment_id`: a row looks the masks up by it): those of the
+/// record `parsed` that the reports write for it (its own, or a holder's that keeps both of the
+/// subject's), or `gnl|BL_ORD_ID|oid` for both.
 pub(crate) fn subject_id_keys(
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     oid: crate::seqdb::Oid,
@@ -332,10 +345,7 @@ pub(crate) fn subject_id_keys(
         Some(parsed) => {
             let alignment = ordered_key(parsed.alignment_id());
             let first = parsed
-                .deflines()
-                .iter()
-                .flat_map(|defline| defline.ids.iter())
-                .next()
+                .masks_id()
                 .map_or_else(|| alignment.clone(), ordered_key);
             (first, alignment)
         }
@@ -357,21 +367,23 @@ pub(crate) fn subject_id_keys(
 // replace an earlier one's of an equal Seq-id), and each row of the pairwise report shows the
 // entry of its Seq-align id. Two database sequences share a Seq-id only across databases with
 // parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last.
-/// The subject masks that the pairwise rows `hits` (in the order of the hit lists) show in lower
-/// case, by (query, subject rank), inclusive: each subject's stored masks (`stored`, by rank) that
-/// meet its HSPs with the query ([`shown_subject_masks`]), under the first Seq-id of its
-/// [`subject_id_keys`] (`id_keys`), read back by its Seq-align id.
+/// The subject masks that the HSPs `hsps` (query, subject rank and subject range `[offset, end)`
+/// of each, in the order of the hit lists: [`row_subject_ranges`] of the pairwise rows, or
+/// BLASTN's HSP lists) show in lower case, by (query, subject rank), inclusive: each subject's
+/// stored masks (`stored`, by rank) that meet its HSPs with the query ([`shown_subject_masks`]),
+/// under the first Seq-id of its [`subject_id_keys`] (`id_keys`), read back by its Seq-align id.
+/// Every program's database search shows its subjects' masks so (BLASTP, BLASTX and BLASTN;
+/// TBLASTN and TBLASTX show none).
 pub(crate) fn shown_db_subject_masks<'a>(
-    hits: &[PairwiseHit],
+    hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
     stored: impl Fn(u32) -> Option<&'a [(u32, u32)]>,
     mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
 ) -> HashMap<(u32, u32), Vec<(i32, i32)>> {
-    // Each query's subject ranks in the order of the rows, and the HSP ranges of each pair.
+    // Each query's subject ranks in the order of the HSPs, and the HSP ranges of each pair.
     let mut queries: Vec<(u32, Vec<u32>)> = Vec::new();
     let mut query_at: HashMap<u32, usize> = HashMap::new();
     let mut hsp_ranges: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
-    for hit in hits {
-        let (query, rank) = (hit.hit.q_idx, hit.hit.s_idx);
+    for (query, rank, range) in hsps {
         let ranges = hsp_ranges.entry((query, rank)).or_insert_with(|| {
             let at = *query_at.entry(query).or_insert_with(|| {
                 queries.push((query, Vec::new()));
@@ -380,7 +392,7 @@ pub(crate) fn shown_db_subject_masks<'a>(
             queries[at].1.push(rank);
             Vec::new()
         });
-        ranges.push((hit.hit.s_start - 1, hit.hit.s_end));
+        ranges.push(range);
     }
     let mut keys: HashMap<u32, (Vec<u8>, Vec<u8>)> = HashMap::new();
     let mut shown = HashMap::new();
@@ -410,6 +422,120 @@ pub(crate) fn shown_db_subject_masks<'a>(
         }
     }
     shown
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
+// (cited at `shown_db_subject_masks`)
+// A row shows the masks of the last sequence in its query's hit list whose first Seq-id is the
+// row's Seq-align id and whose masks meet its HSPs. Where a sequence's Seq-align id is its own
+// first Seq-id and no other reported sequence's, that sequence is the only one the map can hold
+// under it: its rows show its own stored masks that meet its HSPs with the query, read by rank
+// when a row is made. Only the rows of the other sequences (two sequences of one Seq-id,
+// `-db "a b"`; a sequence whose first GI is not its first Seq-id) read a map by (query, rank),
+// made by `shown_db_subject_masks` from the HSPs of those sequences and of the sequences that
+// their Seq-ids name; a search without them keeps no map (line DBID hr2dl, D-13).
+/// The subject masks that the rows of a masked database search show, by NCBI's Seq-id
+/// ([`shown_db_subject_masks`]): the stored masks of every reported sequence by rank, read by
+/// the rows of a sequence whose Seq-align id is its own first Seq-id and no other sequence's;
+/// the shown masks of the rows of the other sequences, by (query, rank).
+pub(crate) struct DbRowMasks {
+    /// Per rank: its stored masks `[start, end)`, in the order stored.
+    stored: Vec<Vec<(u32, u32)>>,
+    /// Per rank: whether its rows show its own stored masks.
+    own: Vec<bool>,
+    /// The masks that each (query, rank) of the other ranks shows, inclusive.
+    by_seq_id: HashMap<(u32, u32), Vec<(i32, i32)>>,
+}
+
+impl DbRowMasks {
+    /// The rows' masks of the sequences whose stored masks are `stored` (by rank) and whose
+    /// [`subject_id_keys`] are `id_keys` (by rank), with the HSPs `hsps` (query, rank and subject
+    /// range `[offset, end)` of each, in the order of the hit lists).
+    pub(crate) fn new(
+        stored: Vec<Vec<(u32, u32)>>,
+        hsps: impl IntoIterator<Item = (u32, u32, (usize, usize))>,
+        mut id_keys: impl FnMut(u32) -> (Vec<u8>, Vec<u8>),
+    ) -> Self {
+        let keys: Vec<(Vec<u8>, Vec<u8>)> =
+            (0..stored.len()).map(|rank| id_keys(rank as u32)).collect();
+        let mut firsts: HashMap<&[u8], u32> = HashMap::new();
+        for (first, _) in &keys {
+            *firsts.entry(first.as_slice()).or_default() += 1;
+        }
+        let own: Vec<bool> = keys
+            .iter()
+            .map(|(first, alignment)| first == alignment && firsts[alignment.as_slice()] == 1)
+            .collect();
+        // The Seq-ids that the rows of the other sequences look up, and the sequences whose
+        // masks the map keeps under them.
+        let looked_up: HashSet<&[u8]> = keys
+            .iter()
+            .zip(&own)
+            .filter(|&(_, &alone)| !alone)
+            .map(|((_, alignment), _)| alignment.as_slice())
+            .collect();
+        let in_map: Vec<bool> = keys
+            .iter()
+            .zip(&own)
+            .map(|((first, _), &alone)| !alone || looked_up.contains(first.as_slice()))
+            .collect();
+        let mut by_seq_id = shown_db_subject_masks(
+            hsps.into_iter()
+                .filter(|&(_, rank, _)| in_map.get(rank as usize) == Some(&true)),
+            |rank| stored.get(rank as usize).map(Vec::as_slice),
+            |rank| keys[rank as usize].clone(),
+        );
+        by_seq_id.retain(|&(_, rank), _| !own[rank as usize]);
+        DbRowMasks {
+            stored,
+            own,
+            by_seq_id,
+        }
+    }
+
+    /// The masks `[start, end)` that the rows of `query` with the sequence of rank `rank` show,
+    /// whose HSPs' subject ranges `[offset, end)` are `hsp_ranges`, in their order (those of
+    /// [`shown_db_subject_masks`]).
+    pub(crate) fn shown<'s>(
+        &'s self,
+        query: u32,
+        rank: u32,
+        hsp_ranges: impl Iterator<Item = (usize, usize)> + Clone + 's,
+    ) -> impl Iterator<Item = (usize, usize)> + 's {
+        let own = self.own.get(rank as usize) == Some(&true);
+        let own_masks = own
+            .then(|| masks_meeting(&self.stored[rank as usize], hsp_ranges))
+            .into_iter()
+            .flatten();
+        let by_seq_id = (!own)
+            .then(|| self.by_seq_id.get(&(query, rank)))
+            .flatten()
+            .into_iter()
+            .flatten()
+            .map(|&(start, last)| (start as usize, last as usize + 1));
+        own_masks.chain(by_seq_id)
+    }
+
+    /// The number of (query, rank) whose masks are kept by Seq-id.
+    #[cfg(test)]
+    pub(crate) fn kept_by_seq_id(&self) -> usize {
+        self.by_seq_id.len()
+    }
+}
+
+/// The query, the subject rank and the subject range `[offset, end)` (end one past the last
+/// letter) of each pairwise row of `hits`, in their order: the HSPs of
+/// [`shown_db_subject_masks`] in BLASTP and BLASTX.
+pub(crate) fn row_subject_ranges(
+    hits: &[PairwiseHit],
+) -> impl Iterator<Item = (u32, u32, (usize, usize))> + '_ {
+    hits.iter().map(|hit| {
+        (
+            hit.hit.q_idx,
+            hit.hit.s_idx,
+            (hit.hit.s_start - 1, hit.hit.s_end),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -808,6 +808,7 @@ fn run_inner(
         (Some(database), Some((longest, scan_count))) => {
             Some(super::x_db_stream::XStreamDb::with_scan_count_long(
                 database.x_seqdb(),
+                database.statistics(),
                 longest,
                 scan_count,
                 allow_long,
@@ -1124,7 +1125,7 @@ pub(super) struct ReportedAsks {
     /// headers (`HeaderReader::new`).
     one_by_one: bool,
     /// What the reports do with a subject whose lookup throws where a batch's prefetch is off
-    /// (`FormatThrow::and` of the reports, for `HitLoads::of`).
+    /// (`FormatThrow::and` of the reports, for `HitLoads::of_call`).
     throw: crate::report::db_subject::FormatThrow,
     /// Whether a report writes otherwise where every load of a subject with a positive taxid
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.
@@ -1337,7 +1338,7 @@ pub(super) fn batch_titles(
     let utf8 = Utf8Read::post_of(
         Utf8Read::of_read(&titles, |titles| titles.utf8.as_ref()),
         &database.db,
-        &database.post_prefix(),
+        database.post_prefix().as_deref(),
     );
     if let Some(posts) = &utf8 {
         posts.write(diagnostics, None)?;
@@ -1842,7 +1843,7 @@ fn failed_batch_reads(
     // The post's prefix is the running application's (`app_name`: BLASTX's own run names its
     // program, RPSTBLASTN's too).
     if let (Some(read), Some(db)) = (&failure.utf8, subjects.seqdb()) {
-        if let Some(posts) = read.post(db, options.app_name()) {
+        if let Some(posts) = read.post(db, Some(options.app_name())) {
             posts.write(diagnostics, None)?;
         }
     }

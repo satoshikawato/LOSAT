@@ -102,7 +102,7 @@ pub(crate) fn add_blastn_sam(
                 }),
                 key,
                 index: s_idx,
-                length: (lengths.whole)(s_idx) as i32,
+                length: (lengths.whole)(s_idx) as u32,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -141,7 +141,7 @@ pub(crate) fn add_blastn_sam(
             record: SamId::Query(query_record),
             key: query_reference_key(&queries.records[q_idx], queries_before + q_idx),
             index: q_idx,
-            length: length as i32,
+            length: length as u32,
         };
         document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
     }

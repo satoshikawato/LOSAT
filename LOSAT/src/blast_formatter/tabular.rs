@@ -24,7 +24,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::formatter_options::FormatterOptions;
-use super::refusals::Refusal;
+use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, parsed_refusal, prefetch_messages, prefetch_warning_of, read_header_of_id,
@@ -81,6 +81,10 @@ pub(super) trait ReportSink {
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
     /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
     fn badbit(&mut self) -> Result<()>;
+    /// The object's SAM records (`sam_archive::print_object`), which `~CSAM_Formatter`, a member
+    /// of the object's `CBlastFormat`, writes after the flush of `~CBlastFormat`'s body: the
+    /// stream throws no more (`archive::Output::end_object`).
+    fn sam_records(&mut self, document: crate::report::sam::SamDocument);
 }
 
 /// What the object's report reads besides the archive's search.
@@ -117,7 +121,7 @@ pub(super) struct ObjectInputs<'a> {
 impl ObjectInputs<'_> {
     /// The name of the run's formats in the refusals of the readers that the tabular, pairwise
     /// and structured reports share (`refusals::formats_of` of the run's output format).
-    pub(super) fn formats(&self) -> &'static str {
+    pub(super) fn formats(&self) -> FormatsName {
         super::refusals::formats_of(self.choice.number)
     }
 }
@@ -129,7 +133,7 @@ fn refused(what: &str) -> anyhow::Error {
 
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,
 /// `refusals::PAIRWISE_FORMATS`) do not write yet.
-pub(super) fn refused_in(format: &'static str, what: &str) -> anyhow::Error {
+pub(super) fn refused_in(format: FormatsName, what: &str) -> anyhow::Error {
     Refusal::NotCovered {
         format,
         what: what.to_string(),
@@ -469,6 +473,91 @@ impl SubjectSource {
     }
 }
 
+/// The database sequences of the subjects `sources` as NCBI loads them, in their order: each
+/// `(ordinal id, parsed Seq-ids)` ([`database_load`]).
+pub(super) fn database_loads(
+    sources: &[SubjectSource],
+) -> impl Iterator<Item = (u32, Option<&crate::report::db_subject::ParsedSubject>)> + '_ {
+    sources.iter().filter_map(database_load)
+}
+
+/// The database sequence of the subject `source` as NCBI loads it: `(ordinal id, parsed Seq-ids)`;
+/// `None` for a subject that is not in the database.
+pub(super) fn database_load(
+    source: &SubjectSource,
+) -> Option<(u32, Option<&crate::report::db_subject::ParsedSubject>)> {
+    match source {
+        SubjectSource::Database {
+            ordinal, header, ..
+        } => Some((
+            *ordinal,
+            match header {
+                ReportedHeader::Parsed(subject) => Some(&**subject),
+                ReportedHeader::Stored(_) => None,
+            },
+        )),
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+    }
+}
+
+/// Where NCBI loads the database subjects of an object ([`load_texts_of`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadsAt {
+    /// blast_formatter's prefetch, which loads every Seq-align's subject at once
+    /// (`common::database::formatter_prefetch_texts`).
+    Prefetch,
+    /// The reads of the report, one by one in their order (`common::database::prefetch_messages`),
+    /// where the prefetch is off (`PRE_FETCH_SEQS_LIMIT`).
+    Reads,
+}
+
+/// NCBI's texts of the taxonomy database at the loads of the database subjects `sources` (each
+/// once, in the order of their first Seq-align) where `at` loads them, for every format of the
+/// object (the one owner of these texts: tabular, pairwise, SAM and the organism report). Empty
+/// without a database.
+pub(super) fn load_texts_of(
+    inputs: &ObjectInputs<'_>,
+    sources: &[SubjectSource],
+    at: LoadsAt,
+) -> Result<Vec<u8>> {
+    let Some((_, db)) = inputs.database else {
+        return Ok(Vec::new());
+    };
+    match at {
+        LoadsAt::Prefetch => crate::algorithm::common::database::formatter_prefetch_texts(
+            db,
+            inputs.taxdb,
+            database_loads(sources),
+            PROGRAM,
+        ),
+        LoadsAt::Reads => prefetch_messages(db, inputs.taxdb, database_loads(sources), PROGRAM),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+/// NCBI's texts of the loads of the database subjects where the prefetch is off: the report loads
+/// a subject at its first read, once per run, as the scope keeps the sequence. `reads`: the
+/// indexes in `sources` of the subjects that the report reads, in the order of its reads; each read
+/// of the result is a subject's first (`subject` its index), in that order
+/// (`common::database::subject_read_texts`; `rows`: which reads look their taxid up).
+pub(super) fn first_read_texts(
+    db: &SeqDb,
+    taxdb: &TaxdbRun,
+    reads: impl IntoIterator<Item = usize>,
+    sources: &[SubjectSource],
+    rows: crate::algorithm::common::database::RowLookups,
+) -> Result<crate::report::query_warnings::QueryReads> {
+    let mut read = vec![false; sources.len()];
+    let loads = reads.into_iter().filter_map(|subject| {
+        if std::mem::replace(read.get_mut(subject)?, true) {
+            return None;
+        }
+        let (ordinal, parsed) = database_load(&sources[subject])?;
+        Some((u32::try_from(subject).ok()?, ordinal, parsed))
+    });
+    crate::algorithm::common::database::subject_read_texts(db, taxdb, loads, rows, PROGRAM)
+}
+
 /// The object's subjects in the order of their first Seq-align, with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
 #[derive(Default)]
@@ -487,7 +576,7 @@ pub(super) struct Subjects<'db> {
     db_readers: Option<(SeqidLookup<'db>, HeaderReader<'db>, ScopeWalk)>,
     /// Whether each subject is a nucleotide sequence and its length (`GetSequenceType`,
     /// `GetBioseqLength`), by subject index.
-    facts: Vec<(bool, i64)>,
+    pub(super) facts: Vec<(bool, i64)>,
 }
 
 impl<'db> Subjects<'db> {
@@ -605,7 +694,7 @@ impl<'db> Subjects<'db> {
 pub(super) fn load_located(
     walk: &mut ScopeWalk,
     query: &QueryEntry<'_>,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<()> {
     let Some(subject) = &query.loaded else {
         return Ok(());
@@ -672,7 +761,7 @@ fn database_sequence(
     lookup: &SeqidLookup<'_>,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<SubjectSource> {
     let oid = match lookup.seqid_to_oid(id) {
         Ok(Some(oid)) => oid,
@@ -796,7 +885,7 @@ impl BioseqRecords {
         database: bool,
         taxonomy: bool,
         sets_taxon: bool,
-        formats: &'static str,
+        formats: FormatsName,
     ) -> Result<Self> {
         let refused = |what: &str| refused_in(formats, what);
         let mut records = BioseqRecords {
@@ -1297,34 +1386,27 @@ pub(super) fn print_object(
         None => None,
     };
     // The texts of the loads of the database subjects: at the prefetch where it loads them all,
-    // else at the rows, which LOSAT does not write.
-    let load_texts = match db {
-        Some(db) => prefetch_messages(
+    // else at the first row of each subject, before the row's lookups (`row_loads`).
+    let load_texts = load_texts_of(
+        inputs,
+        &subjects.sources[..prefetched_subjects],
+        LoadsAt::Prefetch,
+    )?;
+    let mut row_loads: HashMap<u32, Vec<u8>> = match db {
+        Some(db) if !prefetched => first_read_texts(
             db,
             inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
-                SubjectSource::Database {
-                    ordinal, header, ..
-                } => Some((
-                    *ordinal,
-                    match header {
-                        ReportedHeader::Parsed(subject) => Some(&**subject),
-                        ReportedHeader::Stored(_) => None,
-                    },
-                )),
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
-            PROGRAM,
-        )?,
-        None => Vec::new(),
+            plans
+                .iter()
+                .flat_map(|plan| plan.rows.iter().map(|row| row.subject as usize)),
+            &subjects.sources,
+            crate::algorithm::common::database::RowLookups::None,
+        )?
+        .into_iter()
+        .map(|read| (read.subject, read.text))
+        .collect(),
+        _ => HashMap::new(),
     };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
-        return Err(refused(
-            "texts of the taxonomy database at the loads of the subjects, which the rows make \
-             where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that \
-             NCBI BLAST+'s prefetch cannot read)",
-        ));
-    }
 
     let query_texts = query_load_texts(inputs.database, inputs.taxdb, &queries, plans.len())?;
 
@@ -1467,7 +1549,16 @@ pub(super) fn print_object(
             } else {
                 query_row
             };
-            // The texts of the row's lookups of the taxonomy database follow the rows before it.
+            // The texts of the load of the row's subject where the prefetch did not load it, then
+            // of the row's lookups of the taxonomy database, follow the rows before it.
+            if let Some(text) = row_loads
+                .remove(&row.subject)
+                .filter(|text| !text.is_empty())
+            {
+                sink.write(&out)?;
+                out.clear();
+                sink.post(&text);
+            }
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
             // (`report::tabular::row_stop_end`).
@@ -1574,7 +1665,7 @@ pub(super) fn located_queries<'r>(
     taxdb: &TaxdbRun,
     believe: bool,
     queries: &'r Queries,
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<Located<'r>> {
     let ids = queries.seq_locs().map(|loc| match loc.choice() {
         ("whole", id) => Ok(id.seq_id()),
@@ -1793,7 +1884,7 @@ fn post_row_texts(
 fn prefetch_reads(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
-    format: &'static str,
+    format: FormatsName,
 ) -> Result<bool> {
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
@@ -2425,7 +2516,7 @@ pub(super) fn prefetch_object<'db, 'r>(
 }
 
 /// A Seq-align read's stop in the prefetch, a form LOSAT does not read refused in `formats`.
-fn prefetch_read_stop(stop: ReadStop, formats: &'static str) -> anyhow::Error {
+fn prefetch_read_stop(stop: ReadStop, formats: FormatsName) -> anyhow::Error {
     match stop {
         ReadStop::Stop(stop) => super::archive::stop_error(stop),
         ReadStop::Unsupported(what) => refused_in(formats, what),
@@ -2436,7 +2527,7 @@ fn prefetch_read_stop(stop: ReadStop, formats: &'static str) -> anyhow::Error {
 /// Whether `s_ExtractSeqidsAndRanges` flips the subject range of `align`: a minus query row over
 /// a plus subject row (`GetSeqStrand`; a Std-seg Seq-align's of its first Std-seg, `std_strand`;
 /// a Dense-seg's as the tabular formats read it, `ReadAlign::dense_seg`).
-fn prefetch_flipped(align: &ReadAlign<'_>, formats: &'static str) -> Result<bool> {
+fn prefetch_flipped(align: &ReadAlign<'_>, formats: FormatsName) -> Result<bool> {
     let read_stop = |stop| prefetch_read_stop(stop, formats);
     Ok(if align.variant() == "std" {
         align.std_strand(0).map_err(read_stop)? == Strand::Minus
@@ -2589,7 +2680,7 @@ fn resolve_maps<'r>(
     intervals: &[(Option<BioseqKey>, u32, u32)],
     bioseq_of: &dyn Fn(BioseqKey) -> Bioseq<'r>,
     made: &mut MadeMaps,
-    formats: &'static str,
+    formats: FormatsName,
 ) -> Result<()> {
     let mut current: Option<(BioseqKey, Option<SeqMap<'r>>)> = None;
     for &(key, from, to) in intervals {
@@ -2682,7 +2773,7 @@ fn letter_end(error: RenderError, what: &str) -> LetterEnd {
 
 /// `letter_end` where a form that LOSAT does not read is refused as one that the formats
 /// `formats` do not write.
-fn letter_end_in(formats: &'static str, error: RenderError, what: &str) -> LetterEnd {
+fn letter_end_in(formats: FormatsName, error: RenderError, what: &str) -> LetterEnd {
     match error {
         RenderError::Exception(exception) => LetterEnd::Exception(exception),
         RenderError::Unsupported(part) => {
@@ -2741,7 +2832,7 @@ pub(super) fn read_bioseq(
 /// object keeps no more than one sequence of each kind.
 pub(super) struct LetterCache<'r> {
     /// The name of the run's formats in a refusal (`ObjectInputs::formats`).
-    formats: &'static str,
+    formats: FormatsName,
     maps: BioseqMaps<'r>,
     /// The letters of the current query given as a location (its index), its database
     /// sequence's whole.
@@ -2755,7 +2846,7 @@ pub(super) struct LetterCache<'r> {
 
 impl<'r> LetterCache<'r> {
     /// The cache of a report of the formats `formats` (`ObjectInputs::formats`).
-    pub(super) fn new(formats: &'static str) -> Self {
+    pub(super) fn new(formats: FormatsName) -> Self {
         LetterCache {
             formats,
             maps: BioseqMaps::default(),
@@ -2825,7 +2916,8 @@ impl<'r> LetterCache<'r> {
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the
     /// subject's letters `range` (from the first to the last, plus strand) with its rows on the
-    /// strands `plus` (query, subject: plus where set); none where either is `None`.
+    /// strands `plus` (query, subject: plus where set; `AlnMap::seq_string` reads the strands of
+    /// its own map); none where either is `None`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn letters<'c>(
         &'c mut self,
@@ -2837,7 +2929,7 @@ impl<'r> LetterCache<'r> {
         source: &SubjectSource,
         q_idx: usize,
     ) -> std::result::Result<RowLetters<'c>, LetterEnd> {
-        let (Some((from, to)), Some([query_plus, subject_plus])) = (range, plus) else {
+        let (Some((from, to)), Some(_)) = (range, plus) else {
             return Ok(RowLetters {
                 query: RowSequence::NONE,
                 subject: RowSequence::NONE,
@@ -2895,19 +2987,17 @@ impl<'r> LetterCache<'r> {
             Some((letters, offset, length, protein)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
                 size: u32::try_from(length).unwrap_or(u32::MAX),
-                minus: !subject_plus,
                 protein,
             },
-            None => map_sequence(self.maps.map(1), subject_plus),
+            None => map_sequence(self.maps.map(1)),
         };
         let query = match &self.located {
             Some((at, letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
                 size: u32::try_from(letters.len()).unwrap_or(u32::MAX),
-                minus: !query_plus,
                 protein: !scope.queries[q_idx].nucleotide,
             },
-            _ => map_sequence(self.maps.map(0), query_plus),
+            _ => map_sequence(self.maps.map(0)),
         };
         Ok(RowLetters {
             query,
@@ -2932,15 +3022,14 @@ fn row_keys(
     ]
 }
 
-/// The row's sequence of the Bioseq of `map` (`RowSequence`), on the plus strand where `plus`.
+/// The row's sequence of the Bioseq of `map` (`RowSequence`).
 /// A row that reads none of its letters (no segment) leaves its vector unmade: its size is not
 /// read.
-fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>, plus: bool) -> RowSequence<'m> {
+fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
     match map {
         Some(map) => RowSequence {
             letters: RowSource::Map(map),
             size: map.length().unwrap_or(0),
-            minus: !plus,
             protein: map.is_protein(),
         },
         None => RowSequence::NONE,

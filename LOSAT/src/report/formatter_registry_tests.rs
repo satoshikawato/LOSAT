@@ -86,7 +86,7 @@ fn the_local_id_url_and_call_posts_are_ncbis() {
     // NCBI BLAST+ 2.17.0 `-html` with `T/t4/rc/localid/.ncbirc` (probes `bp.di.f0.rc_localid.h`,
     // `bp.s.f0.rc_localid.h`).
     let ncbirc = b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?db=<@db_name@>&taxid=<@taxid@>&p=<@protocol@>&t=<@title@>\n";
-    let config = InitConfig::of("blastp", Some((".ncbirc".into(), ncbirc.to_vec()))).unwrap();
+    let config = InitConfig::of(Some("blastp"), Some((".ncbirc".into(), ncbirc.to_vec()))).unwrap();
     assert_eq!(
         config.local_id_url(b"s3_local_identifier", b"../../../t2/db/ps_ids", 9606).unwrap(),
         b"http://local.example/s3_local_identifier?db=..%2F..%2F..%2Ft2%2Fdb%2Fps_ids&taxid=9606&p=https:&t=s3_local_identifier"
@@ -104,7 +104,8 @@ fn the_local_id_url_and_call_posts_are_ncbis() {
     // (`call_posts`, which the report's writer asks at each id URL in the report's order; line RG
     // T4a2 fix round 2, review c C3: formats 0 and 0).
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
-    let with_post = InitConfig::of("blastp", Some((".ncbirc".into(), repeated.to_vec()))).unwrap();
+    let with_post =
+        InitConfig::of(Some("blastp"), Some((".ncbirc".into(), repeated.to_vec()))).unwrap();
     let warning = b"Warning: (110.8) [blastp] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3\n".to_vec();
     assert_eq!(with_post.call_posts(0), warning);
     assert!(
@@ -119,19 +120,19 @@ fn the_local_id_url_and_call_posts_are_ncbis() {
     assert_eq!(with_post.call_posts(1), warning);
     assert!(with_post.call_posts(0).is_empty(), "later call for index 0");
     // Without a file: no URL, no posts; `PROTOCOL` of the file, an empty one too, else `https:`.
-    let none = InitConfig::of("blastp", None).unwrap();
+    let none = InitConfig::of(Some("blastp"), None).unwrap();
     assert_eq!(none.local_id_url(b"Subject_1", b"", 0).unwrap(), b"");
     assert_eq!(none.map_protocol(b"<@protocol@>//x").unwrap(), b"https://x");
     assert_eq!(none.call_posts(0), Vec::<u8>::new());
     let empty = InitConfig::of(
-        "blastp",
+        Some("blastp"),
         Some(("f".into(), b"[blastfmtutil]\nprotocol=\n".to_vec())),
     )
     .unwrap();
     assert_eq!(empty.map_protocol(b"<@protocol@>//x").unwrap(), b"//x");
     assert_eq!(empty.call_posts(0), Vec::<u8>::new());
     assert!(InitConfig::of(
-        "blastp",
+        Some("blastp"),
         Some(("f".into(), b"[NCBI]\n.Inherits=g\n".to_vec())),
     )
     .is_err());
@@ -143,7 +144,7 @@ fn a_malformed_init_config_file_throws_at_each_id() {
     // and this standard error, at the first id URL; with `-num_descriptions 0` each HSP throws
     // again (`cfg.fmtbad.nd0.L.h`).
     let config = InitConfig::of(
-        "blastp",
+        Some("blastp"),
         Some(("bad.rc".into(), b"this line has no equals sign\n".to_vec())),
     )
     .unwrap();
@@ -170,13 +171,13 @@ fn a_registry_read_posts_as_ncbi() {
     // query's report reads `./.ncbirc` twice.
     let read = read_registry(b"[FOO]\na=1\na=2\n", Layer::SystemWide).unwrap();
     assert_eq!(
-        registry_posts(&read, "blastp"),
+        registry_posts(&read, Some("blastp")),
         b"Warning: (110.8) [blastp] Found multiple [FOO] a settings; using the one from line 3\n"
             .to_vec()
     );
     let read = read_registry(b"\xef", Layer::SystemWide).unwrap();
     assert_eq!(
-        registry_posts(&read, "blastp"),
+        registry_posts(&read, Some("blastp")),
         b"Error: (110.4) [blastp] Error reading the registry after line 1: \n".to_vec()
     );
 }
@@ -203,7 +204,7 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
     let failed = b"Error: (110.4) [blastp] Error reading the registry after line 1: \n".to_vec();
     let init_config = |name: &str| {
         let found = path(name).is_file().then(|| path(name).into_os_string());
-        InitConfig::read_file("blastp", found).unwrap()
+        InitConfig::read_file(Some("blastp"), found).unwrap()
     };
 
     // No file and a broken link: the stream does not open.
@@ -224,8 +225,8 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
     std::fs::create_dir(path("dir")).unwrap();
     let dir = read_stream(&path("dir")).unwrap().unwrap();
     assert!(dir.entries.is_empty() && dir.error.is_none());
-    assert_eq!(registry_posts(&dir, "blastp"), failed);
-    let ncbirc = FormatterNcbirc::of_read("blastp", Ok(Some(dir.clone()))).unwrap();
+    assert_eq!(registry_posts(&dir, Some("blastp")), failed);
+    let ncbirc = FormatterNcbirc::of_read(Some("blastp"), Ok(Some(dir.clone()))).unwrap();
     assert_eq!(ncbirc.posts(), failed);
     assert_eq!(ncbirc.protocol().unwrap(), b"https:");
     assert_eq!(init_config("dir").call_posts(0), Vec::<u8>::new());
@@ -241,7 +242,8 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
             b"https://x"
         );
         assert_eq!(config.call_posts(0), Vec::<u8>::new());
-        let ncbirc = FormatterNcbirc::of_read("blastp", read_stream(&path("noperm"))).unwrap();
+        let ncbirc =
+            FormatterNcbirc::of_read(Some("blastp"), read_stream(&path("noperm"))).unwrap();
         assert!(ncbirc.posts().is_empty());
     }
     std::fs::set_permissions(path("noperm"), std::fs::Permissions::from_mode(0o600)).unwrap();

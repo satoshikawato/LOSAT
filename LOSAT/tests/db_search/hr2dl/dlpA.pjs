@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "dlpA",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dlpA.fa",
+  "number-of-letters": 80,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T15:00:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49652,
+  "bytes-to-cache": 178,
+  "files": [
+    "dlpA.pdb",
+    "dlpA.phr",
+    "dlpA.pin",
+    "dlpA.pnd",
+    "dlpA.pni",
+    "dlpA.pog",
+    "dlpA.pos",
+    "dlpA.pot",
+    "dlpA.psq",
+    "dlpA.ptf",
+    "dlpA.pto"
+  ]
+}

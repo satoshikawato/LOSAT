@@ -336,13 +336,6 @@ impl<'a> FoundFrom<'a> {
         move |ordinal| batch.finds_in_batch(ordinal)
     }
 
-    /// Whether the scope of some query (in the call's numbering) in `queries` finds a query for
-    /// `ordinal` (`FoundShown::finds_in`): for a batch's queries, its scope's one answer.
-    #[inline]
-    pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
-        self.narrow(queries).finds_in_batch(ordinal)
-    }
-
     /// Whether every reporting query (in the call's numbering) in `queries` finds a query for
     /// `ordinal` in its scope (`ScopeFinds::every`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {

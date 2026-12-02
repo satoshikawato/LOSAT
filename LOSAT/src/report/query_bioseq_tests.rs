@@ -499,9 +499,9 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!seen.finds_in(1..4, 3));
     assert!(!seen.finds_in(0..0, 3));
     assert!(!seen.finds_in(0..1, 4));
-    assert!(seen.numbered_from(0).finds_in(0..2, 3));
-    assert!(!seen.numbered_from(1).finds_in(0..2, 3));
-    assert!(!FoundFrom::default().finds_in(0..usize::MAX, 3));
+    assert!(seen.numbered_from(0).narrow(0..2).finds_in_batch(3));
+    assert!(!seen.numbered_from(1).narrow(0..2).finds_in_batch(3));
+    assert!(!FoundFrom::default().narrow(0..usize::MAX).finds_in_batch(3));
     assert!(seen.numbered_from(0).in_batch(0..2)(3));
     assert!(!seen.numbered_from(1).in_batch(0..2)(3));
     assert!(!seen.numbered_from(0).in_batch(0..0)(3));

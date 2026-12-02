@@ -402,8 +402,33 @@ fn display_other_id_of<'a>(
     set: &'a crate::seqid::DeflineSet,
     alignment_id: &ParsedSeqId,
 ) -> Option<&'a ParsedSeqId> {
-    let shown = set.display_defline(alignment_id)?;
-    let display = set.deflines[shown.index].display_id()?;
+    let defline = match set.deflines.as_slice() {
+        [] => return None,
+        [only] => only,
+        deflines => &deflines[set.display_defline(alignment_id)?.index],
+    };
+    let display = match defline.ids.as_slice() {
+        [] => return None,
+        [only] => only,
+        _ => defline.display_id()?,
+    };
+    if display == alignment_id {
+        return None;
+    }
+    if crate::seqid::mask_handle::handle_tree(display)
+        != crate::seqid::mask_handle::handle_tree(alignment_id)
+    {
+        // Different handle trees never share a handle (`seq_id_tree.cpp:244-275`); skip hashing
+        // both ids and check only whether `display` has a static handle key (neither Giim nor an
+        // empty Textseq-id).
+        let has_key = match display {
+            ParsedSeqId::Giim(_) => false,
+            _ => display
+                .textseq()
+                .is_none_or(|text| text.accession.is_some() || text.name.is_some()),
+        };
+        return has_key.then_some(display);
+    }
     let display_handle = handle_key(display)?;
     if Some(display_handle) == handle_key(alignment_id) {
         return None;
@@ -4840,6 +4865,11 @@ impl ParsedSubject {
     pub fn holders_unknown(&self) -> bool {
         self.resolution.unrecorded.loader.unknown().is_some()
             || self.resolution.unrecorded.scope.unknown().is_some()
+    }
+
+    /// Whether the outfmt 0 description line and heading show GIs (`-show_gis`).
+    pub fn shows_gis(&self) -> bool {
+        self.show_gis
     }
 
     /// The subject as the outfmt 0 report of a run with or without `-show_gis` shows it.

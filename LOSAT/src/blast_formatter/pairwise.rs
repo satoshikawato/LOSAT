@@ -1584,7 +1584,11 @@ fn source_shown(
     show_gis: bool,
 ) -> Result<SourceShown> {
     let shown_parsed = |subject: &Arc<ParsedSubject>| {
-        Arc::new(ParsedSubject::clone(subject).showing_gis(show_gis))
+        if subject.shows_gis() == show_gis {
+            Arc::clone(subject)
+        } else {
+            Arc::new(ParsedSubject::clone(subject).showing_gis(show_gis))
+        }
     };
     match source {
         SubjectSource::Database {
@@ -1633,7 +1637,8 @@ fn source_shown(
                         TitleReads::Reports,
                         PROGRAM,
                     )?;
-                    let subject = &described_by_query(subject, scope)?;
+                    let described = described_by_query(subject, scope)?;
+                    let subject = described.as_ref().unwrap_or(subject);
                     check_pairwise_parsed(
                         subject,
                         HitLoad::Loaded,
@@ -1720,9 +1725,9 @@ fn source_shown(
 fn described_by_query(
     subject: &Arc<ParsedSubject>,
     scope: &ScopeBioseqs<'_, '_>,
-) -> Result<Arc<ParsedSubject>> {
+) -> Result<Option<Arc<ParsedSubject>>> {
     match scope.display_holding(subject) {
-        None => Ok(Arc::clone(subject)),
+        None => Ok(None),
         Some(Finds::One(query)) => {
             let query = &scope.queries[query];
             let bioseq = query.bioseq().expect("a query Bioseq");
@@ -1731,9 +1736,9 @@ fn described_by_query(
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default());
-            Ok(Arc::new(
+            Ok(Some(Arc::new(
                 ParsedSubject::clone(subject).described_as(record, !query.nucleotide),
-            ))
+            )))
         }
         Some(Finds::Several) => Err(refused(
             "a display id that names several query Bioseqs of the request",

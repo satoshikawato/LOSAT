@@ -4715,6 +4715,19 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
     assert!(shown.described_by(2).is_err());
 }
 
+fn kcd8_display_subject() -> (
+    ParsedSubject,
+    crate::blastinput::fasta_reader::believed::BelievedIds,
+) {
+    let local = ParsedSeqId::Local(ObjectId::Str(b"kcd8".to_vec()));
+    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local.clone()]]);
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![local],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    (subject, ids)
+}
+
 // Line RG-KB item X7-3 PR-A: where the description table's second lookup, by the display id
 // (`gi|N|lcl|x` shows `lcl|x`), finds another Bioseq (a query of blast_formatter's scope), the
 // line keeps the sequence's id and writes that Bioseq's title (`described_as`); the heading's
@@ -4722,18 +4735,16 @@ fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
 // no other lookup (`display_other_id`).
 #[test]
 fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
-    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
-    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local("kcd8")]]);
-    assert_eq!(subject.display_other_id(), Some(&local("kcd8")));
+    let (subject, ids) = kcd8_display_subject();
+    assert_eq!(
+        subject.display_other_id(),
+        Some(&ParsedSeqId::Local(ObjectId::Str(b"kcd8".to_vec())))
+    );
     assert_eq!(subject.display_other_id(), subject.display_id());
     assert!(subject.display_keys().is_some());
     let same = lines(vec![vec![gb("AAA00001", 1)]]);
     assert_eq!(same.display_other_id(), None);
     assert!(same.display_keys().is_none());
-    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-        vec![local("kcd8")],
-        crate::report::archive::bioseq::SeqLocStrand::Unknown,
-    );
     let query = ParsedSubject::of_record(&ids, b"q disp pos1");
     let (_, query_title, _) = query.description_line(true);
     let (start, title, caught) = subject.description_line(true);
@@ -4757,12 +4768,7 @@ fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
 // before ` [` and writes nothing for no title.
 #[test]
 fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
-    let local = |id: &str| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()));
-    let subject = lines(vec![vec![ParsedSeqId::Gi(91008), local("kcd8")]]);
-    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-        vec![local("kcd8")],
-        crate::report::archive::bioseq::SeqLocStrand::Unknown,
-    );
+    let (subject, ids) = kcd8_display_subject();
     let title_of = |query_title: &[u8], query_protein: bool, db_protein: bool| {
         let query = ParsedSubject::of_record(&ids, query_title);
         let described = subject.clone().described_as(query, query_protein);

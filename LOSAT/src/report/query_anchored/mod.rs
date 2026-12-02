@@ -592,6 +592,16 @@ pub(crate) trait Sequences {
     /// which `aln_vec::AlnMap::seq_string` reverse-complements or translates for a row.
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>);
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The size of `seq`'s sequence vector where a row can read past its end, which
+    /// `aln_vec::AlnMap::seq_string` then reads as `GetSeqString` does
+    /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
+    /// letters (a holder shorter than the subject, line DBID hr-2), the tabular formats' rows.
+    /// `None` where every row lies in its sequence.
+    fn size(&self, _seq: SeqKey) -> Option<u32> {
+        None
+    }
+
     /// Whether `seq` is a protein sequence: on a minus-strand row NCBI's `CSeqVector` reverses
     /// protein letters without nucleotide complementing (`seq_vector_ci.cpp`).
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
@@ -642,6 +652,13 @@ pub(crate) trait ReportSequences: Sync {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool;
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>);
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>);
+
+    /// The size of subject `s_idx`'s sequence vector where its rows can read past its end
+    /// (`Sequences::size`).
+    fn subject_size(&self, _s_idx: u32) -> Option<u32> {
+        None
+    }
+
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>);
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
@@ -679,6 +696,13 @@ impl Sequences for OfQuery<'_> {
         match seq {
             SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_letters(s_idx, from, to, out),
+        }
+    }
+
+    fn size(&self, seq: SeqKey) -> Option<u32> {
+        match seq {
+            SeqKey::Query => None,
+            SeqKey::Subject(s_idx) => self.sequences.subject_size(s_idx),
         }
     }
 
@@ -2223,6 +2247,8 @@ fn adjust_insert(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hr2dl;
 #[cfg(test)]
 mod tests_ps15b2;
 #[cfg(test)]

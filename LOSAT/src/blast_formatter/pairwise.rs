@@ -26,14 +26,14 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    formatter_matrix, prefetch_object, prefetches, query_sets_taxon, read_bioseq, read_bioseq_map,
-    set_titles, BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
-    ScopeBioseqs, SubjectSource, Subjects,
+    formatter_matrix, load_texts_of, prefetch_object, prefetches, query_sets_taxon, read_bioseq,
+    read_bioseq_map, set_titles, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
+    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
-    pairwise_database_masked, prefetch_messages, prefetch_warning_of, refuse_described_lines,
+    pairwise_database_masked, prefetch_warning_of, refuse_described_lines,
     refuse_described_records, ReportedHeader, TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
@@ -394,27 +394,19 @@ pub(super) fn print_object(
     }
 
     // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule).
-    let load_texts = match db {
-        Some(db) => prefetch_messages(
-            db,
-            inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
-                SubjectSource::Database {
-                    ordinal, header, ..
-                } => Some((
-                    *ordinal,
-                    match header {
-                        ReportedHeader::Parsed(subject) => Some(&**subject),
-                        ReportedHeader::Stored(_) => None,
-                    },
-                )),
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
-            PROGRAM,
-        )?,
-        None => Vec::new(),
-    };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
+    let load_texts = load_texts_of(
+        inputs,
+        &subjects.sources[..prefetched_subjects],
+        LoadsAt::Prefetch,
+    )?;
+    if subjects.sources.len() != prefetched_subjects
+        && !load_texts_of(
+            inputs,
+            &subjects.sources[prefetched_subjects..],
+            LoadsAt::Reads,
+        )?
+        .is_empty()
+    {
         return Err(refused(
             "texts of the taxonomy database at the loads of the subjects, which the report \
              makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
@@ -453,7 +445,7 @@ pub(super) fn print_object(
     let html = formatting.html;
     let links = crate::blastinput::app::html_links_of(
         html,
-        "blast_formatter",
+        None,
         program_type.subject_nucleotide,
         inputs.database.map(|(name, _)| name),
         &[inputs.choice.number],
@@ -518,10 +510,7 @@ pub(super) fn print_object(
     };
     let counts = &formatting.counts;
 
-    let cell = SinkCell {
-        sink: RefCell::new(sink),
-        failed: RefCell::new(None),
-    };
+    let cell = SinkCell::new(sink);
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
@@ -632,13 +621,10 @@ pub(super) fn print_object(
     .map_err(|error| cell.error_of(error))?;
     // A value that is no integer ends the run after the prolog.
     prefetch_limit?;
-    {
-        let mut sink = cell.sink.borrow_mut();
-        if prefetches && !prefetched {
-            sink.post(&prefetch_warning_of(None));
-        }
-        sink.post(&load_texts);
+    if prefetches && !prefetched {
+        cell.post(&prefetch_warning_of(None));
     }
+    cell.post(&load_texts);
     if psi_task && inputs.iteration.is_err() && !sets.is_empty() {
         return Err(super::archive::invalid_archive());
     }
@@ -2101,7 +2087,7 @@ fn stored_gap_columns(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
 
 /// The report's sink shared by the writer's stream (`StreamOut`) and its posts (`PostOut`), with
 /// the error of the stream where a write failed.
-struct SinkCell<'s> {
+pub(super) struct SinkCell<'s> {
     sink: RefCell<&'s mut dyn ReportSink>,
     failed: RefCell<Option<anyhow::Error>>,
 }
@@ -2109,7 +2095,15 @@ struct SinkCell<'s> {
 /// The error of a write that the sink's stream refused.
 const STREAM_FAILED: &str = "blast_formatter's output stream failed";
 
-impl SinkCell<'_> {
+impl<'s> SinkCell<'s> {
+    /// The cell of the object's sink `sink`, no write failed yet.
+    pub(super) fn new(sink: &'s mut dyn ReportSink) -> Self {
+        SinkCell {
+            sink: RefCell::new(sink),
+            failed: RefCell::new(None),
+        }
+    }
+
     fn keep(&self, result: Result<()>) -> io::Result<()> {
         result.map_err(|error| {
             let mut failed = self.failed.borrow_mut();
@@ -2120,8 +2114,13 @@ impl SinkCell<'_> {
         })
     }
 
+    /// Posts the diagnostic lines `lines` to the sink (`ReportSink::post`; none when empty).
+    pub(super) fn post(&self, lines: &[u8]) {
+        self.sink.borrow_mut().post(lines);
+    }
+
     /// The run's error of a writer's `error`: the stream's where it failed.
-    fn error_of(&self, error: io::Error) -> anyhow::Error {
+    pub(super) fn error_of(&self, error: io::Error) -> anyhow::Error {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
             None => crate::cli::NativeError::of_writer(error),
@@ -2131,7 +2130,8 @@ impl SinkCell<'_> {
 
 /// The `-out` stream as the writers' `ReportWrite`: the bytes inserted, NCBI's regions (`Site`),
 /// NCBI's flushes and the stream's `badbit`, each failure the stream's error (`Output::end_object`).
-struct StreamOut<'c, 's>(&'c SinkCell<'s>);
+#[derive(Clone, Copy)]
+pub(super) struct StreamOut<'c, 's>(pub(super) &'c SinkCell<'s>);
 
 impl Write for StreamOut<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -2164,7 +2164,8 @@ impl ReportWrite for StreamOut<'_, '_> {
 
 /// The report's posts (`QueryWarnings`' sink): each text posted after the stream's bytes before
 /// it.
-struct PostOut<'c, 's>(&'c SinkCell<'s>);
+#[derive(Clone, Copy)]
+pub(super) struct PostOut<'c, 's>(pub(super) &'c SinkCell<'s>);
 
 impl Write for PostOut<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {

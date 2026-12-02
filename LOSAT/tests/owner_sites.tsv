@@ -82,7 +82,7 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	reader	2	2
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/call_setup.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/database.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: psiblast -phi_pattern rows by occurrence; adds PhiCall::library_rows and PhiCall::first_hsp)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/phi_hooks.rs	loop	4	2	#1841 (PS8b: PhiCall::library_rows and PhiCall::first_hsp walk collected per-occurrence PHI batches inside one call, not the outer query-batch driver; c++/src/algo/blast/format/blast_format.cpp:2044-2246)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/psi_round.rs	prolog	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	loop	2	2	
@@ -90,14 +90,14 @@ batch-driver	LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs	wrap	4	4
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_prep.rs	wrap	2	2	
-batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: psiblast -phi_pattern outfmt 5, adds write_phi_xml)
+batch-driver	LOSAT/src/algorithm/blastp/blast_engine/report_write.rs	loop	4	2	#1709 (PS15b-4: adds `for batch in &call.batches`); #1841 (PS8b: write_phi_xml walks PhiCall::batches to emit one XML Iteration per pattern occurrence, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2112-2150)
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/rps_hooks.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/split_steps.rs	wrap	5	5	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/sw_c0.rs	loop	4	4	
 batch-driver	LOSAT/src/algorithm/blastp/blast_engine/x_lookup_ahead.rs	reader	2	2	
 batch-driver	LOSAT/src/algorithm/blastp/kappa.rs	wrap	1	1	
-batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: psiblast -phi_pattern outfmt 18, adds write_phi_tax_report)
+batch-driver	LOSAT/src/algorithm/blastp/tabular.rs	loop	2	0	#1841 (PS8b: write_phi_tax_report walks PhiTaxBatches to build and emit one PrintPhiResult organism report per occurrence with QueryWarnings::phi_batch, which the per-query batch driver does not model; c++/src/algo/blast/format/blast_format.cpp:2059-2075)
 batch-driver	LOSAT/src/algorithm/blastp/x_query_blocks.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/anchored.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/archive.rs	loop	2	2	
@@ -209,6 +209,8 @@ db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2
 db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	
 db-u32	LOSAT/src/seqdb/volume.rs	as u32	23	23	
 db-u32	LOSAT/src/seqmasks_io/fasta_reader.rs	as i32	1	1	
+db-u32	LOSAT/src/writedb/asn_defline.rs	as i32	2	0	#1675: NCBI Int4 Object-id.id truncation (c++/src/objmgr/seq_annot_info.cpp:1234-1241)
+db-u32	LOSAT/src/writedb/asn_defline.rs	as u32	7	0	#1675: NCBI Int4/TSeqPos 32-bit wrap and truncation in coverage, seq_loc_extreme, zero_frame, lagged_end (c++/src/objmgr/util/seq_loc_util.cpp:117-247, c++/src/objects/seqloc/Seq_interval.cpp:230-241, c++/src/objmgr/seq_map_ci.cpp:344-352)
 db-u32	LOSAT/src/writedb/asn_source.rs	as i32	1	1	
 db-u32	LOSAT/src/writedb/asn_source.rs	as u32	2	2	
 db-u32	LOSAT/src/writedb/binary_list.rs	as i32	2	2	

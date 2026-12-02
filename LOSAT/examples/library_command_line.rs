@@ -114,7 +114,13 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
             "-query" => query = words.next(),
             "-in_pssm" => pssm = words.next(),
             "-in_msa" => msa = words.next(),
-            "-phi_pattern" => pattern = words.next(),
+            "-phi_pattern" => {
+                pattern = Some(
+                    words
+                        .next()
+                        .ok_or_else(|| Error::Argv("-phi_pattern requires a file".into()))?,
+                )
+            }
             "-out" => out = words.next(),
             "-outfmt" => outfmt = words.next().unwrap_or(outfmt),
             option => options.push(option),

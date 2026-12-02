@@ -49,7 +49,7 @@ The Rust library (`losat::api`) is the same crate, and the Python binding `pylos
 These are on the list for a later release:
 
 - `makeprofiledb -dbtype cobalt`;
-- `blast_formatter` output formats other than `0` to `16` and `20`;
+- `blast_formatter` output formats `0` to `5`, `13` to `16` and `18` of translated searches;
 - the `deltablast` output formats `13` to `16`.
 
 Not yet supported in `deltablast`: output formats `13` to `16` (see [deltablast](programs/deltablast.md)).

@@ -6012,8 +6012,9 @@ allocator.
     LOSAT's tables take as many overflow banks as their words need (one form in the three builders of the
     table, no capacity), and BLASTP, BLASTX and TBLASTN search to the end where they refused before
     (decision D3, versions 1.97, 1.108 and 1.110). Where NCBI survives, LOSAT writes NCBI's bytes (the `S`
-    rows); where NCBI crashes, LOSAT writes the bytes NCBI writes with `BATCH_SIZE=1`, that is, with enough
-    banks (BLASTX's `C` row; where a batch fits, NCBI's report is the same whether its queries share a table or not:
+    rows); where NCBI crashes, LOSAT writes the bytes NCBI would write with enough banks (option B), which for
+    a batch whose queries each fit on their own are the bytes NCBI writes with `BATCH_SIZE=1` (BLASTX's `C` row;
+    where a batch fits, NCBI's report is the same whether its queries share a table or not:
     the probe's control above). TBLASTX has no compressed table (NCBI refuses `-word_size` above 4 for it, c++/src/algo/blast/core/blast_options.c:1312-1325),
     so the exception does not reach it. Rows (kind `ncbi`; the `C` row with `ncbi-near` the `C.b1` row, the same
     file with `BATCH_SIZE=1`): `db.xs.blastp.qbank.S.6`, `db.xs.blastx.qbank.{S,C.b1,C}.6`,

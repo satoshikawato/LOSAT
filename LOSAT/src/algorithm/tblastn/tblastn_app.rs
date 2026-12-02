@@ -3326,7 +3326,7 @@ fn search(
             subject_reads.queries(),
             &super::stage_e_report::ReportRanges {
                 queries: &query_input.placements,
-                subjects: subject_placements,
+                subjects: shown.placements(subject_placements),
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:342
                 // A run that stops at a query batch writes no epilog.
                 epilog: batches.stop.is_none() && failed.is_none(),

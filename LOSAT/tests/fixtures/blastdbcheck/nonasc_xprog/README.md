@@ -328,19 +328,19 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   whole. `pf_r15_ov70k_bf_*` (`blast_formatter -archive <db>.blastn.asn`, `-outfmt` `6 std sseq
   qseq` and 0) and `pf_r16_a1_bf_*` (`<db>.e10.asn`, `6 std sseq qseq`): NCBI's archives of the
   count-overrun databases `dm0` (count + 1) and `dm1` (the runs reversed, count + 1).
-  `pf_r16_w9_*` and `pf_r16_w11_*`: `-db dm/ab`, an alias of two volumes that hold the same Seq-id
-  (`ref|NM_999999.1|`) with `-parse_seqids`, so that the sequence of volume `a` (OID 0, its ambiguity
-  count + 1; `w9` 70,000 bases with an `N` at 66000, blastn; `w11` 70,000 bases of `A` with the
-  `N`, tblastn) is the holder whose letters the table of OID 1 shows; `-outfmt` `6 std sseq qseq`,
-  6 and 8 (`w11`: `6 std sseq qseq` and 8). `pf_r18_pssm_*`: `tblastn -in_pssm q.pssm` on `swap`
-  (70,000 bases), `-comp_based_stats` default and 0, `-outfmt` 6, `6 std sseq qseq` and 0.
-  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, `pf_r18_refuse_*`, 12 of the 62) have no
-  NCBI results: LOSAT refuses there with the text of `<label>.refusal`, because NCBI reads past
-  its ambiguity data (valgrind: an invalid read in `x_GetAmbigSeq` for `w6`, a holder of 8,000
-  bases in `blastn`) or LOSAT does not write the holder's record (`w11` `-outfmt 6`, where NCBI
-  counts the identities on the holder's letters and prints; the refusal is the one an undamaged
-  database gets too). Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6
-  and `6 std sseq qseq`, 1 and 4 threads; `ov70k` `tblastn` archives `dm0` and `dm1`; `w11` `-outfmt` 6.
+  `pf_r16_w9_*`, `pf_r16_w11_*` and `pf_r18_w11_*`: `-db dm/ab`, an alias of two volumes that hold
+  the same Seq-id (`ref|NM_999999.1|`) with `-parse_seqids`, so that the sequence of volume `a`
+  (OID 0, its ambiguity count + 1; `w9` 70,000 bases with an `N` at 66000, blastn; `w11` 70,000
+  bases of `A` with the `N`, tblastn) is the holder whose letters the table of OID 1 shows;
+  `-outfmt` `6 std sseq qseq`, 6 and 8 (`pf_r18_w11_*` `-outfmt 6` at 1 and 4 threads, previously
+  refused before TBLASTN recounted holder identities, now matches NCBI's frozen output).
+  `pf_r18_pssm_*`: `tblastn -in_pssm q.pssm` on `swap` (70,000 bases), `-comp_based_stats` default
+  and 0, `-outfmt` 6, `6 std sseq qseq` and 0.
+  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, 10 of the 62) have no NCBI results: LOSAT
+  refuses there with the text of `<label>.refusal`, because NCBI reads past its ambiguity data
+  (valgrind: an invalid read in `x_GetAmbigSeq` for `w6`, a holder of 8,000 bases in `blastn`).
+  Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6 and `6 std sseq qseq`,
+  1 and 4 threads; `ov70k` `tblastn` archives `dm0` and `dm1`.
 - `pf_r22_*` (RG-D2 item 6 "pf", round 22, frozen 2026-12-01; rows in `pf_rows.tsv`, 18 rows, in
   `pf_r22_x9/` and `pf_r22_s9/`; test `descending_ambiguity_runs_parity`): the reads of alignments on
   the minus strand and of holders in `tblastx`. `x9/dm` holds volume `a` (OID 0, 70,000 bases with

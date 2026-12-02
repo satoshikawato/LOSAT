@@ -5160,6 +5160,7 @@ impl BatchReports<'_> {
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
                         stores: &reported_subjects.stores,
+                        bioseqs: &reported_subjects.bioseqs,
                     },
                     Some(ReportDatabase {
                         name: database.name(),

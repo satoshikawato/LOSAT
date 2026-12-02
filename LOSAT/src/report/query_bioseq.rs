@@ -217,8 +217,31 @@ impl FoundShown {
     /// of `usize::MAX`: to the run's last searched query, past which it is `None`), a protein
     /// query where `protein`. `Err` where it is not noted ([`NotNoted`]): also where `known`
     /// does not hold the whole span (a query that the caller does not have could hold the id).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn note<'r>(
+        &mut self,
+        query: usize,
+        ordinal: u32,
+        reported: (
+            &crate::seqid::relation::ReportedKeys,
+            &crate::seqid::model::ParsedSeqId,
+        ),
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+    ) -> Result<(), NotNoted> {
+        self.note_found(query, ordinal, reported, None, span, known, record, protein)
+    }
+
+    /// [`FoundShown::note`], with the scope's own weakness (`expected_weak`: from
+    /// `QueryScopes::of_query(query).found(keys)` in `check`): rejects a mismatch where `holders`
+    /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
+    /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
+    /// (`false` vs `true`).
+    #[allow(clippy::too_many_arguments)]
+    fn note_found<'r>(
         &mut self,
         query: usize,
         ordinal: u32,
@@ -226,6 +249,7 @@ impl FoundShown {
             &crate::seqid::relation::ReportedKeys,
             &crate::seqid::model::ParsedSeqId,
         ),
+        expected_weak: Option<bool>,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
         record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
@@ -246,6 +270,9 @@ impl FoundShown {
         else {
             return Err(NotNoted::NoHolder);
         };
+        if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
+            return Err(NotNoted::NoHolder);
+        }
         // A name-only text id (no accession) found by its own key goes through the same rule: its key
         // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
         // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
@@ -1352,12 +1379,14 @@ pub(crate) fn check(
         return Ok(());
     };
     if run.shows
+        && !matches!(found, crate::seqid::relation::Found::Several { .. })
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
-            .note(
+            .note_found(
                 query,
                 ordinal,
                 (keys, subject.alignment_id()),
+                Some(found.weak()),
                 scopes.span_of(query),
                 run.known.clone(),
                 run.record,

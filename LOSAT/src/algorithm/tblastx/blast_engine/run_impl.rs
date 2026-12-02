@@ -3895,6 +3895,37 @@ fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) 
         .unwrap_or_default()
 }
 
+/// Reads the reported sequences (or their lengths alone when no report reads letters) of one
+/// TBLASTX database batch from `stream`: `Ok(None)` on success, `Ok(Some(err))` on a database
+/// read error (written after earlier batches' reports and this batch's reader messages), `Err` on
+/// a refusal.
+fn read_batch_reported(
+    stream: &crate::algorithm::common::x_db_stream::XDbStream<'_>,
+    ordered: &[TblastxHsp],
+    reports: &BatchReports<'_>,
+) -> Result<Option<crate::algorithm::common::database::PreliminaryReadError>> {
+    let read = if reports.reads_letters {
+        super::super::database::read_reported(stream, ordered, &mut reports.stores.borrow_mut())
+    } else {
+        super::super::database::read_reported_lengths(
+            stream,
+            ordered,
+            &mut reports.lengths.borrow_mut(),
+        )
+    };
+    let Err(error) = read else {
+        return Ok(None);
+    };
+    match error
+        .downcast::<XReadError>()
+        .and_then(|XReadError(error)| {
+            error.downcast::<crate::algorithm::common::database::PreliminaryReadError>()
+        }) {
+        Ok(read_error) => Ok(Some(read_error)),
+        Err(error) => Err(error),
+    }
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take`, and writes the reports: each batch's when the loop takes it with `stream`
 /// (`report_stream`), else all of them after the loop.
@@ -4503,25 +4534,7 @@ fn run_batch_loop(
                 ..
             } = &subjects.shown
             {
-                let read = if reports.reads_letters {
-                    super::super::database::read_reported(
-                        stream,
-                        ordered,
-                        &mut reports.stores.borrow_mut(),
-                    )
-                } else {
-                    super::super::database::read_reported_lengths(
-                        stream,
-                        ordered,
-                        &mut reports.lengths.borrow_mut(),
-                    )
-                };
-                if let Err(error) = read {
-                    let read_error = refused!(error.downcast::<XReadError>().and_then(
-                        |XReadError(error)| {
-                            error.downcast::<crate::algorithm::common::database::PreliminaryReadError>()
-                        }
-                    ));
+                if let Some(read_error) = refused!(read_batch_reported(stream, ordered, reports)) {
                     reports.write_before_failed_batch(outputs, done, &warnings)?;
                     batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                     return Err(crate::blastinput::app::engine_error(read_error.as_bytes()));

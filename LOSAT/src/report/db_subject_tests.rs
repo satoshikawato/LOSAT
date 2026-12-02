@@ -5960,7 +5960,7 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
 fn for_each_found_walk_case(
     found_key: (usize, usize),
     mut reads_for: impl FnMut(bool) -> Vec<(ReportRead, Vec<Option<usize>>)>,
-    mut check: impl FnMut(bool, bool, &str, HitLoads<usize>, Option<WalkIds>),
+    mut check: impl FnMut(bool, bool, &str, HitLoads, Option<WalkIds>),
 ) {
     let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
         .in_database(DbSequence::of_unrestricted(2));

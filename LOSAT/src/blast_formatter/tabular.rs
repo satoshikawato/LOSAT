@@ -98,7 +98,7 @@ pub(super) trait ReportSink {
     /// database's OID list writes there (`SeqDb::take_cerr`: none where the database built it
     /// at its open or no look-up was due), after `pending`, the bytes of the report not written
     /// yet (written first, and cleared, where a line follows).
-    fn lookup(&mut self, pending: &mut Vec<u8>) -> Result<()>;
+    fn lookup(&mut self, pending: Option<&mut CutBuffer>) -> Result<()>;
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
     /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
     fn badbit(&mut self) -> Result<()>;
@@ -1460,7 +1460,7 @@ pub(super) fn print_object(
     let lookups = [row_program, crate::blastinput::app::Program::Tblastn]
         .map(|program| spec.subject_lookup(program));
     if prefetched {
-        sink.lookup(&mut Vec::new())?;
+        sink.lookup(None)?;
     }
     sink.post(&load_texts);
     let iteration = round?;
@@ -1512,7 +1512,7 @@ pub(super) fn print_object(
             let lookup = lookups[usize::from(align.variant() == "std")];
             if !looked_up && planned.looks_up_subject(&spec, lookup) {
                 looked_up = true;
-                sink.lookup(&mut out)?;
+                sink.lookup(Some(&mut out))?;
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)
@@ -1598,8 +1598,7 @@ pub(super) fn print_object(
                 .remove(&row.subject)
                 .filter(|text| !text.is_empty())
             {
-                sink.write(&out)?;
-                out.clear();
+                sink.write_cuts(&mut out)?;
                 sink.post(&text);
             }
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;

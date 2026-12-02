@@ -1095,7 +1095,7 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         post_line(self.output, self.diag, lines);
     }
 
-    fn lookup(&mut self, pending: &mut Vec<u8>) -> anyhow::Result<()> {
+    fn lookup(&mut self, pending: Option<&mut crate::report::ostream::CutBuffer>) -> anyhow::Result<()> {
         let Some(database) = self.database else {
             return Ok(());
         };
@@ -1103,8 +1103,9 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         if lines.is_empty() {
             return Ok(());
         }
-        self.write(pending)?;
-        pending.clear();
+        if let Some(pending) = pending {
+            self.write_cuts(pending)?;
+        }
         for line in &lines {
             cerr_line(self.output, self.diag, line);
         }

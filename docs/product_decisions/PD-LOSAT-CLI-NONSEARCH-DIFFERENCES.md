@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.45 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.46 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -129,7 +129,12 @@
   ended at; the timing of version 1.2 restated; line RG item T8e; Owner-delegated, the same
   standing instruction; blast_formatter's cost above dev accepted by the Owner, 2026-12-01 16:36
   JST, verbatim 「推奨通り」 to line RG's question Q-T8e-P4b, option A (task-clock +1.41 % with
-  outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40)
+  outfmt 8 and +2.19 % with outfmt 11); numbered after line RG-F3 item TAG-A's 1.44, first 1.40);
+  1.46 2026-12-02 (exception 5: the pairwise reports of outfmt 0 to 4 and `-html`, the tabular
+  reports of outfmt 6, 7 and 10, and SAM of outfmt 17, of the search programs and blast_formatter,
+  insert each string, number and character as NCBI's formatters insert them so a buffer that fills
+  inside a line writes where NCBI's does; line RG item T8g; Owner-delegated, the same standing
+  instruction; numbered after line RG item T8e's 1.45)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and

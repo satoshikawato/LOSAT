@@ -518,7 +518,7 @@ pub(super) fn print_object(
     // its first load: the first description line or, without one, the first alignment's heading
     // (probe O4-21, `PRE_FETCH_SEQS_LIMIT=0`, outfmt 0 to 4 and `-html`).
     let mut first_load = || {
-        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        let result = cell.sink.borrow_mut().lookup(None);
         cell.keep(result)
     };
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts).with_first_load(
@@ -638,7 +638,7 @@ pub(super) fn print_object(
     // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
     // database whose constructor did not (`tabular`'s rule).
     if prefetched {
-        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        let result = cell.sink.borrow_mut().lookup(None);
         cell.keep(result).map_err(|error| cell.error_of(error))?;
     }
     cell.post(&load_texts);

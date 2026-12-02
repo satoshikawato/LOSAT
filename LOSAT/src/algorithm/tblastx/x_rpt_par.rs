@@ -52,7 +52,6 @@
 //! threads for rows of ~100 bytes), and the ends of their writes, one byte for each of the ~25
 //! insertions of a row (`CutBuffer`), about a quarter more.
 
-use crate::report::ostream::CutBuffer;
 use std::io;
 use std::sync::{Arc, OnceLock};
 

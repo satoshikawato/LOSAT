@@ -1,11 +1,12 @@
 # The refusal classes of the batch loop (LOSAT/src/blastinput/batch_run.rs): what a run writes when it stops in a stage of a batch.
 # NCBI's loop (598d8ae6 c++/src/app/blast/blastp_app.cpp:253-304): the reports of the batches before, the failing batch's posts, no epilog.
-# columns: program, the type that runs its batches through the loop (`impl BatchProgram for <type>` under LOSAT/src; `Fake` is
-#   batch_run_tests.rs's); class; stage that fails (none: the run ends without an error); batch that fails, counted from 1
-#   (0: none); case: for `Fake` what the class is, for a program its frozen case.
+# columns: program, the type that runs its batches through the loop (`impl BatchProgram for <type>` under LOSAT/src, the trait
+#   and the type by any path; `Fake` is batch_run_tests.rs's); class; stage that fails (none: the run ends without an error);
+#   batch that fails, counted from 1 (0: none); case: for `Fake` what the class is, for a program its frozen case, the id of
+#   a `kind ncbi` row of LOSAT/tests/db_search_manifest (NCBI's bytes of the class), another row for each class.
 # A program adds one row of every class when its batches run through the loop: batch_run_tests.rs lists the types that
 # implement `BatchProgram` under LOSAT/src, checks that each has every class of `Fake` here (and that each program here is one
-# of them), and runs the `Fake` rows under every grouping of the searches.
+# of them) and that each program row's case is such a row, and runs the `Fake` rows under every grouping of the searches.
 program	class	stage	batch	case
 Fake	prolog	prolog	0	error before the first batch: nothing written, no batch read
 Fake	empty	none	0	no batch: the prolog and the epilog

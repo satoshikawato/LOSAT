@@ -238,15 +238,19 @@ pub(crate) trait BatchProgram {
     /// The size of the next batch read, in letters (`CBlastInput::SetBatchSize`), asked before
     /// each read: the run's batch size, or BLASTN's mixer's size from the batch before's
     /// extensions (blastn_app.cpp:261-300), which the program has from that batch's report.
+    /// Where a unit or a window holds several batches it is asked before the batches read before
+    /// are reported, so a program whose size comes from a report reads no batch ahead.
     fn next_size(&mut self) -> u32;
 
     /// NCBI's `SaveSearchStrategy` of the batch (blastp_app.cpp:262): its request's posts
     /// (`Posts::request`) go to `cx`. It is made once every batch before is committed: before the
     /// set-up of a window's first batch (every batch, with one batch in each unit and window); at
     /// the commit of a batch read ahead (a later batch of its unit or window), whose request's
-    /// posts are written before its set-up's and its search's. NCBI makes each request after the
-    /// batch before is searched, which `StrategyExport::write_with` holds to (the batch before is
-    /// noted, `StrategyExport::note_searched`, and the batch itself not yet): a program that reads
+    /// posts are written before its set-up's and its search's. So the request of a batch read
+    /// ahead is called after its own `setup` and its unit's `search`. NCBI makes each request
+    /// after the batch before is reported (blastp_app.cpp:284-287, then :259-262), which
+    /// `StrategyExport::write_with` holds to (the batch before is noted,
+    /// `StrategyExport::note_searched`, and the batch itself not yet): a program that reads
     /// batches ahead notes each batch in its report.
     fn request(&mut self, cx: &mut BatchCx, batch: &Self::Batch) -> Result<()>;
 
@@ -438,7 +442,8 @@ impl<B, F> Entry<B, F> {
     }
 }
 
-/// The batches of one unit as they are placed (read, requested, set up).
+/// The batches of one unit as they are placed (read and set up; the window's first batch also
+/// requested).
 struct Placed<B> {
     batches: Vec<B>,
     cx: Vec<BatchCx>,
@@ -495,33 +500,32 @@ where
     /// prolog, a batch's posts and reports, or the epilog after the last batch. An error ends the
     /// run there, after what NCBI wrote before it (the reports of the batches before, the failing
     /// batch's posts) and without the epilog: that step gives the error, as it was raised, and
-    /// the next ones `None`. `None` once the run has ended. A panic of a search goes out of the
-    /// step (from a pool's thread too), and the batches of its window not committed are not
-    /// written: the release build aborts on a panic (`panic = "abort"`).
+    /// the next ones `None`. `None` once the run has ended. A panic of a stage goes out of the
+    /// step (from a pool's thread too) and ends the run: the batches of its window not committed
+    /// are not written, and a caller that catches the panic gets `None` from the next step.
     pub(crate) fn step(
         &mut self,
         pool: &SearchPool<'_>,
         out: &mut Emit<'_, P::Sink>,
     ) -> Option<Result<Committed>> {
-        let result = match self.phase {
+        // The run is ended while the step works, and goes on only after a step that returns.
+        let phase = std::mem::replace(&mut self.phase, Phase::Ended);
+        let result = match phase {
             Phase::Ended => return None,
-            Phase::Prolog => {
-                self.phase = Phase::Batches;
-                self.program.prolog(out).map(|()| Committed::Prolog)
-            }
+            Phase::Prolog => self.program.prolog(out).map(|()| Committed::Prolog),
             Phase::Batches => match self.next_entry(pool, out) {
                 Ok(Some(entry)) => self.commit(entry, out),
-                Ok(None) => {
-                    self.phase = Phase::Ended;
-                    self.program.epilog(out).map(|()| Committed::Epilog)
-                }
+                Ok(None) => self.program.epilog(out).map(|()| Committed::Epilog),
                 Err(error) => Err(error),
             },
         };
-        if result.is_err() {
-            self.phase = Phase::Ended;
-            self.queue.clear();
-            self.held = None;
+        match &result {
+            Ok(Committed::Prolog | Committed::Batch(_)) => self.phase = Phase::Batches,
+            Ok(Committed::Epilog) => {}
+            Err(_) => {
+                self.queue.clear();
+                self.held = None;
+            }
         }
         Some(result)
     }
@@ -666,7 +670,8 @@ where
 
     /// Searches the window's units `units` with `pool` and queues their batches in the run's
     /// order: those with a result, then the first that fails (returned, dropping the batches and
-    /// units after it).
+    /// units after it). A search that gives another number of unit results than units is an
+    /// internal error of the window's first batch: which result is whose is not known.
     fn search(
         &mut self,
         mut units: Vec<Placed<P::Batch>>,
@@ -682,17 +687,24 @@ where
                 .collect();
             self.program.search_units(&mut work, pool)
         };
-        let count = searched.len();
+        let (count, window) = (searched.len(), units.len());
         let mut searched = searched.into_iter();
         for unit in units {
             let length = unit.batches.len();
             let (mut found, error) = match searched.next() {
+                _ if count != window => (
+                    Vec::new(),
+                    Some(anyhow::anyhow!(
+                        "LOSAT internal error: the search of a window gave {count} unit results, \
+                         not {window}"
+                    )),
+                ),
                 Some(Searched { found, error }) if found.len() <= length => (found, error),
                 result => (
                     Vec::new(),
                     Some(anyhow::anyhow!(
-                        "LOSAT internal error: the search of a window gave {count} unit results \
-                         ({} for a unit of {length} query batches)",
+                        "LOSAT internal error: the search of a unit of {length} query batches gave \
+                         {} results",
                         result.map_or(0, |result| result.found.len()),
                     )),
                 ),

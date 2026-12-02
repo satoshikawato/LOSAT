@@ -10983,6 +10983,27 @@ impl<'a> XmlCuts<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372-375 (cited at
+    // `report::query_warnings::ReadCursor::cut`)
+    /// Whether NCBI's XML stream cuts the outfmt 5 `Iteration` of `query` before its first `Hit`,
+    /// looking up the shown record in `records` via `scopes` (`query_batch::xml_shown_of`).
+    pub(crate) fn record_cut(
+        records: &[crate::blastinput::fasta_reader::FastaRecord],
+        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+        query: usize,
+    ) -> bool {
+        let shown = crate::blastinput::query_batch::xml_shown_of(scopes, query);
+        records.get(shown).is_some_and(|record| {
+            crate::report::blast_xml::names::iteration_cut_before_hits(
+                record.local_id.as_bytes(),
+                record.warning_id(),
+                record.believed(),
+                &record.title,
+                false,
+            )
+        })
+    }
+
     /// Whether NCBI's XML stream cuts the report of query `query` before its first `Hit`.
     pub(crate) fn cut(&self, query: usize) -> bool {
         self.cut.is_some_and(|cut| cut(query))

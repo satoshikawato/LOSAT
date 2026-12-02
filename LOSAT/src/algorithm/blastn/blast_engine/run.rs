@@ -9650,21 +9650,11 @@ fn run_in_pool(
                         // The record that the report shows (`query_batch::xml_shown_of`).
                         let shown_scopes = query_scopes.as_ref().map(|s| s.numbered_from(0));
                         let xml_cut = |query: usize| {
-                            let shown =
-                                crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
-                            queries
-                                .before(&kept, start)
-                                .searched
-                                .get(shown)
-                                .is_some_and(|record| {
-                                    crate::report::blast_xml::names::iteration_cut_before_hits(
-                                        record.local_id.as_bytes(),
-                                        record.warning_id(),
-                                        record.believed(),
-                                        &record.title,
-                                        false,
-                                    )
-                                })
+                            crate::algorithm::common::database::XmlCuts::record_cut(
+                                queries.before(&kept, start).searched,
+                                shown_scopes,
+                                query,
+                            )
                         };
                         // The posts before each query's report: those of the prefetch of the
                         // batch it begins (`warnings`, the batches before this one).

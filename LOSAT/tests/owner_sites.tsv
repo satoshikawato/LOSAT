@@ -419,7 +419,7 @@ scope	LOSAT/src/algorithm/blastx/database.rs	lookup	12	12
 scope	LOSAT/src/algorithm/blastx/database.rs	query_refusal	2	2	
 scope	LOSAT/src/algorithm/blastx/database.rs	scope_walk	1	1	
 scope	LOSAT/src/algorithm/blastx/local.rs	lookup	14	14	
-scope	LOSAT/src/algorithm/blastx/native.rs	lookup	18	15	#1853 blastx attaches the query IdScope to QueryScopes on -subject runs and prescan (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes)
+scope	LOSAT/src/algorithm/blastx/native.rs	lookup	18	15	#1853 blastx attaches the query IdScope to QueryScopes on -subject runs and prescan (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/scope/ does not yet own query-batch scopes); plus #1855 rpstblastn rps_scope_reads
 scope	LOSAT/src/algorithm/blastx/native.rs	query_index_new	2	2	
 scope	LOSAT/src/algorithm/blastx/native.rs	query_refusal	1	1	
 scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_index_new	1	1	

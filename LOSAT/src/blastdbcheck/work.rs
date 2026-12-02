@@ -479,7 +479,7 @@ impl Walk<'_, '_> {
         let mut passed = 0;
         for alias in aliases {
             log.line(DETAILS, &[b" ", alias])?;
-            let alias_faults = alias_file_test(log, alias, self.path)?;
+            let alias_faults = alias_file_test(log, alias, self.path, self.diag)?;
             faults += alias_faults;
             passed += usize::from(alias_faults == 0);
         }

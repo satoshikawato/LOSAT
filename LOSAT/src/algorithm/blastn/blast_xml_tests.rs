@@ -39,6 +39,7 @@ fn run() -> XmlRun<'static> {
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         pattern: None,
         positives: None,
     }

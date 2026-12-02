@@ -1102,6 +1102,9 @@ fn write_run(
         search_error,
         &mut render,
         &mut take,
+        &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+            batch_take.search_started(diagnostics, results)
+        },
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs.
@@ -1227,7 +1230,7 @@ fn search_database(
         &settings,
         list.as_ref(),
         args.db_mask.option().as_ref(),
-        &mut *outputs.diagnostics,
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
         args.program(),
     )?
     .showing_gis(args.show_gis)

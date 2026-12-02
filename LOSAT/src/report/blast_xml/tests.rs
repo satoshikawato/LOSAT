@@ -24,6 +24,7 @@ fn run<'a>(matrix: &'a FormattingMatrix) -> XmlRun<'a> {
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: Some(matrix),
     }
 }
@@ -350,6 +351,7 @@ fn run_blastn() -> XmlRun<'static> {
         db_num: 0,
         db_len: 0,
         db_len_overflow: false,
+        db_lines: &[],
         positives: None,
     }
 }

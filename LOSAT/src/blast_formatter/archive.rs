@@ -1095,7 +1095,10 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         post_line(self.output, self.diag, lines);
     }
 
-    fn lookup(&mut self, pending: Option<&mut crate::report::ostream::CutBuffer>) -> anyhow::Result<()> {
+    fn lookup(
+        &mut self,
+        pending: Option<&mut crate::report::ostream::CutBuffer>,
+    ) -> anyhow::Result<()> {
         let Some(database) = self.database else {
             return Ok(());
         };

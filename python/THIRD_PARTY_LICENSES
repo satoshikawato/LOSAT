@@ -596,7 +596,7 @@ THE SOFTWARE.
 ~~~~
 
 ================================================================================
-clap 4.6.7
+clap 4.6.9
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/clap-rs/clap
 Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both reactors)

@@ -300,8 +300,10 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
 /// What a run of `words` (program name first) prints in place of a search (`STREAM_PRINTED`), as the
 /// command line does: `"version"` for a version word (`-version` or a full version), which NCBI's
 /// application reads before the arguments, `"help"` where the arguments' reader stops at a help
-/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read without the
-/// configuration, which does not change it.
+/// word (`-xmlhelp` included); `None` for an argv that runs (or fails). Read from the words alone:
+/// the start cannot see the run's files, and a run whose configuration fails to load (a `-conffile`
+/// that it does not find or cannot read) ends with that error before the arguments' reader, where
+/// this says `"help"` (as `losat::web_adapter::tool_prints`).
 pub fn prints(words: &[&str]) -> Option<&'static str> {
     use losat::web_adapter::Preparsed;
     match losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])) {
@@ -952,9 +954,16 @@ impl losat::web_adapter::FileReceiver for NoFiles {
 /// prints a text in place of a search (`prints`: `"help"` or `"version"`, `STREAM_PRINTED`), which
 /// needs no inputs, and whether it searches the database of `-db` (`searches_database`: its `run`
 /// takes no subject handle, and the engine opens the database from the run's files, line WQA
-/// D12a). An unknown program is an error.
+/// D12a). A tool's argv (a name of `tool::TOOLS`) has the tool's *start* (`tool::start_json`: its
+/// `-conffile`, dry run and `prints`; line WQA WSR-B2, 2026-12-01). An unknown program is an error.
 pub fn start_json(words: &[&str]) -> Result<String, String> {
     use losat::web_adapter::Preparsed;
+    if words
+        .first()
+        .is_some_and(|name| crate::tool::TOOLS.contains(name))
+    {
+        return crate::tool::start_json(words);
+    }
     Program::parse(words.first().copied().unwrap_or(""))?;
     let arguments = &words[1..];
     let (conffile, dryrun) = match losat::web_adapter::preparse(arguments) {

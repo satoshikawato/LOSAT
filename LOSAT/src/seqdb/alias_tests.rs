@@ -807,3 +807,46 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     db.set_mt_stop_at_negative(true);
     db.mt_check_scan_without_blocks().unwrap();
 }
+
+// Item O-4 of line RG-F3 (NCBI BLAST+ 2.17.0, probe O4): a `SEQIDLIST` token that NCBI's text
+// reader drops (two form feeds) is NCBI's `cerr` line at each build of the OID list, not an
+// error; the other ids filter as without it.
+#[test]
+fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let open = |name: &str| SeqDb::open(idlist.join(name).to_str().unwrap(), SeqType::Protein);
+    let line = b"WARNING:  \x0c\x0c is not a valid seqid string.\n".to_vec();
+    // The totals scan: the constructor builds the list (one line), and the formatter's reopening
+    // of the name builds it again (one line).
+    for (alias, without) in [("g4_sqff", "g4_sq"), ("g_sqff", "g_sq")] {
+        let mut db = open(alias).unwrap();
+        assert_eq!(lines(&db), lines(&open(without).unwrap()), "{alias}");
+        assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
+        assert!(db.take_cerr().is_empty(), "{alias}: once per build");
+        assert!(db.take_search_cerr().is_empty(), "{alias}: once per build");
+        let name = idlist.join(alias);
+        db.read_name_records(name.to_str().unwrap().as_bytes(), false)
+            .unwrap();
+        assert_eq!(db.take_name_cerr(), std::slice::from_ref(&line), "{alias}");
+    }
+    // `NSEQ` and `LENGTH`: the first use builds it (a reader, or a search's first OIDs); the
+    // reopening builds nothing.
+    for alias in ["g4_sqffn", "g_sqffn"] {
+        let mut db = open(alias).unwrap();
+        assert!(db.take_cerr().is_empty(), "{alias}: not built yet");
+        let name = idlist.join(alias);
+        db.read_name_records(name.to_str().unwrap().as_bytes(), false)
+            .unwrap();
+        assert!(db.take_name_cerr().is_empty(), "{alias}");
+        db.build_oid_list().unwrap();
+        assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
+        assert!(db.take_cerr().is_empty(), "{alias}: once per build");
+        let search = open(alias).unwrap();
+        assert_eq!(
+            search.take_search_cerr(),
+            std::slice::from_ref(&line),
+            "{alias}"
+        );
+        assert!(search.take_cerr().is_empty(), "{alias}: once per build");
+    }
+}

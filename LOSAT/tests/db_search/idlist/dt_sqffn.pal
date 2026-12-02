@@ -1,0 +1,5 @@
+TITLE dt ff n
+DBLIST ../delta/deltatest
+SEQIDLIST dt_ff.txt
+NSEQ 3
+LENGTH 1092

@@ -798,7 +798,10 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -1923,6 +1926,26 @@ fn posts_from_failed<T>(
         .partition(|(first, _)| *first < at);
     *posts = before;
     from_failed
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-208
+/// The search's first request of the database's OIDs (`-db`'s `database`), in the first batch
+/// NCBI searches (not one of invalid queries only: `skipped`, each query's batch's): NCBI's lines
+/// of the alias files' id lists where it builds the OID list there (none after), with that batch's
+/// first query (`common::database::first_search_start`); none where it searches none.
+fn first_search_start(
+    database: Option<&TblastnDatabase>,
+    skipped: &[bool],
+) -> Option<(usize, crate::report::diag_log::Posts)> {
+    database.and_then(|database| {
+        crate::algorithm::common::database::first_search_start(
+            &database.db,
+            skipped
+                .iter()
+                .enumerate()
+                .map(|(query, &skipped)| (query, !skipped)),
+        )
+    })
 }
 
 fn search(
@@ -3268,6 +3291,7 @@ fn search(
                 .collect(),
             |query| batches.warnings[query].len(),
             reads.header_read(queries.len()),
+            first_search_start(database, &query_batch_skipped),
         );
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
         let query_posts = crate::report::diag_log::Posts::with_later(query_posts, &later_lines);

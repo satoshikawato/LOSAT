@@ -396,7 +396,7 @@ fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
         let zero = [("BATCH_SIZE", "0")];
         let library = search(&dir, true, db, &query, outfmt, &zero, &[]);
         assert!(
-            library.stderr.contains("Empty CBlastQueryVector"),
+            library.stderr.contains("Empty sequence list"),
             "{what}: {}",
             library.stderr
         );

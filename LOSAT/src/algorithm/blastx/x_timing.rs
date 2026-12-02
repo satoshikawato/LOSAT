@@ -27,10 +27,12 @@
 //!   which is searched at once); `tail_wall` is their wall time.
 //! - `[TIMING] blastx_flow: batches=N alone=N main_jobs=N main_job_time ..s blocked ..s`: with
 //!   `LOSAT_X_BXFLOW` (instead of the waves), the batches read, those searched alone (with the
-//!   pool inside: the units still held at the end of the input), the tasks the writing thread
-//!   ran itself while it waited at the read-ahead's bound or after the input's end (and their
-//!   time), and the time it waited for a result with no task to run. Both
-//!   waits count as `search` of `blastx_run`.
+//!   pool inside: the units still held at the end of the input, and those held each time nothing
+//!   was to be searched or written while the reader had not sent its next batch, such as the
+//!   first unit, a pipe that waits or a write that drained late; timing decides), the tasks the
+//!   writing thread ran itself while it waited at the read-ahead's bound or after the input's end
+//!   (and their time), and the time it waited for a result with no task to run. Both waits count
+//!   as `search` of `blastx_run`.
 //! - `[TIMING] blastx_subject_waves: waves=N tasks=N wall ..s busy ..s longest ..s latest_start ..s
 //!   last_end ..s threads=N idle ..s`: the parallel subject waves of `search::search_core` (the
 //!   `scan_par` stage). A task is the subjects one worker searches in a wave (up to

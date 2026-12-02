@@ -1,5 +1,5 @@
-//! EXPERIMENT (LOSAT_X_BNMAPPED): large per-thread buffers that glibc maps and returns when they
-//! are dropped, and a pool that hands them from one thread to the next.
+//! Large per-thread buffers that glibc maps and returns when they are dropped, and a pool that
+//! hands them from one thread to the next (`X_BYTES`, whose comment names the reads that use it).
 //!
 //! No NCBI counterpart: these choose only the capacity of LOSAT buffers and when they are freed;
 //! no value NCBI computes changes.
@@ -24,7 +24,9 @@
 //! resident buffers are those in use at the busiest moment, plus at most the pool's idle bound
 //! of idle ones. Only buffers that are done after every subject use a pool: BLASTN's database
 //! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), BLASTP's database blocks
-//! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), TBLASTN's `-db` reads
+//! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), the reads of one sequence of that size after
+//! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
+//! traceback and the reports' reads again; `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! and the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound); a buffer that
 //! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
@@ -329,12 +331,20 @@ impl<T: Copy> XPool<T> {
         }
         drop(freed);
     }
+
+    /// Whether an idle buffer with backing pointer `addr` is currently held by the pool.
+    #[cfg(test)]
+    pub(crate) fn contains_idle(&self, addr: usize) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
 }
 
 /// No NCBI counterpart: the pool of byte buffers: BLASTN's database reads and BLASTNA letters
 /// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on), BLASTP's
 /// database blocks from `X_MAPPED_FROM` bytes on (LOSAT_X_BPDBKEEP, a protein of a million
-/// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's),
+/// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's), the
+/// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`),
 /// TBLASTN's `-db` reads and large frames.
 pub(crate) static X_BYTES: XPool<u8> = XPool::new(x_pool_idle_bytes);
 

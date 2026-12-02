@@ -1,0 +1,20 @@
+Bioseq-set ::= {
+  class segset,
+  seq-set {
+    seq {
+      id { local str "M" },
+      descr { title "master" },
+      inst { repr seg, mol dna, length 30, ext seg { whole prf { accession "PRF1119" } } }
+    },
+    set {
+      class parts,
+      seq-set {
+        seq {
+          id { prf { name "PRF1119" } },
+          descr { title "nuc 119" },
+          inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }
+        }
+      }
+    }
+  }
+}

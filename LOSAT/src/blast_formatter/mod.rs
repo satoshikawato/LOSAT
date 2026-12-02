@@ -285,11 +285,11 @@ fn rid(args: &Args, diag: &mut Diag) -> i32 {
 fn catch_all(diag: &mut Diag, error: anyhow::Error) -> i32 {
     match error.downcast_ref::<NativeError>() {
         Some(native) if native.exit < 0 => {
-            diag.runtime_text(&native.message);
+            diag.runtime_text(&native.text());
             native.exit
         }
         Some(native) => {
-            diag.write_text(&native.message);
+            diag.write_text(&native.text());
             native.exit
         }
         None => diag.refuse(&format!("{error:#}")),

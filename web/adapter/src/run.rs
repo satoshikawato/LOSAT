@@ -1671,9 +1671,11 @@ impl Failed {
             + std::fmt::Display
             + std::fmt::Debug,
     {
+        // The engine's report as the command line writes it: in LOSAT's words
+        // (`NativeError::text`), on stream 3, in the file of `-logfile` and in `message`.
         let native = error
             .downcast_ref::<losat::web_adapter::NativeError>()
-            .map(|native| native.message.clone());
+            .map(|native| native.text().into_owned());
         let cli_stderr = match &native {
             Some(native) => native.clone(),
             None => format!("Error: {error:?}\n").into_bytes(),
@@ -7518,7 +7520,8 @@ mod tests {
         // leaves out, in LOSAT's words), then what outfmt 6 adds (the warning and its refusal;
         // outfmt 7 adds the same two lines, which stream 3 holds) and what outfmt 0 adds (its
         // refusal).
-        let own = "Error: [blastx] Failed s_BlastXMLAddIteration Q(0/1: CreateDensegFromStdseg(): \
+        let own =
+            "Error: [blastx] Cannot write a query to the XML report: CreateDensegFromStdseg(): \
                    Std-seg segment lengths not accurate!\n\n";
         let tabular = "Error: CreateDensegFromStdseg(): Std-seg segment lengths not accurate!\n\n";
         let pairwise = "Error: CSeq_align::GetSeqRange(): Row is empty\n\n";

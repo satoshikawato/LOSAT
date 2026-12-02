@@ -1510,7 +1510,8 @@ fn blast_formatter_standard_output_failure_aborts() {
 
 /// blast_formatter's `-out /dev/full` on structured formats 5, 15, 16: NCBI BLAST+ 2.17.0 exits
 /// with status 6 (`BLAST failed to write output`) after the writer's caught-exception post
-/// (probes S5b.085 to S5b.087 of line RG item F3, the official Linux x64 release).
+/// (probes S5b.085 to S5b.087 of line RG item F3, the official Linux x64 release); LOSAT writes
+/// NCBI's error text in LOSAT's words (`losat::wording`, as the frozen rows above).
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_structured_out_dev_full_matches_ncbi() {
@@ -1548,7 +1549,7 @@ fn blast_formatter_structured_out_dev_full_matches_ncbi() {
         assert!(output.stdout.is_empty(), "outfmt {outfmt}");
         assert_eq!(
             output.stderr.as_slice(),
-            want_err,
+            losat::wording::losat_bytes(want_err).as_ref(),
             "outfmt {outfmt}: {:?}",
             String::from_utf8_lossy(&output.stderr)
         );

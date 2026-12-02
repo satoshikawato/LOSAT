@@ -258,9 +258,10 @@ impl Volume {
         self.lazy_file(&self.seq, "sq")
     }
 
-    /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence, or no read fail where
-    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    /// Makes every read of a sequence fail with `failure`, the failure of NCBI's OID list of the
+    /// database, before which a search reads no sequence, or no read fail where the list is
+    /// built (`None`; `SeqDb::fail_search_reads_with_oid_list`). The read of a length
+    /// (`nucleotide_length_i64`, NCBI's `GetSeqLength`) builds no list and meets no failure.
     pub(super) fn set_sequence_read_failure(
         &mut self,
         failure: Option<super::oid_list::OidListError>,
@@ -1995,15 +1996,22 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:404-426
+    // `GetSeqLength` finds the volume and reads the length; it builds no OID list, so a list that
+    // fails to build (an alias file's missing `OIDLIST`) does not fail it: a search's setup reads
+    // OID 0's length there, and the search fails at its first read of a sequence (line RG T8n,
+    // review B1).
     /// The exact length of nucleotide `oid` (volume-relative; `named` its OID in the database) as
     /// NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's `-outfmt %l` and
     /// `-exact_length`, the first OID's length of a search), without the overflow of its 32-bit
     /// product (`ncbi_nucleotide_length`). It copies the byte before the ambiguity offset
     /// (`end_offset - 1`) out of the file, which crashes NCBI on a file of no bytes at any offset
-    /// (`x_empty_file_crash`) and for an ambiguity offset of 0.
+    /// (`x_empty_file_crash`) and for an ambiguity offset of 0. It opens the sequence file without
+    /// the failure of the search's OID list (`set_sequence_read_failure`), which NCBI's read of a
+    /// length does not meet.
     pub fn nucleotide_length_i64(&self, oid: u32, named: u32) -> Result<i64, SeqDbError> {
         let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
-        let file = self.seq_file()?;
+        let file = self.lazy_file(&self.seq, "sq")?;
         if file.is_empty() {
             return Err(self.x_empty_file_crash());
         }
@@ -2052,12 +2060,14 @@ impl Volume {
             .map(Some)
     }
 
-    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative).
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:671-681
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative), read
+    /// as NCBI's `GetSeqStartEnd` reads them ([`IndexFile::nucleotide_words`]): the sequence
+    /// offset, then the ambiguity offset, so an offset past the index file's mapping is refused
+    /// at the first one NCBI reads there.
     fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
-        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
-        let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        Ok((seq[0], amb[0]))
+        self.index.nucleotide_words(oid)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323

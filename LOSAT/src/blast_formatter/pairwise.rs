@@ -442,7 +442,9 @@ pub(super) fn print_object(
     // the reports before: the texts of those loads, by query, as the search programs place them
     // (`QueryGroup::read_order` of the writer's rows, groups and sort; `subject_read_texts`).
     let mut query_reads = Vec::new();
-    if let Some(db) = db.filter(|_| subjects.sources.len() > prefetched_subjects) {
+    if let Some(db) = db.filter(|db| {
+        subjects.sources.len() > prefetched_subjects && inputs.taxdb.subject_reads_can_post(db)
+    }) {
         let reading = view.reading(
             formatting.formatting.report_sort(),
             formatting.counts.shown(),

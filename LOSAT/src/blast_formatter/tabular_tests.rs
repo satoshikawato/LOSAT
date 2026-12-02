@@ -285,3 +285,134 @@ fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
     let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
     assert!(FoundKey::of(&nameless).is_none());
 }
+
+#[test]
+fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
+    let format = super::super::refusals::TABULAR_FORMATS;
+    assert_eq!(
+        resolve_database_oid::<()>(Some(4), Ok(Some(0)), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(Some(4), Ok(None), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid(Some(4), Err(()), format).unwrap(),
+        Some((4, true))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(None, Ok(Some(2)), format).unwrap(),
+        Some((2, false))
+    );
+    assert_eq!(
+        resolve_database_oid::<()>(None, Ok(None), format).unwrap(),
+        None
+    );
+    let err = resolve_database_oid(None, Err(()), format).unwrap_err();
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let open = |rel: &str| {
+        let path = root.join(rel);
+        let name = path.to_str().unwrap().as_bytes().to_vec();
+        let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+        (name, db)
+    };
+    // `bpgb`: version 5 with an accession table (`seqid_to_oid` returns `Ok(None)` for `q9`).
+    let (ok_name, ok_db) = open("blast_formatter/in/db/bpgb");
+    // `lda`: version 5 without an accession table (`seqid_to_oid` returns `Err` for `q9`).
+    let (err_name, err_db) = open("db_search/multidb/lda");
+
+    let local = ParsedSeqId::Local(ObjectId::Str(b"q9".to_vec()));
+    assert!(ok_db
+        .seqid_lookup()
+        .unwrap()
+        .seqid_to_oid(&local)
+        .unwrap()
+        .is_none());
+    assert!(err_db.seqid_lookup().unwrap().seqid_to_oid(&local).is_err());
+
+    let (value, posts) = read_document(
+        b"Blast4-queries ::= seq-loc-list { whole local str \"q9\" }",
+        named::BLAST4_QUERIES,
+        Names::STRATEGY,
+    );
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let queries = Queries::of(V::new(named::BLAST4_QUERIES, &value));
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let format = super::super::refusals::TABULAR_FORMATS;
+
+    let ok_inputs = ScopeInputs {
+        database: Some((&ok_name, &ok_db)),
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format,
+    };
+    let Located::Found(entries) = located_queries(&ok_inputs, &[], &queries).unwrap() else {
+        panic!("expected unresolved local query entry on bpgb");
+    };
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].found());
+
+    let err_inputs = ScopeInputs {
+        database: Some((&err_name, &err_db)),
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format,
+    };
+    let err = located_queries(&err_inputs, &[], &queries).unwrap_err();
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "located_queries should refuse lookup Err: {err}"
+    );
+
+    // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
+    let scope = ScopeBioseqs::new(&entries, &[]);
+    let mut ok_lookups = QueryLookups::new();
+    let mut ok_subjects = Subjects::default();
+    assert_eq!(
+        ok_lookups
+            .database(
+                &scope,
+                &local,
+                &ok_inputs,
+                (&ok_name, &ok_db),
+                &mut ok_subjects
+            )
+            .unwrap(),
+        0
+    );
+
+    let mut err_lookups = QueryLookups::new();
+    let mut err_subjects = Subjects::default();
+    let err = err_lookups
+        .database(
+            &scope,
+            &local,
+            &err_inputs,
+            (&err_name, &err_db),
+            &mut err_subjects,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains(LOOKUP_THROWS),
+        "QueryLookups::database should refuse lookup Err: {err}"
+    );
+}

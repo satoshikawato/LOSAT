@@ -6365,6 +6365,8 @@ struct PrefetchTexts {
     maps_null: bool,
     /// Whether opening the database writes texts (`TaxDb::open_messages`).
     opening: bool,
+    /// Whether `taxdb.bti` is on the search path and `TaxDb::open` failed (`TaxdbRun::prefetch_texts`).
+    open_failed: bool,
 }
 
 impl PrefetchTexts {
@@ -6385,7 +6387,13 @@ impl PrefetchTexts {
                 .filter(|&taxid| taxid > 0),
             maps_null: taxdb.maps_null(),
             opening: !taxdb.open_messages().is_empty(),
+            open_failed: false,
         }
+    }
+
+    /// Whether an opened taxonomy database has any text or fault to report.
+    fn has_texts(self) -> bool {
+        self.offset_error_taxid.is_some() || self.maps_null || self.opening
     }
 }
 
@@ -7963,7 +7971,21 @@ impl TaxdbRun {
     /// `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as such a run shows no
     /// query for a database sequence, `SeenRun::shows`), after the batch's prefetch.
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
-        self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
+        self.prefetch_texts(db).has_texts() || self.load_throws(db)
+    }
+
+    /// Whether [`subject_read_texts`] on `db` can write any text or fail: `db` has a UTF8String
+    /// scope load (`db.scope_utf8_loads()`), or `taxdb.bti` is on `db`'s search path and opening
+    /// it fails or yields a non-empty [`PrefetchTexts`].
+    pub(crate) fn subject_reads_can_post(&self, db: &SeqDb) -> bool {
+        if db.scope_utf8_loads() {
+            return true;
+        }
+        if !self.found(db) {
+            return false;
+        }
+        let texts = self.prefetch_texts(db);
+        texts.has_texts() || texts.open_failed
     }
 
     /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
@@ -7991,7 +8013,10 @@ impl TaxdbRun {
             };
             // A database that does not open fails at the run's first lookup, through its handle.
             let Ok(taxdb) = crate::seqdb::taxdb::TaxDb::open(search_path) else {
-                return PrefetchTexts::default();
+                return PrefetchTexts {
+                    open_failed: true,
+                    ..PrefetchTexts::default()
+                };
             };
             PrefetchTexts::of(&taxdb)
         })

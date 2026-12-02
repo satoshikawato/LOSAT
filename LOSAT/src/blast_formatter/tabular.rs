@@ -1244,13 +1244,10 @@ impl<'r> QueryLookups<'r> {
             None => {}
         }
         let (lookup, headers, _) = subjects.readers(db)?;
-        if matches!(id, ParsedSeqId::Local(_)) {
-            let found = lookup.seqid_to_oid(id).ok().flatten();
-            let found = inputs
-                .loaders
-                .resolve((name, db), id, found, inputs.format)?
-                .or(found);
-            if found.is_none() {
+        let source = if matches!(id, ParsedSeqId::Local(_)) {
+            let Some(resolved) =
+                lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
+            else {
                 return match scope.row_ids.finds(id) {
                     Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
                     _ => Err(refused_in(
@@ -1258,16 +1255,18 @@ impl<'r> QueryLookups<'r> {
                         "a query id that names none of the request's queries",
                     )),
                 };
-            }
-        }
-        let source = database_sequence(
-            (name, db),
-            lookup,
-            headers,
-            id,
-            inputs.loaders,
-            inputs.format,
-        )?;
+            };
+            database_sequence_of(db, headers, id, resolved, inputs.format)?
+        } else {
+            database_sequence(
+                (name, db),
+                lookup,
+                headers,
+                id,
+                inputs.loaders,
+                inputs.format,
+            )?
+        };
         inputs.loaders.note_source((name, db), &source);
         let sequence = source.sequence(scope);
         if let Some(&q) = scope.query_of.get(&sequence) {
@@ -1688,6 +1687,50 @@ fn source_facts(
 const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
 
+/// The refusal of a Seq-id whose lookup in the database throws (`resolve_database_oid`).
+const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \
+     data loader may give a sequence loaded before";
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// The database OID that NCBI's BLAST database data loader resolves from an earlier load's
+/// registered OID (`hit`, `LoaderRun::resolve`) and the restricted database's own lookup
+/// (`found`, `SeqidLookup::seqid_to_oid`), with whether the earlier load supplied it:
+/// `Ok(Some((oid, from_loader)))` when found, `Ok(None)` when neither holds the id, and
+/// `Err` (`LOOKUP_THROWS`) when no earlier load holds it and the database's lookup throws.
+fn resolve_database_oid<E>(
+    hit: Option<u32>,
+    found: std::result::Result<Option<u32>, E>,
+    format: &'static str,
+) -> Result<Option<(u32, bool)>> {
+    match (hit, found) {
+        (Some(oid), _) => Ok(Some((oid, true))),
+        (None, Ok(Some(oid))) => Ok(Some((oid, false))),
+        (None, Ok(None)) => Ok(None),
+        (None, Err(_)) => Err(refused_in(format, LOOKUP_THROWS)),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// [`resolve_database_oid`] for `id` in `(name, db)` through `lookup` and `loaders`.
+fn lookup_database_oid(
+    (name, db): (&[u8], &SeqDb),
+    lookup: &SeqidLookup<'_>,
+    id: &ParsedSeqId,
+    loaders: &LoaderRun,
+    format: &'static str,
+) -> Result<Option<(u32, bool)>> {
+    let found = lookup.seqid_to_oid(id);
+    let hit = loaders.resolve(
+        (name, db),
+        id,
+        found.as_ref().ok().copied().flatten(),
+        format,
+    )?;
+    resolve_database_oid(hit, found, format)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// The database sequence that NCBI's BLAST database data loader serves for the Seq-id `id` (a
@@ -1710,26 +1753,22 @@ fn database_sequence(
     loaders: &LoaderRun,
     format: &'static str,
 ) -> Result<SubjectSource> {
-    let found = lookup.seqid_to_oid(id);
-    let hit = loaders.resolve(
-        (name, db),
-        id,
-        found.as_ref().ok().copied().flatten(),
-        format,
-    )?;
-    let oid = match (hit, found) {
-        (Some(oid), _) | (None, Ok(Some(oid))) => oid,
-        (None, Ok(None)) => {
-            return Err(Refusal::NotInDatabase(String::from_utf8_lossy(name).into_owned()).into())
-        }
-        (None, Err(_)) => {
-            return Err(refused_in(
-                format,
-                "a subject id whose lookup in the database throws, where NCBI BLAST+'s data \
-                 loader may give a sequence loaded before",
-            ))
-        }
+    let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
+        return Err(Refusal::NotInDatabase(String::from_utf8_lossy(name).into_owned()).into());
     };
+    database_sequence_of(db, headers, id, resolved, format)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+/// Builds [`SubjectSource::Database`] for `id` from a resolved `(oid, from_loader)` pair
+/// (`lookup_database_oid`).
+fn database_sequence_of(
+    db: &SeqDb,
+    headers: &HeaderReader<'_>,
+    id: &ParsedSeqId,
+    (oid, from_loader): (u32, bool),
+    format: &'static str,
+) -> Result<SubjectSource> {
     let ordinal = db.ordinal_of(oid);
     if db.utf8_string_path(ordinal).is_some() {
         return Err(refused_in(
@@ -1737,7 +1776,7 @@ fn database_sequence(
             "a database sequence whose header holds a UTF8String",
         ));
     }
-    let header = read_header_of_id(headers, ordinal, id, hit.is_some(), PROGRAM)?;
+    let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
         if subject.found().is_some()
             || subject.unfetchable()
@@ -2879,19 +2918,15 @@ pub(super) fn located_queries<'r>(
     let mut out = Vec::new();
     for id in ids {
         let id = id?;
-        let found = lookup.seqid_to_oid(id).ok().flatten();
-        let found = inputs
-            .loaders
-            .resolve((name, db), id, found, format)?
-            .or(found);
-        if found.is_none() {
+        let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
+        else {
             if !matches!(id, ParsedSeqId::Local(_)) {
                 return Ok(Located::Elsewhere);
             }
             out.push(QueryEntry::unresolved(id, believe, !protein));
             continue;
-        }
-        let source = database_sequence((name, db), &lookup, &headers, id, inputs.loaders, format)?;
+        };
+        let source = database_sequence_of(db, &headers, id, resolved, format)?;
         out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))

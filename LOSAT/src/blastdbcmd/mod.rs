@@ -22,6 +22,8 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
+pub(crate) use retrieve::OutputReads;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 

@@ -67,7 +67,7 @@ use crate::report::serial::seqalign::{
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
-use crate::seqdb::{DbList, SeqDb, SeqDbError, SeqType, TaxidList};
+use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -114,6 +114,125 @@ pub(crate) fn format_archive(
         Ok(()) => 0,
         Err(error) => super::catch_all(diag, error),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
+/// Opens the typed archive reader for `archive` after guessing its encoding.
+fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&mut dyn Read>> {
+    let guessed = guess_encoding(archive);
+    match guessed.encoding {
+        Ok(Encoding::Text) => Ok(ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE))),
+        Ok(Encoding::Binary) => Ok(ArchiveReader::binary(
+            guessed.into_binary(Names::BLAST_ARCHIVE),
+        )),
+        Ok(Encoding::Xml) => Ok(ArchiveReader::xml(
+            guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE),
+        )),
+        Ok(Encoding::Other) => Err(invalid_archive()),
+        Err(GuessStop::Exception(exception)) => Err(exception_error(&exception)),
+        Err(GuessStop::Undecided(what)) => Err(Refusal::Undecided(what).into()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
+/// The objects of the archive `archive` as `Run::objects` reads them, each given to `visit` with
+/// the messages that the reader posted while it read it, until the end of the data or the first
+/// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads).
+fn each_object(
+    archive: &mut dyn Read,
+    visit: &mut dyn FnMut(
+        Result<Archive, ReadError>,
+        Vec<crate::report::serial::asn_types::Post>,
+    ) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut reader = open_archive_reader(archive)?;
+    while let Some((read, posts)) = reader.next_archive() {
+        visit(read, posts)?;
+    }
+    Ok(())
+}
+
+/// The databases that a blast_formatter run of an archive file opens, with what the options of
+/// its first search object ask of them (no NCBI counterpart; line WQA D26, the files of
+/// `-logfile` that the run reads; [`archive_databases`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ArchiveDatabases {
+    /// The database of each database search object (`Subject::Database`, with its molecule,
+    /// `db_is_protein`), as `Run::object` takes it, each once.
+    pub(crate) databases: Vec<(Vec<u8>, SeqType)>,
+    /// The first search object's options (`archive_request`, kept for every object as
+    /// `Run::search_options`) restrict each database to a taxid list (`opened_database`).
+    taxid_list: bool,
+    /// Those options name a filtering algorithm (`db_filtering_algorithm_id` other than -1),
+    /// whose description `opened_database` reads of each database.
+    filtering: bool,
+}
+
+impl ArchiveDatabases {
+    /// What the run of `run_use` (the command line's, `log_inputs::db_use`) can open of the
+    /// files of each database: that, and what the archive's options ask
+    /// (`DbUse::note_archive_options`).
+    pub(crate) fn use_of(&self, run_use: DbUse) -> DbUse {
+        let mut db_use = run_use;
+        db_use.note_archive_options(self.taxid_list, self.filtering);
+        db_use
+    }
+}
+
+/// The databases that a blast_formatter run of the archive file `path` opens (no NCBI
+/// counterpart; line WQA D26, the files of `-logfile` that the run reads), up to the first object
+/// that the run stops at, with the options of the first search object as `Run::object` builds
+/// them (`archive_request`: none when they do not build, and the run stops there; none when they
+/// give a taxid list and a negative one, which `opened_database_checked` refuses before it opens
+/// a database). Only a regular file is read, which a second reading finds as the run does: the
+/// standard input (`-`), a pipe or a device is read once, by the run, and names none here (as
+/// `log_inputs::strategy_names` reads a strategy file). None for a file that does not open.
+pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
+    let mut found = ArchiveDatabases::default();
+    if !std::fs::metadata(Path::new(path)).is_ok_and(|metadata| metadata.is_file()) {
+        return found;
+    }
+    let Ok(mut archive) = files::open_text_file(path) else {
+        return found;
+    };
+    let mut options_read = false;
+    let Ok(mut reader) = open_archive_reader(&mut archive) else {
+        return found;
+    };
+    while let Some(read) = reader.next_request() {
+        let Ok(Ok(Some(request))) = read else {
+            if matches!(read, Ok(Ok(None))) {
+                continue;
+            }
+            break;
+        };
+        if !options_read {
+            options_read = true;
+            let Ok(options) = archive_request(&request) else {
+                break;
+            };
+            if taxid_lists_checked(&options).is_err() {
+                break;
+            }
+            found.taxid_list = is_set(&options.taxid_list);
+            found.filtering = options.db_filtering_algorithm_id.is_some_and(|id| id != -1);
+        }
+        if let Subject::Database(name) = &request.subject {
+            let seqtype = if request.db_is_protein() {
+                SeqType::Protein
+            } else {
+                SeqType::Nucleotide
+            };
+            if !found
+                .databases
+                .iter()
+                .any(|(known, known_type)| known == name && *known_type == seqtype)
+            {
+                found.databases.push((name.clone(), seqtype));
+            }
+        }
+    }
+    found
 }
 
 /// What the loop keeps from one archive object to the next (`CRemoteBlast`'s members, and the
@@ -563,27 +682,13 @@ impl<'r, 'o> Run<'r, 'o> {
     /// (`CFormatGuess`, accepting ASN.1 text, ASN.1 binary and ASN.1-style XML), then each object
     /// read, its messages posted and, unless it is the error archive, formatted.
     fn objects(&mut self, archive: &mut dyn Read, diag: &mut Diag) -> anyhow::Result<()> {
-        let guessed = guess_encoding(archive);
-        let mut reader = match guessed.encoding {
-            Ok(Encoding::Text) => ArchiveReader::new(guessed.into_text(Names::BLAST_ARCHIVE)),
-            Ok(Encoding::Binary) => {
-                ArchiveReader::binary(guessed.into_binary(Names::BLAST_ARCHIVE))
-            }
-            Ok(Encoding::Xml) => {
-                ArchiveReader::xml(guessed.into_xml(XmlStyle::Asn, Names::BLAST_ARCHIVE))
-            }
-            Ok(Encoding::Other) => return Err(invalid_archive()),
-            Err(GuessStop::Exception(exception)) => return Err(exception_error(&exception)),
-            Err(GuessStop::Undecided(what)) => return Err(Refusal::Undecided(what).into()),
-        };
-        while let Some((read, posts)) = reader.next_archive() {
+        each_object(archive, &mut |read, posts| {
             for post in &posts {
                 post_line(&mut self.output, diag, &post.line(None));
             }
             let archive = read.map_err(read_error)?;
-            self.object(archive, diag)?;
-        }
-        Ok(())
+            self.object(archive, diag)
+        })
     }
 
     /// One object as `LoadFromArchive` reads it (its messages, then the request: `CImportStrategy`
@@ -1648,15 +1753,25 @@ fn opened_database_checked<'d>(
     options: &BuiltOptions,
     settings: &ApplicationSettings,
 ) -> (anyhow::Result<&'d OpenedDatabase>, OpenTexts) {
-    let set = |list: &Option<Vec<i32>>| list.as_ref().is_some_and(|list| !list.is_empty());
-    if set(&options.taxid_list) && set(&options.negative_taxid_list) {
-        let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return (
-            Err(NativeError::exception(&exception).into()),
-            OpenTexts::default(),
-        );
+    if let Err(refused) = taxid_lists_checked(options) {
+        return (Err(refused), OpenTexts::default());
     }
     opened_database(opened, name, protein, options, settings)
+}
+
+/// Whether the taxid list `list` of a request's options is given and not empty.
+fn is_set(list: &Option<Vec<i32>>) -> bool {
+    list.as_ref().is_some_and(|list| !list.is_empty())
+}
+
+/// `CSearchDatabase::SetNegativeGiList`'s refusal of options that give a taxid list and a
+/// negative one, before any database is opened.
+fn taxid_lists_checked(options: &BuiltOptions) -> anyhow::Result<()> {
+    if is_set(&options.taxid_list) && is_set(&options.negative_taxid_list) {
+        let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
+        return Err(NativeError::exception(&exception).into());
+    }
+    Ok(())
 }
 
 /// Where `CSearchDatabase::SetNegativeGiList` throws.

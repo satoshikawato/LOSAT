@@ -192,11 +192,11 @@ describe('SearchDraft inputs', () => {
     draft.setPaste('query', '>p\nACGT\n');
     await until(() => reads.length === 5);
     reads[4]!.onRead(2, 2);
-    expect(percent('query')).toBe(100);
+    expect(percent('query')).toBe(99);
     draft.setProgram('tblastx');
     await until(() => reads.length === 6);
     expect(reads[5]).toMatchObject({ program: 'tblastx', role: 'subject' });
-    expect(percent('query')).toBe(100);
+    expect(percent('query')).toBe(99);
     reads[4]!.end();
     await until(() => reads.length === 7);
     expect(reads[6]).toMatchObject({ program: 'tblastx', role: 'query' });

@@ -6,7 +6,7 @@
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE } from './support/engine';
-import { openFiles, openSearch, paste, pickRun, program, result, submit, waitStatus } from './support/search';
+import { chooseRun, openFiles, openSearch, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 async function expectMadeDatabaseSelected(page: Page, dbName: string): Promise<void> {
@@ -78,6 +78,7 @@ test('BLASTX: Make database on Subject FASTA builds a DB, searches with -db, nam
   if (ENGINE !== undefined) expect(output).toContain('p1');
 
   // Run details name the run that made the database.
+  await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-argv')).toContainText('-db run1/prots.faa');
   await expect(page.getByTestId('run-argv')).not.toContainText('-subject');

@@ -921,20 +921,21 @@ pub(crate) fn html_links(
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     html_links_of(
         html,
-        app.application(),
+        Some(app.application()),
         engine.subject_is_nucleotide(),
         database,
         formats,
     )
 }
 
-/// [`html_links`] of the application named `application` (in lower case: the name of its
-/// registry posts and, in upper case, of its refusals) whose subjects are nucleotides where
-/// `nucleotide` (`RequestKind::subject_is_nucleotide` of the engine; blast_formatter's of the
-/// archive's program).
+/// [`html_links`] of the application named `application` (in lower case: the prefix of its
+/// registry posts and, in upper case, the name in its refusals; `None`: blast_formatter, which
+/// sets no prefix of its posts) whose subjects are nucleotides where `nucleotide`
+/// (`RequestKind::subject_is_nucleotide` of the engine; blast_formatter's of the archive's
+/// program).
 pub(crate) fn html_links_of(
     html: bool,
-    application: &str,
+    application: Option<&str>,
     nucleotide: bool,
     database: Option<&[u8]>,
     formats: &[i32],
@@ -958,12 +959,16 @@ fn html_links_with(
     engine: RequestKind,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     html_links_named_with(
         html,
-        app.application(),
+        Some(app.application()),
         engine.subject_is_nucleotide(),
         database,
         formats,
@@ -975,17 +980,21 @@ fn html_links_with(
 /// [`html_links_of`] with the `./.ncbirc` and `InitConfig` readers supplied by the caller.
 fn html_links_named_with(
     html: bool,
-    lower: &str,
+    lower: Option<&str>,
     nucleotide: bool,
     database: Option<&[u8]>,
     formats: &[i32],
-    read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
-    read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
+    read_ncbirc: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(
+        Option<&str>,
+    ) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     if !html || !formats_link_ids(formats) {
         return Ok(None);
     }
-    let upper = lower.to_ascii_uppercase();
+    let upper = lower.unwrap_or("blast_formatter").to_ascii_uppercase();
     // The prolog's references read `./.ncbirc` before the first id link reads InitConfig's file.
     let ncbirc = read_ncbirc(lower).map_err(|what| anyhow::anyhow!("{what}'s {upper}"))?;
     let registry = read_registry(lower).map_err(|what| anyhow::anyhow!("{what}'s {upper}"))?;

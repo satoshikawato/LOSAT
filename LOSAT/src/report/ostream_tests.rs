@@ -1066,8 +1066,9 @@ fn a_serial_objects_close_writes_its_failed_piece_again_and_that_write_decides_t
     let mut stream = ReportStream::file(Box::new(device), "blastp", Site::Report);
     let posts = posts_of(&stream);
     let post = cannot_close_post("blastp");
+    let got_file = finish_serial_failure(&mut stream, &object, &pieces);
     assert_eq!(
-        finish_serial_failure(&mut stream, &object, &pieces),
+        got_file,
         (6, format!("{post}BLAST failed to write output\n"))
     );
     assert!(lock(&posts).is_empty());
@@ -1085,7 +1086,7 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
         let mut out = NcbiOstream::report(stream_of(&mut stream));
         out.site(Site::Xml2Report { json: true }).unwrap();
         let error = std::io::Write::write_all(&mut out, &object).unwrap_err();
-        assert!(is_undecided_report_write_failure(&error));
+        assert!(is_undecided_report_write_failure(&error), "xml2 write");
         let error = out.resolve_object(&pieces, &object).unwrap_err();
         drop(out);
         assert_eq!(native(stream.finish(Err(error.into()))).0, -6);
@@ -1105,11 +1106,15 @@ fn an_xml2_reports_close_writes_again_and_its_catch_posts_after_it() {
         let _ = std::io::Write::write_all(&mut untied, &object);
         let error = untied.resolve_object(&pieces, &object).unwrap_err();
         assert!(is_caught_report_write_failure(&error));
-        let posts = String::from_utf8(lock(&posts).clone()).unwrap();
-        assert_eq!(posts.contains("(802.4)"), !close.is_empty(), "{posts}");
+        let post_text = String::from_utf8(lock(&posts).clone()).unwrap();
+        assert_eq!(
+            post_text.contains("(802.4)"),
+            !close.is_empty(),
+            "{post_text}"
+        );
         assert!(
-            posts.ends_with("Error: [blastp] JSON format failed\n"),
-            "{posts}"
+            post_text.ends_with("Error: [blastp] JSON format failed\n"),
+            "{post_text}"
         );
     }
 }

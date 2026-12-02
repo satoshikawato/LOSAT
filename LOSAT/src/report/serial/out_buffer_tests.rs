@@ -245,7 +245,7 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Markup, b",\n  \"key\": ".to_vec()),
             (Piece::Markup, b"\n  }\n]".to_vec()),
             (Piece::Str, b"\"a\\\"b\\u0001c\\\\u\"".to_vec()),
-            (Piece::Str, [&b"\""[..], &long, b"\""].concat()),
+            (Piece::Str, [b"\"".as_slice(), &long, b"\""].concat()),
             (Piece::Enum, b"\"plus\"".to_vec()),
             (Piece::Number, b"123".to_vec()),
             (Piece::Real, b"1.5e-3".to_vec()),

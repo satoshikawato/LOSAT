@@ -2690,15 +2690,15 @@ where
 /// (`write_query_object`) and blast_formatter's (`blast_formatter::archive`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:522-530
-pub(crate) fn hand_on_thrown<E, P, D>(
-    enc: &mut Traced<E, P>,
+pub(crate) fn hand_on_thrown<E, F, D>(
+    enc: &mut Traced<E, F>,
     at: usize,
     document: &D,
     writer: &mut dyn ReportWrite,
 ) -> std::io::Result<()>
 where
     E: Encoder,
-    P: FnMut(&ReplacedChar) -> std::io::Result<()>,
+    F: FnMut(&ReplacedChar) -> std::io::Result<()>,
     D: SeqAnnotDocument,
 {
     use crate::report::ostream::is_undecided_report_write_failure;

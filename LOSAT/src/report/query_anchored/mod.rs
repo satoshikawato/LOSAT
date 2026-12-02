@@ -1391,7 +1391,8 @@ fn prepare_rows(
         data.max_id_len = data.max_id_len.max(label.len());
         data.labels.push(label);
         let max_cood = map.seq_start(row).max(map.seq_stop(row));
-        data.max_start_len = data.max_start_len.max(max_cood.to_string().len());
+        let max_cood_len = max_cood.checked_ilog10().map_or(1, |d| d as usize + 1);
+        data.max_start_len = data.max_start_len.max(max_cood_len);
         // The rows of one sequence have one list (`x_FillLocList` of its masks), whose masks of
         // the row's frame a row shows.
         let index = *lists.entry(key).or_insert_with(|| {
@@ -1985,8 +1986,9 @@ fn display_sequence_line(
     let start_len = if empty {
         0
     } else {
-        let text = start.to_string();
-        out.extend_from_slice(text.as_bytes());
+        let mut buf = [0u8; 20];
+        let text = crate::report::serial::asn_text::format_i64(start, &mut buf);
+        out.extend_from_slice(text);
         text.len()
     };
     add_space(out, (rows.max_start_len + 2).wrapping_sub(start_len));
@@ -2000,7 +2002,8 @@ fn display_sequence_line(
     );
     add_space(out, 2);
     if !empty {
-        out.extend_from_slice(end.to_string().as_bytes());
+        let mut buf = [0u8; 20];
+        out.extend_from_slice(crate::report::serial::asn_text::format_i64(end, &mut buf));
     }
     out.push(b'\n');
 }

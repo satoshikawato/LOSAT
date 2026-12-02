@@ -416,34 +416,48 @@ impl Mix {
     }
 
     /// Converts an absolute 64-bit position `abs_pos` on sequence row `seq` into its `u32` key
-    /// relative to `self.seqs[seq].origin`. Initializes `origin` on the first start of a subject
-    /// row, and rebases existing keys if a later match on the same row starts earlier.
-    fn seq_rel(&mut self, seq: SeqIx, abs_pos: u64) -> u32 {
-        if self.seqs[seq].key == SeqKey::Query {
-            return abs_pos as u32;
+    /// relative to `self.seqs[seq].origin`. Initializes `origin` from `min_hint` (the Dense-seg's
+    /// minimum subject start) on the first start of a subject row so minus-strand segments never
+    /// trigger rebasing, and falls back to `rebase_seq` if a later match on the same row starts
+    /// earlier.
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:741-775
+    #[inline(always)]
+    fn seq_rel(&mut self, seq: SeqIx, abs_pos: u64, min_hint: u64) -> u32 {
+        let s = &mut self.seqs[seq];
+        if s.starts.is_empty() {
+            let base = if s.key == SeqKey::Query {
+                0
+            } else {
+                min_hint.min(abs_pos)
+            };
+            s.origin = base;
+            return (abs_pos - base) as u32;
         }
-        if self.seqs[seq].starts.is_empty() {
-            self.seqs[seq].origin = abs_pos;
-            return 0;
+        if abs_pos < s.origin {
+            return self.rebase_seq(seq, min_hint.min(abs_pos), abs_pos);
         }
+        (abs_pos - s.origin) as u32
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:741-775
+    #[cold]
+    #[inline(never)]
+    fn rebase_seq(&mut self, seq: SeqIx, new_origin: u64, abs_pos: u64) -> u32 {
         let origin = self.seqs[seq].origin;
-        if abs_pos < origin {
-            let delta = (origin - abs_pos) as u32;
-            let key = (self.seqs[seq].seq_idx, self.seqs[seq].child_idx);
-            let old_starts = std::mem::take(&mut self.seqs[seq].starts);
-            let mut new_starts = BTreeMap::new();
-            for (k, seg) in old_starts {
-                let shifted = k + delta;
-                new_starts.insert(shifted, seg);
-                if let Some(entry) = self.segs[seg].start_its.get_mut(&key) {
-                    entry.1 = shifted;
-                }
+        let delta = (origin - new_origin) as u32;
+        let key = (self.seqs[seq].seq_idx, self.seqs[seq].child_idx);
+        let old_starts = std::mem::take(&mut self.seqs[seq].starts);
+        let mut new_starts = BTreeMap::new();
+        for (k, seg) in old_starts {
+            let shifted = k + delta;
+            new_starts.insert(shifted, seg);
+            if let Some(entry) = self.segs[seg].start_its.get_mut(&key) {
+                entry.1 = shifted;
             }
-            self.seqs[seq].starts = new_starts;
-            self.seqs[seq].origin = abs_pos;
-            return 0;
         }
-        (abs_pos - origin) as u32
+        self.seqs[seq].starts = new_starts;
+        self.seqs[seq].origin = new_origin;
+        (abs_pos - new_origin) as u32
     }
 
     /// `x_IdentifyAlnMixSeq`: the sequence of `key`, added to `m_Seqs` when new.
@@ -1015,7 +1029,7 @@ impl Mix {
             fits = self.second_row_fits(row, matched.ds_idx);
             seq2 = Some(row);
         }
-        let rel1 = self.seq_rel(seq1, abs1);
+        let rel1 = self.seq_rel(seq1, abs1, ds_origin);
         let (lo_start_i, hi_start_i) = self.place(seq1, seq2, rel1, &matched)?;
         let Some(mut row) = seq2 else {
             return Ok(());
@@ -1050,7 +1064,7 @@ impl Mix {
             };
         }
         let width2 = self.seqs[row].width;
-        let rel2 = self.seq_rel(row, abs2);
+        let rel2 = self.seq_rel(row, abs2, ds_origin);
         let mut start = rel2;
         let mut start2_i = lower_bound(&self.seqs[row].starts, rel2);
         let mut start_i = if matched.strands_differ {

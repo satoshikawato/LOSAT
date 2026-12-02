@@ -26,23 +26,27 @@ function makeData() {
   });
 }
 
+function makeRecordingEngine() {
+  const fake = new FakeEngine();
+  const asked: string[] = [];
+  const engine = {
+    describe: fake.describe.bind(fake),
+    validate: fake.validate.bind(fake),
+    prepare: () => undefined,
+    describeTool: fake.describeTool.bind(fake),
+    validateTool: fake.validateTool.bind(fake),
+    start: (argv: readonly string[]): Promise<StartResult> => {
+      asked.push(JSON.stringify(argv));
+      return fake.start(argv);
+    },
+  };
+  return { engine, asked, answers: new ArgvAnswers(engine) };
+}
+
 // Line WQA WSR-B2, 2026-12-01: the engine's start of an argv is asked once, and every form of the page reads that answer.
 describe('ArgvAnswers', () => {
   it('asks the engine start once per argv for the search draft and a tool draft that share it', async () => {
-    const fake = new FakeEngine();
-    const asked: string[] = [];
-    const engine = {
-      describe: fake.describe.bind(fake),
-      validate: fake.validate.bind(fake),
-      prepare: () => undefined,
-      describeTool: fake.describeTool.bind(fake),
-      validateTool: fake.validateTool.bind(fake),
-      start: (argv: readonly string[]): Promise<StartResult> => {
-        asked.push(JSON.stringify(argv));
-        return fake.start(argv);
-      },
-    };
-    const answers = new ArgvAnswers(engine);
+    const { engine, asked, answers } = makeRecordingEngine();
     const data = makeData();
     const search = new SearchDraft({
       engine,
@@ -88,20 +92,10 @@ describe('ArgvAnswers', () => {
   // Review of WSR-B2 (F4): the answer that a form shows stays, however many other argvs the page asks (the search asks at each
   // change of its words); before, the oldest of 257 went, and an unchanged form read its words as pending (one run) until a change.
   it('keeps the answer that a form shows, however many other argvs are asked', async () => {
-    const fake = new FakeEngine();
-    const asked: string[] = [];
-    const engine = {
-      describeTool: fake.describeTool.bind(fake),
-      validateTool: fake.validateTool.bind(fake),
-      start: (argv: readonly string[]): Promise<StartResult> => {
-        asked.push(JSON.stringify(argv));
-        return fake.start(argv);
-      },
-    };
-    const answers = new ArgvAnswers(engine);
+    const setup = makeRecordingEngine();
     const masking = new MaskingDraft({
-      engine,
-      answers,
+      engine: setup.engine,
+      answers: setup.answers,
       data: makeData(),
       enqueueToolAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `t${i}`) }),
       debounceMs: 0,
@@ -115,10 +109,10 @@ describe('ArgvAnswers', () => {
     await masking.runValidationNow();
     // The engine answered that the words run: one run per input.
     expect(masking.runCount()).toBe(2);
-    for (let i = 0; i < 300; i++) await answers.start(['blastn', '-evalue', String(i)]);
-    expect(answers.known(['blastn', '-evalue', '0'])).toBeUndefined();
+    for (let i = 0; i < 300; i++) await setup.answers.start(['blastn', '-evalue', String(i)]);
+    expect(setup.answers.known(['blastn', '-evalue', '0'])).toBeUndefined();
     expect(masking.runCount()).toBe(2);
-    expect(asked.filter((argv) => argv === JSON.stringify(['dustmasker', '-level', '30']))).toHaveLength(1);
+    expect(setup.asked.filter((argv) => argv === JSON.stringify(['dustmasker', '-level', '30']))).toHaveLength(1);
   });
 
   it('keeps no failed ask: the next read asks the engine again', async () => {

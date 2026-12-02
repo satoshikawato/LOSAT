@@ -863,7 +863,7 @@ impl Core {
     }
 
     /// The bytes that NCBI's buffer has written (those the device took).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn ncbi_written(&self) -> u64 {
         self.landed
     }
@@ -1357,6 +1357,15 @@ impl Core {
         };
     }
 
+    /// Whether a post on the command line's standard error now flushes this stream through `cerr`'s
+    /// tie (`ReportWrite::tied_to_posts`): standard output, while `cerr` is good and the run's
+    /// messages do not follow `-logfile` (`cerr_post`, `tie_standard_output`).
+    fn tied_to_posts(&self) -> bool {
+        self.standard_output
+            && !PROCESS_CERR.failed()
+            && crate::blastinput::ncbi_environment::terminal_stderr().is_none()
+    }
+
     // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:816-827
     /// An object that an object stream of NCBI's writes into this stream starts (the search
     /// strategy's request of `-export_search_strategy -`, `CoutStrategy`): its insertions are NCBI's
@@ -1697,16 +1706,27 @@ impl ReportStream {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of a formatter (`CBlastFormat`) whose report starts in `site`: the stream
-    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before
-    /// (the application's `CATCH_ALL`: "BLAST failed to write output", exit status 6, at `finish`).
+    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before,
+    /// NCBI's writes so far made first (the SAM records of the object before, written after its
+    /// formatter's end): the application's `CATCH_ALL`, "BLAST failed to write output", exit
+    /// status 6, at `finish`. Where the post flushes standard output first (`tied_posts`), that
+    /// flush's sentry sets `failbit` on the bad `cout`, which throws on `badbit` inside the post's
+    /// destructor: `std::terminate` (NCBI BLAST+ 2.17.0 `blast_formatter -outfmt 17` of an archive
+    /// of three objects, standard output `/dev/full`: exit status 134; with `-out /dev/full`: 6).
     pub(crate) fn begin_formatter(&self, site: Site) -> std::io::Result<()> {
         let mut core = lock(&self.0);
+        core.sync()?;
         core.change_site(site);
         core.throws = true;
         if core.bad {
-            core.failure.get_or_insert(Failure::Thrown {
-                posts: String::new(),
-            });
+            let failure = if core.tied_posts() {
+                Failure::Terminate
+            } else {
+                Failure::Thrown {
+                    posts: String::new(),
+                }
+            };
+            core.failure.get_or_insert(failure);
             return Err(write_failure());
         }
         Ok(())
@@ -1870,6 +1890,10 @@ impl ReportHandle {
         lock(&self.0).badbit()
     }
 
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
+    }
+
     /// The insertions from here on are made in NCBI's region `site` (`ReportWrite::site`, for a
     /// hold that keeps the regions in order with its bytes).
     pub(crate) fn declare(&self, site: Site) -> std::io::Result<()> {
@@ -1934,6 +1958,16 @@ pub trait ReportWrite: std::io::Write {
     /// record whole (`0` when every cut must be passed).
     fn ncbi_room(&self) -> usize {
         0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// Whether a post of NCBI's on standard error now makes this stream write what NCBI's buffer
+    /// holds (`cerr`'s tie of `cout`: the command line's report on standard output, `cerr_post`).
+    /// A `-out` file is not tied (a post makes NCBI's writes so far, `sync_report`, and its buffer
+    /// keeps the rest), nor is a writer of a library caller or of LOSAT Web, whose posts go to the
+    /// call's diagnostics.
+    fn tied_to_posts(&self) -> bool {
+        false
     }
 
     /// Runs `f` with a direct inserter into this stream when specialized (`ReportStream` holds
@@ -2102,6 +2136,10 @@ impl ReportWrite for ReportStream {
         lock(&self.0).room
     }
 
+    fn tied_to_posts(&self) -> bool {
+        lock(&self.0).tied_to_posts()
+    }
+
     fn try_with_inserter(
         &mut self,
         f: &mut dyn FnMut(&mut StreamInserter<'_>) -> std::io::Result<()>,
@@ -2132,6 +2170,10 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
 
     fn ncbi_room(&self) -> usize {
         (**self).ncbi_room()
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        (**self).tied_to_posts()
     }
 
     fn try_with_inserter(
@@ -2239,6 +2281,10 @@ impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
     fn badbit(&mut self) -> std::io::Result<()> {
         std::io::Write::flush(self)?;
         self.inner.badbit()
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        self.inner.tied_to_posts()
     }
 
     /// The run's bytes, whose insertions the buffer's own make (its insertions depend on the bytes
@@ -2915,6 +2961,19 @@ impl<'a> NcbiOstream<'a> {
         }
     }
 
+    /// blast_formatter's `-out` stream `stream` of one archive object (`blast_formatter`'s
+    /// `StreamOut`, the object's sink): it takes the bytes, and NCBI's regions and flushes in order
+    /// with them; its own `flush` holds (only NCBI's flushes reach the sink). No report stream of
+    /// NCBI's is behind it here: the sink is that stream.
+    pub(crate) fn formatter<H: ReportWrite + Clone + 'a>(stream: H) -> Self {
+        NcbiOstream {
+            out: Box::new(stream.clone()),
+            report: None,
+            direct: None,
+            hold: Some(Box::new(stream)),
+        }
+    }
+
     /// The command line's report stream behind this one (`report`, `sink`).
     pub(crate) fn report_handle(&self) -> Option<&ReportHandle> {
         self.report.as_ref()
@@ -3005,6 +3064,14 @@ impl ReportWrite for NcbiOstream<'_> {
             (_, Some(hold)) => hold.badbit(),
             (Some(report), None) => report.badbit(),
             (None, None) => Err(write_failure()),
+        }
+    }
+
+    fn tied_to_posts(&self) -> bool {
+        match (&self.report, &self.hold) {
+            (_, Some(hold)) => hold.tied_to_posts(),
+            (Some(report), None) => report.tied_to_posts(),
+            (None, None) => false,
         }
     }
 }

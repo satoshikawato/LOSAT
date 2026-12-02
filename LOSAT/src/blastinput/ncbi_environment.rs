@@ -1022,7 +1022,7 @@ fn window_masker_ncbirc(
     let mut load_posts = Posts::new();
     if read.error.is_some() || !kept {
         for repeated in &read.repeated {
-            load_posts.post(WARNING, repeated_entry_post(repeated, program));
+            load_posts.post(WARNING, repeated_entry_post(repeated, Some(program)));
         }
     }
     let posts_once = match &read.error {

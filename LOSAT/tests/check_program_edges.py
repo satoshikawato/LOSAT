@@ -89,6 +89,9 @@ PATH_ATTR_RE = re.compile(r'\s*path\s*=\s*"([^"]*)"\s*')
 CFG_ATTR_RE = re.compile(r"cfg\((.*)\)")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MOD_RE = re.compile(r"\bmod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
+# The word `mod` in the raw text: a file without it declares no module (masking only blanks text, so
+# every MOD_RE match in the masked text is one of these). A leading `\b` would be 30 times slower.
+MOD_WORD_RE = re.compile(r"mod(?![A-Za-z0-9_])(?<![A-Za-z0-9_]mod)")
 VISIBILITY_BEFORE_RE = re.compile(r"\bpub\s*(?:\([^()]*\))?\s*$")
 CFG_ATTR_PATH_RE = re.compile(r"cfg_attr\(.*\bpath=")
 
@@ -109,6 +112,9 @@ FIELD_RE = re.compile(r"(?:pub\s*(?:\([^()]*\))?\s*)?[A-Za-z_][A-Za-z0-9_]*\s*:(
 EXTERN_CRATE_RE = re.compile(r"extern\s+crate\b")
 ELSE_RE = re.compile(r"\s*else\b\s*")
 SCAN_RE = re.compile(r"[;,()\[\]{}]")
+ARM_SCAN_RE = re.compile(r"=>|[(\[{]")
+# What may stand before an arm's block body: a label `'a:` and `const`.
+ARM_BODY_PREFIX_RE = re.compile(r"(?:'[A-Za-z_][A-Za-z0-9_]*\s*:\s*)?(?:const\b\s*)?")
 FIELD_SCAN_RE = re.compile(r"->|[;,()\[\]{}<>]")
 
 # A path that starts at the crate root or a parent module (also `self::super::`). `$crate` (macros)
@@ -437,7 +443,32 @@ class SourceFile:
             return pairs.get(i, len(masked) - 1) + 1
         if FIELD_RE.match(masked, i):
             return self._field_end(i)
-        return self._scan(i, stop_at_block=False, stop_at_comma=True)
+        end = self._scan(i, stop_at_block=False, stop_at_comma=True)
+        return self._arm_end(i, end) or end
+
+    def _arm_end(self, i: int, end: int) -> int | None:
+        """A match arm `pat => { .. }` (or `=> if ..`, `=> match ..`, a labelled block or loop
+        `=> 'a: { .. }`, `=> const { .. }`) needs no `,`: it ends at its body's block, not at the
+        next `,` after the arms that follow."""
+        masked, pairs = self.masked, self.pairs
+        while True:
+            m = ARM_SCAN_RE.search(masked, i, end)
+            if m is None:
+                return None
+            if m.group() != "=>":
+                close = pairs.get(m.start())
+                if close is None:
+                    return None
+                i = close + 1
+                continue
+            body = ARM_BODY_PREFIX_RE.match(masked, SPACE_RE.match(masked, m.end()).end()).end()
+            if masked.startswith("{", body):
+                close = pairs.get(body)
+                return None if close is None else close + 1
+            flow = ITEM_RE.match(masked, body)
+            if flow and flow.group(1) in FLOW_ITEMS:
+                return self._extent(body)
+            return None
 
     def in_test(self, offset: int) -> bool:
         return self.whole_file_test or any(a <= offset < b for a, b in self.test_spans)
@@ -606,14 +637,27 @@ def find_edges(root: Path) -> dict[tuple[str, str], Edge]:
     return scan(root).edges
 
 
+def read_utf8(path: Path) -> str:
+    """The text of `path`; a file that is not UTF-8 raises ValueError naming it (a bare
+    UnicodeDecodeError names no file). The checkers that walk with this module read through it."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: not UTF-8 ({error.reason} at byte {error.start})") from error
+
+
 def walk_modules(
-    src_root: Path, only_under: tuple[str, ...] | None = None
+    src_root: Path,
+    only_under: tuple[str, ...] | None = None,
+    roots: Sequence[str] = ("lib.rs",),
 ) -> tuple[dict[str, SourceFile], dict[str, Context], set[str]]:
-    """Walk the module tree from lib.rs: every file reached (with its module path and whether it
-    is test code), the files read, and every `.rs` file under `src_root`. With `only_under`, only
-    the modules whose path starts with it are followed. A file reached twice keeps its first
-    module path; it is test code only if every way to it is. A `mod x;` that cannot be followed
-    raises ValueError."""
+    """Walk the module trees from the crate roots `roots` (files under `src_root`): every file
+    reached (with its module path and whether it is test code), the files parsed on the way, and
+    every `.rs` file under `src_root`. Only a file whose text has the word `mod` can declare a
+    child, so only those are parsed; `parsed` parses any other file when it is needed. With
+    `only_under`, only the modules whose path starts with it are followed. A file reached twice
+    keeps its first module path; it is test code only if every way to it is. A `mod x;` that
+    cannot be followed raises ValueError."""
     existing: set[str] = set()
     for directory, subdirs, files in os.walk(src_root):
         subdirs.sort()
@@ -622,19 +666,18 @@ def walk_modules(
                 existing.add(Path(directory, name).relative_to(src_root).as_posix())
     sources: dict[str, SourceFile] = {}
     contexts: dict[str, Context] = {}
-
-    def load(rel: str) -> SourceFile:
-        if rel not in sources:
-            text = src_root.joinpath(rel).read_text(encoding="utf-8")
-            sources[rel] = SourceFile(rel, text)
-        return sources[rel]
-
-    stack = ["lib.rs"]
-    contexts["lib.rs"] = Context((), "", None, False)
+    for rel in roots:
+        contexts[rel] = Context((), posixpath.dirname(rel), None, False)
+    stack = list(reversed(roots))
     while stack:
         rel = stack.pop()
         ctx = contexts[rel]
-        source = load(rel)
+        source = sources.get(rel)
+        if source is None:
+            text = read_utf8(src_root.joinpath(rel))
+            if not MOD_WORD_RE.search(text):
+                continue
+            source = sources[rel] = SourceFile(rel, text)
         for decl in source.mods:
             chain = source.inline_chain(decl.at)
             modpath = ctx.modpath + tuple(inline.name for inline in chain) + (decl.name,)
@@ -661,6 +704,14 @@ def walk_modules(
     return sources, contexts, existing
 
 
+def parsed(src_root: Path, sources: dict[str, SourceFile], rel: str) -> SourceFile:
+    """`sources[rel]`, parsed from `src_root/rel` and kept there the first time it is asked for."""
+    source = sources.get(rel)
+    if source is None:
+        source = sources[rel] = SourceFile(rel, read_utf8(src_root.joinpath(rel)))
+    return source
+
+
 def scan(root: Path) -> Graph:
     """The edges between programs and the paths that name the `algorithm` module itself."""
     src_root = root.joinpath(*SRC_DIR)
@@ -678,14 +729,14 @@ def scan(root: Path) -> Graph:
     children = {ctx.modpath[1] for ctx in contexts.values() if len(ctx.modpath) >= 2}
     for rel, ctx in contexts.items():
         if ctx.modpath == (ALGORITHM,):
-            source = sources[rel]
+            source = parsed(src_root, sources, rel)
             children.update(d.name for d in source.inline_mods if not source.inline_chain(d.at))
     edges: dict[tuple[str, str], Edge] = {}
     opaque: dict[str, Edge] = {}
     prefix = "/".join(SRC_DIR) + "/"
     for rel in sorted(contexts):
         ctx = contexts[rel]
-        source = sources[rel]
+        source = parsed(src_root, sources, rel)
         if len(ctx.modpath) >= 2 and program_of(ctx.modpath, programs) is None:
             continue
         masked = source.masked
@@ -720,7 +771,7 @@ def scan(root: Path) -> Graph:
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
     """The rows of the edge list: (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

@@ -103,9 +103,10 @@ First check [Differences from NCBI BLAST+](differences.md). A few differences ar
 
 ## `psiblast` and `deltablast` refuse some `-outfmt` values
 
-`psiblast` and `deltablast` write `-outfmt 0` to `12`, `18` and `20` (for `psiblast`, from a FASTA query, `-in_pssm` or `-in_msa`, at any `-num_iterations`; for `deltablast`, at any `-num_iterations`). `tblastn -in_pssm` writes every format but `11`.
+`psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm` or `-in_msa`, at any `-num_iterations`, and `deltablast` writes `0` to `12`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
 
-- Formats `13` to `16` in `psiblast` and `deltablast` stop before the search with `Error: output format N is not supported by LOSAT's PSIBLAST yet` or `... DELTABLAST yet` (for `psiblast`, with a FASTA query, `-in_pssm` or `-in_msa` alike). The refusal comes before any query, PSSM or alignment file is read, so it also comes for a file that NCBI BLAST+ cannot read. Formats `13` and `14` without `-out`, and `17`, `19` and `21`, get NCBI BLAST+'s own errors instead (`Please provide a file name for outfmt 13.`).
+- With `-phi_pattern`, a `psiblast` format other than `0`, `6`, `7`, `10`, `13` to `16` and `20` stops with LOSAT's refusal, such as `Error: output format 18 is not supported by LOSAT's PSIBLAST yet` (`8`, `9` and `12` get NCBI's own error where an alignment is found).
+- A `deltablast` format `13` to `16` stops before the search with `Error: output format N is not supported by LOSAT's DELTABLAST yet`. The refusal comes before any query, PSSM or alignment file is read, so it also comes for a file that NCBI BLAST+ cannot read. Formats `13` and `14` without `-out`, and `17`, `19` and `21`, get NCBI BLAST+'s own errors instead (`Please provide a file name for outfmt 13.`).
 - `tblastn -in_pssm -outfmt 11` stops after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run.
 - Each exits with status 1.
 

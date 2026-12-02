@@ -241,7 +241,7 @@ These cases are about what the program prints around the search, not the search 
 
 ### Threads with `-subject`
 
-- **What you see.** With `-subject`, NCBI BLAST+ ignores `-num_threads` and writes `'num_threads' is currently ignored when 'subject' is specified.` on the standard error. LOSAT uses the threads you ask for and does not print the line. A strategy's subjects (`-import_search_strategy`) are searched once with the threads you ask for, and the output is that of `-num_threads 1`; NCBI prints every alignment once per thread, or stops with an error. Above the CPU count NCBI also writes `Number of threads was reduced to N to match the number of available CPUs`; LOSAT does not.
+- **What you see.** With `-subject`, NCBI BLAST+ ignores `-num_threads` and writes `'num_threads' is currently ignored when 'subject' is specified.` on the standard error. LOSAT uses the threads you ask for and does not print the line. A strategy's subjects (`-import_search_strategy`) are searched once with the threads you ask for, and the output is that of `-num_threads 1`; NCBI prints every alignment once per thread, or stops with an error. Above the CPU count NCBI also writes `Number of threads was reduced to N to match the number of available CPUs`; LOSAT does not. With `-outfmt 11`, NCBI BLAST+ also puts each of these two warnings in the archive's `messages`; LOSAT does not.
 - **Why.** The output is the same at every thread count, so using the threads makes the search faster without changing its output. Every other byte of standard output and standard error equals NCBI's, apart from the version line and the error prefixes, which name LOSAT, and `blastn`'s progress bar on a terminal (next section).
 - **Memory with more than 64 threads.** LOSAT's memory grows with each thread, while NCBI BLAST+'s does not grow with `-num_threads` in a `-subject` search, which it runs on one thread. Above 64 threads LOSAT can then use more memory than NCBI BLAST+: in the v0.2.0 tests (development build `ff07c6a7d`, 64 logical CPUs), up to 1.21 times NCBI's peak memory at 96 threads and up to 1.44 times at 128 threads (`tblastn -subject`; also `blastx`, `blastn` and `blastp` with `-subject`, and `tblastn` with a database of one sequence), while LOSAT finished 8 to 69 times sooner.
 
@@ -279,7 +279,7 @@ These cases are about what the program prints around the search, not the search 
 
 ### SAM output: the `CL:` tag
 
-- **What you see.** In `blastn -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
+- **What you see.** In `blastn -outfmt 17` and `blast_formatter -outfmt 17`, the `CL:` tag of the `@PG` line holds LOSAT's own command line, as it was run. `VN:` reads `LOSAT 0.2.0` where NCBI writes `2.17.0+` (see [the version line](#the-version-line-and-the-error-prefixes-name-losat)). The rest of the document is NCBI's, byte for byte. A search run through the library has no command line, so its `@PG` line has no `CL:` tag.
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 13. See also [Output formats](output-formats.md).
 
 ### A write that fails, a closed pipe, memory

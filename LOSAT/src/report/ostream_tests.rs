@@ -1695,7 +1695,8 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
     want.push(at, Cut::Put);
     want.push(at, Cut::Flush);
     // `write!` writes its pieces one by one.
-    write!(buffer, "{}{}", '\t', 42).unwrap();
+    let tab = '\t';
+    write!(buffer, "{tab}{}", 42).unwrap();
     want.push(at + 1, Cut::Insertion);
     want.push(at + 3, Cut::Insertion);
     let (bytes, cuts) = buffer.into_parts();

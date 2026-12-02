@@ -31,6 +31,7 @@ import {
   type SequenceKind,
 } from 'losat/domain';
 import { isFileReadError, isUnavailable, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
   accessionsOnALine,
@@ -340,6 +341,8 @@ export interface DraftDeps {
     'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
+  /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
+  readonly answers?: ArgvAnswers;
   readonly fetcher: AccessionFetcher;
   readonly databaseMemory?: DatabaseMemory;
   readonly now: () => number;
@@ -396,6 +399,8 @@ export class SearchDraft {
   private answered: { readonly key: string; readonly prints: PrintedKind | null } | undefined;
   /** Whether a start of the engine that `askStart` made is on its way (one at a time; the latest words are asked after it). */
   private askingStart = false;
+  /** The engine's start of each argv, asked once (`ArgvAnswers`): `askStart` and the validation read one answer. */
+  private readonly answers: ArgvAnswers;
   /** The argv of the latest validation that the engine accepted (the prepare hint's argv). */
   private validArgv: readonly string[] | undefined;
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
@@ -403,6 +408,7 @@ export class SearchDraft {
   private nextKey = 1;
 
   constructor(private readonly deps: DraftDeps) {
+    this.answers = deps.answers ?? new ArgvAnswers(deps.engine);
     this.refs = new SourceRefs((sourceId) => void deps.data.dropSource(sourceId).catch(() => undefined));
     this.race = new SourceRace({
       fetcher: deps.fetcher,
@@ -1468,7 +1474,8 @@ export class SearchDraft {
       return;
     }
     this.askingStart = true;
-    this.deps.engine.start(argv).then(
+    // The words shown now: their answer stays kept for the validation of the same argv (`ArgvAnswers.show`).
+    this.answers.show(this, argv).then(
       (started) => this.noteStart(key, started.ok ? started.start.prints : null),
       // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
       () => this.noteStart(key, null),
@@ -2479,7 +2486,8 @@ export class SearchDraft {
       // NCBI's application start first (line RG E1w-3b): the name of the registry file that the argv
       // reads, under which the chosen file is checked. An argv that it cannot start (a program that
       // ABI v2 does not run) has the engine's message, as validate gives it.
-      const started = await this.deps.engine.start(argv);
+      // The answer that `askStart` asked for the same argv, if it did: one start of the engine per argv.
+      const started = await this.answers.start(argv);
       answered = true;
       if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.

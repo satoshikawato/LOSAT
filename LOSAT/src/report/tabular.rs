@@ -2357,7 +2357,7 @@ impl<'a> TabularWriter<'a> {
     /// The exception that ends the run at `program`'s row of `subject` with the engine's
     /// identities `num_ident` (`TabularSpec::row_throw` is `EndsRun` for a subject whose load
     /// throws, `SubjectLookup::Throws`: its first row that reads it, the first row of HSPs with
-    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of` takes the
+    /// identities where `nident` alone reads it, as `report::db_subject::HitLoads::of_call` takes the
     /// run to end there): the row is not written, and the caller writes the rows before it and
     /// returns the exception (`run_end`); `None` for every other row (a row of such a subject that
     /// reads nothing of it is written as any other).

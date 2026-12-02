@@ -1501,6 +1501,87 @@ fn the_tables_read_of_a_holder_by_one_rule() {
     }
 }
 
+// Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a
+// query's id reads the record that the reports write. A subject `gi|9001|ref|XX_000001.1|` whose
+// Seq-align id `gi|9001` the holder's line `gi|9001|ref|XX_000009.1|` holds is written as that
+// line: a query `ref|XX_000009.1|` is refused (NCBI writes the query's title there), a query
+// `ref|XX_000001.1|`, the subject's own display id, is not (NCBI writes the holder's line).
+#[test]
+fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
+    use crate::blastinput::query_batch::index_of_shown_records;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::shown_bioseq::ShownBioseq;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let refseq = |accession: &str| {
+        ParsedSeqId::Other(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let record = |lines: Vec<Vec<ParsedSeqId>>| {
+        ParsedSubject::new(DeflineSet {
+            deflines: lines
+                .into_iter()
+                .map(|ids| BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids,
+                    ..BlastDefline::default()
+                })
+                .collect(),
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let alignment_id = ParsedSeqId::Gi(9001);
+    let own = record(vec![vec![alignment_id.clone(), refseq("XX_000001")]]);
+    let holder = crate::seqdb::DbSequence::of_unrestricted(1);
+    let holder_record = record(vec![
+        vec![refseq("YA_000001")],
+        vec![alignment_id.clone(), refseq("XX_000009")],
+    ])
+    .in_database(holder);
+    let held = [(
+        0,
+        ShownBioseq::new(&holder_record, holder, 1, &own).unwrap(),
+    )];
+    let parsed = [Some(std::sync::Arc::new(own))];
+    let query = |id: &str| {
+        let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true);
+        let fasta = format!(">ref|{id}| q\n{}\n", "A".repeat(60));
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let records =
+            crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
+        index_of_shown_records(&records)
+    };
+    let refuse = |scope: &crate::seqid::relation::QueryIndex, held: &[(usize, ShownBioseq)]| {
+        refuse_display_ids_of_queries(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            (&parsed, held),
+            |_| crate::seqdb::Oid::of_unrestricted(2),
+            |_| crate::seqid::relation::QueryFinds::Index(scope),
+            false,
+            "BLASTP",
+        )
+    };
+    let (holders, owns) = (query("XX_000009.1"), query("XX_000001.1"));
+    let refused = refuse(&holders, &held).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("has the display id ref|XX_000009.1|"),
+        "{refused:#}"
+    );
+    refuse(&owns, &held).unwrap();
+    // Without a holder's record (BLASTN, BLASTX, TBLASTN and TBLASTX place the written records
+    // in `parsed` themselves), the subject's own display id is read.
+    refuse(&holders, &[]).unwrap();
+    assert!(refuse(&owns, &[]).is_err());
+}
+
 // blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
 // start, merged unless it starts more than 1024 bases after the range before.
 #[test]

@@ -5509,8 +5509,10 @@ fn post_process_hits_and_write(
     });
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
-    // The stored masks of the reported sequences of a masked database search, by rank: the
-    // displayed rows show the letters of those that meet an HSP in lowercase (`pairwise::Rows`).
+    // The stored masks of the reported sequences of a masked database search, by rank, of which
+    // the displayed rows show those that meet an HSP in lowercase, by NCBI's Seq-id as every
+    // program's database search shows them (`db_mask_search::DbRowMasks`; HSP ranges in the
+    // searched letters, the subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -5518,13 +5520,30 @@ fn post_process_hits_and_write(
         report.database_ordinals,
     ) {
         (true, Some(algo_id), Some(reader), Some(ordinals)) => {
+            use crate::algorithm::common::db_mask_search as db_mask;
             let mut masks = crate::seqdb::MaskBlock::default();
-            Some(
-                ordinals
-                    .iter()
-                    .map(|&ordinal| reader.display_masks(ordinal, algo_id, &mut masks))
-                    .collect::<Result<Vec<_>>>()?,
-            )
+            let stored = ordinals
+                .iter()
+                .map(|&ordinal| reader.display_masks(ordinal, algo_id, &mut masks))
+                .collect::<Result<Vec<_>>>()?;
+            let hsps = hit_lists
+                .iter()
+                .flatten()
+                .flat_map(|hit_list| &hit_list.hsplist_array)
+                .flat_map(|hsp_list| &hsp_list.hsps)
+                .map(|hsp| {
+                    let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
+                    (hsp.q_idx, hsp.s_idx, range)
+                });
+            Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
+                db_mask::subject_id_keys(
+                    report
+                        .database_parsed
+                        .get(rank as usize)
+                        .and_then(Option::as_deref),
+                    reader.oid_map().oid(ordinals[rank as usize]),
+                )
+            }))
         }
         _ => None,
     };
@@ -5537,7 +5556,7 @@ fn post_process_hits_and_write(
                 query: report.query_masks,
                 query_offsets: &report.ranges.queries.placements,
                 subject: subject_masks.as_deref(),
-                database: database_masks.as_deref(),
+                database: database_masks.as_ref(),
             },
             report_write::subject_names_of(report),
             report.ungapped,

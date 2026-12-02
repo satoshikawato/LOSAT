@@ -1477,28 +1477,31 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
             .add_batch_with_prior(&records[last..], &[false], Some(&records[..last]), last)
             .is_err());
     }
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let read_with_id_scope = |bytes: &[u8]| {
+        let scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
+        let cfg = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let mut src = FastaInputSource::from_bytes(bytes, cfg);
+        src.set_id_scope(Some(scope.clone()));
+        let recs = read_all(&mut src, &mut |_| Ok(())).unwrap();
+        (scope, recs)
+    };
     // With `keep_defline` (archive / strategy), `>lcl|a x` vs `>a x` stays refused too.
     {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false)
             .with_parse_deflines(true)
             .with_defline(true);
         let mut source = FastaInputSource::from_bytes(b">lcl|a x\nMKVL\n>a x\nMKVL\n", config);
         let kept = read_all(&mut source, &mut |_| Ok(())).unwrap();
         for span in spans {
-            let mut scopes = QueryScopes::new(span, "BLASTP");
-            assert!(scopes.add_batch(&kept, &[false; 2], 0).is_err());
+            let mut kept_scopes = QueryScopes::new(span, "BLASTP");
+            assert!(kept_scopes.add_batch(&kept, &[false; 2], 0).is_err());
         }
     }
     // Second batch of a `Batch` scope with an exact repeat (even if an `IdScope` is attached):
     // batch-local ordinals never query `IdScope`'s run-global ordinals.
     {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-        let id_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
-        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(b">b0\nACGT\n>b1\nTGCA\n>b1\nTGCA\n", config);
-        source.set_id_scope(Some(id_scope.clone()));
-        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let (id_scope, records) = read_with_id_scope(b">b0\nACGT\n>b1\nTGCA\n>b1\nTGCA\n");
         let mut batch_scopes =
             QueryScopes::new(QueryScopeSpan::Batch, "BLASTN").with_id_scope(Some(id_scope));
         batch_scopes.add_batch(&records[..1], &[false], 0).unwrap();
@@ -1511,18 +1514,20 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
     // marks; a cross-batch duplicate id signals `CrossBatchMarksNeeded` so the caller can rewind
     // and retry with marks enabled.
     {
+        let new_deferred =
+            || QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
         let distinct = parsed_records(b">q1 a\nMKVL\n>q2 b\nMKVI\n");
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
-        scopes.add_batch(&distinct[..1], &[false], 0).unwrap();
-        scopes.add_batch(&distinct[1..], &[false], 1).unwrap();
-        assert!(!scopes.has_stored_marks());
+        let mut def_distinct = new_deferred();
+        def_distinct.add_batch(&distinct[..1], &[false], 0).unwrap();
+        def_distinct.add_batch(&distinct[1..], &[false], 1).unwrap();
+        assert!(!def_distinct.has_stored_marks());
 
         let same_batch = parsed_records(b">q1 a\nMKVL\n>q1 a\nmkVL\n");
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
-        scopes.add_batch(&same_batch, &[false, false], 0).unwrap();
-        assert!(!scopes.has_stored_marks());
+        let mut def_same = new_deferred();
+        def_same.add_batch(&same_batch, &[false, false], 0).unwrap();
+        assert!(!def_same.has_stored_marks());
 
-        let mut cross = QueryScopes::new(QueryScopeSpan::Run, "BLASTX").with_deferred_marks(true);
+        let mut cross = new_deferred();
         cross.add_batch(&same_batch[..1], &[false], 0).unwrap();
         assert!(!cross.has_stored_marks());
         let err = cross.add_batch(&same_batch[1..], &[false], 1).unwrap_err();
@@ -1534,7 +1539,6 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
     // `keep_defline` (in memory and via `RecordMark::of_query`), while `-subject` `IdScope` and
     // `keep_defline` (archive / strategy) refuse it because the written deflines differ.
     {
-        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let input = b">lcl|q1 t\nACGT\n>q1 t\nACGT\n";
         let records = parsed_records(input);
         let mut in_mem = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
@@ -1543,11 +1547,7 @@ fn a_query_record_repeated_as_written_is_the_record_its_scope_finds() {
         mark_run.add_batch(&records[..1], &[false], 0).unwrap();
         mark_run.add_batch(&records[1..], &[false], 1).unwrap();
 
-        let id_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
-        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
-        let mut source = FastaInputSource::from_bytes(input, config);
-        source.set_id_scope(Some(id_scope.clone()));
-        let subj_records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let (id_scope, subj_records) = read_with_id_scope(input);
         let mut subj_run =
             QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_id_scope(Some(id_scope));
         assert!(subj_run

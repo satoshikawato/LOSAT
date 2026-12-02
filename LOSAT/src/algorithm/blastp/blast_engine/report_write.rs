@@ -1638,7 +1638,7 @@ pub(super) fn write_custom_tabular(
         None => args
             .subject_taxdb
             .as_ref()
-            .map(|taxdb| taxdb.report_names(args.formatter_app().name())),
+            .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {

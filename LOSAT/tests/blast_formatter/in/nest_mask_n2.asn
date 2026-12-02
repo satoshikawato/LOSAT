@@ -6,59 +6,59 @@ Blast4-archive ::= {
       service "megablast",
       queries bioseq-set {
         seq-set {
-set {
-seq-set {
-seq {
-            id {
-              local str "Query_1"
-            },
-            descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">qm1 masked query"
-                  }
+          set {
+            seq-set {
+              seq {
+                id {
+                  local str "Query_1"
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">qm1 masked query"
+                      }
+                    }
+                  },
+                  title "qm1 masked query"
+                },
+                inst {
+                  repr raw,
+                  mol na,
+                  length 180,
+                  seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB951444444444444
+4444444444444444440CC7BCE213E8FE5243BC26594FDC88'H
                 }
               },
-              title "qm1 masked query"
-            },
-            inst {
-              repr raw,
-              mol na,
-              length 180,
-              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9514444444444444444
-444444444444440CC7BCE213E8FE5243BC26594FDC88'H
-            }
-          },
-seq {
-            id {
-              local str "Query_2"
-            },
-            descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">qm3 second masked query"
-                  }
+              seq {
+                id {
+                  local str "Query_2"
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">qm3 second masked query"
+                      }
+                    }
+                  },
+                  title "qm3 second masked query"
+                },
+                inst {
+                  repr raw,
+                  mol na,
+                  length 160,
+                  seq-data ncbi2na '26594FDC88FCAFA2BAEB6187B44444444444444444
+4444444444444AF2DBA67A4543E9BEF4757019'H
                 }
-              },
-              title "qm3 second masked query"
-            },
-            inst {
-              repr raw,
-              mol na,
-              length 160,
-              seq-data ncbi2na '26594FDC88FCAFA2BAEB6187B444444444444444444444
-444444444AF2DBA67A4543E9BEF4757019'H
+              }
             }
           }
-}
-}
-}
+        }
       },
       subject sequences {
         {

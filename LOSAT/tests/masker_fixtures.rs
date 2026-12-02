@@ -171,16 +171,22 @@ fn out_directory(program: &str, case: &Case) -> Option<PathBuf> {
 }
 
 /// `stdout` followed by each file of `dir` in the order of the names: a line `@OUT@/<name>
-/// <length>` after a newline, then the bytes of the file (`make_fixtures.py` writes NCBI's runs
-/// the same way).
+/// <length>` after a newline, then the bytes of the file, the path of `dir` in them written
+/// `@OUT@` (`make_fixtures.py` writes NCBI's runs the same way).
 fn with_files(mut stdout: Vec<u8>, dir: &Path) -> Vec<u8> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
+    // A SAM report's `@PG` command line names the file (`-out @OUT@/o.sam`).
+    let path = dir.to_string_lossy();
     for name in names {
-        let bytes = fs::read(dir.join(&name)).unwrap();
+        let bytes = replaced(
+            &fs::read(dir.join(&name)).unwrap(),
+            path.as_bytes(),
+            OUT.as_bytes(),
+        );
         stdout.extend_from_slice(format!("\n{OUT}/{name} {}\n", bytes.len()).as_bytes());
         stdout.extend_from_slice(&bytes);
     }
@@ -244,7 +250,28 @@ fn expected(program: &str, case: &Case) -> Streams {
         return (out, posted, status);
     }
     if let Some((_, flat)) = nested_query_row(program, &case.name) {
-        return expected_row(program, flat);
+        let (mut out, err, status) = expected_row(program, flat);
+        // In SAM (`-outfmt 17`), the `@PG` line's `CL:` tag records the archive name passed on
+        // the command line (`in/nest_*.asn` instead of `in/*.asn`).
+        if case
+            .words
+            .windows(2)
+            .any(|pair| pair[0] == "-outfmt" && pair[1] == "17")
+        {
+            let at = case
+                .words
+                .iter()
+                .position(|word| word == "-archive")
+                .expect("a nested row's -archive");
+            let nested_file = &case.words[at + 1];
+            let flat_file = format!("in/{}", nested_file.strip_prefix("in/nest_").unwrap());
+            out = replaced(
+                &out,
+                format!(" -archive {flat_file} ").as_bytes(),
+                format!(" -archive {nested_file} ").as_bytes(),
+            );
+        }
+        return (out, err, status);
     }
     if cfg!(windows) {
         if let Some(directory) = input_directory(program, case) {
@@ -320,9 +347,10 @@ fn empty_id_row(program: &str, name: &str) -> Option<&'static EmptyIdRow> {
 /// masks, in one `set { seq-set { .. } }`, its one top-level entry) and `in/nest_mask_n.asn` (the
 /// two queries of `in/mask_n.asn`, only the first masked, in one set). NCBI BLAST+ 2.17.0 crashes
 /// on each (SIGSEGV, exit status 139: the row's own freeze); LOSAT writes the result of the flat
-/// archive. Each entry: the row and its flat row (the same words with the flat archive), whose
-/// bytes LOSAT writes (`expected`; `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`).
-const NESTED_QUERY_ROWS: [(&str, &str); 36] = [
+/// archive (at `-outfmt 17`, with the nested archive's name in the `@PG` `CL:` tag). Each entry:
+/// the row and its flat row (the same words with the flat archive), whose bytes LOSAT writes
+/// (`expected`; `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`).
+const NESTED_QUERY_ROWS: [(&str, &str); 40] = [
     ("nest_pw_default_db", "pw_default_db"),
     ("nest_qa1_db", "qa1_db"),
     ("nest_qa2_db", "qa2_db"),
@@ -340,6 +368,8 @@ const NESTED_QUERY_ROWS: [(&str, &str); 36] = [
     ("nest_of14_out_ext", "of14_out_ext"),
     ("nest_of15_db", "of15_db"),
     ("nest_of16_db", "of16_db"),
+    ("nest_of17_db", "of17_db"),
+    ("nest_of18_db", "of18_db"),
     ("nest_of20_db", "of20_db"),
     ("nest_pw0_mask_n", "pw0_mask_n"),
     ("nest_qa1_mask_n", "qa1_mask_n"),
@@ -358,6 +388,8 @@ const NESTED_QUERY_ROWS: [(&str, &str); 36] = [
     ("nest_of14_mask_n_out_ext", "of14_mask_n_out_ext"),
     ("nest_of15_mask_n", "of15_mask_n"),
     ("nest_of16_mask_n", "of16_mask_n"),
+    ("nest_of17_mask_n", "of17_mask_n"),
+    ("nest_of18_mask_n", "of18_mask_n"),
     ("nest_of20_mask_n", "of20_mask_n"),
 ];
 
@@ -584,48 +616,95 @@ fn expected_row(program: &str, name: &str) -> Streams {
     )
 }
 
-/// [`losat::wording::losat_output_bytes`] of a frozen `.out` file, mapping each `@OUT@/<name>
-/// <length>\n<bytes>` section written by [`with_files`] on its own so archive wording and BER
-/// length updates also update the recorded byte length.
+/// [`losat::wording::losat_output_bytes`] of a frozen `.out` file, NCBI's program in a SAM
+/// report's `@PG` command line (`CL:@BLAST_FORMATTER@ `) mapped to LOSAT's (`CL:<losat>
+/// blast_formatter `: the process's arguments, each followed by a space, as LOSAT's run writes
+/// them), each part on its own (`map_sections`).
 fn map_output_with_files(bytes: &[u8]) -> Vec<u8> {
+    let losat = format!("\tCL:{} blast_formatter ", env!("CARGO_BIN_EXE_losat"));
+    map_sections(bytes, |part| {
+        let part = replaced(part, b"\tCL:@BLAST_FORMATTER@ ", losat.as_bytes());
+        losat::wording::losat_output_bytes(&part).into_owned()
+    })
+}
+
+/// `map` of the standard output of `bytes` (a frozen `.out` file or a run's `with_files`) and of
+/// each `@OUT@/<name> <length>\n<bytes>` section written by [`with_files`] on its own, the
+/// recorded length that of the mapped bytes (archive wording and BER length updates, a command
+/// line of another length).
+fn map_sections(bytes: &[u8], map: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let marker = b"\n@OUT@/";
     let Some(first) = bytes.windows(marker.len()).position(|w| w == marker) else {
-        return losat::wording::losat_output_bytes(bytes).into_owned();
+        return map(bytes);
     };
-    let mut out = losat::wording::losat_output_bytes(&bytes[..first]).into_owned();
+    let mut out = map(&bytes[..first]);
     let mut i = first;
     while i < bytes.len() {
         let Some(rest) = bytes[i..].strip_prefix(marker) else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
         let Some(nl) = rest.iter().position(|&b| b == b'\n') else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
         let header = &rest[..nl];
         let Some(sp) = header.iter().rposition(|&b| b == b' ') else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
-        let Ok(len) = std::str::from_utf8(&header[sp + 1..])
+        let Some(len) = std::str::from_utf8(&header[sp + 1..])
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
-            .ok_or(())
         else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
         let body_start = i + marker.len() + nl + 1;
         let Some(body_end) = body_start.checked_add(len) else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
         let Some(body) = bytes.get(body_start..body_end) else {
-            return losat::wording::losat_output_bytes(bytes).into_owned();
+            return map(bytes);
         };
-        let mapped = losat::wording::losat_output_bytes(body);
+        let mapped = map(body);
         out.extend_from_slice(marker);
         out.extend_from_slice(&header[..sp + 1]);
         out.extend_from_slice(mapped.len().to_string().as_bytes());
         out.push(b'\n');
         out.extend_from_slice(&mapped);
         i = body_end;
+    }
+    out
+}
+
+/// `bytes` with each `from` replaced by `to`.
+fn replaced(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(from) {
+            out.extend_from_slice(to);
+            i += from.len();
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `bytes` without the command line of each SAM `@PG` line (the `\tCL:` tag up to the `\tPN:`
+/// after it): a library run has no process command line to write
+/// (`rows_that_differ_through_the_library`).
+fn without_command_lines(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"\tCL:") {
+            if let Some(pn) = bytes[i..].windows(4).position(|w| w == b"\tPN:") {
+                i += pn;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
     }
     out
 }
@@ -647,7 +726,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 35] = [
+const REFUSED_ROWS: [RefusedRow; 36] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -666,15 +745,6 @@ const REFUSED_ROWS: [RefusedRow; 35] = [
         ncbi_status: 255,
         ncbi_err: "Note[F]",
         losat_err: "severity Fatal",
-    },
-    // An output format outside what LOSAT's blast_formatter writes (0 to 16 and 20): NCBI writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_of18",
-        kind: "OutputFormat",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "output format 18 is not supported",
     },
     // Queries given as locations that neither the database nor the subjects hold (a protein
     // query's Seq-id in a nucleotide database, an accession that it lacks): NCBI asks its servers
@@ -808,6 +878,24 @@ const REFUSED_ROWS: [RefusedRow; 35] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "BL2SEQ_LEGACY set",
+    },
+    // The organism report (outfmt 18) of a translated search's archive (blastx, rpstblastn; PR 5c
+    // of line RG-F3): NCBI writes it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of18_bx",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated search",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "of18_rtn",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated search",
     },
     // A hand-made Dense-seg whose segments change strands (minus/minus, then plus/plus): NCBI
     // shows each segment where it lies; LOSAT's writers draw the rows from an edit script of
@@ -1614,7 +1702,9 @@ fn blast_formatter_structured_out_dev_full_matches_ncbi() {
 /// (`blast_formatter_standard_output_failure_aborts`). In the tabular formats every failed write
 /// aborts (`std::terminate`: a `CBlastTabularInfo`'s destructor flushes the failed stream again),
 /// `-out` and a failed standard error too; with `-logfile` the runtime's text goes to the standard
-/// error, the posts to the file. Needs `/dev/full`, `sh` and `prlimit`.
+/// error, the posts to the file. SAM's records are written after each object's formatter ends,
+/// unreported: the next formatter's start finds the stream bad (an archive of three objects; on
+/// standard output its post's tie aborts). Needs `/dev/full`, `sh` and `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -1727,7 +1817,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         fs::remove_dir_all(&out).unwrap();
         checked += 1;
     }
-    assert_eq!(checked, 12);
+    assert_eq!(checked, 23);
 }
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and
@@ -1780,7 +1870,11 @@ fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Ve
                 started += 1;
             }
             let (out, err, status) = expected(program, &case);
-            (out, err, i32::from(status != 0))
+            (
+                map_sections(&out, without_command_lines),
+                err,
+                i32::from(status != 0),
+            )
         };
         let got = (out, err, status);
         if got != expected {

@@ -5978,7 +5978,8 @@ Q-D51 and Q-D51M (writing the flat result even where masks name more queries tha
     matches the leading entries of the flat archive and any remaining queries carry no masks; LOSAT
     reads every Bioseq of the set, depth first, and writes the result of the flat archive (the same
     Bioseqs as top-level entries), which NCBI completes: LOSAT's bytes are NCBI BLAST+ 2.17.0's on the
-    flat archive at `-outfmt` 0 to 16 (the formats of the Owner's questions) and 20. Where the set
+    flat archive at `-outfmt` 0 to 18 and 20 (with the nested archive's name in `-outfmt 17`'s `@PG`
+    `CL:` tag). Where the set
     holds no more Bioseqs than top-level entries (each query in a set of its own, one set first, an
     empty set beside them), NCBI does not crash and writes the flat archive's bytes; this exception is
     not about that shape. Where the masks name more queries than the top-level entries, NCBI's
@@ -5989,12 +5990,17 @@ Q-D51 and Q-D51M (writing the flat result even where masks name more queries tha
     the two queries of `in/mask_n.asn` with a DUST mask on only the first query in one set; NCBI's
     frozen record of each row is its crash), tested in `blast_formatter_gives_ncbis_bytes` and
     `blast_formatter_through_the_library_gives_the_command_line_s_bytes` (the expected bytes are the
-    flat row's, `NESTED_QUERY_ROWS`) and in `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`
+    flat row's, with the nested archive's name in `-outfmt 17`'s `@PG` `CL:` tag, `NESTED_QUERY_ROWS`)
+    and in `the_nested_query_rows_are_ncbis_crash_and_the_flat_rows`
     (`LOSAT/tests/masker_fixtures.rs`), alongside the refusal rows `refused_nest_mask_n2_{0,5,6,11}`
     (`NESTED_MASKED_ROWS`, `REFUSED_ROWS`). Owner-delegated (standing instruction 2026-09-29, restated
-    2026-10-07): the rows of `-outfmt` 20, which the questions' runs (0 to 18 and 0 to 16) did not
-    hold, pinned with the others (the same inputs and the same flat results; rejected: leaving that
-    format without a row).
+    2026-10-07): the rows of `-outfmt` 17, 18 and 20, pinned alongside `-outfmt` 0 to 16 (the Owner's
+    approval `Q-D51=A` covers LOSAT's current behaviour without limiting output formats, and PR #1838
+    added `-outfmt` 17 and 18 to `blast_formatter`, where LOSAT writes the flat archive's bytes with
+    the nested archive's name in `-outfmt 17`'s `@PG` `CL:` tag while NCBI crashes at every format;
+    rejected: refusing nested archives at `-outfmt` 17 and 18, which would require changing code and
+    altering current dev behaviour, or leaving `-outfmt` 17, 18 and 20 without rows and leaving an
+    unrecorded difference).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

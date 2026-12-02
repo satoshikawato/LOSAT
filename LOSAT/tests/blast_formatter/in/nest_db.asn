@@ -6,59 +6,59 @@ Blast4-archive ::= {
       service "megablast",
       queries bioseq-set {
         seq-set {
-set {
-seq-set {
-seq {
-            id {
-              local str "Query_1"
-            },
-            descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">q1 query one"
-                  }
+          set {
+            seq-set {
+              seq {
+                id {
+                  local str "Query_1"
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">q1 query one"
+                      }
+                    }
+                  },
+                  title "q1 query one"
+                },
+                inst {
+                  repr raw,
+                  mol na,
+                  length 120,
+                  seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8
+FE5243BC26594FDC88'H
                 }
               },
-              title "q1 query one"
-            },
-            inst {
-              repr raw,
-              mol na,
-              length 120,
-              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
-43BC26594FDC88'H
-            }
-          },
-seq {
-            id {
-              local str "Query_2"
-            },
-            descr {
-              user {
-                type str "CFastaReader",
-                data {
-                  {
-                    label str "DefLine",
-                    data str ">q2 query two"
-                  }
+              seq {
+                id {
+                  local str "Query_2"
+                },
+                descr {
+                  user {
+                    type str "CFastaReader",
+                    data {
+                      {
+                        label str "DefLine",
+                        data str ">q2 query two"
+                      }
+                    }
+                  },
+                  title "q2 query two"
+                },
+                inst {
+                  repr raw,
+                  mol na,
+                  length 100,
+                  seq-data ncbi2na '2BAEB6187BAF2DBA67A4543E9BEF4757019A012375
+D1156C50'H
                 }
-              },
-              title "q2 query two"
-            },
-            inst {
-              repr raw,
-              mol na,
-              length 100,
-              seq-data ncbi2na '2BAEB6187BAF2DBA67A4543E9BEF4757019A012375D115
-6C50'H
+              }
             }
           }
-}
-}
-}
+        }
       },
       subject database "in/db/s3",
       algorithm-options {

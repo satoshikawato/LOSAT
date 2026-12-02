@@ -651,9 +651,8 @@ fn run_inner(
     // A record that `-query_loc` skips is still the Bioseq that NCBI's scope finds for a later
     // record with its ids (read past its end: line RG-KB item 7d, review 2 B2-F1); where the query
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
-    query_stream.hold_skipped = query_range.is_some()
-        && args.parse_deflines
-        && !batch_views::query_read_again(args);
+    query_stream.hold_skipped =
+        query_range.is_some() && args.parse_deflines && !batch_views::query_read_again(args);
     // With `-subject`, the letters around each `-query_loc` interval that the Seq-loc mapper can
     // read into a query row (`empty_rows::query_letters_around`): NCBI reads the subjects first.
     if args.db.is_none() {

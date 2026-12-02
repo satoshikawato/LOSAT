@@ -320,10 +320,8 @@ impl FastaRecord {
     /// repeat an earlier record's (`repeat_query`) the earlier record's (`RepeatQuery::
     /// first_length`). The one producer of it for BLASTX's and RPSTBLASTN's reports.
     pub(crate) fn bioseq_length(&self) -> usize {
-        self.repeat_query().map_or_else(
-            || self.placement().length,
-            |repeat| repeat.first_length,
-        )
+        self.repeat_query()
+            .map_or_else(|| self.placement().length, |repeat| repeat.first_length)
     }
 
     /// The record's lower-case runs `[left, right]` in the whole record: those of its whole

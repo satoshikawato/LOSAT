@@ -8,6 +8,20 @@ use crate::seqdb::taxdb::LazyTaxDb;
 use crate::seqdb::SearchPath;
 use std::path::{Path, PathBuf};
 
+/// `organism_report` of HSPs whose Seq-aligns all read, ended with the report's text.
+fn report_of(
+    hsps: &[TaxHsp],
+    subjects: &dyn TaxSubjects,
+    lookups: &mut TaxLookups,
+    html: bool,
+) -> Result<(Vec<Step>, Text)> {
+    let (steps, ending) = organism_report(hsps, &[], subjects, lookups, html)?;
+    match ending {
+        Ending::Report(text) => Ok((steps, text)),
+        Ending::Throws(_) => panic!("a report of Seq-aligns that all read does not throw"),
+    }
+}
+
 fn fixture(variant: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/seqdb/taxdb")
@@ -24,7 +38,7 @@ fn names_in(dir: &Path) -> TabularNames {
             None,
             |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
         ),
-        "blastp",
+        Some("blastp"),
     )
 }
 
@@ -35,7 +49,7 @@ fn names(variant: Option<&str>) -> Option<TabularNames> {
 
 /// The lookups of `names` without a `./.ncbirc` (the test process's directory is not read).
 fn lookups(names: Option<&TabularNames>) -> TaxLookups {
-    TaxLookups::with_registry(names, "BLASTP", "blastp", None)
+    TaxLookups::with_registry(names, "BLASTP", Some("blastp"), None)
 }
 
 struct Subjects(Vec<Vec<TaxDefline>>);
@@ -72,7 +86,7 @@ fn report(
     hsps: &[TaxHsp],
     names: Option<&TabularNames>,
 ) -> (Vec<u8>, Vec<Step>) {
-    let (steps, text) = organism_report(hsps, subjects, &mut lookups(names), false).unwrap();
+    let (steps, text) = report_of(hsps, subjects, &mut lookups(names), false).unwrap();
     let mut out = Vec::new();
     text.insert_into(
         &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
@@ -396,7 +410,7 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     );
     // HTML form shows the same two rows once each and lists both accessions once in accList.
     let (html_steps, html_text) =
-        organism_report(hsps, &table, &mut lookups(names.as_ref()), true).unwrap();
+        report_of(hsps, &table, &mut lookups(names.as_ref()), true).unwrap();
     let mut html_bytes = Vec::new();
     html_text
         .insert_into(
@@ -425,7 +439,7 @@ fn a_description_width_that_wraps_pads_with_ncbis_runs() {
     let title = "name-only swissprot id of 85 bytes";
     let subjects = Subjects(vec![vec![line(&label, title, 0)]]);
     let names = names(Some("of18"));
-    let (steps, text) = organism_report(
+    let (steps, text) = report_of(
         &[hsp(0, 7e-63, 180.3)],
         &subjects,
         &mut lookups(names.as_ref()),
@@ -520,7 +534,7 @@ fn bl_taxid_in_a_name_is_refused() {
     assert_eq!(steps, [Step::Read(0)]);
     assert!(out.ends_with(b"Accession...  Description... Score... E-value... \n"));
     let reached = Subjects(vec![vec![line("s1", "t", 8889)]]);
-    let error = organism_report(
+    let error = report_of(
         &[hsp(0, 1e-5, 50.0)],
         &reached,
         &mut lookups(Some(&names)),
@@ -712,7 +726,7 @@ fn a_refused_title_is_refused_where_ncbi_makes_or_shows_it() {
     };
     let names = names(Some("of18"));
     let run = |subject: TaxDefline| {
-        organism_report(
+        report_of(
             &[hsp(0, 1e-5, 50.0)],
             &Subjects(vec![vec![subject]]),
             &mut lookups(names.as_ref()),
@@ -877,8 +891,7 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
         hsp(1, 1e-20, 60.0),
     ];
     let names = names(Some("of18"));
-    let (steps, _) =
-        organism_report(&hsps, &subjects, &mut lookups(names.as_ref()), false).unwrap();
+    let (steps, _) = report_of(&hsps, &subjects, &mut lookups(names.as_ref()), false).unwrap();
     // 0's HSPs read and look nothing up and leave the previous id (1) as it was, so 1's second
     // HSP is skipped as the previous id's.
     assert_eq!(steps, [Step::Read(1), Step::Title(1), Step::LookUp(10090)]);
@@ -886,7 +899,7 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
 
 /// The HTML organism report (`-html`) of `subjects`' `hsps` read through `lookups`.
 fn report_html(subjects: &Subjects, hsps: &[TaxHsp], mut lookups: TaxLookups) -> Vec<u8> {
-    let (_, text) = organism_report(hsps, subjects, &mut lookups, true).unwrap();
+    let (_, text) = report_of(hsps, subjects, &mut lookups, true).unwrap();
     let mut out = Vec::new();
     text.insert_into(
         &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
@@ -982,7 +995,8 @@ fn the_html_report_takes_the_scheme_and_the_browser_of_ncbirc() {
     let (subjects, hsps) = t4_query_one();
     let first = |ncbirc: &[u8]| {
         let read = read_registry(ncbirc, Layer::SystemWide).unwrap();
-        let lookups = TaxLookups::with_registry(names.as_ref(), "BLASTP", "blastp", Some(&read));
+        let lookups =
+            TaxLookups::with_registry(names.as_ref(), "BLASTP", Some("blastp"), Some(&read));
         let out = report_html(&subjects, &hsps[..1], lookups);
         let at = find(&out, b"<tr><th colspan", 0).unwrap();
         String::from_utf8(out[at..find(&out, b"</td><td>subject", at).unwrap()].to_vec()).unwrap()
@@ -1027,7 +1041,7 @@ fn a_taxonomy_file_that_does_not_open_leaves_every_hsp_out() {
     let superuser = std::fs::File::open(&btd).is_ok();
     let subjects = Subjects(vec![vec![line("XP_000206", "md2 ok first", 9606)]]);
     let names = names_in(&dir);
-    let result = organism_report(
+    let result = report_of(
         &[hsp(0, 1e-86, 243.4), hsp(0, 9.6, 11.9)],
         &subjects,
         &mut lookups(Some(&names)),
@@ -1079,9 +1093,9 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
         SubjectTable::new(&queries, &[], plain, true, None, "BLASTP").with_loads_that_throw(throws)
     };
     let hsps = queries[0].hsps.as_deref().unwrap();
-    let (steps, _) = organism_report(hsps, &table(true), &mut lookups(None), false).unwrap();
+    let (steps, _) = report_of(hsps, &table(true), &mut lookups(None), false).unwrap();
     assert_eq!(steps, [Step::Read(1), Step::Title(1), Step::LookUp(0)]);
-    let (steps, _) = organism_report(hsps, &table(false), &mut lookups(None), false).unwrap();
+    let (steps, _) = report_of(hsps, &table(false), &mut lookups(None), false).unwrap();
     assert_eq!(
         steps,
         [

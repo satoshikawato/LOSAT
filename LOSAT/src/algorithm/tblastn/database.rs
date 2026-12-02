@@ -46,6 +46,10 @@ const PROGRAM: &str = "TBLASTN";
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
 pub(super) struct TblastnDatabase {
     pub(crate) db: SeqDb,
+    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
+    /// database: a total that is not positive reads the length of OID 0 there, the one read of
+    /// it (line RG T8n).
+    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
     /// batches' prefetch of outfmt 0, 5, 6 and 7 (`prefetch_messages`).
@@ -119,7 +123,13 @@ impl TblastnDatabase {
     /// such (`DatabaseNumbers::total_length`) on every target.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(name.as_ref(), settings, None, None, &mut std::io::sink())
+        Self::open_restricted(
+            name.as_ref(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -131,7 +141,7 @@ impl TblastnDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).
@@ -144,9 +154,15 @@ impl TblastnDatabase {
             settings,
             PROGRAM,
             PROGRAM,
+            true,
         )?;
+        // The statistics, with the setup's read of OID 0 for a total that is not positive.
+        let statistics = db
+            .statistics()
+            .map_err(|error| shared::database_error(error, PROGRAM))?;
         Ok(Self {
             db,
+            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             parsed_seqids,
@@ -169,7 +185,7 @@ impl TblastnDatabase {
     /// of sequences, the Gumbel block's length and `CSeqDB::GetMinLength`; the real numbers, also
     /// with `-dbsize`.
     pub(super) fn numbers(&self) -> DatabaseNumbers {
-        let statistics = self.db.statistics();
+        let statistics = self.statistics;
         DatabaseNumbers {
             // The setup's total is not negative (a length of OID 0 where the total is not
             // positive).
@@ -191,7 +207,7 @@ impl TblastnDatabase {
     /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
     /// archive's database length reads them too.
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.db.statistics()
+        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -818,7 +834,7 @@ impl<'a> CallReads<'a> {
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(|database| &database.db),
-            PROGRAM_NAME,
+            Some(PROGRAM_NAME),
             reported,
         )
     }
@@ -834,7 +850,7 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
-        if let Some(posts) = self.utf8.failed_post(db, PROGRAM_NAME, range.start) {
+        if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
             posts.write(diagnostics, archive)?;
         }
         if let Some((_, posts)) = self

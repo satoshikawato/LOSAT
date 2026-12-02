@@ -38,6 +38,9 @@ pub struct QueryWarnings<'a> {
     /// NCBI's posts of each read of a reported subject's definition line by the report's
     /// formatter (`with_title_decodes`, `title_read`).
     titles: Option<&'a TitleDecodes>,
+    /// The report's first load of a subject (`with_first_load`), made once, at the first
+    /// `subject_read`.
+    first_load: Option<&'a mut dyn FnMut() -> io::Result<()>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
@@ -874,7 +877,10 @@ impl HitPosts {
         if self.document.is_empty() {
             self.document = posts;
         } else {
+            // In the report's order (`write`), whatever order the posts came in (a `Hit`'s post
+            // before the writer's posts of the query's head); posts at one place keep theirs.
             self.document.extend(posts);
+            self.document.sort_by_key(|post| post.at);
         }
         self.cuts.extend(cuts);
         self.cut |= cut;
@@ -916,7 +922,7 @@ impl HitPosts {
             while let Some(post) = document.next_if(|post| post.at < at) {
                 cuts.write(writer, report, written, post.at)?;
                 written = post.at;
-                write_after(writer, &mut *sink, &post.text)?;
+                write_document_post(writer, &mut *sink, post)?;
             }
             cuts.write(writer, report, written, at)?;
             written = at;
@@ -930,7 +936,7 @@ impl HitPosts {
         for post in document {
             cuts.write(writer, report, written, post.at)?;
             written = post.at;
-            write_after(writer, &mut *sink, &post.text)?;
+            write_document_post(writer, &mut *sink, post)?;
         }
         cuts.write(writer, report, written, report.len())
     }
@@ -1130,6 +1136,27 @@ fn write_after<R: Write + ?Sized>(
     sink.flush()
 }
 
+/// `write_after` of a document's post `post`; one that NCBI inserts into `cerr` itself
+/// (`DocumentPost::cerr`) through the one writer of such texts (`ostream::write_cerr_text`: the
+/// terminal where the standard error is the file of `-logfile`, else a `cerr` text of `sink`).
+fn write_document_post<R: Write + ?Sized>(
+    report: &mut R,
+    sink: &mut dyn Write,
+    post: &crate::report::blast_xml::writer::DocumentPost,
+) -> io::Result<()> {
+    if !post.cerr {
+        return write_after(report, sink, &post.text);
+    }
+    if post.text.is_empty() {
+        return Ok(());
+    }
+    report.flush()?;
+    crate::report::ostream::write_cerr_text(sink, &post.text, |sink, text| {
+        sink.write_all(text)?;
+        sink.flush()
+    })
+}
+
 /// Where the posts of a `-html` report's reads of NCBI's formatter registries go: `posts`, the
 /// sink that a caller sets apart for them (`ReportOutputs::html_posts` of a library call's later
 /// search, the diagnostics of a later format of BLASTX), else `diagnostics`, the run's. The one
@@ -1257,6 +1284,10 @@ impl<'a> QueryWarnings<'a> {
         subject: u32,
         report: &mut dyn Write,
     ) -> io::Result<()> {
+        if let Some(load) = self.first_load.take() {
+            report.flush()?;
+            load()?;
+        }
         match self.reads.as_mut() {
             Some(cursor) => cursor.subject_read(query, subject, report, &mut *self.sink),
             None => Ok(()),
@@ -1279,6 +1310,7 @@ impl<'a> QueryWarnings<'a> {
             html_posts: None,
             report: 0,
             titles: None,
+            first_load: None,
         }
     }
 
@@ -1342,6 +1374,20 @@ impl<'a> QueryWarnings<'a> {
         if posts.is_some() {
             self.html_posts = posts;
         }
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1388-1390
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1587-1589
+    /// These warnings with `load` (`Some`) made at the report's first read of a subject
+    /// (`subject_read`), after the report written so far (flushed first), before that read's
+    /// text: where no prefetch looked the subjects up first,
+    /// NCBI's formatter looks a subject up by its Seq-id there (`SeqidToOids`), which builds the
+    /// OID list of a database whose constructor did not (blast_formatter's lines of that build,
+    /// `SeqDb::take_cerr`, at the first description line or, without one, at the first
+    /// alignment's heading).
+    pub fn with_first_load(mut self, load: Option<&'a mut dyn FnMut() -> io::Result<()>>) -> Self {
+        self.first_load = load;
         self
     }
 
@@ -1507,18 +1553,23 @@ fn before_report(
 /// own warnings). NCBI's posts of its first read of the reported sequences' headers
 /// (`header_read`: with the first query of the batch whose Seq-aligns read them,
 /// `common::database::Utf8Read`) come after the search, before the prefetch: at the batch's first
-/// query after its request's posts and before its prefetch's.
+/// query after its request's posts and before its prefetch's. The posts of the search's first
+/// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
+/// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
+/// of the batch whose search makes it) come after the request's posts and before the rest.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
+    search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
-    // A batch's first read of a UTF8String header after its request, and its prefetch after both
-    // (a stable sort keeps the order of each list).
+    // A batch's search start after its request, its first read of a UTF8String header after
+    // both, and its prefetch after all (a stable sort keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
+        .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
         .chain(prefetches)
         .collect();

@@ -77,30 +77,54 @@ fn an_empty_pipe_is_no_query_and_no_warning() {
     assert!(output.stderr.is_empty());
 }
 
-// The formats that read the query file once before the search (outfmt 5, 13 to 16) refuse
-// standard input as they refuse any other query that cannot be read twice. The BLAST archive
-// (outfmt 11) reads it once, as NCBI does, and writes NCBI's bytes (the title of a piped query
-// with a byte NCBI's stream replaces too: tests/export_search_strategy.rs).
+// The formats that read the query file twice (outfmt 5, 13 to 16: the read before the search) take
+// standard input as NCBI does: the run copies it into an unnamed temporary file first and writes
+// the bytes of the same query as a regular file. The BLAST archive (outfmt 11) reads it once, as
+// NCBI does, and writes NCBI's bytes (the title of a piped query with a byte NCBI's stream
+// replaces too: tests/export_search_strategy.rs).
 #[test]
-fn formats_that_read_the_query_twice_refuse_standard_input() {
-    let run = |format: &str| {
-        run_with_stdin(
-            &[
+fn formats_that_read_the_query_twice_take_standard_input() {
+    let query = std::fs::read(root().join("tests/db_search/bslice_q.fna")).unwrap();
+    for format in ["5", "15", "16"] {
+        let args = |query: &'static str| {
+            vec![
                 "blastx",
-                "-subject",
-                "tests/db_search/bslice.faa",
+                "-query",
+                query,
+                "-db",
+                "tests/db_search/bslice",
                 "-outfmt",
                 format,
-            ],
-            b">q\nACGT\n",
-        )
-    };
-    let output = run("5");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("unsupported BLASTX query input for -outfmt"));
-    let output = run("11");
+                "-num_threads",
+                "1",
+            ]
+        };
+        let named = run_with_stdin(&args("tests/db_search/bslice_q.fna"), b"");
+        assert!(
+            named.status.success(),
+            "{format}: {}",
+            String::from_utf8_lossy(&named.stderr)
+        );
+        assert!(!named.stdout.is_empty(), "{format}");
+        let piped = run_with_stdin(&args("-"), &query);
+        assert!(
+            piped.status.success(),
+            "{format}: {}",
+            String::from_utf8_lossy(&piped.stderr)
+        );
+        assert_eq!(piped.stdout, named.stdout, "{format}");
+        assert_eq!(piped.stderr, named.stderr, "{format}");
+    }
+    let output = run_with_stdin(
+        &[
+            "blastx",
+            "-subject",
+            "tests/db_search/bslice.faa",
+            "-outfmt",
+            "11",
+        ],
+        b">q\nACGT\n",
+    );
     assert!(
         output.status.success(),
         "{}",

@@ -95,6 +95,7 @@ pub(crate) fn format_archive(
             files,
             stream: None,
             formatting: false,
+            sam_records: None,
             posts: Posts::default(),
         },
         search_options: None,
@@ -104,7 +105,7 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        taxdb: TaxdbRun::running(""),
+        taxdb: TaxdbRun::unprefixed(),
         subject_index: std::cell::Cell::new(0),
         structured: None,
         buf: Vec::new(),
@@ -172,6 +173,9 @@ pub(super) struct Output<'o> {
     stream: Option<OutStream<'o>>,
     /// Whether an object's formatter holds the stream (`begin_object`, `end_object`).
     formatting: bool,
+    /// The object's SAM records (`ReportSink::sam_records`), which `end_object` writes after the
+    /// formatter's end.
+    sam_records: Option<crate::report::sam::SamDocument>,
     /// The stream's own posts (`Core::post`'s 802.4), which go where the diagnostics go
     /// (`drain_posts`).
     posts: Posts,
@@ -339,8 +343,10 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of the object's formatter (`CBlastFormat`) for a report that starts in
     /// `site` (`Site::of_format`): the stream set to throw on `badbit`, which throws at once on a
-    /// stream that failed before (`BLAST failed to write output` at `end_object`; the destructor
-    /// of a formatter whose constructor threw does not run, and its flush would write nothing).
+    /// stream that failed before (`BLAST failed to write output` at `end_object`, or, where the
+    /// posts flush standard output first, `std::terminate`: `ReportStream::begin_formatter`; the
+    /// destructor of a formatter whose constructor threw does not run, and its flush would write
+    /// nothing).
     fn begin_object(&mut self, site: Site, diag: &Diag) -> anyhow::Result<()> {
         self.formatting = true;
         if let Some(stream) = self.report(diag) {
@@ -356,20 +362,31 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     /// The formatter's destructor after the object's `result` (the stream's former mask, none,
-    /// restored, then `flush`) and, for a failure of the stream while the formatter lived, the
+    /// restored, then `flush`, then its members': SAM's records, `sam_records`, whose failed
+    /// write is not reported) and, for a failure of the stream while the formatter lived, the
     /// application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed to write output", exit
     /// status 6, after the posts of the region, or `std::terminate`); otherwise `result`.
     fn end_object(&mut self, result: anyhow::Result<()>, diag: &mut Diag) -> anyhow::Result<()> {
         if !std::mem::take(&mut self.formatting) {
             return result;
         }
+        let records = self.sam_records.take();
         let ended = match self.report(diag) {
-            Some(mut stream) => stream.finish(result),
+            Some(mut stream) => {
+                let ended = stream.finish(result);
+                if let Some(mut records) = records {
+                    let _ = records.finish(&mut stream);
+                }
+                ended
+            }
             None => {
                 if let Some(OutStream::Caller(caller)) = &mut self.stream {
                     // The destructor's flush with the mask restored: a failure sets `badbit`
                     // alone, which the next formatter's constructor throws on.
                     let _ = ReportWrite::ncbi_flush(caller);
+                    if let Some(mut records) = records {
+                        let _ = records.finish(caller);
+                    }
                 }
                 result.map_err(|error| {
                     if files::is_caller_failure(&error) {
@@ -480,8 +497,10 @@ impl Write for DiagWriter<'_, '_> {
 }
 
 /// The diagnostics as a stream for the posts of a structured report (`Output::write_structured`):
-/// before each text, the stream's own posts made before it (`Posts`, as `post_line`); after it,
-/// the state of `cerr` for the report stream `report` (`ReportStream::note_cerr_failed`).
+/// before each text, the stream's own posts made before it (`Posts`, as `post_line`); a text
+/// written as a `cerr` text (`ostream::writing_cerr`: BLAST XML's per-query lines of the
+/// database's alias files) through `Diag::cerr`, as `cerr_line`; after it, the state of `cerr` for
+/// the report stream `report` (`ReportStream::note_cerr_failed`).
 struct PostSink<'d, 'a> {
     posts: Posts,
     diag: &'d mut Diag<'a>,
@@ -494,7 +513,11 @@ impl Write for PostSink<'_, '_> {
         if !before.is_empty() {
             self.diag.write_text(&before);
         }
-        self.diag.write_text(buf);
+        if crate::report::ostream::writing_cerr() {
+            self.diag.cerr(buf);
+        } else {
+            self.diag.write_text(buf);
+        }
         if let (Some(report), true) = (self.report, self.diag.cerr_failed()) {
             report.note_cerr_failed();
         }
@@ -512,7 +535,7 @@ struct OpenedDatabase {
     name: Vec<u8>,
     protein: bool,
     title: Vec<u8>,
-    warnings: Vec<u8>,
+    warnings: OpenTexts,
     /// The database restricted to the options' taxid list: NCBI's BLAST database data loader of
     /// the tabular formats' subjects (`tabular::ObjectInputs::database`).
     db: SeqDb,
@@ -784,7 +807,7 @@ impl<'r, 'o> Run<'r, 'o> {
         };
         let database = match database {
             Some((outcome, warnings)) => {
-                post_line(&mut self.output, diag, &warnings);
+                warnings.write(&mut self.output, diag);
                 Some(outcome?)
             }
             None => None,
@@ -865,8 +888,15 @@ impl<'r, 'o> Run<'r, 'o> {
         // no integer ends them after their prolog.
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
+        // The SAM report reads the variable after its prolog (`sam_archive::print_object`), the
+        // organism report (no prolog) before its first byte (`organism::print_object`); both, as
+        // the tabular driver, prefetch for `INT_MAX` as for no value, which NCBI does with the
+        // same bytes (rows of18_prefetch_max*).
+        let sam = formatting.choice.number == output_format::SAM;
+        let organism = formatting.choice.number == output_format::TAX_FORMAT;
+        let reported = tabular || pairwise || sam || organism;
         let structured = super::structured::is_structured(formatting.choice.number);
-        if !structured && !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
+        if !structured && !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch(formatting.choice.number).into());
         }
         let iteration = Self::iteration(self.psi_step, search_options.program);
@@ -918,7 +948,7 @@ impl<'r, 'o> Run<'r, 'o> {
             return outcome;
         }
         let alignments = search.results.alignments();
-        if tabular || pairwise {
+        if reported {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
@@ -935,10 +965,26 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
+            // The `@PG` line's command line: the process's arguments on the command line, none
+            // in a library or LOSAT Web run (the search programs' rule).
+            let command_line =
+                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
+                database: inputs.database.map(|(_, db)| db),
             };
+            if organism {
+                return super::organism::print_object(
+                    &inputs,
+                    formatting.html,
+                    request,
+                    &sets,
+                    &alignments,
+                    &mut sink,
+                );
+            }
             if pairwise {
                 let pairwise_inputs = super::pairwise::PairwiseInputs {
                     formatting: &formatting,
@@ -951,6 +997,16 @@ impl<'r, 'o> Run<'r, 'o> {
                     &search.results,
                     &sets,
                     &alignments,
+                    &mut sink,
+                );
+            }
+            if sam {
+                return super::sam_archive::print_object(
+                    &inputs,
+                    request,
+                    &sets,
+                    &alignments,
+                    command_line,
                     &mut sink,
                 );
             }
@@ -998,9 +1054,15 @@ impl<'r, 'o> Run<'r, 'o> {
 struct TabularSink<'x, 'o, 'd> {
     output: &'x mut Output<'o>,
     diag: &'x mut Diag<'d>,
+    /// The report's database: the owner of the lines that its first look-up of a Seq-id writes.
+    database: Option<&'x SeqDb>,
 }
 
 impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
+    fn sam_records(&mut self, document: crate::report::sam::SamDocument) {
+        self.output.sam_records = Some(document);
+    }
+
     fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         Ok(self.output.writer().write_all(bytes)?)
     }
@@ -1015,6 +1077,22 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
 
     fn post(&mut self, lines: &[u8]) {
         post_line(self.output, self.diag, lines);
+    }
+
+    fn lookup(&mut self, pending: &mut Vec<u8>) -> anyhow::Result<()> {
+        let Some(database) = self.database else {
+            return Ok(());
+        };
+        let lines = database.take_cerr();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        self.write(pending)?;
+        pending.clear();
+        for line in &lines {
+            cerr_line(self.output, self.diag, line);
+        }
+        Ok(())
     }
 
     fn badbit(&mut self) -> anyhow::Result<()> {
@@ -1037,6 +1115,17 @@ pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
             stream.note_cerr_failed();
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// `post_line` of a text that NCBI inserts into `cerr` itself (`Diag::cerr`): on the standard
+/// error, also with `-logfile`, after the output so far (`cerr` is tied to `cout`). A database
+/// whose constructor did not build its OID list builds it at the report's first read of a
+/// subject (`x_GetOidList`), only where NCBI's report reads one: the lines of a build that LOSAT
+/// made for itself wait for that read, also in a later object (review R-O4-1f M1 of line RG-F3).
+pub(super) fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+    output.drain_posts(diag);
+    diag.cerr(text);
 }
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
@@ -1558,11 +1647,14 @@ fn opened_database_checked<'d>(
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-) -> (anyhow::Result<&'d OpenedDatabase>, Vec<u8>) {
+) -> (anyhow::Result<&'d OpenedDatabase>, OpenTexts) {
     let set = |list: &Option<Vec<i32>>| list.as_ref().is_some_and(|list| !list.is_empty());
     if set(&options.taxid_list) && set(&options.negative_taxid_list) {
         let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return (Err(NativeError::exception(&exception).into()), Vec::new());
+        return (
+            Err(NativeError::exception(&exception).into()),
+            OpenTexts::default(),
+        );
     }
     opened_database(opened, name, protein, options, settings)
 }
@@ -1602,12 +1694,12 @@ fn opened_database<'d>(
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-) -> (anyhow::Result<&'d OpenedDatabase>, Vec<u8>) {
+) -> (anyhow::Result<&'d OpenedDatabase>, OpenTexts) {
     let reused = opened
         .as_ref()
         .is_some_and(|database| database.name == name && database.protein == protein);
     if !reused {
-        let mut warnings = Vec::new();
+        let mut warnings = OpenTexts::default();
         match open_database(name, protein, options, settings, &mut warnings) {
             Ok((title, db)) => {
                 *opened = Some(OpenedDatabase {
@@ -1625,14 +1717,33 @@ fn opened_database<'d>(
     (Ok(database), database.warnings.clone())
 }
 
+/// What the opening of the database writes on the diagnostics before its outcome: the posts of
+/// its taxid list, then the lines that the builds of the OID lists of its `CSeqDB` and of the
+/// reopening of each name insert into `cerr` (`SeqDb::take_cerr`, `SeqDb::take_name_cerr`).
+#[derive(Clone, Default)]
+struct OpenTexts {
+    posts: Vec<u8>,
+    cerr: Vec<Vec<u8>>,
+}
+
+impl OpenTexts {
+    /// Writes the texts in their order (`post_line`, `cerr_line`).
+    fn write(&self, output: &mut Output<'_>, diag: &mut Diag) {
+        post_line(output, diag, &self.posts);
+        for line in &self.cerr {
+            cerr_line(output, diag, line);
+        }
+    }
+}
+
 /// `opened_database` of a database not opened before: its title (`pairwise_database`) and the
-/// restricted database, the warnings of its taxid list appended to `warnings`.
+/// restricted database, the texts of its opening appended to `warnings`, before an error too.
 fn open_database(
     name: &[u8],
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-    warnings: &mut Vec<u8>,
+    warnings: &mut OpenTexts,
 ) -> anyhow::Result<(Vec<u8>, SeqDb)> {
     let text = std::str::from_utf8(name)
         .map_err(|_| Refusal::Database(String::from_utf8_lossy(name).into_owned()))?;
@@ -1652,17 +1763,24 @@ fn open_database(
         let mut posted = Vec::new();
         let restricted = db.restrict(&list, &mut posted);
         for warning in posted {
-            warnings.extend(list_warning_line(warning, None));
+            warnings.posts.extend(list_warning_line(warning, None));
         }
         restricted.map_err(|error| remote_database(&error, text))?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // The constructor's build of the OID list where it scans the totals (else the report's
+    // report's first read of a subject builds it: the prefetch, or the first load where it does
+    // not run, `ReportSink::lookup` and `structured::Document::object`), then the reopening of each name
+    // (`GetBlastDbInfo`): their `cerr` lines (probe O4 of line RG-F3).
+    warnings.cerr.extend(db.take_cerr());
     db.check_alias_values()
         .map_err(|error| remote_database(&error, text))?;
     // `GetSearchOptions` keeps the filtering algorithm of the options only when it is not -1
     // (remote_blast.cpp:2056-2059).
     let filtering = options.db_filtering_algorithm_id.filter(|&id| id != -1);
-    db.read_name_records(name, filtering.is_some())
-        .map_err(|error| database_error(error, PROGRAM))?;
+    let read = db.read_name_records(name, filtering.is_some());
+    warnings.cerr.extend(db.take_name_cerr());
+    read.map_err(|error| database_error(error, PROGRAM))?;
     if let Some(id) = filtering {
         db.name_mask_details(id)
             .map_err(|error| name_mask_error(&error, PROGRAM))?;

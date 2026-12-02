@@ -108,7 +108,7 @@ pub fn use_this_seqid(subject: Option<&ParsedSubject>) -> &[Vec<u8>] {
 /// `ids` and the Seq-align id `alignment_id`.
 pub fn forced_accession<'a>(
     alignment_id: &'a ParsedSeqId,
-    ids: &'a [ParsedSeqId],
+    ids: impl IntoIterator<Item = &'a ParsedSeqId>,
 ) -> &'a ParsedSeqId {
     let acc_ver =
         |id: &crate::seqid::model::TextseqId| id.accession.is_some() && id.version.is_some();
